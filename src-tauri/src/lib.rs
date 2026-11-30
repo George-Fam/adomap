@@ -37,10 +37,15 @@ pub fn run() {
                 .first()
                 .ok_or("main window missing from tauri.conf.json")?
                 .clone();
+            // `tauri dev` serves the page from `devUrl`; allow that origin in debug builds only.
+            let dev_origin = cfg!(debug_assertions)
+                .then(|| app.config().build.dev_url.as_ref().map(|u| u.origin()))
+                .flatten();
             WebviewWindowBuilder::from_config(app.handle(), &config)?
-                .on_navigation(|url| {
+                .on_navigation(move |url| {
                     matches!(url.scheme(), "tauri" | "about")
                         || url.host_str() == Some("tauri.localhost")
+                        || dev_origin.as_ref() == Some(&url.origin())
                 })
                 .build()?;
             Ok(())
