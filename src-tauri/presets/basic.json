@@ -1,0 +1,119 @@
+{
+  "format": 1,
+  "name": "Basic (preset)",
+  "origin": {
+    "kind": "preset",
+    "id": "basic"
+  },
+  "levels": [
+    {
+      "name": "Epics",
+      "types": [
+        "Epic"
+      ]
+    },
+    {
+      "name": "Issues",
+      "types": [
+        "Issue"
+      ]
+    },
+    {
+      "name": "Tasks",
+      "types": [
+        "Task"
+      ]
+    }
+  ],
+  "types": [
+    {
+      "name": "Epic",
+      "color": "FF7B00",
+      "states": [
+        {
+          "name": "To Do",
+          "category": "proposed",
+          "color": ""
+        },
+        {
+          "name": "Doing",
+          "category": "in_progress",
+          "color": ""
+        },
+        {
+          "name": "Done",
+          "category": "completed",
+          "color": ""
+        }
+      ]
+    },
+    {
+      "name": "Issue",
+      "color": "009CCC",
+      "states": [
+        {
+          "name": "To Do",
+          "category": "proposed",
+          "color": ""
+        },
+        {
+          "name": "Doing",
+          "category": "in_progress",
+          "color": ""
+        },
+        {
+          "name": "Done",
+          "category": "completed",
+          "color": ""
+        }
+      ]
+    },
+    {
+      "name": "Task",
+      "color": "F2CB1D",
+      "states": [
+        {
+          "name": "To Do",
+          "category": "proposed",
+          "color": ""
+        },
+        {
+          "name": "Doing",
+          "category": "in_progress",
+          "color": ""
+        },
+        {
+          "name": "Done",
+          "category": "completed",
+          "color": ""
+        }
+      ]
+    }
+  ],
+  "hidden_types": [
+    "Task"
+  ],
+  "hidden_states": [],
+  "links": {
+    "parent": "System.LinkTypes.Hierarchy-Reverse",
+    "dependencies": [
+      {
+        "forward": "System.LinkTypes.Dependency-Forward",
+        "reverse": "System.LinkTypes.Dependency-Reverse"
+      }
+    ]
+  },
+  "fields": {
+    "id": "System.Id",
+    "project": "System.TeamProject",
+    "title": "System.Title",
+    "item_type": "System.WorkItemType",
+    "state": "System.State",
+    "iteration": "System.IterationPath",
+    "tags": "System.Tags",
+    "assignee": "System.AssignedTo",
+    "priority": "Microsoft.VSTS.Common.Priority",
+    "points": "Microsoft.VSTS.Scheduling.Effort"
+  },
+  "wiql_filter": ""
+}

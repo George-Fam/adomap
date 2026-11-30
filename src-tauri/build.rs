@@ -1,0 +1,18 @@
+const COMMANDS: &[&str] = &[
+    "get_state",
+    "refresh",
+    "save_settings",
+    "detect_profile",
+    "save_profile",
+    "list_presets",
+    "clear_token",
+    "open_item",
+];
+
+fn main() {
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
+    .expect("tauri build");
+}

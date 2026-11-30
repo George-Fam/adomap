@@ -1,0 +1,41 @@
+[package]
+name = "adomap"
+version = "0.1.0"
+description = "Read-only map of the work items of a self-hosted Azure DevOps Server project"
+license = "GPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.88"
+
+[lib]
+name = "adomap_lib"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "adomap"
+path = "src/main.rs"
+
+[features]
+# Enabled by `tauri build`: the page is embedded instead of served by `tauri dev`.
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-window-state = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+keyring = "4"
+url = "2"
+ts-rs = "12"
+# HTTP client; default TLS is rustls with rustls-platform-verifier (OS trust store).
+reqwest = "0.13"
+base64 = "0.23"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
+tempfile = "3"
+# In-process mock Azure DevOps server for end-to-end adapter tests.
+adomap-mock = { path = "../tools/mock" }

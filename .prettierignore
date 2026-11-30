@@ -1,0 +1,5 @@
+node_modules/
+src-tauri/
+package-lock.json
+dist/
+src/api/generated/

@@ -1,0 +1,63 @@
+//! Provider-neutral work item model. Nothing here knows about Azure DevOps field names:
+//! the adapter in `infra/azure_devops` maps the server's fields into these types.
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Coarse state, taken from the process definition's state categories rather than state names,
+/// so custom states ("Ready for Work", "Completed"...) still land in the right bucket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum StateCategory {
+    #[default]
+    Proposed,
+    InProgress,
+    Resolved,
+    Completed,
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct WorkItem {
+    pub id: u32,
+    pub title: String,
+    /// Process-specific type name, e.g. "Epic", "User Story", "External Dependency".
+    pub item_type: String,
+    pub state: String,
+    pub state_category: StateCategory,
+    pub parent: Option<u32>,
+    /// Iteration path, e.g. "Project\\Sprint 1". Empty when unplanned.
+    pub iteration: String,
+    pub tags: Vec<String>,
+    pub points: Option<f64>,
+    pub priority: Option<u8>,
+    pub assignee: Option<String>,
+    pub url: String,
+}
+
+/// A dependency link: `predecessor` must finish before `successor`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Dependency {
+    pub predecessor: u32,
+    pub successor: u32,
+}
+
+/// An iteration (sprint) of the project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Iteration {
+    /// Same form as `WorkItem::iteration`, e.g. "Project\\Sprint 1".
+    pub path: String,
+    pub name: String,
+    /// ISO 8601 as the server gives it; `None` when the iteration has no dates.
+    pub start: Option<String>,
+    pub finish: Option<String>,
+}
+
+/// Everything fetched in one refresh.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+pub struct Snapshot {
+    pub items: Vec<WorkItem>,
+    pub dependencies: Vec<Dependency>,
+    /// In server order (tree order, depth first). Empty if the server gave none.
+    #[serde(default)]
+    pub iterations: Vec<Iteration>,
+}

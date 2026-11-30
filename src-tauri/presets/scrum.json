@@ -1,0 +1,203 @@
+{
+  "format": 1,
+  "name": "Scrum (preset)",
+  "origin": {
+    "kind": "preset",
+    "id": "scrum"
+  },
+  "levels": [
+    {
+      "name": "Epics",
+      "types": [
+        "Epic"
+      ]
+    },
+    {
+      "name": "Features",
+      "types": [
+        "Feature"
+      ]
+    },
+    {
+      "name": "Backlog items",
+      "types": [
+        "Product Backlog Item"
+      ]
+    },
+    {
+      "name": "Tasks",
+      "types": [
+        "Task"
+      ]
+    }
+  ],
+  "types": [
+    {
+      "name": "Epic",
+      "color": "FF7B00",
+      "states": [
+        {
+          "name": "New",
+          "category": "proposed",
+          "color": ""
+        },
+        {
+          "name": "In Progress",
+          "category": "in_progress",
+          "color": ""
+        },
+        {
+          "name": "Done",
+          "category": "completed",
+          "color": ""
+        },
+        {
+          "name": "Removed",
+          "category": "removed",
+          "color": ""
+        }
+      ]
+    },
+    {
+      "name": "Feature",
+      "color": "773B93",
+      "states": [
+        {
+          "name": "New",
+          "category": "proposed",
+          "color": ""
+        },
+        {
+          "name": "In Progress",
+          "category": "in_progress",
+          "color": ""
+        },
+        {
+          "name": "Done",
+          "category": "completed",
+          "color": ""
+        },
+        {
+          "name": "Removed",
+          "category": "removed",
+          "color": ""
+        }
+      ]
+    },
+    {
+      "name": "Product Backlog Item",
+      "color": "009CCC",
+      "states": [
+        {
+          "name": "New",
+          "category": "proposed",
+          "color": ""
+        },
+        {
+          "name": "Approved",
+          "category": "proposed",
+          "color": ""
+        },
+        {
+          "name": "Committed",
+          "category": "in_progress",
+          "color": ""
+        },
+        {
+          "name": "Done",
+          "category": "completed",
+          "color": ""
+        },
+        {
+          "name": "Removed",
+          "category": "removed",
+          "color": ""
+        }
+      ]
+    },
+    {
+      "name": "Task",
+      "color": "F2CB1D",
+      "states": [
+        {
+          "name": "To Do",
+          "category": "proposed",
+          "color": ""
+        },
+        {
+          "name": "In Progress",
+          "category": "in_progress",
+          "color": ""
+        },
+        {
+          "name": "Done",
+          "category": "completed",
+          "color": ""
+        },
+        {
+          "name": "Removed",
+          "category": "removed",
+          "color": ""
+        }
+      ]
+    },
+    {
+      "name": "Bug",
+      "color": "CC293D",
+      "states": [
+        {
+          "name": "New",
+          "category": "proposed",
+          "color": ""
+        },
+        {
+          "name": "Approved",
+          "category": "proposed",
+          "color": ""
+        },
+        {
+          "name": "Committed",
+          "category": "in_progress",
+          "color": ""
+        },
+        {
+          "name": "Done",
+          "category": "completed",
+          "color": ""
+        },
+        {
+          "name": "Removed",
+          "category": "removed",
+          "color": ""
+        }
+      ]
+    }
+  ],
+  "hidden_types": [
+    "Task",
+    "Bug"
+  ],
+  "hidden_states": [],
+  "links": {
+    "parent": "System.LinkTypes.Hierarchy-Reverse",
+    "dependencies": [
+      {
+        "forward": "System.LinkTypes.Dependency-Forward",
+        "reverse": "System.LinkTypes.Dependency-Reverse"
+      }
+    ]
+  },
+  "fields": {
+    "id": "System.Id",
+    "project": "System.TeamProject",
+    "title": "System.Title",
+    "item_type": "System.WorkItemType",
+    "state": "System.State",
+    "iteration": "System.IterationPath",
+    "tags": "System.Tags",
+    "assignee": "System.AssignedTo",
+    "priority": null,
+    "points": "Microsoft.VSTS.Scheduling.Effort"
+  },
+  "wiql_filter": ""
+}

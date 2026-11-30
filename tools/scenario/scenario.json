@@ -1,0 +1,183 @@
+{
+  "format": 1,
+  "collection": "DefaultCollection",
+  "project": "Atlas",
+  "team": "Atlas Team",
+  "process": {
+    "name": "Synthetic Agile",
+    "parent": "Agile",
+    "types": [
+      {
+        "name": "Initiative",
+        "referenceName": "Custom.Initiative",
+        "color": "0E7C86",
+        "custom": true,
+        "states": [
+          { "name": "New", "category": "Proposed", "color": "B2B2B2" },
+          { "name": "Active", "category": "InProgress", "color": "007ACC" },
+          { "name": "Completed", "category": "Completed", "color": "339933" },
+          { "name": "Removed", "category": "Removed", "color": "FFFFFF" }
+        ]
+      },
+      {
+        "name": "Epic",
+        "referenceName": "Microsoft.VSTS.WorkItemTypes.Epic",
+        "color": "FF7B00",
+        "custom": false,
+        "states": [
+          { "name": "New", "category": "Proposed", "color": "B2B2B2" },
+          { "name": "Active", "category": "InProgress", "color": "007ACC" },
+          { "name": "Resolved", "category": "Resolved", "color": "FF9D00" },
+          { "name": "Closed", "category": "Completed", "color": "339933" },
+          { "name": "Removed", "category": "Removed", "color": "FFFFFF" }
+        ]
+      },
+      {
+        "name": "Feature",
+        "referenceName": "Microsoft.VSTS.WorkItemTypes.Feature",
+        "color": "773B93",
+        "custom": false,
+        "states": [
+          { "name": "New", "category": "Proposed", "color": "B2B2B2" },
+          { "name": "Ready for Work", "category": "Proposed", "color": "5688E0" },
+          { "name": "Active", "category": "InProgress", "color": "007ACC" },
+          { "name": "Blocked", "category": "InProgress", "color": "CC293D" },
+          { "name": "Completed", "category": "Completed", "color": "339933" },
+          { "name": "Removed", "category": "Removed", "color": "FFFFFF" }
+        ]
+      },
+      {
+        "name": "User Story",
+        "referenceName": "Microsoft.VSTS.WorkItemTypes.UserStory",
+        "color": "009CCC",
+        "custom": false,
+        "states": [
+          { "name": "New", "category": "Proposed", "color": "B2B2B2" },
+          { "name": "Ready for Work", "category": "Proposed", "color": "5688E0" },
+          { "name": "Active", "category": "InProgress", "color": "007ACC" },
+          { "name": "Blocked", "category": "InProgress", "color": "CC293D" },
+          { "name": "Resolved", "category": "Resolved", "color": "FF9D00" },
+          { "name": "Completed", "category": "Completed", "color": "339933" },
+          { "name": "Removed", "category": "Removed", "color": "FFFFFF" }
+        ]
+      },
+      {
+        "name": "Spike",
+        "referenceName": "Custom.Spike",
+        "color": "8A8886",
+        "custom": true,
+        "states": [
+          { "name": "New", "category": "Proposed", "color": "B2B2B2" },
+          { "name": "Active", "category": "InProgress", "color": "007ACC" },
+          { "name": "Completed", "category": "Completed", "color": "339933" },
+          { "name": "Removed", "category": "Removed", "color": "FFFFFF" }
+        ]
+      },
+      {
+        "name": "External Dependency",
+        "referenceName": "Custom.ExternalDependency",
+        "color": "AF4B00",
+        "custom": true,
+        "states": [
+          { "name": "New", "category": "Proposed", "color": "B2B2B2" },
+          { "name": "Blocked", "category": "InProgress", "color": "CC293D" },
+          { "name": "Completed", "category": "Completed", "color": "339933" },
+          { "name": "Removed", "category": "Removed", "color": "FFFFFF" }
+        ]
+      },
+      {
+        "name": "Task",
+        "referenceName": "Microsoft.VSTS.WorkItemTypes.Task",
+        "color": "F2CB1D",
+        "custom": false,
+        "states": [
+          { "name": "New", "category": "Proposed", "color": "B2B2B2" },
+          { "name": "Active", "category": "InProgress", "color": "007ACC" },
+          { "name": "Closed", "category": "Completed", "color": "339933" },
+          { "name": "Removed", "category": "Removed", "color": "FFFFFF" }
+        ]
+      }
+    ],
+    "backlogs": {
+      "portfolio": [
+        { "name": "Initiatives", "rank": 4, "types": ["Initiative"], "category": "Custom.InitiativeCategory" },
+        { "name": "Epics", "rank": 3, "types": ["Epic"], "category": "Microsoft.EpicCategory" },
+        { "name": "Features", "rank": 2, "types": ["Feature"], "category": "Microsoft.FeatureCategory" }
+      ],
+      "requirement": {
+        "name": "Stories",
+        "rank": 1,
+        "types": ["User Story", "Spike", "External Dependency"],
+        "category": "Microsoft.RequirementCategory"
+      },
+      "task": { "name": "Tasks", "rank": 0, "types": ["Task"], "category": "Microsoft.TaskCategory" }
+    },
+    "fields": [
+      { "referenceName": "System.Id", "name": "ID", "type": "integer" },
+      { "referenceName": "System.TeamProject", "name": "Team Project", "type": "string" },
+      { "referenceName": "System.Title", "name": "Title", "type": "string" },
+      { "referenceName": "System.WorkItemType", "name": "Work Item Type", "type": "string" },
+      { "referenceName": "System.State", "name": "State", "type": "string" },
+      { "referenceName": "System.IterationPath", "name": "Iteration Path", "type": "treePath" },
+      { "referenceName": "System.Tags", "name": "Tags", "type": "plainText" },
+      { "referenceName": "System.AssignedTo", "name": "Assigned To", "type": "identity" },
+      { "referenceName": "Microsoft.VSTS.Common.Priority", "name": "Priority", "type": "integer" },
+      { "referenceName": "Microsoft.VSTS.Scheduling.StoryPoints", "name": "Story Points", "type": "double" },
+      { "referenceName": "Custom.RiskLevel", "name": "Risk Level", "type": "string" }
+    ],
+    "linkTypes": [
+      { "referenceName": "System.LinkTypes.Hierarchy-Forward", "name": "Child", "topology": "tree", "reverse": "System.LinkTypes.Hierarchy-Reverse" },
+      { "referenceName": "System.LinkTypes.Hierarchy-Reverse", "name": "Parent", "topology": "tree", "reverse": "System.LinkTypes.Hierarchy-Forward" },
+      { "referenceName": "System.LinkTypes.Dependency-Forward", "name": "Successor", "topology": "dependency", "reverse": "System.LinkTypes.Dependency-Reverse" },
+      { "referenceName": "System.LinkTypes.Dependency-Reverse", "name": "Predecessor", "topology": "dependency", "reverse": "System.LinkTypes.Dependency-Forward" },
+      { "referenceName": "System.LinkTypes.Related", "name": "Related", "topology": "network", "reverse": "System.LinkTypes.Related" }
+    ]
+  },
+  "iterations": [
+    { "path": "Atlas\\Sprint 1", "start": "2026-01-05T00:00:00Z", "finish": "2026-01-16T00:00:00Z" },
+    { "path": "Atlas\\Sprint 2", "start": "2026-01-19T00:00:00Z", "finish": "2026-01-30T00:00:00Z" },
+    { "path": "Atlas\\Sprint 3", "start": "2026-02-02T00:00:00Z", "finish": "2026-02-13T00:00:00Z" },
+    { "path": "Atlas\\Sprint 4", "start": "2026-02-16T00:00:00Z", "finish": "2026-02-27T00:00:00Z" },
+    { "path": "Atlas\\Later", "start": null, "finish": null }
+  ],
+  "items": [
+    { "key": "I1", "type": "Initiative", "title": "Self-service onboarding", "state": "Active", "parent": null, "iteration": "Atlas", "tags": [], "points": null, "priority": 1, "assignee": "Morgan Example" },
+    { "key": "I2", "type": "Initiative", "title": "Reporting platform", "state": "New", "parent": null, "iteration": "Atlas", "tags": ["q2"], "points": null, "priority": 2, "assignee": null },
+
+    { "key": "E1", "type": "Epic", "title": "Account creation flow", "state": "Active", "parent": "I1", "iteration": "Atlas", "tags": [], "points": null, "priority": 1, "assignee": "Morgan Example" },
+    { "key": "E2", "type": "Epic", "title": "Identity verification", "state": "New", "parent": "I1", "iteration": "Atlas", "tags": ["compliance"], "points": null, "priority": 2, "assignee": "Riley Sample" },
+    { "key": "E3", "type": "Epic", "title": "Data warehouse feed", "state": "Active", "parent": "I2", "iteration": "Atlas", "tags": [], "points": null, "priority": 2, "assignee": "Riley Sample" },
+    { "key": "E4", "type": "Epic", "title": "Legacy export retirement", "state": "Removed", "parent": "I2", "iteration": "Atlas", "tags": [], "points": null, "priority": 4, "assignee": null },
+
+    { "key": "F1", "type": "Feature", "title": "Sign-up form", "state": "Completed", "parent": "E1", "iteration": "Atlas\\Sprint 1", "tags": [], "points": null, "priority": 1, "assignee": "Sam Placeholder" },
+    { "key": "F2", "type": "Feature", "title": "Email confirmation", "state": "Active", "parent": "E1", "iteration": "Atlas\\Sprint 2", "tags": [], "points": null, "priority": 1, "assignee": "Sam Placeholder" },
+    { "key": "F3", "type": "Feature", "title": "Document upload", "state": "Ready for Work", "parent": "E2", "iteration": "Atlas\\Sprint 2", "tags": ["compliance"], "points": null, "priority": 2, "assignee": "Riley Sample" },
+    { "key": "F4", "type": "Feature", "title": "Manual review queue", "state": "Blocked", "parent": "E2", "iteration": "Atlas\\Sprint 3", "tags": ["compliance", "blocked-external"], "points": null, "priority": 2, "assignee": "Riley Sample" },
+    { "key": "F5", "type": "Feature", "title": "Nightly extract", "state": "Active", "parent": "E3", "iteration": "Atlas\\Sprint 3", "tags": [], "points": null, "priority": 2, "assignee": "Jordan Dummy" },
+    { "key": "F6", "type": "Feature", "title": "Schema versioning", "state": "New", "parent": "E3", "iteration": "Atlas\\Sprint 4", "tags": [], "points": null, "priority": 3, "assignee": null },
+    { "key": "F7", "type": "Feature", "title": "Usage dashboard", "state": "New", "parent": "I2", "iteration": "Atlas\\Later", "tags": ["level-skip"], "points": null, "priority": 3, "assignee": null },
+    { "key": "F8", "type": "Feature", "title": "Audit trail", "state": "New", "parent": null, "iteration": "Atlas", "tags": ["orphan"], "points": null, "priority": 3, "assignee": null },
+
+    { "key": "S1", "type": "User Story", "title": "Validate email address format", "state": "Completed", "parent": "F1", "iteration": "Atlas\\Sprint 1", "tags": [], "points": 3, "priority": 1, "assignee": "Sam Placeholder" },
+    { "key": "S2", "type": "User Story", "title": "Show password strength", "state": "Completed", "parent": "F1", "iteration": "Atlas\\Sprint 1", "tags": [], "points": 2, "priority": 2, "assignee": "Jordan Dummy" },
+    { "key": "S3", "type": "User Story", "title": "Send confirmation email", "state": "Active", "parent": "F2", "iteration": "Atlas\\Sprint 2", "tags": [], "points": 5, "priority": 1, "assignee": "Sam Placeholder" },
+    { "key": "S4", "type": "User Story", "title": "Resend link after expiry", "state": "Ready for Work", "parent": "F2", "iteration": "Atlas\\Sprint 2", "tags": [], "points": 3, "priority": 2, "assignee": null },
+    { "key": "S5", "type": "Spike", "title": "Compare upload size limits", "state": "Completed", "parent": "F3", "iteration": "Atlas\\Sprint 1", "tags": [], "points": 1, "priority": 2, "assignee": "Riley Sample" },
+    { "key": "S6", "type": "User Story", "title": "Upload identity document", "state": "Ready for Work", "parent": "F3", "iteration": "Atlas\\Sprint 2", "tags": ["compliance"], "points": 8, "priority": 2, "assignee": null },
+    { "key": "S7", "type": "External Dependency", "title": "Verification provider sandbox access", "state": "Blocked", "parent": "F4", "iteration": "Atlas\\Sprint 3", "tags": ["vendor"], "points": null, "priority": 1, "assignee": "Riley Sample" },
+    { "key": "S8", "type": "User Story", "title": "Reviewer approves a document", "state": "Blocked", "parent": "F4", "iteration": "Atlas\\Sprint 3", "tags": [], "points": 5, "priority": 2, "assignee": null },
+    { "key": "S9", "type": "User Story", "title": "Export accounts table", "state": "Active", "parent": "F5", "iteration": "Atlas\\Sprint 3", "tags": [], "points": 5, "priority": 2, "assignee": "Jordan Dummy" },
+    { "key": "S10", "type": "User Story", "title": "Retry failed extract", "state": "New", "parent": "F5", "iteration": "Atlas\\Sprint 4", "tags": [], "points": 3, "priority": 3, "assignee": null },
+    { "key": "S11", "type": "User Story", "title": "Version field in each record", "state": "New", "parent": "F6", "iteration": "Atlas\\Sprint 4", "tags": [], "points": null, "priority": 3, "assignee": null },
+    { "key": "S12", "type": "User Story", "title": "Drop deprecated columns", "state": "Removed", "parent": "F6", "iteration": "Atlas\\Sprint 4", "tags": [], "points": 2, "priority": 4, "assignee": null },
+    { "key": "S13", "type": "User Story", "title": "Unparented clean-up story", "state": "New", "parent": null, "iteration": "Atlas", "tags": ["orphan"], "points": 1, "priority": 4, "assignee": null },
+
+    { "key": "T1", "type": "Task", "title": "Write email template", "state": "Closed", "parent": "S3", "iteration": "Atlas\\Sprint 2", "tags": [], "points": null, "priority": 2, "assignee": "Sam Placeholder" },
+    { "key": "T2", "type": "Task", "title": "Configure mail relay", "state": "Active", "parent": "S3", "iteration": "Atlas\\Sprint 2", "tags": [], "points": null, "priority": 2, "assignee": "Jordan Dummy" }
+  ],
+  "dependencies": [
+    { "predecessor": "F3", "successor": "F4" },
+    { "predecessor": "S7", "successor": "S8" },
+    { "predecessor": "F5", "successor": "F6" }
+  ]
+}

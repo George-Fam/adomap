@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Only the application's own commands. No shell, no file system access, no opener from the page.",
+  "windows": ["main"],
+  "permissions": ["allow-get-state", "allow-refresh", "allow-save-settings", "allow-detect-profile", "allow-save-profile", "allow-list-presets", "allow-clear-token", "allow-open-item"]
+}
