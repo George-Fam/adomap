@@ -268,3 +268,26 @@
   stroke-width: 2;
   opacity: 1;
 }
+
+.map-levels {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.map-level {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.map-level select {
+  padding: 0.2rem 0.4rem;
+  border: 1px solid var(--map-line);
+  border-radius: 4px;
+  background: var(--map-surface);
+  color: inherit;
+  font: inherit;
+}
+.map-level select:focus-visible {
+  outline: 2px solid var(--map-hl);
+  outline-offset: 1px;
+}

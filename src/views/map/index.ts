@@ -1,6 +1,6 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import type { MapColumn, MapModel } from '../../domain/mapModel';
+import { visibleLevels, type MapColumn, type MapModel } from '../../domain/mapModel';
 import '../../styles/map.css';
 import { arrowPath, dependencyChain, hexColor, matchesFilters, type Box, type Edge, type Filters } from './helpers';
 
@@ -34,7 +34,7 @@ export function renderMap(
   container: HTMLElement,
   model: MapModel,
   profile: Profile,
-  actions: { openItem(id: number): void },
+  actions: { openItem(id: number): void; setLevels?(group: number, card: number): void },
 ): void {
   cleanups.get(container)?.();
   cleanups.delete(container);
@@ -46,8 +46,14 @@ export function renderMap(
 
   const total = m.groups.reduce((n, g) => n + g.cells.reduce((k, c) => k + c.length, 0), 0);
   const hasIterations = m.columns.some((c) => c.path !== null);
+  const levels = levelPicker(profile, m.groupLevel, m.cardLevel, actions.setLevels);
   if (total === 0) {
-    root.append(el('p', 'map-empty', 'No items to show. Refresh, or check the profile levels and hidden types.'));
+    const bar = el('div', 'map-toolbar');
+    bar.append(levels);
+    root.append(
+      bar,
+      el('p', 'map-empty', 'No items to show at these levels. Pick other levels, Refresh, or check the profile.'),
+    );
     return;
   }
 
@@ -69,7 +75,7 @@ export function renderMap(
   closedLabel.append(closed, el('span', undefined, 'Show completed and removed'));
   const count = el('span', 'map-count');
   count.setAttribute('role', 'status');
-  bar.append(search, closedLabel, count);
+  bar.append(levels, search, closedLabel, count);
   root.append(bar);
   if (!hasIterations) {
     root.append(el('p', 'map-note', 'The project has no iterations; every card is in the Unplanned column.'));
@@ -280,4 +286,46 @@ export function renderMap(
   });
 
   applyFilters();
+}
+
+/**
+ * "Rows" and "Cards" selects over the visible levels. Cards offer only the row level and the levels
+ * below it; picking the row level itself shows one flat row.
+ */
+function levelPicker(
+  profile: Profile,
+  groupLevel: number,
+  cardLevel: number,
+  setLevels: ((group: number, card: number) => void) | undefined,
+): HTMLElement {
+  const visible = visibleLevels(profile);
+  const wrap = el('div', 'map-levels');
+  const select = (label: string, options: number[], value: number): HTMLSelectElement => {
+    const lab = el('label', 'map-level');
+    const sel = el('select');
+    for (const i of options) {
+      const o = el('option', undefined, profile.levels[i]?.name ?? `Level ${i + 1}`);
+      o.value = String(i);
+      o.selected = i === value;
+      sel.append(o);
+    }
+    sel.disabled = !setLevels || options.length < 2;
+    lab.append(el('span', undefined, label), sel);
+    wrap.append(lab);
+    return sel;
+  };
+  const rows = select('Rows', visible, groupLevel);
+  const cards = select(
+    'Cards',
+    visible.filter((i) => i >= groupLevel),
+    cardLevel,
+  );
+  rows.addEventListener('change', () => {
+    const g = Number(rows.value);
+    // Keep the card level if it is still at or below the rows; else take the next level down.
+    const c = cardLevel >= g ? cardLevel : (visible.find((i) => i > g) ?? g);
+    setLevels?.(g, c);
+  });
+  cards.addEventListener('change', () => setLevels?.(groupLevel, Number(cards.value)));
+  return wrap;
 }
