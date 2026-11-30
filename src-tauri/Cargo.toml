@@ -33,6 +33,8 @@ ts-rs = "12"
 # HTTP client; default TLS is rustls with rustls-platform-verifier (OS trust store).
 reqwest = "0.13"
 base64 = "0.23"
+# Same rustls as reqwest; only to classify TLS errors by type.
+rustls = { version = "0.23", default-features = false }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }

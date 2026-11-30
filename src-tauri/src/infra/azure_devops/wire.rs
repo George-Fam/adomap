@@ -209,6 +209,12 @@ pub struct RelationAttributes {
     pub topology: Option<String>,
     #[serde(default)]
     pub enabled: Option<bool>,
+    /// Which end of a directed pair this is.
+    #[serde(default)]
+    pub is_forward: Option<bool>,
+    /// Reference name of the other end of the pair.
+    #[serde(default)]
+    pub opposite_end_reference_name: Option<String>,
 }
 
 /// `GET {project}/_apis/wit/classificationnodes/Iterations?$depth=N`. Not a `List`: a tree.

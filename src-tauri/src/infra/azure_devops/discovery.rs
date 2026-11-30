@@ -1,19 +1,1294 @@
 //! Process discovery (wave 1, `discovery` worker). Fallback chain: backlog configuration,
 //! type categories, levels inferred from parent links (`domain::infer`), then the closest
 //! preset. Each fallback and each mismatch becomes a `DetectionNote`; nothing is hard-coded.
-use crate::domain::error::{AppError, ErrorCode};
-use crate::domain::profile::{Detection, Profile};
-use crate::domain::settings::Settings;
+//!
+//! Type, state, field and link names come from the server or from the presets (data). The only
+//! literals are REST API vocabulary: state category names, the `Effort` backlog field role, the
+//! `dependency` topology, the `workItemLink` usage and the WIQL link type pseudo-field.
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::transport::Transport;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+
+use crate::domain::error::{AppError, ErrorCode};
+use crate::domain::infer::{check_levels, infer_levels, ParentPair};
+use crate::domain::profile::{
+    DependencyLink, Detection, DetectionNote, FieldMap, Level, LinkMap, NoteSeverity, Profile,
+    ProfileOrigin, StateDef, TypeDef, PROFILE_FORMAT,
+};
+use crate::domain::settings::Settings;
+use crate::domain::work_item::StateCategory;
+
+use super::transport::{PostEndpoint, Scope, Transport};
+use super::wire;
+
+/// Most parent links read to infer or cross-check levels.
+const LINK_SAMPLE_CAP: usize = 2000;
+/// `workitemsbatch` accepts at most 200 IDs.
+const BATCH_SIZE: usize = 200;
+/// `backlogFields.typeFields` role of the field the backlog uses as effort (points).
+const EFFORT_ROLE: &str = "Effort";
+/// Relation type topology of predecessor/successor links.
+const DEPENDENCY_TOPOLOGY: &str = "dependency";
+/// Relation type usage of links between work items.
+const WORK_ITEM_LINK_USAGE: &str = "workItemLink";
+/// WIQL pseudo-field holding a link's type in `FROM WorkItemLinks` queries.
+const WIQL_LINK_TYPE: &str = "System.Links.LinkType";
 
 pub async fn detect<T: Transport>(
-    _transport: &T,
-    _settings: &Settings,
-    _presets: &[Profile],
+    transport: &T,
+    settings: &Settings,
+    presets: &[Profile],
 ) -> Result<Detection, AppError> {
-    Err(AppError::new(
-        ErrorCode::NotImplemented,
-        "Process detection is not implemented yet.",
+    let mut notes = Notes::default();
+
+    // Types first: required, and a wrong project fails here with the server's error.
+    let mut types = load_types(transport, &mut notes).await?;
+    let known: BTreeSet<String> = types.iter().map(|t| t.name.clone()).collect();
+
+    let preset = closest_preset(presets, &known).ok_or_else(|| {
+        AppError::new(
+            ErrorCode::Unexpected,
+            "No preset is available to take the system fields from.",
+        )
+    })?;
+    let overlap = preset
+        .types
+        .iter()
+        .filter(|t| known.contains(&t.name))
+        .count();
+    if overlap == 0 {
+        notes.warn(format!(
+            "No preset shares a type with the server; system fields and the parent link are taken from {} unverified.",
+            preset.name
+        ));
+    } else {
+        notes.info(format!(
+            "Closest preset: {} ({overlap} shared types); system fields and the parent link are taken from it.",
+            preset.name
+        ));
+    }
+
+    let server_fields = match soft(get_json::<wire::List<wire::Field>, _>(
+        transport,
+        &Scope::Project,
+        "wit/fields",
+        &[],
     ))
+    .await?
+    {
+        Ok(list) => Some(
+            list.value
+                .into_iter()
+                .map(|f| f.reference_name)
+                .collect::<BTreeSet<_>>(),
+        ),
+        Err(e) => {
+            notes.warn(format!(
+                "Fields could not be listed ({}); points and priority fields are left unset.",
+                e.message
+            ));
+            None
+        }
+    };
+
+    let relation_types = match soft(get_json::<wire::List<wire::RelationType>, _>(
+        transport,
+        &Scope::Collection,
+        "wit/workitemrelationtypes",
+        &[],
+    ))
+    .await?
+    {
+        Ok(list) => Some(list.value),
+        Err(e) => {
+            notes.warn(format!(
+                "Link types could not be listed ({}); links are taken from {} unverified.",
+                e.message, preset.name
+            ));
+            None
+        }
+    };
+    let links = link_map(preset, presets, relation_types.as_deref(), &mut notes);
+    let parent_opposite = relation_types.as_deref().and_then(|rels| {
+        rels.iter()
+            .find(|r| r.reference_name == links.parent)
+            .and_then(|r| r.attributes.opposite_end_reference_name.clone())
+    });
+
+    let backlog = load_backlog(transport, settings, &mut notes).await?;
+    let sample = match soft(sample_parent_pairs(
+        transport,
+        &preset.fields,
+        &links.parent,
+        parent_opposite.as_deref(),
+    ))
+    .await?
+    {
+        Ok((pairs, total)) => {
+            if total > pairs.len() {
+                notes.info(format!("Parent links sampled: {} of {total}.", pairs.len()));
+            }
+            Some(pairs)
+        }
+        Err(e) => {
+            notes.warn(format!(
+                "Parent links could not be sampled ({}); levels are not cross-checked with the data.",
+                e.message
+            ));
+            None
+        }
+    };
+    let pairs = sample.as_deref().unwrap_or(&[]);
+
+    // Levels: backlog configuration, type categories, parent links, closest preset.
+    let mut levels = Vec::new();
+    if let Some(cfg) = &backlog {
+        levels = backlog_levels(cfg, &known, &mut notes);
+        if levels.is_empty() {
+            notes.warn("The backlog configuration has no visible level with a known type.");
+        } else {
+            notes.info("Levels from the backlog configuration.");
+        }
+        apply_mapped_states(&mut types, &cfg.work_item_type_mapped_states, &mut notes);
+    }
+    if levels.is_empty() {
+        levels = category_levels(transport, &types, pairs, preset, &mut notes).await?;
+    }
+    if levels.is_empty() {
+        levels = keep_known(infer_levels(pairs), &known);
+        if !levels.is_empty() {
+            notes.warn("Levels inferred from parent links in the data; review them.");
+        }
+    }
+    if levels.is_empty() {
+        levels = keep_known(preset.levels.clone(), &known);
+        if levels.is_empty() {
+            notes.warn(format!(
+                "No levels could be determined, not even from {}; add them by hand.",
+                preset.name
+            ));
+        } else {
+            notes.warn(format!(
+                "Levels taken from {}: the server gave no backlog configuration, type categories or parent links.",
+                preset.name
+            ));
+        }
+    }
+
+    match &sample {
+        Some(p) if p.is_empty() => notes.info("No parent links found to cross-check the levels."),
+        Some(p) => {
+            let mismatches = check_levels(&levels, p);
+            if mismatches.is_empty() {
+                notes.info(format!(
+                    "Levels match the {} sampled parent links.",
+                    p.len()
+                ));
+            }
+            notes.0.extend(mismatches);
+        }
+        None => {}
+    }
+
+    let effort = backlog
+        .as_ref()
+        .and_then(|b| b.backlog_fields.as_ref())
+        .and_then(|f| f.type_fields.get(EFFORT_ROLE))
+        .cloned();
+    let fields = field_map(preset, presets, server_fields.as_ref(), effort, &mut notes);
+
+    let hidden_types = preset
+        .hidden_types
+        .iter()
+        .filter(|t| known.contains(*t))
+        .cloned()
+        .collect();
+
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Ok(Detection {
+        profile: Profile {
+            format: PROFILE_FORMAT,
+            name: format!("Detected from {}", settings.project),
+            origin: ProfileOrigin::Detected { at },
+            levels,
+            types,
+            hidden_types,
+            hidden_states: Vec::new(),
+            links,
+            fields,
+            wiql_filter: String::new(),
+        },
+        notes: notes.0,
+    })
+}
+
+#[derive(Default)]
+struct Notes(Vec<DetectionNote>);
+
+impl Notes {
+    fn info(&mut self, message: impl Into<String>) {
+        self.push(NoteSeverity::Info, message.into());
+    }
+    fn warn(&mut self, message: impl Into<String>) {
+        self.push(NoteSeverity::Warning, message.into());
+    }
+    fn push(&mut self, severity: NoteSeverity, message: String) {
+        self.0.push(DetectionNote { severity, message });
+    }
+}
+
+/// Errors worth falling back from: the server answered but would not or could not serve this
+/// resource. Network, TLS and authentication errors stop detection instead.
+fn recoverable(e: &AppError) -> bool {
+    matches!(
+        e.code,
+        ErrorCode::Forbidden
+            | ErrorCode::NotFound
+            | ErrorCode::Server
+            | ErrorCode::Unexpected
+            | ErrorCode::InvalidInput
+    )
+}
+
+/// Outer `Err`: stop detection. Inner `Err`: fall back.
+async fn soft<T>(
+    f: impl std::future::Future<Output = Result<T, AppError>>,
+) -> Result<Result<T, AppError>, AppError> {
+    match f.await {
+        Err(e) if !recoverable(&e) => Err(e),
+        r => Ok(r),
+    }
+}
+
+async fn get_json<R: DeserializeOwned, T: Transport>(
+    transport: &T,
+    scope: &Scope,
+    resource: &str,
+    query: &[(&str, &str)],
+) -> Result<R, AppError> {
+    let body = transport.get(scope, resource, query).await?;
+    parse(&body, resource)
+}
+
+fn parse<R: DeserializeOwned>(body: &[u8], what: &str) -> Result<R, AppError> {
+    serde_json::from_slice(body).map_err(|e| {
+        AppError::new(
+            ErrorCode::Unexpected,
+            format!("Unexpected response from {what}: {e}"),
+        )
+    })
+}
+
+/// Percent-encodes one path segment (everything but RFC 3986 unreserved characters).
+fn encode_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn parse_category(s: &str) -> Option<StateCategory> {
+    match s.to_ascii_lowercase().replace([' ', '_'], "").as_str() {
+        "proposed" => Some(StateCategory::Proposed),
+        "inprogress" => Some(StateCategory::InProgress),
+        "resolved" => Some(StateCategory::Resolved),
+        "completed" => Some(StateCategory::Completed),
+        "removed" => Some(StateCategory::Removed),
+        _ => None,
+    }
+}
+
+/// Enabled types with colours and states (per-type states endpoint when the list has none).
+async fn load_types<T: Transport>(
+    transport: &T,
+    notes: &mut Notes,
+) -> Result<Vec<TypeDef>, AppError> {
+    let list: wire::List<wire::WorkItemType> =
+        get_json(transport, &Scope::Project, "wit/workitemtypes", &[]).await?;
+    let mut types = Vec::new();
+    let mut unknown = BTreeSet::new();
+    let mut disabled = 0;
+    for wt in list.value {
+        if wt.is_disabled {
+            disabled += 1;
+            continue;
+        }
+        let mut states = wt.states;
+        if states.is_empty() {
+            let resource = format!("wit/workitemtypes/{}/states", encode_segment(&wt.name));
+            match soft(get_json::<wire::List<wire::WorkItemStateColor>, _>(
+                transport,
+                &Scope::Project,
+                &resource,
+                &[],
+            ))
+            .await?
+            {
+                Ok(l) => states = l.value,
+                Err(e) => notes.warn(format!(
+                    "States of {} could not be read ({}); add them by hand.",
+                    wt.name, e.message
+                )),
+            }
+        }
+        let states = states
+            .into_iter()
+            .map(|s| {
+                let category = s.category.as_deref().and_then(parse_category);
+                if category.is_none() {
+                    unknown.insert(format!("{} / {}", wt.name, s.name));
+                }
+                StateDef {
+                    name: s.name,
+                    category: category.unwrap_or_default(),
+                    color: s.color.unwrap_or_default(),
+                }
+            })
+            .collect();
+        types.push(TypeDef {
+            name: wt.name,
+            color: wt.color.unwrap_or_default(),
+            states,
+        });
+    }
+    if disabled > 0 {
+        notes.info(format!("{disabled} disabled type(s) left out."));
+    }
+    if !unknown.is_empty() {
+        notes.warn(format!(
+            "States without a known category, set to proposed: {}.",
+            unknown.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if types.is_empty() {
+        return Err(AppError::new(
+            ErrorCode::Unexpected,
+            "The server lists no enabled work item types for this project.",
+        ));
+    }
+    Ok(types)
+}
+
+/// The preset sharing the most type names with the server; the first one on a tie.
+fn closest_preset<'a>(presets: &'a [Profile], known: &BTreeSet<String>) -> Option<&'a Profile> {
+    let mut best: Option<(&Profile, usize)> = None;
+    for p in presets {
+        let n = p.types.iter().filter(|t| known.contains(&t.name)).count();
+        if best.is_none_or(|(_, b)| n > b) {
+            best = Some((p, n));
+        }
+    }
+    best.map(|(p, _)| p)
+}
+
+fn keep_known(levels: Vec<Level>, known: &BTreeSet<String>) -> Vec<Level> {
+    levels
+        .into_iter()
+        .map(|l| Level {
+            name: l.name,
+            types: l.types.into_iter().filter(|t| known.contains(t)).collect(),
+        })
+        .filter(|l| !l.types.is_empty())
+        .collect()
+}
+
+/// Project, then its default team, then that team's backlog configuration. Without a team
+/// the project-scoped route is tried (the server is expected to use the default team).
+async fn load_backlog<T: Transport>(
+    transport: &T,
+    settings: &Settings,
+    notes: &mut Notes,
+) -> Result<Option<wire::BacklogConfiguration>, AppError> {
+    let resource = format!("projects/{}", encode_segment(&settings.project));
+    let team = match soft(get_json::<wire::Project, _>(
+        transport,
+        &Scope::Collection,
+        &resource,
+        &[],
+    ))
+    .await?
+    {
+        Ok(p) => p.default_team,
+        Err(e) => {
+            notes.warn(format!(
+                "The project could not be read ({}); trying the backlog configuration without a team.",
+                e.message
+            ));
+            None
+        }
+    };
+    let scope = match &team {
+        Some(t) => Scope::Team(t.name.clone()),
+        None => Scope::Project,
+    };
+    match soft(get_json::<wire::BacklogConfiguration, _>(
+        transport,
+        &scope,
+        "work/backlogconfiguration",
+        &[],
+    ))
+    .await?
+    {
+        Ok(cfg) => {
+            if let Some(t) = &team {
+                notes.info(format!("Backlog configuration of team {}.", t.name));
+            }
+            Ok(Some(cfg))
+        }
+        Err(e) => {
+            notes.warn(format!(
+                "The backlog configuration is unavailable ({}); falling back to type categories.",
+                e.message
+            ));
+            Ok(None)
+        }
+    }
+}
+
+/// Portfolio backlogs by rank (highest first), then requirements, then tasks. Hidden backlogs
+/// and unknown or disabled types are left out; a type is kept in its first level only.
+fn backlog_levels(
+    cfg: &wire::BacklogConfiguration,
+    known: &BTreeSet<String>,
+    notes: &mut Notes,
+) -> Vec<Level> {
+    let mut portfolio: Vec<&wire::BacklogLevel> = cfg.portfolio_backlogs.iter().collect();
+    portfolio.sort_by_key(|b| std::cmp::Reverse(b.rank));
+    let all = portfolio
+        .into_iter()
+        .chain(cfg.requirement_backlog.as_ref())
+        .chain(cfg.task_backlog.as_ref());
+    let mut used = BTreeSet::new();
+    let mut hidden = Vec::new();
+    let mut unknown = BTreeSet::new();
+    let mut levels = Vec::new();
+    for b in all {
+        if b.is_hidden {
+            hidden.push(b.name.clone());
+            continue;
+        }
+        let mut types = Vec::new();
+        for t in &b.work_item_types {
+            if !known.contains(&t.name) {
+                unknown.insert(t.name.clone());
+            } else if used.insert(t.name.clone()) {
+                types.push(t.name.clone());
+            }
+        }
+        if !types.is_empty() {
+            levels.push(Level {
+                name: b.name.clone(),
+                types,
+            });
+        }
+    }
+    if !hidden.is_empty() {
+        notes.info(format!("Hidden backlogs left out: {}.", hidden.join(", ")));
+    }
+    if !unknown.is_empty() {
+        notes.warn(format!(
+            "Backlog types that are disabled or not listed, left out: {}.",
+            unknown.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    levels
+}
+
+/// The backlog configuration's state categories win over the type list's.
+fn apply_mapped_states(
+    types: &mut [TypeDef],
+    mapped: &[wire::TypeMappedStates],
+    notes: &mut Notes,
+) {
+    let mut unknown = BTreeSet::new();
+    for m in mapped {
+        let Some(t) = types.iter_mut().find(|t| t.name == m.work_item_type_name) else {
+            continue;
+        };
+        for (state, cat) in &m.states {
+            let Some(category) = parse_category(cat) else {
+                unknown.insert(format!("{} / {state}: {cat}", t.name));
+                continue;
+            };
+            match t.states.iter_mut().find(|s| &s.name == state) {
+                Some(s) => s.category = category,
+                None => t.states.push(StateDef {
+                    name: state.clone(),
+                    category,
+                    color: String::new(),
+                }),
+            }
+        }
+    }
+    if !unknown.is_empty() {
+        notes.warn(format!(
+            "Unknown state categories in the backlog configuration, ignored: {}.",
+            unknown.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+}
+
+/// Levels from type categories. Categories group types; their order comes from the sampled
+/// parent links, or else from the closest preset's levels. Empty when neither orders them.
+async fn category_levels<T: Transport>(
+    transport: &T,
+    types: &[TypeDef],
+    pairs: &[ParentPair],
+    preset: &Profile,
+    notes: &mut Notes,
+) -> Result<Vec<Level>, AppError> {
+    let cats = match soft(get_json::<wire::List<wire::WorkItemTypeCategory>, _>(
+        transport,
+        &Scope::Project,
+        "wit/workitemtypecategories",
+        &[],
+    ))
+    .await?
+    {
+        Ok(l) => l.value,
+        Err(e) => {
+            notes.warn(format!(
+                "Type categories are unavailable ({}); falling back to parent links.",
+                e.message
+            ));
+            return Ok(Vec::new());
+        }
+    };
+    // Each known type in its first category; categories in server order, by reference name.
+    let mut cat_of: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut groups: Vec<(&wire::WorkItemTypeCategory, Vec<String>)> = Vec::new();
+    for c in &cats {
+        let mut members = Vec::new();
+        for t in types {
+            if c.work_item_types.iter().any(|r| r.name == t.name)
+                && !cat_of.contains_key(t.name.as_str())
+            {
+                cat_of.insert(&t.name, &c.reference_name);
+                members.push(t.name.clone());
+            }
+        }
+        if !members.is_empty() {
+            groups.push((c, members));
+        }
+    }
+    let group_of = |reference: &str| groups.iter().find(|(c, _)| c.reference_name == reference);
+
+    let cat_pairs: Vec<ParentPair> = pairs
+        .iter()
+        .filter_map(|p| {
+            Some(ParentPair {
+                child_type: cat_of.get(p.child_type.as_str())?.to_string(),
+                parent_type: cat_of.get(p.parent_type.as_str())?.to_string(),
+            })
+        })
+        .collect();
+
+    let levels: Vec<Level> = if !cat_pairs.is_empty() {
+        infer_levels(&cat_pairs)
+            .into_iter()
+            .map(|l| {
+                let found: Vec<_> = l.types.iter().filter_map(|r| group_of(r)).collect();
+                Level {
+                    name: found
+                        .iter()
+                        .map(|(c, _)| c.name.clone())
+                        .collect::<Vec<_>>()
+                        .join(" / "),
+                    types: found.iter().flat_map(|(_, m)| m.clone()).collect(),
+                }
+            })
+            .collect()
+    } else {
+        let mut ranked: Vec<(usize, Level)> = groups
+            .iter()
+            .filter_map(|(c, members)| {
+                let rank = members.iter().filter_map(|t| preset.level_of(t)).min()?;
+                Some((
+                    rank,
+                    Level {
+                        name: c.name.clone(),
+                        types: members.clone(),
+                    },
+                ))
+            })
+            .collect();
+        ranked.sort_by_key(|(r, _)| *r);
+        ranked.into_iter().map(|(_, l)| l).collect()
+    };
+    if levels.is_empty() {
+        notes.warn("Type categories give no levels; falling back to parent links.");
+    } else if cat_pairs.is_empty() {
+        notes.warn(format!(
+            "Levels from type categories, ordered like {}; review them.",
+            preset.name
+        ));
+    } else {
+        notes.warn("Levels from type categories, ordered by parent links; review them.");
+    }
+    Ok(levels)
+}
+
+/// Parent links (child type, parent type) from a WIQL link query and a batch read of the
+/// items' types. Returns the sample, capped, and the number of links the query returned.
+async fn sample_parent_pairs<T: Transport>(
+    transport: &T,
+    fields: &FieldMap,
+    parent: &str,
+    parent_opposite: Option<&str>,
+) -> Result<(Vec<ParentPair>, usize), AppError> {
+    let query = format!(
+        "SELECT [{id}] FROM WorkItemLinks WHERE [Source].[{project}] = @project AND [{WIQL_LINK_TYPE}] = '{link}' MODE (MustContain)",
+        id = fields.id,
+        project = fields.project,
+        link = parent.replace('\'', "''"),
+    );
+    let body = transport
+        .post(PostEndpoint::Wiql, &json!({ "query": query }))
+        .await?;
+    let wiql: wire::WiqlResponse = parse(&body, "wit/wiql")?;
+    let mut links: Vec<(u32, u32)> = Vec::new();
+    for r in &wiql.work_item_relations {
+        let (Some(rel), Some(s), Some(t)) = (&r.rel, &r.source, &r.target) else {
+            continue;
+        };
+        if rel == parent {
+            links.push((s.id, t.id));
+        } else if Some(rel.as_str()) == parent_opposite {
+            links.push((t.id, s.id));
+        }
+    }
+    let total = links.len();
+    links.truncate(LINK_SAMPLE_CAP);
+
+    let ids: Vec<u32> = links
+        .iter()
+        .flat_map(|&(c, p)| [c, p])
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut type_of: BTreeMap<u32, String> = BTreeMap::new();
+    for chunk in ids.chunks(BATCH_SIZE) {
+        let body = transport
+            .post(
+                PostEndpoint::WorkItemsBatch,
+                &json!({ "ids": chunk, "fields": [fields.item_type], "errorPolicy": "Omit" }),
+            )
+            .await?;
+        let batch: wire::List<Option<wire::WorkItem>> = parse(&body, "wit/workitemsbatch")?;
+        for item in batch.value.into_iter().flatten() {
+            if let Some(t) = item.fields.get(&fields.item_type).and_then(|v| v.as_str()) {
+                type_of.insert(item.id, t.to_string());
+            }
+        }
+    }
+    let pairs = links
+        .iter()
+        .filter_map(|(c, p)| {
+            Some(ParentPair {
+                child_type: type_of.get(c)?.clone(),
+                parent_type: type_of.get(p)?.clone(),
+            })
+        })
+        .collect();
+    Ok((pairs, total))
+}
+
+/// Parent link from the closest preset; dependency pairs from the server's relation types.
+fn link_map(
+    preset: &Profile,
+    presets: &[Profile],
+    rels: Option<&[wire::RelationType]>,
+    notes: &mut Notes,
+) -> LinkMap {
+    let Some(rels) = rels else {
+        return preset.links.clone();
+    };
+    let exists = |name: &str| rels.iter().any(|r| r.reference_name == name);
+    let parent = preset.links.parent.clone();
+    if !exists(&parent) {
+        notes.warn(format!(
+            "The parent link {parent} from {} is not among the server's link types.",
+            preset.name
+        ));
+    }
+    let dependencies = match server_dependency_pairs(rels) {
+        Some(d) => {
+            if d.is_empty() {
+                notes.info("The server has no dependency link types.");
+            } else {
+                notes.info("Dependency links paired from the server's link types.");
+            }
+            d
+        }
+        None => {
+            let mut out: Vec<DependencyLink> = Vec::new();
+            for d in std::iter::once(preset)
+                .chain(presets)
+                .flat_map(|p| &p.links.dependencies)
+            {
+                if exists(&d.forward) && exists(&d.reverse) && !out.contains(d) {
+                    out.push(d.clone());
+                }
+            }
+            notes.warn(format!(
+                "The server's dependency link types cannot be paired; using {} preset pair(s) that exist on the server.",
+                out.len()
+            ));
+            out
+        }
+    };
+    LinkMap {
+        parent,
+        dependencies,
+    }
+}
+
+/// Pairs dependency-topology link types through their opposite end and forward flag. `None`
+/// when any of them cannot be paired from the server's data.
+fn server_dependency_pairs(rels: &[wire::RelationType]) -> Option<Vec<DependencyLink>> {
+    let deps: Vec<&wire::RelationType> = rels
+        .iter()
+        .filter(|r| {
+            let a = &r.attributes;
+            a.topology.as_deref() == Some(DEPENDENCY_TOPOLOGY)
+                && a.usage.as_deref().is_none_or(|u| u == WORK_ITEM_LINK_USAGE)
+                && a.enabled != Some(false)
+        })
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for d in &deps {
+        if seen.contains(&d.reference_name) {
+            continue;
+        }
+        let opposite = d.attributes.opposite_end_reference_name.as_deref()?;
+        let other = deps.iter().find(|r| r.reference_name == opposite)?;
+        if other
+            .attributes
+            .opposite_end_reference_name
+            .as_deref()
+            .is_some_and(|o| o != d.reference_name)
+        {
+            return None;
+        }
+        let (fwd, rev) = match (d.attributes.is_forward, other.attributes.is_forward) {
+            (Some(true), f) if f != Some(true) => (d, other),
+            (f, Some(true)) if f != Some(true) => (other, d),
+            _ => return None,
+        };
+        seen.insert(d.reference_name.clone());
+        seen.insert(other.reference_name.clone());
+        out.push(DependencyLink {
+            forward: fwd.reference_name.clone(),
+            reverse: rev.reference_name.clone(),
+        });
+    }
+    Some(out)
+}
+
+/// System fields from the closest preset. Points: the backlog's effort field, else the first
+/// preset candidate the server has. Priority: the first preset candidate the server has.
+fn field_map(
+    preset: &Profile,
+    presets: &[Profile],
+    server: Option<&BTreeSet<String>>,
+    effort: Option<String>,
+    notes: &mut Notes,
+) -> FieldMap {
+    let mut f = preset.fields.clone();
+    let pick = |get: fn(&FieldMap) -> Option<&String>| -> Option<String> {
+        let server = server?;
+        std::iter::once(preset)
+            .chain(presets)
+            .filter_map(|p| get(&p.fields))
+            .find(|c| server.contains(*c))
+            .cloned()
+    };
+    f.points = match effort {
+        Some(e) => {
+            notes.info(format!("Points field from the backlog configuration: {e}."));
+            Some(e)
+        }
+        None => pick(|f| f.points.as_ref()),
+    };
+    f.priority = pick(|f| f.priority.as_ref());
+    if server.is_some() {
+        if f.points.is_none() {
+            notes.warn("No known points field exists on the server; set it by hand if needed.");
+        }
+        if f.priority.is_none() {
+            notes.warn("No known priority field exists on the server; set it by hand if needed.");
+        }
+    }
+    if let Some(server) = server {
+        let missing: Vec<&str> = [
+            &f.id,
+            &f.project,
+            &f.title,
+            &f.item_type,
+            &f.state,
+            &f.iteration,
+            &f.tags,
+            &f.assignee,
+        ]
+        .into_iter()
+        .filter(|n| !server.contains(*n))
+        .map(String::as_str)
+        .collect();
+        if !missing.is_empty() {
+            notes.warn(format!(
+                "System fields from {} not listed by the server: {}.",
+                preset.name,
+                missing.join(", ")
+            ));
+        }
+    }
+    f
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use serde_json::Value;
+
+    use super::*;
+
+    // Synthetic process: Alpha > Beta > Gamma, Delta beside Gamma, Leaf below.
+    const TYPE_FIELD: &str = "Ex.Type";
+    const PARENT: &str = "Ex.Links.Up";
+    const PARENT_OPP: &str = "Ex.Links.Down";
+
+    /// Serves canned JSON by (scope, resource); missing ones are 404. WIQL and batch are
+    /// answered from `links` and `item_types`.
+    #[derive(Default)]
+    struct FakeTransport {
+        gets: HashMap<(String, String), Result<Value, ErrorCode>>,
+        links: Vec<(u32, u32)>,
+        item_types: HashMap<u32, String>,
+    }
+
+    fn scope_key(s: &Scope) -> String {
+        match s {
+            Scope::Collection => "collection".into(),
+            Scope::Project => "project".into(),
+            Scope::Team(t) => format!("team:{t}"),
+        }
+    }
+
+    impl FakeTransport {
+        fn with(mut self, scope: Scope, resource: &str, body: Result<Value, ErrorCode>) -> Self {
+            self.gets
+                .insert((scope_key(&scope), resource.to_string()), body);
+            self
+        }
+        fn link(mut self, child: (u32, &str), parent: (u32, &str)) -> Self {
+            self.item_types.insert(child.0, child.1.into());
+            self.item_types.insert(parent.0, parent.1.into());
+            self.links.push((child.0, parent.0));
+            self
+        }
+    }
+
+    impl Transport for FakeTransport {
+        async fn get(
+            &self,
+            scope: &Scope,
+            resource: &str,
+            _query: &[(&str, &str)],
+        ) -> Result<Vec<u8>, AppError> {
+            match self.gets.get(&(scope_key(scope), resource.to_string())) {
+                Some(Ok(v)) => Ok(serde_json::to_vec(v).unwrap()),
+                Some(Err(code)) => Err(AppError::new(*code, "synthetic failure")),
+                None => Err(AppError::new(ErrorCode::NotFound, "not found")),
+            }
+        }
+
+        async fn post(&self, endpoint: PostEndpoint, body: &Value) -> Result<Vec<u8>, AppError> {
+            let v = match endpoint {
+                PostEndpoint::Wiql => {
+                    let q = body["query"].as_str().unwrap();
+                    assert!(q.contains(&format!("'{PARENT}'")), "{q}");
+                    let mut rels = vec![json!({ "target": { "id": 1 } })];
+                    for &(c, p) in &self.links {
+                        rels.push(
+                            json!({ "rel": PARENT, "source": { "id": c }, "target": { "id": p } }),
+                        );
+                    }
+                    json!({ "workItemRelations": rels })
+                }
+                PostEndpoint::WorkItemsBatch => {
+                    assert_eq!(body["fields"][0], TYPE_FIELD);
+                    let items: Vec<Value> = body["ids"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|id| {
+                            let id = id.as_u64().unwrap() as u32;
+                            json!({ "id": id, "fields": { TYPE_FIELD: self.item_types[&id] } })
+                        })
+                        .collect();
+                    json!({ "count": items.len(), "value": items })
+                }
+            };
+            Ok(serde_json::to_vec(&v).unwrap())
+        }
+    }
+
+    fn settings() -> Settings {
+        Settings {
+            server_url: "https://ado.example.com/tfs".into(),
+            project: "Demo".into(),
+            ..Settings::default()
+        }
+    }
+
+    fn preset(id: &str, levels: &[&[&str]], extra: &[&str], points: &str) -> Profile {
+        let s = |x: &str| x.to_string();
+        let names: Vec<&str> = levels
+            .iter()
+            .flat_map(|l| l.iter().copied())
+            .chain(extra.iter().copied())
+            .collect();
+        Profile {
+            format: PROFILE_FORMAT,
+            name: format!("{id} (preset)"),
+            origin: ProfileOrigin::Preset { id: s(id) },
+            levels: levels
+                .iter()
+                .map(|l| Level {
+                    name: l.join("+"),
+                    types: l.iter().map(|t| s(t)).collect(),
+                })
+                .collect(),
+            types: names
+                .iter()
+                .map(|n| TypeDef {
+                    name: s(n),
+                    color: String::new(),
+                    states: vec![],
+                })
+                .collect(),
+            hidden_types: vec![s("Leaf")],
+            hidden_states: vec![],
+            links: LinkMap {
+                parent: s(PARENT),
+                dependencies: vec![DependencyLink {
+                    forward: s("Ex.Links.After"),
+                    reverse: s("Ex.Links.Before"),
+                }],
+            },
+            fields: FieldMap {
+                id: s("Ex.Id"),
+                project: s("Ex.Project"),
+                title: s("Ex.Title"),
+                item_type: s(TYPE_FIELD),
+                state: s("Ex.State"),
+                iteration: s("Ex.Iteration"),
+                tags: s("Ex.Tags"),
+                assignee: s("Ex.Assignee"),
+                priority: Some(s("Ex.Priority")),
+                points: Some(s(points)),
+            },
+            wiql_filter: String::new(),
+        }
+    }
+
+    fn presets() -> Vec<Profile> {
+        vec![
+            preset("other", &[&["Omega"], &["Leaf"]], &[], "Ex.Size"),
+            preset(
+                "close",
+                &[&["Alpha"], &["Beta"], &["Gamma"], &["Leaf"]],
+                &[],
+                "Ex.Points",
+            ),
+        ]
+    }
+
+    fn base() -> FakeTransport {
+        let state = |n: &str, c: &str| json!({ "name": n, "category": c, "color": "AAAAAA" });
+        let field_list: Vec<Value> = [
+            "Ex.Id",
+            "Ex.Project",
+            "Ex.Title",
+            TYPE_FIELD,
+            "Ex.State",
+            "Ex.Iteration",
+            "Ex.Tags",
+            "Ex.Assignee",
+            "Ex.Size",
+            "Ex.Effort",
+        ]
+        .iter()
+        .map(|r| json!({ "name": r, "referenceName": r }))
+        .collect();
+        FakeTransport::default()
+            .with(
+                Scope::Project,
+                "wit/workitemtypes",
+                Ok(json!({ "count": 6, "value": [
+                    { "name": "Alpha", "color": "111111", "states": [state("Open", "Proposed"), state("Done", "Completed")] },
+                    { "name": "Beta", "color": "222222", "states": [state("Open", "Proposed"), state("Doing", "InProgress")] },
+                    { "name": "Gamma", "color": "333333", "states": [] },
+                    { "name": "Delta", "color": "444444", "states": [state("Open", "Proposed")] },
+                    { "name": "Leaf", "color": "555555", "states": [state("Open", "Proposed")] },
+                    { "name": "Retired", "isDisabled": true, "states": [] }
+                ]})),
+            )
+            .with(
+                Scope::Project,
+                "wit/workitemtypes/Gamma/states",
+                Ok(json!({ "value": [state("Open", "Proposed"), state("Shut", "Removed")] })),
+            )
+            .with(
+                Scope::Project,
+                "wit/fields",
+                Ok(json!({ "value": field_list })),
+            )
+            .with(
+                Scope::Collection,
+                "wit/workitemrelationtypes",
+                Ok(json!({ "value": [
+                    { "name": "Up", "referenceName": PARENT, "attributes": { "usage": "workItemLink", "topology": "tree", "isForward": false, "oppositeEndReferenceName": PARENT_OPP } },
+                    { "name": "Down", "referenceName": PARENT_OPP, "attributes": { "usage": "workItemLink", "topology": "tree", "isForward": true, "oppositeEndReferenceName": PARENT } },
+                    { "name": "Blocked by", "referenceName": "Ex.Dep.Back", "attributes": { "usage": "workItemLink", "topology": "dependency", "isForward": false, "oppositeEndReferenceName": "Ex.Dep.Ahead" } },
+                    { "name": "Blocks", "referenceName": "Ex.Dep.Ahead", "attributes": { "usage": "workItemLink", "topology": "dependency", "isForward": true, "oppositeEndReferenceName": "Ex.Dep.Back" } },
+                    { "name": "Off", "referenceName": "Ex.Dep.Off", "attributes": { "usage": "workItemLink", "topology": "dependency", "enabled": false } },
+                    { "name": "Hyperlink", "referenceName": "Ex.Url", "attributes": { "usage": "resourceLink" } }
+                ]})),
+            )
+            .link((10, "Beta"), (1, "Alpha"))
+            .link((20, "Gamma"), (10, "Beta"))
+            .link((21, "Delta"), (10, "Beta"))
+            .link((22, "Gamma"), (1, "Alpha"))
+            .link((30, "Leaf"), (20, "Gamma"))
+    }
+
+    fn with_backlog(t: FakeTransport) -> FakeTransport {
+        let level = |name: &str, rank: i32, types: &[&str], hidden: bool| {
+            json!({ "name": name, "rank": rank, "isHidden": hidden,
+                    "workItemTypes": types.iter().map(|t| json!({ "name": t })).collect::<Vec<_>>() })
+        };
+        t.with(
+            Scope::Collection,
+            "projects/Demo",
+            Ok(json!({ "id": "p1", "name": "Demo", "defaultTeam": { "id": "t1", "name": "Demo Team" } })),
+        )
+        .with(
+            Scope::Team("Demo Team".into()),
+            "work/backlogconfiguration",
+            Ok(json!({
+                "portfolioBacklogs": [
+                    level("Betas", 2, &["Beta"], false),
+                    level("Hidden", 5, &["Omega"], true),
+                    level("Alphas", 3, &["Alpha", "Retired"], false)
+                ],
+                "requirementBacklog": level("Gammas", 1, &["Gamma", "Delta"], false),
+                "taskBacklog": level("Leaves", 0, &["Leaf"], false),
+                "workItemTypeMappedStates": [
+                    { "workItemTypeName": "Beta", "states": { "Doing": "Resolved", "Parked": "Proposed" } }
+                ],
+                "backlogFields": { "typeFields": { "Effort": "Ex.Effort", "Order": "Ex.Rank" } }
+            })),
+        )
+    }
+
+    fn level_types(d: &Detection) -> Vec<Vec<&str>> {
+        d.profile
+            .levels
+            .iter()
+            .map(|l| l.types.iter().map(String::as_str).collect())
+            .collect()
+    }
+
+    fn has_note(d: &Detection, severity: NoteSeverity, text: &str) -> bool {
+        d.notes
+            .iter()
+            .any(|n| n.severity == severity && n.message.contains(text))
+    }
+
+    #[tokio::test]
+    async fn backlog_configuration_gives_levels_states_fields_and_links() {
+        let d = detect(&with_backlog(base()), &settings(), &presets())
+            .await
+            .unwrap();
+        let p = &d.profile;
+        assert_eq!(p.name, "Detected from Demo");
+        assert!(matches!(p.origin, ProfileOrigin::Detected { at } if at > 0));
+        assert_eq!(
+            level_types(&d),
+            vec![
+                vec!["Alpha"],
+                vec!["Beta"],
+                vec!["Gamma", "Delta"],
+                vec!["Leaf"]
+            ]
+        );
+        assert_eq!(p.levels[0].name, "Alphas");
+        assert!(p.types.iter().all(|t| t.name != "Retired"));
+        // Per-type states endpoint used for Gamma; mapped states override and extend Beta.
+        assert_eq!(p.category_of("Gamma", "Shut"), Some(StateCategory::Removed));
+        assert_eq!(
+            p.category_of("Beta", "Doing"),
+            Some(StateCategory::Resolved)
+        );
+        assert_eq!(
+            p.category_of("Beta", "Parked"),
+            Some(StateCategory::Proposed)
+        );
+        assert_eq!(p.types[0].color, "111111");
+        // Fields: system ones from the closest preset, points from the backlog's effort role,
+        // no priority candidate on the server.
+        assert_eq!(p.fields.item_type, TYPE_FIELD);
+        assert_eq!(p.fields.points.as_deref(), Some("Ex.Effort"));
+        assert_eq!(p.fields.priority, None);
+        // Links: parent from the preset, dependencies paired by the server's data.
+        assert_eq!(p.links.parent, PARENT);
+        assert_eq!(
+            p.links.dependencies,
+            vec![DependencyLink {
+                forward: "Ex.Dep.Ahead".into(),
+                reverse: "Ex.Dep.Back".into()
+            }]
+        );
+        assert_eq!(p.hidden_types, vec!["Leaf".to_string()]);
+        assert!(has_note(
+            &d,
+            NoteSeverity::Info,
+            "Levels from the backlog configuration"
+        ));
+        assert!(has_note(
+            &d,
+            NoteSeverity::Info,
+            "Hidden backlogs left out: Hidden"
+        ));
+        assert!(has_note(
+            &d,
+            NoteSeverity::Info,
+            "Closest preset: close (preset)"
+        ));
+        // Cross-check: Gamma directly under Alpha skips a level.
+        assert!(has_note(
+            &d,
+            NoteSeverity::Warning,
+            "skip a level: Gamma under Alpha (1 link)"
+        ));
+    }
+
+    #[tokio::test]
+    async fn type_categories_when_backlog_is_forbidden() {
+        let cat = |r: &str, types: &[&str]| {
+            json!({ "name": r, "referenceName": r,
+                    "workItemTypes": types.iter().map(|t| json!({ "name": t })).collect::<Vec<_>>() })
+        };
+        let t = base()
+            .with(
+                Scope::Project,
+                "work/backlogconfiguration",
+                Err(ErrorCode::Forbidden),
+            )
+            .with(
+                Scope::Project,
+                "wit/workitemtypecategories",
+                Ok(json!({ "value": [
+                    cat("Cat.Low", &["Gamma", "Delta"]),
+                    cat("Cat.Top", &["Alpha"]),
+                    cat("Cat.Mid", &["Beta"]),
+                    cat("Cat.Leaf", &["Leaf"])
+                ]})),
+            );
+        let d = detect(&t, &settings(), &presets()).await.unwrap();
+        assert_eq!(
+            level_types(&d),
+            vec![
+                vec!["Alpha"],
+                vec!["Beta"],
+                vec!["Gamma", "Delta"],
+                vec!["Leaf"]
+            ]
+        );
+        assert_eq!(d.profile.levels[2].name, "Cat.Low");
+        assert!(has_note(
+            &d,
+            NoteSeverity::Warning,
+            "backlog configuration is unavailable"
+        ));
+        assert!(has_note(
+            &d,
+            NoteSeverity::Warning,
+            "Levels from type categories"
+        ));
+        // No effort role: the closest preset's points field is missing, another preset's exists.
+        assert_eq!(d.profile.fields.points.as_deref(), Some("Ex.Size"));
+    }
+
+    #[tokio::test]
+    async fn parent_links_when_categories_are_missing() {
+        // No project, backlog or categories: all 404 in the fake.
+        let d = detect(&base(), &settings(), &presets()).await.unwrap();
+        assert_eq!(
+            level_types(&d),
+            vec![
+                vec!["Alpha"],
+                vec!["Beta"],
+                vec!["Delta", "Gamma"],
+                vec!["Leaf"]
+            ]
+        );
+        assert!(has_note(
+            &d,
+            NoteSeverity::Warning,
+            "Type categories are unavailable"
+        ));
+        assert!(has_note(
+            &d,
+            NoteSeverity::Warning,
+            "Levels inferred from parent links"
+        ));
+    }
+
+    #[tokio::test]
+    async fn closest_preset_as_last_resort_and_preset_dependency_pairs() {
+        let mut t = base().with(
+            Scope::Collection,
+            "wit/workitemrelationtypes",
+            Ok(json!({ "value": [
+                { "name": "Up", "referenceName": PARENT, "attributes": { "topology": "tree" } },
+                { "name": "After", "referenceName": "Ex.Links.After", "attributes": { "topology": "dependency" } },
+                { "name": "Before", "referenceName": "Ex.Links.Before", "attributes": { "topology": "dependency" } }
+            ]})),
+        );
+        t.links.clear();
+        let d = detect(&t, &settings(), &presets()).await.unwrap();
+        // Preset levels kept where the server has the types.
+        assert_eq!(
+            level_types(&d),
+            vec![vec!["Alpha"], vec!["Beta"], vec!["Gamma"], vec!["Leaf"]]
+        );
+        assert!(has_note(
+            &d,
+            NoteSeverity::Warning,
+            "Levels taken from close (preset)"
+        ));
+        assert!(has_note(&d, NoteSeverity::Info, "No parent links found"));
+        assert_eq!(
+            d.profile.links.dependencies,
+            vec![DependencyLink {
+                forward: "Ex.Links.After".into(),
+                reverse: "Ex.Links.Before".into()
+            }]
+        );
+        assert!(has_note(&d, NoteSeverity::Warning, "cannot be paired"));
+    }
 }

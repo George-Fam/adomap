@@ -60,4 +60,7 @@ pub struct Snapshot {
     /// In server order (tree order, depth first). Empty if the server gave none.
     #[serde(default)]
     pub iterations: Vec<Iteration>,
+    /// Problems that did not stop the refresh (e.g. iterations unavailable), for display.
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }

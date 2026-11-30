@@ -19,6 +19,8 @@ pub enum ErrorCode {
     NotFound,
     Server,
     Unexpected,
+    /// A request the read-only allowlist refused to send.
+    Blocked,
     Keyring,
     Storage,
     NotImplemented,

@@ -4,7 +4,12 @@
 //! `wire.rs` (it must not import the app), so the two cannot share the same mistake silently.
 //! Endpoint shapes are unverified until checked against the VM (see `docs/PLAN.md`).
 //!
-//! Contract (wave 0). Bodies are filled by the mock worker; signatures change only via `architect`.
+//! The public signatures are fixed by the `architect`; `start_on` is an additive helper for the CLI.
+
+mod server;
+mod tls;
+
+use std::sync::{Arc, Mutex};
 
 /// The bundled synthetic scenario.
 pub const SCENARIO: &str = include_str!("../../scenario/scenario.json");
@@ -46,17 +51,33 @@ pub struct MockServer {
     pub base_url: String,
     /// PEM of the generated CA when `tls` is set, for the app's `ca_cert_path`.
     pub ca_pem: Option<String>,
+    log: Arc<Mutex<Vec<Recorded>>>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 impl MockServer {
     /// Starts on `127.0.0.1` with a free port. `scenario` is the JSON text (e.g. `SCENARIO`).
+    /// Panics on an invalid scenario or when the port cannot be bound (test tool).
     pub async fn start(scenario: &str, options: Options) -> MockServer {
-        let _ = (scenario, options);
-        unimplemented!("wave 1: mock worker")
+        Self::start_on(scenario, options, 0).await
+    }
+
+    /// Like `start`, on a given port (`0`: any free port).
+    pub async fn start_on(scenario: &str, options: Options, port: u16) -> MockServer {
+        server::start(scenario, options, port).await
     }
 
     /// Every request received so far, in order.
     pub fn requests(&self) -> Vec<Recorded> {
-        unimplemented!("wave 1: mock worker")
+        self.log.lock().unwrap().clone()
     }
 }
+
+impl Drop for MockServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests;

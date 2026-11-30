@@ -3,7 +3,17 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['src-tauri/**', 'target/**', 'tools/**', 'node_modules/**', 'dist/**', 'src/api/generated/**'] },
+  {
+    ignores: [
+      'src-tauri/**',
+      'target/**',
+      'tools/**',
+      '.claude/**',
+      'node_modules/**',
+      'dist/**',
+      'src/api/generated/**',
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.strict,
   {

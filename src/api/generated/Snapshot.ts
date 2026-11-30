@@ -10,4 +10,8 @@ export type Snapshot = { items: Array<WorkItem>, dependencies: Array<Dependency>
 /**
  * In server order (tree order, depth first). Empty if the server gave none.
  */
-iterations: Array<Iteration>, };
+iterations: Array<Iteration>, 
+/**
+ * Problems that did not stop the refresh (e.g. iterations unavailable), for display.
+ */
+warnings: Array<string>, };

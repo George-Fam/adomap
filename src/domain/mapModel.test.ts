@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+import type { Profile } from '../api/generated/Profile';
+import type { Snapshot } from '../api/generated/Snapshot';
+import type { WorkItem } from '../api/generated/WorkItem';
+import { buildMap, visibleLevels } from './mapModel';
+
+const item = (id: number, item_type: string, parent: number | null, iteration = '', state = 'New'): WorkItem => ({
+  id,
+  title: `Item ${id}`,
+  item_type,
+  state,
+  state_category: 'proposed',
+  parent,
+  iteration,
+  tags: [],
+  points: null,
+  priority: null,
+  assignee: null,
+  url: '',
+});
+
+const profile = {
+  levels: [
+    { name: 'Initiatives', types: ['Initiative'] },
+    { name: 'Epics', types: ['Epic'] },
+    { name: 'Features', types: ['Feature'] },
+    { name: 'Stories', types: ['Story'] },
+  ],
+  hidden_types: ['Initiative'],
+  hidden_states: ['Removed'],
+} as unknown as Profile;
+
+const snap = (items: WorkItem[], dependencies: Snapshot['dependencies'] = []): Snapshot => ({
+  items,
+  warnings: [],
+  dependencies,
+  iterations: [
+    { path: 'P\\S1', name: 'S1', start: null, finish: null },
+    { path: 'P\\S2', name: 'S2', start: null, finish: null },
+  ],
+});
+
+const items = [
+  item(1, 'Initiative', null),
+  item(2, 'Epic', 1),
+  item(3, 'Feature', 2, 'P\\S1'),
+  item(4, 'Feature', 2, 'P\\S2'),
+  item(5, 'Feature', 2, 'P\\Other'),
+  item(6, 'Feature', null, 'P\\S1'),
+  item(7, 'Feature', 2, 'P\\S1', 'Removed'),
+  item(8, 'Story', 3, 'P\\S1'),
+  item(9, 'Story', 4, 'P\\S2'),
+  item(10, 'Feature', 99),
+  item(11, 'Feature', 12, 'P\\S2'),
+  item(12, 'Epic', 1),
+];
+
+describe('buildMap', () => {
+  it('defaults to the first two visible levels', () => {
+    expect(visibleLevels(profile)).toEqual([1, 2, 3]);
+    const m = buildMap(snap(items), profile);
+    expect([m.groupLevel, m.cardLevel]).toEqual([1, 2]);
+  });
+
+  it('buckets cards into iteration columns, unplanned and ungrouped', () => {
+    const m = buildMap(snap(items), profile);
+    expect(m.columns.map((c) => c.name)).toEqual(['S1', 'S2', 'Unplanned']);
+    const ids = (g: number) => m.groups[g]?.cells.map((c) => c.map((i) => i.id));
+    expect(m.groups.map((g) => g.item?.id ?? null)).toEqual([2, 12, null]);
+    expect(ids(0)).toEqual([[3], [4], [5]]);
+    expect(ids(1)).toEqual([[], [11], []]);
+    expect(ids(2)).toEqual([[6], [], [10]]);
+    expect(m.waves).toBeNull();
+  });
+
+  it('removes hidden states and types', () => {
+    const all = buildMap(snap(items), profile).groups.flatMap((g) => g.cells.flat().map((i) => i.id));
+    expect(all).not.toContain(7);
+    expect(all).not.toContain(1);
+  });
+
+  it('tolerates skipped levels', () => {
+    const m = buildMap(snap([item(2, 'Epic', null), item(8, 'Story', 2, 'P\\S1')]), profile, {
+      groupLevel: 1,
+      cardLevel: 3,
+    });
+    expect(m.groups[0]?.item?.id).toBe(2);
+    expect(m.groups[0]?.cells[0]?.map((i) => i.id)).toEqual([8]);
+  });
+
+  it('layers cards into waves, rolling up descendants', () => {
+    const m = buildMap(
+      snap(items, [
+        { predecessor: 8, successor: 4 },
+        { predecessor: 4, successor: 5 },
+        { predecessor: 8, successor: 3 },
+      ]),
+      profile,
+    );
+    expect(m.waves?.get(3)).toBe(0);
+    expect(m.waves?.get(4)).toBe(1);
+    expect(m.waves?.get(5)).toBe(2);
+    expect(m.cycles).toEqual([]);
+  });
+
+  it('reports cycles instead of throwing', () => {
+    const m = buildMap(
+      snap(items, [
+        { predecessor: 3, successor: 4 },
+        { predecessor: 9, successor: 3 },
+        { predecessor: 4, successor: 5 },
+      ]),
+      profile,
+    );
+    expect(m.cycles).toEqual([[3, 4]]);
+    expect(m.waves?.has(3)).toBe(false);
+    expect(m.waves?.has(5)).toBe(false);
+    expect(m.waves?.get(6)).toBe(0);
+  });
+});

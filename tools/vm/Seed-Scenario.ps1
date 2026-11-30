@@ -1,0 +1,208 @@
+<#
+.SYNOPSIS
+  Seeds a TEST Azure DevOps Server collection from tools/scenario/scenario.json.
+
+.DESCRIPTION
+  WRITES to the server: creates an inherited process, a project, iterations and
+  work items. Use it only on a throw-away test server (see README.md).
+  It refuses to run unless -ServerUrl is given and -ConfirmTestServer is set.
+  The PAT is read from the environment variable named by -PatEnvVar (default
+  ADO_SEED_PAT). It is never printed or written to disk.
+
+  NOT RUN against a real server by its author. The REST shapes follow the
+  public docs for api-version 7.1; check them against the server you install.
+
+.PARAMETER ServerUrl
+  Collection URL, e.g. https://ado-test.example.com/DefaultCollection
+
+.EXAMPLE
+  $env:ADO_SEED_PAT = '<test pat>'
+  ./Seed-Scenario.ps1 -ServerUrl https://ado-test.example.com/DefaultCollection -ConfirmTestServer
+#>
+[CmdletBinding()]
+param(
+  [Parameter(Mandatory = $true)] [string] $ServerUrl,
+  [switch] $ConfirmTestServer,
+  [string] $ScenarioPath = (Join-Path $PSScriptRoot '..\scenario\scenario.json'),
+  [string] $MapPath = (Join-Path (Get-Location) 'key-id-map.json'),
+  [string] $PatEnvVar = 'ADO_SEED_PAT',
+  [string] $ApiVersion = '7.1',
+  [switch] $SkipAssignee
+)
+
+$ErrorActionPreference = 'Stop'
+
+if (-not $ConfirmTestServer) {
+  throw 'Refusing to run: this script writes to a server. Pass -ConfirmTestServer to confirm that -ServerUrl is a disposable test server.'
+}
+if ($ServerUrl -notmatch '^https?://[^/@\s]+(/.*)?$') {
+  throw 'ServerUrl must be http(s)://host[/collection] with no credentials.'
+}
+$pat = [Environment]::GetEnvironmentVariable($PatEnvVar)
+if ([string]::IsNullOrWhiteSpace($pat)) {
+  throw "Environment variable $PatEnvVar is empty. Set it to a PAT for the test server."
+}
+if (-not (Test-Path $ScenarioPath)) { throw "Scenario file not found: $ScenarioPath" }
+
+$base = $ServerUrl.TrimEnd('/')
+$basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes(':' + $pat))
+$headers = @{ Authorization = "Basic $basic" }
+$pat = $null; $basic = $null
+
+$s = Get-Content $ScenarioPath -Raw | ConvertFrom-Json
+if ($s.format -ne 1) { throw "Unsupported scenario format $($s.format); this script handles 1." }
+
+function Invoke-Ado {
+  param([string] $Method, [string] $Url, $Body = $null, [string] $ContentType = 'application/json')
+  $sep = if ($Url.Contains('?')) { '&' } else { '?' }
+  $uri = "$Url${sep}api-version=$ApiVersion"
+  $call = @{ Method = $Method; Uri = $uri; Headers = $headers; ContentType = $ContentType }
+  if ($null -ne $Body) { $call.Body = (ConvertTo-Json -InputObject $Body -Depth 20 -Compress) }
+  try { Invoke-RestMethod @call }
+  catch {
+    # Status and server message only; never the headers.
+    $code = $_.Exception.Response.StatusCode.value__
+    throw "$Method $Url failed (HTTP $code): $($_.ErrorDetails.Message)"
+  }
+}
+
+# Process.
+$list = Invoke-Ado GET "$base/_apis/work/processes"
+$process = $list.value | Where-Object { $_.name -eq $s.process.name }
+if ($process) { Write-Host "Process exists: $($s.process.name)" }
+else {
+  $parent = $list.value | Where-Object { $_.name -eq $s.process.parent }
+  if (-not $parent) { throw "Parent process '$($s.process.parent)' not found." }
+  Write-Host "Creating process $($s.process.name)"
+  $process = Invoke-Ado POST "$base/_apis/work/processes" @{
+    name = $s.process.name; parentProcessTypeId = $parent.typeId; description = 'Synthetic test process'
+  }
+}
+$processId = $process.typeId
+$pbase = "$base/_apis/work/processes/$processId"
+
+# Work item types and states.
+$existingTypes = (Invoke-Ado GET "$pbase/workitemtypes").value
+foreach ($t in $s.process.types) {
+  $ref = $t.referenceName
+  if ($t.custom) {
+    $found = $existingTypes | Where-Object { $_.name -eq $t.name }
+    if ($found) { $ref = $found.referenceName }
+    else {
+      Write-Host "Creating type $($t.name)"
+      $created = Invoke-Ado POST "$pbase/workitemtypes" @{
+        name = $t.name; color = $t.color; icon = 'icon_clipboard'; description = 'Synthetic'; isDisabled = $false
+      }
+      $ref = $created.referenceName
+    }
+  }
+  $states = (Invoke-Ado GET "$pbase/workitemtypes/$ref/states").value
+  $order = 1
+  foreach ($st in $t.states) {
+    # Add only states the type does not already have (system states are inherited).
+    if (-not ($states | Where-Object { $_.name -eq $st.name })) {
+      Write-Host "  Adding state $($st.name) to $($t.name)"
+      [void](Invoke-Ado POST "$pbase/workitemtypes/$ref/states" @{
+        name = $st.name; color = $st.color; stateCategory = $st.category; order = $order
+      })
+    }
+    $order++
+  }
+}
+
+# Portfolio level (custom backlog behavior) and requirement-level membership.
+# UNVERIFIED: the "inherits" value of a custom portfolio behavior. Check
+# GET .../behaviors on your server and adjust if the call is rejected.
+$behaviors = (Invoke-Ado GET "$pbase/behaviors").value
+$allTypes = (Invoke-Ado GET "$pbase/workitemtypes").value
+$init = $s.process.backlogs.portfolio | Where-Object { $_.types -contains 'Initiative' }
+if ($init) {
+  $b = $behaviors | Where-Object { $_.name -eq $init.name }
+  if (-not $b) {
+    Write-Host "Creating backlog level $($init.name)"
+    $b = Invoke-Ado POST "$pbase/behaviors" @{
+      name = $init.name; color = '0E7C86'; inherits = 'System.PortfolioBacklogBehavior'
+    }
+  }
+  $initType = $allTypes | Where-Object { $_.name -eq 'Initiative' }
+  [void](Invoke-Ado PUT "$pbase/workitemtypesbehaviors/$($initType.referenceName)/behaviors" @{
+    behavior = @{ id = $b.referenceName }; isDefault = $true; isLegacyDefault = $false
+  })
+}
+foreach ($custom in 'Spike', 'External Dependency') {
+  $ty = $allTypes | Where-Object { $_.name -eq $custom }
+  if ($ty) {
+    [void](Invoke-Ado PUT "$pbase/workitemtypesbehaviors/$($ty.referenceName)/behaviors" @{
+      behavior = @{ id = 'Microsoft.RequirementBacklogBehavior' }; isDefault = $false; isLegacyDefault = $false
+    })
+  }
+}
+
+# Project.
+$proj = (Invoke-Ado GET "$base/_apis/projects?`$top=500").value | Where-Object { $_.name -eq $s.project }
+if (-not $proj) {
+  Write-Host "Creating project $($s.project)"
+  $op = Invoke-Ado POST "$base/_apis/projects" @{
+    name = $s.project; description = 'Synthetic test project'; visibility = 0
+    capabilities = @{
+      versioncontrol = @{ sourceControlType = 'Git' }
+      processTemplate = @{ templateTypeId = $processId }
+    }
+  }
+  for ($n = 0; $n -lt 90; $n++) {
+    Start-Sleep -Seconds 3
+    $st = Invoke-Ado GET "$base/_apis/operations/$($op.id)"
+    if ($st.status -eq 'succeeded') { break }
+    if ($st.status -in 'failed', 'cancelled') { throw "Project creation $($st.status)." }
+  }
+}
+$pjBase = "$base/$([uri]::EscapeDataString($s.project))"
+
+# Iterations (direct children of the project root).
+foreach ($it in $s.iterations) {
+  $name = ($it.path -split '\\')[-1]
+  $body = @{ name = $name }
+  $attr = @{}
+  if ($it.start) { $attr.startDate = $it.start }
+  if ($it.finish) { $attr.finishDate = $it.finish }
+  if ($attr.Count) { $body.attributes = $attr }
+  try { [void](Invoke-Ado POST "$pjBase/_apis/wit/classificationnodes/iterations" $body) }
+  catch {
+    if ($_.Exception.Message -match 'already exists|VS402371') { Write-Host "Iteration exists: $name" }
+    else { throw }
+  }
+}
+
+# Work items, pass 1: create without links. bypassRules lets us set State directly.
+$map = [ordered]@{}
+foreach ($i in $s.items) {
+  $ops = @(
+    @{ op = 'add'; path = '/fields/System.Title'; value = $i.title },
+    @{ op = 'add'; path = '/fields/System.State'; value = $i.state },
+    @{ op = 'add'; path = '/fields/System.IterationPath'; value = $i.iteration }
+  )
+  if ($i.tags -and $i.tags.Count) { $ops += @{ op = 'add'; path = '/fields/System.Tags'; value = ($i.tags -join '; ') } }
+  if ($null -ne $i.points) { $ops += @{ op = 'add'; path = '/fields/Microsoft.VSTS.Scheduling.StoryPoints'; value = $i.points } }
+  if ($null -ne $i.priority) { $ops += @{ op = 'add'; path = '/fields/Microsoft.VSTS.Common.Priority'; value = $i.priority } }
+  if ($i.assignee -and -not $SkipAssignee) { $ops += @{ op = 'add'; path = '/fields/System.AssignedTo'; value = $i.assignee } }
+  $type = [uri]::EscapeDataString($i.type)
+  $wi = Invoke-Ado POST "$pjBase/_apis/wit/workitems/`$${type}?bypassRules=true" $ops 'application/json-patch+json'
+  $map[$i.key] = $wi.id
+  Write-Host "Created $($i.key) -> $($wi.id)"
+}
+
+# Pass 2: parent and dependency links.
+function Add-Link($fromKey, $rel, $toKey) {
+  $url = "$base/_apis/wit/workItems/$($map[$toKey])"
+  $ops = @(, @{ op = 'add'; path = '/relations/-'; value = @{ rel = $rel; url = $url } })
+  [void](Invoke-Ado PATCH "$base/_apis/wit/workitems/$($map[$fromKey])?bypassRules=true" $ops 'application/json-patch+json')
+}
+foreach ($i in $s.items) {
+  if ($i.parent) { Add-Link $i.key 'System.LinkTypes.Hierarchy-Reverse' $i.parent }
+}
+foreach ($d in $s.dependencies) {
+  Add-Link $d.predecessor 'System.LinkTypes.Dependency-Forward' $d.successor
+}
+
+$map | ConvertTo-Json | Set-Content -Path $MapPath -Encoding UTF8
+Write-Host "Wrote key -> id map to $MapPath"

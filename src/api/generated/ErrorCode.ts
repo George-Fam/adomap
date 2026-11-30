@@ -3,4 +3,4 @@
 /**
  * Cause of a failure; the page uses it to decide what to do, the message is for display.
  */
-export type ErrorCode = "no_token" | "no_profile" | "invalid_input" | "network" | "tls" | "auth" | "forbidden" | "not_found" | "server" | "unexpected" | "keyring" | "storage" | "not_implemented";
+export type ErrorCode = "no_token" | "no_profile" | "invalid_input" | "network" | "tls" | "auth" | "forbidden" | "not_found" | "server" | "unexpected" | "blocked" | "keyring" | "storage" | "not_implemented";
