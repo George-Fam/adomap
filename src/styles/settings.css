@@ -1,0 +1,134 @@
+/* Controls, dialogs (settings and profile). */
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0.25rem 0.5rem;
+}
+button {
+  cursor: pointer;
+  background: var(--bg-alt);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.dialog {
+  width: min(32rem, 94vw);
+  max-height: 90vh;
+  overflow: auto;
+  padding: 1rem;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.dialog.wide {
+  width: min(48rem, 96vw);
+}
+.dialog::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+.dialog h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.1rem;
+}
+.dialog h3 {
+  margin: 0 0 0.4rem;
+  font-size: 0.95rem;
+}
+.dialog h4 {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.form,
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.field.check,
+.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+}
+.field input[type='checkbox'],
+.check input[type='checkbox'] {
+  padding: 0;
+}
+.hint {
+  margin: 0;
+  font-size: 0.85em;
+  color: var(--muted);
+}
+.hint.warn {
+  color: var(--warn);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+.group {
+  border-top: 1px solid var(--line);
+  padding-top: 0.6rem;
+}
+.level {
+  margin-bottom: 0.6rem;
+}
+.chips {
+  list-style: none;
+  margin: 0.3rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.chips li {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.1rem 0.3rem;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.25rem;
+}
+textarea {
+  font-family: ui-monospace, 'Cascadia Mono', Menlo, monospace;
+  resize: vertical;
+}
+[hidden] {
+  display: none !important;
+}

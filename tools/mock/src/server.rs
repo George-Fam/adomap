@@ -84,6 +84,7 @@ struct LinkType {
     reference_name: String,
     name: String,
     topology: String,
+    reverse: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -349,12 +350,13 @@ async fn handle(sh: &Shared, req: Request<Body>) -> Response<Body> {
     match parse_version(requested) {
         Some(v) if v <= max => {}
         _ => {
-            // UNVERIFIED: wording and type key are modelled on the real server's version error.
+            // Modelled on the error Azure DevOps returns for a version above its maximum, as
+            // publicly reported (400, `VssVersionOutOfRangeException`). UNVERIFIED on 25H2.
             return error(
                 StatusCode::BAD_REQUEST,
-                "VssInvalidApiResourceVersionException",
+                "VssVersionOutOfRangeException",
                 &format!(
-                    "The requested version \"{requested}\" of the resource is under preview or not supported. The latest version of the resource is \"{}\".",
+                    "The requested REST API version of {requested} is out of range for this server. The latest REST API version this server supports is {}.",
                     sh.options.max_api_version
                 ),
             );
@@ -467,9 +469,15 @@ fn route(
                 .link_types
                 .iter()
                 .map(|l| {
+                    // UNVERIFIED: `isForward` of symmetric links such as Related.
+                    let is_forward = !l.reference_name.ends_with("-Reverse");
                     json!({
                         "name": l.name, "referenceName": l.reference_name,
-                        "attributes": { "usage": "workItemLink", "topology": l.topology, "enabled": true },
+                        "attributes": {
+                            "usage": "workItemLink", "topology": l.topology, "enabled": true,
+                            "isForward": is_forward,
+                            "oppositeEndReferenceName": l.reverse,
+                        },
                     })
                 })
                 .collect(),
@@ -663,13 +671,16 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
 
     let ids: BTreeSet<u32> = selected.iter().map(|i| id(*i)).collect();
     let mut rels = Vec::new();
+    // `[System.Links.LinkType] = '...-Reverse'` returns the other end of each pair as `source`.
+    let reverse = lower.contains("-reverse'");
     if lower.contains("dependency") {
-        // Forward link from the predecessor to the successor.
         for (pred, succ) in &sh.deps {
             if ids.contains(pred) && ids.contains(succ) {
-                rels.push(
-                    json!({ "rel": DEP_FWD, "source": { "id": pred }, "target": { "id": succ } }),
-                );
+                rels.push(if reverse {
+                    json!({ "rel": DEP_REV, "source": { "id": succ }, "target": { "id": pred } })
+                } else {
+                    json!({ "rel": DEP_FWD, "source": { "id": pred }, "target": { "id": succ } })
+                });
             }
         }
     } else {
@@ -681,7 +692,12 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
         }
         for i in &selected {
             if let Some(p) = sh.parents[*i].filter(|p| ids.contains(p)) {
-                rels.push(json!({ "rel": HIERARCHY_FWD, "source": { "id": p }, "target": { "id": id(*i) } }));
+                let c = id(*i);
+                rels.push(if reverse {
+                    json!({ "rel": HIERARCHY_REV, "source": { "id": c }, "target": { "id": p } })
+                } else {
+                    json!({ "rel": HIERARCHY_FWD, "source": { "id": p }, "target": { "id": c } })
+                });
             }
         }
     }
@@ -713,6 +729,12 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
         req.get("$expand").and_then(Value::as_str),
         Some(e) if e.eq_ignore_ascii_case("relations") || e.eq_ignore_ascii_case("all")
     );
+    // `fields` limits the returned fields to exactly those.
+    let wanted: Option<BTreeSet<String>> = req.get("fields").and_then(Value::as_array).map(|a| {
+        a.iter()
+            .filter_map(|v| v.as_str().map(str::to_ascii_lowercase))
+            .collect()
+    });
     let scheme = if sh.tls { "https" } else { "http" };
     let url_of = |id: u32| {
         format!(
@@ -754,6 +776,9 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
         }
         if let Some(p) = it.points {
             f.insert(STORY_POINTS.into(), json!(p));
+        }
+        if let Some(w) = &wanted {
+            f.retain(|k, _| w.contains(&k.to_ascii_lowercase()));
         }
         let mut w = json!({ "id": id, "rev": 1, "fields": f, "url": url_of(id) });
         if relations {

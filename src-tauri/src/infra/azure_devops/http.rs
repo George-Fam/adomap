@@ -98,12 +98,24 @@ fn child_dir(base: &Url, segment: &str) -> Result<Url, AppError> {
     Ok(url)
 }
 
+/// Whether a path could step out of its place once a server decodes it: a raw `\`, a `.`
+/// or `..` segment, or a percent-encoded `/`, `\` or `.` (any case).
+fn is_unsafe_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.contains("%2f")
+        || lower.contains("%5c")
+        || lower.contains("%2e")
+        || path.contains('\\')
+        || path.split('/').any(|s| s == "." || s == "..")
+}
+
 /// `{root}_apis/{resource}?{query}`. `resource` is already percent-encoded by the caller.
 pub(crate) fn api_url(root: &Url, resource: &str, query: &[(&str, &str)]) -> Result<Url, AppError> {
     if resource.is_empty()
         || resource.starts_with('/')
-        || resource.contains(['?', '#', '\\'])
+        || resource.contains(['?', '#'])
         || resource.chars().any(char::is_whitespace)
+        || is_unsafe_path(resource)
     {
         return Err(AppError::new(
             ErrorCode::Unexpected,
@@ -129,13 +141,14 @@ fn with_api_version(url: &Url, version: &str) -> Url {
 /// The read-only allowlist. Every request goes through it.
 ///
 /// - Same scheme, host and port as the server; no credentials or fragment in the URL.
+/// - No encoded separator or dot, raw `\` or dot segment in the path.
 /// - `GET` and `OPTIONS`: anything under `{server}/{collection}/`.
 /// - `POST`: only the WIQL and `workitemsbatch` endpoints of the project.
 /// - Anything else is refused.
 pub(crate) fn check_allowed(method: &Method, url: &Url, roots: &Roots) -> Result<(), AppError> {
     let refused = || {
         AppError::new(
-            ErrorCode::Unexpected,
+            ErrorCode::Blocked,
             format!("Blocked a {method} request outside the read-only allowlist."),
         )
     };
@@ -150,6 +163,9 @@ pub(crate) fn check_allowed(method: &Method, url: &Url, roots: &Roots) -> Result
         return Err(refused());
     }
     let path = url.path();
+    if is_unsafe_path(path) {
+        return Err(refused());
+    }
     let allowed = if *method == Method::GET || *method == Method::OPTIONS {
         // `Url` resolves `.`/`..` (also `%2e`) when parsing, so a prefix check is sound.
         path.starts_with(base.path())
@@ -193,8 +209,20 @@ pub(crate) fn is_version_error(status: StatusCode, body: &[u8]) -> bool {
         || (text.contains("API version") && text.contains("out of range"))
 }
 
+/// Whether a response that is not a version error shows the server accepted the
+/// `api-version`: a 2xx from the API, or a 4xx the API itself answers (400, 403, 404, ...).
+/// Not 203 (sign-in page), 401/407 (auth), 408/429 (may come before the version check),
+/// redirects or 5xx.
+pub(crate) fn proves_version(status: StatusCode) -> bool {
+    match status.as_u16() {
+        203 | 401 | 407 | 408 | 429 => false,
+        _ => status.is_success() || status.is_client_error(),
+    }
+}
+
 /// Removes credentials from text that may end up in an error message: the value after an
-/// `Authorization` header name, credential-looking tokens after an auth scheme, and the
+/// `Authorization` header name, the whole credential after an auth scheme (`Basic`,
+/// `Bearer`, `Negotiate`, `NTLM`, any case), `token=`/`pat=`/`password=` values, and the
 /// user information of URLs.
 pub(crate) fn redact(text: &str) -> String {
     redact_schemes(&redact_userinfo(text))
@@ -225,9 +253,12 @@ fn redact_userinfo(text: &str) -> String {
 
 fn redact_schemes(text: &str) -> String {
     const SCHEMES: [&str; 4] = ["basic", "bearer", "negotiate", "ntlm"];
-    let is_token_char =
-        |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '-' | '_' | '.' | '~');
+    const KEYS: [&str; 3] = ["token=", "pat=", "password="];
     let lower = text.to_ascii_lowercase();
+    // End of the run of characters starting at `from` that `stop` does not match.
+    let run_end = |from: usize, stop: &dyn Fn(char) -> bool| {
+        text[from..].find(stop).map_or(text.len(), |e| from + e)
+    };
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < text.len() {
@@ -235,9 +266,8 @@ fn redact_schemes(text: &str) -> String {
         let rest = &lower[i..];
         if boundary && rest.starts_with("authorization") {
             // Header name: drop everything up to the end of the line.
-            let end = text[i..].find(['\n', '\r']).map_or(text.len(), |e| i + e);
             out.push_str("Authorization: <redacted>");
-            i = end;
+            i = run_end(i, &|c| matches!(c, '\n' | '\r'));
             continue;
         }
         if boundary {
@@ -245,17 +275,25 @@ fn redact_schemes(text: &str) -> String {
                 .iter()
                 .find(|s| rest.starts_with(*s) && rest[s.len()..].starts_with([' ', '\t']))
             {
+                // Everything up to the next blank or quote is the credential, whatever it
+                // looks like.
                 let after = i + scheme.len();
-                let start = after + (text[after..].len() - text[after..].trim_start().len());
-                let len = text[start..]
-                    .find(|c: char| !is_token_char(c))
-                    .unwrap_or(text.len() - start);
-                let token = &text[start..start + len];
-                // Plain words ("Basic process") stay; anything credential-like goes.
-                let plain_word = token.len() < 20 && token.chars().all(|c| c.is_ascii_lowercase());
+                let start = after
+                    + (text[after..].len() - text[after..].trim_start_matches([' ', '\t']).len());
                 out.push_str(&text[i..start]);
-                out.push_str(if plain_word { token } else { "<redacted>" });
-                i = start + len;
+                out.push_str("<redacted>");
+                i = run_end(start, &|c| {
+                    c.is_whitespace() || matches!(c, '"' | '\'' | '`')
+                });
+                continue;
+            }
+            if let Some(key) = KEYS.iter().find(|k| rest.starts_with(*k)) {
+                let start = i + key.len();
+                out.push_str(&text[i..start]);
+                out.push_str("<redacted>");
+                i = run_end(start, &|c| {
+                    c.is_whitespace() || matches!(c, '&' | '#' | '"' | '\'' | '`')
+                });
                 continue;
             }
         }
@@ -278,14 +316,66 @@ fn error_detail(err: &(dyn std::error::Error + 'static)) -> String {
     detail.chars().take(200).collect()
 }
 
+/// The `rustls::Error` in the cause chain of `err`, if any. TLS errors reach reqwest wrapped
+/// in an `io::Error`, whose `source()` skips the wrapped error, so that one is opened too.
+fn find_rustls_error<'e>(err: &'e (dyn std::error::Error + 'static)) -> Option<&'e rustls::Error> {
+    let mut current = Some(err);
+    while let Some(e) = current {
+        if let Some(tls) = e.downcast_ref::<rustls::Error>() {
+            return Some(tls);
+        }
+        if let Some(inner) = e
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref)
+        {
+            if let Some(tls) = find_rustls_error(inner) {
+                return Some(tls);
+            }
+        }
+        current = e.source();
+    }
+    None
+}
+
+/// Short reason for a TLS failure. Built from the error type only, never from its text.
+fn tls_reason(err: &rustls::Error) -> &'static str {
+    use rustls::{CertificateError as C, Error as E};
+    match err {
+        E::InvalidCertificate(cert) => match cert {
+            C::UnknownIssuer => "the certificate is not issued by a trusted authority",
+            C::Expired | C::ExpiredContext { .. } => "the certificate has expired",
+            C::NotValidYet | C::NotValidYetContext { .. } => "the certificate is not valid yet",
+            C::NotValidForName | C::NotValidForNameContext { .. } => {
+                "the certificate does not match the server name"
+            }
+            C::Revoked => "the certificate has been revoked",
+            C::InvalidPurpose | C::InvalidPurposeContext { .. } => {
+                "the certificate is not meant for a server"
+            }
+            _ => "the certificate was rejected",
+        },
+        E::NoCertificatesPresented => "the server sent no certificate",
+        E::AlertReceived(_) => "the server ended the handshake",
+        E::PeerIncompatible(_) => "no TLS version or cipher in common with the server",
+        E::InvalidMessage(_)
+        | E::InappropriateMessage { .. }
+        | E::InappropriateHandshakeMessage { .. } => {
+            "the server did not answer with TLS (plain HTTP or wrong port?)"
+        }
+        _ => "the TLS handshake failed",
+    }
+}
+
 fn map_reqwest_error(err: reqwest::Error) -> AppError {
     let err = err.without_url();
-    let mut chain = String::new();
-    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(&err);
-    while let Some(e) = current {
-        chain.push_str(&e.to_string().to_ascii_lowercase());
-        chain.push(' ');
-        current = e.source();
+    if let Some(tls) = find_rustls_error(&err) {
+        return AppError::new(
+            ErrorCode::Tls,
+            format!(
+                "The secure connection to the server failed: {}. Check the server address and the CA certificate setting.",
+                tls_reason(tls)
+            ),
+        );
     }
     let detail = error_detail(&err);
     let with_detail = |msg: &str| {
@@ -295,12 +385,7 @@ fn map_reqwest_error(err: reqwest::Error) -> AppError {
             format!("{msg} ({detail})")
         }
     };
-    if chain.contains("certificate") || chain.contains("tls") || chain.contains("handshake") {
-        AppError::new(
-            ErrorCode::Tls,
-            with_detail("The secure connection to the server failed. Check the server address and the CA certificate setting."),
-        )
-    } else if err.is_timeout() {
+    if err.is_timeout() {
         AppError::new(ErrorCode::Network, "The server did not answer in time.")
     } else if err.is_builder() {
         AppError::new(ErrorCode::Unexpected, with_detail("Invalid request."))
@@ -479,7 +564,7 @@ impl<'a> HttpTransport<'a> {
                     format!("The server does not accept REST API version {version} or any lower known version."),
                 ));
             }
-            if probing && status.is_success() {
+            if probing && proves_version(status) {
                 self.decide(&version);
             }
             return map_status(status, bytes);
@@ -635,9 +720,28 @@ mod tests {
             r.collection.as_str(),
             "https://tfs.example.com/DefaultCollection/"
         );
-        for bad in ["/wit", "wit?x=1", "wit#f", "", "a b"] {
+        for bad in [
+            "/wit",
+            "wit?x=1",
+            "wit#f",
+            "",
+            "a b",
+            "wit%2fx",
+            "wit%2Fx",
+            "wit%5cx",
+            "wit%5Cx",
+            "wit/%2e%2e/x",
+            "wit/%2E%2e/x",
+            "wit/a%2Eb",
+            "wit\\x",
+            "wit/../x",
+            "../x",
+            "wit/..",
+            "wit/./x",
+        ] {
             assert!(api_url(&r.collection, bad, &[]).is_err(), "{bad}");
         }
+        assert!(api_url(&r.collection, "wit/workitemtypes/Type.A%20B/states", &[]).is_ok());
         assert!(r.scope(&Scope::Team("a/b".into())).is_err());
     }
 
@@ -645,7 +749,13 @@ mod tests {
     fn allowlist() {
         let r = roots();
         let base = "https://tfs.example.com/tfs/Default%20Collection";
-        let ok = |m: Method, u: &str| check_allowed(&m, &url(u), &r).is_ok();
+        let ok = |m: Method, u: &str| match check_allowed(&m, &url(u), &r) {
+            Ok(()) => true,
+            Err(e) => {
+                assert_eq!(e.code, ErrorCode::Blocked, "{u}");
+                false
+            }
+        };
         assert!(ok(
             Method::GET,
             &format!("{base}/_apis/projects?api-version=7.1")
@@ -691,6 +801,21 @@ mod tests {
             "https://u:p@tfs.example.com/tfs/Default%20Collection/_apis"
         ));
         assert!(!ok(Method::GET, &format!("{base}/_apis#x")));
+        // Encoded separators and dots, raw backslash.
+        for path in [
+            "_apis/wit%2f..%2fx",
+            "_apis/wit%2Fx",
+            "_apis/wit%5cx",
+            "_apis/wit%5Cx",
+            "_apis/a%2eb",
+            "_apis/%2E%2E%2E",
+        ] {
+            assert!(!ok(Method::GET, &format!("{base}/{path}")), "{path}");
+        }
+        assert!(!ok(
+            Method::POST,
+            &format!("{base}/My%20Project/_apis/wit%2Fwiql")
+        ));
         // POST only to the two endpoints.
         assert!(!ok(
             Method::POST,
@@ -739,6 +864,13 @@ mod tests {
             StatusCode::BAD_REQUEST,
             br#"{"message":"TF51005: bad query"}"#
         ));
+        let proves = |s: u16| proves_version(StatusCode::from_u16(s).unwrap());
+        for s in [200, 204, 400, 403, 404, 409] {
+            assert!(proves(s), "{s}");
+        }
+        for s in [203, 302, 401, 407, 408, 429, 500, 503] {
+            assert!(!proves(s), "{s}");
+        }
     }
 
     #[test]
@@ -776,7 +908,18 @@ mod tests {
                 "https://user:secret@tfs.example.com/tfs?a",
                 "https://<redacted>@tfs.example.com/tfs?a",
             ),
-            ("the Basic process template", "the Basic process template"),
+            ("basic abc", "basic <redacted>"),
+            ("BASIC abc def", "BASIC <redacted> def"),
+            ("Negotiate  yiiabc", "Negotiate  <redacted>"),
+            ("ntlm TlRM+/=!x,y\tz", "ntlm <redacted>\tz"),
+            ("bearer a.b.c\"}", "bearer <redacted>\"}"),
+            ("Basic", "Basic"),
+            ("the Basic process", "the Basic <redacted>"),
+            ("?token=abc%3D&x=1", "?token=<redacted>&x=1"),
+            ("access_token=abc def", "access_token=<redacted> def"),
+            ("PAT=xyz#f", "PAT=<redacted>#f"),
+            ("a&Password=p@ss:w0rd!", "a&Password=<redacted>"),
+            ("xpat=1 compat=2", "xpat=1 compat=2"),
             (
                 "no secrets here: https://tfs.example.com/x",
                 "no secrets here: https://tfs.example.com/x",
@@ -794,7 +937,8 @@ mod tests {
         assert!(!message.contains("OmFiYw"), "{message}");
     }
 
-    /// Plain-HTTP local server with canned answers: probe once, remember, send the PAT header.
+    /// Plain-HTTP local server with canned answers: probe once, remember the version after a
+    /// 404 (not only after a 2xx), send the PAT header.
     #[tokio::test]
     async fn probe_is_decided_once_and_pat_header_is_sent() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -814,6 +958,8 @@ mod tests {
                         "400 Bad Request",
                         r#"{"typeKey":"VssVersionOutOfRangeException"}"#,
                     )
+                } else if line.starts_with("GET") {
+                    ("404 Not Found", "{}")
                 } else {
                     ("200 OK", "{}")
                 };
@@ -835,10 +981,11 @@ mod tests {
         };
         let auth = PatAuthenticator::new(&Secret::new("abc")).unwrap();
         let transport = HttpTransport::new(&settings, &auth).unwrap();
-        transport
+        let err = transport
             .get(&Scope::Project, "wit/fields", &[])
             .await
-            .unwrap();
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotFound);
         transport
             .post(PostEndpoint::Wiql, &serde_json::json!({"query": "x"}))
             .await
@@ -852,5 +999,86 @@ mod tests {
                 "POST /DefaultCollection/Atlas/_apis/wit/wiql?api-version=7.0 HTTP/1.1",
             ]
         );
+    }
+
+    #[test]
+    fn tls_errors_are_found_by_type() {
+        use rustls::{CertificateError, Error as TlsError};
+        use std::io;
+        #[derive(Debug)]
+        struct Outer(io::Error);
+        impl std::fmt::Display for Outer {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("client error (Connect)")
+            }
+        }
+        impl std::error::Error for Outer {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+        let wrapped = |e: TlsError| Outer(io::Error::new(io::ErrorKind::InvalidData, e));
+        let reason = |e: &Outer| find_rustls_error(e).map(tls_reason);
+        assert_eq!(
+            reason(&wrapped(TlsError::InvalidCertificate(
+                CertificateError::UnknownIssuer
+            ))),
+            Some("the certificate is not issued by a trusted authority")
+        );
+        assert_eq!(
+            reason(&wrapped(TlsError::InvalidCertificate(
+                CertificateError::Expired
+            ))),
+            Some("the certificate has expired")
+        );
+        assert_eq!(
+            reason(&wrapped(TlsError::InvalidCertificate(
+                CertificateError::NotValidForName
+            ))),
+            Some("the certificate does not match the server name")
+        );
+        // Text that mentions TLS is not a TLS error.
+        let plain = Outer(io::Error::other("tls certificate handshake"));
+        assert_eq!(reason(&plain), None);
+        let direct = TlsError::DecryptError;
+        assert_eq!(
+            find_rustls_error(&direct).map(tls_reason),
+            Some("the TLS handshake failed")
+        );
+    }
+
+    /// A plain-HTTP answer on an `https` address surfaces as a typed TLS error from reqwest.
+    #[tokio::test]
+    async fn non_tls_answer_maps_to_tls_error() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            let _ = socket
+                .write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\n\r\n")
+                .await;
+        });
+        let settings = Settings {
+            server_url: format!("https://127.0.0.1:{port}"),
+            collection: "DefaultCollection".into(),
+            project: "Atlas".into(),
+            ..Settings::default()
+        };
+        let auth = PatAuthenticator::new(&Secret::new("abc")).unwrap();
+        let transport = HttpTransport::new(&settings, &auth).unwrap();
+        let err = transport
+            .get(&Scope::Project, "wit/fields", &[])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Tls, "{}", err.message);
+        assert!(
+            err.message.contains("did not answer with TLS"),
+            "{}",
+            err.message
+        );
+        server.await.unwrap();
     }
 }

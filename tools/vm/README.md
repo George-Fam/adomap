@@ -116,13 +116,14 @@ $env:ADO_SEED_PAT = Read-Host "Test PAT"     # visible; prefer a secure prompt
 ./Seed-Scenario.ps1 -ServerUrl https://ado-test.example.com/DefaultCollection -ConfirmTestServer
 ```
 
-Options: `-ScenarioPath`, `-MapPath`, `-PatEnvVar`, `-ApiVersion` (default `7.1`; check which API versions your server supports), `-SkipAssignee`.
+Options: `-ScenarioPath`, `-MapPath`, `-PatEnvVar`, `-ApiVersion` (default `7.1`; check which API versions your server supports), `-SkipAssignee`, `-Force`.
 
 Notes and known gaps:
 
 - **Not run.** The REST calls follow public docs from memory. The least certain parts are marked in the script: the `inherits` value for the custom portfolio behavior, adding states to system types on an inherited process, and assigning identities that do not exist on a workgroup server (use `-SkipAssignee` if it fails).
-- Re-running is partly idempotent (it reuses the process, project and iterations) but creates all work items again. Revert the VM snapshot to start clean.
-- The custom field `Custom.RiskLevel` from the scenario is not created.
+- Re-running is refused when the map file (`-MapPath`, default `key-id-map.json` in the current directory) already exists, because work items would be created twice. Revert the VM snapshot to start clean, or pass `-Force` to run anyway (the process, project and iterations are reused; all work items are created again and the map is overwritten).
+- Custom type and level names come from `tools/scenario/scenario.json` (`process.types[].custom`, `process.backlogs`), not from the script.
+- Custom fields (`process.fields` entries starting with `Custom.`, e.g. `Custom.RiskLevel`) are created when missing and added to every scenario type. UNVERIFIED, like the rest.
 - Work items are created with `bypassRules` so that the state and the creation order do not matter. That needs permission on the server; it is acceptable only on a test server.
 - If the process or backlog level calls fail, create the process by hand in the portal (Organization settings, Process), then rerun. The script reuses what it finds.
 

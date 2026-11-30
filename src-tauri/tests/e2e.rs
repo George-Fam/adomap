@@ -1,0 +1,426 @@
+//! End to end: the real adapter (`AzureDevOpsSource`, PAT auth, built-in presets) against the
+//! in-process mock server serving `tools/scenario/scenario.json`. Expected values are derived
+//! from the scenario file, not retyped.
+use std::collections::BTreeMap;
+
+use adomap_lib::domain::error::ErrorCode;
+use adomap_lib::domain::profile::{DependencyLink, Detection, NoteSeverity, Profile};
+use adomap_lib::domain::secret::Secret;
+use adomap_lib::domain::settings::Settings;
+use adomap_lib::domain::work_item::{Dependency, StateCategory};
+use adomap_lib::infra::auth::DefaultAuthFactory;
+use adomap_lib::infra::azure_devops::AzureDevOpsSource;
+use adomap_lib::infra::presets::BuiltinPresets;
+use adomap_lib::services::ports::{
+    AuthFactory, Authenticator, PresetCatalog, ProcessSource, WorkItemSource,
+};
+use adomap_mock::{MockServer, Options, SCENARIO};
+use serde_json::Value;
+
+const PAT: &str = "synthetic-pat-0001";
+
+fn scenario() -> Value {
+    serde_json::from_str(SCENARIO).unwrap()
+}
+
+fn s(v: &Value) -> &str {
+    v.as_str().unwrap()
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|x| s(x).to_string())
+        .collect()
+}
+
+fn category(name: &str) -> StateCategory {
+    match name {
+        "Proposed" => StateCategory::Proposed,
+        "InProgress" => StateCategory::InProgress,
+        "Resolved" => StateCategory::Resolved,
+        "Completed" => StateCategory::Completed,
+        "Removed" => StateCategory::Removed,
+        other => panic!("unknown scenario category {other}"),
+    }
+}
+
+fn settings(mock: &MockServer) -> Settings {
+    let sc = scenario();
+    Settings {
+        server_url: mock.base_url.clone(),
+        collection: s(&sc["collection"]).into(),
+        project: s(&sc["project"]).into(),
+        api_version: "7.1".into(),
+        allow_http: mock.base_url.starts_with("http://"),
+        ..Settings::default()
+    }
+}
+
+fn pat_auth(settings: &Settings, token: &str) -> Box<dyn Authenticator> {
+    DefaultAuthFactory
+        .authenticator(settings, Some(Secret::new(token)))
+        .unwrap()
+}
+
+async fn mock(options: Options) -> MockServer {
+    MockServer::start(
+        SCENARIO,
+        Options {
+            pat: Some(PAT.into()),
+            ..options
+        },
+    )
+    .await
+}
+
+async fn detect(settings: &Settings, auth: &dyn Authenticator) -> Detection {
+    AzureDevOpsSource
+        .detect(settings, auth, &BuiltinPresets.presets())
+        .await
+        .unwrap_or_else(|e| panic!("detect: {e}"))
+}
+
+/// Levels top-down as the scenario's backlogs say: portfolio by rank (highest first), then
+/// requirements, then tasks.
+fn expected_levels(sc: &Value) -> Vec<Vec<String>> {
+    let b = &sc["process"]["backlogs"];
+    let mut portfolio: Vec<&Value> = b["portfolio"].as_array().unwrap().iter().collect();
+    portfolio.sort_by_key(|l| std::cmp::Reverse(l["rank"].as_i64().unwrap()));
+    portfolio
+        .into_iter()
+        .chain([&b["requirement"], &b["task"]])
+        .map(|l| strings(&l["types"]))
+        .collect()
+}
+
+fn check_detection(d: &Detection) {
+    let sc = scenario();
+    let p = &d.profile;
+    let levels: Vec<Vec<String>> = p.levels.iter().map(|l| l.types.clone()).collect();
+    assert_eq!(levels, expected_levels(&sc), "levels");
+
+    // Every state of every type, custom ones included, in the scenario's category.
+    for t in sc["process"]["types"].as_array().unwrap() {
+        for st in t["states"].as_array().unwrap() {
+            assert_eq!(
+                p.category_of(s(&t["name"]), s(&st["name"])),
+                Some(category(s(&st["category"]))),
+                "{} / {}",
+                t["name"],
+                st["name"]
+            );
+        }
+    }
+
+    let story_points = sc["process"]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "Story Points")
+        .map(|f| s(&f["referenceName"]).to_string());
+    assert_eq!(p.fields.points, story_points, "points field");
+
+    // The one dependency pair: the forward end ("Successor") is stored on the predecessor.
+    let links = sc["process"]["linkTypes"].as_array().unwrap();
+    let fwd = links
+        .iter()
+        .find(|l| l["topology"] == "dependency" && l["name"] == "Successor")
+        .unwrap();
+    assert_eq!(
+        p.links.dependencies,
+        vec![DependencyLink {
+            forward: s(&fwd["referenceName"]).into(),
+            reverse: s(&fwd["reverse"]).into(),
+        }],
+        "dependency links"
+    );
+
+    assert!(!d.notes.is_empty(), "notes");
+    for n in &d.notes {
+        println!("note {:?}: {}", n.severity, n.message);
+    }
+    assert!(
+        d.notes.iter().any(
+            |n| n.severity == NoteSeverity::Info && n.message.contains("backlog configuration")
+        ),
+        "a note says where the levels came from"
+    );
+}
+
+fn key_ids(sc: &Value) -> BTreeMap<String, u32> {
+    sc["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, it)| (s(&it["key"]).to_string(), i as u32 + 1))
+        .collect()
+}
+
+fn check_snapshot(
+    snap: &adomap_lib::domain::work_item::Snapshot,
+    profile: &Profile,
+    with_deps: bool,
+) {
+    let sc = scenario();
+    let ids = key_ids(&sc);
+    assert!(snap.warnings.is_empty(), "warnings: {:?}", snap.warnings);
+
+    let visible =
+        |t: &str| profile.level_of(t).is_some() && !profile.hidden_types.iter().any(|h| h == t);
+    let expected: Vec<(u32, &Value)> = sc["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter(|(_, it)| {
+            visible(s(&it["type"])) && !profile.hidden_states.iter().any(|h| h == s(&it["state"]))
+        })
+        .map(|(i, it)| (i as u32 + 1, it))
+        .collect();
+    let mut got: Vec<u32> = snap.items.iter().map(|i| i.id).collect();
+    got.sort();
+    assert_eq!(
+        got,
+        expected.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        "item ids"
+    );
+
+    for (id, it) in &expected {
+        let w = snap.items.iter().find(|w| w.id == *id).unwrap();
+        let key = s(&it["key"]);
+        assert_eq!(w.title, s(&it["title"]), "{key}");
+        assert_eq!(w.item_type, s(&it["type"]), "{key}");
+        assert_eq!(w.state, s(&it["state"]), "{key}");
+        assert_eq!(
+            Some(w.state_category),
+            profile.category_of(s(&it["type"]), s(&it["state"])),
+            "{key}"
+        );
+        assert_eq!(
+            w.parent,
+            it["parent"].as_str().map(|p| ids[p]),
+            "{key} parent"
+        );
+        assert_eq!(w.iteration, s(&it["iteration"]), "{key} iteration");
+        assert_eq!(w.tags, strings(&it["tags"]), "{key} tags");
+        assert_eq!(w.points, it["points"].as_f64(), "{key} points");
+        assert_eq!(
+            w.priority.map(u64::from),
+            it["priority"].as_u64(),
+            "{key} priority"
+        );
+        assert_eq!(
+            w.assignee.as_deref(),
+            it["assignee"].as_str(),
+            "{key} assignee"
+        );
+        assert!(
+            w.url.ends_with(&format!("/_workitems/edit/{id}")),
+            "{}",
+            w.url
+        );
+    }
+
+    let iterations: Vec<(String, String, Option<String>, Option<String>)> = snap
+        .iterations
+        .iter()
+        .map(|i| {
+            (
+                i.path.clone(),
+                i.name.clone(),
+                i.start.clone(),
+                i.finish.clone(),
+            )
+        })
+        .collect();
+    let expected_iterations: Vec<(String, String, Option<String>, Option<String>)> = sc
+        ["iterations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            let path = s(&i["path"]).to_string();
+            let name = path.rsplit('\\').next().unwrap().to_string();
+            (
+                path,
+                name,
+                i["start"].as_str().map(str::to_string),
+                i["finish"].as_str().map(str::to_string),
+            )
+        })
+        .collect();
+    assert_eq!(iterations, expected_iterations, "iterations");
+
+    let mut deps = snap.dependencies.clone();
+    deps.sort_by_key(|d| (d.predecessor, d.successor));
+    let mut expected_deps: Vec<Dependency> = if with_deps {
+        sc["dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| Dependency {
+                predecessor: ids[s(&d["predecessor"])],
+                successor: ids[s(&d["successor"])],
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    expected_deps.sort_by_key(|d| (d.predecessor, d.successor));
+    assert_eq!(deps, expected_deps, "dependencies");
+}
+
+/// Every request is a GET, or a POST to exactly the project's WIQL or batch endpoint.
+fn check_read_only(mock: &MockServer) {
+    let sc = scenario();
+    let project_root = format!("/{}/{}/_apis/wit/", s(&sc["collection"]), s(&sc["project"]));
+    let allowed_posts = [
+        format!("{project_root}wiql"),
+        format!("{project_root}workitemsbatch"),
+    ];
+    let requests = mock.requests();
+    assert!(!requests.is_empty());
+    for r in &requests {
+        let path = r.path_and_query.split('?').next().unwrap();
+        let ok =
+            r.method == "GET" || (r.method == "POST" && allowed_posts.iter().any(|p| p == path));
+        assert!(ok, "{} {}", r.method, r.path_and_query);
+    }
+    assert!(requests.iter().any(|r| r.method == "POST"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plain_http_detect_then_fetch_is_read_only() {
+    let mock = mock(Options::default()).await;
+    let settings = settings(&mock);
+    let auth = pat_auth(&settings, PAT);
+    let d = detect(&settings, auth.as_ref()).await;
+    check_detection(&d);
+    let snap = AzureDevOpsSource
+        .fetch_all(&settings, &d.profile, auth.as_ref())
+        .await
+        .unwrap_or_else(|e| panic!("fetch: {e}"));
+    check_snapshot(&snap, &d.profile, true);
+    check_read_only(&mock);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tls_with_the_ca_file_and_without_it() {
+    let mock = mock(Options {
+        tls: true,
+        ..Options::default()
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let ca = dir.path().join("ca.pem");
+    std::fs::write(&ca, mock.ca_pem.as_ref().unwrap()).unwrap();
+    let with_ca = Settings {
+        ca_cert_path: ca.to_string_lossy().into_owned(),
+        ..settings(&mock)
+    };
+    assert!(!with_ca.allow_http);
+    let auth = pat_auth(&with_ca, PAT);
+    let d = detect(&with_ca, auth.as_ref()).await;
+    check_detection(&d);
+    let snap = AzureDevOpsSource
+        .fetch_all(&with_ca, &d.profile, auth.as_ref())
+        .await
+        .unwrap_or_else(|e| panic!("fetch: {e}"));
+    check_snapshot(&snap, &d.profile, true);
+    check_read_only(&mock);
+
+    let without_ca = settings(&mock);
+    let err = AzureDevOpsSource
+        .fetch_all(&without_ca, &d.profile, auth.as_ref())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Tls, "{}", err.message);
+    let err = AzureDevOpsSource
+        .detect(&without_ca, auth.as_ref(), &BuiltinPresets.presets())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Tls, "{}", err.message);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wrong_pat_is_an_auth_error() {
+    let mock = mock(Options::default()).await;
+    let settings = settings(&mock);
+    let auth = pat_auth(&settings, "not-the-synthetic-pat");
+    let err = AzureDevOpsSource
+        .detect(&settings, auth.as_ref(), &BuiltinPresets.presets())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Auth, "{}", err.message);
+    assert!(!err.message.contains("not-the-synthetic-pat"));
+
+    // Fetch with a valid profile fails the same way.
+    let good = pat_auth(&settings, PAT);
+    let profile = detect(&settings, good.as_ref()).await.profile;
+    let err = AzureDevOpsSource
+        .fetch_all(&settings, &profile, auth.as_ref())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Auth, "{}", err.message);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn api_version_probe_steps_down() {
+    let mock = mock(Options {
+        max_api_version: "7.0".into(),
+        ..Options::default()
+    })
+    .await;
+    let settings = settings(&mock);
+    let auth = pat_auth(&settings, PAT);
+    let d = detect(&settings, auth.as_ref()).await;
+    check_detection(&d);
+    let snap = AzureDevOpsSource
+        .fetch_all(&settings, &d.profile, auth.as_ref())
+        .await
+        .unwrap_or_else(|e| panic!("fetch: {e}"));
+    check_snapshot(&snap, &d.profile, true);
+    let versions: Vec<String> = mock
+        .requests()
+        .iter()
+        .map(|r| {
+            r.path_and_query
+                .rsplit("api-version=")
+                .next()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    // One rejected 7.1 per transport (detect, then fetch), everything else on 7.0.
+    assert_eq!(
+        versions.iter().filter(|v| *v == "7.1").count(),
+        2,
+        "{versions:?}"
+    );
+    assert!(
+        versions.iter().all(|v| v == "7.1" || v == "7.0"),
+        "{versions:?}"
+    );
+    check_read_only(&mock);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_dependencies_the_snapshot_has_none() {
+    let mock = mock(Options {
+        without_dependencies: true,
+        ..Options::default()
+    })
+    .await;
+    let settings = settings(&mock);
+    let auth = pat_auth(&settings, PAT);
+    let d = detect(&settings, auth.as_ref()).await;
+    let snap = AzureDevOpsSource
+        .fetch_all(&settings, &d.profile, auth.as_ref())
+        .await
+        .unwrap_or_else(|e| panic!("fetch: {e}"));
+    assert!(snap.dependencies.is_empty());
+    check_snapshot(&snap, &d.profile, false);
+}

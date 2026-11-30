@@ -14,6 +14,9 @@ export interface MapColumn {
   /** Iteration path, or null for the trailing "unplanned" column. */
   path: string | null;
   name: string;
+  /** ISO 8601 dates from the iteration; null when unknown and for "unplanned". */
+  start: string | null;
+  finish: string | null;
 }
 
 export interface MapGroup {
@@ -32,6 +35,8 @@ export interface MapModel {
   waves: Map<number, number> | null;
   /** Sets of card ids that depend on each other in a cycle. */
   cycles: number[][];
+  /** Dependencies rolled up to cards, as [predecessor, successor] card ids. Deduplicated, no self-links. */
+  edges: Array<readonly [number, number]>;
 }
 
 /** Indices of levels that still have at least one non-hidden type. */
@@ -71,8 +76,13 @@ export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptio
   };
 
   const columns: MapColumn[] = [
-    ...snapshot.iterations.map((i) => ({ path: i.path as string | null, name: i.name })),
-    { path: null, name: 'Unplanned' },
+    ...snapshot.iterations.map((i) => ({
+      path: i.path as string | null,
+      name: i.name,
+      start: i.start,
+      finish: i.finish,
+    })),
+    { path: null, name: 'Unplanned', start: null, finish: null },
   ];
   const columnOf = new Map<string, number>();
   snapshot.iterations.forEach((it, i) => {
@@ -110,6 +120,7 @@ export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptio
 
   let waves: Map<number, number> | null = null;
   let cycles: number[][] = [];
+  const edges: Array<readonly [number, number]> = [];
   if (snapshot.dependencies.length > 0) {
     const cardIds = new Set(cards.map((c) => c.id));
     const cardOf = (id: number): number | null => {
@@ -119,6 +130,13 @@ export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptio
       const anc = ancestorIn(it, cardTypes);
       return anc && cardIds.has(anc.id) ? anc.id : null;
     };
+    const seen = new Set<string>();
+    for (const d of snapshot.dependencies) {
+      const [a, b] = [cardOf(d.predecessor), cardOf(d.successor)];
+      if (a === null || b === null || a === b || seen.has(`${a}>${b}`)) continue;
+      seen.add(`${a}>${b}`);
+      edges.push([a, b] as const);
+    }
     ({ waves, cycles } = layer(
       cards.map((c) => c.id),
       snapshot.dependencies,
@@ -126,7 +144,7 @@ export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptio
     ));
   }
 
-  return { groupLevel, cardLevel, columns, groups: ordered.map(([, g]) => g), waves, cycles };
+  return { groupLevel, cardLevel, columns, groups: ordered.map(([, g]) => g), waves, cycles, edges };
 }
 
 function layer(

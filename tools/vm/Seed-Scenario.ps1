@@ -5,6 +5,9 @@
 .DESCRIPTION
   WRITES to the server: creates an inherited process, a project, iterations and
   work items. Use it only on a throw-away test server (see README.md).
+  It also refuses to run when the key -> id map file (-MapPath) already exists,
+  because a re-run would create every work item again; pass -Force to run anyway
+  (the map is then overwritten) or revert the VM snapshot instead.
   It refuses to run unless -ServerUrl is given and -ConfirmTestServer is set.
   The PAT is read from the environment variable named by -PatEnvVar (default
   ADO_SEED_PAT). It is never printed or written to disk.
@@ -23,11 +26,12 @@
 param(
   [Parameter(Mandatory = $true)] [string] $ServerUrl,
   [switch] $ConfirmTestServer,
-  [string] $ScenarioPath = (Join-Path $PSScriptRoot '..\scenario\scenario.json'),
+  [string] $ScenarioPath = (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'scenario') 'scenario.json'),
   [string] $MapPath = (Join-Path (Get-Location) 'key-id-map.json'),
   [string] $PatEnvVar = 'ADO_SEED_PAT',
   [string] $ApiVersion = '7.1',
-  [switch] $SkipAssignee
+  [switch] $SkipAssignee,
+  [switch] $Force
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +47,9 @@ if ([string]::IsNullOrWhiteSpace($pat)) {
   throw "Environment variable $PatEnvVar is empty. Set it to a PAT for the test server."
 }
 if (-not (Test-Path $ScenarioPath)) { throw "Scenario file not found: $ScenarioPath" }
+if ((Test-Path $MapPath) -and -not $Force) {
+  throw "Map file $MapPath exists: this scenario was probably seeded already. Revert the VM snapshot, or pass -Force to create all work items again."
+}
 
 $base = $ServerUrl.TrimEnd('/')
 $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes(':' + $pat))
@@ -115,26 +122,54 @@ foreach ($t in $s.process.types) {
 # GET .../behaviors on your server and adjust if the call is rejected.
 $behaviors = (Invoke-Ado GET "$pbase/behaviors").value
 $allTypes = (Invoke-Ado GET "$pbase/workitemtypes").value
-$init = $s.process.backlogs.portfolio | Where-Object { $_.types -contains 'Initiative' }
-if ($init) {
-  $b = $behaviors | Where-Object { $_.name -eq $init.name }
+$customNames = @($s.process.types | Where-Object { $_.custom } | ForEach-Object { $_.name })
+foreach ($level in $s.process.backlogs.portfolio) {
+  $customHere = @($level.types | Where-Object { $customNames -contains $_ })
+  if (-not $customHere.Count) { continue }
+  $b = $behaviors | Where-Object { $_.name -eq $level.name }
   if (-not $b) {
-    Write-Host "Creating backlog level $($init.name)"
+    Write-Host "Creating backlog level $($level.name)"
+    $first = $s.process.types | Where-Object { $_.name -eq $customHere[0] }
     $b = Invoke-Ado POST "$pbase/behaviors" @{
-      name = $init.name; color = '0E7C86'; inherits = 'System.PortfolioBacklogBehavior'
+      name = $level.name; color = $first.color; inherits = 'System.PortfolioBacklogBehavior'
     }
   }
-  $initType = $allTypes | Where-Object { $_.name -eq 'Initiative' }
-  [void](Invoke-Ado PUT "$pbase/workitemtypesbehaviors/$($initType.referenceName)/behaviors" @{
-    behavior = @{ id = $b.referenceName }; isDefault = $true; isLegacyDefault = $false
-  })
+  foreach ($tn in $customHere) {
+    $ty = $allTypes | Where-Object { $_.name -eq $tn }
+    [void](Invoke-Ado PUT "$pbase/workitemtypesbehaviors/$($ty.referenceName)/behaviors" @{
+      behavior = @{ id = $b.referenceName }; isDefault = $true; isLegacyDefault = $false
+    })
+  }
 }
-foreach ($custom in 'Spike', 'External Dependency') {
-  $ty = $allTypes | Where-Object { $_.name -eq $custom }
+foreach ($tn in $s.process.backlogs.requirement.types) {
+  if ($customNames -notcontains $tn) { continue }
+  $ty = $allTypes | Where-Object { $_.name -eq $tn }
   if ($ty) {
     [void](Invoke-Ado PUT "$pbase/workitemtypesbehaviors/$($ty.referenceName)/behaviors" @{
       behavior = @{ id = 'Microsoft.RequirementBacklogBehavior' }; isDefault = $false; isLegacyDefault = $false
     })
+  }
+}
+
+# Custom fields (reference names starting with Custom.), created if missing, then added to
+# every type of the scenario. UNVERIFIED: both calls follow the public docs from memory.
+$serverFields = (Invoke-Ado GET "$base/_apis/wit/fields").value
+foreach ($f in ($s.process.fields | Where-Object { $_.referenceName -like 'Custom.*' })) {
+  if (-not ($serverFields | Where-Object { $_.referenceName -eq $f.referenceName })) {
+    Write-Host "Creating field $($f.referenceName)"
+    [void](Invoke-Ado POST "$base/_apis/wit/fields" @{
+      name = $f.name; referenceName = $f.referenceName; type = $f.type; usage = 'workItem'
+    })
+  }
+  foreach ($t in $s.process.types) {
+    $ty = $allTypes | Where-Object { $_.name -eq $t.name }
+    if (-not $ty) { continue }
+    try {
+      [void](Invoke-Ado POST "$pbase/workitemtypes/$($ty.referenceName)/fields" @{
+        referenceName = $f.referenceName; required = $false; allowGroups = $false
+      })
+    }
+    catch { Write-Warning "Field $($f.referenceName) on $($t.name): $($_.Exception.Message)" }
   }
 }
 
