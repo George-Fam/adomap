@@ -1,0 +1,291 @@
+import type { WorkItem } from '../../api/generated/WorkItem';
+import '../../styles/sprint.css';
+import type { ContentView, ViewActions, ViewContext } from '../contract';
+import {
+  BUCKETS,
+  classify,
+  committed,
+  defaultSprint,
+  isFinished,
+  recentAverage,
+  sprintIndices,
+  summarize,
+  velocities,
+  type Amount,
+  type Bucket,
+  type Summary,
+} from './model';
+
+const LABEL: Record<Bucket, string> = {
+  done: 'Done',
+  late: 'Done late',
+  inProgress: 'In progress',
+  blocked: 'Blocked',
+  notStarted: 'Not started',
+  removed: 'Removed',
+};
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function fmt(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: ViewActions): ContentView {
+  const { model, profile } = ctx;
+  const usePoints = profile.fields.points !== null;
+  const unit = usePoints ? 'pts' : 'items';
+  const val = (a: Amount): number => (usePoints ? a.points : a.count);
+  const sprints = sprintIndices(model.columns);
+
+  let visible: (id: number) => boolean = () => true;
+  let selected: number | null = null;
+  const expanded = new Set<number | null>();
+
+  const cardsIn = (col: number, group?: number): WorkItem[] => {
+    const out: WorkItem[] = [];
+    model.groups.forEach((g, gi) => {
+      if (group !== undefined && gi !== group) return;
+      for (const it of g.cells[col] ?? []) if (visible(it.id)) out.push(it);
+    });
+    return out;
+  };
+  const openIn = (): boolean[] =>
+    model.columns.map((_, i) =>
+      cardsIn(i).some((it) => it.state_category !== 'completed' && it.state_category !== 'removed'),
+    );
+
+  let chosen: number | null = defaultSprint(model.columns, ctx.asOf, openIn());
+
+  const root = el('div', 'sprint-root');
+  container.replaceChildren(root);
+
+  const onItem = (id: number): void => actions.select(id);
+
+  function itemRow(it: WorkItem, finish: string | null): HTMLElement {
+    const b = el('button', 'sprint-item');
+    b.type = 'button';
+    b.dataset.id = String(it.id);
+    b.classList.toggle('selected', it.id === selected);
+    const bucket = classify(it, finish, profile);
+    b.dataset.bucket = bucket;
+    b.append(el('span', 'sprint-item-id', `#${it.id}`), el('span', 'sprint-item-title', it.title));
+    b.append(el('span', 'sprint-item-state', it.state));
+    if (usePoints && it.points !== null) b.append(el('span', 'sprint-item-pts', `${fmt(it.points)} pts`));
+    b.addEventListener('click', () => onItem(it.id));
+    return b;
+  }
+
+  function bar(s: Summary): HTMLElement {
+    const total = (['done', 'late', 'inProgress', 'blocked', 'notStarted'] as Bucket[]).reduce(
+      (n, k) => n + val(s[k]),
+      0,
+    );
+    const wrap = el('div', 'sprint-bar');
+    wrap.setAttribute('role', 'img');
+    wrap.setAttribute(
+      'aria-label',
+      (['done', 'late', 'inProgress', 'blocked', 'notStarted'] as Bucket[])
+        .map((k) => `${LABEL[k]} ${fmt(val(s[k]))}`)
+        .join(', '),
+    );
+    for (const k of ['done', 'late', 'inProgress', 'blocked', 'notStarted'] as Bucket[]) {
+      const v = val(s[k]);
+      if (v <= 0 || total <= 0) continue;
+      const seg = el('span', `sprint-seg sprint-seg-${k}`);
+      seg.style.setProperty('--w', `${(v / total) * 100}%`);
+      wrap.append(seg);
+    }
+    return wrap;
+  }
+
+  function render(): void {
+    root.replaceChildren();
+    if (chosen === null) {
+      root.append(el('p', 'sprint-empty', 'No iterations in this project.'));
+      return;
+    }
+    const cur: number = chosen;
+    const col = model.columns[cur];
+    if (!col) return;
+    const finish = col.finish;
+
+    // Header.
+    const head = el('div', 'sprint-head');
+    const pos = sprints.indexOf(chosen);
+    const prev = el('button', 'sprint-nav', '‹');
+    prev.type = 'button';
+    prev.title = 'Previous sprint';
+    prev.setAttribute('aria-label', 'Previous sprint');
+    prev.disabled = pos <= 0;
+    const next = el('button', 'sprint-nav', '›');
+    next.type = 'button';
+    next.title = 'Next sprint';
+    next.setAttribute('aria-label', 'Next sprint');
+    next.disabled = pos < 0 || pos >= sprints.length - 1;
+    const sel = el('select', 'sprint-select');
+    sel.setAttribute('aria-label', 'Sprint');
+    for (const i of sprints) {
+      const o = el('option', undefined, model.columns[i]?.name ?? '');
+      o.value = String(i);
+      o.selected = i === chosen;
+      sel.append(o);
+    }
+    const go = (i: number): void => {
+      chosen = i;
+      render();
+    };
+    prev.addEventListener('click', () => go(sprints[pos - 1] ?? chosen ?? 0));
+    next.addEventListener('click', () => go(sprints[pos + 1] ?? chosen ?? 0));
+    sel.addEventListener('change', () => go(Number(sel.value)));
+    const range = [col.start, col.finish].map((d) => (d ? d.slice(0, 10) : '?')).join(' to ');
+    const finished = isFinished(col, ctx.asOf);
+    head.append(
+      prev,
+      sel,
+      next,
+      el('span', 'sprint-range', col.start || col.finish ? range : 'no dates'),
+      el('span', 'sprint-status', finished ? 'finished' : ''),
+    );
+    root.append(head);
+
+    const items = cardsIn(chosen);
+    const sum = summarize(items, finish, profile);
+    if (items.length === 0) {
+      root.append(el('p', 'sprint-empty', 'No cards in this sprint (with the current filters).'));
+    }
+
+    // Tiles.
+    const com = committed(sum);
+    const tiles = el('div', 'sprint-tiles');
+    const tile = (label: string, a: Amount, cls: string): void => {
+      const t = el('div', `sprint-tile ${cls}`);
+      t.append(el('div', 'sprint-tile-n', fmt(val(a))), el('div', 'sprint-tile-l', label));
+      const sub = usePoints ? `${a.count} items` : '';
+      if (sub) t.append(el('div', 'sprint-tile-sub', sub));
+      tiles.append(t);
+    };
+    tile('Committed', com, 'sprint-tile-committed');
+    for (const b of BUCKETS) tile(LABEL[b], sum[b], `sprint-tile-${b}`);
+    root.append(tiles);
+
+    // Groups.
+    const gsec = el('section', 'sprint-section');
+    gsec.append(el('h3', undefined, 'By group'));
+    model.groups.forEach((g, gi) => {
+      const gi_items = cardsIn(cur, gi);
+      if (gi_items.length === 0) return;
+      const gs = summarize(gi_items, finish, profile);
+      const key = g.item?.id ?? null;
+      const open = expanded.has(key);
+      const row = el('div', 'sprint-group');
+      const btn = el('button', 'sprint-group-head');
+      btn.type = 'button';
+      btn.setAttribute('aria-expanded', String(open));
+      const gc = committed(gs);
+      btn.append(
+        el('span', 'sprint-caret', open ? '▾' : '▸'),
+        el('span', 'sprint-group-name', g.item ? `#${g.item.id} ${g.item.title}` : 'Ungrouped'),
+        bar(gs),
+        el('span', 'sprint-group-n', `${fmt(val(gs.done) + val(gs.late))} / ${fmt(val(gc))} ${unit}`),
+      );
+      btn.addEventListener('click', () => {
+        if (expanded.has(key)) expanded.delete(key);
+        else expanded.add(key);
+        render();
+      });
+      row.append(btn);
+      if (open) {
+        const list = el('div', 'sprint-list');
+        for (const it of gi_items) list.append(itemRow(it, finish));
+        row.append(list);
+      }
+      gsec.append(row);
+    });
+    root.append(gsec);
+
+    // Carry-over.
+    if (finished) {
+      const carry = items.filter((it) => {
+        const b = classify(it, finish, profile);
+        return b !== 'done' && b !== 'late' && b !== 'removed';
+      });
+      const csec = el('section', 'sprint-section');
+      const total = carry.reduce((n, it) => n + (usePoints ? (it.points ?? 0) : 1), 0);
+      csec.append(el('h3', undefined, `Carried over (${carry.length} items, ${fmt(total)} ${unit})`));
+      if (carry.length === 0) csec.append(el('p', 'sprint-muted', 'Nothing left open.'));
+      const list = el('div', 'sprint-list');
+      for (const it of carry) list.append(itemRow(it, finish));
+      csec.append(list);
+      root.append(csec);
+    }
+
+    // Velocity.
+    const perSprint = new Map<number, Summary>();
+    for (const i of sprints) perSprint.set(i, summarize(cardsIn(i), model.columns[i]?.finish ?? null, profile));
+    const vel = velocities(model.columns, perSprint, ctx.asOf, cur, usePoints);
+    const vsec = el('section', 'sprint-section sprint-velocity');
+    vsec.append(el('h3', undefined, 'Velocity'));
+    if (vel.length === 0) {
+      vsec.append(el('p', 'sprint-muted', 'No finished sprints yet.'));
+    } else {
+      const max = Math.max(1, ...vel.map((v) => v.value));
+      const strip = el('div', 'sprint-vel');
+      for (const v of vel) {
+        const c = el('div', 'sprint-vel-col');
+        c.title = `${v.name}: ${fmt(v.value)} ${unit} done`;
+        const b = el('span', 'sprint-vel-bar');
+        b.style.setProperty('--h', `${(v.value / max) * 100}%`);
+        c.append(el('span', 'sprint-vel-v', fmt(v.value)), b, el('span', 'sprint-vel-name', v.name));
+        strip.append(c);
+      }
+      vsec.append(strip);
+    }
+    const before = vel.filter((v) => v.index < cur).map((v) => v.value);
+    const avg = recentAverage(before);
+    const compare = (idx: number, label: string): void => {
+      const c = model.columns[idx];
+      if (!c) return;
+      const planned = val(committed(perSprint.get(idx) ?? summarize([], null, profile)));
+      const line = el('p', 'sprint-plan');
+      if (avg === null) {
+        line.textContent = `${label} ${c.name}: planned ${fmt(planned)} ${unit} (no finished sprints to compare)`;
+      } else {
+        const over = planned > avg * 1.1;
+        line.textContent = `${label} ${c.name}: planned ${fmt(planned)} ${unit} vs avg ${fmt(avg)} ${unit} done (last ${Math.min(3, before.length)})`;
+        line.classList.toggle('sprint-plan-over', over);
+        if (over) line.textContent += ' - above recent pace';
+      }
+      vsec.append(line);
+    };
+    compare(cur, finished ? 'Sprint' : 'Sprint');
+    const nextIdx = sprints[sprints.indexOf(cur) + 1];
+    if (nextIdx !== undefined) compare(nextIdx, 'Next:');
+    root.append(vsec);
+  }
+
+  render();
+
+  return {
+    setFilter(v) {
+      visible = v;
+      render();
+    },
+    setSelected(id) {
+      selected = id;
+      for (const b of root.querySelectorAll<HTMLElement>('.sprint-item')) {
+        const on = b.dataset.id === String(id);
+        b.classList.toggle('selected', on);
+        if (on) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    },
+    destroy() {
+      root.replaceChildren();
+    },
+  };
+}
