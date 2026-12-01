@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import type { Profile } from '../../api/generated/Profile';
+import type { WorkItem } from '../../api/generated/WorkItem';
+import type { MapColumn } from '../../domain/mapModel';
+import { childrenIndex, columnTiming, computeCard, targetPlace } from './model';
+
+const cols: MapColumn[] = [
+  { path: 'P\\S1', name: 'S1', start: '2026-01-01T00:00:00Z', finish: '2026-01-14T00:00:00Z' },
+  { path: 'P\\S2', name: 'S2', start: '2026-01-15T00:00:00Z', finish: '2026-01-28T00:00:00Z' },
+  { path: null, name: 'Unplanned', start: null, finish: null },
+];
+const item = (id: number, p: Partial<WorkItem>): WorkItem =>
+  ({
+    id,
+    title: 't',
+    item_type: 'Story',
+    state: 'New',
+    state_category: 'proposed',
+    parent: null,
+    iteration: '',
+    tags: [],
+    points: null,
+    target: null,
+    ...p,
+  }) as WorkItem;
+const profile = { blocked_states: ['Blocked'], dependency_types: ['Dep'] } as unknown as Profile;
+
+describe('roadmap model', () => {
+  it('spans descendants and counts hatch, blocked and dependencies', () => {
+    const card = item(1, { item_type: 'Feature' });
+    const items = [
+      card,
+      item(2, { parent: 1, iteration: 'P\\S1', state_category: 'completed', points: 3 }),
+      item(3, { parent: 1, iteration: 'P\\S2', state: 'Blocked', points: 1 }),
+      item(4, { parent: 1, item_type: 'Dep' }),
+    ];
+    const r = computeCard(card, childrenIndex(items), cols, profile, '2026-01-10T00:00:00Z');
+    expect(r.span).toEqual({ first: 0, last: 1 });
+    expect(r.openUnplanned).toBe(1);
+    expect(r.blocked).toBe(1);
+    expect(r.openDeps).toBe(1);
+    expect(r.pct).toBeCloseTo(0.75);
+  });
+  it('places the target by dates and falls back to the end', () => {
+    expect(targetPlace('2026-01-20T00:00:00Z', cols)?.column).toBe(1);
+    expect(targetPlace('2027-01-01T00:00:00Z', cols)).toBeNull();
+    const card = item(1, { target: '2027-01-01T00:00:00Z' });
+    const r = computeCard(card, childrenIndex([card]), cols, profile, '2026-01-10T00:00:00Z');
+    expect(r.target).toEqual({ column: 2, frac: 1, late: false });
+  });
+  it('classifies columns', () => {
+    expect(columnTiming(cols[0] as MapColumn, '2026-01-20T00:00:00Z')).toBe('past');
+    expect(columnTiming(cols[1] as MapColumn, '2026-01-20T00:00:00Z')).toBe('current');
+  });
+});
