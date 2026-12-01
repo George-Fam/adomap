@@ -288,9 +288,10 @@ export function openProfile(opts: ProfileOptions = {}): void {
       });
     });
     const actions = h('div', { class: 'actions' });
-    if (draft && !store.get().snapshot?.profile) {
+    if (draft) {
+      // Back to "Detect process" / "Load preset". The saved profile stays until a new one is saved.
       actions.append(
-        button('Start over', () => {
+        button('Detect or preset…', () => {
           draft = null;
           notes = [];
           render();
