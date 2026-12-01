@@ -1,0 +1,138 @@
+.tbl-root {
+  --tbl-s-proposed: #6b6b70;
+  --tbl-s-in_progress: #0b6bcb;
+  --tbl-s-resolved: #8a5cc2;
+  --tbl-s-completed: #2e8540;
+  --tbl-s-removed: #9a9aa2;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: 0.8125rem;
+  color: var(--fg);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .tbl-root {
+    --tbl-s-proposed: #9a9aa2;
+    --tbl-s-in_progress: #5aa2f0;
+    --tbl-s-resolved: #b48ce6;
+    --tbl-s-completed: #5cb872;
+    --tbl-s-removed: #75757c;
+  }
+}
+:root[data-theme='dark'] .tbl-root {
+  --tbl-s-proposed: #9a9aa2;
+  --tbl-s-in_progress: #5aa2f0;
+  --tbl-s-resolved: #b48ce6;
+  --tbl-s-completed: #5cb872;
+  --tbl-s-removed: #75757c;
+}
+.tbl-count {
+  flex: none;
+  padding: 0.35rem 0.75rem;
+  color: var(--muted);
+}
+.tbl-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+}
+.tbl {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.tbl th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0;
+  background: var(--bg-alt);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+.tbl-sort {
+  all: unset;
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  padding: 0.4rem 0.6rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tbl-sort:hover {
+  color: var(--accent);
+}
+.tbl-sort:focus-visible,
+.tbl-id:focus-visible,
+.tbl-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.tbl th[aria-sort='ascending'] .tbl-sort::after {
+  content: ' \25B2';
+  font-size: 0.7em;
+}
+.tbl th[aria-sort='descending'] .tbl-sort::after {
+  content: ' \25BC';
+  font-size: 0.7em;
+}
+.tbl td {
+  padding: 0.35rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.tbl .col-title {
+  min-width: 16rem;
+  max-width: 40rem;
+}
+.tbl .col-num,
+.tbl .col-id {
+  text-align: right;
+  white-space: nowrap;
+}
+.tbl .col-state,
+.tbl .col-wave,
+.tbl .col-type,
+.tbl .col-iter {
+  white-space: nowrap;
+}
+.tbl-row {
+  cursor: pointer;
+}
+.tbl-row:hover td {
+  background: var(--bg-alt);
+}
+.tbl-row.hidden {
+  display: none;
+}
+.tbl-row.sel td {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+}
+.tbl-row.done td {
+  opacity: 0.6;
+}
+.tbl-id {
+  all: unset;
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.tbl td.s-proposed {
+  color: var(--tbl-s-proposed);
+}
+.tbl td.s-in_progress {
+  color: var(--tbl-s-in_progress);
+}
+.tbl td.s-resolved {
+  color: var(--tbl-s-resolved);
+}
+.tbl td.s-completed {
+  color: var(--tbl-s-completed);
+}
+.tbl td.s-removed {
+  color: var(--tbl-s-removed);
+  text-decoration: line-through;
+}

@@ -1,0 +1,132 @@
+.panel {
+  --p-proposed: #6b6b70;
+  --p-in_progress: #0b6bcb;
+  --p-resolved: #8a5cc2;
+  --p-completed: #2e8540;
+  --p-removed: #9a9aa2;
+  box-sizing: border-box;
+  width: 22rem;
+  height: 100%;
+  overflow-y: auto;
+  padding: 0.75rem 1rem;
+  background: var(--bg-alt, var(--bg));
+  color: var(--fg);
+  border-left: 1px solid var(--line);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .panel {
+    --p-proposed: #9a9aa2;
+    --p-in_progress: #5aa2f0;
+    --p-resolved: #b48ce6;
+    --p-completed: #5cb872;
+    --p-removed: #75757c;
+  }
+}
+:root[data-theme='dark'] .panel {
+  --p-proposed: #9a9aa2;
+  --p-in_progress: #5aa2f0;
+  --p-resolved: #b48ce6;
+  --p-completed: #5cb872;
+  --p-removed: #75757c;
+}
+.panel[hidden] {
+  display: none;
+}
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.panel button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.panel-id,
+.panel-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  text-decoration: underline;
+  text-align: left;
+}
+.panel-close {
+  background: none;
+  border: none;
+  font-size: 1.4rem;
+  line-height: 1;
+  padding: 0 0.25rem;
+}
+.panel-title {
+  font-size: 1.1rem;
+  margin: 0.5rem 0 0.75rem;
+  overflow-wrap: anywhere;
+}
+.panel-fields {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.3rem 0.75rem;
+  margin: 0 0 0.75rem;
+}
+.panel-fields dt {
+  color: var(--muted);
+}
+.panel-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.panel-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.panel-swatch {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 2px;
+  background: var(--swatch, var(--line));
+  border: 1px solid var(--line);
+}
+.panel-state {
+  color: var(--p-proposed);
+  font-weight: 600;
+}
+.panel-state.s-in_progress {
+  color: var(--p-in_progress);
+}
+.panel-state.s-resolved {
+  color: var(--p-resolved);
+}
+.panel-state.s-completed {
+  color: var(--p-completed);
+}
+.panel-state.s-removed {
+  color: var(--p-removed);
+}
+.panel-open {
+  padding: 0.3rem 0.7rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.panel-links h3 {
+  font-size: 0.9rem;
+  margin: 1rem 0 0.3rem;
+}
+.panel-links ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.panel-links li {
+  padding: 0.15rem 0;
+  overflow-wrap: anywhere;
+}
+.panel-done {
+  color: var(--p-completed);
+}
+.panel-muted {
+  color: var(--muted);
+  margin: 0.4rem 0;
+}
