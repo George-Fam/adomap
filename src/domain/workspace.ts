@@ -1,0 +1,186 @@
+import type { Profile } from '../api/generated/Profile';
+import type { WorkItem } from '../api/generated/WorkItem';
+import type { MapModel } from './mapModel';
+
+export type ViewMode = 'rollup' | 'roadmap' | 'waves' | 'map' | 'table' | 'blockers' | 'attention' | 'sprint';
+
+/** Tab order and labels. */
+export const VIEWS: ReadonlyArray<readonly [ViewMode, string]> = [
+  ['rollup', 'Rollup'],
+  ['roadmap', 'Roadmap'],
+  ['waves', 'Waves'],
+  ['map', 'Map'],
+  ['table', 'Table'],
+  ['blockers', 'Blockers'],
+  ['attention', 'Attention'],
+  ['sprint', 'Sprint'],
+];
+export type StatusFilter = 'all' | 'open' | 'done';
+
+/** What the user chose to narrow the cards shown. Applies to the map and the table alike. */
+export interface Filters {
+  query: string;
+  status: StatusFilter;
+  /** Only cards with no open predecessor. */
+  readyOnly: boolean;
+  /** Priority value, or null for any. */
+  priority: number | null;
+}
+
+export const noFilters: Filters = { query: '', status: 'all', readyOnly: false, priority: null };
+
+export function isDone(it: WorkItem): boolean {
+  return it.state_category === 'completed' || it.state_category === 'removed';
+}
+
+export function isInProgress(it: WorkItem): boolean {
+  return it.state_category === 'in_progress' || it.state_category === 'resolved';
+}
+
+/** One card with where the map put it. */
+export interface CardRow {
+  item: WorkItem;
+  group: WorkItem | null;
+  /** Index into `MapModel.columns`. */
+  column: number;
+}
+
+/** Every card of the model, row by row and column by column. */
+export function cardRows(model: MapModel): CardRow[] {
+  const out: CardRow[] = [];
+  for (const g of model.groups) {
+    g.cells.forEach((cell, column) => {
+      for (const item of cell) out.push({ item, group: g.item, column });
+    });
+  }
+  return out;
+}
+
+/** Direct predecessors and successors of each card, from the rolled-up edges. */
+export interface Links {
+  before: Map<number, number[]>;
+  after: Map<number, number[]>;
+}
+
+export function links(model: MapModel): Links {
+  const before = new Map<number, number[]>();
+  const after = new Map<number, number[]>();
+  for (const [p, s] of model.edges) {
+    after.set(p, [...(after.get(p) ?? []), s]);
+    before.set(s, [...(before.get(s) ?? []), p]);
+  }
+  return { before, after };
+}
+
+/** True when no direct predecessor is still open. */
+export function isReady(id: number, l: Links, byId: Map<number, WorkItem>): boolean {
+  return (l.before.get(id) ?? []).every((p) => {
+    const it = byId.get(p);
+    return !it || isDone(it);
+  });
+}
+
+export function matchesFilters(it: WorkItem, f: Filters, ready: boolean): boolean {
+  if (f.status === 'open' && isDone(it)) return false;
+  if (f.status === 'done' && !isDone(it)) return false;
+  if (f.readyOnly && (isDone(it) || !ready)) return false;
+  if (f.priority !== null && it.priority !== f.priority) return false;
+  const q = f.query.trim().toLowerCase();
+  if (q === '') return true;
+  const q2 = q.startsWith('#') ? q.slice(1) : q;
+  return it.title.toLowerCase().includes(q) || String(it.id).includes(q2);
+}
+
+/** Every card reachable upstream and downstream of `id` (itself excluded). */
+export function chain(id: number, l: Links): { upstream: Set<number>; downstream: Set<number> } {
+  const walk = (next: Map<number, number[]>): Set<number> => {
+    const seen = new Set<number>();
+    const stack = [id];
+    while (stack.length > 0) {
+      const cur = stack.pop() as number;
+      for (const n of next.get(cur) ?? []) {
+        if (n !== id && !seen.has(n)) {
+          seen.add(n);
+          stack.push(n);
+        }
+      }
+    }
+    return seen;
+  };
+  return { upstream: walk(l.before), downstream: walk(l.after) };
+}
+
+export interface Tally {
+  count: number;
+  done: number;
+  inProgress: number;
+  points: number;
+  donePoints: number;
+}
+
+/** Removed items count as neither done nor to do: they are left out. */
+export function tally(items: readonly WorkItem[]): Tally {
+  const t: Tally = { count: 0, done: 0, inProgress: 0, points: 0, donePoints: 0 };
+  for (const it of items) {
+    if (it.state_category === 'removed') continue;
+    const pts = it.points ?? 0;
+    t.count += 1;
+    t.points += pts;
+    if (it.state_category === 'completed') {
+      t.done += 1;
+      t.donePoints += pts;
+    } else if (isInProgress(it)) t.inProgress += 1;
+  }
+  return t;
+}
+
+/** Distinct priority values of the cards, ascending (1 is highest in Azure DevOps). */
+export function priorities(items: readonly WorkItem[]): number[] {
+  return [...new Set(items.map((i) => i.priority).filter((p): p is number => p !== null))].sort((a, b) => a - b);
+}
+
+/** In one of the profile's blocked states. */
+export function isBlocked(it: WorkItem, profile: Profile): boolean {
+  return profile.blocked_states.includes(it.state);
+}
+
+/** Of a type the profile marks as an external dependency. */
+export function isDependencyItem(it: WorkItem, profile: Profile): boolean {
+  return profile.dependency_types.includes(it.item_type);
+}
+
+/** Newest `changed` date in the items, else now. ISO 8601. */
+export function asOfDate(items: readonly WorkItem[], now: Date = new Date()): string {
+  let best: number | null = null;
+  for (const it of items) {
+    const t = it.changed ? Date.parse(it.changed) : NaN;
+    if (!Number.isNaN(t) && (best === null || t > best)) best = t;
+  }
+  return new Date(best ?? now.getTime()).toISOString();
+}
+
+/** Whole days from `iso` to `asOf`, or null when `iso` is missing or invalid. */
+export function daysSince(iso: string | null, asOf: string): number | null {
+  if (!iso) return null;
+  const a = Date.parse(iso);
+  const b = Date.parse(asOf);
+  if (Number.isNaN(a) || Number.isNaN(b)) return null;
+  return Math.floor((b - a) / 86_400_000);
+}
+
+/** Every descendant of `id` (children, grandchildren...), from the parent links. */
+export function descendants(id: number, items: readonly WorkItem[]): WorkItem[] {
+  const kids = new Map<number, WorkItem[]>();
+  for (const it of items) if (it.parent !== null) kids.set(it.parent, [...(kids.get(it.parent) ?? []), it]);
+  const out: WorkItem[] = [];
+  const seen = new Set<number>([id]);
+  const stack = [...(kids.get(id) ?? [])];
+  while (stack.length > 0) {
+    const it = stack.pop() as WorkItem;
+    if (seen.has(it.id)) continue;
+    seen.add(it.id);
+    out.push(it);
+    stack.push(...(kids.get(it.id) ?? []));
+  }
+  return out;
+}
