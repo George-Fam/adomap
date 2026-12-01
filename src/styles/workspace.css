@@ -1,0 +1,153 @@
+/* The page fills the window; only the content view and the panel scroll. */
+html,
+body {
+  height: 100%;
+}
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+#map-root {
+  flex: 1;
+  min-height: 0;
+}
+
+.ws {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.ws-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.9rem;
+  padding: 0.45rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+.ws-toolbar select,
+.ws-toolbar input[type='search'] {
+  padding: 0.2rem 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+}
+.ws-toolbar input[type='search'] {
+  min-width: 14rem;
+}
+.ws-field,
+.ws-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.ws-seg {
+  display: inline-flex;
+}
+.ws-seg button {
+  border-radius: 0;
+}
+.ws-seg button:first-child {
+  border-radius: 4px 0 0 4px;
+}
+.ws-seg button:last-child {
+  border-radius: 0 4px 4px 0;
+  margin-left: -1px;
+}
+.ws-seg button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+.ws-menu {
+  position: relative;
+}
+.ws-menu > summary {
+  cursor: pointer;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  list-style: none;
+}
+.ws-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.ws-menu > summary::after {
+  content: ' ▾';
+  color: var(--muted);
+}
+.ws-menu-body {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 18rem;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-alt);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 25%);
+}
+.ws-menu-tools {
+  display: flex;
+  gap: 0.4rem;
+  margin-bottom: 0.2rem;
+}
+
+.ws-totals {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ws-progress {
+  display: inline-block;
+  width: 5rem;
+  height: 0.4rem;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.ws-progress > i {
+  display: block;
+  width: var(--pct, 0%);
+  height: 100%;
+  background: var(--accent);
+}
+
+.ws-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.ws-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.ws-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.ws-view > .map-root {
+  flex: 1;
+}
+.ws-panel {
+  flex: 0 0 22rem;
+  min-height: 0;
+}

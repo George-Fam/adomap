@@ -1,28 +1,26 @@
-import type { AppSnapshot } from './api/generated/AppSnapshot';
-import type { Profile } from './api/generated/Profile';
-import { buildMap } from './domain/mapModel';
-import { levelOptions, loadLevelPrefs, saveLevelPrefs } from './state/mapPrefs';
 import { store } from './state/store';
-import { renderMap } from './views/map';
 import { mountShell, onMapData, start } from './views/shell/shell';
+import { mountWorkspace, type Workspace } from './views/workspace';
 import './styles/index.css';
 import './styles/settings.css';
+
+/** Refresh in the background this often while the window is open (read-only requests). */
+const AUTO_REFRESH_MS = 5 * 60 * 1000;
 
 const root = document.getElementById('app');
 if (root) {
   mountShell(root);
-  const draw = (snapshot: AppSnapshot, profile: Profile): void => {
+  let workspace: Workspace | null = null;
+  onMapData((snapshot, profile) => {
     const container = document.getElementById('map-root');
     if (!container || !snapshot.data) return;
-    const model = buildMap(snapshot.data, profile, levelOptions(profile, loadLevelPrefs()));
-    renderMap(container, model, profile, {
-      openItem: (id) => void store.openItem(id),
-      setLevels: (group, card) => {
-        saveLevelPrefs({ group: profile.levels[group]?.name, card: profile.levels[card]?.name });
-        draw(snapshot, profile);
-      },
-    });
-  };
-  onMapData(draw);
+    workspace ??= mountWorkspace(container, (id) => void store.openItem(id));
+    workspace.update(snapshot.data, profile);
+  });
   void start();
+  setInterval(() => {
+    const { snapshot, busy } = store.get();
+    if (busy || document.querySelector('dialog[open]')) return;
+    if (snapshot?.settings && snapshot.profile && snapshot.has_token) void store.refresh();
+  }, AUTO_REFRESH_MS);
 }

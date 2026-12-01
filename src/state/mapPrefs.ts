@@ -1,5 +1,6 @@
 import type { Profile } from '../api/generated/Profile';
 import type { MapOptions } from '../domain/mapModel';
+import { VIEWS, type ViewMode } from '../domain/workspace';
 
 const KEY = 'adomap.mapLevels';
 
@@ -39,4 +40,35 @@ export function levelOptions(profile: Profile, prefs: LevelPrefs): MapOptions {
     return i < 0 ? undefined : i;
   };
   return { groupLevel: index(prefs.group), cardLevel: index(prefs.card) };
+}
+
+const VIEW_KEY = 'adomap.view';
+
+/** Display choices kept between launches: Map or Table, and the collapsed map rows. */
+export interface ViewPrefs {
+  view: ViewMode;
+  /** Group item ids; `null` is the "Ungrouped" row. */
+  collapsed: Array<number | null>;
+}
+
+export function loadViewPrefs(): ViewPrefs {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}');
+    const o = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+    const collapsed = Array.isArray(o.collapsed)
+      ? o.collapsed.filter((x): x is number | null => x === null || typeof x === 'number')
+      : [];
+    const view = VIEWS.find(([v]) => v === o.view)?.[0] ?? 'rollup';
+    return { view, collapsed };
+  } catch {
+    return { view: 'rollup', collapsed: [] };
+  }
+}
+
+export function saveViewPrefs(prefs: ViewPrefs): void {
+  try {
+    localStorage.setItem(VIEW_KEY, JSON.stringify(prefs));
+  } catch {
+    /* storage unavailable: the choice lasts for this session only */
+  }
 }

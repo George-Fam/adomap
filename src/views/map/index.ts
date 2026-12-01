@@ -1,20 +1,8 @@
-import type { Profile } from '../../api/generated/Profile';
-import type { WorkItem } from '../../api/generated/WorkItem';
-import { visibleLevels, type MapColumn, type MapModel } from '../../domain/mapModel';
+import type { ContentView, MapViewState, ViewActions, ViewContext } from '../contract';
 import '../../styles/map.css';
-import { arrowPath, dependencyChain, hexColor, matchesFilters, type Box, type Edge, type Filters } from './helpers';
-
-/**
- * The model as the view can use it. `edges` (predecessor, successor card ids) and the column dates are
- * not in `MapModel` yet; when the domain adds them under these names the view picks them up.
- */
-type ViewModel = Omit<MapModel, 'columns'> & {
-  columns: (MapColumn & { start?: string | null; finish?: string | null })[];
-  edges?: readonly Edge[];
-};
+import { arrowPath, dependencyChain, hexColor, type Box, type Edge } from './helpers';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const cleanups = new WeakMap<HTMLElement, () => void>();
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -32,51 +20,27 @@ function shortDate(iso: string | null | undefined): string {
 
 export function renderMap(
   container: HTMLElement,
-  model: MapModel,
-  profile: Profile,
-  actions: { openItem(id: number): void; setLevels?(group: number, card: number): void },
-): void {
-  cleanups.get(container)?.();
-  cleanups.delete(container);
+  ctx: ViewContext,
+  state: MapViewState,
+  actions: ViewActions,
+): ContentView {
   container.replaceChildren();
 
-  const m = model as ViewModel;
+  const { model: m, profile } = ctx;
   const root = el('div', 'map-root');
   container.append(root);
 
   const total = m.groups.reduce((n, g) => n + g.cells.reduce((k, c) => k + c.length, 0), 0);
   const hasIterations = m.columns.some((c) => c.path !== null);
-  const levels = levelPicker(profile, m.groupLevel, m.cardLevel, actions.setLevels);
   if (total === 0) {
-    const bar = el('div', 'map-toolbar');
-    bar.append(levels);
-    root.append(
-      bar,
-      el('p', 'map-empty', 'No items to show at these levels. Pick other levels, Refresh, or check the profile.'),
-    );
-    return;
+    root.append(el('p', 'map-empty', 'No cards at these levels with the current profile.'));
+    return { setFilter: () => undefined, setSelected: () => undefined, destroy: () => undefined };
   }
 
   const typeColor = new Map(profile.types.map((t) => [t.name, hexColor(t.color)]));
-  const edges: readonly Edge[] = m.edges ?? [];
+  const edges: readonly Edge[] = m.edges;
   const cycleIds = new Set(m.cycles.flat());
-  const filters: Filters = { query: '', showClosed: true };
 
-  // Toolbar
-  const bar = el('div', 'map-toolbar');
-  const search = el('input', 'map-search');
-  search.type = 'search';
-  search.placeholder = 'Search title or #id';
-  search.setAttribute('aria-label', 'Search cards by title or id');
-  const closedLabel = el('label', 'map-check');
-  const closed = el('input');
-  closed.type = 'checkbox';
-  closed.checked = true;
-  closedLabel.append(closed, el('span', undefined, 'Show completed and removed'));
-  const count = el('span', 'map-count');
-  count.setAttribute('role', 'status');
-  bar.append(levels, search, closedLabel, count);
-  root.append(bar);
   if (!hasIterations) {
     root.append(el('p', 'map-note', 'The project has no iterations; every card is in the Unplanned column.'));
   }
@@ -99,27 +63,37 @@ export function renderMap(
   }
 
   const cardEls = new Map<number, HTMLElement>();
-  const cardItems = new Map<number, WorkItem>();
 
   for (const g of m.groups) {
-    const head = el('div', 'map-rowhead');
+    const key = g.item ? g.item.id : null;
+    const isCollapsed = state.collapsed.has(key);
+    const count = g.cells.reduce((n, c) => n + c.length, 0);
+    const head = el('div', `map-rowhead${isCollapsed ? ' is-collapsed' : ''}`);
+    const toggle = el('button', 'map-rowtoggle');
+    toggle.type = 'button';
+    toggle.setAttribute('aria-expanded', String(!isCollapsed));
+    toggle.append(el('span', 'map-chevron', isCollapsed ? '\u25B8' : '\u25BE'));
+    toggle.append(el('span', 'map-rowtitle', g.item ? g.item.title : 'Ungrouped'));
+    toggle.addEventListener('click', () => actions.toggleGroup(key));
+    head.append(toggle);
+    if (isCollapsed) head.append(el('span', 'map-rowcount', `(${count} cards)`));
     if (g.item) {
-      head.append(el('div', 'map-rowtitle', g.item.title));
       const meta = el('div', 'map-rowmeta');
       meta.append(
         el('span', `map-state s-${g.item.state_category}`, g.item.state),
         el('span', 'map-id', ` #${g.item.id}`),
       );
       head.append(meta);
-    } else {
-      head.append(el('div', 'map-rowtitle', 'Ungrouped'));
     }
     grid.append(head);
 
     for (const cell of g.cells) {
-      const td = el('div', 'map-cell');
+      const td = el('div', isCollapsed ? 'map-cell is-collapsed' : 'map-cell');
+      if (isCollapsed) {
+        grid.append(td);
+        continue;
+      }
       for (const it of cell) {
-        cardItems.set(it.id, it);
         const card = el('button', `map-card s-${it.state_category}`);
         card.type = 'button';
         card.dataset.id = String(it.id);
@@ -153,7 +127,9 @@ export function renderMap(
         if (it.assignee) foot.append(el('span', 'map-assignee', it.assignee));
         if (it.points !== null) foot.append(el('span', 'map-points', `${it.points} pt`));
         card.append(foot);
-        card.addEventListener('click', () => actions.openItem(it.id));
+        card.setAttribute('aria-pressed', 'false');
+        card.addEventListener('click', () => actions.select(it.id));
+        card.addEventListener('dblclick', () => actions.openItem(it.id));
         cardEls.set(it.id, card);
         td.append(card);
       }
@@ -227,18 +203,6 @@ export function renderMap(
     }
   };
 
-  const applyFilters = (): void => {
-    let shown = 0;
-    for (const [id, card] of cardEls) {
-      const it = cardItems.get(id) as WorkItem;
-      const ok = matchesFilters(it, filters);
-      card.hidden = !ok;
-      if (ok) shown += 1;
-    }
-    count.textContent = `${shown} of ${cardEls.size} cards`;
-    drawArrows();
-  };
-
   const setChain = (id: number | null): void => {
     const chain = id === null || edges.length === 0 ? null : dependencyChain(id, edges);
     grid.classList.toggle('has-chain', chain !== null);
@@ -256,15 +220,6 @@ export function renderMap(
   grid.addEventListener('focusin', (e) => setChain(idOf(e.target)));
   grid.addEventListener('focusout', () => setChain(null));
 
-  search.addEventListener('input', () => {
-    filters.query = search.value;
-    applyFilters();
-  });
-  closed.addEventListener('change', () => {
-    filters.showClosed = closed.checked;
-    applyFilters();
-  });
-
   let frame = 0;
   const schedule = (): void => {
     if (frame) return;
@@ -278,54 +233,33 @@ export function renderMap(
   ro?.observe(scroll);
   scroll.addEventListener('scroll', schedule, { passive: true });
   window.addEventListener('resize', schedule);
-  cleanups.set(container, () => {
-    ro?.disconnect();
-    window.removeEventListener('resize', schedule);
-    if (frame) cancelAnimationFrame(frame);
-    paths = [];
-  });
 
-  applyFilters();
-}
+  drawArrows();
 
-/**
- * "Rows" and "Cards" selects over the visible levels. Cards offer only the row level and the levels
- * below it; picking the row level itself shows one flat row.
- */
-function levelPicker(
-  profile: Profile,
-  groupLevel: number,
-  cardLevel: number,
-  setLevels: ((group: number, card: number) => void) | undefined,
-): HTMLElement {
-  const visible = visibleLevels(profile);
-  const wrap = el('div', 'map-levels');
-  const select = (label: string, options: number[], value: number): HTMLSelectElement => {
-    const lab = el('label', 'map-level');
-    const sel = el('select');
-    for (const i of options) {
-      const o = el('option', undefined, profile.levels[i]?.name ?? `Level ${i + 1}`);
-      o.value = String(i);
-      o.selected = i === value;
-      sel.append(o);
-    }
-    sel.disabled = !setLevels || options.length < 2;
-    lab.append(el('span', undefined, label), sel);
-    wrap.append(lab);
-    return sel;
+  let selected: number | null = null;
+  return {
+    setFilter(visible) {
+      for (const [id, card] of cardEls) card.hidden = !visible(id);
+      drawArrows();
+    },
+    setSelected(id) {
+      if (selected !== null) {
+        const prev = cardEls.get(selected);
+        prev?.classList.remove('is-selected');
+        prev?.setAttribute('aria-pressed', 'false');
+      }
+      selected = id;
+      const card = id === null ? undefined : cardEls.get(id);
+      if (!card) return;
+      card.classList.add('is-selected');
+      card.setAttribute('aria-pressed', 'true');
+      if (card.offsetParent !== null) card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    },
+    destroy() {
+      ro?.disconnect();
+      window.removeEventListener('resize', schedule);
+      if (frame) cancelAnimationFrame(frame);
+      paths = [];
+    },
   };
-  const rows = select('Rows', visible, groupLevel);
-  const cards = select(
-    'Cards',
-    visible.filter((i) => i >= groupLevel),
-    cardLevel,
-  );
-  rows.addEventListener('change', () => {
-    const g = Number(rows.value);
-    // Keep the card level if it is still at or below the rows; else take the next level down.
-    const c = cardLevel >= g ? cardLevel : (visible.find((i) => i > g) ?? g);
-    setLevels?.(g, c);
-  });
-  cards.addEventListener('change', () => setLevels?.(groupLevel, Number(cards.value)));
-  return wrap;
 }

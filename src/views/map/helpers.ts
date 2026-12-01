@@ -1,20 +1,4 @@
-import type { WorkItem } from '../../api/generated/WorkItem';
-
 export type Edge = readonly [predecessor: number, successor: number];
-
-export interface Filters {
-  query: string;
-  showClosed: boolean;
-}
-
-/** True when the card passes the text search (title or id) and the completed/removed toggle. */
-export function matchesFilters(item: WorkItem, f: Filters): boolean {
-  if (!f.showClosed && (item.state_category === 'completed' || item.state_category === 'removed')) return false;
-  const q = f.query.trim().toLowerCase();
-  if (q === '') return true;
-  const q2 = q.startsWith('#') ? q.slice(1) : q;
-  return item.title.toLowerCase().includes(q) || String(item.id).includes(q2);
-}
 
 /** All cards reachable from `id` following edges forwards and backwards (itself included). */
 export function dependencyChain(id: number, edges: readonly Edge[]): Set<number> {
