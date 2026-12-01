@@ -1,0 +1,417 @@
+.wv {
+  --wv-surface: #ffffff;
+  --wv-head: #f1f1f4;
+  --wv-band: #f6f6f8;
+  --wv-band-odd: #eeeef2;
+  --wv-done-bg: #ececef;
+  --wv-hl: var(--accent, #0b6bcb);
+  --wv-ready: var(--accent, #0b6bcb);
+  --wv-chip-fg: #ffffff;
+  --s-proposed: #6b6b70;
+  --s-in_progress: #0b6bcb;
+  --s-resolved: #7a4cb5;
+  --s-completed: #2e7d3c;
+  --s-removed: #85858c;
+  --wv-cycle: #c0392b;
+  --wv-behind: #a5640a;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: 0.8125rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .wv {
+    --wv-surface: #26262a;
+    --wv-head: #2c2c31;
+    --wv-band: #1d1d20;
+    --wv-band-odd: #222226;
+    --wv-done-bg: #1f1f22;
+    --wv-chip-fg: #111114;
+    --s-proposed: #b4b4bc;
+    --s-in_progress: #6aaef5;
+    --s-resolved: #c09cf0;
+    --s-completed: #6cc482;
+    --s-removed: #8e8e96;
+    --wv-cycle: #ef6b5c;
+    --wv-behind: #e0a040;
+  }
+}
+:root[data-theme='dark'] .wv {
+  --wv-surface: #26262a;
+  --wv-head: #2c2c31;
+  --wv-band: #1d1d20;
+  --wv-band-odd: #222226;
+  --wv-done-bg: #1f1f22;
+  --wv-chip-fg: #111114;
+  --s-proposed: #b4b4bc;
+  --s-in_progress: #6aaef5;
+  --s-resolved: #c09cf0;
+  --s-completed: #6cc482;
+  --s-removed: #8e8e96;
+  --wv-cycle: #ef6b5c;
+  --wv-behind: #e0a040;
+}
+
+.wv-empty {
+  margin: 1rem;
+  color: var(--muted);
+  max-width: 48rem;
+}
+
+.wv-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  padding: 0.35rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+.wv-bar button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.wv-bar [hidden] {
+  display: none;
+}
+.wv-zoom {
+  display: inline-flex;
+}
+.wv-zoom button {
+  min-width: 2rem;
+  border-radius: 0;
+}
+.wv-zoom button:first-child {
+  border-radius: 4px 0 0 4px;
+}
+.wv-zoom button:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.wv-zoom button + button {
+  margin-left: -1px;
+}
+.wv-hint,
+.wv-note {
+  color: var(--muted);
+}
+.wv-note:empty {
+  display: none;
+}
+
+/*
+ * 2 x 2 grid: corner, wave header strip, lane label strip, board. The board scrolls; the strips
+ * clip and follow it, so cards never slide under them. Zoom lays the board out again at the new
+ * size (no bitmap scaling, sharp text).
+ */
+.wv-view {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-rows: 36px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  background: var(--bg);
+}
+.wv-view:focus-visible {
+  outline: 2px solid var(--wv-hl);
+  outline-offset: -2px;
+}
+.wv-corner,
+.wv-headstrip {
+  background: var(--wv-head);
+  border-bottom: 1px solid var(--line);
+}
+.wv-corner,
+.wv-labelstrip {
+  border-right: 1px solid var(--line);
+}
+.wv-headstrip,
+.wv-labelstrip {
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+}
+.wv-labelstrip {
+  background: var(--wv-head);
+}
+.wv-board {
+  position: relative;
+  overflow: auto;
+  min-width: 0;
+  min-height: 0;
+  cursor: grab;
+  user-select: none;
+}
+.wv-view.is-dragging .wv-board {
+  cursor: grabbing;
+}
+.wv-inner {
+  position: relative;
+}
+.wv-headstrip > .wv-inner {
+  width: var(--w, 0);
+  height: 100%;
+}
+.wv-labelstrip > .wv-inner {
+  width: 100%;
+  height: var(--h, 0);
+}
+.wv-content {
+  position: relative;
+  width: var(--w, 0);
+  height: var(--h, 0);
+  font-size: var(--wz-font, 13px);
+}
+.wv-none {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  margin: 0;
+  color: var(--muted);
+}
+.wv-view [hidden] {
+  display: none;
+}
+.wv-zoomlabel {
+  min-width: 3em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Wave headers and lane labels: placed in real pixels by the script, text at its normal size. */
+.wv-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--x, 0);
+  width: var(--w, 0);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0 0.5rem;
+  white-space: nowrap;
+  overflow: hidden;
+  border-left: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+.wv-head span {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wv-head.rest strong {
+  color: var(--wv-behind);
+}
+.wv-lane {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--y, 0);
+  height: var(--h, 0);
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--line);
+  background: var(--wv-head);
+  color: var(--fg);
+}
+/* The label text stays in view while its lane is partly scrolled away. */
+.wv-lane-inner {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.5rem 0.6rem;
+  width: 100%;
+  max-height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  align-items: flex-start;
+}
+button.wv-lane-inner {
+  cursor: pointer;
+}
+button.wv-lane-inner:hover .wv-lane-title {
+  text-decoration: underline;
+}
+button.wv-lane-inner:focus-visible {
+  outline: 2px solid var(--wv-hl);
+  outline-offset: -2px;
+}
+.wv-lane-title {
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.wv-lane-meta {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+/* Board content, in pixels of the current scale. */
+.wv-band,
+.wv-card {
+  position: absolute;
+  left: var(--x, 0);
+  top: var(--y, 0);
+  box-sizing: border-box;
+}
+.wv-band {
+  width: var(--w, 0);
+  height: var(--h, 0);
+  background: var(--wv-band);
+  border-bottom: 1px solid var(--line);
+}
+.wv-band.odd {
+  background: var(--wv-band-odd);
+}
+
+.wv-arrows {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+.wv-arrow {
+  display: none;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.2;
+  opacity: 0.4;
+}
+.wv-content.all-arrows .wv-arrow {
+  display: inline;
+}
+.wv-content .wv-arrow.on {
+  display: inline;
+  stroke: var(--wv-hl);
+  stroke-width: 2;
+  opacity: 1;
+}
+.wv-content .wv-arrow.gone {
+  display: none;
+}
+.wv-tip {
+  fill: var(--muted);
+}
+.wv-tip.on {
+  fill: var(--wv-hl);
+}
+
+/* Size matches CARD_W x CARD_H (260 x 84 at 13px) in views/waves/layout.ts, in em of the scaled font. */
+.wv-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0.3em;
+  width: 20em;
+  height: 6.4615em;
+  margin: 0;
+  padding: 0.43em 0.6em;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line);
+  border-radius: 4px;
+  background: var(--wv-surface);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  z-index: 1;
+}
+.wv-card:hover {
+  border-color: var(--wv-hl);
+}
+.wv-card:focus-visible {
+  outline: 2px solid var(--wv-hl);
+  outline-offset: 1px;
+}
+.wv-card.is-ready {
+  border-left-color: var(--wv-ready);
+}
+.wv-card.is-done {
+  background: var(--wv-done-bg);
+  border-style: solid;
+  border-color: var(--line);
+}
+.wv-card.s-removed .wv-title {
+  text-decoration: line-through;
+}
+.wv-card.is-cycle {
+  border-color: var(--wv-cycle);
+}
+.wv-card.is-behind {
+  border-style: dashed;
+  border-color: var(--wv-behind);
+}
+.wv-card.is-selected {
+  outline: 3px solid var(--wv-hl);
+  outline-offset: 1px;
+}
+.wv-content.has-chain .wv-card:not(.in-chain) {
+  opacity: 0.35;
+}
+.wv-content.has-chain .wv-card.in-chain {
+  border-color: var(--wv-hl);
+}
+.wv-card-top {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  min-width: 0;
+  font-size: 0.923em;
+  line-height: 1.2;
+}
+.wv-chip {
+  flex: none;
+  max-width: 10em;
+  padding: 0 0.35em;
+  border-radius: 3px;
+  background: var(--s-proposed);
+  color: var(--wv-chip-fg);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.s-in_progress .wv-chip {
+  background: var(--s-in_progress);
+}
+.s-resolved .wv-chip {
+  background: var(--s-resolved);
+}
+.s-completed .wv-chip {
+  background: var(--s-completed);
+}
+.s-removed .wv-chip {
+  background: var(--s-removed);
+}
+.wv-card.is-blocked .wv-chip {
+  background: var(--danger);
+}
+.wv-id {
+  font-weight: 600;
+}
+.wv-pts {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.wv-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
