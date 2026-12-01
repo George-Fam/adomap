@@ -32,6 +32,28 @@ pub struct WorkItem {
     pub priority: Option<u8>,
     pub assignee: Option<String>,
     pub url: String,
+    /// Why the item is blocked, from the profile's `blocked_reason` field. `None` when the
+    /// profile names no such field or the item has no value.
+    #[serde(default)]
+    pub blocked_reason: Option<String>,
+    /// Display name (identity) or text of the owner outside the team, from `external_owner`.
+    #[serde(default)]
+    pub external_owner: Option<String>,
+    /// Last change, ISO 8601 as the server gives it.
+    #[serde(default)]
+    pub changed: Option<String>,
+    /// Last state change, ISO 8601 as the server gives it.
+    #[serde(default)]
+    pub state_changed: Option<String>,
+    /// Closed (completed) date, ISO 8601 as the server gives it.
+    #[serde(default)]
+    pub closed: Option<String>,
+    /// Target (planned delivery) date, ISO 8601 as the server gives it.
+    #[serde(default)]
+    pub target: Option<String>,
+    /// Backlog order from the profile's `backlog_rank` field; lower comes first.
+    #[serde(default)]
+    pub rank: Option<f64>,
 }
 
 /// A dependency link: `predecessor` must finish before `successor`.

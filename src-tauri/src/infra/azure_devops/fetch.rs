@@ -1,6 +1,10 @@
 //! Fetch: WIQL built from the profile (visible level types, hidden types excluded,
 //! `wiql_filter` appended), then `workitemsbatch` by 200 with relations, then iterations.
 //! Mapping to `WorkItem` uses only the profile's field and link names.
+//!
+//! The batch asks for relations, so it cannot also list `fields` (see `wire::BatchRequest`):
+//! the server returns every field, and optional values are read only when the profile names
+//! their field. An absent or wrongly typed optional value becomes `None`, never an error.
 use std::collections::HashSet;
 
 use serde_json::Value;
@@ -140,6 +144,30 @@ fn str_field(item: &WireItem, name: &str) -> Option<String> {
     item.fields.get(name)?.as_str().map(str::to_string)
 }
 
+/// The value of an optional profile field: `None` when the profile names no field.
+fn opt_field<'a>(item: &'a WireItem, name: Option<&String>) -> Option<&'a Value> {
+    item.fields.get(name?)
+}
+
+/// A non-empty string value; any other type is ignored.
+fn opt_str(item: &WireItem, name: Option<&String>) -> Option<String> {
+    opt_field(item, name)?
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+}
+
+/// A number, or a numeric string; any other type is ignored.
+fn opt_f64(item: &WireItem, name: Option<&String>) -> Option<f64> {
+    match opt_field(item, name)? {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+    .filter(|v: &f64| v.is_finite())
+}
+
+/// Identity fields: an object with `displayName` (recent servers) or a plain string.
 fn assignee(item: &WireItem, name: &str) -> Option<String> {
     match item.fields.get(name)? {
         Value::String(s) if !s.is_empty() => Some(s.clone()),
@@ -212,6 +240,13 @@ fn map_items(
                 .and_then(|p| u8::try_from(p).ok()),
             assignee: assignee(w, &f.assignee),
             url: item_url(settings, w.id),
+            blocked_reason: opt_str(w, f.blocked_reason.as_ref()),
+            external_owner: f.external_owner.as_ref().and_then(|n| assignee(w, n)),
+            changed: opt_str(w, f.changed_date.as_ref()),
+            state_changed: opt_str(w, f.state_change_date.as_ref()),
+            closed: opt_str(w, f.closed_date.as_ref()),
+            target: opt_str(w, f.target_date.as_ref()),
+            rank: opt_f64(w, f.backlog_rank.as_ref()),
         });
         kept.push(w);
     }
@@ -422,7 +457,16 @@ mod tests {
                 assignee: "F.Who".into(),
                 priority: Some("F.Prio".into()),
                 points: Some("F.Pts".into()),
+                blocked_reason: Some("F.Why".into()),
+                external_owner: Some("F.Owner".into()),
+                changed_date: Some("F.Changed".into()),
+                state_change_date: Some("F.StateChanged".into()),
+                closed_date: Some("F.Closed".into()),
+                target_date: Some("F.Target".into()),
+                backlog_rank: None,
             },
+            blocked_states: vec![],
+            dependency_types: vec![],
             wiql_filter: String::new(),
         }
     }
@@ -539,6 +583,46 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn optional_fields_mapped_only_when_named_and_tolerant() {
+        let f = Fake::new(&[1, 2], |_| {
+            json!({ "value": [
+                { "id": 1, "fields": {
+                    "F.Type": "Big", "F.State": "Doing",
+                    "F.Why": "Waiting on a partner", "F.Owner": { "displayName": "Partner Team" },
+                    "F.Changed": "2026-01-02T10:00:00Z", "F.StateChanged": "2026-01-01T09:00:00Z",
+                    "F.Closed": "2026-01-03T00:00:00Z", "F.Target": "2026-03-01T00:00:00Z",
+                    "F.Rank": 1500.5 } },
+                { "id": 2, "fields": {
+                    "F.Type": "Big", "F.State": "Doing",
+                    "F.Why": 42, "F.Owner": "Vendor Desk", "F.Changed": "  ",
+                    "F.Closed": { "x": 1 }, "F.Rank": "7" } }
+            ]})
+        });
+        let mut p = profile();
+        let snap = run(&f, &p);
+        let (one, two) = (&snap.items[0], &snap.items[1]);
+        assert_eq!(one.blocked_reason.as_deref(), Some("Waiting on a partner"));
+        assert_eq!(one.external_owner.as_deref(), Some("Partner Team"));
+        assert_eq!(one.changed.as_deref(), Some("2026-01-02T10:00:00Z"));
+        assert_eq!(one.state_changed.as_deref(), Some("2026-01-01T09:00:00Z"));
+        assert_eq!(one.closed.as_deref(), Some("2026-01-03T00:00:00Z"));
+        assert_eq!(one.target.as_deref(), Some("2026-03-01T00:00:00Z"));
+        // The profile names no rank field: the value is not read.
+        assert_eq!(one.rank, None);
+        // Wrong types and blank text become `None`; a plain string identity is kept.
+        assert_eq!(two.blocked_reason, None);
+        assert_eq!(two.external_owner.as_deref(), Some("Vendor Desk"));
+        assert_eq!(two.changed, None);
+        assert_eq!(two.closed, None);
+        assert_eq!(two.target, None);
+
+        p.fields.backlog_rank = Some("F.Rank".into());
+        let snap = run(&f, &p);
+        assert_eq!(snap.items[0].rank, Some(1500.5));
+        assert_eq!(snap.items[1].rank, Some(7.0));
     }
 
     #[test]

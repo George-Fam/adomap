@@ -15,6 +15,13 @@ const item = (id: number, parent: number | null): WorkItem => ({
   priority: null,
   assignee: null,
   url: '',
+  blocked_reason: null,
+  external_owner: null,
+  changed: null,
+  state_changed: null,
+  closed: null,
+  target: null,
+  rank: null,
 });
 
 describe('buildForest', () => {

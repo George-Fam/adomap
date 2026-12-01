@@ -124,6 +124,8 @@ Notes and known gaps:
 - Re-running is refused when the map file (`-MapPath`, default `key-id-map.json` in the current directory) already exists, because work items would be created twice. Revert the VM snapshot to start clean, or pass `-Force` to run anyway (the process, project and iterations are reused; all work items are created again and the map is overwritten).
 - Custom type and level names come from `tools/scenario/scenario.json` (`process.types[].custom`, `process.backlogs`), not from the script.
 - Custom fields (`process.fields` entries starting with `Custom.`, e.g. `Custom.RiskLevel`) are created when missing and added to every scenario type. UNVERIFIED, like the rest.
+- Optional item values: `blockedReason`, `externalOwner` (as text, not an identity), `targetDate` and `rank` (Stack Rank) are set, on types that have the field after the field step (the script adds Target Date and Stack Rank to every scenario type; a value is skipped with a warning when its type lacks the field). UNVERIFIED.
+- **Not seeded:** `changedDate`, `stateChangeDate` and `closedDate`. The server sets Changed Date on every save (pass 2 adds links, which changes it again), and the state change and closed dates come from process rules that `bypassRules` skips. On the VM these are the seeding dates or empty, so stale, carry-over and closed-date views will not match the mock there. Check them against the mock instead.
 - Work items are created with `bypassRules` so that the state and the creation order do not matter. That needs permission on the server; it is acceptable only on a test server.
 - If the process or backlog level calls fail, create the process by hand in the portal (Organization settings, Process), then rerun. The script reuses what it finds.
 

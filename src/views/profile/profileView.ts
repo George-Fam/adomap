@@ -167,13 +167,26 @@ export function openProfile(opts: ProfileOptions = {}): void {
     return sec;
   }
 
+  /** Optional field inputs: key, label, placeholder (an example reference name only). */
+  const optionalFields: Array<[edit.OptionalField, string, string]> = [
+    ['priority', 'Priority field', 'Microsoft.VSTS.Common.Priority'],
+    ['points', 'Points field', 'Microsoft.VSTS.Scheduling.StoryPoints'],
+    ['blocked_reason', 'Blocked reason field', 'Custom.BlockingReason'],
+    ['external_owner', 'External owner field', 'Custom.ExternalOwner'],
+    ['changed_date', 'Changed date field', 'System.ChangedDate'],
+    ['state_change_date', 'State change date field', 'Microsoft.VSTS.Common.StateChangeDate'],
+    ['closed_date', 'Closed date field', 'Microsoft.VSTS.Common.ClosedDate'],
+    ['target_date', 'Target date field', 'Microsoft.VSTS.Scheduling.TargetDate'],
+    ['backlog_rank', 'Backlog rank field', 'Microsoft.VSTS.Common.StackRank'],
+  ];
+
   function fieldsSection(p: Profile): HTMLElement {
-    const prio = h('input', { type: 'text', autocomplete: 'off', placeholder: 'Microsoft.VSTS.Common.Priority' });
-    prio.value = p.fields.priority ?? '';
-    prio.addEventListener('change', () => apply(edit.setField(P(), 'priority', prio.value)));
-    const pts = h('input', { type: 'text', autocomplete: 'off', placeholder: 'Microsoft.VSTS.Scheduling.StoryPoints' });
-    pts.value = p.fields.points ?? '';
-    pts.addEventListener('change', () => apply(edit.setField(P(), 'points', pts.value)));
+    const inputs = optionalFields.map(([key, label, example]) => {
+      const input = h('input', { type: 'text', autocomplete: 'off', placeholder: example });
+      input.value = p.fields[key] ?? '';
+      input.addEventListener('change', () => apply(edit.setField(P(), key, input.value)));
+      return field(`${label} (reference name; empty for none)`, input);
+    });
     const filter = h('textarea', { rows: '3', spellcheck: 'false' });
     filter.value = p.wiql_filter;
     filter.addEventListener('change', () => apply(edit.setFilter(P(), filter.value)));
@@ -181,8 +194,7 @@ export function openProfile(opts: ProfileOptions = {}): void {
       'section',
       { class: 'group' },
       h('h3', {}, 'Fields and filter'),
-      field('Priority field (reference name; empty for none)', prio),
-      field('Points field (reference name; empty for none)', pts),
+      ...inputs,
       field('WIQL filter', filter, 'Extra condition joined with AND to the generated WHERE clause. Empty for none.'),
     );
   }
@@ -243,6 +255,13 @@ export function openProfile(opts: ProfileOptions = {}): void {
         (n, v) => edit.setTypeHidden(P(), n, v),
       ),
       checks('Hidden states', edit.allStateNames(p), p.hidden_states, (n, v) => edit.setStateHidden(P(), n, v)),
+      checks('Blocked states', edit.allStateNames(p), p.blocked_states, (n, v) => edit.setBlockedState(P(), n, v)),
+      checks(
+        'Dependency types',
+        p.types.map((t) => t.name),
+        p.dependency_types,
+        (n, v) => edit.setDependencyType(P(), n, v),
+      ),
       fieldsSection(p),
       ioSection(),
     ];

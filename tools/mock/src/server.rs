@@ -112,6 +112,20 @@ struct Item {
     priority: Option<i64>,
     #[serde(default)]
     assignee: Option<String>,
+    #[serde(default, rename = "blockedReason")]
+    blocked_reason: Option<String>,
+    #[serde(default, rename = "externalOwner")]
+    external_owner: Option<String>,
+    #[serde(default, rename = "changedDate")]
+    changed_date: Option<String>,
+    #[serde(default, rename = "stateChangeDate")]
+    state_change_date: Option<String>,
+    #[serde(default, rename = "closedDate")]
+    closed_date: Option<String>,
+    #[serde(default, rename = "targetDate")]
+    target_date: Option<String>,
+    #[serde(default)]
+    rank: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -122,6 +136,14 @@ struct Dependency {
 
 const STORY_POINTS: &str = "Microsoft.VSTS.Scheduling.StoryPoints";
 const PRIORITY: &str = "Microsoft.VSTS.Common.Priority";
+// Where the scenario's optional item values are stored (see tools/scenario/README.md).
+const BLOCKED_REASON: &str = "Custom.BlockingReason";
+const EXTERNAL_OWNER: &str = "Custom.ExternalOwner";
+const CHANGED_DATE: &str = "System.ChangedDate";
+const STATE_CHANGE_DATE: &str = "Microsoft.VSTS.Common.StateChangeDate";
+const CLOSED_DATE: &str = "Microsoft.VSTS.Common.ClosedDate";
+const TARGET_DATE: &str = "Microsoft.VSTS.Scheduling.TargetDate";
+const STACK_RANK: &str = "Microsoft.VSTS.Common.StackRank";
 const HIERARCHY_FWD: &str = "System.LinkTypes.Hierarchy-Forward";
 const HIERARCHY_REV: &str = "System.LinkTypes.Hierarchy-Reverse";
 const DEP_FWD: &str = "System.LinkTypes.Dependency-Forward";
@@ -551,7 +573,7 @@ fn backlog_config(sc: &Scenario) -> Value {
             json!({ "workItemTypeName": t.name, "states": states })
         })
         .collect();
-    // UNVERIFIED: the "Effort" role key and the "Order" field name.
+    // UNVERIFIED: the "Effort" and "Order" role keys. Order is Stack Rank, as in Agile.
     json!({
         "portfolioBacklogs": b.portfolio.iter().map(level).collect::<Vec<_>>(),
         "requirementBacklog": level(&b.requirement),
@@ -559,7 +581,7 @@ fn backlog_config(sc: &Scenario) -> Value {
         "workItemTypeMappedStates": mapped,
         "backlogFields": { "typeFields": {
             "Effort": STORY_POINTS,
-            "Order": "Microsoft.VSTS.Common.BacklogPriority",
+            "Order": STACK_RANK,
         } },
     })
 }
@@ -776,6 +798,22 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
         }
         if let Some(p) = it.points {
             f.insert(STORY_POINTS.into(), json!(p));
+        }
+        // Absent values are left out, as the server leaves out empty fields.
+        for (name, value) in [
+            (BLOCKED_REASON, &it.blocked_reason),
+            (EXTERNAL_OWNER, &it.external_owner),
+            (CHANGED_DATE, &it.changed_date),
+            (STATE_CHANGE_DATE, &it.state_change_date),
+            (CLOSED_DATE, &it.closed_date),
+            (TARGET_DATE, &it.target_date),
+        ] {
+            if let Some(v) = value {
+                f.insert(name.into(), json!(v));
+            }
+        }
+        if let Some(r) = it.rank {
+            f.insert(STACK_RANK.into(), json!(r));
         }
         if let Some(w) = &wanted {
             f.retain(|k, _| w.contains(&k.to_ascii_lowercase()));

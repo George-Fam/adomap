@@ -3,8 +3,8 @@
 //! preset. Each fallback and each mismatch becomes a `DetectionNote`; nothing is hard-coded.
 //!
 //! Type, state, field and link names come from the server or from the presets (data). The only
-//! literals are REST API vocabulary: state category names, the `Effort` backlog field role, the
-//! `dependency` topology, the `workItemLink` usage and the WIQL link type pseudo-field.
+//! literals are REST API vocabulary: state category names, the `Effort` and `Order` backlog
+//! field roles, the `dependency` topology, the `workItemLink` usage and the WIQL link type pseudo-field.
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -29,6 +29,8 @@ const LINK_SAMPLE_CAP: usize = 2000;
 const BATCH_SIZE: usize = 200;
 /// `backlogFields.typeFields` role of the field the backlog uses as effort (points).
 const EFFORT_ROLE: &str = "Effort";
+/// `backlogFields.typeFields` role of the field that orders the backlog (rank).
+const ORDER_ROLE: &str = "Order";
 /// Relation type topology of predecessor/successor links.
 const DEPENDENCY_TOPOLOGY: &str = "dependency";
 /// Relation type usage of links between work items.
@@ -86,7 +88,7 @@ pub async fn detect<T: Transport>(
         ),
         Err(e) => {
             notes.warn(format!(
-                "Fields could not be listed ({}); points and priority fields are left unset.",
+                "Fields could not be listed ({}); points, priority and the optional date and rank fields are left unset.",
                 e.message
             ));
             None
@@ -192,12 +194,21 @@ pub async fn detect<T: Transport>(
         None => {}
     }
 
-    let effort = backlog
-        .as_ref()
-        .and_then(|b| b.backlog_fields.as_ref())
-        .and_then(|f| f.type_fields.get(EFFORT_ROLE))
-        .cloned();
-    let fields = field_map(preset, presets, server_fields.as_ref(), effort, &mut notes);
+    let role = |name: &str| {
+        backlog
+            .as_ref()
+            .and_then(|b| b.backlog_fields.as_ref())
+            .and_then(|f| f.type_fields.get(name))
+            .cloned()
+    };
+    let fields = field_map(
+        preset,
+        presets,
+        server_fields.as_ref(),
+        role(EFFORT_ROLE),
+        role(ORDER_ROLE),
+        &mut notes,
+    );
 
     let hidden_types = preset
         .hidden_types
@@ -221,6 +232,8 @@ pub async fn detect<T: Transport>(
             hidden_states: Vec::new(),
             links,
             fields,
+            blocked_states: Vec::new(),
+            dependency_types: Vec::new(),
             wiql_filter: String::new(),
         },
         notes: notes.0,
@@ -797,12 +810,16 @@ fn server_dependency_pairs(rels: &[wire::RelationType]) -> Option<Vec<Dependency
 }
 
 /// System fields from the closest preset. Points: the backlog's effort field, else the first
-/// preset candidate the server has. Priority: the first preset candidate the server has.
+/// preset candidate the server has. Priority and the optional date fields: the first preset
+/// candidate the server has. Rank: the backlog's order field if the server has it, else the
+/// first preset candidate the server has. Blocked reason and external owner are custom fields
+/// with no standard name, so they are left for the user.
 fn field_map(
     preset: &Profile,
     presets: &[Profile],
     server: Option<&BTreeSet<String>>,
     effort: Option<String>,
+    order: Option<String>,
     notes: &mut Notes,
 ) -> FieldMap {
     let mut f = preset.fields.clone();
@@ -822,7 +839,40 @@ fn field_map(
         None => pick(|f| f.points.as_ref()),
     };
     f.priority = pick(|f| f.priority.as_ref());
+    f.changed_date = pick(|f| f.changed_date.as_ref());
+    f.state_change_date = pick(|f| f.state_change_date.as_ref());
+    f.closed_date = pick(|f| f.closed_date.as_ref());
+    f.target_date = pick(|f| f.target_date.as_ref());
+    f.backlog_rank = match order.filter(|o| server.is_some_and(|s| s.contains(o))) {
+        Some(o) => {
+            notes.info(format!("Rank field from the backlog configuration: {o}."));
+            Some(o)
+        }
+        None => pick(|f| f.backlog_rank.as_ref()),
+    };
+    f.blocked_reason = None;
+    f.external_owner = None;
+    notes.info(
+        "Blocked reason, external owner, blocked states and dependency types are not detected; set them in the profile if the process has them.",
+    );
     if server.is_some() {
+        let unset: Vec<&str> = [
+            ("changed date", &f.changed_date),
+            ("state change date", &f.state_change_date),
+            ("closed date", &f.closed_date),
+            ("target date", &f.target_date),
+            ("rank", &f.backlog_rank),
+        ]
+        .into_iter()
+        .filter(|(_, v)| v.is_none())
+        .map(|(label, _)| label)
+        .collect();
+        if !unset.is_empty() {
+            notes.info(format!(
+                "No known field on the server for: {}; set them by hand if needed.",
+                unset.join(", ")
+            ));
+        }
         if f.points.is_none() {
             notes.warn("No known points field exists on the server; set it by hand if needed.");
         }
@@ -999,7 +1049,16 @@ mod tests {
                 assignee: s("Ex.Assignee"),
                 priority: Some(s("Ex.Priority")),
                 points: Some(s(points)),
+                blocked_reason: Some(s("Ex.Why")),
+                external_owner: Some(s("Ex.Owner")),
+                changed_date: Some(s("Ex.Changed")),
+                state_change_date: Some(s("Ex.StateChanged")),
+                closed_date: Some(s("Ex.Closed")),
+                target_date: Some(s("Ex.Target")),
+                backlog_rank: Some(s("Ex.Order")),
             },
+            blocked_states: vec![],
+            dependency_types: vec![],
             wiql_filter: String::new(),
         }
     }
@@ -1029,6 +1088,12 @@ mod tests {
             "Ex.Assignee",
             "Ex.Size",
             "Ex.Effort",
+            "Ex.Changed",
+            "Ex.Closed",
+            "Ex.Rank",
+            "Ex.Order",
+            "Ex.Why",
+            "Ex.Owner",
         ]
         .iter()
         .map(|r| json!({ "name": r, "referenceName": r }))
@@ -1153,6 +1218,26 @@ mod tests {
         assert_eq!(p.fields.item_type, TYPE_FIELD);
         assert_eq!(p.fields.points.as_deref(), Some("Ex.Effort"));
         assert_eq!(p.fields.priority, None);
+        // Optional fields: preset candidates the server lists, rank from the backlog's order
+        // role, custom fields never taken from presets.
+        assert_eq!(p.fields.changed_date.as_deref(), Some("Ex.Changed"));
+        assert_eq!(p.fields.closed_date.as_deref(), Some("Ex.Closed"));
+        assert_eq!(p.fields.state_change_date, None);
+        assert_eq!(p.fields.target_date, None);
+        assert_eq!(p.fields.backlog_rank.as_deref(), Some("Ex.Rank"));
+        assert_eq!(p.fields.blocked_reason, None);
+        assert_eq!(p.fields.external_owner, None);
+        assert!(p.blocked_states.is_empty() && p.dependency_types.is_empty());
+        assert!(has_note(
+            &d,
+            NoteSeverity::Info,
+            "No known field on the server for: state change date, target date;"
+        ));
+        assert!(has_note(
+            &d,
+            NoteSeverity::Info,
+            "Blocked reason, external owner"
+        ));
         // Links: parent from the preset, dependencies paired by the server's data.
         assert_eq!(p.links.parent, PARENT);
         assert_eq!(
@@ -1231,6 +1316,8 @@ mod tests {
         ));
         // No effort role: the closest preset's points field is missing, another preset's exists.
         assert_eq!(d.profile.fields.points.as_deref(), Some("Ex.Size"));
+        // No backlog order role: the preset's rank candidate, which the server lists.
+        assert_eq!(d.profile.fields.backlog_rank.as_deref(), Some("Ex.Order"));
     }
 
     #[tokio::test]

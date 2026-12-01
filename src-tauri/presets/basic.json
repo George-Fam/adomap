@@ -113,7 +113,16 @@
     "tags": "System.Tags",
     "assignee": "System.AssignedTo",
     "priority": "Microsoft.VSTS.Common.Priority",
-    "points": "Microsoft.VSTS.Scheduling.Effort"
+    "points": "Microsoft.VSTS.Scheduling.Effort",
+    "blocked_reason": null,
+    "external_owner": null,
+    "changed_date": "System.ChangedDate",
+    "state_change_date": "Microsoft.VSTS.Common.StateChangeDate",
+    "closed_date": "Microsoft.VSTS.Common.ClosedDate",
+    "target_date": "Microsoft.VSTS.Scheduling.TargetDate",
+    "backlog_rank": "Microsoft.VSTS.Common.StackRank"
   },
+  "blocked_states": [],
+  "dependency_types": [],
   "wiql_filter": ""
 }

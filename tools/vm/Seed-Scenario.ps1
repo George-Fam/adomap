@@ -151,11 +151,25 @@ foreach ($tn in $s.process.backlogs.requirement.types) {
   }
 }
 
+# Optional item values (tools/scenario/README.md) and the fields that hold them. The system
+# dates (changedDate, stateChangeDate, closedDate) are set by the server on every save, so
+# they are NOT seeded; see README.md.
+$optionalFields = [ordered]@{
+  blockedReason = 'Custom.BlockingReason'
+  externalOwner = 'Custom.ExternalOwner'
+  targetDate    = 'Microsoft.VSTS.Scheduling.TargetDate'
+  rank          = 'Microsoft.VSTS.Common.StackRank'
+}
+
 # Custom fields (reference names starting with Custom.), created if missing, then added to
-# every type of the scenario. UNVERIFIED: both calls follow the public docs from memory.
+# every type of the scenario, as are the system fields holding optional values.
+# UNVERIFIED: these calls follow the public docs from memory.
 $serverFields = (Invoke-Ado GET "$base/_apis/wit/fields").value
-foreach ($f in ($s.process.fields | Where-Object { $_.referenceName -like 'Custom.*' })) {
-  if (-not ($serverFields | Where-Object { $_.referenceName -eq $f.referenceName })) {
+$customFields = @($s.process.fields | Where-Object { $_.referenceName -like 'Custom.*' })
+$systemOptional = @($optionalFields.Values | Where-Object { $_ -notlike 'Custom.*' } |
+  ForEach-Object { [pscustomobject]@{ referenceName = $_ } })
+foreach ($f in ($customFields + $systemOptional)) {
+  if ($f.referenceName -like 'Custom.*' -and -not ($serverFields | Where-Object { $_.referenceName -eq $f.referenceName })) {
     Write-Host "Creating field $($f.referenceName)"
     [void](Invoke-Ado POST "$base/_apis/wit/fields" @{
       name = $f.name; referenceName = $f.referenceName; type = $f.type; usage = 'workItem'
@@ -171,6 +185,15 @@ foreach ($f in ($s.process.fields | Where-Object { $_.referenceName -like 'Custo
     }
     catch { Write-Warning "Field $($f.referenceName) on $($t.name): $($_.Exception.Message)" }
   }
+}
+
+# Fields each type has after the above, so an optional value is set only where it can be.
+$typeFields = @{}
+foreach ($t in $s.process.types) {
+  $ty = $allTypes | Where-Object { $_.name -eq $t.name }
+  if (-not $ty) { continue }
+  $typeFields[$t.name] = @((Invoke-Ado GET "$pbase/workitemtypes/$($ty.referenceName)/fields").value |
+    ForEach-Object { $_.referenceName })
 }
 
 # Project.
@@ -220,6 +243,13 @@ foreach ($i in $s.items) {
   if ($null -ne $i.points) { $ops += @{ op = 'add'; path = '/fields/Microsoft.VSTS.Scheduling.StoryPoints'; value = $i.points } }
   if ($null -ne $i.priority) { $ops += @{ op = 'add'; path = '/fields/Microsoft.VSTS.Common.Priority'; value = $i.priority } }
   if ($i.assignee -and -not $SkipAssignee) { $ops += @{ op = 'add'; path = '/fields/System.AssignedTo'; value = $i.assignee } }
+  foreach ($k in $optionalFields.Keys) {
+    $v = $i.$k
+    if ($null -eq $v) { continue }
+    $ref = $optionalFields[$k]
+    if ($typeFields[$i.type] -contains $ref) { $ops += @{ op = 'add'; path = "/fields/$ref"; value = $v } }
+    else { Write-Warning "$($i.key): $ref is not on type $($i.type); $k not seeded." }
+  }
   $type = [uri]::EscapeDataString($i.type)
   $wi = Invoke-Ado POST "$pjBase/_apis/wit/workitems/`$${type}?bypassRules=true" $ops 'application/json-patch+json'
   $map[$i.key] = $wi.id

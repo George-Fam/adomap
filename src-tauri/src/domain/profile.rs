@@ -30,6 +30,13 @@ pub struct Profile {
     pub hidden_states: Vec<String>,
     pub links: LinkMap,
     pub fields: FieldMap,
+    /// States (by name, any type) that mean "blocked". Set by the user; detection leaves it empty.
+    #[serde(default)]
+    pub blocked_states: Vec<String>,
+    /// Work item types that stand for an external dependency. Set by the user; detection leaves
+    /// it empty.
+    #[serde(default)]
+    pub dependency_types: Vec<String>,
     /// Extra WIQL condition joined with `AND` to the generated `WHERE` clause. Empty for none.
     #[serde(default)]
     pub wiql_filter: String,
@@ -93,7 +100,8 @@ pub struct DependencyLink {
     pub reverse: String,
 }
 
-/// Field reference names. `priority` and `points` differ per process and may be absent.
+/// Field reference names. Every `Option` field may be absent: it differs per process, is custom,
+/// or the server lacks it. An absent field leaves the matching `WorkItem` value at `None`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct FieldMap {
     pub id: String,
@@ -108,6 +116,27 @@ pub struct FieldMap {
     pub priority: Option<String>,
     #[serde(default)]
     pub points: Option<String>,
+    /// Free-text reason an item is blocked. Usually a custom field; never detected.
+    #[serde(default)]
+    pub blocked_reason: Option<String>,
+    /// Owner outside the team (identity or text). Usually a custom field; never detected.
+    #[serde(default)]
+    pub external_owner: Option<String>,
+    /// Date of the last change to the item.
+    #[serde(default)]
+    pub changed_date: Option<String>,
+    /// Date of the last state change.
+    #[serde(default)]
+    pub state_change_date: Option<String>,
+    /// Date the item was closed (moved to a completed state).
+    #[serde(default)]
+    pub closed_date: Option<String>,
+    /// Planned delivery date.
+    #[serde(default)]
+    pub target_date: Option<String>,
+    /// Backlog order (lower is higher on the backlog).
+    #[serde(default)]
+    pub backlog_rank: Option<String>,
 }
 
 /// Result of "Detect process": a profile to review, and what the user should know about it.

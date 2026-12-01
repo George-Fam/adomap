@@ -31,6 +31,15 @@ hidden_types: Array<string>,
  */
 hidden_states: Array<string>, links: LinkMap, fields: FieldMap, 
 /**
+ * States (by name, any type) that mean "blocked". Set by the user; detection leaves it empty.
+ */
+blocked_states: Array<string>, 
+/**
+ * Work item types that stand for an external dependency. Set by the user; detection leaves
+ * it empty.
+ */
+dependency_types: Array<string>, 
+/**
  * Extra WIQL condition joined with `AND` to the generated `WHERE` clause. Empty for none.
  */
 wiql_filter: string, };

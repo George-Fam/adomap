@@ -114,13 +114,21 @@ fn check_detection(d: &Detection) {
         }
     }
 
-    let story_points = sc["process"]["fields"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|f| f["name"] == "Story Points")
-        .map(|f| s(&f["referenceName"]).to_string());
+    let story_points = field_ref(&sc, "Story Points");
     assert_eq!(p.fields.points, story_points, "points field");
+    // Standard optional fields come from the presets when the server lists them; rank from the
+    // backlog's order role. Custom ones and the blocked/dependency lists are left to the user.
+    assert_eq!(p.fields.changed_date, field_ref(&sc, "Changed Date"));
+    assert_eq!(
+        p.fields.state_change_date,
+        field_ref(&sc, "State Change Date")
+    );
+    assert_eq!(p.fields.closed_date, field_ref(&sc, "Closed Date"));
+    assert_eq!(p.fields.target_date, field_ref(&sc, "Target Date"));
+    assert_eq!(p.fields.backlog_rank, field_ref(&sc, "Stack Rank"));
+    assert_eq!(p.fields.blocked_reason, None);
+    assert_eq!(p.fields.external_owner, None);
+    assert!(p.blocked_states.is_empty() && p.dependency_types.is_empty());
 
     // The one dependency pair: the forward end ("Successor") is stored on the predecessor.
     let links = sc["process"]["linkTypes"].as_array().unwrap();
@@ -147,6 +155,16 @@ fn check_detection(d: &Detection) {
         ),
         "a note says where the levels came from"
     );
+}
+
+/// Reference name of the scenario field with this display name.
+fn field_ref(sc: &Value, name: &str) -> Option<String> {
+    sc["process"]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == name)
+        .map(|f| s(&f["referenceName"]).to_string())
 }
 
 fn key_ids(sc: &Value) -> BTreeMap<String, u32> {
@@ -216,6 +234,38 @@ fn check_snapshot(
             w.assignee.as_deref(),
             it["assignee"].as_str(),
             "{key} assignee"
+        );
+        // Optional values: the scenario's value when the profile names the field, else none.
+        let f = &profile.fields;
+        let opt = |named: &Option<String>, k: &str| {
+            named
+                .as_ref()
+                .and_then(|_| it.get(k))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        assert_eq!(
+            w.blocked_reason,
+            opt(&f.blocked_reason, "blockedReason"),
+            "{key}"
+        );
+        assert_eq!(
+            w.external_owner,
+            opt(&f.external_owner, "externalOwner"),
+            "{key}"
+        );
+        assert_eq!(w.changed, opt(&f.changed_date, "changedDate"), "{key}");
+        assert_eq!(
+            w.state_changed,
+            opt(&f.state_change_date, "stateChangeDate"),
+            "{key}"
+        );
+        assert_eq!(w.closed, opt(&f.closed_date, "closedDate"), "{key}");
+        assert_eq!(w.target, opt(&f.target_date, "targetDate"), "{key}");
+        assert_eq!(
+            w.rank,
+            f.backlog_rank.as_ref().and_then(|_| it["rank"].as_f64()),
+            "{key} rank"
         );
         assert!(
             w.url.ends_with(&format!("/_workitems/edit/{id}")),
@@ -299,11 +349,20 @@ async fn plain_http_detect_then_fetch_is_read_only() {
     let auth = pat_auth(&settings, PAT);
     let d = detect(&settings, auth.as_ref()).await;
     check_detection(&d);
+    // The user names the custom fields, as in the profile editor.
+    let sc = scenario();
+    let mut profile = d.profile.clone();
+    profile.fields.blocked_reason = field_ref(&sc, "Blocked Reason");
+    profile.fields.external_owner = field_ref(&sc, "External Owner");
+    assert!(profile.fields.blocked_reason.is_some() && profile.fields.external_owner.is_some());
     let snap = AzureDevOpsSource
-        .fetch_all(&settings, &d.profile, auth.as_ref())
+        .fetch_all(&settings, &profile, auth.as_ref())
         .await
         .unwrap_or_else(|e| panic!("fetch: {e}"));
-    check_snapshot(&snap, &d.profile, true);
+    check_snapshot(&snap, &profile, true);
+    assert!(snap.items.iter().any(|i| i.blocked_reason.is_some()));
+    assert!(snap.items.iter().any(|i| i.external_owner.is_some()));
+    assert!(snap.items.iter().any(|i| i.closed.is_some()));
     check_read_only(&mock);
 }
 

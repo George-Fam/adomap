@@ -261,7 +261,16 @@ mod tests {
                 assignee: f("assignee"),
                 priority: None,
                 points: None,
+                blocked_reason: None,
+                external_owner: None,
+                changed_date: None,
+                state_change_date: None,
+                closed_date: None,
+                target_date: None,
+                backlog_rank: None,
             },
+            blocked_states: vec![],
+            dependency_types: vec![],
             wiql_filter: String::new(),
         }
     }

@@ -17,6 +17,13 @@ const item = (id: number, item_type: string, parent: number | null, iteration = 
   priority: null,
   assignee: null,
   url: '',
+  blocked_reason: null,
+  external_owner: null,
+  changed: null,
+  state_changed: null,
+  closed: null,
+  target: null,
+  rank: null,
 });
 
 const profile = {

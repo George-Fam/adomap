@@ -9,4 +9,33 @@ item_type: string, state: string, state_category: StateCategory, parent: number 
 /**
  * Iteration path, e.g. "Project\\Sprint 1". Empty when unplanned.
  */
-iteration: string, tags: Array<string>, points: number | null, priority: number | null, assignee: string | null, url: string, };
+iteration: string, tags: Array<string>, points: number | null, priority: number | null, assignee: string | null, url: string, 
+/**
+ * Why the item is blocked, from the profile's `blocked_reason` field. `None` when the
+ * profile names no such field or the item has no value.
+ */
+blocked_reason: string | null, 
+/**
+ * Display name (identity) or text of the owner outside the team, from `external_owner`.
+ */
+external_owner: string | null, 
+/**
+ * Last change, ISO 8601 as the server gives it.
+ */
+changed: string | null, 
+/**
+ * Last state change, ISO 8601 as the server gives it.
+ */
+state_changed: string | null, 
+/**
+ * Closed (completed) date, ISO 8601 as the server gives it.
+ */
+closed: string | null, 
+/**
+ * Target (planned delivery) date, ISO 8601 as the server gives it.
+ */
+target: string | null, 
+/**
+ * Backlog order from the profile's `backlog_rank` field; lower comes first.
+ */
+rank: number | null, };

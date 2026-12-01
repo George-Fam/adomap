@@ -58,7 +58,39 @@ export function setStateHidden(p: Profile, state: string, hidden: boolean): Prof
   return edited({ ...p, hidden_states: toggle(p.hidden_states, state, hidden) });
 }
 
-export function setField(p: Profile, key: 'priority' | 'points', value: string): Profile {
+export function setBlockedState(p: Profile, state: string, on: boolean): Profile {
+  return edited({ ...p, blocked_states: toggle(p.blocked_states, state, on) });
+}
+
+export function setDependencyType(p: Profile, type: string, on: boolean): Profile {
+  return edited({ ...p, dependency_types: toggle(p.dependency_types, type, on) });
+}
+
+/** Field map entries the user may leave empty (`null`). */
+export type OptionalField =
+  | 'priority'
+  | 'points'
+  | 'blocked_reason'
+  | 'external_owner'
+  | 'changed_date'
+  | 'state_change_date'
+  | 'closed_date'
+  | 'target_date'
+  | 'backlog_rank';
+
+export const OPTIONAL_FIELDS: readonly OptionalField[] = [
+  'priority',
+  'points',
+  'blocked_reason',
+  'external_owner',
+  'changed_date',
+  'state_change_date',
+  'closed_date',
+  'target_date',
+  'backlog_rank',
+];
+
+export function setField(p: Profile, key: OptionalField, value: string): Profile {
   return edited({ ...p, fields: { ...p.fields, [key]: value.trim() === '' ? null : value.trim() } });
 }
 
@@ -93,5 +125,17 @@ export function parseProfile(text: string): Profile {
     o.fields !== null &&
     typeof o.wiql_filter === 'string';
   if (!ok) throw new Error('This JSON is not an adomap profile.');
-  return edited(o as Profile);
+  // Profiles written before the optional fields and lists existed: fill them as the backend does.
+  const fields = { ...(o.fields as Profile['fields']) };
+  for (const k of OPTIONAL_FIELDS) {
+    const v: unknown = fields[k];
+    fields[k] = typeof v === 'string' && v.trim() !== '' ? v : null;
+  }
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  return edited({
+    ...(o as Profile),
+    fields,
+    blocked_states: list(o.blocked_states),
+    dependency_types: list(o.dependency_types),
+  });
 }
