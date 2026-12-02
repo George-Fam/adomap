@@ -11,13 +11,15 @@ attempts=4
 for ((attempt = 1; attempt <= attempts; attempt++)); do
   # The download is separate and time-limited, so a crawling mirror is cut off
   # without ever interrupting dpkg in the middle of an install.
-  if "${apt[@]}" update &&
-    timeout 300 "${apt[@]}" install -y --download-only "${packages[@]}" &&
+  # A failed index update is not fatal: apt keeps the previous index (the runner image
+  # ships one), and the install below only fails if a package it names is really gone.
+  "${apt[@]}" update || echo "::warning::apt-get update failed; trying with the index already on the runner."
+  if timeout 300 "${apt[@]}" install -y --download-only "${packages[@]}" &&
     "${apt[@]}" install -y "${packages[@]}"; then
     exit 0
   fi
   if ((attempt < attempts)); then
-    wait=$((attempt * 20))
+    wait=$((attempt * 60))
     echo "::warning::apt failed (attempt $attempt of $attempts). Retrying in ${wait}s."
     sleep "$wait"
   fi
