@@ -23,7 +23,7 @@ What the run does:
 
 Jobs that run dependency code (`check`, `build`) have a read-only token and cannot attest. Jobs that can push, attest or publish (`prepare`, `attest`, `release`) run no dependency code. Keep it that way when changing the workflow.
 
-The release workflow uses no caches, so every release is a clean build. Expect about half an hour.
+The build jobs cache compiled Rust dependencies between runs (GitHub drops a cache unused for 7 days). A cache written by a compromised dependency on `main` could carry over into later builds; if that is ever suspected, delete the repository's Actions caches before releasing. The signing tool is installed fresh every time and never comes from a cache. A release takes about 15 to 20 minutes.
 
 The release is public as soon as the run ends.
 

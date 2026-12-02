@@ -6,7 +6,7 @@ run-name: ${{ inputs.dry_run && format('Dry run ({0})', github.ref_name) || form
 #
 # Jobs that run dependency code (check, build) hold no write token and no OIDC permission.
 # Jobs that hold them (prepare, attest, release) run no dependency code.
-# Nothing here uses a cache: every release is a clean build.
+# The build jobs cache compiled Rust dependencies. The signing tool is never cached.
 on:
   workflow_dispatch:
     inputs:
@@ -55,8 +55,7 @@ jobs:
       - name: All checks
         if: ${{ !inputs.dry_run }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libsecret-1-dev
+          scripts/install-linux-deps.sh
           npm ci
           scripts/ci-checks.sh
 
@@ -156,11 +155,14 @@ jobs:
         with:
           toolchain: stable
           targets: ${{ matrix.rust_targets || matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+          # Executables are never taken from the cache: the signing tool is installed fresh.
+          cache-bin: false
       - name: Linux build dependencies
         if: ${{ matrix.os == 'linux' }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libsecret-1-dev xdg-utils rpm
+        run: scripts/install-linux-deps.sh xdg-utils rpm
       - run: npm ci
       - name: Version matches the release
         shell: bash
@@ -212,6 +214,11 @@ jobs:
           args=(--target "$TARGET" --bundles "$BUNDLES")
           if [[ -n "${SIGN_CONFIG:-}" ]]; then args+=(--config "$SIGN_CONFIG"); fi
           npm run tauri bundle -- "${args[@]}"
+          # Tauri signs the executable it packs, then puts the unsigned one back.
+          # The portable zip ships that file, so it is signed here.
+          if [[ -n "${SIGN_CONFIG:-}" ]]; then
+            "$SIGN_TOOL" -e "$SIGN_ENDPOINT" -a "$SIGN_ACCOUNT" -c "$SIGN_PROFILE" -d adomap "target/$TARGET/release/adomap.exe"
+          fi
 
       - name: Collect packages
         shell: bash
