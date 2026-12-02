@@ -287,7 +287,7 @@ export function mountWorkspace(container: HTMLElement, openItem: (id: number) =>
     renderPriorities(cards, profile);
     renderTotals(cards);
     renderRowsMenu();
-    if (selected !== null && !cards.some((c) => c.id === selected)) selected = null;
+    if (selected !== null && !byId.has(selected)) selected = null;
     renderContent();
     select(selected);
   }

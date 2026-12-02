@@ -84,6 +84,31 @@ impl Default for Settings {
     }
 }
 
+/// Percent-encodes one path segment (everything but RFC 3986 unreserved characters).
+pub fn encode_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+impl Settings {
+    /// Browser URL of a work item. Collection and project are percent-encoded.
+    pub fn item_url(&self, id: u32) -> String {
+        format!(
+            "{}/{}/{}/_workitems/edit/{id}",
+            self.server_url.trim_end_matches('/'),
+            encode_segment(&self.collection),
+            encode_segment(&self.project),
+        )
+    }
+}
+
 /// Normalised server URL without a trailing slash. HTTPS unless `allow_http` is set.
 pub fn validate_server_url(raw: &str, allow_http: bool) -> Result<String, ValidationError> {
     let Ok(url) = url::Url::parse(raw.trim()) else {

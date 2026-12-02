@@ -151,13 +151,19 @@ where
             collection: validate_segment(&form.collection, "collection").map_err(invalid)?,
             project: validate_segment(&form.project, "project").map_err(invalid)?,
             auth: form.auth,
-            api_version: form.api_version.trim().to_string(),
+            // An empty version would switch off the downward probe: use the default instead.
+            api_version: match form.api_version.trim() {
+                "" => Settings::default().api_version,
+                v => v.to_string(),
+            },
             allow_http: form.allow_http,
             ca_cert_path: form.ca_cert_path.trim().to_string(),
             theme: form.theme,
         };
-        if !form.token.is_empty() {
-            self.secrets.set(&settings.server_url, form.token.trim())?;
+        // A blank token (empty or only whitespace) keeps the stored one.
+        let token = form.token.trim();
+        if !token.is_empty() {
+            self.secrets.set(&settings.server_url, token)?;
         }
         SettingsStore::save(&self.files, &settings)?;
         Ok(self.load_state())
@@ -172,11 +178,7 @@ where
 
     /// Browser URL of a work item, built from settings (never from server-supplied text).
     pub fn item_url(&self, id: u32) -> Result<String, AppError> {
-        let s = self.settings()?;
-        Ok(format!(
-            "{}/{}/{}/_workitems/edit/{id}",
-            s.server_url, s.collection, s.project
-        ))
+        Ok(self.settings()?.item_url(id))
     }
 }
 
@@ -391,6 +393,34 @@ mod tests {
         let mut other = form("");
         other.project = "Other".into();
         assert!(app.save_settings(other).unwrap().data.is_none());
+    }
+
+    #[test]
+    fn item_url_encodes_collection_and_project() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        let mut f = form("");
+        f.collection = "My Coll".into();
+        f.project = "Atlas & Co".into();
+        app.save_settings(f).unwrap();
+        assert_eq!(
+            app.item_url(7).unwrap(),
+            "https://tfs.example.com/tfs/My%20Coll/Atlas%20%26%20Co/_workitems/edit/7"
+        );
+    }
+
+    #[test]
+    fn whitespace_token_is_not_stored_and_keeps_the_saved_one() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        assert!(!app.save_settings(form("   ")).unwrap().has_token);
+        assert!(mem.secrets.borrow().is_empty());
+        app.save_settings(form(" secret ")).unwrap();
+        assert!(app.save_settings(form(" \t")).unwrap().has_token);
+        assert_eq!(
+            mem.secrets.borrow().values().collect::<Vec<_>>(),
+            vec!["secret"]
+        );
     }
 
     #[test]

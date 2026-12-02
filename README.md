@@ -2,7 +2,7 @@
 
 A read-only desktop app (Tauri 2: Rust backend, TypeScript page) that shows the work items of a **self-hosted Azure DevOps Server** project as an interactive map: epics and features as columns, grouped by iteration, with dependency waves when `Dependency` links exist.
 
-**Status: scaffold.** The app starts and stores settings and a token, but the Azure DevOps adapter, the map and the settings dialog are not implemented yet. Nothing here has been tested against a real server.
+**Status: early release.** The Azure DevOps adapter (process detection and fetch), the settings and profile dialogs and the views (map, table, roadmap, waves, rollup, blockers, attention, sprint) are implemented. Personal access token authentication has been verified against a real server. Windows integrated authentication (NTLM/Kerberos) is not implemented yet.
 
 ## Goals
 
