@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Sets the app version in every file that carries it.
+# Usage: scripts/bump-version.sh patch|minor|major|X.Y.Z
+# Edits package.json, package-lock.json, src-tauri/Cargo.toml and Cargo.lock.
+# Does not commit or tag. Prints the new version as the last line.
+set -euo pipefail
+export LC_ALL=C
+cd "$(dirname "$0")/.."
+
+arg="${1:-}"
+current=$(scripts/check-version.sh)
+IFS=. read -r major minor patch <<<"$current"
+
+case "$arg" in
+  patch) new="$major.$minor.$((patch + 1))" ;;
+  minor) new="$major.$((minor + 1)).0" ;;
+  major) new="$((major + 1)).0.0" ;;
+  *)
+    if [[ ! "$arg" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+      echo "usage: scripts/bump-version.sh patch|minor|major|X.Y.Z" >&2
+      exit 2
+    fi
+    new="$arg"
+    ;;
+esac
+
+# On any failure, put the four files back as they were.
+files=(package.json package-lock.json src-tauri/Cargo.toml Cargo.lock)
+backup=$(mktemp -d)
+cp --parents "${files[@]}" "$backup"
+restore() {
+  local rc=$?
+  if [[ $rc -ne 0 ]]; then cp -r "$backup/." .; fi
+  rm -rf "$backup"
+  exit $rc
+}
+trap restore EXIT
+
+npm version "$new" --no-git-tag-version --allow-same-version --ignore-scripts >/dev/null
+
+tmp=$(mktemp)
+awk -v v="$new" '
+  /^\[package\]/ { p = 1 }
+  /^\[/ && !/^\[package\]/ { p = 0 }
+  p && !done && /^version *=/ { print "version = \"" v "\""; done = 1; next }
+  { print }
+' src-tauri/Cargo.toml >"$tmp"
+cat "$tmp" >src-tauri/Cargo.toml
+rm -f "$tmp"
+
+# Rewrites only the workspace members' entries in Cargo.lock.
+cargo update --workspace --offline --quiet 2>/dev/null || cargo update --workspace --quiet
+
+scripts/check-version.sh "$new"

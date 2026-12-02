@@ -1,0 +1,24 @@
+# Release workflow, Windows `build` job: checks the signatures when signing is on,
+# then makes the portable zip in release-assets/.
+# Env: TARGET, ARCH, VERSION, SIGN (true|false), RUNNER_TEMP.
+$ErrorActionPreference = 'Stop'
+
+$exe = "target/$env:TARGET/release/adomap.exe"
+if ($env:SIGN -eq 'true') {
+  foreach ($f in @($exe, "release-assets/adomap-windows-$env:ARCH-setup.exe")) {
+    $status = (Get-AuthenticodeSignature $f).Status
+    if ($status -ne 'Valid') { throw "$f is not signed: $status" }
+  }
+}
+
+$stage = Join-Path $env:RUNNER_TEMP 'portable'
+New-Item -ItemType Directory -Force $stage | Out-Null
+Copy-Item $exe (Join-Path $stage 'adomap.exe')
+@(
+  "adomap $env:VERSION, portable ($env:ARCH)",
+  '',
+  'Run adomap.exe. Nothing is installed.',
+  'Needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally include.',
+  'Settings are still stored in your user profile (AppData) and the token in Windows Credential Manager.'
+) | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding utf8
+Compress-Archive -Path "$stage/*" -DestinationPath "release-assets/adomap-windows-$env:ARCH-portable.zip"

@@ -1,0 +1,27 @@
+# Weekly update pull requests, one per ecosystem.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    # Do not propose a version in its first week.
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: 'chore(deps)' }
+    groups:
+      actions: { patterns: ['*'] }
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    # Do not propose a version in its first week.
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: 'chore(deps)' }
+    groups:
+      npm: { patterns: ['*'], update-types: [minor, patch] }
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: weekly }
+    # Do not propose a version in its first week.
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: 'chore(deps)' }
+    groups:
+      cargo: { patterns: ['*'], update-types: [minor, patch] }

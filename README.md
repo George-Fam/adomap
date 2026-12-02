@@ -16,6 +16,31 @@ A read-only desktop app (Tauri 2: Rust backend, TypeScript page) that shows the 
 - `src/`: the page (TypeScript, no framework, built by Vite; `index.html` and `public/` are at the root). Types in `src/api/generated/` are generated from Rust.
 - `src-tauri/`: Rust. `domain/` (pure) <- `services/` (use cases and ports) <- `infra/` (Azure DevOps, keyring, files) and `commands/` (thin Tauri handles).
 
+## Install
+
+Download a package from the Releases page of this repository.
+
+| Platform | File |
+|---|---|
+| Windows | `adomap-windows-x64-setup.exe` (installer, no admin rights needed) or `-portable.zip` (no install). `arm64` for ARM PCs. |
+| Linux | `adomap-linux-x64.deb`, `.rpm` or `.AppImage`. `arm64` for ARM. Needs glibc 2.39 or later. |
+| macOS | `adomap-macos-universal.dmg` |
+
+Check the download before you run it. This proves it was built by the release workflow of this repository:
+
+```sh
+gh attestation verify <file> -R <owner>/adomap \
+  --signer-workflow <owner>/adomap/.github/workflows/release.yml \
+  --source-ref refs/heads/main
+```
+
+First launch:
+
+- Windows may show "Windows protected your PC". Choose "More info", then "Run anyway".
+- macOS blocks the app because it is not notarized. Open System Settings -> Privacy & Security and choose "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/adomap.app`.
+
+Releases are described in [docs/release.md](docs/release.md).
+
 ## Develop
 
 Requires Rust, Node 22 and npm, and on Linux `webkit2gtk-4.1`.
