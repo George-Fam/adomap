@@ -143,7 +143,8 @@ jobs:
       TARGET: ${{ matrix.target }}
       ARCH: ${{ matrix.arch }}
       BUNDLES: ${{ matrix.bundles }}
-      SIGN: ${{ matrix.os == 'windows' && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != '' }}
+      # Not named SIGN: the AppImage tooling treats a variable of that name as a request to GPG-sign.
+      WINDOWS_SIGN: ${{ matrix.os == 'windows' && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -174,7 +175,7 @@ jobs:
         run: |
           # NASM is not on the runner image; aws-lc-sys ships prebuilt objects for x64.
           "AWS_LC_SYS_PREBUILT_NASM=1" >> $env:GITHUB_ENV
-          if ($env:SIGN -ne 'true' -and $env:DRY_RUN -ne 'true') {
+          if ($env:WINDOWS_SIGN -ne 'true' -and $env:DRY_RUN -ne 'true') {
             if ($env:REQUIRE_SIGNING -eq 'true') { throw 'REQUIRE_SIGNING is set but AZURE_SIGNING_ACCOUNT is not.' }
             Write-Output '::warning::AZURE_SIGNING_ACCOUNT is not set. The Windows packages are not signed.'
           }
@@ -192,7 +193,7 @@ jobs:
         run: npm run tauri build -- --target "$TARGET" --no-bundle
 
       - name: Windows signing setup
-        if: ${{ env.SIGN == 'true' }}
+        if: ${{ env.WINDOWS_SIGN == 'true' }}
         shell: pwsh
         env:
           ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}

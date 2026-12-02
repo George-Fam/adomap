@@ -1,10 +1,10 @@
 # Release workflow, Windows `build` job: checks the signatures when signing is on,
 # then makes the portable zip in release-assets/.
-# Env: TARGET, ARCH, VERSION, SIGN (true|false), RUNNER_TEMP.
+# Env: TARGET, ARCH, VERSION, WINDOWS_SIGN (true|false), RUNNER_TEMP.
 $ErrorActionPreference = 'Stop'
 
 $exe = "target/$env:TARGET/release/adomap.exe"
-if ($env:SIGN -eq 'true') {
+if ($env:WINDOWS_SIGN -eq 'true') {
   foreach ($f in @($exe, "release-assets/adomap-windows-$env:ARCH-setup.exe")) {
     $status = (Get-AuthenticodeSignature $f).Status
     if ($status -ne 'Valid') { throw "$f is not signed: $status" }
