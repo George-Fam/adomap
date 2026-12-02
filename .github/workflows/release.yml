@@ -185,7 +185,7 @@ jobs:
         env:
           # The binary is already stripped by the release profile; linuxdeploy's strip fails on new toolchains.
           NO_STRIP: 'true'
-        run: npm run tauri build -- --target "$TARGET" --bundles "$BUNDLES"
+        run: npm run tauri build -- --verbose --target "$TARGET" --bundles "$BUNDLES"
       - name: Compile (Windows)
         if: ${{ matrix.os == 'windows' }}
         shell: bash

@@ -8,9 +8,10 @@ os="$1" arch="$2" target="$3"
 bundle="target/$target/release/bundle"
 mkdir -p release-assets
 
+# Bash 3.2 (macOS) has no mapfile; an unquoted glob with nullglob does the same.
+shopt -s nullglob
 one() {
-  local matches=()
-  mapfile -t matches < <(compgen -G "$1" || true)
+  local matches=($1)
   if [[ ${#matches[@]} -ne 1 ]]; then
     echo "::error::Expected exactly one file for $1, found ${#matches[@]}."
     exit 1
