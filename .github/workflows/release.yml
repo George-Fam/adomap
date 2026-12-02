@@ -81,46 +81,7 @@ jobs:
           BUMP: ${{ inputs.bump }}
           EXACT: ${{ inputs.version }}
           DRY_RUN: ${{ inputs.dry_run }}
-        run: |
-          current=$(scripts/check-version.sh)
-          if [[ "$DRY_RUN" == "true" ]]; then
-            echo "version=$current" >>"$GITHUB_OUTPUT"
-            echo "sha=$GITHUB_SHA" >>"$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [[ "$BUMP" == "exact" ]]; then arg="$EXACT"; else arg="$BUMP"; fi
-          version=$(scripts/bump-version.sh "$arg" | tail -n 1)
-          if [[ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n 1)" != "$version" ]]; then
-            echo "::error::$version is lower than the current version $current."
-            exit 1
-          fi
-
-          rc=0
-          git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null || rc=$?
-          if [[ $rc -eq 0 ]]; then
-            echo "::error::Tag v$version already exists."
-            exit 1
-          elif [[ $rc -ne 2 ]]; then
-            echo "::error::Could not check for tag v$version (git ls-remote exit $rc)."
-            exit 1
-          fi
-
-          if git diff --quiet; then
-            echo "Files already hold $version; no bump commit."
-          else
-            # Only the version lines may differ: one line per file, two in package-lock.json.
-            expected=$(printf '1\t1\t%s\n' Cargo.lock package.json src-tauri/Cargo.toml; printf '2\t2\tpackage-lock.json\n')
-            if [[ "$(git diff --numstat | LC_ALL=C sort)" != "$(LC_ALL=C sort <<<"$expected")" ]]; then
-              echo "::error::The bump changed more than the version lines."
-              git diff --stat
-              exit 1
-            fi
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "chore(release): v$version" -- package.json package-lock.json src-tauri/Cargo.toml Cargo.lock
-          fi
-          echo "version=$version" >>"$GITHUB_OUTPUT"
-          echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+        run: scripts/release/prepare.sh
       - name: Push the bump commit
         if: ${{ !inputs.dry_run }}
         env:
@@ -149,7 +110,6 @@ jobs:
             arch: x64
             runner: windows-2025
             target: x86_64-pc-windows-msvc
-            rust_targets: x86_64-pc-windows-msvc
             bundles: nsis
           # Cross-compiled on x64: the signing tool does not run on ARM runners.
           - name: windows-arm64
@@ -157,27 +117,25 @@ jobs:
             arch: arm64
             runner: windows-2025
             target: aarch64-pc-windows-msvc
-            rust_targets: aarch64-pc-windows-msvc
             bundles: nsis
           - name: linux-x64
             os: linux
             arch: x64
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            rust_targets: x86_64-unknown-linux-gnu
             bundles: deb,rpm,appimage
           - name: linux-arm64
             os: linux
             arch: arm64
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-            rust_targets: aarch64-unknown-linux-gnu
             bundles: deb,rpm,appimage
           - name: macos-universal
             os: macos
             arch: universal
             runner: macos-latest
             target: universal-apple-darwin
+            # Not a rustup target itself: it is built from these two.
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
             bundles: dmg
     env:
@@ -196,7 +154,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
-          targets: ${{ matrix.rust_targets }}
+          targets: ${{ matrix.rust_targets || matrix.target }}
       - name: Linux build dependencies
         if: ${{ matrix.os == 'linux' }}
         run: |
@@ -240,31 +198,7 @@ jobs:
           ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
           ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
           PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          # These values end up in a command line that NSIS passes to a shell.
-          if ($env:ENDPOINT -cnotmatch '^https://[a-z0-9-]+\.codesigning\.azure\.net/?$') { throw 'AZURE_SIGNING_ENDPOINT is not a codesigning.azure.net URL.' }
-          if ($env:ACCOUNT -cnotmatch '^[A-Za-z0-9-]+$') { throw 'AZURE_SIGNING_ACCOUNT has unexpected characters.' }
-          if ($env:PROFILE -cnotmatch '^[A-Za-z0-9-]+$') { throw 'AZURE_SIGNING_PROFILE has unexpected characters.' }
-
-          $root = Join-Path $env:RUNNER_TEMP 'signing-tool'
-          cargo install artifact-signing-cli --version 0.12.0 --locked --force --root $root
-          if ($LASTEXITCODE -ne 0) { throw 'cargo install failed' }
-          $tool = Join-Path $root 'bin\artifact-signing-cli.exe'
-          if ($tool -match '\s') { throw 'The signing tool path contains a space.' }
-
-          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' |
-            Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
-          if (-not $signtool) { throw 'signtool.exe not found' }
-          "SIGNTOOL_PATH=$($signtool.FullName)" >> $env:GITHUB_ENV
-
-          # Holds no secret: the tool reads the credentials from the environment.
-          $conf = @{ bundle = @{ windows = @{
-            signCommand = "$tool -e $env:ENDPOINT -a $env:ACCOUNT -c $env:PROFILE -d adomap %1"
-          } } }
-          $path = Join-Path $env:RUNNER_TEMP 'tauri.sign.conf.json'
-          $conf | ConvertTo-Json -Depth 5 | Set-Content -Path $path -Encoding utf8
-          "SIGN_CONFIG=$path" >> $env:GITHUB_ENV
+        run: scripts/release/windows-sign-setup.ps1
       - name: Bundle and sign (Windows)
         if: ${{ matrix.os == 'windows' }}
         shell: bash
@@ -282,54 +216,11 @@ jobs:
         shell: bash
         env:
           OS: ${{ matrix.os }}
-        run: |
-          bundle="target/$TARGET/release/bundle"
-          mkdir -p release-assets
-          one() {
-            local matches=()
-            mapfile -t matches < <(compgen -G "$1" || true)
-            if [[ ${#matches[@]} -ne 1 ]]; then
-              echo "::error::Expected exactly one file for $1, found ${#matches[@]}."
-              exit 1
-            fi
-            cp "${matches[0]}" "release-assets/$2"
-          }
-          case "$OS" in
-            windows)
-              one "$bundle/nsis/*-setup.exe" "adomap-windows-$ARCH-setup.exe"
-              ;;
-            linux)
-              one "$bundle/deb/*.deb" "adomap-linux-$ARCH.deb"
-              one "$bundle/rpm/*.rpm" "adomap-linux-$ARCH.rpm"
-              one "$bundle/appimage/*.AppImage" "adomap-linux-$ARCH.AppImage"
-              ;;
-            macos)
-              one "$bundle/dmg/*.dmg" "adomap-macos-$ARCH.dmg"
-              ;;
-          esac
+        run: scripts/release/collect.sh "$OS" "$ARCH" "$TARGET"
       - name: Windows portable zip and signature check
         if: ${{ matrix.os == 'windows' }}
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $exe = "target/$env:TARGET/release/adomap.exe"
-          if ($env:SIGN -eq 'true') {
-            foreach ($f in @($exe, "release-assets/adomap-windows-$env:ARCH-setup.exe")) {
-              $status = (Get-AuthenticodeSignature $f).Status
-              if ($status -ne 'Valid') { throw "$f is not signed: $status" }
-            }
-          }
-          $stage = Join-Path $env:RUNNER_TEMP 'portable'
-          New-Item -ItemType Directory -Force $stage | Out-Null
-          Copy-Item $exe (Join-Path $stage 'adomap.exe')
-          @(
-            "adomap $env:VERSION, portable ($env:ARCH)",
-            '',
-            'Run adomap.exe. Nothing is installed.',
-            'Needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally include.',
-            'Settings are still stored in your user profile (AppData) and the token in Windows Credential Manager.'
-          ) | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding utf8
-          Compress-Archive -Path "$stage/*" -DestinationPath "release-assets/adomap-windows-$env:ARCH-portable.zip"
+        run: scripts/release/windows-portable.ps1
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
