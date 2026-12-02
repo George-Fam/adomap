@@ -3,6 +3,7 @@ use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::domain::cache::Cache;
 use crate::domain::error::{AppError, ErrorCode};
@@ -34,13 +35,22 @@ pub struct FileStore {
     dir: PathBuf,
 }
 
+/// Makes each temporary file name unique within the process.
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Writes a sibling temporary file, then renames it over `path`. The temporary name carries
+/// the process id and a counter, so two writes of the same file never share it.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
-    let tmp = path.with_extension("tmp");
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!("{name}.{}.{seq}.tmp", std::process::id()));
     let written = fs::File::create(&tmp)
         .and_then(|mut f| f.write_all(bytes).and_then(|_| f.sync_all()))
         .and_then(|_| fs::rename(&tmp, path));
-    written.map_err(|e| StoreError(format!("Cannot write {name}: {e}")))
+    written.map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        StoreError(format!("Cannot write {name}: {e}"))
+    })
 }
 
 impl FileStore {
