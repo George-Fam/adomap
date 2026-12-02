@@ -1,5 +1,5 @@
 # Release workflow, Windows `build` job: installs the signing tool and writes the Tauri
-# config that makes `tauri bundle` sign. Exports SIGNTOOL_PATH and SIGN_CONFIG.
+# config that makes `tauri bundle` sign. Exports SIGNTOOL_PATH, SIGN_CONFIG and SIGN_*.
 # Env: ENDPOINT, ACCOUNT, PROFILE (repository variables), RUNNER_TEMP, GITHUB_ENV.
 $ErrorActionPreference = 'Stop'
 
@@ -27,3 +27,9 @@ $conf = @{ bundle = @{ windows = @{
 $path = Join-Path $env:RUNNER_TEMP 'tauri.sign.conf.json'
 $conf | ConvertTo-Json -Depth 5 | Set-Content -Path $path -Encoding utf8
 "SIGN_CONFIG=$path" >> $env:GITHUB_ENV
+
+# For signing the portable executable directly, after bundling.
+"SIGN_TOOL=$tool" >> $env:GITHUB_ENV
+"SIGN_ENDPOINT=$env:ENDPOINT" >> $env:GITHUB_ENV
+"SIGN_ACCOUNT=$env:ACCOUNT" >> $env:GITHUB_ENV
+"SIGN_PROFILE=$env:PROFILE" >> $env:GITHUB_ENV
