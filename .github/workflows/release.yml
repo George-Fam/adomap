@@ -1,0 +1,409 @@
+name: release
+run-name: ${{ inputs.dry_run && format('Dry run ({0})', github.ref_name) || format('Release ({0})', inputs.bump == 'exact' && inputs.version || inputs.bump) }}
+
+# Manual release: bump the version, build every package, then tag and publish.
+# The tag is created with the release, after all builds passed. See docs/release.md.
+#
+# Jobs that run dependency code (check, build) hold no write token and no OIDC permission.
+# Jobs that hold them (prepare, attest, release) run no dependency code.
+# Nothing here uses a cache: every release is a clean build.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump
+        type: choice
+        options: [patch, minor, major, exact]
+        default: patch
+      version:
+        description: Exact version X.Y.Z (only with bump = exact)
+        type: string
+        default: ''
+      dry_run:
+        description: Build the packages only. No bump, push, signing or release.
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ inputs.dry_run && github.run_id || 'main' }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Releases run from main only
+        if: ${{ !inputs.dry_run && github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::A release must be started from main. Use dry_run on other branches."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !inputs.dry_run }}
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !inputs.dry_run }}
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        if: ${{ !inputs.dry_run }}
+        with: { toolchain: stable, components: 'clippy, rustfmt' }
+      - name: All checks
+        if: ${{ !inputs.dry_run }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libsecret-1-dev
+          npm ci
+          scripts/ci-checks.sh
+
+  # Runs only this repository's scripts, npm and cargo metadata commands. No install scripts, no build.
+  prepare:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.version.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+          EXACT: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          current=$(scripts/check-version.sh)
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "version=$current" >>"$GITHUB_OUTPUT"
+            echo "sha=$GITHUB_SHA" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$BUMP" == "exact" ]]; then arg="$EXACT"; else arg="$BUMP"; fi
+          version=$(scripts/bump-version.sh "$arg" | tail -n 1)
+          if [[ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n 1)" != "$version" ]]; then
+            echo "::error::$version is lower than the current version $current."
+            exit 1
+          fi
+
+          rc=0
+          git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null || rc=$?
+          if [[ $rc -eq 0 ]]; then
+            echo "::error::Tag v$version already exists."
+            exit 1
+          elif [[ $rc -ne 2 ]]; then
+            echo "::error::Could not check for tag v$version (git ls-remote exit $rc)."
+            exit 1
+          fi
+
+          if git diff --quiet; then
+            echo "Files already hold $version; no bump commit."
+          else
+            # Only the version lines may differ: one line per file, two in package-lock.json.
+            expected=$(printf '1\t1\t%s\n' Cargo.lock package.json src-tauri/Cargo.toml; printf '2\t2\tpackage-lock.json\n')
+            if [[ "$(git diff --numstat | LC_ALL=C sort)" != "$(LC_ALL=C sort <<<"$expected")" ]]; then
+              echo "::error::The bump changed more than the version lines."
+              git diff --stat
+              exit 1
+            fi
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "chore(release): v$version" -- package.json package-lock.json src-tauri/Cargo.toml Cargo.lock
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+      - name: Push the bump commit
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]; then exit 0; fi
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin HEAD:main
+
+  build:
+    needs: prepare
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    # The signing secrets live in the `release` environment; only signed Windows builds get it.
+    environment: ${{ matrix.os == 'windows' && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != '' && 'release' || '' }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows
+            arch: x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            rust_targets: x86_64-pc-windows-msvc
+            bundles: nsis
+          # Cross-compiled on x64: the signing tool does not run on ARM runners.
+          - name: windows-arm64
+            os: windows
+            arch: arm64
+            runner: windows-2025
+            target: aarch64-pc-windows-msvc
+            rust_targets: aarch64-pc-windows-msvc
+            bundles: nsis
+          - name: linux-x64
+            os: linux
+            arch: x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            rust_targets: x86_64-unknown-linux-gnu
+            bundles: deb,rpm,appimage
+          - name: linux-arm64
+            os: linux
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            rust_targets: aarch64-unknown-linux-gnu
+            bundles: deb,rpm,appimage
+          - name: macos-universal
+            os: macos
+            arch: universal
+            runner: macos-latest
+            target: universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            bundles: dmg
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      ARCH: ${{ matrix.arch }}
+      BUNDLES: ${{ matrix.bundles }}
+      SIGN: ${{ matrix.os == 'windows' && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: ${{ matrix.rust_targets }}
+      - name: Linux build dependencies
+        if: ${{ matrix.os == 'linux' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libsecret-1-dev xdg-utils rpm
+      - run: npm ci
+      - name: Version matches the release
+        shell: bash
+        run: scripts/check-version.sh "$VERSION"
+
+      - name: Windows build settings
+        if: ${{ matrix.os == 'windows' }}
+        shell: pwsh
+        env:
+          REQUIRE_SIGNING: ${{ vars.REQUIRE_SIGNING }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          # NASM is not on the runner image; aws-lc-sys ships prebuilt objects for x64.
+          "AWS_LC_SYS_PREBUILT_NASM=1" >> $env:GITHUB_ENV
+          if ($env:SIGN -ne 'true' -and $env:DRY_RUN -ne 'true') {
+            if ($env:REQUIRE_SIGNING -eq 'true') { throw 'REQUIRE_SIGNING is set but AZURE_SIGNING_ACCOUNT is not.' }
+            Write-Output '::warning::AZURE_SIGNING_ACCOUNT is not set. The Windows packages are not signed.'
+          }
+
+      # Windows compiles first with no credentials in reach, then bundles and signs.
+      - name: Build
+        if: ${{ matrix.os != 'windows' }}
+        env:
+          # The binary is already stripped by the release profile; linuxdeploy's strip fails on new toolchains.
+          NO_STRIP: 'true'
+        run: npm run tauri build -- --target "$TARGET" --bundles "$BUNDLES"
+      - name: Compile (Windows)
+        if: ${{ matrix.os == 'windows' }}
+        shell: bash
+        run: npm run tauri build -- --target "$TARGET" --no-bundle
+
+      - name: Windows signing setup
+        if: ${{ env.SIGN == 'true' }}
+        shell: pwsh
+        env:
+          ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # These values end up in a command line that NSIS passes to a shell.
+          if ($env:ENDPOINT -cnotmatch '^https://[a-z0-9-]+\.codesigning\.azure\.net/?$') { throw 'AZURE_SIGNING_ENDPOINT is not a codesigning.azure.net URL.' }
+          if ($env:ACCOUNT -cnotmatch '^[A-Za-z0-9-]+$') { throw 'AZURE_SIGNING_ACCOUNT has unexpected characters.' }
+          if ($env:PROFILE -cnotmatch '^[A-Za-z0-9-]+$') { throw 'AZURE_SIGNING_PROFILE has unexpected characters.' }
+
+          $root = Join-Path $env:RUNNER_TEMP 'signing-tool'
+          cargo install artifact-signing-cli --version 0.12.0 --locked --force --root $root
+          if ($LASTEXITCODE -ne 0) { throw 'cargo install failed' }
+          $tool = Join-Path $root 'bin\artifact-signing-cli.exe'
+          if ($tool -match '\s') { throw 'The signing tool path contains a space.' }
+
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' |
+            Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          if (-not $signtool) { throw 'signtool.exe not found' }
+          "SIGNTOOL_PATH=$($signtool.FullName)" >> $env:GITHUB_ENV
+
+          # Holds no secret: the tool reads the credentials from the environment.
+          $conf = @{ bundle = @{ windows = @{
+            signCommand = "$tool -e $env:ENDPOINT -a $env:ACCOUNT -c $env:PROFILE -d adomap %1"
+          } } }
+          $path = Join-Path $env:RUNNER_TEMP 'tauri.sign.conf.json'
+          $conf | ConvertTo-Json -Depth 5 | Set-Content -Path $path -Encoding utf8
+          "SIGN_CONFIG=$path" >> $env:GITHUB_ENV
+      - name: Bundle and sign (Windows)
+        if: ${{ matrix.os == 'windows' }}
+        shell: bash
+        env:
+          # Empty unless the job runs in the `release` environment. Only this step sees them.
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: |
+          args=(--target "$TARGET" --bundles "$BUNDLES")
+          if [[ -n "${SIGN_CONFIG:-}" ]]; then args+=(--config "$SIGN_CONFIG"); fi
+          npm run tauri bundle -- "${args[@]}"
+
+      - name: Collect packages
+        shell: bash
+        env:
+          OS: ${{ matrix.os }}
+        run: |
+          bundle="target/$TARGET/release/bundle"
+          mkdir -p release-assets
+          one() {
+            local matches=()
+            mapfile -t matches < <(compgen -G "$1" || true)
+            if [[ ${#matches[@]} -ne 1 ]]; then
+              echo "::error::Expected exactly one file for $1, found ${#matches[@]}."
+              exit 1
+            fi
+            cp "${matches[0]}" "release-assets/$2"
+          }
+          case "$OS" in
+            windows)
+              one "$bundle/nsis/*-setup.exe" "adomap-windows-$ARCH-setup.exe"
+              ;;
+            linux)
+              one "$bundle/deb/*.deb" "adomap-linux-$ARCH.deb"
+              one "$bundle/rpm/*.rpm" "adomap-linux-$ARCH.rpm"
+              one "$bundle/appimage/*.AppImage" "adomap-linux-$ARCH.AppImage"
+              ;;
+            macos)
+              one "$bundle/dmg/*.dmg" "adomap-macos-$ARCH.dmg"
+              ;;
+          esac
+      - name: Windows portable zip and signature check
+        if: ${{ matrix.os == 'windows' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "target/$env:TARGET/release/adomap.exe"
+          if ($env:SIGN -eq 'true') {
+            foreach ($f in @($exe, "release-assets/adomap-windows-$env:ARCH-setup.exe")) {
+              $status = (Get-AuthenticodeSignature $f).Status
+              if ($status -ne 'Valid') { throw "$f is not signed: $status" }
+            }
+          }
+          $stage = Join-Path $env:RUNNER_TEMP 'portable'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item $exe (Join-Path $stage 'adomap.exe')
+          @(
+            "adomap $env:VERSION, portable ($env:ARCH)",
+            '',
+            'Run adomap.exe. Nothing is installed.',
+            'Needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally include.',
+            'Settings are still stored in your user profile (AppData) and the token in Windows Credential Manager.'
+          ) | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding utf8
+          Compress-Archive -Path "$stage/*" -DestinationPath "release-assets/adomap-windows-$env:ARCH-portable.zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: assets-${{ matrix.name }}
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # No checkout and no build here: only this job can mint attestations.
+  attest:
+    needs: build
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: assets-*
+          merge-multiple: true
+          path: assets
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: assets/*
+
+  release:
+    needs: [prepare, build, attest]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: assets-*
+          merge-multiple: true
+          path: assets
+      - name: Exact set of packages
+        run: |
+          expected=$(printf '%s\n' \
+            adomap-linux-arm64.AppImage adomap-linux-arm64.deb adomap-linux-arm64.rpm \
+            adomap-linux-x64.AppImage adomap-linux-x64.deb adomap-linux-x64.rpm \
+            adomap-macos-universal.dmg \
+            adomap-windows-arm64-portable.zip adomap-windows-arm64-setup.exe \
+            adomap-windows-x64-portable.zip adomap-windows-x64-setup.exe | LC_ALL=C sort)
+          actual=$(ls -1 assets | LC_ALL=C sort)
+          if [[ "$expected" != "$actual" ]]; then
+            echo "::error::The packages are not the expected set."
+            diff <(echo "$expected") <(echo "$actual") || true
+            exit 1
+          fi
+      - name: Tag and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          # An existing tag would make the release point at whatever that tag points at.
+          status=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" || true)
+          if [[ "$status" != "404" ]]; then
+            echo "::error::Tag v$VERSION exists or could not be checked (HTTP ${status:-none})."
+            exit 1
+          fi
+          gh release create "v$VERSION" assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SHA" \
+            --title "adomap $VERSION" \
+            --generate-notes
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha)
+          if [[ "$tagged" != "$SHA" ]]; then
+            echo "::error::Tag v$VERSION points at $tagged, not at the built commit $SHA."
+            exit 1
+          fi
