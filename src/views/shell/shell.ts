@@ -12,8 +12,7 @@ const mapListeners: MapDataListener[] = [];
 
 /**
  * Hook for the map view: `cb` runs whenever the data or the profile changes and both exist.
- * TODO(integrator): main.ts calls `onMapData(render)` with the map view's render function;
- * the map mounts into `#map-root`.
+ * `main.ts` calls `onMapData(render)` with the map view's render function; the map mounts into `#map-root`.
  */
 export function onMapData(cb: MapDataListener): void {
   mapListeners.push(cb);
