@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest';
+import { parseProfile } from './profileEdit';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type P = Record<string, any>;
+const valid = (): P => ({
+  format: 1,
+  name: 'T',
+  origin: { kind: 'preset' },
+  levels: [{ name: 'L', types: ['A'] }],
+  types: [{ name: 'A', color: '', states: [{ name: 'S', category: 'proposed', color: '' }] }],
+  hidden_types: [],
+  hidden_states: [],
+  links: { parent: 'p', dependencies: [{ forward: 'f', reverse: 'r' }] },
+  fields: { id: 'a', project: 'b', title: 'c', item_type: 'd', state: 'e', iteration: 'f', tags: 'g', assignee: 'h' },
+  wiql_filter: '',
+});
+
+describe('parseProfile validation', () => {
+  it('accepts a valid profile', () => {
+    expect(parseProfile(JSON.stringify(valid())).origin.kind).toBe('edited');
+  });
+  it.each([
+    ['format', (o: P) => (o.format = 2)],
+    ['links.parent', (o: P) => delete o.links.parent],
+    ['links.dependencies[0].reverse', (o: P) => (o.links.dependencies[0].reverse = 1)],
+    ['fields.tags', (o: P) => delete o.fields.tags],
+    ['levels[0].types', (o: P) => (o.levels[0].types = [1])],
+    ['types[0].states[0].category', (o: P) => (o.types[0].states[0].category = 'done')],
+  ])('names the bad path %s', (path, mut) => {
+    const o = valid();
+    mut(o);
+    expect(() => parseProfile(JSON.stringify(o))).toThrow(path);
+  });
+});

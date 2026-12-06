@@ -91,6 +91,9 @@ button.primary {
   align-items: center;
   gap: 0.4rem;
 }
+.link-pair > input {
+  flex: 1 1 16rem;
+}
 .actions {
   display: flex;
   justify-content: flex-end;

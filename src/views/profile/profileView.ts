@@ -1,5 +1,6 @@
 import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { Profile } from '../../api/generated/Profile';
+import type { StateCategory } from '../../api/generated/StateCategory';
 import { store } from '../../state/store';
 import { banner, button, field, h, select } from '../shell/dom';
 import * as edit from './profileEdit';
@@ -104,10 +105,8 @@ export function openProfile(opts: ProfileOptions = {}): void {
     p.levels.forEach((lv, i) => {
       const name = h('input', { type: 'text', 'aria-label': `Name of level ${i + 1}` });
       name.value = lv.name;
-      name.addEventListener('change', () => {
-        apply(edit.renameLevel(P(), i, name.value));
-        render();
-      });
+      name.addEventListener('input', () => apply(edit.renameLevel(P(), i, name.value)));
+      name.addEventListener('change', render);
       const up = button('Up', () => {
         apply(edit.moveLevel(P(), i, -1));
         render();
@@ -150,8 +149,10 @@ export function openProfile(opts: ProfileOptions = {}): void {
     names: string[],
     hidden: string[],
     on: (n: string, v: boolean) => Profile,
+    hint?: string,
   ): HTMLElement {
     const sec = h('section', { class: 'group' }, h('h3', {}, title));
+    if (hint) sec.append(h('p', { class: 'hint' }, hint));
     const list = h('div', { class: 'checks' });
     for (const n of names) {
       const cb = h('input', { type: 'checkbox' });
@@ -164,6 +165,104 @@ export function openProfile(opts: ProfileOptions = {}): void {
       list.append(h('div', { class: 'check' }, cb, h('label', { for: cb.id }, n)));
     }
     sec.append(list);
+    return sec;
+  }
+
+  /** A text input that edits on every keystroke without re-rendering (keeps focus). */
+  function textInput(label: string, value: string, onInput: (v: string) => void, placeholder = ''): HTMLInputElement {
+    const input = h('input', { type: 'text', autocomplete: 'off', 'aria-label': label, placeholder });
+    input.value = value;
+    input.addEventListener('input', () => onInput(input.value));
+    return input;
+  }
+
+  function linksSection(p: Profile): HTMLElement {
+    const sec = h('section', { class: 'group' }, h('h3', {}, 'Link types'));
+    sec.append(
+      field(
+        'Parent link (reference name)',
+        textInput(
+          'Parent link',
+          p.links.parent,
+          (v) => apply(edit.setParentLink(P(), v)),
+          'System.LinkTypes.Hierarchy-Reverse',
+        ),
+        'The relation on a child that points to its parent.',
+      ),
+      h('h4', {}, 'Dependency links'),
+      h(
+        'p',
+        { class: 'hint' },
+        'Forward on item A to B means A is the predecessor of B. Reverse means B is the predecessor of A.',
+      ),
+    );
+    p.links.dependencies.forEach((d, i) => {
+      const rm = button('Remove', () => {
+        apply(edit.removeDependencyLink(P(), i));
+        render();
+      });
+      rm.setAttribute('aria-label', `Remove dependency link ${i + 1}`);
+      sec.append(
+        h(
+          'div',
+          { class: 'row link-pair' },
+          textInput(
+            `Forward reference name of link ${i + 1}`,
+            d.forward,
+            (v) => apply(edit.setDependencyLink(P(), i, 'forward', v)),
+            'Forward name',
+          ),
+          textInput(
+            `Reverse reference name of link ${i + 1}`,
+            d.reverse,
+            (v) => apply(edit.setDependencyLink(P(), i, 'reverse', v)),
+            'Reverse name',
+          ),
+          rm,
+        ),
+      );
+    });
+    sec.append(
+      button('Add dependency link', () => {
+        apply(edit.addDependencyLink(P()));
+        render();
+      }),
+    );
+    return sec;
+  }
+
+  function statesSection(p: Profile): HTMLElement {
+    const sec = h('section', { class: 'group' }, h('h3', {}, 'States and categories'));
+    p.types.forEach((t, ti) => {
+      sec.append(h('h4', {}, t.name));
+      t.states.forEach((st, si) => {
+        const cat = select(
+          edit.STATE_CATEGORIES.map((c): [string, string] => [c, c.replace('_', ' ')]),
+          st.category,
+        );
+        cat.setAttribute('aria-label', `Category of state ${st.name || si + 1} in ${t.name}`);
+        cat.addEventListener('change', () => apply(edit.setStateCategory(P(), ti, si, cat.value as StateCategory)));
+        const rm = button('Remove', () => {
+          apply(edit.removeState(P(), ti, si));
+          render();
+        });
+        rm.setAttribute('aria-label', `Remove state ${st.name || si + 1} from ${t.name}`);
+        const name = textInput(
+          `State ${si + 1} of ${t.name}`,
+          st.name,
+          (v) => apply(edit.renameState(P(), ti, si, v)),
+          'State name',
+        );
+        name.addEventListener('change', render);
+        sec.append(h('div', { class: 'row' }, name, cat, rm));
+      });
+      sec.append(
+        button(`Add state to ${t.name}`, () => {
+          apply(edit.addState(P(), ti));
+          render();
+        }),
+      );
+    });
     return sec;
   }
 
@@ -184,12 +283,12 @@ export function openProfile(opts: ProfileOptions = {}): void {
     const inputs = optionalFields.map(([key, label, example]) => {
       const input = h('input', { type: 'text', autocomplete: 'off', placeholder: example });
       input.value = p.fields[key] ?? '';
-      input.addEventListener('change', () => apply(edit.setField(P(), key, input.value)));
+      input.addEventListener('input', () => apply(edit.setField(P(), key, input.value)));
       return field(`${label} (reference name; empty for none)`, input);
     });
     const filter = h('textarea', { rows: '3', spellcheck: 'false' });
     filter.value = p.wiql_filter;
-    filter.addEventListener('change', () => apply(edit.setFilter(P(), filter.value)));
+    filter.addEventListener('input', () => apply(edit.setFilter(P(), filter.value)));
     return h(
       'section',
       { class: 'group' },
@@ -244,7 +343,7 @@ export function openProfile(opts: ProfileOptions = {}): void {
   function editor(p: Profile): HTMLElement[] {
     const name = h('input', { type: 'text' });
     name.value = p.name;
-    name.addEventListener('change', () => apply(edit.setName(P(), name.value)));
+    name.addEventListener('input', () => apply(edit.setName(P(), name.value)));
     return [
       field('Profile name', name),
       levelsSection(p),
@@ -253,6 +352,7 @@ export function openProfile(opts: ProfileOptions = {}): void {
         p.types.map((t) => t.name),
         p.hidden_types,
         (n, v) => edit.setTypeHidden(P(), n, v),
+        'Detection hides the types the closest preset hides (such as Task). Untick a type here to show it.',
       ),
       checks('Hidden states', edit.allStateNames(p), p.hidden_states, (n, v) => edit.setStateHidden(P(), n, v)),
       checks('Blocked states', edit.allStateNames(p), p.blocked_states, (n, v) => edit.setBlockedState(P(), n, v)),
@@ -262,6 +362,8 @@ export function openProfile(opts: ProfileOptions = {}): void {
         p.dependency_types,
         (n, v) => edit.setDependencyType(P(), n, v),
       ),
+      linksSection(p),
+      statesSection(p),
       fieldsSection(p),
       ioSection(),
     ];
