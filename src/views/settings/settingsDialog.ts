@@ -5,12 +5,13 @@ import type { Theme } from '../../api/generated/Theme';
 import { store } from '../../state/store';
 import { banner, button, field, h, select } from '../shell/dom';
 
+/** Same values as `Settings::default()` in `src-tauri/src/domain/settings.rs`. */
 const DEFAULTS: Settings = {
   server_url: '',
-  collection: '',
+  collection: 'DefaultCollection',
   project: '',
   auth: 'pat',
-  api_version: '7.0',
+  api_version: '7.1',
   allow_http: false,
   ca_cert_path: '',
   theme: 'system',

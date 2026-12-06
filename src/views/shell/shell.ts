@@ -11,8 +11,9 @@ type MapDataListener = (snapshot: AppSnapshot, profile: Profile) => void;
 const mapListeners: MapDataListener[] = [];
 
 /**
- * Hook for the map view: `cb` runs whenever the data or the profile changes and both exist.
- * `main.ts` calls `onMapData(render)` with the map view's render function; the map mounts into `#map-root`.
+ * Hook for the views: `cb` runs whenever the data or the profile changes and both exist.
+ * `main.ts` registers a callback that mounts the workspace into `#map-root`, which is hidden
+ * while either is missing.
  */
 export function onMapData(cb: MapDataListener): void {
   mapListeners.push(cb);
@@ -113,7 +114,14 @@ export function mountShell(root: HTMLElement): void {
     else empty.textContent = '';
     empty.hidden = empty.textContent === '';
 
-    if (snap?.data && snap.profile && (snap.data !== lastData || snap.profile !== lastProfile)) {
+    // Without data or a profile (new project, new profile) the old workspace must not stay
+    // on screen. Forgetting what was drawn makes the next data render again.
+    const drawable = !!(snap?.data && snap.profile);
+    mapRoot.hidden = !drawable;
+    if (!drawable) {
+      lastData = undefined;
+      lastProfile = undefined;
+    } else if (snap?.data && snap.profile && (snap.data !== lastData || snap.profile !== lastProfile)) {
       lastData = snap.data;
       lastProfile = snap.profile;
       for (const cb of mapListeners) cb(snap, snap.profile);

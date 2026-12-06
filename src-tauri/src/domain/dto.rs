@@ -1,4 +1,6 @@
 //! Types crossing the Tauri IPC boundary. Written in Rust, generated for the page (ts-rs).
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -27,7 +29,7 @@ pub struct Refreshed {
 }
 
 /// What the settings dialog submits. An empty `token` keeps the stored one.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SettingsForm {
     pub server_url: String,
     pub collection: String,
@@ -38,4 +40,21 @@ pub struct SettingsForm {
     pub ca_cert_path: String,
     pub theme: Theme,
     pub token: String,
+}
+
+// Written by hand so the token is never printed (same as `Secret`).
+impl fmt::Debug for SettingsForm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SettingsForm")
+            .field("server_url", &self.server_url)
+            .field("collection", &self.collection)
+            .field("project", &self.project)
+            .field("auth", &self.auth)
+            .field("api_version", &self.api_version)
+            .field("allow_http", &self.allow_http)
+            .field("ca_cert_path", &self.ca_cert_path)
+            .field("theme", &self.theme)
+            .field("token", &"<redacted>")
+            .finish()
+    }
 }

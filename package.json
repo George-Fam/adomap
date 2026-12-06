@@ -11,7 +11,7 @@
     "ui:dev": "vite",
     "ui:build": "vite build",
     "typecheck": "tsc",
-    "lint": "eslint . && prettier --check src eslint.config.js vite.config.ts",
+    "lint": "eslint src public eslint.config.js vite.config.ts && prettier --check src eslint.config.js vite.config.ts",
     "format": "prettier --write src eslint.config.js vite.config.ts",
     "test": "vitest run --passWithNoTests && cargo test --manifest-path src-tauri/Cargo.toml",
     "test:ui": "vitest run --passWithNoTests",

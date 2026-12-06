@@ -3,6 +3,7 @@ use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::domain::cache::Cache;
 use crate::domain::error::{AppError, ErrorCode};
@@ -34,13 +35,52 @@ pub struct FileStore {
     dir: PathBuf,
 }
 
+/// Creates (truncating) a file readable by the owner only on Unix.
+fn create_private(path: &Path) -> std::io::Result<fs::File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // `mode` is masked by the umask, so set the exact bits on the open file.
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
+
+/// Creates the directory; on Unix it is owner-only, even if it already existed.
+fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Makes each temporary file name unique within the process.
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Writes a sibling temporary file, then renames it over `path`. The temporary name carries
+/// the process id and a counter, so two writes of the same file never share it.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
-    let tmp = path.with_extension("tmp");
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let written = fs::File::create(&tmp)
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!("{name}.{}.{seq}.tmp", std::process::id()));
+    let written = create_private(&tmp)
         .and_then(|mut f| f.write_all(bytes).and_then(|_| f.sync_all()))
         .and_then(|_| fs::rename(&tmp, path));
-    written.map_err(|e| StoreError(format!("Cannot write {name}: {e}")))
+    written.map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        StoreError(format!("Cannot write {name}: {e}"))
+    })
 }
 
 impl FileStore {
@@ -49,7 +89,7 @@ impl FileStore {
     }
 
     fn write_json(&self, file: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
-        fs::create_dir_all(&self.dir)
+        ensure_private_dir(&self.dir)
             .map_err(|e| StoreError(format!("Data directory unavailable: {e}")))?;
         write_atomic(&self.dir.join(file), &bytes)
     }
@@ -138,5 +178,20 @@ mod tests {
             .unwrap()
             .to_lowercase();
         assert!(!raw.contains("token"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn data_dir_is_0700_and_files_are_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("data");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let store = FileStore::new(dir.clone());
+        SettingsStore::save(&store, &Settings::default()).unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join("settings.json")), 0o600);
     }
 }
