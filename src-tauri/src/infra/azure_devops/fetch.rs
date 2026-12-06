@@ -84,12 +84,39 @@ fn build_wiql(profile: &Profile) -> Option<String> {
     Some(q)
 }
 
+/// Server error code for "WIQL result exceeds the size limit" (typeKey
+/// `WorkItemTrackingQueryResultSizeLimitExceededException`). The HTTP layer keeps the body's
+/// `message` (which starts with this code) in the error text of a 400, so match on that.
+const QUERY_TOO_LARGE_CODE: &str = "VS402337";
+const QUERY_TOO_LARGE_TYPE_KEY: &str = "WorkItemTrackingQueryResultSizeLimitExceededException";
+
+/// Turns the server's result-size-limit refusal of the WIQL query into an actionable error;
+/// any other error passes through unchanged.
+fn query_too_large(e: AppError) -> AppError {
+    let is_limit = e.code == ErrorCode::Unexpected
+        && e.message.contains("HTTP 400")
+        && (e.message.contains(QUERY_TOO_LARGE_CODE)
+            || e.message.contains(QUERY_TOO_LARGE_TYPE_KEY));
+    if !is_limit {
+        return e;
+    }
+    AppError::new(
+        ErrorCode::QueryTooLarge,
+        "The project has more work items than the server's query limit (20,000). Narrow the \
+         scope with the profile's WIQL filter, for example [System.AreaPath] UNDER '...', a \
+         state filter or a changed-date filter.",
+    )
+}
+
 async fn query_ids<T: Transport>(transport: &T, profile: &Profile) -> Result<Vec<u32>, AppError> {
     let Some(query) = build_wiql(profile) else {
         return Ok(Vec::new());
     };
     let body = serde_json::to_value(WiqlRequest { query }).map_err(|e| server_error("WIQL", e))?;
-    let bytes = transport.post(PostEndpoint::Wiql, &body).await?;
+    let bytes = transport
+        .post(PostEndpoint::Wiql, &body)
+        .await
+        .map_err(query_too_large)?;
     let resp: WiqlResponse = serde_json::from_slice(&bytes).map_err(|e| server_error("WIQL", e))?;
     let mut seen = HashSet::new();
     Ok(resp
@@ -324,6 +351,7 @@ mod tests {
 
     struct Fake {
         wiql: Vec<u8>,
+        wiql_error: Option<AppError>,
         batches: BatchFn,
         iterations: Vec<u8>,
         posts: Mutex<Vec<(PostEndpoint, Value)>>,
@@ -335,6 +363,7 @@ mod tests {
             let refs: Vec<Value> = ids.iter().map(|i| json!({ "id": i })).collect();
             Fake {
                 wiql: json!({ "workItems": refs }).to_string().into_bytes(),
+                wiql_error: None,
                 batches: Box::new(batches),
                 iterations:
                     json!({ "name": "Atlas", "path": "\\Atlas\\Iteration", "children": [] })
@@ -367,7 +396,10 @@ mod tests {
         async fn post(&self, endpoint: PostEndpoint, body: &Value) -> Result<Vec<u8>, AppError> {
             self.posts.lock().unwrap().push((endpoint, body.clone()));
             match endpoint {
-                PostEndpoint::Wiql => Ok(self.wiql.clone()),
+                PostEndpoint::Wiql => match &self.wiql_error {
+                    Some(e) => Err(e.clone()),
+                    None => Ok(self.wiql.clone()),
+                },
                 PostEndpoint::WorkItemsBatch => {
                     let ids: Vec<u32> = serde_json::from_value(body["ids"].clone()).unwrap();
                     Ok((self.batches)(&ids).to_string().into_bytes())
@@ -664,5 +696,32 @@ mod tests {
         assert_eq!(gets[0].1, vec![("$depth".to_string(), "10".to_string())]);
         // The WIQL returned no ids, so there is no batch call.
         assert_eq!(f.posts.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn wiql_size_limit_becomes_query_too_large() {
+        let mut f = Fake::new(&[], |_| json!({ "value": [] }));
+        f.wiql_error = Some(AppError::new(
+            ErrorCode::Unexpected,
+            "The server refused the request (HTTP 400): VS402337: The number of work items \
+             returned exceeds the size limit of 20000.",
+        ));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let err = rt
+            .block_on(fetch_all(&f, &settings(), &profile()))
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::QueryTooLarge);
+        assert!(err.message.contains("20,000") && err.message.contains("WIQL filter"));
+
+        // Other refusals are untouched.
+        let other = AppError::new(
+            ErrorCode::Unexpected,
+            "The server refused the request (HTTP 400): VS403000: bad query",
+        );
+        assert_eq!(query_too_large(other.clone()), other);
+        let server = AppError::new(ErrorCode::Server, "HTTP 400 VS402337");
+        assert_eq!(query_too_large(server.clone()), server);
     }
 }
