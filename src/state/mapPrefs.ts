@@ -44,7 +44,7 @@ export function levelOptions(profile: Profile, prefs: LevelPrefs): MapOptions {
 
 const VIEW_KEY = 'adomap.view';
 
-/** Display choices kept between launches: Map or Table, and the collapsed map rows. */
+/** Display choices kept between launches: the open workspace view (any of `VIEWS`), and the collapsed map rows. */
 export interface ViewPrefs {
   view: ViewMode;
   /** Group item ids; `null` is the "Ungrouped" row. */
@@ -68,6 +68,40 @@ export function loadViewPrefs(): ViewPrefs {
 export function saveViewPrefs(prefs: ViewPrefs): void {
   try {
     localStorage.setItem(VIEW_KEY, JSON.stringify(prefs));
+  } catch {
+    /* storage unavailable: the choice lasts for this session only */
+  }
+}
+
+const WAVES_KEY = 'adomap.waves';
+
+/** Waves view choices kept between launches: the per-wave limit. Unit `none` is the earliest-start layout. */
+export interface WavePrefs {
+  capUnit: 'none' | 'cards' | 'points';
+  /** Positive; kept when the unit is `none` so switching back restores it. */
+  capLimit: number;
+}
+
+export const DEFAULT_WAVE_PREFS: WavePrefs = { capUnit: 'none', capLimit: 5 };
+
+export function loadWavePrefs(): WavePrefs {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(WAVES_KEY) ?? '{}');
+    const o = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+    const capUnit = o.capUnit === 'cards' || o.capUnit === 'points' ? o.capUnit : 'none';
+    const capLimit =
+      typeof o.capLimit === 'number' && Number.isFinite(o.capLimit) && o.capLimit > 0
+        ? o.capLimit
+        : DEFAULT_WAVE_PREFS.capLimit;
+    return { capUnit, capLimit };
+  } catch {
+    return { ...DEFAULT_WAVE_PREFS };
+  }
+}
+
+export function saveWavePrefs(prefs: WavePrefs): void {
+  try {
+    localStorage.setItem(WAVES_KEY, JSON.stringify(prefs));
   } catch {
     /* storage unavailable: the choice lasts for this session only */
   }

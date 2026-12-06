@@ -1,10 +1,12 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { isBlocked, isDone } from '../../domain/workspace';
+import { loadWavePrefs, saveWavePrefs, type WavePrefs } from '../../state/mapPrefs';
 import '../../styles/waves.css';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import { arrowPath, dependencyChain } from '../map/helpers';
-import { button, h, uid } from '../shell/dom';
+import { button, h, select, uid } from '../shell/dom';
 import { CARD_H, CARD_W, layoutWaves, linkedIds, type WaveLayout } from './layout';
+import { scheduleWaves, type Schedule } from './schedule';
 import { clampScale, fitScale, scrollAfterZoom } from './viewport';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -59,6 +61,9 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
   let layout: WaveLayout | null = null;
   let selected: number | null = null;
   let hovered: number | null = null;
+  const itemsById = new Map(allCards.map((c) => [c.id, c]));
+  let wavePrefs: WavePrefs = loadWavePrefs();
+  let sched: Schedule = { waves, deferred: new Map(), unestimatedCost: null, unestimated: 0 };
 
   // Header
   const count = h('span', { class: 'wv-count' });
@@ -90,6 +95,47 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
   const zoomIn = button('+', () => zoomCentre(1.25));
   zoomIn.setAttribute('aria-label', 'Zoom in');
   const note = h('span', { class: 'wv-note' });
+  const capNote = h('span', { class: 'wv-note' });
+  const capUnit = select(
+    [
+      ['none', 'Unlimited'],
+      ['cards', 'Cards'],
+      ['points', 'Points'],
+    ],
+    wavePrefs.capUnit,
+  );
+  capUnit.setAttribute('aria-label', 'Wave limit unit');
+  const capLimit = h('input', {
+    type: 'number',
+    min: '1',
+    step: '1',
+    class: 'wv-cap-limit',
+    'aria-label': 'Wave limit',
+  });
+  capLimit.value = String(wavePrefs.capLimit);
+  const capBox = h(
+    'span',
+    { class: 'wv-cap', role: 'group', 'aria-label': 'Wave limit' },
+    'Wave limit',
+    capUnit,
+    capLimit,
+  );
+  capBox.title =
+    'Most open work per wave, e.g. the number of people or parallel agents. Unlimited: every card at its earliest wave.\n' +
+    'When more cards are ready than fit, they go by longest chain of open successors, then priority, then rank, then id; ' +
+    'the rest wait for the next wave and are marked "deferred by wave limit".\n' +
+    'Done and removed cards, and hidden unlinked cards, take no capacity.\n' +
+    'Points: a card without points counts as the average points of the open cards that have them (1 if none has). ' +
+    'A card larger than the limit still gets a wave of its own.';
+  const onCap = (): void => {
+    const unit = capUnit.value === 'cards' || capUnit.value === 'points' ? capUnit.value : 'none';
+    const n = Number(capLimit.value);
+    wavePrefs = { capUnit: unit, capLimit: Number.isFinite(n) && n > 0 ? n : wavePrefs.capLimit };
+    saveWavePrefs(wavePrefs);
+    relayout();
+  };
+  capUnit.addEventListener('change', onCap);
+  capLimit.addEventListener('change', onCap);
   const bar = h(
     'div',
     { class: 'wv-bar' },
@@ -97,10 +143,12 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
     doneBtn,
     unlinkedBtn,
     arrowsBtn,
+    capBox,
     h('span', { class: 'wv-zoom', role: 'group', 'aria-label': 'Zoom' }, zoomOut, fitBtn, zoomIn),
     zoomLabel,
     h('span', { class: 'wv-hint' }, 'Drag or scroll to pan, Ctrl + wheel to zoom'),
     note,
+    capNote,
   );
 
   // A 2 x 2 grid: corner, wave header strip, lane label strip, board. The board is the scroll
@@ -180,8 +228,15 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
   const cardEls = new Map<number, HTMLButtonElement>();
   const waveLabel = (id: number): string => {
     if (cycleIds.has(id)) return 'on a dependency cycle';
-    const w = waves.get(id);
+    const w = sched.waves.get(id);
     return w === undefined ? 'after a dependency cycle' : `wave ${w + 1}`;
+  };
+  const cardTitle = (it: WorkItem): string => {
+    const extra = [it.state, waveLabel(it.id)];
+    if (!isDone(it) && ctx.ready.has(it.id)) extra.push('ready to start');
+    const from = sched.deferred.get(it.id);
+    if (from !== undefined) extra.push(`ready in wave ${from + 1}, deferred by wave limit`);
+    return `#${it.id} ${it.title}\n${extra.join(' · ')}`;
   };
   const makeCard = (it: WorkItem): HTMLButtonElement => {
     const done = isDone(it);
@@ -199,11 +254,9 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
       h('span', { class: 'wv-id' }, `#${it.id}`),
     );
     if (it.points !== null) top.append(h('span', { class: 'wv-pts' }, `${it.points} pt`));
+    top.append(h('span', { class: 'wv-deferred', hidden: true }));
     const card = h('button', { type: 'button', class: cls.join(' '), 'aria-pressed': 'false' }, top);
     card.append(h('span', { class: 'wv-title' }, it.title));
-    const extra = [it.state, waveLabel(it.id)];
-    if (ready) extra.push('ready to start');
-    card.title = `#${it.id} ${it.title}\n${extra.join(' · ')}`;
     card.dataset.id = String(it.id);
     card.addEventListener('click', () => actions.select(it.id));
     card.addEventListener('dblclick', () => actions.openItem(it.id));
@@ -215,7 +268,24 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
     content.append(c);
   }
 
+  /** Tooltips and the deferred cue, after the schedule changed. */
+  function syncCards(): void {
+    for (const [id, card] of cardEls) {
+      const it = itemsById.get(id);
+      if (!it) continue;
+      card.title = cardTitle(it);
+      const from = sched.deferred.get(id);
+      card.classList.toggle('is-deferred', from !== undefined);
+      const cue = card.querySelector<HTMLElement>('.wv-deferred');
+      if (cue) {
+        cue.hidden = from === undefined;
+        cue.textContent = from === undefined ? '' : `⇥ ready W${from + 1}`;
+      }
+    }
+  }
+
   function syncToggles(): void {
+    capLimit.hidden = wavePrefs.capUnit === 'none';
     const n = layout?.unlinked ?? 0;
     unlinkedBtn.hidden = n === 0 || edges.length === 0;
     unlinkedBtn.textContent = `Unlinked cards: ${showUnlinked ? 'shown' : 'hidden'} (${n})`;
@@ -229,9 +299,26 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
 
   /** New layout (filters or toggles changed), then draw it at the current scale. */
   function relayout(): void {
+    sched = scheduleWaves({
+      waves: waves as Map<number, number>,
+      edges,
+      items: itemsById,
+      isDone,
+      // Hidden unlinked cards are out of the plan: they take no capacity.
+      counts: (id) => showUnlinked || linked.has(id),
+      cap: { unit: wavePrefs.capUnit, limit: wavePrefs.capLimit },
+    });
+    const parts: string[] = [];
+    if (sched.deferred.size > 0) parts.push(`${sched.deferred.size} deferred by the wave limit`);
+    if (sched.unestimated > 0 && sched.unestimatedCost !== null) {
+      const pts = Math.round(sched.unestimatedCost * 10) / 10;
+      parts.push(`${plural(sched.unestimated, 'open card')} without points counted as ${pts} pt each`);
+    }
+    capNote.textContent = parts.join(' · ');
+    syncCards();
     const l = layoutWaves({
       lanes: lanesIn,
-      waves: waves as Map<number, number>,
+      waves: sched.waves,
       edges,
       visible: (id) => visible(id) && (showDone || !doneIds.has(id)),
       showUnlinked,
