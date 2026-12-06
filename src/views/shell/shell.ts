@@ -11,8 +11,9 @@ type MapDataListener = (snapshot: AppSnapshot, profile: Profile) => void;
 const mapListeners: MapDataListener[] = [];
 
 /**
- * Hook for the map view: `cb` runs whenever the data or the profile changes and both exist.
- * The view mounts into `#map-root`, which is hidden while either is missing.
+ * Hook for the views: `cb` runs whenever the data or the profile changes and both exist.
+ * `main.ts` registers a callback that mounts the workspace into `#map-root`, which is hidden
+ * while either is missing.
  */
 export function onMapData(cb: MapDataListener): void {
   mapListeners.push(cb);
