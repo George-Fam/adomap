@@ -19,6 +19,8 @@ pub enum ErrorCode {
     NotFound,
     Server,
     Unexpected,
+    /// The WIQL query matched more work items than the server allows (20,000): narrow the scope.
+    QueryTooLarge,
     /// A request the read-only allowlist refused to send.
     Blocked,
     Keyring,
