@@ -1,7 +1,8 @@
 import '../../styles/panel.css';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { chain, isDone, isReady } from '../../domain/workspace';
+import { chain, isBlocked, isDone, isReady } from '../../domain/workspace';
 import type { ViewActions, ViewContext } from '../contract';
+import { isLate } from '../blockers/model';
 import { hexColor } from '../map/helpers';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -23,6 +24,8 @@ function row(dl: HTMLElement, label: string, value: Node | string): void {
   dd.append(value);
   dl.append(el('dt', undefined, label), dd);
 }
+
+const day = (iso: string): string => iso.slice(0, 10);
 
 function linkList(title: string, ids: number[], ctx: ViewContext, actions: ViewActions): HTMLElement {
   const section = el('section', 'panel-links');
@@ -99,6 +102,17 @@ export function renderPanel(container: HTMLElement, ctx: ViewContext, id: number
   row(dl, 'Assignee', item.assignee ?? 'Unassigned');
   if (ctx.profile.fields.points) row(dl, 'Points', item.points !== null ? String(item.points) : 'Not estimated');
   if (ctx.profile.fields.priority) row(dl, 'Priority', item.priority !== null ? String(item.priority) : 'None');
+
+  if (item.blocked_reason) row(dl, 'Blocked', item.blocked_reason);
+  else if (isBlocked(item, ctx.profile)) row(dl, 'Blocked', 'Yes (no reason given)');
+  if (item.external_owner) row(dl, 'External owner', item.external_owner);
+  if (item.target) {
+    const late = isLate(item, ctx.asOf);
+    row(dl, 'Target', late ? el('span', 'panel-overdue', `${day(item.target)} (overdue)`) : day(item.target));
+  }
+  if (item.changed) row(dl, 'Changed', day(item.changed));
+  if (item.state_changed) row(dl, 'State changed', day(item.state_changed));
+  if (item.closed) row(dl, 'Closed', day(item.closed));
 
   const waves = ctx.model.waves;
   if (waves) {

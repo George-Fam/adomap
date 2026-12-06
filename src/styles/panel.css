@@ -130,3 +130,7 @@
   color: var(--muted);
   margin: 0.4rem 0;
 }
+.panel-overdue {
+  color: var(--danger);
+  font-weight: 600;
+}
