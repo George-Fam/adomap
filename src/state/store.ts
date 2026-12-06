@@ -4,11 +4,9 @@ import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Detection } from '../api/generated/Detection';
 import type { Profile } from '../api/generated/Profile';
 import type { SettingsForm } from '../api/generated/SettingsForm';
-import type { MapOptions } from '../domain/mapModel';
 
 export interface AppState {
   snapshot: AppSnapshot | null;
-  options: MapOptions;
   busy: boolean;
   error: AppError | null;
 }
@@ -17,7 +15,7 @@ type Listener = (state: AppState) => void;
 
 /** Small observable store. Actions never throw: failures land in `state.error`. */
 export function createStore(client: typeof api = api) {
-  let state: AppState = { snapshot: null, options: {}, busy: false, error: null };
+  let state: AppState = { snapshot: null, busy: false, error: null };
   const listeners = new Set<Listener>();
 
   function set(patch: Partial<AppState>): void {
@@ -50,9 +48,6 @@ export function createStore(client: typeof api = api) {
     subscribe(l: Listener): () => void {
       listeners.add(l);
       return () => listeners.delete(l);
-    },
-    setOptions(options: MapOptions): void {
-      set({ options });
     },
     clearError(): void {
       set({ error: null });
