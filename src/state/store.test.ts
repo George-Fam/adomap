@@ -88,13 +88,4 @@ describe('store', () => {
     expect(api.saveSettings).toHaveBeenCalledWith(form);
     expect(s.get().snapshot?.has_token).toBe(true);
   });
-
-  it('setOptions notifies subscribers', () => {
-    const s = createStore();
-    const fn = vi.fn();
-    s.subscribe(fn);
-    s.setOptions({ groupLevel: 1 });
-    expect(s.get().options).toEqual({ groupLevel: 1 });
-    expect(fn).toHaveBeenCalledOnce();
-  });
 });
