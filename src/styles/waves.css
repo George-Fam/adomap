@@ -91,6 +91,14 @@
 .wv-zoom button + button {
   margin-left: -1px;
 }
+.wv-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.wv-cap-limit {
+  width: 4.5em;
+}
 .wv-hint,
 .wv-note {
   color: var(--muted);
@@ -354,6 +362,16 @@ button.wv-lane-inner:focus-visible {
 .wv-card.is-behind {
   border-style: dashed;
   border-color: var(--wv-behind);
+}
+/* Moved right by the wave limit, not by a dependency: a dotted top edge and a small cue. */
+.wv-card.is-deferred {
+  border-top-style: dotted;
+  border-top-color: var(--muted);
+}
+.wv-deferred {
+  white-space: nowrap;
+  color: var(--muted);
+  font-style: italic;
 }
 .wv-card.is-selected {
   outline: 3px solid var(--wv-hl);
