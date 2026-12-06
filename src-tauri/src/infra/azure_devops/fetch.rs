@@ -1,5 +1,5 @@
-//! Fetch: WIQL built from the profile (visible level types, hidden types excluded,
-//! `wiql_filter` appended), then `workitemsbatch` by 200 with relations, then iterations.
+//! Fetch: WIQL built from the profile (level types and dependency types, hidden types
+//! excluded, `wiql_filter` appended), then `workitemsbatch` by 200 with relations, then iterations.
 //! Mapping to `WorkItem` uses only the profile's field and link names.
 //!
 //! The batch asks for relations, so it cannot also list `fields` (see `wire::BatchRequest`):
@@ -57,7 +57,9 @@ fn wiql_quote(s: &str) -> String {
 /// `None` when the profile has no visible type (nothing to query).
 fn build_wiql(profile: &Profile) -> Option<String> {
     let mut types: Vec<&str> = Vec::new();
-    for t in profile.levels.iter().flat_map(|l| l.types.iter()) {
+    // Dependency types may sit outside every level; the Blockers view still needs them.
+    let level_types = profile.levels.iter().flat_map(|l| l.types.iter());
+    for t in level_types.chain(profile.dependency_types.iter()) {
         if !profile.hidden_types.contains(t) && !types.contains(&t.as_str()) {
             types.push(t);
         }
@@ -111,33 +113,12 @@ async fn fetch_batches<T: Transport>(
         };
         let body = serde_json::to_value(req).map_err(|e| server_error("batch", e))?;
         let bytes = transport.post(PostEndpoint::WorkItemsBatch, &body).await?;
-        let list: List<WireItem> =
+        // With `errorPolicy: Omit` the server may answer `null` for an id it cannot return.
+        let list: List<Option<WireItem>> =
             serde_json::from_slice(&bytes).map_err(|e| server_error("batch", e))?;
-        out.extend(list.value);
+        out.extend(list.value.into_iter().flatten());
     }
     Ok(out)
-}
-
-fn encode_segment(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
-fn item_url(settings: &Settings, id: u32) -> String {
-    format!(
-        "{}/{}/{}/_workitems/edit/{}",
-        settings.server_url.trim_end_matches('/'),
-        encode_segment(&settings.collection),
-        encode_segment(&settings.project),
-        id
-    )
 }
 
 fn str_field(item: &WireItem, name: &str) -> Option<String> {
@@ -227,11 +208,7 @@ fn map_items(
             parent,
             iteration: str_field(w, &f.iteration).unwrap_or_default(),
             tags: tags(w, &f.tags),
-            points: f
-                .points
-                .as_ref()
-                .and_then(|n| w.fields.get(n))
-                .and_then(Value::as_f64),
+            points: opt_f64(w, f.points.as_ref()),
             priority: f
                 .priority
                 .as_ref()
@@ -239,7 +216,7 @@ fn map_items(
                 .and_then(Value::as_u64)
                 .and_then(|p| u8::try_from(p).ok()),
             assignee: assignee(w, &f.assignee),
-            url: item_url(settings, w.id),
+            url: settings.item_url(w.id),
             blocked_reason: opt_str(w, f.blocked_reason.as_ref()),
             external_owner: f.external_owner.as_ref().and_then(|n| assignee(w, n)),
             changed: opt_str(w, f.changed_date.as_ref()),
@@ -504,6 +481,32 @@ mod tests {
             .ends_with("IN ('Big', 'O''Neil') AND ([F.Tags] CONTAINS 'x')"));
         p.hidden_types = vec!["Big".into(), "Secret".into(), "O'Neil".into()];
         assert!(build_wiql(&p).is_none());
+    }
+
+    #[test]
+    fn wiql_includes_dependency_types_outside_levels() {
+        let mut p = profile();
+        // "Vendor" is in no level; "Big" repeats a level type; "Secret" is hidden.
+        p.dependency_types = vec!["Vendor".into(), "Big".into(), "Secret".into()];
+        assert!(build_wiql(&p)
+            .unwrap()
+            .ends_with("IN ('Big', 'O''Neil', 'Vendor')"));
+    }
+
+    #[test]
+    fn null_batch_entries_are_skipped() {
+        let f = Fake::new(&[1, 2, 3], |_| {
+            json!({ "count": 3, "value": [
+                { "id": 1, "fields": { "F.Type": "Big", "F.State": "New" } },
+                null,
+                { "id": 3, "fields": { "F.Type": "Big", "F.State": "New" } }
+            ]})
+        });
+        let snap = run(&f, &profile());
+        assert_eq!(
+            snap.items.iter().map(|i| i.id).collect::<Vec<_>>(),
+            vec![1, 3]
+        );
     }
 
     #[test]
