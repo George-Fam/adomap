@@ -54,8 +54,59 @@ fn wiql_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-/// `None` when the profile has no visible type (nothing to query).
-fn build_wiql(profile: &Profile) -> Option<String> {
+/// `[name]` for a field reference name. A name holding a bracket could end the reference
+/// and add query text, so it is refused.
+fn wiql_field(name: &str) -> Result<String, AppError> {
+    if name.is_empty() || name.contains(['[', ']']) {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            format!("The profile's field name \"{name}\" is not a valid field reference."),
+        ));
+    }
+    Ok(format!("[{name}]"))
+}
+
+/// Checks that the extra WIQL filter stays inside the `AND ( ... )` it is wrapped in:
+/// parentheses balanced and never closed below zero, outside closed string literals.
+/// Otherwise an imported profile could write `) OR (` and lift the `@project` scope.
+fn check_wiql_filter(filter: &str) -> Result<(), AppError> {
+    let refused = |why: &str| {
+        AppError::new(
+            ErrorCode::InvalidInput,
+            format!("The profile's WIQL filter is refused: {why}. Fix it in the profile editor."),
+        )
+    };
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    for c in filter.chars() {
+        match quote {
+            // A doubled quote ('') closes and reopens the literal, which this handles too.
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None => match c {
+                '\'' | '"' => quote = Some(c),
+                '(' => depth += 1,
+                ')' => {
+                    depth = depth
+                        .checked_sub(1)
+                        .ok_or_else(|| refused("a ')' closes more than it opens"))?;
+                }
+                ';' => return Err(refused("it holds a ';'")),
+                _ => {}
+            },
+        }
+    }
+    if quote.is_some() {
+        return Err(refused("a string literal is not closed"));
+    }
+    if depth != 0 {
+        return Err(refused("a '(' is not closed"));
+    }
+    Ok(())
+}
+
+/// `Ok(None)` when the profile has no visible type (nothing to query).
+fn build_wiql(profile: &Profile) -> Result<Option<String>, AppError> {
     let mut types: Vec<&str> = Vec::new();
     // Dependency types may sit outside every level; the Blockers view still needs them.
     let level_types = profile.levels.iter().flat_map(|l| l.types.iter());
@@ -65,7 +116,7 @@ fn build_wiql(profile: &Profile) -> Option<String> {
         }
     }
     if types.is_empty() {
-        return None;
+        return Ok(None);
     }
     let list = types
         .iter()
@@ -74,14 +125,18 @@ fn build_wiql(profile: &Profile) -> Option<String> {
         .join(", ");
     let f = &profile.fields;
     let mut q = format!(
-        "SELECT [{}] FROM WorkItems WHERE [{}] = @project AND [{}] IN ({})",
-        f.id, f.project, f.item_type, list
+        "SELECT {} FROM WorkItems WHERE {} = @project AND {} IN ({})",
+        wiql_field(&f.id)?,
+        wiql_field(&f.project)?,
+        wiql_field(&f.item_type)?,
+        list
     );
     let filter = profile.wiql_filter.trim();
     if !filter.is_empty() {
+        check_wiql_filter(filter)?;
         q.push_str(&format!(" AND ({filter})"));
     }
-    Some(q)
+    Ok(Some(q))
 }
 
 /// Server error code for "WIQL result exceeds the size limit" (typeKey
@@ -109,7 +164,7 @@ fn query_too_large(e: AppError) -> AppError {
 }
 
 async fn query_ids<T: Transport>(transport: &T, profile: &Profile) -> Result<Vec<u32>, AppError> {
-    let Some(query) = build_wiql(profile) else {
+    let Some(query) = build_wiql(profile)? else {
         return Ok(Vec::new());
     };
     let body = serde_json::to_value(WiqlRequest { query }).map_err(|e| server_error("WIQL", e))?;
@@ -504,15 +559,36 @@ mod tests {
     fn wiql_text_from_profile() {
         let mut p = profile();
         assert_eq!(
-            build_wiql(&p).unwrap(),
+            build_wiql(&p).unwrap().unwrap(),
             "SELECT [F.Id] FROM WorkItems WHERE [F.Project] = @project AND [F.Type] IN ('Big', 'O''Neil')"
         );
         p.wiql_filter = " [F.Tags] CONTAINS 'x' ".into();
         assert!(build_wiql(&p)
             .unwrap()
+            .unwrap()
             .ends_with("IN ('Big', 'O''Neil') AND ([F.Tags] CONTAINS 'x')"));
+        // Parentheses and quotes inside string literals are fine.
+        p.wiql_filter = "([F.Title] CONTAINS ')' OR [F.Title] = 'it''s (\"x')".into();
+        assert!(build_wiql(&p).is_ok());
+        // A filter that could step out of its `AND ( ... )`, or a field name that could
+        // step out of its brackets, is refused.
+        for bad in [
+            "[F.Id] > 0) OR ([F.Id] > 0",
+            "[F.Id] > 0) OR [F.Id] > 0 OR (1 = 1",
+            "([F.Id] > 0",
+            "[F.Title] = 'open",
+            "[F.Id] > 0; SELECT",
+        ] {
+            p.wiql_filter = bad.into();
+            let err = build_wiql(&p).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidInput, "{bad}");
+        }
+        p.wiql_filter.clear();
+        p.fields.project = "F.Project] = 1 OR [F.Id".into();
+        assert_eq!(build_wiql(&p).unwrap_err().code, ErrorCode::InvalidInput);
+        p.fields.project = "F.Project".into();
         p.hidden_types = vec!["Big".into(), "Secret".into(), "O'Neil".into()];
-        assert!(build_wiql(&p).is_none());
+        assert!(build_wiql(&p).unwrap().is_none());
     }
 
     #[test]
@@ -521,6 +597,7 @@ mod tests {
         // "Vendor" is in no level; "Big" repeats a level type; "Secret" is hidden.
         p.dependency_types = vec!["Vendor".into(), "Big".into(), "Secret".into()];
         assert!(build_wiql(&p)
+            .unwrap()
             .unwrap()
             .ends_with("IN ('Big', 'O''Neil', 'Vendor')"));
     }

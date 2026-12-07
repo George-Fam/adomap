@@ -11,6 +11,8 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use reqwest::header::{HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
 use reqwest::{Method, StatusCode, Url};
 
@@ -27,6 +29,8 @@ const API_VERSIONS: [&str; 4] = ["7.1", "7.0", "6.0", "5.0"];
 const MAX_AUTH_ROUNDS: usize = 3;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// Upper bound for the CA bundle file. A large corporate bundle is a few hundred KiB.
+const MAX_CA_FILE_BYTES: u64 = 1024 * 1024;
 
 /// The addresses requests may go to, derived from the settings.
 #[derive(Debug, Clone)]
@@ -452,6 +456,73 @@ fn server_message(body: &[u8]) -> Option<String> {
     Some(redact(message).chars().take(300).collect())
 }
 
+/// The secret strings in an `Authorization` value that was sent: the whole value, the
+/// credential after the scheme and, for `Basic`, the decoded `user:password` and the
+/// password alone (a PAT). A server may echo any of them back bare in an error message.
+fn sent_secrets(header: &Secret) -> Vec<String> {
+    let value = header.expose().trim();
+    let mut out = vec![value.to_string()];
+    if let Some((scheme, credential)) = value.split_once(' ') {
+        let credential = credential.trim();
+        out.push(credential.to_string());
+        if scheme.eq_ignore_ascii_case("basic") {
+            if let Some(decoded) = STANDARD
+                .decode(credential)
+                .ok()
+                .and_then(|d| String::from_utf8(d).ok())
+            {
+                if let Some((_, password)) = decoded.split_once(':') {
+                    out.push(password.to_string());
+                }
+                out.push(decoded);
+            }
+        }
+    }
+    out.retain(|s| !s.is_empty());
+    // Longest first, so a value is not left half-replaced by a shorter one inside it.
+    out.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    out.dedup();
+    out
+}
+
+/// `err` with every sent secret removed from its message.
+fn scrub_sent(mut err: AppError, sent: &[Secret]) -> AppError {
+    for secret in sent.iter().flat_map(sent_secrets) {
+        if err.message.contains(&secret) {
+            err.message = err.message.replace(&secret, "<redacted>");
+        }
+    }
+    err
+}
+
+/// Reads the CA bundle. Only a regular file up to `MAX_CA_FILE_BYTES`: a device or a FIFO
+/// (`/dev/zero`, a pipe) would hang the app or fill its memory.
+fn read_ca_file(path: &std::path::Path) -> Result<Vec<u8>, AppError> {
+    use std::io::Read;
+    let unreadable = || AppError::new(ErrorCode::Tls, "Could not read the CA certificate file.");
+    let too_big = || {
+        AppError::new(
+            ErrorCode::Tls,
+            "The CA certificate setting must name a PEM file of at most 1 MiB.",
+        )
+    };
+    // Checked before opening: opening a FIFO for reading blocks.
+    let meta = std::fs::metadata(path).map_err(|_| unreadable())?;
+    if !meta.is_file() || meta.len() > MAX_CA_FILE_BYTES {
+        return Err(too_big());
+    }
+    let file = std::fs::File::open(path).map_err(|_| unreadable())?;
+    let mut pem = Vec::new();
+    // The limit also holds if the file grows or is swapped after the check.
+    file.take(MAX_CA_FILE_BYTES + 1)
+        .read_to_end(&mut pem)
+        .map_err(|_| unreadable())?;
+    if pem.len() as u64 > MAX_CA_FILE_BYTES {
+        return Err(too_big());
+    }
+    Ok(pem)
+}
+
 fn header_value(secret: &Secret) -> Result<HeaderValue, AppError> {
     let mut value = HeaderValue::from_str(secret.expose()).map_err(|_| {
         AppError::new(
@@ -486,9 +557,7 @@ impl<'a> HttpTransport<'a> {
             .user_agent(concat!("adomap/", env!("CARGO_PKG_VERSION")));
         let ca_path = settings.ca_cert_path.trim();
         if !ca_path.is_empty() {
-            let pem = std::fs::read(ca_path).map_err(|_| {
-                AppError::new(ErrorCode::Tls, "Could not read the CA certificate file.")
-            })?;
+            let pem = read_ca_file(std::path::Path::new(ca_path))?;
             let certs = reqwest::Certificate::from_pem_bundle(&pem)
                 .ok()
                 .filter(|c| !c.is_empty())
@@ -537,12 +606,26 @@ impl<'a> HttpTransport<'a> {
         }
     }
 
-    /// Sends with the `api-version` probe. `url` has no `api-version` yet.
+    /// Sends with the `api-version` probe. `url` has no `api-version` yet. Every credential
+    /// sent is removed from the error, should the server echo it back.
     async fn execute(
         &self,
         method: Method,
         url: Url,
         body: Option<Vec<u8>>,
+    ) -> Result<Vec<u8>, AppError> {
+        let mut sent = Vec::new();
+        self.execute_probing(method, url, body, &mut sent)
+            .await
+            .map_err(|e| scrub_sent(e, &sent))
+    }
+
+    async fn execute_probing(
+        &self,
+        method: Method,
+        url: Url,
+        body: Option<Vec<u8>>,
+        sent: &mut Vec<Secret>,
     ) -> Result<Vec<u8>, AppError> {
         let decided = self.decided();
         let probing = decided.is_none();
@@ -550,7 +633,7 @@ impl<'a> HttpTransport<'a> {
         loop {
             let full = with_api_version(&url, &version);
             let (status, bytes) = self
-                .send_authenticated(method.clone(), full, body.clone())
+                .send_authenticated(method.clone(), full, body.clone(), sent)
                 .await?;
             if is_version_error(status, &bytes) {
                 if probing {
@@ -571,12 +654,14 @@ impl<'a> HttpTransport<'a> {
         }
     }
 
-    /// One request with the auth handshake. Returns the first non-401 response.
+    /// One request with the auth handshake. Returns the first non-401 response. Each
+    /// credential sent is added to `sent`.
     async fn send_authenticated(
         &self,
         method: Method,
         url: Url,
         body: Option<Vec<u8>>,
+        sent: &mut Vec<Secret>,
     ) -> Result<(StatusCode, Vec<u8>), AppError> {
         check_allowed(&method, &url, &self.roots)?;
         let mut exchange = self.auth.begin(&self.host)?;
@@ -588,6 +673,9 @@ impl<'a> HttpTransport<'a> {
                 .header(ACCEPT, "application/json");
             if let Some(secret) = &credentials {
                 request = request.header(AUTHORIZATION, header_value(secret)?);
+                if !sent.contains(secret) {
+                    sent.push(secret.clone());
+                }
             }
             if let Some(body) = &body {
                 request = request
@@ -999,6 +1087,70 @@ mod tests {
                 "POST /DefaultCollection/Atlas/_apis/wit/wiql?api-version=7.0 HTTP/1.1",
             ]
         );
+    }
+
+    /// A server that echoes the token back bare (and in its `Basic` forms) in an error
+    /// message: none of them reaches the error.
+    #[tokio::test]
+    async fn token_echoed_by_the_server_is_removed() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const TOKEN: &str = "synthetic0token0value";
+        let header = STANDARD.encode(format!(":{TOKEN}"));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let echoed = header.clone();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let _ = socket.read(&mut buf).await.unwrap();
+            let body =
+                format!(r#"{{"message":"PAT {TOKEN} rejected; raw {echoed}; pair :{TOKEN}"}}"#);
+            let response = format!(
+                "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+        let settings = Settings {
+            server_url: format!("http://127.0.0.1:{port}"),
+            collection: "DefaultCollection".into(),
+            project: "Atlas".into(),
+            allow_http: true,
+            ..Settings::default()
+        };
+        let auth = PatAuthenticator::new(&Secret::new(TOKEN)).unwrap();
+        let transport = HttpTransport::new(&settings, &auth).unwrap();
+        let message = transport
+            .get(&Scope::Project, "wit/fields", &[])
+            .await
+            .unwrap_err()
+            .message;
+        server.await.unwrap();
+        assert!(!message.contains(TOKEN), "{message}");
+        assert!(!message.contains(&header), "{message}");
+        assert!(message.contains("PAT <redacted> rejected"), "{message}");
+    }
+
+    #[test]
+    fn ca_file_must_be_a_small_regular_file() {
+        let dir = std::env::temp_dir().join(format!("adomap-ca-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = dir.join("ca.pem");
+        std::fs::write(&small, b"-----BEGIN CERTIFICATE-----").unwrap();
+        assert!(read_ca_file(&small).is_ok());
+        let big = dir.join("big.pem");
+        std::fs::write(&big, vec![b'a'; MAX_CA_FILE_BYTES as usize + 1]).unwrap();
+        assert_eq!(read_ca_file(&big).unwrap_err().code, ErrorCode::Tls);
+        // A directory (and, on Unix, a device such as /dev/zero) is not a regular file.
+        assert_eq!(read_ca_file(&dir).unwrap_err().code, ErrorCode::Tls);
+        #[cfg(unix)]
+        assert_eq!(
+            read_ca_file(std::path::Path::new("/dev/zero"))
+                .unwrap_err()
+                .code,
+            ErrorCode::Tls
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
