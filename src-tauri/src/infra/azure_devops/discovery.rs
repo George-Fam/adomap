@@ -2,6 +2,11 @@
 //! type categories, levels inferred from parent links (`domain::infer`), then the closest
 //! preset. Each fallback and each mismatch becomes a `DetectionNote`; nothing is hard-coded.
 //!
+//! Dependency links: every enabled work item link pair with the `dependency` topology is a
+//! candidate (a server has several, e.g. for test cases), and only the candidates that link at
+//! least two items of the levels' types in the project are kept. When that cannot be checked,
+//! the candidates a preset lists are kept.
+//!
 //! Type, state, field and link names come from the server or from the presets (data). The only
 //! literals are REST API vocabulary: state category names, the `Effort` and `Order` backlog
 //! field roles, the `dependency` topology, the `workItemLink` usage and the WIQL link type pseudo-field.
@@ -112,7 +117,7 @@ pub async fn detect<T: Transport>(
             None
         }
     };
-    let links = link_map(preset, presets, relation_types.as_deref(), &mut notes);
+    let mut links = link_map(preset, presets, relation_types.as_deref(), &mut notes);
     let parent_opposite = relation_types.as_deref().and_then(|rels| {
         rels.iter()
             .find(|r| r.reference_name == links.parent)
@@ -193,6 +198,16 @@ pub async fn detect<T: Transport>(
         }
         None => {}
     }
+
+    links.dependencies = used_dependencies(
+        transport,
+        &preset.fields,
+        std::mem::take(&mut links.dependencies),
+        &levels,
+        presets,
+        &mut notes,
+    )
+    .await?;
 
     let role = |name: &str| {
         backlog
@@ -663,7 +678,7 @@ async fn sample_parent_pairs<T: Transport>(
         "SELECT [{id}] FROM WorkItemLinks WHERE [Source].[{project}] = @project AND [{WIQL_LINK_TYPE}] = '{link}' MODE (MustContain)",
         id = fields.id,
         project = fields.project,
-        link = parent.replace('\'', "''"),
+        link = wiql_quote(parent),
     );
     let body = transport
         .post(PostEndpoint::Wiql, &json!({ "query": query }))
@@ -739,7 +754,10 @@ fn link_map(
             if d.is_empty() {
                 notes.info("The server has no dependency link types.");
             } else {
-                notes.info("Dependency links paired from the server's link types.");
+                notes.info(format!(
+                    "{} dependency link type pair(s) on the server.",
+                    d.len()
+                ));
             }
             d
         }
@@ -764,6 +782,134 @@ fn link_map(
         parent,
         dependencies,
     }
+}
+
+/// WIQL string literal content: single quotes doubled.
+fn wiql_quote(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
+fn forward_names<'a>(pairs: impl IntoIterator<Item = &'a DependencyLink>) -> String {
+    let names: Vec<&str> = pairs.into_iter().map(|d| d.forward.as_str()).collect();
+    if names.is_empty() {
+        "none".into()
+    } else {
+        names.join(", ")
+    }
+}
+
+/// Keeps the candidate pairs with at least one link between two items whose types are on the
+/// levels (of any type when there are no levels). The server has dependency-topology link
+/// types for other purposes (tests, shared steps), so the data decides. When the links cannot
+/// be counted, keeps the candidates a preset lists. Notes say what was kept and left out.
+async fn used_dependencies<T: Transport>(
+    transport: &T,
+    fields: &FieldMap,
+    candidates: Vec<DependencyLink>,
+    levels: &[Level],
+    presets: &[Profile],
+    notes: &mut Notes,
+) -> Result<Vec<DependencyLink>, AppError> {
+    if candidates.is_empty() {
+        return Ok(candidates);
+    }
+    let counts = match soft(count_dependency_links(
+        transport,
+        fields,
+        &candidates,
+        levels,
+    ))
+    .await?
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let (kept, left): (Vec<_>, Vec<_>) = candidates
+                .into_iter()
+                .partition(|d| presets.iter().any(|p| p.links.dependencies.contains(d)));
+            notes.warn(format!(
+                "Dependency links could not be counted ({}); kept the link types a preset lists: {}; left out: {}. Review them in the profile.",
+                e.message,
+                forward_names(&kept),
+                forward_names(&left)
+            ));
+            return Ok(kept);
+        }
+    };
+    let (used, unused): (Vec<_>, Vec<_>) = candidates
+        .into_iter()
+        .zip(counts)
+        .partition(|(_, n)| *n > 0);
+    if used.is_empty() {
+        notes.info(
+            "No dependency links between items on the levels, so no dependency link type is set; set one in the profile if needed.",
+        );
+    } else {
+        notes.info(format!(
+            "Dependency links in use between items on the levels: {}.",
+            used.iter()
+                .map(|(d, n)| format!("{} ({n})", d.forward))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        if !unused.is_empty() {
+            notes.info(format!(
+                "Dependency link types with no link between items on the levels, left out: {}.",
+                forward_names(unused.iter().map(|(d, _)| d))
+            ));
+        }
+    }
+    Ok(used.into_iter().map(|(d, _)| d).collect())
+}
+
+/// Links per candidate pair (either end) between items of the levels' types, from one WIQL
+/// link query on the project.
+async fn count_dependency_links<T: Transport>(
+    transport: &T,
+    fields: &FieldMap,
+    candidates: &[DependencyLink],
+    levels: &[Level],
+) -> Result<Vec<usize>, AppError> {
+    let link_clause = candidates
+        .iter()
+        .map(|d| format!("[{WIQL_LINK_TYPE}] = '{}'", wiql_quote(&d.forward)))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let types: Vec<String> = levels
+        .iter()
+        .flat_map(|l| &l.types)
+        .map(|t| format!("'{}'", wiql_quote(t)))
+        .collect();
+    let type_clause = if types.is_empty() {
+        String::new()
+    } else {
+        let list = types.join(", ");
+        format!(
+            " AND [Source].[{t}] IN ({list}) AND [Target].[{t}] IN ({list})",
+            t = fields.item_type
+        )
+    };
+    let query = format!(
+        "SELECT [{id}] FROM WorkItemLinks WHERE [Source].[{project}] = @project AND ({link_clause}){type_clause} MODE (MustContain)",
+        id = fields.id,
+        project = fields.project,
+    );
+    let body = transport
+        .post(PostEndpoint::Wiql, &json!({ "query": query }))
+        .await?;
+    let wiql: wire::WiqlResponse = parse(&body, "wit/wiql")?;
+    let mut counts = vec![0; candidates.len()];
+    for r in &wiql.work_item_relations {
+        let (Some(rel), Some(_), Some(_)) = (&r.rel, &r.source, &r.target) else {
+            continue;
+        };
+        if let Some(i) = candidates
+            .iter()
+            .position(|d| &d.forward == rel || &d.reverse == rel)
+        {
+            counts[i] += 1;
+        }
+    }
+    Ok(counts)
 }
 
 /// Pairs dependency-topology link types through their opposite end and forward flag. `None`
@@ -920,11 +1066,12 @@ mod tests {
     const PARENT_OPP: &str = "Ex.Links.Down";
 
     /// Serves canned JSON by (scope, resource); missing ones are 404. WIQL and batch are
-    /// answered from `links` and `item_types`.
+    /// answered from `links`, `deps` (`None`: the dependency query fails) and `item_types`.
     #[derive(Default)]
     struct FakeTransport {
         gets: HashMap<(String, String), Result<Value, ErrorCode>>,
         links: Vec<(u32, u32)>,
+        deps: Option<Vec<(u32, u32, &'static str)>>,
         item_types: HashMap<u32, String>,
     }
 
@@ -948,6 +1095,10 @@ mod tests {
             self.links.push((child.0, parent.0));
             self
         }
+        fn deps(mut self, deps: &[(u32, u32, &'static str)]) -> Self {
+            self.deps = Some(deps.to_vec());
+            self
+        }
     }
 
     impl Transport for FakeTransport {
@@ -968,7 +1119,21 @@ mod tests {
             let v = match endpoint {
                 PostEndpoint::Wiql => {
                     let q = body["query"].as_str().unwrap();
-                    assert!(q.contains(&format!("'{PARENT}'")), "{q}");
+                    if !q.contains(&format!("'{PARENT}'")) {
+                        // The dependency count: link types ORed, both ends on the levels.
+                        assert!(q.contains(&format!("[Source].[{TYPE_FIELD}] IN (")), "{q}");
+                        let Some(deps) = &self.deps else {
+                            return Err(AppError::new(ErrorCode::Server, "synthetic failure"));
+                        };
+                        let rels: Vec<Value> = deps
+                            .iter()
+                            .filter(|(_, _, rel)| q.contains(&format!("'{rel}'")))
+                            .map(|(s, t, rel)| json!({ "rel": rel, "source": { "id": s }, "target": { "id": t } }))
+                            .collect();
+                        return Ok(
+                            serde_json::to_vec(&json!({ "workItemRelations": rels })).unwrap()
+                        );
+                    }
                     let mut rels = vec![json!({ "target": { "id": 1 } })];
                     for &(c, p) in &self.links {
                         rels.push(
@@ -1130,6 +1295,9 @@ mod tests {
                     { "name": "Blocked by", "referenceName": "Ex.Dep.Back", "attributes": { "usage": "workItemLink", "topology": "dependency", "isForward": false, "oppositeEndReferenceName": "Ex.Dep.Ahead" } },
                     { "name": "Blocks", "referenceName": "Ex.Dep.Ahead", "attributes": { "usage": "workItemLink", "topology": "dependency", "isForward": true, "oppositeEndReferenceName": "Ex.Dep.Back" } },
                     { "name": "Off", "referenceName": "Ex.Dep.Off", "attributes": { "usage": "workItemLink", "topology": "dependency", "enabled": false } },
+                    // A second dependency-topology pair that no item uses.
+                    { "name": "Checked by", "referenceName": "Ex.Check.By", "attributes": { "usage": "workItemLink", "topology": "dependency", "isForward": true, "oppositeEndReferenceName": "Ex.Check.Of" } },
+                    { "name": "Checks", "referenceName": "Ex.Check.Of", "attributes": { "usage": "workItemLink", "topology": "dependency", "isForward": false, "oppositeEndReferenceName": "Ex.Check.By" } },
                     { "name": "Hyperlink", "referenceName": "Ex.Url", "attributes": { "usage": "resourceLink" } }
                 ]})),
             )
@@ -1138,6 +1306,7 @@ mod tests {
             .link((21, "Delta"), (10, "Beta"))
             .link((22, "Gamma"), (1, "Alpha"))
             .link((30, "Leaf"), (20, "Gamma"))
+            .deps(&[(20, 21, "Ex.Dep.Ahead"), (21, 22, "Ex.Links.After")])
     }
 
     fn with_backlog(t: FakeTransport) -> FakeTransport {
@@ -1238,7 +1407,8 @@ mod tests {
             NoteSeverity::Info,
             "Blocked reason, external owner"
         ));
-        // Links: parent from the preset, dependencies paired by the server's data.
+        // Links: parent from the preset, dependencies paired by the server's data and kept
+        // only when items on the levels use them.
         assert_eq!(p.links.parent, PARENT);
         assert_eq!(
             p.links.dependencies,
@@ -1247,6 +1417,12 @@ mod tests {
                 reverse: "Ex.Dep.Back".into()
             }]
         );
+        assert!(has_note(
+            &d,
+            NoteSeverity::Info,
+            "in use between items on the levels: Ex.Dep.Ahead (1)"
+        ));
+        assert!(has_note(&d, NoteSeverity::Info, "left out: Ex.Check.By."));
         assert_eq!(p.hidden_types, vec!["Leaf".to_string()]);
         assert!(has_note(
             &d,
@@ -1377,5 +1553,34 @@ mod tests {
             }]
         );
         assert!(has_note(&d, NoteSeverity::Warning, "cannot be paired"));
+    }
+
+    #[tokio::test]
+    async fn dependency_links_that_cannot_be_counted_fall_back_to_preset_pairs() {
+        let mut t = with_backlog(base()).with(
+            Scope::Collection,
+            "wit/workitemrelationtypes",
+            Ok(json!({ "value": [
+                { "name": "Up", "referenceName": PARENT, "attributes": { "topology": "tree" } },
+                { "name": "After", "referenceName": "Ex.Links.After", "attributes": { "topology": "dependency", "isForward": true, "oppositeEndReferenceName": "Ex.Links.Before" } },
+                { "name": "Before", "referenceName": "Ex.Links.Before", "attributes": { "topology": "dependency", "isForward": false, "oppositeEndReferenceName": "Ex.Links.After" } },
+                { "name": "Checked by", "referenceName": "Ex.Check.By", "attributes": { "topology": "dependency", "isForward": true, "oppositeEndReferenceName": "Ex.Check.Of" } },
+                { "name": "Checks", "referenceName": "Ex.Check.Of", "attributes": { "topology": "dependency", "isForward": false, "oppositeEndReferenceName": "Ex.Check.By" } }
+            ]})),
+        );
+        t.deps = None;
+        let d = detect(&t, &settings(), &presets()).await.unwrap();
+        assert_eq!(
+            d.profile.links.dependencies,
+            vec![DependencyLink {
+                forward: "Ex.Links.After".into(),
+                reverse: "Ex.Links.Before".into()
+            }]
+        );
+        assert!(has_note(
+            &d,
+            NoteSeverity::Warning,
+            "kept the link types a preset lists: Ex.Links.After; left out: Ex.Check.By."
+        ));
     }
 }

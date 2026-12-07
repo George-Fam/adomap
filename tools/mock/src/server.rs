@@ -1,7 +1,8 @@
 //! The HTTP side of the mock: routing, authentication, version checks and response shapes.
 //!
-//! All shapes follow Microsoft's REST reference as remembered; none is verified against a real
-//! Azure DevOps Server 25H2. Points that are guesses are marked `UNVERIFIED`.
+//! Shapes follow Microsoft's REST reference. Authentication, `api-version` handling, relation
+//! types, backlog levels and identity fields were checked against an Azure DevOps Server 25H2
+//! test VM (issue #15); points still unchecked are marked `UNVERIFIED`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{SocketAddr, TcpListener};
 use std::sync::{Arc, Mutex};
@@ -67,6 +68,15 @@ struct Backlog {
     rank: i64,
     types: Vec<String>,
     category: String,
+    /// Default type; absent: the first of `types`.
+    #[serde(default)]
+    default: Option<String>,
+}
+
+impl Backlog {
+    fn default_type(&self) -> &str {
+        self.default.as_deref().unwrap_or(&self.types[0])
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -251,6 +261,50 @@ fn error(status: StatusCode, type_key: &str, message: &str) -> Response<Body> {
     )
 }
 
+const BOM: &str = "\u{feff}";
+
+/// A missing or wrong credential, as on the 25H2 VM: 401 with one challenge per scheme, and a
+/// body that starts with a UTF-8 BOM: JSON when the client accepts it, else an HTML page.
+fn unauthorized(sh: &Shared, req: &Request<Body>) -> Response<Body> {
+    let wants_json = req
+        .headers()
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.to_ascii_lowercase().contains("application/json"));
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("127.0.0.1");
+    let scheme = if sh.tls { "https" } else { "http" };
+    let message =
+        "TF400813: Resource not available for anonymous access. Client authentication required.";
+    let (content_type, body) = if wants_json {
+        let json = json!({
+            "$id": "1", "innerException": null, "message": message,
+            "typeName": "Microsoft.TeamFoundation.Framework.Server.UnauthorizedRequestException, Microsoft.TeamFoundation.Framework.Server",
+            "typeKey": "UnauthorizedRequestException", "errorCode": 0, "eventId": 3000,
+        });
+        ("application/json", format!("{BOM}{json}"))
+    } else {
+        (
+            "text/html",
+            format!("{BOM}<!DOCTYPE html >\r\n<html>\r\n<head><title>Sign in</title></head>\r\n<body>{message}</body>\r\n</html>\r\n"),
+        )
+    };
+    let mut builder = Response::builder()
+        .status(StatusCode::UNAUTHORIZED)
+        .header(header::CONTENT_TYPE, content_type);
+    for challenge in [
+        "Bearer".to_string(),
+        format!("Basic realm=\"{scheme}://{host}/\""),
+        "NTLM".to_string(),
+    ] {
+        builder = builder.header(header::WWW_AUTHENTICATE, challenge);
+    }
+    builder.body(Body::from(body)).unwrap()
+}
+
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -328,16 +382,7 @@ async fn handle(sh: &Shared, req: Request<Body>) -> Response<Body> {
 
     if let Some(pat) = &sh.options.pat {
         if !authorized(&req, pat) {
-            let mut r = error(
-                StatusCode::UNAUTHORIZED,
-                "VssUnauthorizedException",
-                "Authentication required.",
-            );
-            r.headers_mut().insert(
-                header::WWW_AUTHENTICATE,
-                "Basic realm=\"adomap-mock\"".parse().unwrap(),
-            );
-            return r;
+            return unauthorized(sh, &req);
         }
     }
     if method != Method::GET && method != Method::POST {
@@ -360,28 +405,32 @@ async fn handle(sh: &Shared, req: Request<Body>) -> Response<Body> {
         })
         .collect();
 
-    // UNVERIFIED: a missing api-version is rejected with 400 on most endpoints of the real server.
-    let Some(requested) = query.get("api-version") else {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "VssInvalidApiResourceVersionException",
-            "The api-version parameter is required.",
-        );
-    };
-    let max = parse_version(&sh.options.max_api_version).unwrap_or((7, 1));
-    match parse_version(requested) {
-        Some(v) if v <= max => {}
-        _ => {
-            // Modelled on the error Azure DevOps returns for a version above its maximum, as
-            // publicly reported (400, `VssVersionOutOfRangeException`). UNVERIFIED on 25H2.
-            return error(
-                StatusCode::BAD_REQUEST,
-                "VssVersionOutOfRangeException",
-                &format!(
-                    "The requested REST API version of {requested} is out of range for this server. The latest REST API version this server supports is {}.",
-                    sh.options.max_api_version
-                ),
-            );
+    // As on the 25H2 VM: no api-version is accepted (200); a version above the latest is out of
+    // range; the latest itself is in preview and needs the `-preview` suffix.
+    if let Some(requested) = query.get("api-version") {
+        let latest = &sh.options.max_api_version;
+        let max = parse_version(latest).unwrap_or((7, 2));
+        match parse_version(requested) {
+            Some(v) if v < max => {}
+            Some(v) if v == max && requested.contains("-preview") => {}
+            Some(v) if v == max => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "VssInvalidPreviewVersionException",
+                    &format!(
+                        "The requested version \"{requested}\" of the resource is under preview. The -preview flag must be supplied in the api-version for such requests. For example: \"{requested}-preview\""
+                    ),
+                );
+            }
+            _ => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "VssVersionOutOfRangeException",
+                    &format!(
+                        "The requested REST API version of {requested} is out of range for this server. The latest REST API version this server supports is {latest}."
+                    ),
+                );
+            }
         }
     }
 
@@ -476,7 +525,7 @@ fn route(
                 all.map(|l| {
                     json!({
                         "name": l.name, "referenceName": l.category,
-                        "defaultWorkItemType": { "name": l.types[0] },
+                        "defaultWorkItemType": { "name": l.default_type() },
                         "workItemTypes": names(&l.types),
                     })
                 })
@@ -486,24 +535,28 @@ fn route(
         (["work", "backlogconfiguration"], false) if prefix.len() >= 2 => {
             respond(StatusCode::OK, backlog_config(sc))
         }
-        (["wit", "workitemrelationtypes"], false) => list(
-            sc.process
-                .link_types
-                .iter()
-                .map(|l| {
-                    // UNVERIFIED: `isForward` of symmetric links such as Related.
-                    let is_forward = !l.reference_name.ends_with("-Reverse");
-                    json!({
-                        "name": l.name, "referenceName": l.reference_name,
-                        "attributes": {
-                            "usage": "workItemLink", "topology": l.topology, "enabled": true,
-                            "isForward": is_forward,
-                            "oppositeEndReferenceName": l.reverse,
-                        },
-                    })
-                })
-                .collect(),
-        ),
+        (["wit", "workitemrelationtypes"], false) => {
+            let links = sc.process.link_types.iter().map(|l| {
+                // Symmetric (network) links such as Related have no direction and no ends.
+                let directional = l.topology != "network";
+                let mut attributes = json!({
+                    "usage": "workItemLink", "editable": false, "enabled": true,
+                    "acyclic": directional, "directional": directional,
+                    "topology": l.topology, "remote": false,
+                });
+                if directional {
+                    attributes["isForward"] = json!(!l.reference_name.ends_with("-Reverse"));
+                    attributes["oppositeEndReferenceName"] = json!(l.reverse);
+                }
+                json!({ "name": l.name, "referenceName": l.reference_name, "attributes": attributes })
+            });
+            // Links to resources, not to work items; the server lists them too.
+            let resources = RESOURCE_LINKS.iter().map(|(r, n)| {
+                json!({ "name": n, "referenceName": r,
+                        "attributes": { "usage": "resourceLink", "editable": false, "enabled": true } })
+            });
+            list(links.chain(resources).collect())
+        }
         (["wit", "classificationnodes", "Iterations"], false) => {
             let depth = query
                 .get("$depth")
@@ -535,6 +588,13 @@ fn route(
     }
 }
 
+/// (reference name, name) of the resource link types the server lists.
+const RESOURCE_LINKS: [(&str, &str); 3] = [
+    ("AttachedFile", "Attached File"),
+    ("Hyperlink", "Hyperlink"),
+    ("ArtifactLink", "Artifact Link"),
+];
+
 // Synthetic fixed identifiers.
 const GUID_PROJECT: &str = "00000000-0000-4000-8000-000000000001";
 const GUID_TEAM: &str = "00000000-0000-4000-8000-000000000002";
@@ -555,7 +615,7 @@ fn backlog_config(sc: &Scenario) -> Value {
         json!({
             "id": l.category, "name": l.name, "rank": l.rank,
             "workItemTypes": names(&l.types),
-            "defaultWorkItemType": { "name": l.types[0] },
+            "defaultWorkItemType": { "name": l.default_type() },
             "isHidden": false,
         })
     };
@@ -693,11 +753,28 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
 
     let ids: BTreeSet<u32> = selected.iter().map(|i| id(*i)).collect();
     let mut rels = Vec::new();
-    // `[System.Links.LinkType] = '...-Reverse'` returns the other end of each pair as `source`.
-    let reverse = lower.contains("-reverse'");
-    if lower.contains("dependency") {
+    // The link types the query names as '<reference name>' (no name: hierarchy). Only Hierarchy
+    // and Dependency links exist in the data. Naming only the reverse end returns each link
+    // from the other side.
+    let named = |r: &str| lower.contains(&format!("'{}'", r.to_ascii_lowercase()));
+    let any_named = sh
+        .sc
+        .process
+        .link_types
+        .iter()
+        .any(|l| named(&l.reference_name));
+    let dep = named(DEP_FWD) || named(DEP_REV);
+    let hierarchy = !any_named || named(HIERARCHY_FWD) || named(HIERARCHY_REV);
+    if dep {
+        let reverse = named(DEP_REV) && !named(DEP_FWD);
+        let mut roots = BTreeSet::new();
         for (pred, succ) in &sh.deps {
             if ids.contains(pred) && ids.contains(succ) {
+                // A root row for each source before its first link, as on the 25H2 VM.
+                let source = if reverse { succ } else { pred };
+                if roots.insert(*source) {
+                    rels.push(json!({ "rel": null, "source": null, "target": { "id": source } }));
+                }
                 rels.push(if reverse {
                     json!({ "rel": DEP_REV, "source": { "id": succ }, "target": { "id": pred } })
                 } else {
@@ -705,8 +782,10 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
                 });
             }
         }
-    } else {
-        // Hierarchy. Root rows (no source, no rel) come first, as the server returns them.
+    }
+    if hierarchy {
+        let reverse = named(HIERARCHY_REV) && !named(HIERARCHY_FWD);
+        // Root rows (no source, no rel) come first, as the server returns them.
         for i in &selected {
             if !sh.parents[*i].is_some_and(|p| ids.contains(&p)) {
                 rels.push(json!({ "rel": null, "source": null, "target": { "id": id(*i) } }));
@@ -787,10 +866,11 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
             f.insert("System.Tags".into(), json!(it.tags.join("; ")));
         }
         if let Some(a) = &it.assignee {
-            // Identity fields come back as objects (UNVERIFIED for 25H2; older versions use a string).
+            // The scenario's people have no account on the server. As on the 25H2 VM, such an
+            // identity has only the display name and a null id (no `uniqueName`).
             f.insert(
                 "System.AssignedTo".into(),
-                json!({ "displayName": a, "uniqueName": format!("{}@example.com", a.to_lowercase().replace(' ', ".")) }),
+                json!({ "displayName": a, "id": null }),
             );
         }
         if let Some(p) = it.priority {

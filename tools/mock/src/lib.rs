@@ -2,7 +2,8 @@
 //!
 //! It encodes our assumptions about the server's REST API, written independently of the app's
 //! `wire.rs` (it must not import the app), so the two cannot share the same mistake silently.
-//! Endpoint shapes are unverified until checked against the VM (see `docs/PLAN.md`).
+//! Endpoint shapes were partly checked against an Azure DevOps Server 25H2 VM (issue #15); see
+//! the `UNVERIFIED` marks in `server.rs` for the rest.
 //!
 //! The public signatures are fixed by the `architect`; `start_on` is an additive helper for the CLI.
 
@@ -20,7 +21,8 @@ pub struct Options {
     pub tls: bool,
     /// Accepted PAT (HTTP Basic, any user name). `None`: no authentication required.
     pub pat: Option<String>,
-    /// Highest accepted `api-version` (e.g. "7.1"). Higher ones get the server's version error.
+    /// Latest `api-version` (e.g. "7.2"), in preview: accepted only with `-preview`. Higher ones
+    /// get the server's out-of-range error, lower ones and none at all are accepted.
     pub max_api_version: String,
     /// Serve the scenario without its dependency links (the target team's data has none).
     pub without_dependencies: bool,
@@ -31,7 +33,7 @@ impl Default for Options {
         Options {
             tls: false,
             pat: None,
-            max_api_version: "7.1".into(),
+            max_api_version: "7.2".into(),
             without_dependencies: false,
         }
     }
