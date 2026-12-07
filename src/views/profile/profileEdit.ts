@@ -1,4 +1,5 @@
 import type { Profile } from '../../api/generated/Profile';
+import type { StateCategory } from '../../api/generated/StateCategory';
 
 /** Pure profile edits. Each returns a new profile marked as edited. */
 const edited = (p: Profile): Profile => ({ ...p, origin: { kind: 'edited' } });
@@ -36,15 +37,6 @@ export function moveType(p: Profile, type: string, to: number | null): Profile {
     return { ...l, types: k === to ? [...rest, type] : rest };
   });
   return edited({ ...p, levels });
-}
-
-export function unassignedTypes(p: Profile): string[] {
-  const used = new Set(p.levels.flatMap((l) => l.types));
-  return p.types.map((t) => t.name).filter((n) => !used.has(n));
-}
-
-export function allStateNames(p: Profile): string[] {
-  return [...new Set(p.types.flatMap((t) => t.states.map((s) => s.name)))];
 }
 
 const toggle = (list: string[], v: string, on: boolean): string[] =>
@@ -102,7 +94,117 @@ export function setName(p: Profile, name: string): Profile {
   return edited({ ...p, name });
 }
 
-/** Parses pasted JSON; throws an Error with a readable message when the shape is wrong. */
+export const STATE_CATEGORIES: readonly StateCategory[] = [
+  'proposed',
+  'in_progress',
+  'resolved',
+  'completed',
+  'removed',
+];
+
+export function setParentLink(p: Profile, parent: string): Profile {
+  return edited({ ...p, links: { ...p.links, parent } });
+}
+
+export function setDependencyLink(p: Profile, i: number, key: 'forward' | 'reverse', value: string): Profile {
+  const dependencies = p.links.dependencies.map((d, k) => (k === i ? { ...d, [key]: value } : d));
+  return edited({ ...p, links: { ...p.links, dependencies } });
+}
+
+export function addDependencyLink(p: Profile): Profile {
+  return edited({ ...p, links: { ...p.links, dependencies: [...p.links.dependencies, { forward: '', reverse: '' }] } });
+}
+
+export function removeDependencyLink(p: Profile, i: number): Profile {
+  return edited({ ...p, links: { ...p.links, dependencies: p.links.dependencies.filter((_, k) => k !== i) } });
+}
+
+/** Sets the category of state `s` of type `t` only. */
+export function setStateCategory(p: Profile, t: number, s: number, category: StateCategory): Profile {
+  const types = p.types.map((d, k) =>
+    k === t ? { ...d, states: d.states.map((st, j) => (j === s ? { ...st, category } : st)) } : d,
+  );
+  return edited({ ...p, types });
+}
+
+/** Sets the category of every state with this name, in every type. */
+export function setCategoryByName(p: Profile, name: string, category: StateCategory): Profile {
+  const types = p.types.map((d) => ({
+    ...d,
+    states: d.states.map((st) => (st.name === name ? { ...st, category } : st)),
+  }));
+  return edited({ ...p, types });
+}
+
+/** One row per distinct state name: the types that have it and their categories, in profile order. */
+export interface StateRow {
+  name: string;
+  uses: Array<{ type: string; t: number; s: number; category: StateCategory }>;
+}
+
+export function stateRows(p: Profile): StateRow[] {
+  const rows = new Map<string, StateRow>();
+  p.types.forEach((d, t) =>
+    d.states.forEach((st, s) => {
+      const row = rows.get(st.name) ?? { name: st.name, uses: [] };
+      row.uses.push({ type: d.name, t, s, category: st.category });
+      rows.set(st.name, row);
+    }),
+  );
+  return [...rows.values()];
+}
+
+const CORE_FIELDS = ['id', 'project', 'title', 'item_type', 'state', 'iteration', 'tags', 'assignee'] as const;
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isStr = (v: unknown): v is string => typeof v === 'string';
+
+/** Throws naming the first bad path, e.g. `types[1].states[0].category`. */
+function validate(o: unknown): asserts o is Profile {
+  const bad = (path: string, want: string): never => {
+    throw new Error(`Invalid profile: ${path} must be ${want}.`);
+  };
+  if (!isObj(o)) throw new Error('This JSON is not an adomap profile.');
+  if (o.format !== 1) bad('format', 'the number 1');
+  if (!isStr(o.name)) bad('name', 'a string');
+  if (!isStr(o.wiql_filter)) bad('wiql_filter', 'a string');
+  for (const k of ['hidden_types', 'hidden_states'] as const) {
+    if (!Array.isArray(o[k])) bad(k, 'an array');
+  }
+  if (!Array.isArray(o.levels)) return bad('levels', 'an array');
+  o.levels.forEach((l: unknown, i) => {
+    if (!isObj(l)) return bad(`levels[${i}]`, 'an object');
+    if (!isStr(l.name)) bad(`levels[${i}].name`, 'a string');
+    if (!Array.isArray(l.types) || !l.types.every(isStr)) bad(`levels[${i}].types`, 'an array of strings');
+  });
+  if (!Array.isArray(o.types)) return bad('types', 'an array');
+  o.types.forEach((t: unknown, i) => {
+    if (!isObj(t)) return bad(`types[${i}]`, 'an object');
+    if (!isStr(t.name)) bad(`types[${i}].name`, 'a string');
+    if (!Array.isArray(t.states)) return bad(`types[${i}].states`, 'an array');
+    t.states.forEach((s: unknown, j) => {
+      const at = `types[${i}].states[${j}]`;
+      if (!isObj(s)) return bad(at, 'an object');
+      if (!isStr(s.name)) bad(`${at}.name`, 'a string');
+      if (!STATE_CATEGORIES.includes(s.category as StateCategory)) {
+        bad(`${at}.category`, `one of ${STATE_CATEGORIES.join(', ')}`);
+      }
+    });
+  });
+  if (!isObj(o.links)) return bad('links', 'an object');
+  if (!isStr(o.links.parent)) bad('links.parent', 'a string');
+  const deps = o.links.dependencies;
+  if (!Array.isArray(deps)) return bad('links.dependencies', 'an array');
+  deps.forEach((d: unknown, i) => {
+    if (!isObj(d)) return bad(`links.dependencies[${i}]`, 'an object');
+    if (!isStr(d.forward)) bad(`links.dependencies[${i}].forward`, 'a string');
+    if (!isStr(d.reverse)) bad(`links.dependencies[${i}].reverse`, 'a string');
+  });
+  if (!isObj(o.fields)) return bad('fields', 'an object');
+  for (const k of CORE_FIELDS) if (!isStr(o.fields[k])) bad(`fields.${k}`, 'a string');
+}
+
+/** Parses pasted JSON; throws an Error with a readable message naming the bad path. */
 export function parseProfile(text: string): Profile {
   let v: unknown;
   try {
@@ -110,21 +212,8 @@ export function parseProfile(text: string): Profile {
   } catch {
     throw new Error('Not valid JSON.');
   }
-  const o = v as Partial<Profile> | null;
-  const ok =
-    typeof o === 'object' &&
-    o !== null &&
-    typeof o.name === 'string' &&
-    Array.isArray(o.levels) &&
-    Array.isArray(o.types) &&
-    Array.isArray(o.hidden_types) &&
-    Array.isArray(o.hidden_states) &&
-    typeof o.links === 'object' &&
-    o.links !== null &&
-    typeof o.fields === 'object' &&
-    o.fields !== null &&
-    typeof o.wiql_filter === 'string';
-  if (!ok) throw new Error('This JSON is not an adomap profile.');
+  validate(v);
+  const o = v;
   // Profiles written before the optional fields and lists existed: fill them as the backend does.
   const fields = { ...(o.fields as Profile['fields']) };
   for (const k of OPTIONAL_FIELDS) {
