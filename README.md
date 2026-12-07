@@ -47,10 +47,9 @@ Two routes work for a server behind an internal CA:
 - Read-only. The token lives in the system keyring, never in a file.
 - Auth: personal access token first; Windows integrated (NTLM/Kerberos) later, experimental.
 
-## Layout
+## Architecture
 
-- `src/`: the page (TypeScript, no framework, built by Vite; `index.html` and `public/` are at the root). Types in `src/api/generated/` are generated from Rust.
-- `src-tauri/`: Rust. `domain/` (pure) <- `services/` (use cases and ports) <- `infra/` (Azure DevOps, keyring, files) and `commands/` (thin Tauri handles).
+See [docs/architecture.md](docs/architecture.md) for the hexagonal backend/frontend layout, security boundaries and process discovery flow.
 
 ## Install
 

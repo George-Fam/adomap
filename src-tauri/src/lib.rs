@@ -8,13 +8,21 @@ pub mod services;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindowBuilder};
 use tauri_plugin_window_state::{StateFlags, WindowExt};
 
-use crate::commands::App;
 use crate::infra::auth::DefaultAuthFactory;
 use crate::infra::azure_devops::AzureDevOpsSource;
 use crate::infra::file_store::FileStore;
 use crate::infra::presets::BuiltinPresets;
 use crate::infra::secret_store::KeyringSecretStore;
 use crate::services::app_service::AppService;
+
+/// The use cases wired to the real adapters (composition root).
+pub type App = AppService<
+    AzureDevOpsSource,
+    DefaultAuthFactory,
+    KeyringSecretStore,
+    FileStore,
+    BuiltinPresets,
+>;
 
 /// Runs the application; returns when the window is closed.
 pub fn run() {

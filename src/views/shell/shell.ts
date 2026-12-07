@@ -5,7 +5,7 @@ import type { Theme } from '../../api/generated/Theme';
 import { store, type AppState } from '../../state/store';
 import { openProfile } from '../profile/profileView';
 import { openSettings } from '../settings/settingsDialog';
-import { banner, button, h } from './dom';
+import { banner, button, h } from '../shared/dom';
 
 type MapDataListener = (snapshot: AppSnapshot, profile: Profile) => void;
 const mapListeners: MapDataListener[] = [];

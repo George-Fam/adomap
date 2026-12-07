@@ -15,6 +15,49 @@ gh workflow run release.yml --ref main -f bump=exact -f version=1.0.0
 
 What the run does:
 
+```mermaid
+%%{init: {
+  "theme": "base",
+  "flowchart": { "curve": "basis", "nodeSpacing": 28, "rankSpacing": 44, "padding": 14 },
+  "themeVariables": {
+    "fontFamily": "Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
+    "fontSize": "13px",
+    "edgeLabelBackground": "#ffffff",
+    "lineColor": "#475569"
+  }
+}}%%
+flowchart LR
+  classDef untrusted fill:#F1F5F9,stroke:#64748B,stroke-width:1.5px,color:#1E293B,rx:8,ry:8
+  classDef signing fill:#FFF7ED,stroke:#EA580C,stroke-width:2px,color:#7C2D12,rx:8,ry:8
+  classDef trusted fill:#ECFDF5,stroke:#059669,stroke-width:2px,color:#065F46,rx:8,ry:8
+
+  Check("<b>check</b><br/>ci-checks.sh<br/><i>read-only · runs deps</i>"):::untrusted
+
+  Prepare("<b>prepare</b><br/>bump + push commit<br/><i>no deps · write</i>"):::trusted
+
+  subgraph Builds["Parallel Package Builds (build.yml)"]
+    direction TB
+    Win("<b>build-windows ×2</b><br/>x64 + ARM64<br/><i>OIDC signing · release env</i>"):::signing
+    Other("<b>build-other ×3</b><br/>Linux ×2 + macOS<br/><i>read-only · no OIDC</i>"):::untrusted
+  end
+
+  subgraph Publish["Privileged Finish (no dependency code)"]
+    direction LR
+    Attest("<b>attest</b><br/>provenance for all packages"):::trusted
+    Rel("<b>release</b><br/>verify files · tag · publish"):::trusted
+    Attest --> Rel
+  end
+
+  Check --> Prepare
+  Prepare --> Win
+  Prepare --> Other
+  Win --> Attest
+  Other --> Attest
+
+  style Builds fill:#FAFAFA,stroke:#CBD5E1,stroke-width:1.5px,color:#334155
+  style Publish fill:#F0FDF4,stroke:#86EFAC,stroke-width:1.5px,color:#065F46
+```
+
 1. `check`: runs `scripts/ci-checks.sh`.
 2. `prepare`: computes the version, fails if it is lower than the current one or if tag `vX.Y.Z` exists, runs `scripts/bump-version.sh`, checks that only the version lines changed, commits `chore(release): vX.Y.Z` and pushes it to `main`.
 3. `build-windows` (2 jobs) and `build-other` (3 jobs): build that commit and upload the packages as workflow artifacts. The build steps are in `.github/workflows/build.yml`, which both call.
@@ -71,9 +114,12 @@ Windows packages are signed with Azure Artifact Signing when the repository vari
 
 The Windows job compiles first with no Azure access. It then logs in to Azure with GitHub OIDC (`azure/login`, no client secret), runs `tauri bundle` with a `signCommand` that calls `signtool` from the Windows SDK with Microsoft's Artifact Signing dlib (NuGet package `Microsoft.ArtifactSigning.Client`), and logs out and deletes the Azure CLI token cache right after, even if bundling failed. The dlib only uses the Azure CLI login; every other credential type is excluded in its metadata file. It signs the app executable and the NSIS installer and uninstaller, then the portable executable. The job then fails unless the executable and the installer have a valid signature. The dlib is downloaded fresh on every run, never from a cache, with a pinned version and SHA-256 (`scripts/release/windows-sign-setup.ps1`). Local builds are never signed.
 
-Only the `build-windows` jobs may request an OIDC token (`id-token: write`); `build-other` has no OIDC permission. GitHub cannot give a permission to one matrix leg only, so the Windows and the other builds are separate jobs that call the same `build.yml`. `build.yml` declares no permissions and gets those of the calling job. Azure accepts only a token from the `release` environment, which only the signed Windows build gets. `build.yml` sets that environment on its own job, so the environment's secrets reach that job only.
+Only the `build-windows` jobs may request an OIDC token (`id-token: write`); `build-other` has no OIDC permission. GitHub cannot give a permission to one matrix leg only, so the Windows and the other builds are separate jobs that call the same `build.yml`. `build.yml` declares no permissions and gets those of the calling job. Azure accepts only a token from the `release` environment, which only the signed Windows build gets. `build-windows` calls `build.yml` with `secrets: inherit`, because a called workflow sees only the secrets its caller passes. `build.yml` sets the `release` environment on the signed Windows job, so only that job gets the environment's secrets. `build-other` passes no secrets.
 
-One-time setup, in this order:
+<details>
+<summary>One-time Azure Artifact Signing &amp; OIDC setup</summary>
+
+In this order:
 
 1. Azure: a pay-as-you-go subscription (free, trial and sponsored subscriptions are not accepted). For an individual, the billing account type must be Individual and the legal name and address must match a government ID. Check the current price and the countries accepted for identity validation first.
 2. Register the `Microsoft.CodeSigning` resource provider and create an Artifact Signing account. Billing starts here.
@@ -105,6 +151,8 @@ One-time setup, in this order:
 The login uses `allow-no-subscriptions`, because the identity has a role on the certificate profile only. If the login step fails for lack of a subscription, pass `subscription-id` (the subscription that holds the signing account) to `azure/login` instead.
 
 Moving from a client secret: after the first signed release that works with OIDC, delete the client secret in the app registration (Certificates & secrets -> Client secrets) and the `AZURE_CLIENT_SECRET` secret of the `release` environment.
+
+</details>
 
 No long-lived secret exists any more. The remaining risk: code that runs earlier in the same Windows job, such as a build script of a dependency, can request an OIDC token while the job runs and sign with it.
 

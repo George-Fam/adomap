@@ -5,21 +5,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::domain::dto::{AppSnapshot, Refreshed, SettingsForm};
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::profile::{Detection, Profile};
-use crate::infra::auth::DefaultAuthFactory;
-use crate::infra::azure_devops::AzureDevOpsSource;
-use crate::infra::file_store::FileStore;
-use crate::infra::presets::BuiltinPresets;
-use crate::infra::secret_store::KeyringSecretStore;
-use crate::services::app_service::AppService;
-
-/// The use cases wired to the real adapters.
-pub type App = AppService<
-    AzureDevOpsSource,
-    DefaultAuthFactory,
-    KeyringSecretStore,
-    FileStore,
-    BuiltinPresets,
->;
+use crate::App;
 
 #[tauri::command]
 pub fn get_state(app: State<'_, App>) -> AppSnapshot {

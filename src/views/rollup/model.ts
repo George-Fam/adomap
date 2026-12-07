@@ -1,7 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapColumn } from '../../domain/mapModel';
-import { isBlocked, isDependencyItem, isDone, tally, type Tally } from '../../domain/workspace';
+import { isBlocked, isDependencyItem, isDone, isLate, tally, type Tally } from '../../domain/workspace';
 
 const DAY = 86_400_000;
 
@@ -50,13 +50,6 @@ export interface Summary {
   first: number | null;
   last: number | null;
   unplanned: boolean;
-}
-
-export function isLate(it: WorkItem, asOf: string): boolean {
-  if (!it.target || isDone(it)) return false;
-  const t = Date.parse(it.target);
-  const now = Date.parse(asOf);
-  return !Number.isNaN(t) && !Number.isNaN(now) && t < now;
 }
 
 /** `work` drives progress and the sprint span; `subtree` drives the badges. */
