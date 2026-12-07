@@ -1,0 +1,93 @@
+# Contributing
+
+adomap is a read-only Tauri 2 app. Rust backend in `src-tauri/`, TypeScript page in `src/`. The full rules for contributors and coding assistants are in [AGENTS.md](AGENTS.md). Read them first.
+
+## Setup
+
+Install:
+
+- Rust (stable, 1.88 or later).
+- Node 22 and npm.
+- On Linux, `webkit2gtk-4.1` and the other Tauri libraries. `scripts/install-linux-deps.sh` lists the Ubuntu packages (`libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libsecret-1-dev`).
+
+Then:
+
+```sh
+npm install
+npm run dev        # run the app
+```
+
+## Checks
+
+Run all checks, the same as CI:
+
+```sh
+scripts/ci-checks.sh
+```
+
+Parts:
+
+```sh
+npm run lint && npm run typecheck && npm run test:ui
+cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+```
+
+## Run against the mock server
+
+`tools/mock` serves a synthetic project. No real server is needed.
+
+```sh
+cargo run -p adomap-mock -- --pat test-token --port 8089
+```
+
+In another terminal run `npm run dev`. In Settings enter:
+
+- Server URL: `http://127.0.0.1:8089`
+- Collection: `DefaultCollection`
+- Project: `Atlas`
+- Allow plain HTTP: on
+- Token: `test-token`
+
+Then open Profile and choose "Detect process".
+
+For TLS add `--tls`. The mock prints a CA certificate. Save it as a `.pem` file and set it as the CA certificate in Settings. Use an `https://` URL and leave "Allow plain HTTP" off.
+
+Options: `--tls`, `--pat TOKEN`, `--port N`, `--scenario FILE`. The default scenario is `tools/scenario/scenario.json`.
+
+## Layers
+
+- `domain` is pure. No I/O.
+- `services` holds use cases and the ports (traits).
+- `infra` implements the ports. Adapters never import each other.
+- `commands` are thin Tauri handles. No logic.
+- Dependencies go one way: `commands` -> `services` -> `domain`.
+- The page has layers too: `src/{domain,state,views,styles}`. A layer knows only the ones below it.
+
+Never hard-code a work item type, state, field or link name. Take them from the profile.
+
+## Bindings
+
+Types in `src/api/generated/` come from Rust. Do not edit them by hand. After you change a Rust type that crosses IPC:
+
+```sh
+npm run bindings
+```
+
+Commit the generated files.
+
+## Data
+
+Use synthetic fixtures only. Never commit real data: exports, `*.csv`, hostnames, user names, text from a real server, or `.env`. Use `example.com` for hosts. Never log a token or store it outside the keyring.
+
+## Commits
+
+One English line in Conventional Commits style:
+
+```
+fix(app): skip saved window size that no screen can hold
+feat(ui): optional per-wave capacity limit in the Waves view
+```
+
+## Releases
+
+Only the maintainer releases. See [docs/release.md](docs/release.md).
