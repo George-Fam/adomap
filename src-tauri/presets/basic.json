@@ -28,70 +28,131 @@
   "types": [
     {
       "name": "Epic",
-      "color": "FF7B00",
+      "color": "E06C00",
       "states": [
         {
           "name": "To Do",
           "category": "proposed",
-          "color": ""
+          "color": "b2b2b2"
         },
         {
           "name": "Doing",
           "category": "in_progress",
-          "color": ""
+          "color": "007acc"
         },
         {
           "name": "Done",
           "category": "completed",
-          "color": ""
+          "color": "339933"
         }
       ]
     },
     {
       "name": "Issue",
-      "color": "009CCC",
+      "color": "339947",
       "states": [
         {
           "name": "To Do",
           "category": "proposed",
-          "color": ""
+          "color": "b2b2b2"
         },
         {
           "name": "Doing",
           "category": "in_progress",
-          "color": ""
+          "color": "007acc"
         },
         {
           "name": "Done",
           "category": "completed",
-          "color": ""
+          "color": "339933"
         }
       ]
     },
     {
       "name": "Task",
-      "color": "F2CB1D",
+      "color": "A4880A",
       "states": [
         {
           "name": "To Do",
           "category": "proposed",
-          "color": ""
+          "color": "b2b2b2"
         },
         {
           "name": "Doing",
           "category": "in_progress",
-          "color": ""
+          "color": "007acc"
         },
         {
           "name": "Done",
           "category": "completed",
-          "color": ""
+          "color": "339933"
+        }
+      ]
+    },
+    {
+      "name": "Test Case",
+      "color": "004B50",
+      "states": [
+        {
+          "name": "Design",
+          "category": "proposed",
+          "color": "b2b2b2"
+        },
+        {
+          "name": "Ready",
+          "category": "in_progress",
+          "color": "007acc"
+        },
+        {
+          "name": "Closed",
+          "category": "completed",
+          "color": "339933"
+        }
+      ]
+    },
+    {
+      "name": "Test Plan",
+      "color": "004B50",
+      "states": [
+        {
+          "name": "Active",
+          "category": "in_progress",
+          "color": "007acc"
+        },
+        {
+          "name": "Inactive",
+          "category": "completed",
+          "color": "339933"
+        }
+      ]
+    },
+    {
+      "name": "Test Suite",
+      "color": "004B50",
+      "states": [
+        {
+          "name": "In Planning",
+          "category": "in_progress",
+          "color": "007acc"
+        },
+        {
+          "name": "In Progress",
+          "category": "in_progress",
+          "color": "007acc"
+        },
+        {
+          "name": "Completed",
+          "category": "completed",
+          "color": "339933"
         }
       ]
     }
   ],
   "hidden_types": [
-    "Task"
+    "Task",
+    "Test Case",
+    "Test Plan",
+    "Test Suite"
   ],
   "hidden_states": [],
   "links": {
