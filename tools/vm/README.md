@@ -132,3 +132,15 @@ Notes and known gaps:
 ## 9. Check the app
 
 Point the app at `https://ado-test.example.com/DefaultCollection`, with the project `Atlas` and the seeded PAT (read scope is enough). Compare what the app shows with `tools/scenario/scenario.json`, including the deliberate edge cases listed in `tools/scenario/README.md`. Record anything that differs from the mock server as a finding.
+
+## 10. Check the server's answers (issue #15)
+
+`check-server.sh` asks the server the questions the mock answers from guesses: the error for an unsupported `api-version`, the answer to a wrong PAT and to no credentials, the link types and which link ends appear in the data, and whether the system processes match the presets in `src-tauri/presets/`. It runs on Linux or macOS with `curl` and `jq`, against the VM or any server you may read.
+
+```sh
+ADOMAP_PAT=... tools/vm/check-server.sh --url https://ado-test.example.com/DefaultCollection --project Atlas --cacert pki/test-ca.pem
+```
+
+Without `ADOMAP_PAT` the script asks for the token and does not show it. It sends `GET` requests, plus `POST` to the WIQL and `workitemsbatch` endpoints only, and never prints the token or work item content. The PAT needs Work Items (read); the process comparison may also need Process (read). If that part answers 401 or 403, add that scope.
+
+Read the output before you share it: custom link type names and server error messages can name your organisation.
