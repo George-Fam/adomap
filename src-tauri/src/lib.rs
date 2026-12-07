@@ -5,7 +5,8 @@ pub mod domain;
 pub mod infra;
 pub mod services;
 
-use tauri::{Manager, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Runtime, WebviewWindowBuilder};
+use tauri_plugin_window_state::{StateFlags, WindowExt};
 
 use crate::commands::App;
 use crate::infra::auth::DefaultAuthFactory;
@@ -18,7 +19,12 @@ use crate::services::app_service::AppService;
 /// Runs the application; returns when the window is closed.
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            // The main window restores its state in `setup`, before it is shown, without a size no screen holds.
+            tauri_plugin_window_state::Builder::default()
+                .skip_initial_state("main")
+                .build(),
+        )
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let files = FileStore::new(app.path().app_data_dir()?);
@@ -41,13 +47,21 @@ pub fn run() {
             let dev_origin = cfg!(debug_assertions)
                 .then(|| app.config().build.dev_url.as_ref().map(|u| u.origin()))
                 .flatten();
-            WebviewWindowBuilder::from_config(app.handle(), &config)?
+            let window = WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .visible(false)
                 .on_navigation(move |url| {
                     matches!(url.scheme(), "tauri" | "about")
                         || url.host_str() == Some("tauri.localhost")
                         || dev_origin.as_ref() == Some(&url.origin())
                 })
                 .build()?;
+            let mut flags = StateFlags::all() - StateFlags::VISIBLE;
+            if !saved_size_fits(app.handle()) {
+                flags -= StateFlags::SIZE;
+            }
+            // A missing or unreadable saved state leaves the size from tauri.conf.json.
+            let _ = window.restore_state(flags);
+            window.show()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -62,4 +76,32 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");
+}
+
+/// Whether the saved size of the main window fits on at least one screen. True when none is saved.
+///
+/// The saved state can hold a size larger than every screen (seen on Wayland with screens at
+/// different scales: it grew on each launch). GTK then cannot allocate the window and the app
+/// aborts, so such a size is not restored and the size from tauri.conf.json is used instead.
+fn saved_size_fits<R: Runtime>(app: &AppHandle<R>) -> bool {
+    // The plugin's file: `{ "<label>": { "width": .., "height": .., .. } }`, physical pixels.
+    let saved = || -> Option<(u64, u64)> {
+        let path = app
+            .path()
+            .app_config_dir()
+            .ok()?
+            .join(tauri_plugin_window_state::DEFAULT_FILENAME);
+        let all: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        let main = all.get("main")?;
+        Some((main.get("width")?.as_u64()?, main.get("height")?.as_u64()?))
+    };
+    let Some((width, height)) = saved() else {
+        return true;
+    };
+    app.available_monitors().is_ok_and(|ms| {
+        ms.iter().any(|m| {
+            let area = m.work_area().size;
+            width <= u64::from(area.width) && height <= u64::from(area.height)
+        })
+    })
 }
