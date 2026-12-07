@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Release workflow, `build` job: copies the built packages to release-assets/ under stable names.
+# Release workflow, build jobs (steps in build.yml): copies the built packages to release-assets/ under stable names.
 # Usage: scripts/release/collect.sh windows|linux|macos <arch> <target-triple>
 set -euo pipefail
 cd "$(dirname "$0")/../.."

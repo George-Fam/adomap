@@ -1,0 +1,144 @@
+name: build
+
+# Builds and uploads the packages of one platform. Called by release.yml only, once per matrix leg.
+#
+# No `permissions` here on purpose: a called workflow gets the caller job's token and may only lower it.
+# release.yml gives `id-token: write` to the Windows legs only; the other legs get `contents: read`.
+# Declaring `id-token: write` here would make GitHub reject the call from the legs that lack it.
+on:
+  workflow_call:
+    inputs:
+      name: { type: string, required: true }
+      os: { type: string, required: true }
+      arch: { type: string, required: true }
+      runner: { type: string, required: true }
+      target: { type: string, required: true }
+      # Not a rustup target itself for macOS universal: the targets it is built from.
+      rust_targets: { type: string, default: '' }
+      bundles: { type: string, required: true }
+      version: { type: string, required: true }
+      sha: { type: string, required: true }
+      dry_run: { type: boolean, required: true }
+
+jobs:
+  # Same job id as before the split, so the Rust cache keys stay the same.
+  build:
+    name: build (${{ inputs.name }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
+    # The Azure federated credential trusts only the `release` environment; only signed Windows builds get it.
+    # Its secrets reach this job through the environment, not from the caller.
+    environment: ${{ inputs.os == 'windows' && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != '' && 'release' || '' }}
+    env:
+      VERSION: ${{ inputs.version }}
+      TARGET: ${{ inputs.target }}
+      ARCH: ${{ inputs.arch }}
+      BUNDLES: ${{ inputs.bundles }}
+      # Not named SIGN: the AppImage tooling treats a variable of that name as a request to GPG-sign.
+      WINDOWS_SIGN: ${{ inputs.os == 'windows' && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: ${{ inputs.rust_targets || inputs.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ inputs.target }}
+          # Executables are never taken from the cache: the signing tool is installed fresh.
+          cache-bin: false
+      - name: Linux build dependencies
+        if: ${{ inputs.os == 'linux' }}
+        run: scripts/install-linux-deps.sh xdg-utils rpm
+      - run: npm ci
+      - name: Version matches the release
+        shell: bash
+        run: scripts/check-version.sh "$VERSION"
+
+      - name: Windows build settings
+        if: ${{ inputs.os == 'windows' }}
+        shell: pwsh
+        env:
+          REQUIRE_SIGNING: ${{ vars.REQUIRE_SIGNING }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          # NASM is not on the runner image; aws-lc-sys ships prebuilt objects for x64.
+          "AWS_LC_SYS_PREBUILT_NASM=1" >> $env:GITHUB_ENV
+          if ($env:WINDOWS_SIGN -ne 'true' -and $env:DRY_RUN -ne 'true') {
+            if ($env:REQUIRE_SIGNING -eq 'true') { throw 'REQUIRE_SIGNING is set but AZURE_SIGNING_ACCOUNT is not.' }
+            Write-Output '::warning::AZURE_SIGNING_ACCOUNT is not set. The Windows packages are not signed.'
+          }
+
+      # Windows compiles first with no Azure session, then logs in, bundles and signs, and logs out.
+      - name: Build
+        if: ${{ inputs.os != 'windows' }}
+        env:
+          # The binary is already stripped by the release profile; linuxdeploy's strip fails on new toolchains.
+          NO_STRIP: 'true'
+        run: npm run tauri build -- --target "$TARGET" --bundles "$BUNDLES"
+      - name: Compile (Windows)
+        if: ${{ inputs.os == 'windows' }}
+        shell: bash
+        run: npm run tauri build -- --target "$TARGET" --no-bundle
+
+      - name: Windows signing setup
+        if: ${{ env.WINDOWS_SIGN == 'true' }}
+        shell: pwsh
+        env:
+          ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: scripts/release/windows-sign-setup.ps1
+      # OIDC, no client secret. The identity has only the certificate profile signer role, no subscription.
+      - name: Azure login (Windows signing)
+        if: ${{ env.WINDOWS_SIGN == 'true' }}
+        uses: Azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+          enable-AzPSSession: false
+      - name: Bundle and sign (Windows)
+        if: ${{ inputs.os == 'windows' }}
+        shell: bash
+        run: |
+          args=(--target "$TARGET" --bundles "$BUNDLES")
+          if [[ -n "${SIGN_CONFIG:-}" ]]; then args+=(--config "$SIGN_CONFIG"); fi
+          npm run tauri bundle -- "${args[@]}"
+          # Tauri signs the executable it packs, then puts the unsigned one back.
+          # The portable zip ships that file, so it is signed here (from pwsh: Git Bash rewrites /fd-style arguments).
+          if [[ -n "${SIGN_CONFIG:-}" ]]; then
+            pwsh -NoProfile -File scripts/release/windows-sign-file.ps1 "target/$TARGET/release/adomap.exe"
+          fi
+      - name: Azure logout (Windows signing)
+        if: ${{ always() && env.WINDOWS_SIGN == 'true' }}
+        shell: pwsh
+        run: |
+          # Later steps must not reuse the session.
+          az logout 2>$null
+          foreach ($dir in @($env:AZURE_CONFIG_DIR, (Join-Path $HOME '.azure'))) {
+            if ($dir -and (Test-Path $dir)) { Remove-Item -Recurse -Force $dir }
+          }
+          $global:LASTEXITCODE = 0
+
+      - name: Collect packages
+        shell: bash
+        env:
+          OS: ${{ inputs.os }}
+        run: scripts/release/collect.sh "$OS" "$ARCH" "$TARGET"
+      - name: Windows portable zip and signature check
+        if: ${{ inputs.os == 'windows' }}
+        shell: pwsh
+        run: scripts/release/windows-portable.ps1
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: assets-${{ inputs.name }}
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7

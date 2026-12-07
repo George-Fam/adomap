@@ -17,11 +17,11 @@ What the run does:
 
 1. `check`: runs `scripts/ci-checks.sh`.
 2. `prepare`: computes the version, fails if it is lower than the current one or if tag `vX.Y.Z` exists, runs `scripts/bump-version.sh`, checks that only the version lines changed, commits `chore(release): vX.Y.Z` and pushes it to `main`.
-3. `build`: five jobs build that commit and upload the packages as workflow artifacts.
+3. `build-windows` (2 jobs) and `build-other` (3 jobs): build that commit and upload the packages as workflow artifacts. The build steps are in `.github/workflows/build.yml`, which both call.
 4. `attest`: creates the build attestation for the 11 packages.
 5. `release`: only if everything before passed. Checks that exactly the 11 expected files are there, then creates tag `vX.Y.Z` on the bump commit and publishes the release with generated notes.
 
-Jobs that run dependency code (`check`, `build`) have a read-only token and cannot attest. Jobs that can push, attest or publish (`prepare`, `attest`, `release`) run no dependency code. Keep it that way when changing the workflow.
+Jobs that run dependency code (`check`, `build-windows`, `build-other`) have a read-only token: they cannot push, attest or publish. The `build-windows` jobs can also request a GitHub OIDC token, which signing needs; Azure accepts it only from the `release` environment. `check` and `build-other` hold no OIDC permission. Jobs that can push, attest or publish (`prepare`, `attest`, `release`) run no dependency code. Keep it that way when changing the workflow.
 
 The build jobs cache compiled Rust dependencies between runs (GitHub drops a cache unused for 7 days). A cache written by a compromised dependency on `main` could carry over into later builds; if that is ever suspected, delete the repository's Actions caches before releasing. The signing tool is installed fresh every time and never comes from a cache. A release takes about 15 to 20 minutes.
 
@@ -69,7 +69,9 @@ scripts/bump-version.sh patch       # or minor, major, X.Y.Z; edits the files, n
 
 Windows packages are signed with Azure Artifact Signing when the repository variable `AZURE_SIGNING_ACCOUNT` is set. Otherwise they are built unsigned and the run shows a warning. Once signing works, set the repository variable `REQUIRE_SIGNING` to `true`: a release then fails instead of shipping unsigned.
 
-The Windows job compiles first with no credentials, then runs `tauri bundle` with a `signCommand` that calls `artifact-signing-cli`. Only that step sees the Azure credentials. It signs the app executable and the NSIS installer and uninstaller. The job then fails unless the executable and the installer have a valid signature. The tool is installed fresh on every run, never from a cache. Local builds are never signed.
+The Windows job compiles first with no Azure access. It then logs in to Azure with GitHub OIDC (`azure/login`, no client secret), runs `tauri bundle` with a `signCommand` that calls `signtool` from the Windows SDK with Microsoft's Artifact Signing dlib (NuGet package `Microsoft.ArtifactSigning.Client`), and logs out and deletes the Azure CLI token cache right after, even if bundling failed. The dlib only uses the Azure CLI login; every other credential type is excluded in its metadata file. It signs the app executable and the NSIS installer and uninstaller, then the portable executable. The job then fails unless the executable and the installer have a valid signature. The dlib is downloaded fresh on every run, never from a cache, with a pinned version and SHA-256 (`scripts/release/windows-sign-setup.ps1`). Local builds are never signed.
+
+Only the `build-windows` jobs may request an OIDC token (`id-token: write`); `build-other` has no OIDC permission. GitHub cannot give a permission to one matrix leg only, so the Windows and the other builds are separate jobs that call the same `build.yml`. `build.yml` declares no permissions and gets those of the calling job. Azure accepts only a token from the `release` environment, which only the signed Windows build gets. `build.yml` sets that environment on its own job, so the environment's secrets reach that job only.
 
 One-time setup, in this order:
 
@@ -77,11 +79,34 @@ One-time setup, in this order:
 2. Register the `Microsoft.CodeSigning` resource provider and create an Artifact Signing account. Billing starts here.
 3. Complete identity validation. It can take from 1 to 30 business days.
 4. Create a Public Trust certificate profile.
-5. Create an app registration with a client secret. Give it the role "Artifact Signing Certificate Profile Signer" on the certificate profile, and no other role.
-6. GitHub, Settings -> Environments: create `release` with the secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`. Under "Deployment branches and tags" choose "Selected branches and tags" and add `main` ("Protected branches only" allows every branch while none is protected). Do not add these as repository secrets: every build job, on any branch, would get them.
-7. GitHub, Settings -> Variables: `AZURE_SIGNING_ENDPOINT` (for example `https://eus.codesigning.azure.net`), `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE`. The workflow rejects values with anything but letters, digits and hyphens.
+5. Create an app registration, without a client secret. Give it the role "Artifact Signing Certificate Profile Signer" on the certificate profile, and no other role.
+6. Add a federated credential to the app registration (the current one is named `github-release-oidc`; this step is for setting it up again). This repository uses GitHub's immutable OIDC subject, so the subject is not `repo:<owner>/adomap:...`. Read its prefix first:
 
-The client secret expires; renew it in Azure and update the GitHub secret before it does.
+   ```sh
+   gh api repos/<owner>/adomap/actions/oidc/customization/sub
+   ```
+
+   With `"use_immutable_subject": true`, the prefix is `repo:<owner>@<owner-id>/adomap@<repo-id>`. The subject is that prefix followed by `:environment:release`. In the portal: the app registration -> Certificates & secrets -> Federated credentials -> Add credential -> scenario "Other issuer", issuer `https://token.actions.githubusercontent.com`, that subject, audience `api://AzureADTokenExchange` (the "GitHub Actions" scenario builds the old subject form). Or with the Azure CLI:
+
+   ```sh
+   az ad app federated-credential create --id <application-client-id> --parameters '{
+     "name": "github-release-oidc",
+     "issuer": "https://token.actions.githubusercontent.com",
+     "subject": "repo:<owner>@<owner-id>/adomap@<repo-id>:environment:release",
+     "audiences": ["api://AzureADTokenExchange"]
+   }'
+   ```
+
+   Azure accepts any subject when the credential is created. A wrong one only fails later, in the `Azure login` step of a release, at token exchange (an error such as AADSTS70021, no matching federated identity record).
+
+7. GitHub, Settings -> Environments: create `release` with the secrets `AZURE_TENANT_ID` and `AZURE_CLIENT_ID`. Under "Deployment branches and tags" choose "Selected branches and tags" and add `main` ("Protected branches only" allows every branch while none is protected). Add yourself as a required reviewer: each signed build then waits for your approval. Do not add these as repository secrets.
+8. GitHub, Settings -> Variables: `AZURE_SIGNING_ENDPOINT` (for example `https://eus.codesigning.azure.net`), `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE`. The workflow rejects values with anything but letters, digits and hyphens.
+
+The login uses `allow-no-subscriptions`, because the identity has a role on the certificate profile only. If the login step fails for lack of a subscription, pass `subscription-id` (the subscription that holds the signing account) to `azure/login` instead.
+
+Moving from a client secret: after the first signed release that works with OIDC, delete the client secret in the app registration (Certificates & secrets -> Client secrets) and the `AZURE_CLIENT_SECRET` secret of the `release` environment.
+
+No long-lived secret exists any more. The remaining risk: code that runs earlier in the same Windows job, such as a build script of a dependency, can request an OIDC token while the job runs and sign with it.
 
 ## Verify a download
 
