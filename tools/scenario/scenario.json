@@ -9,7 +9,7 @@
     "types": [
       {
         "name": "Initiative",
-        "referenceName": "Custom.Initiative",
+        "referenceName": "SyntheticAgile.Initiative",
         "color": "0E7C86",
         "custom": true,
         "states": [
@@ -63,7 +63,7 @@
       },
       {
         "name": "Spike",
-        "referenceName": "Custom.Spike",
+        "referenceName": "SyntheticAgile.Spike",
         "color": "8A8886",
         "custom": true,
         "states": [
@@ -75,7 +75,7 @@
       },
       {
         "name": "External Dependency",
-        "referenceName": "Custom.ExternalDependency",
+        "referenceName": "SyntheticAgile.ExternalDependency",
         "color": "AF4B00",
         "custom": true,
         "states": [
@@ -96,21 +96,34 @@
           { "name": "Closed", "category": "Completed", "color": "339933" },
           { "name": "Removed", "category": "Removed", "color": "FFFFFF" }
         ]
+      },
+      {
+        "name": "Bug",
+        "referenceName": "Microsoft.VSTS.WorkItemTypes.Bug",
+        "color": "CC293D",
+        "custom": false,
+        "states": [
+          { "name": "New", "category": "Proposed", "color": "B2B2B2" },
+          { "name": "Active", "category": "InProgress", "color": "007ACC" },
+          { "name": "Resolved", "category": "Resolved", "color": "FF9D00" },
+          { "name": "Closed", "category": "Completed", "color": "339933" }
+        ]
       }
     ],
     "backlogs": {
       "portfolio": [
-        { "name": "Initiatives", "rank": 4, "types": ["Initiative"], "category": "Custom.InitiativeCategory" },
+        { "name": "Initiatives", "rank": 4, "types": ["Initiative"], "category": "Custom.5e1f0c2a-7d3b-4c8e-9a61-0b4d2f8e7c13" },
         { "name": "Epics", "rank": 3, "types": ["Epic"], "category": "Microsoft.EpicCategory" },
         { "name": "Features", "rank": 2, "types": ["Feature"], "category": "Microsoft.FeatureCategory" }
       ],
       "requirement": {
         "name": "Stories",
         "rank": 1,
-        "types": ["User Story", "Spike", "External Dependency"],
+        "types": ["External Dependency", "Spike", "User Story"],
+        "default": "User Story",
         "category": "Microsoft.RequirementCategory"
       },
-      "task": { "name": "Tasks", "rank": 0, "types": ["Task"], "category": "Microsoft.TaskCategory" }
+      "task": { "name": "Tasks", "rank": 0, "types": ["Task", "Bug"], "category": "Microsoft.TaskCategory" }
     },
     "fields": [
       { "referenceName": "System.Id", "name": "ID", "type": "integer" },
@@ -137,7 +150,17 @@
       { "referenceName": "System.LinkTypes.Hierarchy-Reverse", "name": "Parent", "topology": "tree", "reverse": "System.LinkTypes.Hierarchy-Forward" },
       { "referenceName": "System.LinkTypes.Dependency-Forward", "name": "Successor", "topology": "dependency", "reverse": "System.LinkTypes.Dependency-Reverse" },
       { "referenceName": "System.LinkTypes.Dependency-Reverse", "name": "Predecessor", "topology": "dependency", "reverse": "System.LinkTypes.Dependency-Forward" },
-      { "referenceName": "System.LinkTypes.Related", "name": "Related", "topology": "network", "reverse": "System.LinkTypes.Related" }
+      { "referenceName": "System.LinkTypes.Related", "name": "Related", "topology": "network", "reverse": "System.LinkTypes.Related" },
+      { "referenceName": "System.LinkTypes.Duplicate-Forward", "name": "Duplicate", "topology": "tree", "reverse": "System.LinkTypes.Duplicate-Reverse" },
+      { "referenceName": "System.LinkTypes.Duplicate-Reverse", "name": "Duplicate Of", "topology": "tree", "reverse": "System.LinkTypes.Duplicate-Forward" },
+      { "referenceName": "Microsoft.VSTS.Common.Affects-Forward", "name": "Affects", "topology": "dependency", "reverse": "Microsoft.VSTS.Common.Affects-Reverse" },
+      { "referenceName": "Microsoft.VSTS.Common.Affects-Reverse", "name": "Affected By", "topology": "dependency", "reverse": "Microsoft.VSTS.Common.Affects-Forward" },
+      { "referenceName": "Microsoft.VSTS.Common.TestedBy-Forward", "name": "Tested By", "topology": "dependency", "reverse": "Microsoft.VSTS.Common.TestedBy-Reverse" },
+      { "referenceName": "Microsoft.VSTS.Common.TestedBy-Reverse", "name": "Tests", "topology": "dependency", "reverse": "Microsoft.VSTS.Common.TestedBy-Forward" },
+      { "referenceName": "Microsoft.VSTS.TestCase.SharedStepReferencedBy-Forward", "name": "Test Case", "topology": "dependency", "reverse": "Microsoft.VSTS.TestCase.SharedStepReferencedBy-Reverse" },
+      { "referenceName": "Microsoft.VSTS.TestCase.SharedStepReferencedBy-Reverse", "name": "Shared Steps", "topology": "dependency", "reverse": "Microsoft.VSTS.TestCase.SharedStepReferencedBy-Forward" },
+      { "referenceName": "Microsoft.VSTS.TestCase.SharedParameterReferencedBy-Forward", "name": "Referenced By", "topology": "dependency", "reverse": "Microsoft.VSTS.TestCase.SharedParameterReferencedBy-Reverse" },
+      { "referenceName": "Microsoft.VSTS.TestCase.SharedParameterReferencedBy-Reverse", "name": "References", "topology": "dependency", "reverse": "Microsoft.VSTS.TestCase.SharedParameterReferencedBy-Forward" }
     ]
   },
   "iterations": [

@@ -119,10 +119,9 @@ async fn wiql_then_batch() {
     assert_eq!(st, 200, "{body}");
     let v: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["count"], ids.len());
-    assert_eq!(
-        v["value"][0]["fields"]["System.AssignedTo"]["displayName"],
-        "Morgan Example"
-    );
+    let who = &v["value"][0]["fields"]["System.AssignedTo"];
+    assert_eq!(who["displayName"], "Morgan Example");
+    assert!(who["id"].is_null() && who.get("uniqueName").is_none());
     let too_many: Vec<u32> = (1..=201).collect();
     let (st, _, _) = http(
         &m.base_url,
@@ -143,17 +142,43 @@ async fn auth_and_version_errors() {
     };
     let m = MockServer::start(SCENARIO, opts).await;
     let path = "/DefaultCollection/_apis/projects/Atlas?api-version=7.1";
-    let (st, head, _) = http(&m.base_url, "GET", path, &[], None).await;
+    // 401: one challenge per scheme; a BOM, then HTML, or JSON when the client accepts it.
+    let (st, head, body) = http(&m.base_url, "GET", path, &[], None).await;
     assert_eq!(st, 401);
-    assert!(head.to_ascii_lowercase().contains("www-authenticate"));
+    let head = head.to_ascii_lowercase();
+    for challenge in [
+        "www-authenticate: bearer",
+        "www-authenticate: basic realm=",
+        "www-authenticate: ntlm",
+    ] {
+        assert!(head.contains(challenge), "{head}");
+    }
+    assert!(body.starts_with("\u{feff}<!DOCTYPE html"), "{body}");
+    let accept = "Accept: application/json";
+    let (st, _, body) = http(&m.base_url, "GET", path, &[accept], None).await;
+    assert_eq!(st, 401);
+    let json = body.strip_prefix('\u{feff}').expect("BOM");
+    let v: Value = serde_json::from_str(json).unwrap();
+    assert_eq!(v["typeKey"], "UnauthorizedRequestException");
+    assert!(v["message"].as_str().unwrap().starts_with("TF400813:"));
     // base64("user:secret")
     let auth = "Authorization: Basic dXNlcjpzZWNyZXQ=";
     let (st, _, body) = http(&m.base_url, "GET", path, &[auth], None).await;
     assert_eq!(st, 200, "{body}");
-    let newer = "/DefaultCollection/_apis/projects/Atlas?api-version=9.0";
-    let (st, _, body) = http(&m.base_url, "GET", newer, &[auth], None).await;
+    // api-version: none and the latest with -preview are accepted; the latest without it and
+    // anything above it are refused.
+    let at = |v: &str| format!("/DefaultCollection/_apis/projects/Atlas{v}");
+    for ok in ["", "?api-version=7.2-preview", "?api-version=7.2-preview.1"] {
+        let (st, _, body) = http(&m.base_url, "GET", &at(ok), &[auth], None).await;
+        assert_eq!(st, 200, "{ok}: {body}");
+    }
+    let (st, _, body) = http(&m.base_url, "GET", &at("?api-version=7.2"), &[auth], None).await;
+    assert_eq!(st, 400);
+    assert!(body.contains("VssInvalidPreviewVersionException"), "{body}");
+    let (st, _, body) = http(&m.base_url, "GET", &at("?api-version=9.0"), &[auth], None).await;
     assert_eq!(st, 400);
     assert!(body.contains("VssVersionOutOfRangeException"));
+    assert!(body.contains("The latest REST API version this server supports is 7.2."));
 }
 
 #[tokio::test]
@@ -232,4 +257,20 @@ async fn hierarchy_wiql_field_limited_batch_and_link_pairs() {
         rev["attributes"]["oppositeEndReferenceName"],
         "System.LinkTypes.Hierarchy-Forward"
     );
+    // Five dependency-topology pairs; Related has no ends; resource links are listed too.
+    let all = v["value"].as_array().unwrap();
+    let topology = |t: &str| {
+        all.iter()
+            .filter(|r| r["attributes"]["topology"] == t)
+            .count()
+    };
+    assert_eq!(topology("dependency"), 10);
+    let related = all
+        .iter()
+        .find(|r| r["attributes"]["topology"] == "network")
+        .unwrap();
+    assert!(related["attributes"].get("isForward").is_none());
+    assert!(all
+        .iter()
+        .any(|r| r["attributes"]["usage"] == "resourceLink"));
 }

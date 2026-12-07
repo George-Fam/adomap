@@ -6,15 +6,15 @@ It describes an inherited process ("Synthetic Agile", parent Agile) shaped like 
 
 ## Format (version 1)
 
-The optional item keys (`blockedReason` to `rank`) were added without a format bump: they are optional, and readers that do not know them ignore them.
+The optional item keys (`blockedReason` to `rank`) and the optional backlog `default` were added without a format bump: they are optional, and readers that do not know them ignore them.
 
 | Key | Meaning |
 |---|---|
 | `collection`, `project`, `team` | Names to serve or create. The team is the project's default team. |
-| `process.types[]` | `name`, `referenceName`, `color` (hex, no `#`), `custom`, `states[]` with `name`, `category` (`Proposed`, `InProgress`, `Resolved`, `Completed`, `Removed`) and `color`. |
-| `process.backlogs` | `portfolio[]` (highest rank first), `requirement`, `task`: each `name`, `rank`, `types[]`, `category` (category reference name). |
+| `process.types[]` | `name`, `referenceName` (a custom type's is `<process name>.<type name>` without spaces, as the server makes it), `color` (hex, no `#`), `custom`, `states[]` with `name`, `category` (`Proposed`, `InProgress`, `Resolved`, `Completed`, `Removed`) and `color`. |
+| `process.backlogs` | `portfolio[]` (highest rank first), `requirement`, `task`: each `name`, `rank`, `types[]` (in the order the server lists them), `category` (category reference name; a custom level's is `Custom.<guid>` on the server), optional `default` (the default type; absent: the first of `types`). |
 | `process.fields[]` | Fields served by `wit/fields`: `referenceName`, `name`, `type`. |
-| `process.linkTypes[]` | Relation types: `referenceName`, `name`, `topology` (`tree`, `dependency`, `network`), `reverse`. |
+| `process.linkTypes[]` | Relation types: `referenceName`, `name`, `topology` (`tree`, `dependency`, `network`), `reverse`. All the work item link types the server lists; the items use only Hierarchy and Dependency. |
 | `iterations[]` | `path` (backslash-separated, project root first), `start`, `finish` (ISO 8601 or `null`). The project root iteration exists implicitly. |
 | `items[]` | `key` (scenario-local), `type`, `title`, `state`, `parent` (a key or `null`), `iteration` (a path), `tags[]`, `points`, `priority`, `assignee` (display name or `null`). Optional, absent for none: `blockedReason` (text), `externalOwner` (text), `changedDate`, `stateChangeDate`, `closedDate`, `targetDate` (ISO 8601), `rank` (number). |
 | `dependencies[]` | `predecessor` and `successor` keys. Stored on the server as `Dependency-Forward` on the predecessor. |

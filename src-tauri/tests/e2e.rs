@@ -130,7 +130,8 @@ fn check_detection(d: &Detection) {
     assert_eq!(p.fields.external_owner, None);
     assert!(p.blocked_states.is_empty() && p.dependency_types.is_empty());
 
-    // The one dependency pair: the forward end ("Successor") is stored on the predecessor.
+    // Of the dependency-topology pairs, only the one the items use: its forward end
+    // ("Successor") is stored on the predecessor. The others are named in a note.
     let links = sc["process"]["linkTypes"].as_array().unwrap();
     let fwd = links
         .iter()
@@ -143,6 +144,20 @@ fn check_detection(d: &Detection) {
             reverse: s(&fwd["reverse"]).into(),
         }],
         "dependency links"
+    );
+    let unused: Vec<&str> = links
+        .iter()
+        .filter(|l| {
+            l["topology"] == "dependency" && l != &fwd && l["reverse"] != fwd["referenceName"]
+        })
+        .filter(|l| s(&l["referenceName"]).ends_with("-Forward"))
+        .map(|l| s(&l["referenceName"]))
+        .collect();
+    assert_eq!(unused.len(), 4, "{unused:?}");
+    assert!(
+        d.notes.iter().any(|n| n.message.contains("left out")
+            && unused.iter().all(|u| n.message.contains(u))),
+        "a note names the unused dependency link types"
     );
 
     assert!(!d.notes.is_empty(), "notes");
@@ -428,8 +443,10 @@ async fn wrong_pat_is_an_auth_error() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn api_version_probe_steps_down() {
+    // A server whose latest version is 7.1, in preview: plain 7.1 is refused with the
+    // preview error, as the 25H2 VM refuses plain 7.2.
     let mock = mock(Options {
-        max_api_version: "7.0".into(),
+        max_api_version: "7.1".into(),
         ..Options::default()
     })
     .await;
@@ -476,6 +493,11 @@ async fn without_dependencies_the_snapshot_has_none() {
     let settings = settings(&mock);
     let auth = pat_auth(&settings, PAT);
     let d = detect(&settings, auth.as_ref()).await;
+    // No dependency links in the data: no dependency link type is detected.
+    assert!(d.profile.links.dependencies.is_empty());
+    assert!(d.notes.iter().any(|n| n
+        .message
+        .starts_with("No dependency links between items on the levels")));
     let snap = AzureDevOpsSource
         .fetch_all(&settings, &d.profile, auth.as_ref())
         .await
