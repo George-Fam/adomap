@@ -1,6 +1,6 @@
 {
   "name": "adomap",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "description": "Read-only desktop map of the work items of a self-hosted Azure DevOps Server project",
   "license": "GPL-3.0-or-later",
