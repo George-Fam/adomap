@@ -183,7 +183,7 @@ export function openProfile(opts: ProfileOptions = {}): void {
       h(
         'p',
         { class: 'hint' },
-        'Detection hides the types the closest preset hides (such as Task). External dependency: the type stands for work outside the team.',
+        'Detection hides the types the closest preset hides (such as Task), because most maps do not need them. Untick Hidden to show a type. External dependency: the type stands for work outside the team.',
       ),
       h(
         'table',
