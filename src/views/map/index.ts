@@ -1,6 +1,6 @@
 import type { ContentView, MapViewState, ViewActions, ViewContext } from '../contract';
 import '../../styles/map.css';
-import { arrowPath, dependencyChain, hexColor, type Box, type Edge } from './helpers';
+import { arrowPath, dependencyChain, hexColor, type Box, type Edge } from '../shared/helpers';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 

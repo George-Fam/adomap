@@ -1,6 +1,6 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { chain, daysSince, isBlocked, isDependencyItem, isDone, type Links } from '../../domain/workspace';
+import { chain, daysSince, isBlocked, isDependencyItem, isDone, isLate, type Links } from '../../domain/workspace';
 
 export interface BlockedRow {
   item: WorkItem;
@@ -55,13 +55,6 @@ export function openDescendants(id: number, kids: Map<number, WorkItem[]>): numb
 
 export function ageOf(it: WorkItem, asOf: string): number | null {
   return daysSince(it.state_changed, asOf) ?? daysSince(it.changed, asOf);
-}
-
-export function isLate(it: WorkItem, asOf: string): boolean {
-  if (!it.target || isDone(it)) return false;
-  const t = Date.parse(it.target);
-  const now = Date.parse(asOf);
-  return !Number.isNaN(t) && !Number.isNaN(now) && t < now;
 }
 
 const ageKey = (a: number | null): number => a ?? -1;

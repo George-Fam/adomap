@@ -1,9 +1,8 @@
 import '../../styles/panel.css';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { chain, isBlocked, isDone, isReady } from '../../domain/workspace';
+import { chain, isBlocked, isDone, isLate, isReady } from '../../domain/workspace';
 import type { ViewActions, ViewContext } from '../contract';
-import { isLate } from '../blockers/model';
-import { hexColor } from '../map/helpers';
+import { hexColor } from '../shared/helpers';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);

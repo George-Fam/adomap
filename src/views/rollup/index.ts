@@ -1,9 +1,9 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { isDone } from '../../domain/workspace';
+import { isDone, isLate } from '../../domain/workspace';
 import '../../styles/rollup.css';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
-import { h } from '../shell/dom';
-import { childrenMap, columnLookup, descendantsOf, forecast, isLate, summarize, type Summary } from './model';
+import { h } from '../shared/dom';
+import { childrenMap, columnLookup, descendantsOf, forecast, summarize, type Summary } from './model';
 
 interface CardInfo {
   desc: WorkItem[];

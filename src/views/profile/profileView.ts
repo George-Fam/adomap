@@ -2,7 +2,7 @@ import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { Profile } from '../../api/generated/Profile';
 import type { StateCategory } from '../../api/generated/StateCategory';
 import { store } from '../../state/store';
-import { banner, button, field, h, select, uid } from '../shell/dom';
+import { banner, button, field, h, select, uid } from '../shared/dom';
 import * as edit from './profileEdit';
 
 export interface ProfileOptions {

@@ -4,7 +4,7 @@ import type { MapModel } from '../domain/mapModel';
 import type { Links } from '../domain/workspace';
 
 /**
- * What the workspace hands to each content view (map, table) and to the detail panel.
+ * What the workspace hands to each content view and to the detail panel.
  * Built once per data / profile / level change by `views/workspace`.
  */
 export interface ViewContext {

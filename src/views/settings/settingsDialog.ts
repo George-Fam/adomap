@@ -3,7 +3,7 @@ import type { Settings } from '../../api/generated/Settings';
 import type { SettingsForm } from '../../api/generated/SettingsForm';
 import type { Theme } from '../../api/generated/Theme';
 import { store } from '../../state/store';
-import { banner, button, field, h, select } from '../shell/dom';
+import { banner, button, field, h, select } from '../shared/dom';
 
 /** Same values as `Settings::default()` in `src-tauri/src/domain/settings.rs`. */
 const DEFAULTS: Settings = {

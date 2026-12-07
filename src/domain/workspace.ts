@@ -168,6 +168,14 @@ export function daysSince(iso: string | null, asOf: string): number | null {
   return Math.floor((b - a) / 86_400_000);
 }
 
+/** Open item whose target date is strictly before `asOf`. */
+export function isLate(it: WorkItem, asOf: string): boolean {
+  if (!it.target || isDone(it)) return false;
+  const t = Date.parse(it.target);
+  const now = Date.parse(asOf);
+  return !Number.isNaN(t) && !Number.isNaN(now) && t < now;
+}
+
 /** Every descendant of `id` (children, grandchildren...), from the parent links. */
 export function descendants(id: number, items: readonly WorkItem[]): WorkItem[] {
   const kids = new Map<number, WorkItem[]>();

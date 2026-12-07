@@ -23,7 +23,7 @@ import { renderAttention } from '../attention';
 import { renderBlockers } from '../blockers';
 import { renderMap } from '../map';
 import { renderPanel } from '../panel';
-import { button, h } from '../shell/dom';
+import { button, h } from '../shared/dom';
 import { renderRoadmap } from '../roadmap';
 import { renderRollup } from '../rollup';
 import { renderSprint } from '../sprint';
@@ -31,7 +31,7 @@ import { renderTable } from '../table';
 import { renderWaves } from '../waves';
 
 /**
- * The area under the header: toolbar (levels, filters, rows menu, Map / Table, totals),
+ * The area under the header: toolbar (levels, filters, rows menu, view tabs, totals),
  * the content view and the detail panel. Survives data refreshes: filters, selection and
  * scroll position stay.
  */
