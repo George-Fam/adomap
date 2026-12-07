@@ -2,7 +2,7 @@ import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { Profile } from '../../api/generated/Profile';
 import type { StateCategory } from '../../api/generated/StateCategory';
 import { store } from '../../state/store';
-import { banner, button, field, h, select } from '../shell/dom';
+import { banner, button, field, h, select, uid } from '../shell/dom';
 import * as edit from './profileEdit';
 
 export interface ProfileOptions {
@@ -16,8 +16,8 @@ export function openProfile(opts: ProfileOptions = {}): void {
   let presets: Profile[] | null = null;
   let message: { kind: 'error' | 'info'; text: string } | null = null;
   let ioText = '';
-  /** View state kept across re-renders: whether categories show per type. */
-  const ui = { perType: false };
+  /** View state kept across re-renders: folded sections and whether categories show per type. */
+  const ui = { advanced: false, io: false, perType: false };
 
   const dlg = h('dialog', { class: 'dialog wide', 'aria-labelledby': 'profile-title' });
   const body = h('div', { class: 'form' });
@@ -214,25 +214,25 @@ export function openProfile(opts: ProfileOptions = {}): void {
     return input;
   }
 
+  /** A label and its control on one grid row, the label tied to the control by id. */
+  function kvRow(label: string, control: HTMLElement): HTMLElement[] {
+    control.id ||= uid('kv');
+    return [h('label', { for: control.id }, label), control];
+  }
+
   function linksSection(p: Profile): HTMLElement {
-    const sec = h('section', { class: 'group' }, h('h3', {}, 'Link types'));
-    sec.append(
-      field(
-        'Parent link (reference name)',
-        textInput(
-          'Parent link',
-          p.links.parent,
-          (v) => apply(edit.setParentLink(P(), v)),
-          'System.LinkTypes.Hierarchy-Reverse',
-        ),
-        'The relation on a child that points to its parent.',
-      ),
-      h('h4', {}, 'Dependency links'),
-      h(
-        'p',
-        { class: 'hint' },
-        'Forward on item A to B means A is the predecessor of B. Reverse means B is the predecessor of A.',
-      ),
+    const parent = textInput(
+      'Parent link',
+      p.links.parent,
+      (v) => apply(edit.setParentLink(P(), v)),
+      'System.LinkTypes.Hierarchy-Reverse',
+    );
+    const pairs = h(
+      'div',
+      { class: 'link-grid' },
+      h('span', { class: 'col-head' }, 'Forward'),
+      h('span', { class: 'col-head' }, 'Reverse'),
+      h('span'),
     );
     p.links.dependencies.forEach((d, i) => {
       const rm = button('Remove', () => {
@@ -240,33 +240,41 @@ export function openProfile(opts: ProfileOptions = {}): void {
         render();
       });
       rm.setAttribute('aria-label', `Remove dependency link ${i + 1}`);
-      sec.append(
-        h(
-          'div',
-          { class: 'row link-pair' },
-          textInput(
-            `Forward reference name of link ${i + 1}`,
-            d.forward,
-            (v) => apply(edit.setDependencyLink(P(), i, 'forward', v)),
-            'Forward name',
-          ),
-          textInput(
-            `Reverse reference name of link ${i + 1}`,
-            d.reverse,
-            (v) => apply(edit.setDependencyLink(P(), i, 'reverse', v)),
-            'Reverse name',
-          ),
-          rm,
+      pairs.append(
+        textInput(
+          `Forward reference name of link ${i + 1}`,
+          d.forward,
+          (v) => apply(edit.setDependencyLink(P(), i, 'forward', v)),
+          'System.LinkTypes.Dependency-Forward',
         ),
+        textInput(
+          `Reverse reference name of link ${i + 1}`,
+          d.reverse,
+          (v) => apply(edit.setDependencyLink(P(), i, 'reverse', v)),
+          'System.LinkTypes.Dependency-Reverse',
+        ),
+        rm,
       );
     });
-    sec.append(
-      button('Add dependency link', () => {
-        apply(edit.addDependencyLink(P()));
-        render();
-      }),
+    return h(
+      'section',
+      { class: 'group' },
+      h('h3', {}, 'Link types'),
+      h('p', { class: 'hint' }, 'Reference names, as on the server.'),
+      h('div', { class: 'kv' }, ...kvRow('Parent', parent)),
+      h('p', { class: 'hint' }, 'The link on a child that points to its parent.'),
+      h('h4', {}, 'Dependencies'),
+      h('p', { class: 'hint' }, 'Forward on item A to B means A comes before B. Reverse means B comes before A.'),
+      pairs,
+      h(
+        'div',
+        { class: 'row' },
+        button('Add dependency link', () => {
+          apply(edit.addDependencyLink(P()));
+          render();
+        }),
+      ),
     );
-    return sec;
   }
 
   const categoryOpts = edit.STATE_CATEGORIES.map((c): [string, string] => {
@@ -371,40 +379,62 @@ export function openProfile(opts: ProfileOptions = {}): void {
     );
   }
 
+  /** A folded section whose open state survives re-renders. */
+  function fold(key: 'advanced' | 'io', title: string, ...content: HTMLElement[]): HTMLElement {
+    const d = h('details', { class: 'group' }, h('summary', {}, title), ...content);
+    d.open = ui[key];
+    d.addEventListener('toggle', () => (ui[key] = d.open));
+    return d;
+  }
+
   /** Optional field inputs: key, label, placeholder (an example reference name only). */
   const optionalFields: Array<[edit.OptionalField, string, string]> = [
-    ['priority', 'Priority field', 'Microsoft.VSTS.Common.Priority'],
-    ['points', 'Points field', 'Microsoft.VSTS.Scheduling.StoryPoints'],
-    ['blocked_reason', 'Blocked reason field', 'Custom.BlockingReason'],
-    ['external_owner', 'External owner field', 'Custom.ExternalOwner'],
-    ['changed_date', 'Changed date field', 'System.ChangedDate'],
-    ['state_change_date', 'State change date field', 'Microsoft.VSTS.Common.StateChangeDate'],
-    ['closed_date', 'Closed date field', 'Microsoft.VSTS.Common.ClosedDate'],
-    ['target_date', 'Target date field', 'Microsoft.VSTS.Scheduling.TargetDate'],
-    ['backlog_rank', 'Backlog rank field', 'Microsoft.VSTS.Common.StackRank'],
+    ['priority', 'Priority', 'Microsoft.VSTS.Common.Priority'],
+    ['points', 'Points', 'Microsoft.VSTS.Scheduling.StoryPoints'],
+    ['blocked_reason', 'Blocked reason', 'Custom.BlockingReason'],
+    ['external_owner', 'External owner', 'Custom.ExternalOwner'],
+    ['changed_date', 'Changed date', 'System.ChangedDate'],
+    ['state_change_date', 'State change date', 'Microsoft.VSTS.Common.StateChangeDate'],
+    ['closed_date', 'Closed date', 'Microsoft.VSTS.Common.ClosedDate'],
+    ['target_date', 'Target date', 'Microsoft.VSTS.Scheduling.TargetDate'],
+    ['backlog_rank', 'Backlog rank', 'Microsoft.VSTS.Common.StackRank'],
   ];
 
   function fieldsSection(p: Profile): HTMLElement {
-    const inputs = optionalFields.map(([key, label, example]) => {
+    const rows = optionalFields.flatMap(([key, label, example]) => {
       const input = h('input', { type: 'text', autocomplete: 'off', placeholder: example });
       input.value = p.fields[key] ?? '';
       input.addEventListener('input', () => apply(edit.setField(P(), key, input.value)));
-      return field(`${label} (reference name; empty for none)`, input);
+      return kvRow(label, input);
     });
-    const filter = h('textarea', { rows: '3', spellcheck: 'false' });
+    return h(
+      'section',
+      { class: 'group' },
+      h('h3', {}, 'Fields'),
+      h(
+        'p',
+        { class: 'hint' },
+        'Reference names, as on the server. Leave a field empty if the server does not have it.',
+      ),
+      h('div', { class: 'kv' }, ...rows),
+    );
+  }
+
+  function filterSection(p: Profile): HTMLElement {
+    const filter = h('textarea', { rows: '3', spellcheck: 'false', 'aria-label': 'WIQL filter' });
     filter.value = p.wiql_filter;
     filter.addEventListener('input', () => apply(edit.setFilter(P(), filter.value)));
     return h(
       'section',
       { class: 'group' },
-      h('h3', {}, 'Fields and filter'),
-      ...inputs,
-      field('WIQL filter', filter, 'Extra condition joined with AND to the generated WHERE clause. Empty for none.'),
+      h('h3', {}, 'WIQL filter'),
+      h('p', { class: 'hint' }, 'Extra condition joined with AND to the generated WHERE clause. Empty for none.'),
+      filter,
     );
   }
 
   function ioSection(): HTMLElement {
-    const ta = h('textarea', { rows: '6', spellcheck: 'false' });
+    const ta = h('textarea', { rows: '6', spellcheck: 'false', 'aria-label': 'Profile JSON' });
     ta.value = ioText;
     ta.addEventListener('input', () => (ioText = ta.value));
     const exp = button('Export JSON', () => {
@@ -431,13 +461,7 @@ export function openProfile(opts: ProfileOptions = {}): void {
         note('error', e instanceof Error ? e.message : String(e));
       }
     });
-    return h(
-      'section',
-      { class: 'group' },
-      h('h3', {}, 'Export and import'),
-      field('Profile JSON', ta),
-      h('div', { class: 'row' }, exp, dl, imp),
-    );
+    return h('section', { class: 'stack' }, ta, h('div', { class: 'row' }, exp, dl, imp));
   }
 
   function note(kind: 'error' | 'info', text: string): void {
@@ -454,9 +478,14 @@ export function openProfile(opts: ProfileOptions = {}): void {
       levelsSection(p),
       typesSection(p),
       statesSection(p),
-      linksSection(p),
-      fieldsSection(p),
-      ioSection(),
+      fold(
+        'advanced',
+        'Advanced: link names, field names, WIQL filter',
+        linksSection(p),
+        fieldsSection(p),
+        filterSection(p),
+      ),
+      fold('io', 'Export and import JSON', ioSection()),
     ];
   }
 
