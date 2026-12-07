@@ -1,4 +1,4 @@
-# Release workflow, Windows `build` job: signs one file with the same command Tauri uses,
+# Release workflow, `build-windows` jobs (steps in build.yml): signs one file with the same command Tauri uses,
 # read from the config that windows-sign-setup.ps1 wrote.
 # Usage: windows-sign-file.ps1 <file>. Env: SIGN_CONFIG.
 param([Parameter(Mandatory)][string]$File)

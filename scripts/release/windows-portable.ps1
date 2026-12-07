@@ -1,4 +1,4 @@
-# Release workflow, Windows `build` job: checks the signatures when signing is on,
+# Release workflow, `build-windows` jobs (steps in build.yml): checks the signatures when signing is on,
 # then makes the portable zip in release-assets/.
 # Env: TARGET, ARCH, VERSION, WINDOWS_SIGN (true|false), RUNNER_TEMP.
 $ErrorActionPreference = 'Stop'

@@ -1,4 +1,4 @@
-# Release workflow, Windows `build` job: fetches Microsoft's Artifact Signing dlib and writes
+# Release workflow, `build-windows` jobs (steps in build.yml): fetches Microsoft's Artifact Signing dlib and writes
 # the metadata file and the Tauri config that make `tauri bundle` sign with signtool.
 # Needs no Azure access: signtool authenticates later through the Azure CLI session of `azure/login`.
 # Exports SIGN_CONFIG.

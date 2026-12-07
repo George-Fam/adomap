@@ -17,11 +17,11 @@ What the run does:
 
 1. `check`: runs `scripts/ci-checks.sh`.
 2. `prepare`: computes the version, fails if it is lower than the current one or if tag `vX.Y.Z` exists, runs `scripts/bump-version.sh`, checks that only the version lines changed, commits `chore(release): vX.Y.Z` and pushes it to `main`.
-3. `build`: five jobs build that commit and upload the packages as workflow artifacts.
+3. `build-windows` (2 jobs) and `build-other` (3 jobs): build that commit and upload the packages as workflow artifacts. The build steps are in `.github/workflows/build.yml`, which both call.
 4. `attest`: creates the build attestation for the 11 packages.
 5. `release`: only if everything before passed. Checks that exactly the 11 expected files are there, then creates tag `vX.Y.Z` on the bump commit and publishes the release with generated notes.
 
-Jobs that run dependency code (`check`, `build`) have a read-only token and cannot attest. Jobs that can push, attest or publish (`prepare`, `attest`, `release`) run no dependency code. Keep it that way when changing the workflow.
+Jobs that run dependency code (`check`, `build-windows`, `build-other`) have a read-only token: they cannot push, attest or publish. The `build-windows` jobs can also request a GitHub OIDC token, which signing needs; Azure accepts it only from the `release` environment. `check` and `build-other` hold no OIDC permission. Jobs that can push, attest or publish (`prepare`, `attest`, `release`) run no dependency code. Keep it that way when changing the workflow.
 
 The build jobs cache compiled Rust dependencies between runs (GitHub drops a cache unused for 7 days). A cache written by a compromised dependency on `main` could carry over into later builds; if that is ever suspected, delete the repository's Actions caches before releasing. The signing tool is installed fresh every time and never comes from a cache. A release takes about 15 to 20 minutes.
 
@@ -71,7 +71,7 @@ Windows packages are signed with Azure Artifact Signing when the repository vari
 
 The Windows job compiles first with no Azure access. It then logs in to Azure with GitHub OIDC (`azure/login`, no client secret), runs `tauri bundle` with a `signCommand` that calls `signtool` from the Windows SDK with Microsoft's Artifact Signing dlib (NuGet package `Microsoft.ArtifactSigning.Client`), and logs out and deletes the Azure CLI token cache right after, even if bundling failed. The dlib only uses the Azure CLI login; every other credential type is excluded in its metadata file. It signs the app executable and the NSIS installer and uninstaller, then the portable executable. The job then fails unless the executable and the installer have a valid signature. The dlib is downloaded fresh on every run, never from a cache, with a pinned version and SHA-256 (`scripts/release/windows-sign-setup.ps1`). Local builds are never signed.
 
-GitHub cannot give a permission to one matrix leg only, so every `build` job may request an OIDC token. Azure accepts only a token from the `release` environment, which only the signed Windows build gets.
+Only the `build-windows` jobs may request an OIDC token (`id-token: write`); `build-other` has no OIDC permission. GitHub cannot give a permission to one matrix leg only, so the Windows and the other builds are separate jobs that call the same `build.yml`. `build.yml` declares no permissions and gets those of the calling job. Azure accepts only a token from the `release` environment, which only the signed Windows build gets. `build.yml` sets that environment on its own job, so the environment's secrets reach that job only.
 
 One-time setup, in this order:
 
