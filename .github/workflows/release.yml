@@ -121,6 +121,10 @@ jobs:
             target: aarch64-pc-windows-msvc
             bundles: nsis
     uses: ./.github/workflows/build.yml
+    # A called workflow sees only the secrets its caller passes, even when it sets the
+    # environment itself. The repository has no repository-level secrets, so this passes
+    # nothing but the `release` environment's AZURE_CLIENT_ID and AZURE_TENANT_ID.
+    secrets: inherit
     with:
       name: ${{ matrix.name }}
       os: ${{ matrix.os }}
