@@ -90,6 +90,7 @@ npm run bindings   # regenerate src/api/generated after changing a Rust DTO
 ```
 
 Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Security: see [SECURITY.md](SECURITY.md).
 
 ## Never commit real data
 
