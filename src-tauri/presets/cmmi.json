@@ -34,32 +34,27 @@
   "types": [
     {
       "name": "Epic",
-      "color": "FF7B00",
+      "color": "E06C00",
       "states": [
         {
           "name": "Proposed",
           "category": "proposed",
-          "color": ""
+          "color": "b2b2b2"
         },
         {
           "name": "Active",
           "category": "in_progress",
-          "color": ""
+          "color": "007acc"
         },
         {
           "name": "Resolved",
-          "category": "resolved",
-          "color": ""
+          "category": "in_progress",
+          "color": "007acc"
         },
         {
           "name": "Closed",
           "category": "completed",
-          "color": ""
-        },
-        {
-          "name": "Removed",
-          "category": "removed",
-          "color": ""
+          "color": "339933"
         }
       ]
     },
@@ -70,79 +65,74 @@
         {
           "name": "Proposed",
           "category": "proposed",
-          "color": ""
+          "color": "b2b2b2"
         },
         {
           "name": "Active",
           "category": "in_progress",
-          "color": ""
+          "color": "007acc"
         },
         {
           "name": "Resolved",
-          "category": "resolved",
-          "color": ""
+          "category": "in_progress",
+          "color": "007acc"
         },
         {
           "name": "Closed",
           "category": "completed",
-          "color": ""
-        },
-        {
-          "name": "Removed",
-          "category": "removed",
-          "color": ""
+          "color": "339933"
         }
       ]
     },
     {
       "name": "Requirement",
-      "color": "009CCC",
+      "color": "0098C7",
       "states": [
         {
           "name": "Proposed",
           "category": "proposed",
-          "color": ""
+          "color": "b2b2b2"
         },
         {
           "name": "Active",
           "category": "in_progress",
-          "color": ""
+          "color": "007acc"
         },
         {
           "name": "Resolved",
-          "category": "resolved",
-          "color": ""
+          "category": "in_progress",
+          "color": "007acc"
         },
         {
           "name": "Closed",
           "category": "completed",
-          "color": ""
+          "color": "339933"
         }
       ]
     },
     {
       "name": "Task",
-      "color": "F2CB1D",
+      "color": "A4880A",
       "states": [
         {
           "name": "Proposed",
           "category": "proposed",
-          "color": ""
+          "color": "b2b2b2"
         },
         {
           "name": "Active",
           "category": "in_progress",
-          "color": ""
+          "color": "007acc"
         },
         {
           "name": "Resolved",
-          "category": "resolved",
-          "color": ""
+          "category": "in_progress",
+          "color": "007acc"
         },
         {
           "name": "Closed",
           "category": "completed",
-          "color": ""
+          "color": "339933"
         }
       ]
     },
@@ -153,29 +143,193 @@
         {
           "name": "Proposed",
           "category": "proposed",
-          "color": ""
+          "color": "b2b2b2"
         },
         {
           "name": "Active",
           "category": "in_progress",
-          "color": ""
+          "color": "007acc"
         },
         {
           "name": "Resolved",
           "category": "resolved",
-          "color": ""
+          "color": "ff9d00"
         },
         {
           "name": "Closed",
           "category": "completed",
-          "color": ""
+          "color": "339933"
+        }
+      ]
+    },
+    {
+      "name": "Issue",
+      "color": "B4009E",
+      "states": [
+        {
+          "name": "Proposed",
+          "category": "proposed",
+          "color": "b2b2b2"
+        },
+        {
+          "name": "Active",
+          "category": "in_progress",
+          "color": "007acc"
+        },
+        {
+          "name": "Resolved",
+          "category": "resolved",
+          "color": "ff9d00"
+        },
+        {
+          "name": "Closed",
+          "category": "completed",
+          "color": "339933"
+        }
+      ]
+    },
+    {
+      "name": "Change Request",
+      "color": "B4009E",
+      "states": [
+        {
+          "name": "Proposed",
+          "category": "proposed",
+          "color": "b2b2b2"
+        },
+        {
+          "name": "Active",
+          "category": "in_progress",
+          "color": "007acc"
+        },
+        {
+          "name": "Resolved",
+          "category": "resolved",
+          "color": "ff9d00"
+        },
+        {
+          "name": "Closed",
+          "category": "completed",
+          "color": "339933"
+        }
+      ]
+    },
+    {
+      "name": "Review",
+      "color": "B4009E",
+      "states": [
+        {
+          "name": "Active",
+          "category": "in_progress",
+          "color": "007acc"
+        },
+        {
+          "name": "Resolved",
+          "category": "resolved",
+          "color": "ff9d00"
+        },
+        {
+          "name": "Closed",
+          "category": "completed",
+          "color": "339933"
+        }
+      ]
+    },
+    {
+      "name": "Risk",
+      "color": "B4009E",
+      "states": [
+        {
+          "name": "Proposed",
+          "category": "proposed",
+          "color": "b2b2b2"
+        },
+        {
+          "name": "Active",
+          "category": "in_progress",
+          "color": "007acc"
+        },
+        {
+          "name": "Resolved",
+          "category": "resolved",
+          "color": "ff9d00"
+        },
+        {
+          "name": "Closed",
+          "category": "completed",
+          "color": "339933"
+        }
+      ]
+    },
+    {
+      "name": "Test Case",
+      "color": "004B50",
+      "states": [
+        {
+          "name": "Design",
+          "category": "proposed",
+          "color": "b2b2b2"
+        },
+        {
+          "name": "Ready",
+          "category": "in_progress",
+          "color": "007acc"
+        },
+        {
+          "name": "Closed",
+          "category": "completed",
+          "color": "339933"
+        }
+      ]
+    },
+    {
+      "name": "Test Plan",
+      "color": "004B50",
+      "states": [
+        {
+          "name": "Active",
+          "category": "in_progress",
+          "color": "007acc"
+        },
+        {
+          "name": "Inactive",
+          "category": "completed",
+          "color": "339933"
+        }
+      ]
+    },
+    {
+      "name": "Test Suite",
+      "color": "004B50",
+      "states": [
+        {
+          "name": "In Planning",
+          "category": "in_progress",
+          "color": "007acc"
+        },
+        {
+          "name": "In Progress",
+          "category": "in_progress",
+          "color": "007acc"
+        },
+        {
+          "name": "Completed",
+          "category": "completed",
+          "color": "339933"
         }
       ]
     }
   ],
   "hidden_types": [
     "Task",
-    "Bug"
+    "Bug",
+    "Issue",
+    "Change Request",
+    "Review",
+    "Risk",
+    "Test Case",
+    "Test Plan",
+    "Test Suite"
   ],
   "hidden_states": [],
   "links": {
