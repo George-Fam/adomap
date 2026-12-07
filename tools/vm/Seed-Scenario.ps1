@@ -12,8 +12,8 @@
   The PAT is read from the environment variable named by -PatEnvVar (default
   ADO_SEED_PAT). It is never printed or written to disk.
 
-  NOT RUN against a real server by its author. The REST shapes follow the
-  public docs for api-version 7.1; check them against the server you install.
+  Run once against Azure DevOps Server 25H2 with api-version 7.1 (see README.md,
+  section 8). Check the REST shapes again on another release.
 
 .PARAMETER ServerUrl
   Collection URL, e.g. https://ado-test.example.com/DefaultCollection
@@ -89,11 +89,19 @@ $processId = $process.typeId
 $pbase = "$base/_apis/work/processes/$processId"
 
 # Work item types and states.
+# A system type (customization "system") cannot take new states or fields: the process needs an
+# inherited copy first (POST workitemtypes with inheritsFrom). Verified on Azure DevOps Server 25H2.
+function Find-Type($types, [string] $name) {
+  $m = @($types | Where-Object { $_.name -eq $name })
+  $own = @($m | Where-Object { $_.customization -ne 'system' })
+  if ($own.Count) { return $own[0] }
+  if ($m.Count) { return $m[0] }
+  return $null
+}
 $existingTypes = (Invoke-Ado GET "$pbase/workitemtypes").value
 foreach ($t in $s.process.types) {
-  $ref = $t.referenceName
+  $found = Find-Type $existingTypes $t.name
   if ($t.custom) {
-    $found = $existingTypes | Where-Object { $_.name -eq $t.name }
     if ($found) { $ref = $found.referenceName }
     else {
       Write-Host "Creating type $($t.name)"
@@ -103,24 +111,41 @@ foreach ($t in $s.process.types) {
       $ref = $created.referenceName
     }
   }
+  elseif ($found -and $found.customization -ne 'system') { $ref = $found.referenceName }
+  else {
+    Write-Host "Inheriting type $($t.name)"
+    $created = Invoke-Ado POST "$pbase/workitemtypes" @{
+      inheritsFrom = $t.referenceName; color = $t.color; isDisabled = $false
+      icon = $(if ($found -and $found.icon) { $found.icon } else { 'icon_clipboard' })
+    }
+    $ref = $created.referenceName
+  }
   $states = (Invoke-Ado GET "$pbase/workitemtypes/$ref/states").value
-  $order = 1
   foreach ($st in $t.states) {
     # Add only states the type does not already have (system states are inherited).
     if (-not ($states | Where-Object { $_.name -eq $st.name })) {
       Write-Host "  Adding state $($st.name) to $($t.name)"
       [void](Invoke-Ado POST "$pbase/workitemtypes/$ref/states" @{
-        name = $st.name; color = $st.color; stateCategory = $st.category; order = $order
+        # No order: the scenario index can break the server's rule that states follow the
+        # category order (VS403085) once inherited states are counted. The server places it.
+        name = $st.name; color = $st.color; stateCategory = $st.category
       })
     }
-    $order++
   }
 }
 
-# Portfolio level (custom backlog behavior) and requirement-level membership.
-# UNVERIFIED: the "inherits" value of a custom portfolio behavior. Check
-# GET .../behaviors on your server and adjust if the call is rejected.
+# Portfolio level (custom backlog behavior) and requirement-level membership. On 25H2 the
+# custom level inherits System.PortfolioBacklogBehavior and lands above Epics (rank 50); the
+# requirement level is System.RequirementBacklogBehavior.
 $behaviors = (Invoke-Ado GET "$pbase/behaviors").value
+# Adding a type to a level is a POST (PUT answers 405), and fails if it is already there.
+function Add-TypeBehavior([string] $typeRef, [string] $behaviorRef, [bool] $isDefault) {
+  $have = (Invoke-Ado GET "$pbase/workitemtypesbehaviors/$typeRef/behaviors").value
+  if ($have | Where-Object { $_.behavior.id -eq $behaviorRef }) { return }
+  [void](Invoke-Ado POST "$pbase/workitemtypesbehaviors/$typeRef/behaviors" @{
+    behavior = @{ id = $behaviorRef }; isDefault = $isDefault; isLegacyDefault = $false
+  })
+}
 $allTypes = (Invoke-Ado GET "$pbase/workitemtypes").value
 $customNames = @($s.process.types | Where-Object { $_.custom } | ForEach-Object { $_.name })
 foreach ($level in $s.process.backlogs.portfolio) {
@@ -135,19 +160,15 @@ foreach ($level in $s.process.backlogs.portfolio) {
     }
   }
   foreach ($tn in $customHere) {
-    $ty = $allTypes | Where-Object { $_.name -eq $tn }
-    [void](Invoke-Ado PUT "$pbase/workitemtypesbehaviors/$($ty.referenceName)/behaviors" @{
-      behavior = @{ id = $b.referenceName }; isDefault = $true; isLegacyDefault = $false
-    })
+    $ty = Find-Type $allTypes $tn
+    Add-TypeBehavior $ty.referenceName $b.referenceName $true
   }
 }
 foreach ($tn in $s.process.backlogs.requirement.types) {
   if ($customNames -notcontains $tn) { continue }
-  $ty = $allTypes | Where-Object { $_.name -eq $tn }
+  $ty = Find-Type $allTypes $tn
   if ($ty) {
-    [void](Invoke-Ado PUT "$pbase/workitemtypesbehaviors/$($ty.referenceName)/behaviors" @{
-      behavior = @{ id = 'Microsoft.RequirementBacklogBehavior' }; isDefault = $false; isLegacyDefault = $false
-    })
+    Add-TypeBehavior $ty.referenceName 'System.RequirementBacklogBehavior' $false
   }
 }
 
@@ -163,7 +184,6 @@ $optionalFields = [ordered]@{
 
 # Custom fields (reference names starting with Custom.), created if missing, then added to
 # every type of the scenario, as are the system fields holding optional values.
-# UNVERIFIED: these calls follow the public docs from memory.
 $serverFields = (Invoke-Ado GET "$base/_apis/wit/fields").value
 $customFields = @($s.process.fields | Where-Object { $_.referenceName -like 'Custom.*' })
 $systemOptional = @($optionalFields.Values | Where-Object { $_ -notlike 'Custom.*' } |
@@ -176,7 +196,7 @@ foreach ($f in ($customFields + $systemOptional)) {
     })
   }
   foreach ($t in $s.process.types) {
-    $ty = $allTypes | Where-Object { $_.name -eq $t.name }
+    $ty = Find-Type $allTypes $t.name
     if (-not $ty) { continue }
     try {
       [void](Invoke-Ado POST "$pbase/workitemtypes/$($ty.referenceName)/fields" @{
@@ -190,7 +210,7 @@ foreach ($f in ($customFields + $systemOptional)) {
 # Fields each type has after the above, so an optional value is set only where it can be.
 $typeFields = @{}
 foreach ($t in $s.process.types) {
-  $ty = $allTypes | Where-Object { $_.name -eq $t.name }
+  $ty = Find-Type $allTypes $t.name
   if (-not $ty) { continue }
   $typeFields[$t.name] = @((Invoke-Ado GET "$pbase/workitemtypes/$($ty.referenceName)/fields").value |
     ForEach-Object { $_.referenceName })
@@ -215,6 +235,16 @@ if (-not $proj) {
   }
 }
 $pjBase = "$base/$([uri]::EscapeDataString($s.project))"
+
+# Team backlogs: a new team shows only Features and Stories (Epics and a new custom portfolio
+# level start hidden), and the app leaves hidden levels out. Show every level, as in the scenario.
+$teamBase = "$pjBase/$([uri]::EscapeDataString($s.team))"
+$cfg = Invoke-Ado GET "$teamBase/_apis/work/backlogconfiguration"
+$vis = @{}
+foreach ($pb in $cfg.portfolioBacklogs) { $vis[$pb.id] = $true }
+$vis[$cfg.requirementBacklog.id] = $true
+Write-Host "Showing team backlogs: $(($cfg.portfolioBacklogs | ForEach-Object { $_.name }) -join ', ')"
+[void](Invoke-Ado PATCH "$teamBase/_apis/work/teamsettings" @{ backlogVisibilities = $vis })
 
 # Iterations (direct children of the project root).
 foreach ($it in $s.iterations) {
