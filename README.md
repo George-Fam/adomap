@@ -4,6 +4,42 @@ A read-only desktop app (Tauri 2: Rust backend, TypeScript page) that shows the 
 
 **Status: early release.** The Azure DevOps adapter (process detection and fetch), the settings and profile dialogs and the views (map, table, roadmap, waves, rollup, blockers, attention, sprint) are implemented. Personal access token authentication has been verified against a real server. Windows integrated authentication (NTLM/Kerberos) is not implemented yet.
 
+## First run
+
+On first launch the app opens the "Connect to Azure DevOps Server" dialog. It is also under **Settings**.
+
+1. Enter the **Server URL**, including any virtual directory, for example `https://tfs.example.com/tfs`.
+2. Enter the **Collection** (default `DefaultCollection`) and the **Project**.
+3. Leave **Authentication** on "Personal access token". Windows integrated is listed as experimental and is not implemented yet.
+4. Leave **API version** at `7.1`, or set the one your server supports. The app probes lower versions (7.0, 6.0, 5.0) if the server rejects it.
+5. Paste your token into **Token** and choose **Save**. The token goes to the system keyring only. "Forget token" removes it.
+6. Plain HTTP needs the **Allow plain HTTP** box. It sends the token unencrypted. Use it only on a network you trust.
+
+Then open **Profile**. The profile tells adomap which work item types, states and links to use.
+
+- **Detect process** reads them from the server.
+- **Load preset** starts from a bundled preset.
+- Review the result, edit it and save.
+
+Settings and the profile can be changed later from the toolbar.
+
+## Personal access token
+
+Create the token in the web portal of your server, under your user settings. Give it these scopes:
+
+- **Work Items (Read)**: the only scope the app needs. It never needs write scopes.
+
+A planned project list may also need **Project and Team (Read)**. This README will say so when it ships.
+
+## Internal CA
+
+The app always verifies TLS. There is no option to ignore certificate errors.
+
+Two routes work for a server behind an internal CA:
+
+- Install the CA certificate in the operating system trust store. The app uses that store.
+- Or save the CA certificate as a PEM file and set its path in **Settings**, field "CA certificate (PEM file path)" (`ca_cert_path`). The app trusts it in addition to the OS store.
+
 ## Goals
 
 - Works with any self-hosted Azure DevOps Server, including custom processes (custom work item types and states).
@@ -52,6 +88,8 @@ npm test           # vitest, then cargo test
 npm run lint && npm run typecheck
 npm run bindings   # regenerate src/api/generated after changing a Rust DTO
 ```
+
+Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Never commit real data
 
