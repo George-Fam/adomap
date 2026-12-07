@@ -135,3 +135,52 @@ textarea {
 [hidden] {
   display: none !important;
 }
+.ptable {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin-top: 0.3rem;
+}
+.ptable th,
+.ptable td {
+  padding: 0.2rem 0.4rem;
+  text-align: left;
+  vertical-align: middle;
+}
+.ptable thead th {
+  font-size: 0.85em;
+  font-weight: normal;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.ptable tbody th {
+  font-weight: normal;
+}
+.ptable .c {
+  text-align: center;
+}
+.ptable .col-pick {
+  width: 12rem;
+}
+.ptable .col-check {
+  width: 6rem;
+}
+.ptable tr.sub th {
+  padding-left: 1.5rem;
+  color: var(--muted);
+}
+.ptable td select {
+  width: 100%;
+}
+.ptable tbody th {
+  overflow-wrap: anywhere;
+}
+button.link {
+  align-self: flex-start;
+  margin-top: 0.3rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 0.85em;
+}

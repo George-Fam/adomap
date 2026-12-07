@@ -16,6 +16,8 @@ export function openProfile(opts: ProfileOptions = {}): void {
   let presets: Profile[] | null = null;
   let message: { kind: 'error' | 'info'; text: string } | null = null;
   let ioText = '';
+  /** View state kept across re-renders: whether categories show per type. */
+  const ui = { perType: false };
 
   const dlg = h('dialog', { class: 'dialog wide', 'aria-labelledby': 'profile-title' });
   const body = h('div', { class: 'form' });
@@ -231,39 +233,127 @@ export function openProfile(opts: ProfileOptions = {}): void {
     return sec;
   }
 
-  function statesSection(p: Profile): HTMLElement {
-    const sec = h('section', { class: 'group' }, h('h3', {}, 'States and categories'));
-    p.types.forEach((t, ti) => {
-      sec.append(h('h4', {}, t.name));
-      t.states.forEach((st, si) => {
-        const cat = select(
-          edit.STATE_CATEGORIES.map((c): [string, string] => [c, c.replace('_', ' ')]),
-          st.category,
-        );
-        cat.setAttribute('aria-label', `Category of state ${st.name || si + 1} in ${t.name}`);
-        cat.addEventListener('change', () => apply(edit.setStateCategory(P(), ti, si, cat.value as StateCategory)));
-        const rm = button('Remove', () => {
-          apply(edit.removeState(P(), ti, si));
-          render();
-        });
-        rm.setAttribute('aria-label', `Remove state ${st.name || si + 1} from ${t.name}`);
-        const name = textInput(
-          `State ${si + 1} of ${t.name}`,
-          st.name,
-          (v) => apply(edit.renameState(P(), ti, si, v)),
-          'State name',
-        );
-        name.addEventListener('change', render);
-        sec.append(h('div', { class: 'row' }, name, cat, rm));
-      });
-      sec.append(
-        button(`Add state to ${t.name}`, () => {
-          apply(edit.addState(P(), ti));
-          render();
-        }),
-      );
+  function checkbox(label: string, checked: boolean, on: (v: boolean) => Profile): HTMLInputElement {
+    const cb = h('input', { type: 'checkbox', 'aria-label': label });
+    cb.checked = checked;
+    cb.addEventListener('change', () => {
+      apply(on(cb.checked));
+      render();
     });
-    return sec;
+    return cb;
+  }
+
+  /** Same column widths in the types and states tables, so their columns line up. */
+  const cols = (): HTMLElement =>
+    h(
+      'colgroup',
+      {},
+      h('col'),
+      h('col', { class: 'col-pick' }),
+      h('col', { class: 'col-check' }),
+      h('col', { class: 'col-check' }),
+    );
+
+  const categoryOpts = edit.STATE_CATEGORIES.map((c): [string, string] => {
+    const label = c.replace('_', ' ');
+    return [c, label.charAt(0).toUpperCase() + label.slice(1)];
+  });
+
+  function statesSection(p: Profile): HTMLElement {
+    const allTypes = p.types.length;
+    const rows = edit.stateRows(p);
+    const body = h('tbody');
+    // Mixed rows always show their types; this opens the others too. Hidden when no state is shared.
+    const perTypeToggle = rows.some((r) => r.uses.length > 1)
+      ? button(ui.perType ? 'Same category for all types' : 'Set categories per type', () => {
+          ui.perType = !ui.perType;
+          render();
+        })
+      : null;
+    perTypeToggle?.classList.add('link');
+    perTypeToggle?.setAttribute('aria-expanded', String(ui.perType));
+    for (const row of rows) {
+      const cats = new Set(row.uses.map((u) => u.category));
+      const mixed = cats.size > 1;
+      const cat = select(
+        mixed ? [['', 'Mixed'], ...categoryOpts] : categoryOpts,
+        mixed ? '' : (row.uses[0]?.category ?? ''),
+      );
+      cat.setAttribute('aria-label', `Category of ${row.name}`);
+      cat.addEventListener('change', () => {
+        if (cat.value === '') return;
+        apply(edit.setCategoryByName(P(), row.name, cat.value as StateCategory));
+        render();
+      });
+      const open = mixed || ui.perType;
+      const label = h('th', { scope: 'row' }, row.name);
+      if (row.uses.length < allTypes) {
+        label.append(h('span', { class: 'muted' }, ` (${row.uses.map((u) => u.type).join(', ')})`));
+      }
+      const catCell = h('td', {}, cat);
+      body.append(
+        h(
+          'tr',
+          {},
+          label,
+          catCell,
+          h(
+            'td',
+            { class: 'c' },
+            checkbox(`Hide ${row.name}`, p.hidden_states.includes(row.name), (v) =>
+              edit.setStateHidden(P(), row.name, v),
+            ),
+          ),
+          h(
+            'td',
+            { class: 'c' },
+            checkbox(`${row.name} means blocked`, p.blocked_states.includes(row.name), (v) =>
+              edit.setBlockedState(P(), row.name, v),
+            ),
+          ),
+        ),
+      );
+      if (open && row.uses.length > 1) {
+        for (const u of row.uses) {
+          const one = select(categoryOpts, u.category);
+          one.setAttribute('aria-label', `Category of ${row.name} in ${u.type}`);
+          one.addEventListener('change', () => {
+            apply(edit.setStateCategory(P(), u.t, u.s, one.value as StateCategory));
+            render();
+          });
+          body.append(h('tr', { class: 'sub' }, h('th', { scope: 'row' }, u.type), h('td', {}, one), h('td'), h('td')));
+        }
+      }
+    }
+    return h(
+      'section',
+      { class: 'group' },
+      h('h3', {}, 'States'),
+      h(
+        'p',
+        { class: 'hint' },
+        'Names come from the server. The category decides what counts as not started, in progress, done or removed.',
+      ),
+      h(
+        'table',
+        { class: 'ptable' },
+        cols(),
+        h(
+          'thead',
+          {},
+          h(
+            'tr',
+            {},
+            h('th', { scope: 'col' }, 'State'),
+            h('th', { scope: 'col' }, 'Category'),
+            h('th', { scope: 'col', class: 'c' }, 'Hidden'),
+            h('th', { scope: 'col', class: 'c' }, 'Blocked'),
+          ),
+        ),
+        body,
+      ),
+      perTypeToggle,
+    );
   }
 
   /** Optional field inputs: key, label, placeholder (an example reference name only). */
@@ -354,16 +444,14 @@ export function openProfile(opts: ProfileOptions = {}): void {
         (n, v) => edit.setTypeHidden(P(), n, v),
         'Detection hides the types the closest preset hides (such as Task). Untick a type here to show it.',
       ),
-      checks('Hidden states', edit.allStateNames(p), p.hidden_states, (n, v) => edit.setStateHidden(P(), n, v)),
-      checks('Blocked states', edit.allStateNames(p), p.blocked_states, (n, v) => edit.setBlockedState(P(), n, v)),
       checks(
         'Dependency types',
         p.types.map((t) => t.name),
         p.dependency_types,
         (n, v) => edit.setDependencyType(P(), n, v),
       ),
-      linksSection(p),
       statesSection(p),
+      linksSection(p),
       fieldsSection(p),
       ioSection(),
     ];

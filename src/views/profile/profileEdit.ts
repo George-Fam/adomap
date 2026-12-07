@@ -44,10 +44,6 @@ export function unassignedTypes(p: Profile): string[] {
   return p.types.map((t) => t.name).filter((n) => !used.has(n));
 }
 
-export function allStateNames(p: Profile): string[] {
-  return [...new Set(p.types.flatMap((t) => t.states.map((s) => s.name)))];
-}
-
 const toggle = (list: string[], v: string, on: boolean): string[] =>
   on ? (list.includes(v) ? list : [...list, v]) : list.filter((x) => x !== v);
 
@@ -128,32 +124,39 @@ export function removeDependencyLink(p: Profile, i: number): Profile {
   return edited({ ...p, links: { ...p.links, dependencies: p.links.dependencies.filter((_, k) => k !== i) } });
 }
 
-const mapState = (
-  p: Profile,
-  t: number,
-  fn: (s: Profile['types'][number]['states'], t: Profile['types'][number]) => Profile['types'][number]['states'],
-): Profile => edited({ ...p, types: p.types.map((d, k) => (k === t ? { ...d, states: fn(d.states, d) } : d)) });
-
-/** Renames a state; the name in the hidden and blocked lists follows when no other type uses the old name. */
-export function renameState(p: Profile, t: number, s: number, name: string): Profile {
-  const old = p.types[t]?.states[s]?.name;
-  if (old === undefined) return p;
-  const next = mapState(p, t, (states) => states.map((d, k) => (k === s ? { ...d, name } : d)));
-  if (allStateNames(next).includes(old)) return next;
-  const swap = (l: string[]): string[] => l.map((x) => (x === old ? name : x));
-  return { ...next, hidden_states: swap(next.hidden_states), blocked_states: swap(next.blocked_states) };
-}
-
+/** Sets the category of state `s` of type `t` only. */
 export function setStateCategory(p: Profile, t: number, s: number, category: StateCategory): Profile {
-  return mapState(p, t, (states) => states.map((d, k) => (k === s ? { ...d, category } : d)));
+  const types = p.types.map((d, k) =>
+    k === t ? { ...d, states: d.states.map((st, j) => (j === s ? { ...st, category } : st)) } : d,
+  );
+  return edited({ ...p, types });
 }
 
-export function addState(p: Profile, t: number): Profile {
-  return mapState(p, t, (states) => [...states, { name: '', category: 'proposed', color: '' }]);
+/** Sets the category of every state with this name, in every type. */
+export function setCategoryByName(p: Profile, name: string, category: StateCategory): Profile {
+  const types = p.types.map((d) => ({
+    ...d,
+    states: d.states.map((st) => (st.name === name ? { ...st, category } : st)),
+  }));
+  return edited({ ...p, types });
 }
 
-export function removeState(p: Profile, t: number, s: number): Profile {
-  return mapState(p, t, (states) => states.filter((_, k) => k !== s));
+/** One row per distinct state name: the types that have it and their categories, in profile order. */
+export interface StateRow {
+  name: string;
+  uses: Array<{ type: string; t: number; s: number; category: StateCategory }>;
+}
+
+export function stateRows(p: Profile): StateRow[] {
+  const rows = new Map<string, StateRow>();
+  p.types.forEach((d, t) =>
+    d.states.forEach((st, s) => {
+      const row = rows.get(st.name) ?? { name: st.name, uses: [] };
+      row.uses.push({ type: d.name, t, s, category: st.category });
+      rows.set(st.name, row);
+    }),
+  );
+  return [...rows.values()];
 }
 
 const CORE_FIELDS = ['id', 'project', 'title', 'item_type', 'state', 'iteration', 'tags', 'assignee'] as const;
