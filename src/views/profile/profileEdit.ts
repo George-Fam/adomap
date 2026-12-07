@@ -39,11 +39,6 @@ export function moveType(p: Profile, type: string, to: number | null): Profile {
   return edited({ ...p, levels });
 }
 
-export function unassignedTypes(p: Profile): string[] {
-  const used = new Set(p.levels.flatMap((l) => l.types));
-  return p.types.map((t) => t.name).filter((n) => !used.has(n));
-}
-
 const toggle = (list: string[], v: string, on: boolean): string[] =>
   on ? (list.includes(v) ? list : [...list, v]) : list.filter((x) => x !== v);
 

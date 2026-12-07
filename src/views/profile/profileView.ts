@@ -83,39 +83,22 @@ export function openProfile(opts: ProfileOptions = {}): void {
     render();
   }
 
+  /** Level names and order. Which type sits on which level is set in the types table. */
   function levelsSection(p: Profile): HTMLElement {
     const sec = h('section', { class: 'group' }, h('h3', {}, 'Levels (top-down)'));
-    const levelOpts: Array<[string, string]> = [
-      ['', 'Move to…'],
-      ...p.levels.map((l, i): [string, string] => [String(i), l.name]),
-    ];
-    const moveSel = (type: string, from: number | null): HTMLSelectElement => {
-      const s = select(
-        [...levelOpts, ['none', 'Unassigned'] as [string, string]].filter(
-          ([v]) => v !== (from === null ? 'none' : String(from)),
-        ),
-        '',
-      );
-      s.setAttribute('aria-label', `Move ${type} to level`);
-      s.addEventListener('change', () => {
-        if (s.value === '') return;
-        apply(edit.moveType(P(), type, s.value === 'none' ? null : Number(s.value)));
-        render();
-      });
-      return s;
-    };
+    const list = h('div', { class: 'levels' });
     p.levels.forEach((lv, i) => {
       const name = h('input', { type: 'text', 'aria-label': `Name of level ${i + 1}` });
       name.value = lv.name;
       name.addEventListener('input', () => apply(edit.renameLevel(P(), i, name.value)));
       name.addEventListener('change', render);
-      const up = button('Up', () => {
+      const up = button('↑', () => {
         apply(edit.moveLevel(P(), i, -1));
         render();
       });
       up.disabled = i === 0;
       up.setAttribute('aria-label', `Move level ${lv.name} up`);
-      const down = button('Down', () => {
+      const down = button('↓', () => {
         apply(edit.moveLevel(P(), i, 1));
         render();
       });
@@ -126,48 +109,101 @@ export function openProfile(opts: ProfileOptions = {}): void {
         render();
       });
       rm.disabled = lv.types.length > 0;
+      rm.title = lv.types.length > 0 ? 'Move its types to another level first.' : '';
       rm.setAttribute('aria-label', `Remove level ${lv.name}`);
-      const types = h('ul', { class: 'chips' });
-      for (const t of lv.types) types.append(h('li', {}, h('span', {}, t), moveSel(t, i)));
-      sec.append(h('div', { class: 'level' }, h('div', { class: 'row' }, name, up, down, rm), types));
+      list.append(h('div', { class: 'row' }, name, up, down, rm));
     });
     sec.append(
+      list,
       button('Add level', () => {
         apply(edit.addLevel(P()));
         render();
       }),
     );
-    const un = edit.unassignedTypes(p);
-    if (un.length) {
-      const ul = h('ul', { class: 'chips' });
-      for (const t of un) ul.append(h('li', {}, h('span', {}, t), moveSel(t, null)));
-      sec.append(h('h4', {}, 'Unassigned types'), ul);
-    }
     return sec;
   }
 
-  function checks(
-    title: string,
-    names: string[],
-    hidden: string[],
-    on: (n: string, v: boolean) => Profile,
-    hint?: string,
-  ): HTMLElement {
-    const sec = h('section', { class: 'group' }, h('h3', {}, title));
-    if (hint) sec.append(h('p', { class: 'hint' }, hint));
-    const list = h('div', { class: 'checks' });
-    for (const n of names) {
-      const cb = h('input', { type: 'checkbox' });
-      cb.checked = hidden.includes(n);
-      cb.id = `${title}-${n}`.replace(/\s+/g, '_');
-      cb.addEventListener('change', () => {
-        apply(on(n, cb.checked));
+  function checkbox(label: string, checked: boolean, on: (v: boolean) => Profile): HTMLInputElement {
+    const cb = h('input', { type: 'checkbox', 'aria-label': label });
+    cb.checked = checked;
+    cb.addEventListener('change', () => {
+      apply(on(cb.checked));
+      render();
+    });
+    return cb;
+  }
+
+  /** Same column widths in the types and states tables, so their columns line up. */
+  const cols = (): HTMLElement =>
+    h(
+      'colgroup',
+      {},
+      h('col'),
+      h('col', { class: 'col-pick' }),
+      h('col', { class: 'col-check' }),
+      h('col', { class: 'col-check' }),
+    );
+
+  function typesSection(p: Profile): HTMLElement {
+    const levelOpts: Array<[string, string]> = [
+      ...p.levels.map((l, i): [string, string] => [String(i), l.name]),
+      ['none', 'No level'],
+    ];
+    const rows = p.types.map((t) => {
+      const at = p.levels.findIndex((l) => l.types.includes(t.name));
+      const lvl = select(levelOpts, at < 0 ? 'none' : String(at));
+      lvl.setAttribute('aria-label', `Level of ${t.name}`);
+      lvl.addEventListener('change', () => {
+        apply(edit.moveType(P(), t.name, lvl.value === 'none' ? null : Number(lvl.value)));
         render();
       });
-      list.append(h('div', { class: 'check' }, cb, h('label', { for: cb.id }, n)));
-    }
-    sec.append(list);
-    return sec;
+      return h(
+        'tr',
+        {},
+        h('th', { scope: 'row' }, t.name),
+        h('td', {}, lvl),
+        h(
+          'td',
+          { class: 'c' },
+          checkbox(`Hide ${t.name}`, p.hidden_types.includes(t.name), (v) => edit.setTypeHidden(P(), t.name, v)),
+        ),
+        h(
+          'td',
+          { class: 'c' },
+          checkbox(`${t.name} is an external dependency`, p.dependency_types.includes(t.name), (v) =>
+            edit.setDependencyType(P(), t.name, v),
+          ),
+        ),
+      );
+    });
+    return h(
+      'section',
+      { class: 'group' },
+      h('h3', {}, 'Types'),
+      h(
+        'p',
+        { class: 'hint' },
+        'Detection hides the types the closest preset hides (such as Task). External dependency: the type stands for work outside the team.',
+      ),
+      h(
+        'table',
+        { class: 'ptable' },
+        cols(),
+        h(
+          'thead',
+          {},
+          h(
+            'tr',
+            {},
+            h('th', { scope: 'col' }, 'Type'),
+            h('th', { scope: 'col' }, 'Level'),
+            h('th', { scope: 'col', class: 'c' }, 'Hidden'),
+            h('th', { scope: 'col', class: 'c' }, 'External'),
+          ),
+        ),
+        h('tbody', {}, ...rows),
+      ),
+    );
   }
 
   /** A text input that edits on every keystroke without re-rendering (keeps focus). */
@@ -232,27 +268,6 @@ export function openProfile(opts: ProfileOptions = {}): void {
     );
     return sec;
   }
-
-  function checkbox(label: string, checked: boolean, on: (v: boolean) => Profile): HTMLInputElement {
-    const cb = h('input', { type: 'checkbox', 'aria-label': label });
-    cb.checked = checked;
-    cb.addEventListener('change', () => {
-      apply(on(cb.checked));
-      render();
-    });
-    return cb;
-  }
-
-  /** Same column widths in the types and states tables, so their columns line up. */
-  const cols = (): HTMLElement =>
-    h(
-      'colgroup',
-      {},
-      h('col'),
-      h('col', { class: 'col-pick' }),
-      h('col', { class: 'col-check' }),
-      h('col', { class: 'col-check' }),
-    );
 
   const categoryOpts = edit.STATE_CATEGORIES.map((c): [string, string] => {
     const label = c.replace('_', ' ');
@@ -437,19 +452,7 @@ export function openProfile(opts: ProfileOptions = {}): void {
     return [
       field('Profile name', name),
       levelsSection(p),
-      checks(
-        'Hidden types',
-        p.types.map((t) => t.name),
-        p.hidden_types,
-        (n, v) => edit.setTypeHidden(P(), n, v),
-        'Detection hides the types the closest preset hides (such as Task). Untick a type here to show it.',
-      ),
-      checks(
-        'Dependency types',
-        p.types.map((t) => t.name),
-        p.dependency_types,
-        (n, v) => edit.setDependencyType(P(), n, v),
-      ),
+      typesSection(p),
       statesSection(p),
       linksSection(p),
       fieldsSection(p),

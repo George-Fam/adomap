@@ -135,6 +135,12 @@ textarea {
 [hidden] {
   display: none !important;
 }
+.levels {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-bottom: 0.4rem;
+}
 .ptable {
   width: 100%;
   table-layout: fixed;
