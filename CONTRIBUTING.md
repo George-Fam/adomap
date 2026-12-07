@@ -54,16 +54,13 @@ For TLS add `--tls`. The mock prints a CA certificate. Save it as a `.pem` file 
 
 Options: `--tls`, `--pat TOKEN`, `--port N`, `--scenario FILE`. The default scenario is `tools/scenario/scenario.json`.
 
-## Layers
+## Architecture
 
-- `domain` is pure. No I/O.
-- `services` holds use cases and the ports (traits).
-- `infra` implements the ports. Adapters never import each other.
-- `commands` are thin Tauri handles. No logic.
-- Dependencies go one way: `commands` -> `services` -> `domain`.
-- The page has layers too: `src/{domain,state,views,styles}`. A layer knows only the ones below it.
+See [docs/architecture.md](docs/architecture.md) for the full diagram and layer breakdown. Short rules:
 
-Never hard-code a work item type, state, field or link name. Take them from the profile.
+- Dependencies go one way: `commands -> services -> domain`, with `infra` implementing `services/ports.rs`. Adapters never import each other.
+- Frontend layers (`src/{api,domain,state,views}`) know only the layers below them.
+- Never hard-code a work item type, state, field or link name. Take them from the profile.
 
 ## Bindings
 
