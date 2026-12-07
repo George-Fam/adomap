@@ -274,7 +274,7 @@
     "iteration": "System.IterationPath",
     "tags": "System.Tags",
     "assignee": "System.AssignedTo",
-    "priority": null,
+    "priority": "Microsoft.VSTS.Common.Priority",
     "points": "Microsoft.VSTS.Scheduling.Effort",
     "blocked_reason": null,
     "external_owner": null,
