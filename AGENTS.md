@@ -15,7 +15,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 - `src-tauri/src/services/`: use cases and the ports (traits) they need.
 - `src-tauri/src/infra/`: adapters (`azure_devops/` with the native `http.rs` transport, `auth/`, `file_store.rs`, `secret_store.rs`). Implement the ports.
 - `src-tauri/src/commands/`: thin Tauri handles. No logic.
-- `src/api/generated/`: TypeScript types generated from Rust. Never edit by hand.
+- `src/api/`: `client.ts`, the host-neutral `Client` interface; `commands.ts`, its Tauri implementation (imported by `main.ts` only). `generated/`: TypeScript types generated from Rust. Never edit by hand.
 - `src/{domain,state,views,styles}/`: the page, in layers. A layer knows only the ones below it.
 - `tools/scenario/`: the synthetic project both the mock and the VM seed read. `tools/mock/`: mock server crate (dev and test only). `tools/vm/`: VM scripts. `docs/`: documentation.
 

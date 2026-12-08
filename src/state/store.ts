@@ -1,4 +1,4 @@
-import * as api from '../api/commands';
+import { toAppError, type Client } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Detection } from '../api/generated/Detection';
@@ -13,8 +13,11 @@ export interface AppState {
 
 type Listener = (state: AppState) => void;
 
-/** Small observable store. Actions never throw: failures land in `state.error`. */
-export function createStore(client: typeof api = api) {
+/**
+ * Small observable store over a host `Client` (Tauri on the desktop, the extension SDK in the
+ * web extension). Actions never throw: failures land in `state.error`.
+ */
+export function createStore(client: Client) {
   let state: AppState = { snapshot: null, busy: false, error: null };
   const listeners = new Set<Listener>();
 
@@ -31,7 +34,7 @@ export function createStore(client: typeof api = api) {
       set({ busy: false });
       return out;
     } catch (e) {
-      set({ busy: false, error: api.toAppError(e) });
+      set({ busy: false, error: toAppError(e) });
       return undefined;
     }
   }
@@ -71,4 +74,3 @@ export function createStore(client: typeof api = api) {
 }
 
 export type Store = ReturnType<typeof createStore>;
-export const store: Store = createStore();

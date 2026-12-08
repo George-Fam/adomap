@@ -97,7 +97,7 @@
     <text x="145" y="450" text-anchor="middle" class="card-sub" fill="#9A3412">state/ · domain/ · local prefs</text>
 
     <rect x="46" y="488" width="198" height="66" rx="8" fill="#FFEDD5" stroke="#C2410C" stroke-width="1.5"/>
-    <text x="145" y="513" text-anchor="middle" class="card-title" fill="#7C2D12">api/commands.ts</text>
+    <text x="145" y="513" text-anchor="middle" class="card-title" fill="#7C2D12">api/client.ts</text>
     <text x="145" y="532" text-anchor="middle" class="card-sub" fill="#9A3412">ts-rs generated types · 8 cmds</text>
   </g>
 

@@ -1,7 +1,7 @@
 import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { Profile } from '../../api/generated/Profile';
 import type { StateCategory } from '../../api/generated/StateCategory';
-import { store } from '../../state/store';
+import type { Store } from '../../state/store';
 import { banner, button, field, h, select, uid } from '../shared/dom';
 import * as edit from './profileEdit';
 
@@ -10,7 +10,7 @@ export interface ProfileOptions {
 }
 
 /** Opens the profile dialog: guide when there is no profile, editor otherwise. */
-export function openProfile(opts: ProfileOptions = {}): void {
+export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   let draft: Profile | null = store.get().snapshot?.profile ?? null;
   let notes: DetectionNote[] = [];
   let presets: Profile[] | null = null;

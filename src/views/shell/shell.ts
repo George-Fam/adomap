@@ -2,10 +2,26 @@ import type { AppError } from '../../api/generated/AppError';
 import type { AppSnapshot } from '../../api/generated/AppSnapshot';
 import type { Profile } from '../../api/generated/Profile';
 import type { Theme } from '../../api/generated/Theme';
-import { store, type AppState } from '../../state/store';
+import type { AppState, Store } from '../../state/store';
 import { openProfile } from '../profile/profileView';
 import { openSettings } from '../settings/settingsDialog';
 import { banner, button, h } from '../shared/dom';
+
+/**
+ * Where the page runs. `desktop`: the Tauri app, which owns the connection and the token.
+ * `extension`: the Azure DevOps web extension, whose host provides the connection and the
+ * token, so the connection and token controls (server URL, PAT, CA certificate, ...) are
+ * hidden. Refresh, Profile and the theme work the same in both. An extension `Client` reports
+ * `has_token: true` while the host can issue a token.
+ */
+export type HostMode = 'desktop' | 'extension';
+
+export interface ShellOptions {
+  /** The store over the host's `Client`. */
+  store: Store;
+  /** Default `desktop`. */
+  mode?: HostMode;
+}
 
 type MapDataListener = (snapshot: AppSnapshot, profile: Profile) => void;
 const mapListeners: MapDataListener[] = [];
@@ -35,7 +51,9 @@ export function applyTheme(theme: Theme): void {
   }
 }
 
-function hint(e: AppError): string {
+function hint(e: AppError, mode: HostMode): string {
+  // The token, certificate and credentials hints point to desktop-only settings.
+  if (mode === 'extension' && e.code !== 'no_profile' && e.code !== 'blocked') return '';
   switch (e.code) {
     case 'no_token':
       return 'No token stored. Open Settings to add one.';
@@ -52,7 +70,9 @@ function hint(e: AppError): string {
   }
 }
 
-export function mountShell(root: HTMLElement): void {
+export function mountShell(root: HTMLElement, options: ShellOptions): void {
+  const { store } = options;
+  const desktop = (options.mode ?? 'desktop') === 'desktop';
   const title = h('h1', {}, 'adomap');
   const project = h('span', { class: 'project' });
   const fetched = h('span', { class: 'muted fetched' });
@@ -67,8 +87,8 @@ export function mountShell(root: HTMLElement): void {
       'div',
       { class: 'bar-actions' },
       refreshBtn,
-      button('Profile', () => openProfile()),
-      button('Settings', () => openSettings({ required: false })),
+      button('Profile', () => openProfile(store)),
+      button('Settings', () => openSettings(store, { required: false, connection: desktop })),
     ),
   );
   const banners = h('div', { class: 'banners' });
@@ -79,8 +99,8 @@ export function mountShell(root: HTMLElement): void {
   async function doRefresh(): Promise<void> {
     await store.refresh();
     const e = store.get().error;
-    if (e?.code === 'no_token') openSettings({ required: false });
-    else if (e?.code === 'no_profile') openProfile();
+    if (e?.code === 'no_token' && desktop) openSettings(store, { required: false });
+    else if (e?.code === 'no_profile') openProfile(store);
   }
 
   let lastData: unknown;
@@ -97,7 +117,7 @@ export function mountShell(root: HTMLElement): void {
     banners.replaceChildren();
     // While a dialog is open it shows the error itself.
     if (st.error && !document.querySelector('dialog[open]')) {
-      const extra = hint(st.error);
+      const extra = hint(st.error, desktop ? 'desktop' : 'extension');
       banners.append(banner('error', extra ? `${st.error.message} ${extra}` : st.error.message));
     }
     for (const w of snap?.data?.warnings ?? []) banners.append(banner('warning', w));
@@ -131,21 +151,26 @@ export function mountShell(root: HTMLElement): void {
   render(store.get());
 }
 
-/** First-launch flow: settings, then profile, then data. */
-export async function start(): Promise<void> {
+/**
+ * First-launch flow: settings, then profile, then data. In extension mode the host provides
+ * the settings, so the connection dialog is never forced open.
+ */
+export async function start(options: ShellOptions): Promise<void> {
+  const { store } = options;
+  const desktop = (options.mode ?? 'desktop') === 'desktop';
   await store.load();
   const snap = store.get().snapshot;
   if (!snap) return;
   if (!snap.settings) {
-    openSettings({ required: true, onSaved: () => void afterSettings() });
+    if (desktop) openSettings(store, { required: true, onSaved: () => void afterSettings(store) });
     return;
   }
-  if (!snap.profile) openProfile({ onSaved: () => void store.refresh() });
+  if (!snap.profile) openProfile(store, { onSaved: () => void store.refresh() });
   else if (!snap.data && snap.has_token) await store.refresh();
 }
 
-async function afterSettings(): Promise<void> {
+async function afterSettings(store: Store): Promise<void> {
   const snap = store.get().snapshot;
-  if (snap && !snap.profile && snap.has_token) openProfile({ onSaved: () => void store.refresh() });
+  if (snap && !snap.profile && snap.has_token) openProfile(store, { onSaved: () => void store.refresh() });
   else if (snap?.profile && snap.has_token) await store.refresh();
 }

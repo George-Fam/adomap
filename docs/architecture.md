@@ -35,10 +35,10 @@ Each layer knows only the layers below it: `views -> state / domain -> api`.
 
 | Layer | Responsibility |
 |---|---|
-| `api/` | Tauri `invoke` wrapper (`commands.ts`) and `ts-rs` types (`api/generated/`, never edited by hand). |
+| `api/` | `client.ts`: the host-neutral `Client` interface the store takes. `commands.ts`: its Tauri `invoke` implementation. `ts-rs` types in `api/generated/` (never edited by hand). |
 | `domain/` | Pure projections (`mapModel.ts`, `workspace.ts`): hierarchy grouping, rolled-up links, readiness, filters, totals. |
-| `state/` | Observable `store.ts` and persisted UI preferences (`mapPrefs.ts`). |
-| `views/` | Shell, dialogs, workspace toolbar, detail panel, and 8 content views implementing `ContentView` (`contract.ts`) so filtering and selection never rebuild the DOM. |
+| `state/` | Observable `store.ts` (takes a `Client`) and persisted UI preferences (`mapPrefs.ts`). |
+| `views/` | Shell (host mode `desktop` or `extension`), dialogs, workspace toolbar, detail panel, and 8 content views implementing `ContentView` (`contract.ts`) so filtering and selection never rebuild the DOM. |
 
 ## Security boundaries
 
