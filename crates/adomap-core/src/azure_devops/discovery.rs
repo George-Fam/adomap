@@ -11,7 +11,6 @@
 //! literals are REST API vocabulary: state category names, the `Effort` and `Order` backlog
 //! field roles, the `dependency` topology, the `workItemLink` usage and the WIQL link type pseudo-field.
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -43,10 +42,13 @@ const WORK_ITEM_LINK_USAGE: &str = "workItemLink";
 /// WIQL pseudo-field holding a link's type in `FROM WorkItemLinks` queries.
 const WIQL_LINK_TYPE: &str = "System.Links.LinkType";
 
+/// `now`: the host clock, Unix seconds, read once when the profile is built (core reads none:
+/// `std::time::SystemTime` is not available on `wasm32-unknown-unknown`).
 pub async fn detect<T: Transport>(
     transport: &T,
     settings: &Settings,
     presets: &[Profile],
+    now: impl FnOnce() -> u64,
 ) -> Result<Detection, AppError> {
     let mut notes = Notes::default();
 
@@ -232,15 +234,11 @@ pub async fn detect<T: Transport>(
         .cloned()
         .collect();
 
-    let at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
     Ok(Detection {
         profile: Profile {
             format: PROFILE_FORMAT,
             name: format!("Detected from {}", settings.project),
-            origin: ProfileOrigin::Detected { at },
+            origin: ProfileOrigin::Detected { at: now() },
             levels,
             types,
             hidden_types,
@@ -1160,6 +1158,8 @@ mod tests {
         }
     }
 
+    const NOW: u64 = 1_700_000_000;
+
     fn settings() -> Settings {
         Settings {
             server_url: "https://ado.example.com/tfs".into(),
@@ -1354,12 +1354,12 @@ mod tests {
 
     #[tokio::test]
     async fn backlog_configuration_gives_levels_states_fields_and_links() {
-        let d = detect(&with_backlog(base()), &settings(), &presets())
+        let d = detect(&with_backlog(base()), &settings(), &presets(), || NOW)
             .await
             .unwrap();
         let p = &d.profile;
         assert_eq!(p.name, "Detected from Demo");
-        assert!(matches!(p.origin, ProfileOrigin::Detected { at } if at > 0));
+        assert!(matches!(p.origin, ProfileOrigin::Detected { at } if at == NOW));
         assert_eq!(
             level_types(&d),
             vec![
@@ -1469,7 +1469,7 @@ mod tests {
                     cat("Cat.Leaf", &["Leaf"])
                 ]})),
             );
-        let d = detect(&t, &settings(), &presets()).await.unwrap();
+        let d = detect(&t, &settings(), &presets(), || NOW).await.unwrap();
         assert_eq!(
             level_types(&d),
             vec![
@@ -1499,7 +1499,9 @@ mod tests {
     #[tokio::test]
     async fn parent_links_when_categories_are_missing() {
         // No project, backlog or categories: all 404 in the fake.
-        let d = detect(&base(), &settings(), &presets()).await.unwrap();
+        let d = detect(&base(), &settings(), &presets(), || NOW)
+            .await
+            .unwrap();
         assert_eq!(
             level_types(&d),
             vec![
@@ -1533,7 +1535,7 @@ mod tests {
             ]})),
         );
         t.links.clear();
-        let d = detect(&t, &settings(), &presets()).await.unwrap();
+        let d = detect(&t, &settings(), &presets(), || NOW).await.unwrap();
         // Preset levels kept where the server has the types.
         assert_eq!(
             level_types(&d),
@@ -1569,7 +1571,7 @@ mod tests {
             ]})),
         );
         t.deps = None;
-        let d = detect(&t, &settings(), &presets()).await.unwrap();
+        let d = detect(&t, &settings(), &presets(), || NOW).await.unwrap();
         assert_eq!(
             d.profile.links.dependencies,
             vec![DependencyLink {

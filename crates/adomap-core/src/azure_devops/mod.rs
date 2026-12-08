@@ -1,0 +1,13 @@
+//! Azure DevOps Server logic shared by every transport.
+//!
+//! - `transport`: the trait `fetch` and `discovery` use. The hosts implement it: `src-tauri`
+//!   (`infra/azure_devops/http.rs`, reqwest) and `adomap-wasm` (browser `fetch`).
+//! - `request`: the rules every transport applies: URLs, the read-only allowlist, the
+//!   `api-version` probe, status mapping and redaction.
+//! - `wire`: REST bodies. `fetch`: WIQL (IDs only) then `workitemsbatch` in chunks of 200.
+//! - `discovery`: process discovery into a `Profile`.
+pub mod discovery;
+pub mod fetch;
+pub mod request;
+pub mod transport;
+pub mod wire;

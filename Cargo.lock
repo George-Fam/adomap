@@ -12,6 +12,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 name = "adomap"
 version = "0.2.0"
 dependencies = [
+ "adomap-core",
  "adomap-mock",
  "base64 0.23.1",
  "keyring",
@@ -23,6 +24,17 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-opener",
  "tauri-plugin-window-state",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "adomap-core"
+version = "0.2.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "ts-rs",
@@ -40,6 +52,20 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "adomap-wasm"
+version = "0.2.0"
+dependencies = [
+ "adomap-core",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
