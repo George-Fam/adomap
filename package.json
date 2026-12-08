@@ -13,9 +13,9 @@
     "typecheck": "tsc",
     "lint": "eslint src public eslint.config.js vite.config.ts && prettier --check src eslint.config.js vite.config.ts",
     "format": "prettier --write src eslint.config.js vite.config.ts",
-    "test": "vitest run --passWithNoTests && cargo test --manifest-path src-tauri/Cargo.toml",
+    "test": "vitest run --passWithNoTests && cargo test --workspace",
     "test:ui": "vitest run --passWithNoTests",
-    "bindings": "UPDATE_BINDINGS=1 cargo test --manifest-path src-tauri/Cargo.toml --test bindings"
+    "bindings": "UPDATE_BINDINGS=1 cargo test -p adomap-core --test bindings"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

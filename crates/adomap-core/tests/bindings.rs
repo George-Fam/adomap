@@ -1,13 +1,13 @@
 //! The page's TypeScript types are generated from the Rust types (ts-rs) and kept in `src/api/generated/`.
 //! This test regenerates into a temp dir and compares: it fails if the committed files drifted.
-//! To update them: `UPDATE_BINDINGS=1 cargo test --test bindings` (or `npm run bindings`).
+//! To update them: `UPDATE_BINDINGS=1 cargo test -p adomap-core --test bindings` (or `npm run bindings`).
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use adomap_lib::domain::dto::{AppSnapshot, Refreshed, SettingsForm};
-use adomap_lib::domain::error::AppError;
-use adomap_lib::domain::profile::{Detection, Profile};
+use adomap_core::domain::dto::{AppSnapshot, Refreshed, SettingsForm};
+use adomap_core::domain::error::AppError;
+use adomap_core::domain::profile::{Detection, Profile};
 use ts_rs::{Config, TS};
 
 fn generate_into(dir: &Path) {
@@ -38,7 +38,7 @@ fn read_all(dir: &Path) -> BTreeMap<String, String> {
 
 #[test]
 fn generated_typescript_is_up_to_date() {
-    let committed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/api/generated");
+    let committed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/api/generated");
     if std::env::var_os("UPDATE_BINDINGS").is_some() {
         let _ = fs::remove_dir_all(&committed);
         generate_into(&committed);
@@ -49,6 +49,6 @@ fn generated_typescript_is_up_to_date() {
     let (want, have) = (read_all(fresh.path()), read_all(&committed));
     assert_eq!(
         have, want,
-        "src/api/generated is stale: run `UPDATE_BINDINGS=1 cargo test --test bindings`, or `npm run bindings`"
+        "src/api/generated is stale: run `UPDATE_BINDINGS=1 cargo test -p adomap-core --test bindings`, or `npm run bindings`"
     );
 }

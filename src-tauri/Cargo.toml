@@ -22,14 +22,14 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# Domain types, presets and the transport-agnostic Azure DevOps logic (shared with the web extension).
+adomap-core = { path = "../crates/adomap-core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-window-state = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 keyring = "4"
-url = "2"
-ts-rs = "12"
 # HTTP client; default TLS is rustls with rustls-platform-verifier (OS trust store).
 reqwest = "0.13"
 base64 = "0.23"

@@ -1,6 +1,6 @@
 //! Process profile: everything the app must know about a server's process to read and draw its
 //! work items. Built by "Detect process", edited by the user, or loaded from a preset (data files in
-//! `src-tauri/presets/`). Refreshes render from the saved profile and never re-detect.
+//! `crates/adomap-core/presets/`). Refreshes render from the saved profile and never re-detect.
 //!
 //! Nothing here names a type, state, field or link: those come from the profile's data.
 use serde::{Deserialize, Serialize};

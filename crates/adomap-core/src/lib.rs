@@ -1,0 +1,10 @@
+//! adomap core: the code the desktop app (`src-tauri`) and the web extension (`adomap-wasm`)
+//! share. No I/O of its own: the host supplies a `Transport` and the clock.
+//!
+//! - `domain`: pure types and rules.
+//! - `presets`: the built-in process profiles (data files, compiled in).
+//! - `azure_devops`: REST logic over a `Transport`, and the request rules every transport
+//!   applies (read-only allowlist, `api-version` probe, status mapping, redaction).
+pub mod azure_devops;
+pub mod domain;
+pub mod presets;

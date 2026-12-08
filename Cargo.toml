@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["src-tauri", "tools/mock"]
+members = ["crates/adomap-core", "crates/adomap-wasm", "src-tauri", "tools/mock"]
 
 [profile.release]
 lto = true

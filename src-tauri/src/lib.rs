@@ -1,9 +1,13 @@
 //! adomap: composition of the application. Layers: `domain` (pure), `services` (use cases),
 //! `infra` (Azure DevOps, keyring, files) and `commands` (thin Tauri handles).
+//!
+//! `domain` lives in `adomap-core` (shared with the web extension) and is re-exported here, so
+//! `crate::domain` keeps its place below `services`.
 pub mod commands;
-pub mod domain;
 pub mod infra;
 pub mod services;
+
+pub use adomap_core::domain;
 
 use tauri::{AppHandle, Manager, Runtime, WebviewWindowBuilder};
 use tauri_plugin_window_state::{StateFlags, WindowExt};

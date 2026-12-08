@@ -1,14 +1,15 @@
 //! Azure DevOps Server adapter.
 //!
-//! - `transport`: the trait `fetch` and `discovery` use; `http`: the real one (TLS, auth handshake,
-//!   `api-version` probe, read-only allowlist).
-//! - `wire`: REST bodies. `fetch`: WIQL (IDs only) then `workitemsbatch` in chunks of 200.
-//! - `discovery`: process discovery into a `Profile`.
-pub mod discovery;
-pub mod fetch;
+//! - `http`: the native `Transport` (TLS, auth handshake, `api-version` probe). It applies the
+//!   request rules of `adomap_core::azure_devops::request`, the read-only allowlist included.
+//! - From `adomap-core`, shared with the web extension: `transport` (the trait), `request`
+//!   (URLs, allowlist, probe, status mapping, redaction), `wire` (REST bodies), `fetch` (WIQL
+//!   then `workitemsbatch` in chunks of 200) and `discovery` (process discovery into a `Profile`).
 pub mod http;
-pub mod transport;
-pub mod wire;
+
+pub use adomap_core::azure_devops::{discovery, fetch, request, transport, wire};
+
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::domain::error::AppError;
 use crate::domain::profile::{Detection, Profile};
@@ -41,6 +42,14 @@ impl ProcessSource for AzureDevOpsSource {
         presets: &[Profile],
     ) -> Result<Detection, AppError> {
         let transport = HttpTransport::new(settings, auth)?;
-        discovery::detect(&transport, settings, presets).await
+        discovery::detect(&transport, settings, presets, unix_now).await
     }
+}
+
+/// The current time in Unix seconds; 0 if the clock is before 1970.
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
