@@ -182,6 +182,64 @@ async fn auth_and_version_errors() {
 }
 
 #[tokio::test]
+async fn bearer_and_cors_are_opt_in() {
+    let path = "/DefaultCollection/_apis/projects/Atlas?api-version=7.1";
+    let listed = "Origin: http://localhost:5173";
+    let bearer = "Authorization: Bearer synthetic-bearer";
+    let basic = "Authorization: Basic dXNlcjpzZWNyZXQ="; // base64("user:secret")
+
+    // Default: no CORS headers, and a preflight is not answered as one.
+    let m = MockServer::start(SCENARIO, Options::default()).await;
+    let (_, head, _) = http(&m.base_url, "GET", path, &[listed], None).await;
+    assert!(
+        !head.to_ascii_lowercase().contains("access-control-"),
+        "{head}"
+    );
+    let (st, _, _) = http(&m.base_url, "OPTIONS", path, &[listed], None).await;
+    assert_eq!(st, 405);
+
+    let opts = Options {
+        pat: Some("secret".into()),
+        bearer: Some("synthetic-bearer".into()),
+        cors_origin: Some("http://localhost:5173".into()),
+        ..Options::default()
+    };
+    let m = MockServer::start(SCENARIO, opts).await;
+    // Bearer and Basic are both accepted; a wrong Bearer is not.
+    for auth in [bearer, basic] {
+        let (st, _, body) = http(&m.base_url, "GET", path, &[auth], None).await;
+        assert_eq!(st, 200, "{body}");
+    }
+    let wrong = "Authorization: Bearer other";
+    assert_eq!(http(&m.base_url, "GET", path, &[wrong], None).await.0, 401);
+    // The listed origin gets its own origin back, never `*`, and a preflight without credentials.
+    let (st, head, _) = http(&m.base_url, "GET", path, &[listed, bearer], None).await;
+    assert_eq!(st, 200);
+    let head = head.to_ascii_lowercase();
+    assert!(
+        head.contains("access-control-allow-origin: http://localhost:5173"),
+        "{head}"
+    );
+    let (st, head, _) = http(&m.base_url, "OPTIONS", path, &[listed], None).await;
+    assert_eq!(st, 204);
+    assert!(head
+        .to_ascii_lowercase()
+        .contains("access-control-allow-methods: get, post"));
+    // Any other origin gets no CORS headers, but still `Vary: Origin`.
+    let other = "Origin: http://evil.example.net";
+    let (_, head, _) = http(&m.base_url, "GET", path, &[other, bearer], None).await;
+    let head = head.to_ascii_lowercase();
+    assert!(!head.contains("access-control-"), "{head}");
+    assert!(head.contains("vary: origin"), "{head}");
+    assert_eq!(
+        http(&m.base_url, "OPTIONS", path, &[other], None).await.0,
+        401
+    );
+    // Every request, preflights included, is in the log.
+    assert!(m.requests().iter().any(|r| r.method == "OPTIONS"));
+}
+
+#[tokio::test]
 async fn tls_handshake_with_and_without_the_ca() {
     let opts = Options {
         tls: true,

@@ -54,6 +54,26 @@ describe('extClient profile storage', () => {
     expect(data.docs.get(DOC_KEY)!.__etag).toBe(2);
   });
 
+  it('checks the profile with the core rule before writing, and writes nothing if it is refused', async () => {
+    const refused = JSON.stringify({ code: 'invalid_input', message: 'A profile needs at least one level.' });
+    const { client, data, seen } = setup(
+      {},
+      {
+        validate_profile: () => {
+          throw refused;
+        },
+      },
+    );
+    await client.getState();
+    await expect(client.saveProfile(profile('Empty'))).rejects.toEqual(JSON.parse(refused));
+    expect(data.docs.size).toBe(0);
+    expect(seen.validated).toEqual([]);
+
+    const ok = setup();
+    await ok.client.saveProfile(profile('Mine'));
+    expect(ok.seen.validated.map(nameOf)).toEqual(['Mine']);
+  });
+
   it('on a newer save by someone else, tells the user, keeps the shown profile, and lets them overwrite', async () => {
     const { client, data, seen } = setup();
     await client.getState();

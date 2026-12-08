@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::error::{AppError, ErrorCode};
 use super::work_item::StateCategory;
 
 /// Current profile file format. Bumped on any incompatible change.
@@ -162,6 +163,27 @@ pub enum NoteSeverity {
 }
 
 impl Profile {
+    /// Checks a profile before it is saved, by any host: the format is this build's
+    /// (`PROFILE_FORMAT`) and there is at least one level. The error is `invalid_input`.
+    pub fn validate(&self) -> Result<(), AppError> {
+        if self.format != PROFILE_FORMAT {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                format!(
+                    "Unsupported profile format {} (this version reads {PROFILE_FORMAT}).",
+                    self.format
+                ),
+            ));
+        }
+        if self.levels.is_empty() {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "A profile needs at least one level.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Index of the level holding `item_type`, top-down from 0.
     pub fn level_of(&self, item_type: &str) -> Option<usize> {
         self.levels

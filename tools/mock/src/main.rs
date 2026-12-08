@@ -1,10 +1,30 @@
-//! `cargo run -p adomap-mock -- [--tls] [--pat TOKEN] [--port N] [--scenario FILE]`: serve the scenario
-//! (the bundled one, or a scenario JSON file of the same format) for manual runs.
+//! `cargo run -p adomap-mock -- [--tls] [--pat TOKEN] [--bearer TOKEN] [--cors-origin ORIGIN]
+//! [--print-requests] [--port N] [--scenario FILE]`: serve the scenario (the bundled one, or a
+//! scenario JSON file of the same format) for manual runs and the extension's end-to-end test.
+//! `--bearer`, `--cors-origin` and `--print-requests` are dev and test options, off by default.
 use adomap_mock::{MockServer, Options, SCENARIO};
+use std::io::Write;
 
 fn usage() -> ! {
-    eprintln!("usage: adomap-mock [--tls] [--pat TOKEN] [--port N] [--scenario FILE]");
+    eprintln!(
+        "usage: adomap-mock [--tls] [--pat TOKEN] [--bearer TOKEN] [--cors-origin ORIGIN] \
+         [--print-requests] [--port N] [--scenario FILE]"
+    );
     std::process::exit(2);
+}
+
+/// `scheme://host[:port]` with an http(s) scheme, as browsers send in `Origin`: no user info, no
+/// path (not even `/`), no query or fragment.
+fn is_origin(s: &str) -> bool {
+    let Ok(uri) = s.parse::<axum::http::Uri>() else {
+        return false;
+    };
+    let scheme_ok = matches!(uri.scheme_str(), Some("http" | "https"));
+    let authority_ok = uri
+        .authority()
+        .is_some_and(|a| !a.as_str().contains('@') && !a.host().is_empty());
+    let rest = s.split_once("://").map_or("", |(_, r)| r);
+    scheme_ok && authority_ok && !rest.contains(['/', '?', '#'])
 }
 
 #[tokio::main]
@@ -17,6 +37,17 @@ async fn main() {
         match arg.as_str() {
             "--tls" => options.tls = true,
             "--pat" => options.pat = Some(args.next().unwrap_or_else(|| usage())),
+            "--bearer" => options.bearer = Some(args.next().unwrap_or_else(|| usage())),
+            "--cors-origin" => {
+                let origin = args.next().unwrap_or_else(|| usage());
+                // One exact origin: `*` or a path would loosen what the flag is meant to allow.
+                if !is_origin(&origin) {
+                    eprintln!("--cors-origin takes one origin, e.g. http://localhost:5173");
+                    std::process::exit(2);
+                }
+                options.cors_origin = Some(origin);
+            }
+            "--print-requests" => options.print_requests = true,
             "--port" => {
                 port = args
                     .next()
@@ -38,5 +69,30 @@ async fn main() {
     if let Some(pem) = &mock.ca_pem {
         println!("CA certificate (save as a .pem file and set it as the CA file):\n{pem}");
     }
+    let _ = std::io::stdout().flush();
     let _ = tokio::signal::ctrl_c().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_origin;
+
+    #[test]
+    fn cors_origin_is_one_exact_origin() {
+        for ok in ["http://localhost:5173", "https://tfs.example.com"] {
+            assert!(is_origin(ok), "{ok}");
+        }
+        for bad in [
+            "*",
+            "localhost:5173",
+            "http://localhost:5173/",
+            "http://localhost:5173/path",
+            "http://localhost:5173?q",
+            "http://user@localhost:5173",
+            "file://x",
+            "null",
+        ] {
+            assert!(!is_origin(bad), "{bad}");
+        }
+    }
 }

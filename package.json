@@ -15,7 +15,9 @@
     "format": "prettier --write src eslint.config.js vite.config.ts",
     "test": "vitest run --passWithNoTests && cargo test --workspace",
     "test:ui": "vitest run --passWithNoTests",
-    "bindings": "UPDATE_BINDINGS=1 cargo test -p adomap-core --test bindings"
+    "bindings": "UPDATE_BINDINGS=1 cargo test -p adomap-core --test bindings",
+    "ext:dev": "scripts/build-vsix.sh --wasm-only && vite --config vite.ext.config.ts",
+    "ext:e2e": "scripts/e2e-ext.sh"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

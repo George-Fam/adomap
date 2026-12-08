@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::domain::cache::Cache;
 use crate::domain::dto::{AppSnapshot, Refreshed, SettingsForm};
 use crate::domain::error::{AppError, ErrorCode};
-use crate::domain::profile::{Detection, Profile, PROFILE_FORMAT};
+use crate::domain::profile::{Detection, Profile};
 use crate::domain::settings::{validate_segment, validate_server_url, AuthKind, Settings};
 use crate::services::ports::{
     AuthFactory, Authenticator, CacheStore, PresetCatalog, ProcessSource, ProfileStore,
@@ -127,15 +127,7 @@ where
     /// Saves a profile (detected, preset or edited). The cache was drawn with the old one, so
     /// it is dropped.
     pub fn save_profile(&self, profile: Profile) -> Result<AppSnapshot, AppError> {
-        if profile.format != PROFILE_FORMAT {
-            return Err(invalid(format!(
-                "Unsupported profile format {} (this version reads {PROFILE_FORMAT}).",
-                profile.format
-            )));
-        }
-        if profile.levels.is_empty() {
-            return Err(invalid("A profile needs at least one level."));
-        }
+        profile.validate()?;
         ProfileStore::save(&self.files, &profile)?;
         CacheStore::clear(&self.files);
         Ok(self.load_state())
@@ -188,7 +180,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::domain::profile::{FieldMap, Level, LinkMap, ProfileOrigin};
+    use crate::domain::profile::{FieldMap, Level, LinkMap, ProfileOrigin, PROFILE_FORMAT};
     use crate::domain::secret::Secret;
     use crate::domain::settings::{AuthKind, Theme};
     use crate::domain::work_item::Snapshot;

@@ -12,8 +12,8 @@ The Rust code is a Cargo workspace.
 
 | Crate | Responsibility |
 |---|---|
-| `crates/adomap-core/` | OS-free code shared by the desktop app and the planned web extension (#24). Builds for native and `wasm32-unknown-unknown`. Holds `domain/`, the bundled presets, and `azure_devops/` (below). |
-| `crates/adomap-wasm/` | Skeleton for the web extension: `adomap-core` over the browser `fetch` API. No logic yet. |
+| `crates/adomap-core/` | OS-free code shared by the desktop app and the web extension. Builds for native and `wasm32-unknown-unknown`. Holds `domain/`, the bundled presets, and `azure_devops/` (below). |
+| `crates/adomap-wasm/` | The web extension bridge: `adomap-core` over a same-origin browser `fetch` transport. Exports `list_presets`, `detect_profile`, `fetch_snapshot` and `validate_profile`. Built with `wasm-bindgen` (`--target web`). |
 | `src-tauri/` | The desktop app: services, native adapters, Tauri commands. |
 
 ### Backend
@@ -39,6 +39,17 @@ Each layer knows only the layers below it: `views -> state / domain -> api`.
 | `domain/` | Pure projections (`mapModel.ts`, `workspace.ts`): hierarchy grouping, rolled-up links, readiness, filters, totals. |
 | `state/` | Observable `store.ts` (takes a `Client`) and persisted UI preferences (`mapPrefs.ts`). |
 | `views/` | Shell (host mode `desktop` or `extension`), dialogs, workspace toolbar, detail panel, and 8 content views implementing `ContentView` (`contract.ts`) so filtering and selection never rebuild the DOM. |
+
+### Web extension boot
+
+`src/ext/boot.ts` starts the hub page:
+
+1. Start loading the wasm module (`loadWasm.ts`) and, in parallel, the host handshake with the Extension SDK.
+2. Create the extension client from the SDK and the bridge. It implements the same `Client` interface as the desktop.
+3. Follow the host theme.
+4. Mount the shared shell in `extension` mode, with the workspace and a background refresh every 5 minutes.
+
+A failure before the shell is up shows a redacted error in the page. The bridge sends requests to its own origin only. The dev page (`extension/dev.html`) swaps the SDK for a fake host.
 
 ## Security boundaries
 

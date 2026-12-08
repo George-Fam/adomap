@@ -15,6 +15,11 @@ export type GetToken = () => Promise<string>;
 export interface WasmBridge {
   /** `Profile[]` JSON. */
   list_presets(): string;
+  /**
+   * Checks a `Profile` (JSON) before it is saved, with the desktop's rule (`Profile::validate`:
+   * format version, at least one level). Returns nothing; throws a JSON string of `AppError`.
+   */
+  validate_profile(profile_json: string): void;
   /** `Detection` JSON (`{ profile, notes }`). */
   detect_profile(settings_json: string, get_token: GetToken): Promise<string>;
   /** `Snapshot` JSON. */

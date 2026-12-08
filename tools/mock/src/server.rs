@@ -362,10 +362,50 @@ fn authorized(req: &Request<Body>, pat: &str) -> bool {
     text.split_once(':').is_some_and(|(_, p)| p == pat)
 }
 
+/// `Authorization: Bearer <token>`, as the web extension sends the host's token.
+fn bearer_authorized(req: &Request<Body>, token: &str) -> bool {
+    req.headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .is_some_and(|t| t.trim() == token)
+}
+
 fn parse_version(v: &str) -> Option<(u32, u32)> {
     let core = v.split('-').next()?;
     let (major, minor) = core.split_once('.').unwrap_or((core, "0"));
     Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// The request's `Origin` if it is exactly the one `Options::cors_origin` lists; else `None`.
+fn cors_origin<'a>(sh: &'a Shared, req: &Request<Body>) -> Option<&'a str> {
+    let listed = sh.options.cors_origin.as_deref()?;
+    let origin = req.headers().get(header::ORIGIN)?.to_str().ok()?;
+    (origin == listed).then_some(listed)
+}
+
+fn with_cors(mut res: Response<Body>, origin: &str) -> Response<Body> {
+    let h = res.headers_mut();
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        origin.parse().expect("origin header"),
+    );
+    res
+}
+
+/// Answer to a CORS preflight from the listed origin. It needs no credentials, as in browsers.
+fn preflight(origin: &str) -> Response<Body> {
+    let res = Response::builder()
+        .status(StatusCode::NO_CONTENT)
+        .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, POST")
+        .header(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            "Authorization, Content-Type, Accept",
+        )
+        .header(header::ACCESS_CONTROL_MAX_AGE, "600")
+        .body(Body::empty())
+        .unwrap();
+    with_cors(res, origin)
 }
 
 async fn handle(sh: &Shared, req: Request<Body>) -> Response<Body> {
@@ -377,13 +417,35 @@ async fn handle(sh: &Shared, req: Request<Body>) -> Response<Body> {
         .unwrap_or_default();
     sh.log.lock().unwrap().push(Recorded {
         method: method.to_string(),
-        path_and_query,
+        path_and_query: path_and_query.clone(),
     });
+    if sh.options.print_requests {
+        // Method and path only: never a header, so never a credential.
+        println!("request: {method} {path_and_query}");
+    }
 
-    if let Some(pat) = &sh.options.pat {
-        if !authorized(&req, pat) {
-            return unauthorized(sh, &req);
-        }
+    let mut res = match cors_origin(sh, &req) {
+        Some(origin) if method == Method::OPTIONS => preflight(origin),
+        Some(origin) => with_cors(serve(sh, req).await, origin),
+        None => serve(sh, req).await,
+    };
+    // With CORS on, every answer depends on `Origin`, so caches must key on it.
+    if sh.options.cors_origin.is_some() {
+        res.headers_mut()
+            .insert(header::VARY, "Origin".parse().unwrap());
+    }
+    res
+}
+
+async fn serve(sh: &Shared, req: Request<Body>) -> Response<Body> {
+    let method = req.method().clone();
+    let pat = sh.options.pat.as_deref();
+    let bearer = sh.options.bearer.as_deref();
+    if (pat.is_some() || bearer.is_some())
+        && !pat.is_some_and(|p| authorized(&req, p))
+        && !bearer.is_some_and(|b| bearer_authorized(&req, b))
+    {
+        return unauthorized(sh, &req);
     }
     if method != Method::GET && method != Method::POST {
         return error(

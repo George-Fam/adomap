@@ -184,6 +184,13 @@ pub fn list_presets() -> String {
     api::list_presets()
 }
 
+/// Checks a profile before it is saved (`Profile::validate`, the desktop's rule). Returns
+/// nothing; throws `AppError` JSON.
+#[wasm_bindgen]
+pub fn validate_profile(profile_json: String) -> Result<(), JsValue> {
+    api::validate_profile(&profile_json).map_err(JsValue::from)
+}
+
 /// Detects the process. Resolves to `Detection` JSON (profile and notes); rejects with
 /// `AppError` JSON.
 #[wasm_bindgen(unchecked_return_type = "string")]

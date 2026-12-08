@@ -3,7 +3,7 @@ import type { AppSnapshot } from '../../api/generated/AppSnapshot';
 import type { Profile } from '../../api/generated/Profile';
 import type { Theme } from '../../api/generated/Theme';
 import type { AppState, Store } from '../../state/store';
-import { openProfile } from '../profile/profileView';
+import { openProfile, type ProfileOptions, type SavedInfo } from '../profile/profileView';
 import { openSettings } from '../settings/settingsDialog';
 import { banner, button, h } from '../shared/dom';
 
@@ -21,6 +21,16 @@ export interface ShellOptions {
   store: Store;
   /** Default `desktop`. */
   mode?: HostMode;
+  /**
+   * Who saved the profile last, for the profile editor ("Last saved by ..."). The web
+   * extension passes its shared profile's author; the desktop leaves it unset.
+   */
+  profileMeta?: () => SavedInfo | null;
+}
+
+/** Profile dialog options from the shell options, plus `onSaved`. */
+function profileOptions(options: ShellOptions, onSaved?: () => void): ProfileOptions {
+  return { onSaved, savedInfo: options.profileMeta };
 }
 
 type MapDataListener = (snapshot: AppSnapshot, profile: Profile) => void;
@@ -87,7 +97,7 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
       'div',
       { class: 'bar-actions' },
       refreshBtn,
-      button('Profile', () => openProfile(store)),
+      button('Profile', () => openProfile(store, profileOptions(options))),
       button('Settings', () => openSettings(store, { required: false, connection: desktop })),
     ),
   );
@@ -100,7 +110,7 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
     await store.refresh();
     const e = store.get().error;
     if (e?.code === 'no_token' && desktop) openSettings(store, { required: false });
-    else if (e?.code === 'no_profile') openProfile(store);
+    else if (e?.code === 'no_profile') openProfile(store, profileOptions(options));
   }
 
   let lastData: unknown;
@@ -162,15 +172,38 @@ export async function start(options: ShellOptions): Promise<void> {
   const snap = store.get().snapshot;
   if (!snap) return;
   if (!snap.settings) {
-    if (desktop) openSettings(store, { required: true, onSaved: () => void afterSettings(store) });
+    if (desktop) openSettings(store, { required: true, onSaved: () => void afterSettings(options) });
     return;
   }
-  if (!snap.profile) openProfile(store, { onSaved: () => void store.refresh() });
+  if (!snap.profile)
+    openProfile(
+      store,
+      profileOptions(options, () => void store.refresh()),
+    );
   else if (!snap.data && snap.has_token) await store.refresh();
 }
 
-async function afterSettings(store: Store): Promise<void> {
+async function afterSettings(options: ShellOptions): Promise<void> {
+  const { store } = options;
   const snap = store.get().snapshot;
-  if (snap && !snap.profile && snap.has_token) openProfile(store, { onSaved: () => void store.refresh() });
+  if (snap && !snap.profile && snap.has_token)
+    openProfile(
+      store,
+      profileOptions(options, () => void store.refresh()),
+    );
   else if (snap?.profile && snap.has_token) await store.refresh();
+}
+
+/**
+ * Refreshes in the background every `ms` while the page is open (read-only requests). Skips a
+ * tick while busy, while a dialog is open, or before there are settings, a profile and a token.
+ * Returns the function that stops it.
+ */
+export function autoRefresh(store: Store, ms: number): () => void {
+  const timer = setInterval(() => {
+    const { snapshot, busy } = store.get();
+    if (busy || document.querySelector('dialog[open]')) return;
+    if (snapshot?.settings && snapshot.profile && snapshot.has_token) void store.refresh();
+  }, ms);
+  return () => clearInterval(timer);
 }
