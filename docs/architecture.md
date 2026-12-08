@@ -6,16 +6,28 @@ adomap is a read-only Tauri 2 desktop app structured as a **hexagonal (ports and
 
 ## Layers
 
-### Backend (`src-tauri/src/`)
+### Crates
 
-Dependencies point inwards: `commands -> services -> domain`, and `infra` implements the traits in `services/ports.rs`. Adapters never import each other.
+The Rust code is a Cargo workspace.
 
-| Layer | Responsibility |
+| Crate | Responsibility |
 |---|---|
-| `domain/` | Pure types and rules (`WorkItem`, `Profile`, `Settings`, `Secret`, `infer`, `AppError`). No I/O. |
-| `services/` | `AppService` use cases and port traits (`WorkItemSource`, `ProcessSource`, `Authenticator`, `AuthExchange`, `AuthFactory`, `SecretStore`, `SettingsStore`, `ProfileStore`, `CacheStore`, `PresetCatalog`). |
-| `infra/` | Concrete adapters: `azure_devops/` (HTTP allowlist, WIQL + `workitemsbatch`, process discovery), `auth/` (PAT Basic), `secret_store.rs` (OS keyring), `file_store.rs` (0700/0600 JSON), `presets.rs` (bundled JSON presets). |
-| `commands/` | Thin Tauri command handles wired in `lib.rs`. No business logic. |
+| `crates/adomap-core/` | OS-free code shared by the desktop app and the planned web extension (#24). Builds for native and `wasm32-unknown-unknown`. Holds `domain/`, the bundled presets, and `azure_devops/` (below). |
+| `crates/adomap-wasm/` | Skeleton for the web extension: `adomap-core` over the browser `fetch` API. No logic yet. |
+| `src-tauri/` | The desktop app: services, native adapters, Tauri commands. |
+
+### Backend
+
+Dependencies point inwards: `commands -> services -> domain`, and `infra` implements the traits in `services/ports.rs`. Adapters never import each other. `src-tauri` re-exports `adomap-core` as `crate::domain` and `infra::azure_devops::{transport, request, wire, fetch, discovery}`.
+
+| Layer | Where | Responsibility |
+|---|---|---|
+| `domain/` | `crates/adomap-core/src/domain/` | Pure types and rules (`WorkItem`, `Profile`, `Settings`, `Secret`, `infer`, `AppError`). No I/O. |
+| `azure_devops/` | `crates/adomap-core/src/azure_devops/` | The `Transport` trait, `request.rs` (URLs, read-only allowlist, `api-version` probe, status mapping, redaction), `wire.rs` (REST bodies), `fetch.rs` (WIQL + `workitemsbatch`), `discovery.rs` (process discovery). No I/O of its own. |
+| presets | `crates/adomap-core/presets/` | Bundled JSON presets, compiled in by `presets.rs`. |
+| `services/` | `src-tauri/src/services/` | `AppService` use cases and port traits (`WorkItemSource`, `ProcessSource`, `Authenticator`, `AuthExchange`, `AuthFactory`, `SecretStore`, `SettingsStore`, `ProfileStore`, `CacheStore`, `PresetCatalog`). |
+| `infra/` | `src-tauri/src/infra/` | Native adapters: `azure_devops/http.rs` (the `Transport`: TLS, auth handshake), `auth/` (PAT Basic), `secret_store.rs` (OS keyring), `file_store.rs` (0700/0600 JSON), `presets.rs` (exposes the core presets as `PresetCatalog`). |
+| `commands/` | `src-tauri/src/commands/` | Thin Tauri command handles wired in `lib.rs`. No business logic. |
 
 ### Frontend (`src/`)
 
@@ -31,7 +43,7 @@ Each layer knows only the layers below it: `views -> state / domain -> api`.
 ## Security boundaries
 
 - **IPC:** Only the 8 commands in `src-tauri/build.rs` and `capabilities/default.json` are exposed. The PAT stays in the OS keyring and never crosses IPC; the page receives only `has_token: bool`.
-- **Read-only HTTP:** Every request passes through a single allowlist (`infra/azure_devops/http.rs`): `GET` and `OPTIONS` under the collection, `POST` only to WIQL and `workitemsbatch`. TLS is always verified (OS trust store + optional PEM). See [SECURITY.md](../SECURITY.md).
+- **Read-only HTTP:** Every request passes through a single allowlist (`check_allowed` in `crates/adomap-core/src/azure_devops/request.rs`, applied by every transport): `GET` and `OPTIONS` under the collection, `POST` only to WIQL and `workitemsbatch`. TLS is always verified (OS trust store + optional PEM). See [SECURITY.md](../SECURITY.md).
 
 ## Process discovery
 

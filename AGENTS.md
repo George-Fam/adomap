@@ -4,23 +4,25 @@ Rules for contributors and coding assistants.
 
 ## Stack
 
-Tauri 2 desktop app. Rust backend in `src-tauri/`, TypeScript page (no framework, Vite) in `src/`. Reads work items from a self-hosted Azure DevOps Server over REST. Read-only.
+Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, shared), `crates/adomap-wasm` (web extension bridge), `src-tauri/` (the desktop app). TypeScript page (no framework, Vite) in `src/`. Reads work items from a self-hosted Azure DevOps Server over REST. Read-only.
 
 ## Map
 
-- `src-tauri/src/domain/`: pure types and rules. No I/O.
+- `crates/adomap-core/`: the OS-free Rust shared by the desktop app and the web extension. Builds for native and `wasm32-unknown-unknown`.
+  - `src/domain/`: pure types and rules. No I/O. `src-tauri` re-exports it as `crate::domain`. `presets/`: preset profiles (data), compiled in by `src/presets.rs`.
+  - `src/azure_devops/`: the `Transport` trait, the REST logic over it (`wire`, `fetch`, `discovery`) and `request.rs`, the rules every transport applies: URLs, the read-only allowlist, the `api-version` probe, status mapping, redaction.
+- `crates/adomap-wasm/`: the WebAssembly bridge for the web extension: `adomap-core` over the browser `fetch` API.
 - `src-tauri/src/services/`: use cases and the ports (traits) they need.
-- `src-tauri/src/infra/`: adapters (`azure_devops/`, `file_store.rs`, `secret_store.rs`). Implement the ports.
+- `src-tauri/src/infra/`: adapters (`azure_devops/` with the native `http.rs` transport, `auth/`, `file_store.rs`, `secret_store.rs`). Implement the ports.
 - `src-tauri/src/commands/`: thin Tauri handles. No logic.
 - `src/api/generated/`: TypeScript types generated from Rust. Never edit by hand.
 - `src/{domain,state,views,styles}/`: the page, in layers. A layer knows only the ones below it.
 - `tools/scenario/`: the synthetic project both the mock and the VM seed read. `tools/mock/`: mock server crate (dev and test only). `tools/vm/`: VM scripts. `docs/`: documentation.
-- `src-tauri/presets/`: preset profiles (data).
 
 ## Commands
 
 - All checks: `scripts/ci-checks.sh`.
-- Rust only (Cargo workspace at the root: `src-tauri`, `tools/mock`): `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`.
+- Rust only (Cargo workspace at the root: `crates/adomap-core`, `crates/adomap-wasm`, `src-tauri`, `tools/mock`): `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`.
 - Page only: `npm run lint && npm run typecheck && npm run test:ui`.
 - Release: the `release` workflow, run by the maintainer only. See [docs/release.md](docs/release.md). `scripts/check-version.sh` checks the version files; `scripts/bump-version.sh` sets them.
 - After changing a Rust type that crosses IPC: `npm run bindings`, then commit the generated files.
@@ -28,7 +30,8 @@ Tauri 2 desktop app. Rust backend in `src-tauri/`, TypeScript page (no framework
 ## Always
 
 - Write code, comments, docs and commit messages in English.
-- Keep the app read-only. The HTTP client may send `GET`, `OPTIONS`, and `POST` only to the WIQL and `workitemsbatch` endpoints. Keep that allowlist in one place and tested.
+- Keep the app read-only. Every Azure DevOps REST transport may send `GET`, `OPTIONS`, and `POST` only to the WIQL and `workitemsbatch` endpoints. Keep that allowlist in one place (`check_allowed` in `crates/adomap-core/src/azure_devops/request.rs`) and tested.
+- The web extension may save its own settings through the extension data service. This is the only write the app makes. The desktop app never writes, and nothing touches work items. That write goes through the Extension SDK data manager, outside any `Transport`; `check_allowed` does not change for it.
 - Never hard-code a work item type, state, field or link name. Take them from the profile (discovered or configured). Presets are data files.
 - Keep layers one-way: `commands` -> `services` -> `domain`; `infra` implements ports. Adapters never import each other.
 - Verify TLS. Trust the OS store, plus an optional PEM file. There is no "ignore errors" option.
@@ -45,16 +48,15 @@ Tauri 2 desktop app. Rust backend in `src-tauri/`, TypeScript page (no framework
 ## Never
 
 - Log or print a token, a password, an `Authorization` header, or a URL with credentials.
-- Write the token to a file, the cache or the page. It lives in the keyring only.
+- Write the token to a file, the cache or the page. In the desktop app it lives in the keyring only. The web extension never stores its token.
 - Commit real data: exports, `*.csv`, hostnames, user names or text from a real server, `.env`.
 - Mention a real company, server or person in code, docs, fixtures or commits.
-- Add a request that changes server data.
+- Add a request that changes server data, other than the extension's own settings write above.
 - Add tests nobody asked for.
 
 ## Git
 
-- Commit and push only when the maintainer asks.
-- One English Conventional Commits line. No attribution trailer.
+- Commit and push only when the maintainer asks. One English Conventional Commits line. No attribution trailer.
 - `docs/PLAN.md` is local only (git-excluded). Do not commit it or copy it into tracked files.
 
 ## Done means
@@ -66,9 +68,8 @@ Tauri 2 desktop app. Rust backend in `src-tauri/`, TypeScript page (no framework
 ## Parallel work
 
 - Each worker owns a set of files and edits nothing else. If a change is needed elsewhere, report it.
-- Only `architect` edits shared files: `domain/`, `services/ports.rs`, `commands/`, `lib.rs`, `build.rs`, `capabilities/`, `Cargo.toml`, `package.json`, `src/api/`, `tools/scenario/`.
-- Each worker uses its own git worktree and branch from the current branch. Do not commit unless asked.
-- Regenerate `src/api/generated/` once, after merging. Never hand-merge it.
+- Only `architect` edits shared files: `crates/adomap-core/src/domain/`, `crates/adomap-core/src/azure_devops/{transport,request}.rs`, `services/ports.rs`, `commands/`, `lib.rs`, `build.rs`, `capabilities/`, `Cargo.toml`, `package.json`, `src/api/`, `tools/scenario/`.
+- Each worker uses its own git worktree and branch from the current branch. Do not commit unless asked. Regenerate `src/api/generated/` once, after merging. Never hand-merge it.
 
 ## Working with agents
 

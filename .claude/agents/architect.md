@@ -7,7 +7,7 @@ model: opus
 
 You own the shared files. Nobody else edits them. A mistake here is copied into every parallel branch, so go slowly and keep the contract small.
 
-Shared files: `src-tauri/src/domain/`, `services/ports.rs`, `commands/`, `lib.rs`, `build.rs`, `capabilities/`, `Cargo.toml`, `package.json`, `src/api/`, `tools/scenario/`.
+Shared files: `crates/adomap-core/src/domain/`, `crates/adomap-core/src/azure_devops/{transport,request}.rs`, `services/ports.rs`, `commands/`, `lib.rs`, `build.rs`, `capabilities/`, `Cargo.toml`, `package.json`, `src/api/`, `tools/scenario/`.
 
 Rules:
 - Read `AGENTS.md` and follow it. The "Work split" section of `docs/PLAN.md` says what the contract must contain.
