@@ -44,9 +44,22 @@ pub trait Authenticator: Send + Sync {
 
 /// One handshake. Not reused across connections.
 pub trait AuthExchange: Send {
-    /// First call with `None` (pre-emptive header, if any), then with the value of each
-    /// `WWW-Authenticate` header the server answers with. `Ok(None)`: nothing to send.
+    /// First call with `None` (pre-emptive header, if any), then once per 401 with all its
+    /// `WWW-Authenticate` values joined with `, `, so the scheme is chosen from everything the
+    /// server offers. `Ok(None)`: nothing to send.
     fn next(&mut self, challenge: Option<&str>) -> Result<Option<Secret>, AppError>;
+
+    /// DER of the server's TLS leaf certificate, given once per handshake before the first
+    /// challenge is answered (never on plain HTTP). Negotiate derives the TLS channel binding
+    /// from it (RFC 5929 `tls-server-end-point`). Default: ignored.
+    fn set_server_certificate(&mut self, _der: &[u8]) {}
+
+    /// The `WWW-Authenticate` values of the final 2xx response, before its body is accepted.
+    /// Negotiate verifies the server's mutual-auth token here; an error rejects the response.
+    /// Default: accepts.
+    fn finish(&mut self, _challenges: &[String]) -> Result<(), AppError> {
+        Ok(())
+    }
 }
 
 /// Picks the `Authenticator` for the settings' `auth` kind.

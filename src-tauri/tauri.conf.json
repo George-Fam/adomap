@@ -33,7 +33,7 @@
     },
     "linux": {
       "deb": {
-        "depends": ["libdbus-1-3", "libsoup-3.0-0"],
+        "depends": ["libdbus-1-3", "libsoup-3.0-0", "libgssapi-krb5-2"],
         "recommends": ["gnome-keyring | kwalletmanager | keepassxc"]
       }
     }

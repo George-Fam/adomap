@@ -1,12 +1,20 @@
-//! Authenticators (security-sensitive). Wave 1 `http` worker: `pat`. Wave 2: Negotiate
-//! (SSPI on Windows, GSSAPI with the `kinit` cache on Linux), experimental until verified.
+//! Authenticators (security-sensitive): `pat`, and `negotiate` (experimental until checked
+//! against a real server): SSPI on Windows (`sspi`), GSSAPI with the `kinit` cache on Linux
+//! (`gssapi`), not supported elsewhere.
+pub mod channel_binding;
+#[cfg(target_os = "linux")]
+mod gssapi;
+pub mod negotiate;
 pub mod pat;
+#[cfg(windows)]
+mod sspi;
 
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::secret::Secret;
 use crate::domain::settings::{AuthKind, Settings};
 use crate::services::ports::{AuthFactory, Authenticator};
 
+use self::negotiate::NegotiateAuthenticator;
 use self::pat::PatAuthenticator;
 
 #[derive(Clone, Default)]
@@ -28,10 +36,7 @@ impl AuthFactory for DefaultAuthFactory {
                 };
                 Ok(Box::new(PatAuthenticator::new(&token)?))
             }
-            AuthKind::Windows => Err(AppError::new(
-                ErrorCode::NotImplemented,
-                "Windows authentication is experimental, not available yet.",
-            )),
+            AuthKind::Windows => Ok(Box::new(NegotiateAuthenticator::new()?)),
         }
     }
 }
@@ -41,7 +46,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pat_needs_a_token_and_windows_is_not_available() {
+    fn pat_needs_a_token_and_windows_depends_on_the_platform() {
         let factory = DefaultAuthFactory;
         let pat = Settings::default();
         assert!(factory
@@ -55,9 +60,11 @@ mod tests {
             auth: AuthKind::Windows,
             ..Settings::default()
         };
-        assert_eq!(
-            factory.authenticator(&windows, None).err().unwrap().code,
-            ErrorCode::NotImplemented
-        );
+        let result = factory.authenticator(&windows, None);
+        if cfg!(any(target_os = "linux", windows)) {
+            assert!(result.is_ok());
+        } else {
+            assert_eq!(result.err().unwrap().code, ErrorCode::NotImplemented);
+        }
     }
 }
