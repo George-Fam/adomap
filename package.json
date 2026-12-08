@@ -29,5 +29,8 @@
     "vite": "^8.4.0",
     "vitest": "^5.1.2"
   },
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "azure-devops-extension-sdk": "^5.0.0"
+  }
 }
