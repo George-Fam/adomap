@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "id": "adomap",
-  "publisher": "REPLACE-WITH-PUBLISHER-ID",
+  "publisher": "GeorgeFam",
   "version": "0.2.0",
   "name": "adomap",
   "description": "Read-only map of work items and their links, inside Azure DevOps Boards.",

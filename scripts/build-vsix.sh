@@ -3,7 +3,7 @@
 # Usage: scripts/build-vsix.sh [--no-pack]
 #   --no-pack   stop after the Vite build (dist-ext/)
 # Env:
-#   ADOMAP_PUBLISHER  publisher id written into the package (overrides the manifest placeholder)
+#   ADOMAP_PUBLISHER  publisher id written into the package (overrides the manifest publisher, for test builds)
 #   VSIX_OUT          output directory (default: extension/out)
 # Needs: wasm32-unknown-unknown target, wasm-bindgen CLI (same version as Cargo.lock), npm.
 set -euo pipefail
