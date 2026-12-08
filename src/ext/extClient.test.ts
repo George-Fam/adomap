@@ -1,0 +1,191 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createStore } from '../state/store';
+import type { WasmBridge } from './bridge';
+import { createExtClient, THEME_KEY } from './extClient';
+import { PROFILE_COLLECTION } from './profileStore';
+import { SERVICE } from './sdk';
+import { fakeBridge, fakeSdk, HOST, memoryStorage, profile, PROJECT_ID, TOKEN } from './testing';
+
+const NOW_MS = 1_800_000_000_000;
+const DOC_KEY = `${PROFILE_COLLECTION}/profile-${PROJECT_ID}`;
+
+function setup(services: Record<string, unknown> = {}, bridgeOverride: Partial<WasmBridge> = {}) {
+  const fake = fakeSdk({ services });
+  const { bridge, seen } = fakeBridge();
+  const storage = memoryStorage();
+  const client = createExtClient({
+    sdk: fake.sdk,
+    bridge: { ...bridge, ...bridgeOverride },
+    host: HOST,
+    themeStorage: storage,
+    now: () => NOW_MS,
+    pageProtocol: 'https:',
+  });
+  return { ...fake, bridge, seen, storage, client };
+}
+
+const nameOf = (json: string | undefined) => (JSON.parse(json ?? '{}') as { name?: string }).name;
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('extClient profile storage', () => {
+  it('stores one collection-scope document per project, with who saved it and when', async () => {
+    const { client, data } = setup();
+    expect((await client.getState()).profile).toBeNull();
+
+    const snap = await client.saveProfile(profile('Mine'));
+    expect(snap.profile?.name).toBe('Mine');
+    expect([...data.docs.keys()]).toEqual([DOC_KEY]);
+    const doc = data.docs.get(DOC_KEY)!;
+    expect(doc.id).toBe(`profile-${PROJECT_ID}`);
+    expect(doc.id.length).toBeLessThanOrEqual(50);
+    expect(doc.saved_by).toBe('Test User');
+    expect(doc.saved_at).toBe(NOW_MS / 1000);
+    expect(client.profileMeta()).toEqual({ saved_by: 'Test User', saved_at: NOW_MS / 1000 });
+    expect(snap.settings).toMatchObject({
+      server_url: 'https://tfs.example.com/tfs',
+      collection: 'Default Collection',
+      project: 'Demo Project',
+      allow_http: false,
+    });
+
+    // A second save updates the same document with its etag.
+    await client.saveProfile(profile('Mine again'));
+    expect(data.docs.get(DOC_KEY)!.__etag).toBe(2);
+  });
+
+  it('on a newer save by someone else, tells the user, keeps the shown profile, and lets them overwrite', async () => {
+    const { client, data, seen } = setup();
+    await client.getState();
+    await client.saveProfile(profile('Mine'));
+    // Another Reader saves in the meantime.
+    const theirs = data.docs.get(DOC_KEY)!;
+    data.docs.set(DOC_KEY, { ...theirs, profile: profile('Theirs'), saved_by: 'Other User', __etag: 7 });
+
+    const store = createStore(client);
+    await store.load();
+    data.docs.set(DOC_KEY, {
+      ...data.docs.get(DOC_KEY)!,
+      profile: profile('Newer'),
+      saved_by: 'Third User',
+      __etag: 9,
+    });
+
+    expect(await store.saveProfile(profile('Stale edit'))).toBe(false);
+    expect(store.get().error).toMatchObject({ code: 'storage' });
+    expect(store.get().error!.message).toContain('Third User');
+    expect(store.get().error!.message).toContain('Save again to overwrite their version');
+    expect(nameOf(JSON.stringify(data.docs.get(DOC_KEY)!.profile))).toBe('Newer');
+    expect(client.profileMeta()?.saved_by).toBe('Third User');
+
+    // Refresh keeps using the profile the page shows.
+    expect(store.get().snapshot!.profile!.name).toBe('Theirs');
+    await store.refresh();
+    expect(nameOf(seen.profiles.at(-1))).toBe('Theirs');
+
+    // Saving again, now told, is a deliberate overwrite.
+    expect(await store.saveProfile(profile('Stale edit'))).toBe(true);
+    expect(nameOf(JSON.stringify(data.docs.get(DOC_KEY)!.profile))).toBe('Stale edit');
+  });
+});
+
+describe('extClient openItem', () => {
+  it('opens the work item dialog without waiting for it to close', async () => {
+    const openWorkItem = vi.fn(() => new Promise<never>(() => undefined));
+    const { client } = setup({ [SERVICE.workItemForm]: { openWorkItem } });
+    await expect(client.openItem(42)).resolves.toBeNull();
+    await Promise.resolve();
+    expect(openWorkItem).toHaveBeenCalledWith(42);
+  });
+});
+
+describe('extClient token handling', () => {
+  it('keeps the token out of state, errors, storage, documents and the console', async () => {
+    const logs: unknown[] = [];
+    for (const m of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+      vi.spyOn(console, m).mockImplementation((...args: unknown[]) => void logs.push(args));
+    }
+    const { client, data, seen, storage } = setup({ [SERVICE.workItemForm]: { openWorkItem: async () => undefined } });
+    const store = createStore(client);
+    const states: unknown[] = [];
+    store.subscribe((s) => states.push(s));
+
+    await store.load();
+    await store.saveProfile(profile());
+    await store.detectProfile();
+    await store.listPresets();
+    await store.refresh();
+    await store.saveSettings({ ...store.get().snapshot!.settings!, token: 'typed-in-form', theme: 'dark' });
+    await store.clearToken();
+    await store.openItem(7);
+
+    // The bridge and the data service got the token, on demand.
+    expect(seen.tokens).toEqual([TOKEN, TOKEN]);
+    expect(data.tokens.every((t) => t === TOKEN)).toBe(true);
+    expect(store.get().error).toBeNull();
+    expect(storage.map.get(THEME_KEY)).toBe('dark');
+    // Nowhere else.
+    for (const where of [states, [...storage.map], [...data.docs.values()], logs, seen.settings]) {
+      const text = JSON.stringify(where);
+      expect(text).not.toContain(TOKEN);
+      expect(text).not.toContain('typed-in-form');
+    }
+  });
+
+  it('redacts credentials from bridge and extension data failures', async () => {
+    const logs: unknown[] = [];
+    for (const m of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+      vi.spyOn(console, m).mockImplementation((...args: unknown[]) => void logs.push(args));
+    }
+    const { client, data, storage } = setup(
+      {},
+      {
+        fetch_snapshot: async () => {
+          throw JSON.stringify({ code: 'auth', message: `401 for Authorization: Bearer ${TOKEN}` });
+        },
+        detect_profile: () => {
+          throw new Error(`failed with Basic ${TOKEN}`);
+        },
+        list_presets: () => {
+          throw `Negotiate ${TOKEN}`;
+        },
+      },
+    );
+    const store = createStore(client);
+    const errors: unknown[] = [];
+    store.subscribe((s) => void (s.error && errors.push(s.error)));
+
+    // getDocument fails: the hub still opens, Refresh reports the load error.
+    data.failing.add('get');
+    expect(await store.load()).toBe(true);
+    expect(store.get().snapshot!.profile).toBeNull();
+    expect(await store.refresh()).toBe(false);
+    expect(store.get().error).toMatchObject({ code: 'storage' });
+    expect(await store.saveProfile(profile())).toBe(false);
+
+    // createDocument fails.
+    data.failing.clear();
+    data.failing.add('create');
+    expect(await store.saveProfile(profile())).toBe(false);
+
+    // updateDocument fails.
+    data.failing.clear();
+    expect(await store.saveProfile(profile())).toBe(true);
+    data.failing.add('update');
+    expect(await store.saveProfile(profile())).toBe(false);
+
+    // The bridge rejects with an AppError JSON string, or throws.
+    data.failing.clear();
+    expect(await store.refresh()).toBe(false);
+    expect(store.get().error).toMatchObject({ code: 'auth' });
+    expect(await store.detectProfile()).toBeUndefined();
+    expect(await store.listPresets()).toBeUndefined();
+
+    expect(errors.length).toBeGreaterThanOrEqual(7);
+    for (const where of [errors, logs, [...storage.map]]) {
+      const text = JSON.stringify(where);
+      expect(text).not.toContain(TOKEN);
+    }
+    expect(JSON.stringify(errors)).toContain('[redacted]');
+  });
+});

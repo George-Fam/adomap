@@ -1,0 +1,200 @@
+import type { AppError } from '../api/generated/AppError';
+import type { Profile } from '../api/generated/Profile';
+import { isProfile } from './bridge';
+import { redact, withTimeout } from './safety';
+import { SERVICE, type ExtDocument, type ExtSdk, type IExtensionDataManager, type IExtensionDataService } from './sdk';
+
+/** Extension data collection holding one profile document per project (collection scope). */
+export const PROFILE_COLLECTION = 'adomap-profiles';
+/** Document ids are limited to 50 characters. A project GUID (36) plus this prefix is 44. */
+const DOC_PREFIX = 'profile-';
+const MAX_DOC_ID = 50;
+/** A hung extension data service must not leave the page pending forever. */
+export const DATA_TIMEOUT_MS = 15_000;
+
+/** Who saved the shared profile last, and when (Unix seconds). Shown by the profile editor. */
+export interface ProfileMeta {
+  saved_by: string;
+  saved_at: number;
+}
+
+export interface StoredProfile {
+  profile: Profile;
+  meta: ProfileMeta | null;
+}
+
+/** The document as stored: the profile, with who saved it and when next to it. */
+interface ProfileDocument extends ExtDocument {
+  profile: Profile;
+  saved_by: string;
+  saved_at: number;
+}
+
+/**
+ * The extension data document id for a project. Extension data has no project scope, so the
+ * project id is part of the document id.
+ */
+export function profileDocumentId(projectId: string): string {
+  const id = `${DOC_PREFIX}${projectId}`;
+  if (!projectId || id.length > MAX_DOC_ID) {
+    throw storageError('The project id does not fit an extension data document id.');
+  }
+  return id;
+}
+
+function storageError(message: string): AppError {
+  return { code: 'storage', message };
+}
+
+/** Status, server exception type and redacted message of an extension data failure. */
+function describe(e: unknown): { status?: number; typeKey: string; message: string } {
+  if (typeof e !== 'object' || e === null) return { typeKey: '', message: redact(String(e)) };
+  const o = e as { status?: unknown; message?: unknown; serverError?: { typeKey?: unknown } };
+  return {
+    status: typeof o.status === 'number' ? o.status : undefined,
+    typeKey: typeof o.serverError?.typeKey === 'string' ? o.serverError.typeKey : '',
+    message: typeof o.message === 'string' ? redact(o.message) : '',
+  };
+}
+
+/** A failure for display: a fixed sentence, the HTTP status, and the redacted server message. */
+function failure(action: string, e: unknown): AppError {
+  // Our own timeout error: already a fixed sentence.
+  if (typeof e === 'object' && e !== null && (e as AppError).code === 'storage') {
+    return storageError(redact(String((e as AppError).message)));
+  }
+  const d = describe(e);
+  const status = d.status !== undefined ? ` (HTTP ${d.status})` : '';
+  return storageError(`The shared profile could not be ${action}${status}${d.message ? `: ${d.message}` : '.'}`);
+}
+
+function isNotFound(e: unknown): boolean {
+  const d = describe(e);
+  return d.status === 404 || /DoesNotExist/i.test(d.typeKey);
+}
+
+function isConflict(e: unknown): boolean {
+  const d = describe(e);
+  return d.status === 409 || d.status === 412 || /InvalidDocumentVersion|DocumentExists|AlreadyExists/i.test(d.typeKey);
+}
+
+function metaOf(doc: ExtDocument | null): ProfileMeta | null {
+  return doc && typeof doc.saved_by === 'string' && typeof doc.saved_at === 'number'
+    ? { saved_by: doc.saved_by, saved_at: doc.saved_at }
+    : null;
+}
+
+function conflictError(meta: ProfileMeta | null): AppError {
+  const who = meta
+    ? `${meta.saved_by} saved the shared profile on ${new Date(meta.saved_at * 1000).toLocaleString()}`
+    : 'Someone else saved the shared profile';
+  return storageError(
+    `${who} after you opened it, so yours was not saved. ` +
+      'Save again to overwrite their version, or reload the hub to see theirs.',
+  );
+}
+
+/**
+ * The project's shared profile in extension data, collection scope. Any Reader may overwrite it
+ * (maintainer decision, #27). A save from a stale copy is refused by the server's etag check;
+ * the newer document's etag and author are then read and the user is told. The profile the
+ * page shows is kept, so Refresh keeps using it, and saving again is a deliberate overwrite.
+ *
+ * The data manager is created per operation with a fresh token, so no token outlives a call.
+ */
+export function createProfileStore(sdk: ExtSdk, extensionId: string, projectId: string) {
+  const docId = profileDocumentId(projectId);
+  /** Etag of the document as last read or written; undefined while none is known to exist. */
+  let etag: ExtDocument['__etag'];
+  let current: StoredProfile | null = null;
+  let meta: ProfileMeta | null = null;
+  /** False until a read succeeded: a save must not create blindly over a document never seen. */
+  let known = false;
+
+  function op<T>(action: string, fn: (m: IExtensionDataManager) => Promise<T>): Promise<T> {
+    const run = async () => {
+      const service = await sdk.getService<IExtensionDataService>(SERVICE.extensionData);
+      return fn(await service.getExtensionDataManager(extensionId, await sdk.getAccessToken()));
+    };
+    return withTimeout(run(), DATA_TIMEOUT_MS, () =>
+      storageError(`The shared profile could not be ${action}: Azure DevOps did not answer in time.`),
+    );
+  }
+
+  /** The document, or null if there is none. Changes nothing. */
+  async function read(): Promise<ExtDocument | null> {
+    try {
+      return await op('loaded', (m) => m.getDocument(PROFILE_COLLECTION, docId));
+    } catch (e) {
+      if (isNotFound(e)) return null;
+      throw failure('loaded', e);
+    }
+  }
+
+  async function load(): Promise<StoredProfile | null> {
+    const doc = await read();
+    known = true;
+    // Kept even if the content is unreadable, so a new save can replace it.
+    etag = doc?.__etag;
+    meta = metaOf(doc);
+    current = null;
+    if (!doc) return null;
+    if (!isProfile(doc.profile)) {
+      throw storageError(
+        'The shared profile of this project could not be read. Open Profile to detect or load a new one, then save it.',
+      );
+    }
+    current = { profile: doc.profile, meta };
+    return current;
+  }
+
+  /** After a refused save: learn the newer document's etag and author, keep the page's profile. */
+  async function refused(): Promise<AppError> {
+    const doc = await read();
+    known = true;
+    etag = doc?.__etag;
+    meta = metaOf(doc);
+    return conflictError(meta);
+  }
+
+  async function save(profile: Profile, savedBy: string, savedAt: number): Promise<StoredProfile> {
+    if (!known) {
+      // The last load failed: a document may exist that this user never saw.
+      const doc = await read();
+      known = true;
+      if (doc) {
+        etag = doc.__etag;
+        meta = metaOf(doc);
+        throw conflictError(meta);
+      }
+    }
+    const doc: ProfileDocument = { id: docId, profile, saved_by: savedBy, saved_at: savedAt };
+    let saved: ExtDocument;
+    try {
+      saved = await op('saved', (m) =>
+        etag === undefined
+          ? m.createDocument(PROFILE_COLLECTION, doc)
+          : m.updateDocument(PROFILE_COLLECTION, { ...doc, __etag: etag }),
+      );
+    } catch (e) {
+      if (isConflict(e)) throw await refused();
+      throw failure('saved', e);
+    }
+    meta = { saved_by: savedBy, saved_at: savedAt };
+    current = { profile, meta };
+    // The server returns the new etag. If it ever does not, read it back rather than guess.
+    etag = saved?.__etag !== undefined ? saved.__etag : (await read())?.__etag;
+    return current;
+  }
+
+  return {
+    load,
+    save,
+    /** Who saved the document last and when, as last read or written. */
+    meta: (): ProfileMeta | null => meta,
+    /** The profile the page uses: as loaded or saved by this page. */
+    current: (): StoredProfile | null => current,
+  };
+}
+
+export type ProfileStore = ReturnType<typeof createProfileStore>;

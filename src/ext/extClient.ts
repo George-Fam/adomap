@@ -1,0 +1,274 @@
+import { toAppError, type Client } from '../api/client';
+import type { AppError } from '../api/generated/AppError';
+import type { AppSnapshot } from '../api/generated/AppSnapshot';
+import type { Detection } from '../api/generated/Detection';
+import type { Profile } from '../api/generated/Profile';
+import type { Refreshed } from '../api/generated/Refreshed';
+import type { Settings } from '../api/generated/Settings';
+import type { SettingsForm } from '../api/generated/SettingsForm';
+import type { Snapshot } from '../api/generated/Snapshot';
+import type { Theme } from '../api/generated/Theme';
+import {
+  bridgeError,
+  isDetection,
+  isProfileList,
+  isSnapshot,
+  parseBridgeJson,
+  type GetToken,
+  type WasmBridge,
+} from './bridge';
+import { createProfileStore, type ProfileMeta } from './profileStore';
+import { redact, withTimeout } from './safety';
+import {
+  SERVICE,
+  type ExtSdk,
+  type HostContext,
+  type IHostNavigationService,
+  type IWorkItemFormNavigationService,
+} from './sdk';
+
+/** Local key of the theme choice: the only setting the extension user picks. Never a token. */
+export const THEME_KEY = 'adomap.ext.theme';
+/** Both navigation services are looked up at once, so a click waits at most this long. */
+const NAV_SERVICE_TIMEOUT_MS = 5_000;
+
+type ThemeStorage = Pick<Storage, 'getItem' | 'setItem'>;
+
+export interface ExtClientDeps {
+  sdk: ExtSdk;
+  bridge: WasmBridge;
+  /** From `connectHost`. */
+  host: HostContext;
+  /** Where the theme choice is kept. Default `localStorage`; null keeps it for the session only. */
+  themeStorage?: ThemeStorage | null;
+  /** Milliseconds since the epoch. */
+  now?: () => number;
+  /** Protocol of the page itself (`location.protocol`), for `allow_http`. */
+  pageProtocol?: string;
+}
+
+/** The web extension `Client`, plus what the extension entry and views need on top. */
+export interface ExtClient extends Client {
+  /** Who saved the shared profile last and when; null if unknown. */
+  profileMeta(): ProfileMeta | null;
+  /** The theme the user chose, for `followHostTheme`. */
+  theme(): Theme;
+}
+
+const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
+
+function fail(code: AppError['code'], message: string): AppError {
+  return { code, message };
+}
+
+/**
+ * `Settings` from the host context. The location service gives the collection URL
+ * (`https://<server>[/<vdir>]/<Collection>/`): its last path segment is the collection, the
+ * rest is the server root. Plain HTTP is allowed only when both the page and the collection URL
+ * are plain HTTP, i.e. the host itself is served that way.
+ */
+export function settingsFromHost(host: HostContext, theme: Theme, pageProtocol: string): Settings {
+  let url: URL;
+  try {
+    url = new URL(host.collectionUrl);
+  } catch {
+    throw fail('invalid_input', 'The collection URL from the host is not a valid URL.');
+  }
+  const segments = url.pathname.split('/').filter((s) => s !== '');
+  const last = segments.pop();
+  if (!last) throw fail('invalid_input', 'The collection URL from the host has no collection.');
+  let collection: string;
+  try {
+    collection = decodeURIComponent(last);
+  } catch {
+    throw fail('invalid_input', 'The collection name in the host URL is not valid.');
+  }
+  const root = segments.length ? `/${segments.join('/')}` : '';
+  return {
+    server_url: `${url.origin}${root}`,
+    collection,
+    project: host.projectName,
+    // Ignored by the bridge, which sends the host's Bearer token; `pat` is the default value.
+    auth: 'pat',
+    api_version: '7.1',
+    allow_http: pageProtocol === 'http:' && url.protocol === 'http:',
+    ca_cert_path: '',
+    theme,
+  };
+}
+
+function defaultStorage(): ThemeStorage | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function defaultProtocol(): string {
+  return typeof location === 'undefined' ? '' : location.protocol;
+}
+
+/**
+ * The extension host's `Client`: the wasm bridge for Azure DevOps requests, the SDK for the
+ * context, the token, profile storage and the work item dialog.
+ *
+ * - No snapshot cache: the last fetch is kept in memory for this page only (#57 may add one).
+ * - The token is asked for on each use (`sdk.getAccessToken()`) and handed to the bridge or the
+ *   extension data service; it is never stored, returned or logged. Error messages from the
+ *   bridge, the SDK and extension data are redacted.
+ * - If the profile cannot be loaded, `getState` still resolves (with `profile: null`) so the hub
+ *   is usable; the load error is reported by the next Refresh, and a save first checks whether a
+ *   document exists.
+ */
+export function createExtClient(deps: ExtClientDeps): ExtClient {
+  const { sdk, bridge, host } = deps;
+  const now = deps.now ?? Date.now;
+  const storage = deps.themeStorage === undefined ? defaultStorage() : deps.themeStorage;
+  const pageProtocol = deps.pageProtocol ?? defaultProtocol();
+  const profiles = createProfileStore(sdk, host.extensionId, host.projectId);
+  const getToken: GetToken = () => sdk.getAccessToken();
+
+  let theme: Theme = readTheme();
+  let data: Snapshot | null = null;
+  let fetchedAt: number | null = null;
+  /** Why the last profile load failed; null after a good load. */
+  let loadError: AppError | null = null;
+
+  function readTheme(): Theme {
+    try {
+      const t = storage?.getItem(THEME_KEY);
+      return THEMES.includes(t as Theme) ? (t as Theme) : 'system';
+    } catch {
+      return 'system';
+    }
+  }
+
+  function settings(): Settings {
+    return settingsFromHost(host, theme, pageProtocol);
+  }
+
+  function snapshot(): AppSnapshot {
+    return {
+      settings: settings(),
+      // The host issues a token on demand while the page is open.
+      has_token: true,
+      profile: profiles.current()?.profile ?? null,
+      data,
+      fetched_at: fetchedAt,
+    };
+  }
+
+  async function loadProfile(): Promise<void> {
+    try {
+      await profiles.load();
+      loadError = null;
+    } catch (e) {
+      const err = toAppError(e);
+      loadError = { code: err.code, message: redact(err.message) };
+    }
+  }
+
+  async function bridgeCall<T>(fn: () => Promise<string>, check: (v: unknown) => v is T, what: string): Promise<T> {
+    let json: string;
+    try {
+      json = await fn();
+    } catch (e) {
+      throw bridgeError(e);
+    }
+    return parseBridgeJson(json, check, what);
+  }
+
+  /** A host service, or undefined if it is missing, fails or does not answer in time. */
+  function service<T>(id: string): Promise<T | undefined> {
+    return withTimeout(sdk.getService<T>(id), NAV_SERVICE_TIMEOUT_MS, () => fail('unexpected', 'timeout')).catch(
+      () => undefined,
+    );
+  }
+
+  function itemUrl(id: number): string {
+    // The project id (a GUID) needs no encoding and is valid in the route like the name.
+    return `${host.collectionUrl}${encodeURIComponent(host.projectId)}/_workitems/edit/${id}`;
+  }
+
+  return {
+    async getState() {
+      await loadProfile();
+      return snapshot();
+    },
+
+    async refresh(): Promise<Refreshed> {
+      if (!profiles.current() && loadError) {
+        await loadProfile();
+        if (loadError) throw loadError;
+        // The page holds no profile yet: it learns of the loaded one on its next load.
+        if (profiles.current()) throw fail('storage', 'The shared profile is available now. Reload the hub to use it.');
+      }
+      const stored = profiles.current();
+      if (!stored) throw fail('no_profile', 'No process profile yet.');
+      const s = JSON.stringify(settings());
+      const p = JSON.stringify(stored.profile);
+      const snap = await bridgeCall(() => bridge.fetch_snapshot(s, p, getToken), isSnapshot, 'snapshot');
+      data = snap;
+      fetchedAt = Math.floor(now() / 1000);
+      return { data: snap, fetched_at: fetchedAt };
+    },
+
+    async saveSettings(form: SettingsForm) {
+      // The connection comes from the host: only the theme is kept. The shell still sends the
+      // connection fields (and an empty token); they are ignored.
+      if (!THEMES.includes(form.theme)) throw fail('invalid_input', 'Unknown theme.');
+      theme = form.theme;
+      try {
+        storage?.setItem(THEME_KEY, theme);
+      } catch {
+        /* storage unavailable: the choice holds for this session */
+      }
+      return snapshot();
+    },
+
+    async detectProfile(): Promise<Detection> {
+      const s = JSON.stringify(settings());
+      return bridgeCall(() => bridge.detect_profile(s, getToken), isDetection, 'detection');
+    },
+
+    async saveProfile(profile: Profile) {
+      await profiles.save(profile, host.userName, Math.floor(now() / 1000));
+      loadError = null;
+      return snapshot();
+    },
+
+    async listPresets(): Promise<Profile[]> {
+      return bridgeCall(async () => bridge.list_presets(), isProfileList, 'preset list');
+    },
+
+    // No-op: the host owns the token and the page never holds one.
+    async clearToken() {
+      return snapshot();
+    },
+
+    async openItem(id: number): Promise<null> {
+      if (!Number.isSafeInteger(id) || id <= 0) throw fail('invalid_input', 'Invalid work item id.');
+      const [form, nav] = await Promise.all([
+        service<IWorkItemFormNavigationService>(SERVICE.workItemForm),
+        service<IHostNavigationService>(SERVICE.hostNavigation),
+      ]);
+      if (typeof form?.openWorkItem === 'function') {
+        // Not awaited: the promise stays pending while the dialog is open (#30). A synchronous
+        // throw is caught too.
+        void Promise.resolve()
+          .then(() => form.openWorkItem(id))
+          .catch(() => console.warn('adomap: the work item dialog reported an error.'));
+        return null;
+      }
+      if (typeof nav?.navigate === 'function') {
+        nav.navigate(itemUrl(id));
+        return null;
+      }
+      throw fail('unexpected', `Work item ${id} could not be opened: the host offers no navigation service.`);
+    },
+
+    profileMeta: () => profiles.meta(),
+    theme: () => theme,
+  };
+}
