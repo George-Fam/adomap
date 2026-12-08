@@ -11,29 +11,27 @@ publish = false
 # `cdylib` for wasm-bindgen; `rlib` so native `cargo test --workspace` runs the unit tests.
 crate-type = ["cdylib", "rlib"]
 
-# Not target-gated: these crates also build on native targets (JS calls panic there), so
-# `cargo clippy --workspace` and `cargo test --workspace` check this crate without the
-# `wasm32-unknown-unknown` target installed.
 [dependencies]
 adomap-core = { path = "../adomap-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
+
+# The browser side (`src/browser.rs`) builds for `wasm32` only: `JsFuture` is `!Send`, and the
+# core `Transport` needs `Send` futures on native targets. The rest of the crate is tested
+# natively with `cargo test -p adomap-wasm`.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
-  "AbortController",
   "AbortSignal",
   "Headers",
   "ReferrerPolicy",
-  "Request",
   "RequestCache",
   "RequestCredentials",
   "RequestInit",
   "RequestMode",
   "RequestRedirect",
   "Response",
-  "Window",
-  "WorkerGlobalScope",
 ] }

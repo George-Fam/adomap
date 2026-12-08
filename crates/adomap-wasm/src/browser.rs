@@ -1,0 +1,224 @@
+//! The browser side (`wasm32` only): `fetch` as a `Backend`, and the `wasm-bindgen` exports.
+//!
+//! `fetch` gets exactly `AllowedRequest::method()` and `AllowedRequest::url()`, with
+//! `mode: "same-origin"`, `redirect: "manual"`, `credentials: "omit"`, `cache: "no-store"`, no
+//! referrer and a timeout where `AbortSignal.timeout` exists. The token comes from the host's
+//! `get_token` callback for each request and is never stored, logged or put in an error.
+//!
+//! Origin check (`page_origin`): in a page or worker the server must be `location.origin`.
+//! Only where there is no `location` and `process.versions.node` is set (Node, for tests) is
+//! there no page origin to compare with; any other case fails closed.
+use adomap_core::azure_devops::request::{redact, AllowedRequest};
+use adomap_core::domain::error::{AppError, ErrorCode};
+use adomap_core::domain::secret::Secret;
+use js_sys::{Function, Promise, Reflect, Uint8Array};
+use wasm_bindgen::prelude::wasm_bindgen;
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{
+    AbortSignal, Headers, ReferrerPolicy, RequestCache, RequestCredentials, RequestInit,
+    RequestMode, RequestRedirect, Response,
+};
+
+use crate::api;
+use crate::transport::{request_headers, Backend, PageOrigin};
+
+/// Same bound as the desktop transport's whole-request timeout.
+const REQUEST_TIMEOUT_MS: u32 = 60_000;
+
+/// Calls the host for tokens and `fetch` for requests.
+struct BrowserBackend {
+    get_token: Function,
+}
+
+fn network(message: &str, err: &JsValue) -> AppError {
+    let detail = err
+        .dyn_ref::<js_sys::Error>()
+        .map(|e| {
+            redact(&String::from(e.message()))
+                .chars()
+                .take(200)
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+    if detail.is_empty() {
+        AppError::new(ErrorCode::Network, message)
+    } else {
+        AppError::new(ErrorCode::Network, format!("{message} ({detail})"))
+    }
+}
+
+fn is_timeout(err: &JsValue) -> bool {
+    err.dyn_ref::<js_sys::Error>()
+        .is_some_and(|e| e.name() == "TimeoutError" || e.name() == "AbortError")
+}
+
+#[wasm_bindgen]
+extern "C" {
+    /// The global `fetch` of the page, worker or test runtime the module runs in.
+    #[wasm_bindgen(js_name = fetch, catch)]
+    fn global_fetch(input: &str, init: &RequestInit) -> Result<Promise, JsValue>;
+
+    /// `AbortSignal.timeout(ms)`. Throws (caught) where it does not exist (older browsers).
+    #[wasm_bindgen(js_namespace = AbortSignal, js_name = timeout, catch)]
+    fn abort_signal_timeout(milliseconds: u32) -> Result<AbortSignal, JsValue>;
+}
+
+/// `target[key]`, `undefined` if it cannot be read.
+fn property(target: &JsValue, key: &str) -> JsValue {
+    if target.is_undefined() || target.is_null() {
+        return JsValue::UNDEFINED;
+    }
+    Reflect::get(target, &JsValue::from_str(key)).unwrap_or(JsValue::UNDEFINED)
+}
+
+/// `location.origin` of the page or worker. `None` only in Node (no `location`,
+/// `process.versions.node` set). Anything else without an origin is refused.
+fn page_origin() -> Result<Option<String>, String> {
+    let global = js_sys::global();
+    if let Some(origin) = property(&property(&global, "location"), "origin").as_string() {
+        return Ok(Some(origin));
+    }
+    let node = property(&property(&property(&global, "process"), "versions"), "node");
+    if node.as_string().is_some() {
+        return Ok(None);
+    }
+    Err(api::error_json(&AppError::new(
+        ErrorCode::Blocked,
+        "Blocked: the page's origin could not be determined.",
+    )))
+}
+
+fn page(origin: &Option<String>) -> PageOrigin<'_> {
+    origin
+        .as_deref()
+        .map_or(PageOrigin::NotABrowser, PageOrigin::Page)
+}
+
+impl Backend for BrowserBackend {
+    async fn token(&self) -> Result<Secret, AppError> {
+        let failed = || {
+            AppError::new(
+                ErrorCode::Auth,
+                "Could not get an access token from the host.",
+            )
+        };
+        // Neither the callback's error nor its value is ever put in the message.
+        let value = self.get_token.call0(&JsValue::NULL).map_err(|_| failed())?;
+        let value = JsFuture::from(Promise::resolve(&value))
+            .await
+            .map_err(|_| failed())?;
+        value.as_string().map(Secret::new).ok_or_else(failed)
+    }
+
+    async fn send(
+        &self,
+        request: &AllowedRequest,
+        authorization: &Secret,
+        body: Option<&[u8]>,
+    ) -> Result<(u16, Vec<u8>), AppError> {
+        let headers = Headers::new()
+            .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not build the request."))?;
+        for (name, value) in request_headers(authorization, body.is_some()) {
+            // The error could hold the value: never pass it on.
+            headers.set(name, value).map_err(|_| {
+                AppError::new(
+                    ErrorCode::Auth,
+                    "The credentials contain characters that cannot be sent.",
+                )
+            })?;
+        }
+        let init = RequestInit::new();
+        init.set_method(request.method());
+        init.set_headers(&headers);
+        init.set_mode(RequestMode::SameOrigin);
+        init.set_redirect(RequestRedirect::Manual);
+        init.set_credentials(RequestCredentials::Omit);
+        init.set_cache(RequestCache::NoStore);
+        init.set_referrer_policy(ReferrerPolicy::NoReferrer);
+        // Without `AbortSignal.timeout` (older browsers) the request has no timeout of its own.
+        if let Ok(signal) = abort_signal_timeout(REQUEST_TIMEOUT_MS) {
+            init.set_signal(Some(&signal));
+        }
+        if let Some(body) = body {
+            init.set_body(&Uint8Array::from(body).into());
+        }
+        let response = JsFuture::from(
+            global_fetch(request.url().as_str(), &init)
+                .map_err(|e| network("Could not send the request.", &e))?,
+        )
+        .await
+        .map_err(|e| {
+            if is_timeout(&e) {
+                AppError::new(ErrorCode::Network, "The server did not answer in time.")
+            } else {
+                network("Could not connect to the server.", &e)
+            }
+        })?;
+        let response: Response = response
+            .dyn_into()
+            .map_err(|_| AppError::new(ErrorCode::Unexpected, "Unexpected fetch result."))?;
+        let status = response.status();
+        let read_failed = |e: JsValue| {
+            if is_timeout(&e) {
+                AppError::new(ErrorCode::Network, "The server did not answer in time.")
+            } else {
+                network("The connection to the server failed.", &e)
+            }
+        };
+        let buffer = JsFuture::from(response.array_buffer().map_err(read_failed)?)
+            .await
+            .map_err(read_failed)?;
+        Ok((status, Uint8Array::new(&buffer).to_vec()))
+    }
+}
+
+/// Unix seconds from the browser clock.
+fn now() -> u64 {
+    (js_sys::Date::now() / 1000.0) as u64
+}
+
+/// The built-in presets: JSON array of `Profile`.
+#[wasm_bindgen]
+pub fn list_presets() -> String {
+    api::list_presets()
+}
+
+/// Detects the process. Resolves to `Detection` JSON (profile and notes); rejects with
+/// `AppError` JSON.
+#[wasm_bindgen(unchecked_return_type = "string")]
+pub async fn detect_profile(
+    settings_json: String,
+    #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
+) -> Result<JsValue, JsValue> {
+    let origin = page_origin()?;
+    api::detect_profile(
+        &settings_json,
+        BrowserBackend { get_token },
+        page(&origin),
+        now,
+    )
+    .await
+    .map(JsValue::from)
+    .map_err(JsValue::from)
+}
+
+/// Fetches the work items with `profile_json` (a `Profile`, e.g. `Detection.profile`).
+/// Resolves to `Snapshot` JSON; rejects with `AppError` JSON.
+#[wasm_bindgen(unchecked_return_type = "string")]
+pub async fn fetch_snapshot(
+    settings_json: String,
+    profile_json: String,
+    #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
+) -> Result<JsValue, JsValue> {
+    let origin = page_origin()?;
+    api::fetch_snapshot(
+        &settings_json,
+        &profile_json,
+        BrowserBackend { get_token },
+        page(&origin),
+    )
+    .await
+    .map(JsValue::from)
+    .map_err(JsValue::from)
+}
