@@ -15,4 +15,7 @@ if [ ! -d "$(rustc --print sysroot)/lib/rustlib/wasm32-unknown-unknown" ]; then
 fi
 cargo clippy -p adomap-wasm --target wasm32-unknown-unknown -- -D warnings
 cargo test --workspace
+# The web extension end to end (wasm bridge + client + fake host against adomap-mock), and its
+# page bundle. Needs the wasm-bindgen CLI (scripts/install-wasm-bindgen.sh in CI).
+scripts/e2e-ext.sh
 echo "ci-checks: all passed"
