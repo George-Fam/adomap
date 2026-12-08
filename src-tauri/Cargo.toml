@@ -35,9 +35,26 @@ reqwest = "0.13"
 base64 = "0.23"
 # Same rustls as reqwest; only to classify TLS errors by type.
 rustls = { version = "0.23", default-features = false }
+# Negotiate sign-in: hash of the server certificate for the TLS channel binding (RFC 5929).
+sha2 = "0.11"
+
+# Negotiate sign-in on Linux: GSSAPI (Kerberos, the user's `kinit` cache). Its -sys crate runs
+# bindgen, so the build needs libclang and the krb5 headers (scripts/install-linux-deps.sh).
+[target.'cfg(target_os = "linux")'.dependencies]
+libgssapi = { version = "0.11", default-features = false }
+
+# Negotiate sign-in on Windows: SSPI (Negotiate, NTLM when the server offers only NTLM).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security_Authentication_Identity",
+    "Win32_Security_Credentials",
+] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
 tempfile = "3"
 # In-process mock Azure DevOps server for end-to-end adapter tests.
 adomap-mock = { path = "../tools/mock" }
+# Synthetic certificates for the channel binding tests (already used by the mock).
+rcgen = "0.14"

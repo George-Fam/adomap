@@ -3,7 +3,12 @@
 //! - reqwest with rustls and the OS trust store (rustls-platform-verifier), plus the PEM
 //!   bundle at `settings.ca_cert_path` if set. No option to ignore certificate errors.
 //! - Auth: `Authenticator::begin(host)`, pre-emptive header, then answer 401 challenges
-//!   (bounded rounds).
+//!   (bounded rounds). A final 2xx response's `WWW-Authenticate` goes to `AuthExchange::finish`
+//!   (Negotiate mutual authentication) before the response is accepted.
+//! - Windows sign-in (`AuthKind::Windows`, connection-bound schemes): HTTP/1.1 only (IIS refuses
+//!   Negotiate/NTLM over HTTP/2), and every leg of a handshake on one connection: a dedicated
+//!   client per handshake that keeps at most one idle connection, each 401 body drained. The
+//!   server's leaf certificate (`TlsInfo`) goes to the exchange for the TLS channel binding.
 //! - `api-version`: `settings.api_version`, probing downward (7.1, 7.0, 6.0, 5.0) when the
 //!   server rejects it. Decided once per transport.
 //! - Read-only allowlist: only an `AllowedRequest` (from `adomap_core::azure_devops::request`)
@@ -17,7 +22,7 @@ use reqwest::{Method, StatusCode, Url};
 
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::secret::Secret;
-use crate::domain::settings::Settings;
+use crate::domain::settings::{AuthKind, Settings};
 use crate::services::ports::Authenticator;
 
 use super::request::{
@@ -170,8 +175,82 @@ fn header_value(secret: &Secret) -> Result<HeaderValue, AppError> {
     Ok(value)
 }
 
+/// What every client of a transport is built from.
+struct ClientConfig {
+    allow_http: bool,
+    /// Extra trusted roots from `settings.ca_cert_path`.
+    ca_certs: Vec<reqwest::Certificate>,
+    /// Windows sign-in: HTTP/1.1, one connection, TLS info on responses.
+    connection_bound: bool,
+}
+
+impl ClientConfig {
+    fn build(&self) -> Result<reqwest::Client, AppError> {
+        let mut builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .referer(false)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            .https_only(!self.allow_http)
+            .user_agent(concat!("adomap/", env!("CARGO_PKG_VERSION")));
+        if !self.ca_certs.is_empty() {
+            // Merged with the OS trust store (platform verifier with extra roots).
+            builder = builder.tls_certs_merge(self.ca_certs.iter().cloned());
+        }
+        if self.connection_bound {
+            builder = builder
+                .http1_only()
+                .pool_max_idle_per_host(1)
+                .tls_info(true);
+        }
+        builder.build().map_err(|e| {
+            AppError::new(
+                ErrorCode::Tls,
+                format!(
+                    "Could not set up secure connections: {}",
+                    error_detail(&e.without_url())
+                ),
+            )
+        })
+    }
+}
+
+/// The leaf certificate DER the response came over, when TLS info is on.
+fn peer_certificate(response: &reqwest::Response) -> Option<Vec<u8>> {
+    response
+        .extensions()
+        .get::<reqwest::tls::TlsInfo>()
+        .and_then(|info| info.peer_certificate())
+        .map(<[u8]>::to_vec)
+}
+
+/// The credential part of each challenge in `values` (`<scheme> <token>`, several per value
+/// separated by commas, blank or tab after the scheme), each alone, so `scrub_sent` removes
+/// it wherever a server echoes it. Parsed here, not with the auth adapter's parser: adapters
+/// do not import each other.
+fn challenge_tokens(values: &[String]) -> Vec<String> {
+    values
+        .iter()
+        .flat_map(|v| v.split(','))
+        .filter_map(|part| part.trim().split_once([' ', '\t']))
+        .map(|(_, token)| token.trim().to_string())
+        .filter(|token| !token.is_empty())
+        .collect()
+}
+
+fn www_authenticate(response: &reqwest::Response) -> Vec<String> {
+    response
+        .headers()
+        .get_all(WWW_AUTHENTICATE)
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_string))
+        .collect()
+}
+
 pub struct HttpTransport<'a> {
+    /// Shared client (PAT). Windows sign-in builds one per handshake from `config`.
     client: reqwest::Client,
+    config: ClientConfig,
     roots: Roots,
     host: String,
     configured_version: String,
@@ -183,22 +262,26 @@ pub struct HttpTransport<'a> {
 impl<'a> HttpTransport<'a> {
     pub fn new(settings: &Settings, auth: &'a dyn Authenticator) -> Result<Self, AppError> {
         let roots = Roots::from_settings(settings)?;
+        let windows = settings.auth == AuthKind::Windows;
+        // Windows sign-in over plain HTTP has no TLS server identity and no channel binding,
+        // and NTLM gives no mutual authentication: refused before any request or context.
+        if windows && roots.collection().scheme() != "https" {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Windows sign-in needs HTTPS. Use an https:// server address, or a personal access token.",
+            ));
+        }
         let host = roots
             .collection()
             .host_str()
             .unwrap_or_default()
             .to_string();
-        let mut builder = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .referer(false)
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT)
-            .https_only(!settings.allow_http)
-            .user_agent(concat!("adomap/", env!("CARGO_PKG_VERSION")));
         let ca_path = settings.ca_cert_path.trim();
-        if !ca_path.is_empty() {
+        let ca_certs = if ca_path.is_empty() {
+            Vec::new()
+        } else {
             let pem = read_ca_file(std::path::Path::new(ca_path))?;
-            let certs = reqwest::Certificate::from_pem_bundle(&pem)
+            reqwest::Certificate::from_pem_bundle(&pem)
                 .ok()
                 .filter(|c| !c.is_empty())
                 .ok_or_else(|| {
@@ -206,21 +289,18 @@ impl<'a> HttpTransport<'a> {
                         ErrorCode::Tls,
                         "The CA certificate file holds no PEM certificate.",
                     )
-                })?;
-            // Merged with the OS trust store (platform verifier with extra roots).
-            builder = builder.tls_certs_merge(certs);
-        }
-        let client = builder.build().map_err(|e| {
-            AppError::new(
-                ErrorCode::Tls,
-                format!(
-                    "Could not set up secure connections: {}",
-                    error_detail(&e.without_url())
-                ),
-            )
-        })?;
+                })?
+        };
+        let config = ClientConfig {
+            // Windows sign-in: HTTPS only, also in the client.
+            allow_http: settings.allow_http && !windows,
+            ca_certs,
+            connection_bound: windows,
+        };
+        let client = config.build()?;
         Ok(HttpTransport {
             client,
+            config,
             roots,
             host,
             configured_version: settings.api_version.trim().to_string(),
@@ -294,8 +374,9 @@ impl<'a> HttpTransport<'a> {
         }
     }
 
-    /// One request with the auth handshake. Returns the first non-401 response. Each
-    /// credential sent is added to `sent`.
+    /// One request with the auth handshake. Returns the first non-401 response, once the
+    /// exchange accepted it (`finish`). Each credential sent and each challenge received is
+    /// added to `sent`, so none of them can reach an error message.
     async fn send_authenticated(
         &self,
         method: Method,
@@ -303,15 +384,23 @@ impl<'a> HttpTransport<'a> {
         body: Option<Vec<u8>>,
         sent: &mut Vec<Secret>,
     ) -> Result<(StatusCode, Vec<u8>), AppError> {
-        // From here on, only what the allowlist admitted is sent.
+        // From here on, only what the allowlist admitted is sent, on every leg.
         let allowed = AllowedRequest::new(method.as_str(), url, &self.roots)?;
         let method = Method::from_bytes(allowed.method().as_bytes())
             .map_err(|_| AppError::new(ErrorCode::Unexpected, "Invalid HTTP method."))?;
+        // Connection-bound schemes: a client of its own, so no other request can take the
+        // connection between legs, and dropped with the handshake.
+        let client = if self.config.connection_bound {
+            self.config.build()?
+        } else {
+            self.client.clone()
+        };
         let mut exchange = self.auth.begin(&self.host)?;
         let mut credentials = exchange.next(None)?;
+        // Leaf certificate of the handshake's connection, from the first response with one.
+        let mut certificate: Option<Vec<u8>> = None;
         for round in 0..=MAX_AUTH_ROUNDS {
-            let mut request = self
-                .client
+            let mut request = client
                 .request(method.clone(), allowed.url().clone())
                 .header(ACCEPT, "application/json");
             if let Some(secret) = &credentials {
@@ -327,28 +416,52 @@ impl<'a> HttpTransport<'a> {
             }
             let response = request.send().await.map_err(map_reqwest_error)?;
             let status = response.status();
+            let challenges = www_authenticate(&response);
+            for token in challenge_tokens(&challenges) {
+                let token = Secret::new(token);
+                if !sent.contains(&token) {
+                    sent.push(token);
+                }
+            }
+            if let Some(der) = peer_certificate(&response) {
+                match &certificate {
+                    None => {
+                        exchange.set_server_certificate(&der);
+                        certificate = Some(der);
+                    }
+                    // A sanity check only: a different certificate shows the handshake did not
+                    // stay with one server endpoint. The same certificate does not prove the
+                    // same connection; the dedicated client is what keeps the legs on one.
+                    Some(first) if *first != der => {
+                        return Err(AppError::new(
+                            ErrorCode::Auth,
+                            "The server certificate changed during sign-in.",
+                        ));
+                    }
+                    Some(_) => {}
+                }
+            }
             if status != StatusCode::UNAUTHORIZED {
+                // Mutual authentication: before a 2xx body is accepted, the exchange checks the
+                // server's last token. Other statuses become errors anyway (`map_status`).
+                if status.is_success() {
+                    exchange.finish(&challenges)?;
+                }
                 let bytes = response.bytes().await.map_err(map_reqwest_error)?;
                 return Ok((status, bytes.to_vec()));
             }
             if round == MAX_AUTH_ROUNDS {
                 break;
             }
-            let challenges: Vec<String> = response
-                .headers()
-                .get_all(WWW_AUTHENTICATE)
-                .iter()
-                .filter_map(|v| v.to_str().ok().map(str::to_string))
-                .collect();
             // Read the body so the connection can be reused (connection-bound schemes).
             let _ = response.bytes().await;
-            let mut next = None;
-            for challenge in &challenges {
-                if let Some(secret) = exchange.next(Some(challenge))? {
-                    next = Some(secret);
-                    break;
-                }
-            }
+            // All values at once (joined as HTTP allows), so the exchange chooses its scheme
+            // from everything offered, not by header order.
+            let next = if challenges.is_empty() {
+                None
+            } else {
+                exchange.next(Some(&challenges.join(", ")))?
+            };
             match next {
                 Some(secret) => credentials = Some(secret),
                 None => break,
@@ -601,5 +714,214 @@ mod tests {
             err.message
         );
         server.await.unwrap();
+    }
+
+    /// Windows sign-in through the real Negotiate exchange (scheme choice, binding, mutual
+    /// auth), over a fake security context, against the mock's Negotiate stub.
+    mod negotiate {
+        use std::cell::RefCell;
+
+        use adomap_mock::negotiate::{
+            Final, NegotiateStub, CLIENT_1, CLIENT_2, SERVER_1, SERVER_FINAL,
+        };
+
+        use super::*;
+        use crate::infra::auth::negotiate::{AuthContext, NegotiateAuthenticator, Scheme};
+
+        thread_local! {
+            /// What the fake contexts saw. `#[tokio::test]` runs on one thread per test, and
+            /// the exchange is driven from it, so tests do not see each other's steps.
+            static SEEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        }
+
+        fn seen() -> Vec<String> {
+            SEEN.with(|s| s.borrow().clone())
+        }
+
+        /// Client side of the stub's fake mechanism: `CLIENT_1`, then `CLIENT_2` for
+        /// `SERVER_1`, established by `SERVER_FINAL`.
+        struct Fake {
+            step: u8,
+        }
+
+        impl AuthContext for Fake {
+            fn step(
+                &mut self,
+                input: Option<&[u8]>,
+                binding: Option<&[u8]>,
+            ) -> Result<Option<Vec<u8>>, AppError> {
+                let input = input.map(|i| String::from_utf8_lossy(i).to_string());
+                SEEN.with(|s| {
+                    s.borrow_mut().push(format!(
+                        "in={input:?} cb={}",
+                        binding.map_or(0, <[u8]>::len)
+                    ))
+                });
+                let (next, out) = match (self.step, input.as_deref()) {
+                    (0, None) => (1, Some(CLIENT_1)),
+                    (1, Some(SERVER_1)) => (2, Some(CLIENT_2)),
+                    (2, Some(SERVER_FINAL)) => (3, None),
+                    _ => return Err(AppError::new(ErrorCode::Auth, "fake: bad token")),
+                };
+                self.step = next;
+                Ok(out.map(|t| t.as_bytes().to_vec()))
+            }
+
+            fn is_complete(&self) -> bool {
+                self.step == 3
+            }
+
+            fn mutual_auth(&self) -> bool {
+                self.is_complete()
+            }
+        }
+
+        fn fake_start(
+            scheme: Scheme,
+            host: &str,
+        ) -> Result<Option<Box<dyn AuthContext>>, AppError> {
+            assert_eq!(host, "127.0.0.1");
+            SEEN.with(|s| s.borrow_mut().push(format!("start {scheme:?}")));
+            Ok(Some(Box::new(Fake { step: 0 })))
+        }
+
+        fn header(token: &str) -> String {
+            format!("Negotiate {}", NegotiateStub::encode(token))
+        }
+
+        /// A TLS stub and Windows sign-in settings that trust its CA (kept in `dir`).
+        async fn tls_stub(last: Final, dir: &tempfile::TempDir) -> (NegotiateStub, Settings) {
+            let stub = NegotiateStub::start(true, last).await;
+            let ca = dir.path().join("ca.pem");
+            std::fs::write(&ca, stub.ca_pem.as_ref().unwrap()).unwrap();
+            let settings = Settings {
+                server_url: stub.base_url.clone(),
+                collection: "DefaultCollection".into(),
+                project: "Atlas".into(),
+                ca_cert_path: ca.display().to_string(),
+                auth: AuthKind::Windows,
+                ..Settings::default()
+            };
+            (stub, settings)
+        }
+
+        /// Three legs (401 offering NTLM first, challenge, 200 with the mutual-auth token)
+        /// over TLS while the server offers HTTP/2: Negotiate is chosen, all legs on one TCP
+        /// connection, HTTP/1.1, the same allowed POST and body, the binding on every step.
+        #[tokio::test]
+        async fn legs_share_one_http1_connection() {
+            let dir = tempfile::tempdir().unwrap();
+            let (stub, settings) = tls_stub(Final::Token(SERVER_FINAL.into()), &dir).await;
+            let auth = NegotiateAuthenticator::with_start(fake_start);
+            let transport = HttpTransport::new(&settings, &auth).unwrap();
+            let body = serde_json::json!({"query": "SELECT [System.Id] FROM WorkItems"});
+            transport.post(PostEndpoint::Wiql, &body).await.unwrap();
+
+            let legs = stub.legs();
+            assert_eq!(legs.len(), 3, "{legs:#?}");
+            let auths: Vec<Option<String>> = legs.iter().map(|l| l.authorization.clone()).collect();
+            assert_eq!(
+                auths,
+                [None, Some(header(CLIENT_1)), Some(header(CLIENT_2))]
+            );
+            for leg in &legs {
+                assert_eq!(leg.peer, legs[0].peer, "another TCP connection");
+                assert_eq!(leg.version, "HTTP/1.1");
+                assert_eq!(leg.method, "POST");
+                assert_eq!(
+                    leg.path_and_query,
+                    "/DefaultCollection/Atlas/_apis/wit/wiql?api-version=7.1"
+                );
+                assert_eq!(leg.body, serde_json::to_vec(&body).unwrap());
+            }
+            // The mock's ECDSA P-256 certificate: SHA-256 binding on every step.
+            let cb = "tls-server-end-point:".len() + 32;
+            assert_eq!(
+                seen(),
+                [
+                    "start Negotiate".to_string(),
+                    format!("in=None cb={cb}"),
+                    format!("in=Some({SERVER_1:?}) cb={cb}"),
+                    format!("in=Some({SERVER_FINAL:?}) cb={cb}"),
+                ]
+            );
+
+            // The next request runs its own handshake, again on a single connection.
+            transport
+                .get(&Scope::Project, "wit/fields", &[])
+                .await
+                .unwrap();
+            let legs = stub.legs();
+            assert_eq!(legs.len(), 6);
+            assert!(legs[3..].iter().all(|l| l.peer == legs[3].peer));
+        }
+
+        /// A final 200 without the server's token, or with a wrong one, is not accepted.
+        #[tokio::test]
+        async fn response_without_mutual_auth_is_rejected() {
+            for last in [Final::NoToken, Final::Token("forged".into())] {
+                let dir = tempfile::tempdir().unwrap();
+                let (stub, settings) = tls_stub(last, &dir).await;
+                let auth = NegotiateAuthenticator::with_start(fake_start);
+                let transport = HttpTransport::new(&settings, &auth).unwrap();
+                let err = transport
+                    .get(&Scope::Project, "wit/fields", &[])
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.code, ErrorCode::Auth, "{}", err.message);
+                assert_eq!(stub.legs().len(), 3);
+            }
+        }
+
+        /// A server that echoes the client's Negotiate header, its token and its own
+        /// challenge (sent as `Negotiate<TAB><token>, NTLM`) in an error message: none of
+        /// them reaches the error.
+        #[tokio::test]
+        async fn tokens_and_challenges_echoed_by_the_server_are_removed() {
+            let dir = tempfile::tempdir().unwrap();
+            let (_stub, settings) = tls_stub(Final::EchoError, &dir).await;
+            let auth = NegotiateAuthenticator::with_start(fake_start);
+            let transport = HttpTransport::new(&settings, &auth).unwrap();
+            let message = transport
+                .get(&Scope::Project, "wit/fields", &[])
+                .await
+                .unwrap_err()
+                .message;
+            assert!(message.contains("Rejected"), "{message}");
+            for secret in [CLIENT_2, SERVER_1] {
+                let encoded = NegotiateStub::encode(secret);
+                assert!(!message.contains(&encoded), "{message}");
+            }
+        }
+
+        /// Windows sign-in to an `http://` address is refused before any request, and no
+        /// security context is started. PAT over HTTP is not affected.
+        #[tokio::test]
+        async fn plain_http_is_refused_without_a_request() {
+            let stub = NegotiateStub::start(false, Final::Token(SERVER_FINAL.into())).await;
+            let settings = Settings {
+                server_url: stub.base_url.clone(),
+                collection: "DefaultCollection".into(),
+                project: "Atlas".into(),
+                allow_http: true,
+                auth: AuthKind::Windows,
+                ..Settings::default()
+            };
+            let auth = NegotiateAuthenticator::with_start(fake_start);
+            let err = HttpTransport::new(&settings, &auth).err().unwrap();
+            assert_eq!(err.code, ErrorCode::InvalidInput);
+            assert_eq!(
+                err.message,
+                "Windows sign-in needs HTTPS. Use an https:// server address, or a personal access token."
+            );
+            assert!(stub.legs().is_empty());
+            assert!(seen().is_empty());
+            let pat = PatAuthenticator::new(&Secret::new("abc")).unwrap();
+            let settings = Settings {
+                auth: AuthKind::Pat,
+                ..settings
+            };
+            assert!(HttpTransport::new(&settings, &pat).is_ok());
+        }
     }
 }

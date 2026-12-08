@@ -5,8 +5,10 @@
 //! Endpoint shapes were partly checked against an Azure DevOps Server 25H2 VM (issue #15); see
 //! the `UNVERIFIED` marks in `server.rs` for the rest.
 //!
-//! The public signatures are fixed by the `architect`; `start_on` is an additive helper for the CLI.
+//! The public signatures are fixed by the `architect`; `start_on` is an additive helper for the CLI,
+//! and `negotiate` an additive stub for the client's Negotiate handshake (issue #7).
 
+pub mod negotiate;
 mod server;
 mod tls;
 
