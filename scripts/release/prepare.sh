@@ -38,8 +38,17 @@ fi
 if git diff --quiet; then
   echo "Files already hold $version; no bump commit."
 else
-  # Only the version lines may differ: one line per file, two in package-lock.json.
-  expected=$(printf '1\t1\t%s\n' Cargo.lock package.json src-tauri/Cargo.toml; printf '2\t2\tpackage-lock.json\n')
+  # Only the version lines may differ: one line per file, two in each package-lock.json,
+  # three in Cargo.lock (one per workspace crate).
+  files=(Cargo.lock package.json package-lock.json src-tauri/Cargo.toml
+    crates/adomap-core/Cargo.toml crates/adomap-wasm/Cargo.toml
+    extension/package.json extension/package-lock.json extension/vss-extension.json)
+  expected=$(
+    printf '1\t1\t%s\n' package.json src-tauri/Cargo.toml crates/adomap-core/Cargo.toml \
+      crates/adomap-wasm/Cargo.toml extension/package.json extension/vss-extension.json
+    printf '2\t2\t%s\n' package-lock.json extension/package-lock.json
+    printf '3\t3\tCargo.lock\n'
+  )
   if [[ "$(git diff --numstat | LC_ALL=C sort)" != "$(LC_ALL=C sort <<<"$expected")" ]]; then
     echo "::error::The bump changed more than the version lines."
     git diff --stat
@@ -47,6 +56,6 @@ else
   fi
   git -c user.name="github-actions[bot]" \
     -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-    commit --quiet -m "chore(release): v$version" -- package.json package-lock.json src-tauri/Cargo.toml Cargo.lock
+    commit --quiet -m "chore(release): v$version" -- "${files[@]}"
 fi
 finish "$version"
