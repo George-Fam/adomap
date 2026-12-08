@@ -1,0 +1,39 @@
+{
+  "manifestVersion": 1,
+  "id": "adomap",
+  "publisher": "REPLACE-WITH-PUBLISHER-ID",
+  "version": "0.2.0",
+  "name": "adomap",
+  "description": "Read-only map of work items and their links, inside Azure DevOps Boards.",
+  "public": false,
+  "categories": ["Azure Boards"],
+  "targets": [{ "id": "Microsoft.VisualStudio.Services" }],
+  "scopes": ["vso.work"],
+  "icons": { "default": "images/icon.png" },
+  "content": {
+    "details": { "path": "overview.md" },
+    "license": { "path": "LICENSE" }
+  },
+  "contributions": [
+    {
+      "id": "adomap-hub",
+      "type": "ms.vss-web.hub",
+      "targets": ["ms.vss-work-web.work-hub-group"],
+      "properties": {
+        "name": "adomap",
+        "uri": "hub.html"
+      }
+    }
+  ],
+  "files": [
+    { "path": "../dist-ext/hub.html", "packagePath": "hub.html", "addressable": true },
+    { "path": "../dist-ext/theme.js", "packagePath": "theme.js", "addressable": true },
+    { "path": "../dist-ext/assets", "packagePath": "assets", "addressable": true },
+    {
+      "path": "../dist-ext/wasm/adomap_wasm_bg.wasm",
+      "packagePath": "wasm/adomap_wasm_bg.wasm",
+      "addressable": true,
+      "contentType": "application/wasm"
+    }
+  ]
+}

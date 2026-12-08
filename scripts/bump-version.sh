@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sets the app version in every file that carries it.
 # Usage: scripts/bump-version.sh patch|minor|major|X.Y.Z
-# Edits package.json, package-lock.json, src-tauri/Cargo.toml and Cargo.lock.
+# Edits package.json, package-lock.json, src-tauri/Cargo.toml, crates/*/Cargo.toml, Cargo.lock,
+# extension/package.json, extension/package-lock.json and extension/vss-extension.json.
 # Does not commit or tag. Prints the new version as the last line.
 set -euo pipefail
 export LC_ALL=C
@@ -24,8 +25,10 @@ case "$arg" in
     ;;
 esac
 
-# On any failure, put the four files back as they were.
-files=(package.json package-lock.json src-tauri/Cargo.toml Cargo.lock)
+# On any failure, put the files back as they were.
+cargo_tomls=(src-tauri/Cargo.toml crates/adomap-core/Cargo.toml crates/adomap-wasm/Cargo.toml)
+files=(package.json package-lock.json "${cargo_tomls[@]}" Cargo.lock
+  extension/package.json extension/package-lock.json extension/vss-extension.json)
 backup=$(mktemp -d)
 cp --parents "${files[@]}" "$backup"
 restore() {
@@ -38,15 +41,22 @@ trap restore EXIT
 
 npm version "$new" --no-git-tag-version --allow-same-version --ignore-scripts >/dev/null
 
-tmp=$(mktemp)
-awk -v v="$new" '
-  /^\[package\]/ { p = 1 }
-  /^\[/ && !/^\[package\]/ { p = 0 }
-  p && !done && /^version *=/ { print "version = \"" v "\""; done = 1; next }
-  { print }
-' src-tauri/Cargo.toml >"$tmp"
-cat "$tmp" >src-tauri/Cargo.toml
-rm -f "$tmp"
+(cd extension && npm version "$new" --no-git-tag-version --allow-same-version --ignore-scripts >/dev/null)
+
+# The manifest keeps its formatting: only its first "version" line changes.
+sed -i -E '0,/^  "version": "[^"]*"/s//  "version": "'"$new"'"/' extension/vss-extension.json
+
+for f in "${cargo_tomls[@]}"; do
+  tmp=$(mktemp)
+  awk -v v="$new" '
+    /^\[package\]/ { p = 1 }
+    /^\[/ && !/^\[package\]/ { p = 0 }
+    p && !done && /^version *=/ { print "version = \"" v "\""; done = 1; next }
+    { print }
+  ' "$f" >"$tmp"
+  cat "$tmp" >"$f"
+  rm -f "$tmp"
+done
 
 # Rewrites only the workspace members' entries in Cargo.lock.
 cargo update --workspace --offline --quiet 2>/dev/null || cargo update --workspace --quiet
