@@ -2,10 +2,10 @@ import type { AuthKind } from '../../api/generated/AuthKind';
 import type { Settings } from '../../api/generated/Settings';
 import type { SettingsForm } from '../../api/generated/SettingsForm';
 import type { Theme } from '../../api/generated/Theme';
-import { store } from '../../state/store';
+import type { Store } from '../../state/store';
 import { banner, button, field, h, select } from '../shared/dom';
 
-/** Same values as `Settings::default()` in `src-tauri/src/domain/settings.rs`. */
+/** Same values as `Settings::default()` in `crates/adomap-core/src/domain/settings.rs`. */
 const DEFAULTS: Settings = {
   server_url: '',
   collection: 'DefaultCollection',
@@ -21,10 +21,18 @@ export interface SettingsOptions {
   /** First launch: the dialog cannot be dismissed without saving. */
   required: boolean;
   onSaved?: () => void;
+  /**
+   * Show the connection and token controls (server URL, collection, project, authentication,
+   * API version, plain HTTP, CA certificate, token). Default true. False in the web extension,
+   * whose host provides the connection: only the theme is shown, and the saved form carries
+   * the current connection values unchanged and an empty token.
+   */
+  connection?: boolean;
 }
 
 /** Opens the settings dialog. Backend validation errors are shown inside it. */
-export function openSettings(opts: SettingsOptions): void {
+export function openSettings(store: Store, opts: SettingsOptions): void {
+  const connection = opts.connection ?? true;
   const snap = store.get().snapshot;
   const cur = snap?.settings ?? DEFAULTS;
   const hasToken = snap?.has_token ?? false;
@@ -94,21 +102,24 @@ export function openSettings(opts: SettingsOptions): void {
     { method: 'dialog', class: 'form' },
     h('h2', { id: 'settings-title' }, opts.required ? 'Connect to Azure DevOps Server' : 'Settings'),
     errorBox,
-    field('Server URL', server, 'Server root including any virtual directory.'),
-    field('Collection', collection),
-    field('Project', project),
-    field('Authentication', auth),
-    field('API version', apiVersion),
-    checkRow,
-    httpWarn,
-    field(
-      'CA certificate (PEM file path)',
-      ca,
-      'Optional. Added to the OS trust store; certificate errors are never ignored.',
-    ),
+    ...(connection
+      ? [
+          field('Server URL', server, 'Server root including any virtual directory.'),
+          field('Collection', collection),
+          field('Project', project),
+          field('Authentication', auth),
+          field('API version', apiVersion),
+          checkRow,
+          httpWarn,
+          field(
+            'CA certificate (PEM file path)',
+            ca,
+            'Optional. Added to the OS trust store; certificate errors are never ignored.',
+          ),
+        ]
+      : []),
     field('Theme', theme),
-    field('Token', token, tokenHint),
-    h('div', { class: 'row' }, forget),
+    ...(connection ? [field('Token', token, tokenHint), h('div', { class: 'row' }, forget)] : []),
     h('div', { class: 'actions' }, cancel, save),
   );
   dlg.append(form);
@@ -156,5 +167,5 @@ export function openSettings(opts: SettingsOptions): void {
   document.body.append(dlg);
   render();
   dlg.showModal();
-  server.focus();
+  (connection ? server : theme).focus();
 }

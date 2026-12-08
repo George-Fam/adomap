@@ -1,5 +1,5 @@
 //! Provider-neutral work item model. Nothing here knows about Azure DevOps field names:
-//! the adapter in `infra/azure_devops` maps the server's fields into these types.
+//! the code in `azure_devops` maps the server's fields into these types.
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

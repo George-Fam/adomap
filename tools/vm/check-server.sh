@@ -17,7 +17,7 @@ readonly API_VERSION="7.1"
 readonly BAD_VERSION="99.0"
 # Looks like a PAT to the server, but is not one.
 readonly WRONG_PAT="adomapcheck0000000000000000000000000000000000000000"
-# The system processes the presets in src-tauri/presets/ describe, by file name.
+# The system processes the presets in crates/adomap-core/presets/ describe, by file name.
 readonly PRESET_IDS=(agile scrum cmmi basic)
 # Most items to ask workitemsbatch about in check 3c.
 readonly BATCH_LIMIT=200
@@ -312,7 +312,7 @@ check_presets() {
   section "4. System processes compared with the presets"
 
   local presets_dir
-  presets_dir="$(cd "$(dirname "$0")/../../src-tauri/presets" && pwd)"
+  presets_dir="$(cd "$(dirname "$0")/../../crates/adomap-core/presets" && pwd)"
 
   local code
   code="$(request "$pat" GET "$url/_apis/work/processes?api-version=$API_VERSION")"

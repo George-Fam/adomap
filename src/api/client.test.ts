@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toAppError } from './commands';
+import { toAppError } from './client';
 
 describe('toAppError', () => {
   it('keeps a structured error', () => {
