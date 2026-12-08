@@ -1,0 +1,14 @@
+{
+  "name": "adomap-extension",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Packaging tools for the adomap Azure DevOps Server web extension. Kept apart so tfx-cli stays out of the root dependency tree.",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "ext:build": "../scripts/build-vsix.sh --no-pack",
+    "ext:pack": "../scripts/build-vsix.sh"
+  },
+  "dependencies": {
+    "tfx-cli": "0.24.2"
+  }
+}
