@@ -136,13 +136,16 @@ pub fn validate_server_url(raw: &str, allow_http: bool) -> Result<String, Valida
     Ok(url.as_str().trim_end_matches('/').to_string())
 }
 
-/// Collection or project name: one path segment, no slashes.
+/// Collection, project or team name: one path segment, no slashes. An encoded `.`, `/` or
+/// `\` (`%2e`, `%2f`, `%5c`, any case) is refused too, in case a server decodes paths twice.
 pub fn validate_segment(raw: &str, what: &str) -> Result<String, ValidationError> {
     let s = raw.trim();
+    let lower = s.to_ascii_lowercase();
     if s.is_empty()
         || s.contains(['/', '\\', '?', '#'])
         || s == "."
         || s == ".."
+        || ["%2e", "%2f", "%5c"].iter().any(|e| lower.contains(e))
         || s.chars().count() > 64
     {
         return invalid(&format!("Invalid {what} name."));
@@ -182,7 +185,7 @@ mod tests {
             validate_segment(" My Project ", "project").unwrap(),
             "My Project"
         );
-        for bad in ["", "a/b", "..", "a?b"] {
+        for bad in ["", "a/b", "..", "a?b", "%2e%2e", "a%2Fb", "%5C"] {
             assert!(validate_segment(bad, "project").is_err(), "{bad}");
         }
     }
