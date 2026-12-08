@@ -54,6 +54,43 @@ For TLS add `--tls`. The mock prints a CA certificate. Save it as a `.pem` file 
 
 Options: `--tls`, `--pat TOKEN`, `--port N`, `--scenario FILE`. The default scenario is `tools/scenario/scenario.json`.
 
+Dev and test options, off by default:
+
+- `--bearer TOKEN`: accept `Authorization: Bearer TOKEN`, as the web extension sends.
+- `--cors-origin ORIGIN`: allow one exact origin, for example `http://localhost:5173`. Never `*`. The extension does not need it: its bridge is same-origin. The extension dev page uses the Vite proxy instead.
+- `--print-requests`: print the method and path of each request. Nothing else.
+
+## Web extension
+
+The extension page is in `src/ext/` and `extension/`. The bridge is `crates/adomap-wasm`.
+
+Dev page with a fake SDK host:
+
+```sh
+cargo run -p adomap-mock -- --bearer synthetic-token-0000-not-real --port 8095
+npm run ext:dev
+```
+
+The Bearer token must be the fake host's `TOKEN` from `src/ext/testing.ts`; any other token gets 401 on every request. `ext:dev` builds the wasm package (`scripts/build-vsix.sh --wasm-only`), then starts Vite with `vite.ext.config.ts`. Vite proxies `/<collection>/[<project>/]_apis/...` requests to `ADOMAP_MOCK_URL` (default `http://127.0.0.1:8095`). The page and the server share one origin.
+
+End-to-end test, no browser:
+
+```sh
+npm run ext:e2e     # runs scripts/e2e-ext.sh
+```
+
+It builds the wasm bridge and the mock, runs the bridge, client and fake host against the mock, then builds the hub page and checks that the fake host is not in it. `scripts/ci-checks.sh` runs it.
+
+Package the `.vsix`:
+
+```sh
+scripts/build-vsix.sh              # build and pack
+scripts/build-vsix.sh --no-pack    # stop after the Vite build (dist-ext/)
+scripts/build-vsix.sh --wasm-only  # stop after the wasm package (extension/pkg/)
+```
+
+The `wasm-bindgen` CLI must match the `wasm-bindgen` version in `Cargo.lock`. The scripts check this and print the install command. CI installs it with `scripts/install-wasm-bindgen.sh DIR`. When `Cargo.lock` moves to another version, update the version and SHA-256 in that script.
+
 ## Architecture
 
 See [docs/architecture.md](docs/architecture.md) for the full diagram and layer breakdown. Short rules:

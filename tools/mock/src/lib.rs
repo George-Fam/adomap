@@ -28,6 +28,17 @@ pub struct Options {
     pub max_api_version: String,
     /// Serve the scenario without its dependency links (the target team's data has none).
     pub without_dependencies: bool,
+    /// Accepted Bearer token (`Authorization: Bearer <token>`, as the web extension sends the
+    /// host's token). Accepted alongside `pat` when both are set. Dev and test only.
+    pub bearer: Option<String>,
+    /// CORS, off by default. When set, a request whose `Origin` is exactly this origin (e.g.
+    /// `http://localhost:5173`) gets `Access-Control-Allow-Origin` with that origin (never `*`),
+    /// and its `OPTIONS` preflight is answered without credentials. Other origins get no CORS
+    /// headers. Dev and test only.
+    pub cors_origin: Option<String>,
+    /// Print `request: <METHOD> <path and query>` to stdout for each request (never a header),
+    /// so a test driving the binary can check the requests like `MockServer::requests`.
+    pub print_requests: bool,
 }
 
 impl Default for Options {
@@ -37,6 +48,9 @@ impl Default for Options {
             pat: None,
             max_api_version: "7.2".into(),
             without_dependencies: false,
+            bearer: None,
+            cors_origin: None,
+            print_requests: false,
         }
     }
 }

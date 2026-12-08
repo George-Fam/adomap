@@ -5,8 +5,30 @@ import type { Store } from '../../state/store';
 import { banner, button, field, h, select, uid } from '../shared/dom';
 import * as edit from './profileEdit';
 
+/** Who saved the shared profile last, and when (Unix seconds). */
+export interface SavedInfo {
+  saved_by: string;
+  saved_at: number;
+}
+
 export interface ProfileOptions {
   onSaved?: () => void;
+  /**
+   * Who saved the profile last, shown under the heading. Read on each render. The web
+   * extension passes its shared profile's author; the desktop passes nothing and shows nothing.
+   */
+  savedInfo?: () => SavedInfo | null;
+}
+
+/** Longest author name shown; longer ones are cut. */
+const MAX_SAVED_BY = 100;
+
+/** "Last saved by <name> on <date>", or null when unknown. */
+export function savedLine(info: SavedInfo | null | undefined): string | null {
+  if (!info || !info.saved_by || !Number.isFinite(info.saved_at)) return null;
+  // The name comes from shared extension data, which any Reader can write: keep it short.
+  const name = info.saved_by.length > MAX_SAVED_BY ? `${info.saved_by.slice(0, MAX_SAVED_BY)}…` : info.saved_by;
+  return `Last saved by ${name} on ${new Date(info.saved_at * 1000).toLocaleString()}`;
 }
 
 /** Opens the profile dialog: guide when there is no profile, editor otherwise. */
@@ -493,6 +515,8 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     const kids: Array<Node | null> = [
       h('h2', { id: 'profile-title' }, draft ? 'Profile' : 'Set up the process profile'),
     ];
+    const saved = savedLine(opts.savedInfo?.());
+    if (saved) kids.push(h('p', { class: 'muted saved-by' }, saved));
     const err = store.get().error;
     if (err) kids.push(banner('error', err.message));
     if (message) kids.push(banner(message.kind, message.text));

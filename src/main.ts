@@ -1,6 +1,6 @@
 import { tauriClient } from './api/commands';
 import { createStore } from './state/store';
-import { mountShell, onMapData, start, type ShellOptions } from './views/shell/shell';
+import { autoRefresh, mountShell, onMapData, start, type ShellOptions } from './views/shell/shell';
 import { mountWorkspace, type Workspace } from './views/workspace';
 import './styles/index.css';
 import './styles/settings.css';
@@ -23,9 +23,5 @@ if (root) {
     workspace.update(snapshot.data, profile);
   });
   void start(shell);
-  setInterval(() => {
-    const { snapshot, busy } = store.get();
-    if (busy || document.querySelector('dialog[open]')) return;
-    if (snapshot?.settings && snapshot.profile && snapshot.has_token) void store.refresh();
-  }, AUTO_REFRESH_MS);
+  autoRefresh(store, AUTO_REFRESH_MS);
 }

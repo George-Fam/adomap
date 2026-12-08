@@ -49,6 +49,14 @@ pub fn list_presets() -> String {
     to_json(&presets::builtin()).unwrap_or_else(|_| "[]".to_string())
 }
 
+/// Checks a profile before the extension saves it, with the same rule as the desktop's
+/// `save_profile` (`Profile::validate`). The error is the `AppError` JSON.
+pub fn validate_profile(profile_json: &str) -> Result<(), String> {
+    parse::<Profile>(profile_json, "The profile is not valid")
+        .and_then(|p| p.validate())
+        .map_err(|e| error_json(&e))
+}
+
 /// Detects the process; returns the `Detection` JSON (profile and notes), the shape the
 /// desktop `detect_profile` command returns. `now`: Unix seconds.
 pub async fn detect_profile<B: Backend>(
@@ -102,6 +110,18 @@ mod tests {
     fn presets_round_trip() {
         let presets: Vec<Profile> = serde_json::from_str(&list_presets()).unwrap();
         assert_eq!(presets, presets::builtin());
+    }
+
+    #[test]
+    fn validate_profile_applies_the_core_rule() {
+        let mut p = presets::builtin()[0].clone();
+        assert!(validate_profile(&serde_json::to_string(&p).unwrap()).is_ok());
+        p.levels.clear();
+        let err = error(&validate_profile(&serde_json::to_string(&p).unwrap()).unwrap_err());
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        let err = error(&validate_profile(r#"{"name":"synthetic0token0value"}"#).unwrap_err());
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert!(!err.message.contains("synthetic0token0value"));
     }
 
     #[test]

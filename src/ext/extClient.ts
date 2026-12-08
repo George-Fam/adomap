@@ -233,6 +233,12 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     },
 
     async saveProfile(profile: Profile) {
+      // The core's rule, as on the desktop: nothing is written if the profile is refused.
+      try {
+        bridge.validate_profile(JSON.stringify(profile));
+      } catch (e) {
+        throw bridgeError(e);
+      }
       await profiles.save(profile, host.userName, Math.floor(now() / 1000));
       loadError = null;
       return snapshot();

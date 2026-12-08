@@ -166,9 +166,18 @@ export const SNAPSHOT: Snapshot = { items: [], dependencies: [], iterations: [],
 
 /** The wasm bridge in memory. It calls `get_token` like the real one, and records what it got. */
 export function fakeBridge() {
-  const seen: { settings: string[]; profiles: string[]; tokens: string[] } = { settings: [], profiles: [], tokens: [] };
+  const seen: { settings: string[]; profiles: string[]; tokens: string[]; validated: string[] } = {
+    settings: [],
+    profiles: [],
+    tokens: [],
+    validated: [],
+  };
   const bridge: WasmBridge = {
     list_presets: () => JSON.stringify([profile('Agile (preset)')]),
+    // Accepts any profile: the rule itself is tested in Rust (`Profile::validate`).
+    validate_profile(profile_json: string) {
+      seen.validated.push(profile_json);
+    },
     async detect_profile(settings_json: string, get_token: GetToken) {
       seen.settings.push(settings_json);
       seen.tokens.push(await get_token());
