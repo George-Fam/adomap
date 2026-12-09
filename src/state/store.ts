@@ -3,6 +3,7 @@ import type { AppError } from '../api/generated/AppError';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Detection } from '../api/generated/Detection';
 import type { Profile } from '../api/generated/Profile';
+import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
 import type { SettingsForm } from '../api/generated/SettingsForm';
 
 export interface AppState {
@@ -64,7 +65,9 @@ export function createStore(client: Client) {
     },
     saveSettings: (form: SettingsForm) => snapshotAction(() => client.saveSettings(form)),
     clearToken: () => snapshotAction(() => client.clearToken()),
-    saveProfile: (profile: Profile) => snapshotAction(() => client.saveProfile(profile)),
+    /** Saves a process profile and, when given, the active project's overlay. */
+    saveProfile: (profile: Profile, overlay?: ProjectOverlay | null) =>
+      snapshotAction(() => client.saveProfile(profile, overlay)),
     detectProfile: (): Promise<Detection | undefined> => run(() => client.detectProfile()),
     listPresets: (): Promise<Profile[] | undefined> => run(() => client.listPresets()),
     async openItem(id: number): Promise<void> {

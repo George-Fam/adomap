@@ -5,15 +5,30 @@ import type { LinkMap } from "./LinkMap";
 import type { ProfileOrigin } from "./ProfileOrigin";
 import type { TypeDef } from "./TypeDef";
 
+/**
+ * A process profile: the part shared by every project on the same process. What only
+ * concerns one project is in its `settings::ProjectOverlay`.
+ */
 export type Profile = { 
 /**
  * File format version, `PROFILE_FORMAT` when written by this build.
  */
 format: number, 
 /**
+ * Id of the saved profile (`settings::is_valid_id`); the desktop stores it as
+ * `profiles/<id>.json`. Empty for a profile not saved yet (detected, preset, imported):
+ * saving it assigns one.
+ */
+id: string, 
+/**
  * Display name, e.g. "Detected from Demo" or "Agile (preset)".
  */
 name: string, origin: ProfileOrigin, 
+/**
+ * Process template id (`templateTypeId`, lowercase) the profile was detected from.
+ * Empty when unknown (presets, profiles from before 0.4).
+ */
+process_template_id: string, 
 /**
  * Hierarchy levels, top-down (for example portfolio levels, then requirements, then tasks).
  */
@@ -23,11 +38,12 @@ levels: Array<Level>,
  */
 types: Array<TypeDef>, 
 /**
- * Types left out of the query and the map.
+ * Types left out of the query and the map, in every project using the profile. A project
+ * hides more with its overlay.
  */
 hidden_types: Array<string>, 
 /**
- * States (by name, any type) left out of the map.
+ * States (by name, any type) left out of the map, in every project using the profile.
  */
 hidden_states: Array<string>, links: LinkMap, fields: FieldMap, 
 /**
@@ -38,8 +54,4 @@ blocked_states: Array<string>,
  * Work item types that stand for an external dependency. Set by the user; detection leaves
  * it empty.
  */
-dependency_types: Array<string>, 
-/**
- * Extra WIQL condition joined with `AND` to the generated `WHERE` clause. Empty for none.
- */
-wiql_filter: string, };
+dependency_types: Array<string>, };

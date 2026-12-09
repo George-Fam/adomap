@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::profile::Profile;
-use super::settings::{AuthKind, Settings, Theme};
+use super::settings::{ProfileSource, Settings};
 use super::work_item::Snapshot;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -13,12 +13,33 @@ pub struct AppSnapshot {
     /// `None` on first launch: the page opens the settings dialog.
     pub settings: Option<Settings>,
     pub has_token: bool,
-    /// Saved process profile; `None` until detected or loaded from a preset.
+    /// Process profile of the active project (`settings::resolve_profile`); `None` until one
+    /// is detected or loaded from a preset and saved.
     pub profile: Option<Profile>,
+    /// How `profile` was found. `None` without a profile, and in the web extension, which
+    /// keeps one profile per project.
+    pub profile_source: Option<ProfileSource>,
+    /// Every saved process profile. Empty in the web extension.
+    pub profiles: Vec<ProfileSummary>,
+    /// Last data of the active project.
     pub data: Option<Snapshot>,
     /// Unix seconds of the last successful fetch.
     #[ts(type = "number | null")]
     pub fetched_at: Option<u64>,
+    /// What the user should know about the app's own data, e.g. a failed or partial
+    /// migration of the previous version's files. Shown until the app restarts.
+    pub warnings: Vec<String>,
+}
+
+/// A saved process profile, without its details, and the projects using it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ProfileSummary {
+    pub id: String,
+    pub name: String,
+    /// Empty when unknown.
+    pub process_template_id: String,
+    /// Ids of the tracked projects that resolve to this profile.
+    pub projects: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -28,17 +49,11 @@ pub struct Refreshed {
     pub fetched_at: u64,
 }
 
-/// What the settings dialog submits. An empty `token` keeps the stored one.
+/// What the settings dialog submits: the whole settings, normalised by the host
+/// (`Settings::normalized`), and the connection's token. An empty `token` keeps the stored one.
 #[derive(Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SettingsForm {
-    pub server_url: String,
-    pub collection: String,
-    pub project: String,
-    pub auth: AuthKind,
-    pub api_version: String,
-    pub allow_http: bool,
-    pub ca_cert_path: String,
-    pub theme: Theme,
+    pub settings: Settings,
     pub token: String,
 }
 
@@ -46,15 +61,29 @@ pub struct SettingsForm {
 impl fmt::Debug for SettingsForm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SettingsForm")
-            .field("server_url", &self.server_url)
-            .field("collection", &self.collection)
-            .field("project", &self.project)
-            .field("auth", &self.auth)
-            .field("api_version", &self.api_version)
-            .field("allow_http", &self.allow_http)
-            .field("ca_cert_path", &self.ca_cert_path)
-            .field("theme", &self.theme)
+            .field("settings", &self.settings)
             .field("token", &"<redacted>")
             .finish()
     }
+}
+
+/// A project of the collection, as the server lists it (`list_projects`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ProjectInfo {
+    /// GUID, lowercase.
+    pub id: String,
+    pub name: String,
+    /// Process template id (`templateTypeId`, lowercase). Empty when the server does not say.
+    pub process_template_id: String,
+    /// Process name, e.g. the inherited process's name. Empty when unknown.
+    pub process_name: String,
+}
+
+/// A team of a project, as the server lists it (`list_teams`), for the team picker.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct TeamInfo {
+    pub id: String,
+    pub name: String,
+    /// Whether it is the project's default team.
+    pub is_default: bool,
 }

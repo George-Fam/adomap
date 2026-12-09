@@ -1,6 +1,8 @@
 import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { Profile } from '../../api/generated/Profile';
+import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
 import type { StateCategory } from '../../api/generated/StateCategory';
+import { activeProject, EMPTY_OVERLAY } from '../../domain/settings';
 import type { Store } from '../../state/store';
 import { banner, button, field, h, select, uid } from '../shared/dom';
 import * as edit from './profileEdit';
@@ -34,6 +36,8 @@ export function savedLine(info: SavedInfo | null | undefined): string | null {
 /** Opens the profile dialog: guide when there is no profile, editor otherwise. */
 export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   let draft: Profile | null = store.get().snapshot?.profile ?? null;
+  /** The active project's overlay: the WIQL filter is edited here, saved with the profile. */
+  let overlay: ProjectOverlay = activeProject(store.get().snapshot?.settings)?.overlay ?? EMPTY_OVERLAY;
   let notes: DetectionNote[] = [];
   let presets: Profile[] | null = null;
   let message: { kind: 'error' | 'info'; text: string } | null = null;
@@ -420,6 +424,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     ['closed_date', 'Closed date', 'Microsoft.VSTS.Common.ClosedDate'],
     ['target_date', 'Target date', 'Microsoft.VSTS.Scheduling.TargetDate'],
     ['backlog_rank', 'Backlog rank', 'Microsoft.VSTS.Common.StackRank'],
+    ['area_path', 'Area path', 'System.AreaPath'],
   ];
 
   function fieldsSection(p: Profile): HTMLElement {
@@ -442,15 +447,22 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     );
   }
 
-  function filterSection(p: Profile): HTMLElement {
+  function filterSection(): HTMLElement {
     const filter = h('textarea', { rows: '3', spellcheck: 'false', 'aria-label': 'WIQL filter' });
-    filter.value = p.wiql_filter;
-    filter.addEventListener('input', () => apply(edit.setFilter(P(), filter.value)));
+    filter.value = overlay.wiql_filter;
+    filter.addEventListener('input', () => {
+      overlay = { ...overlay, wiql_filter: filter.value };
+      message = null;
+    });
     return h(
       'section',
       { class: 'group' },
       h('h3', {}, 'WIQL filter'),
-      h('p', { class: 'hint' }, 'Extra condition joined with AND to the generated WHERE clause. Empty for none.'),
+      h(
+        'p',
+        { class: 'hint' },
+        'Extra condition joined with AND to the generated WHERE clause, for this project only. Empty for none.',
+      ),
       filter,
     );
   }
@@ -476,7 +488,9 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     });
     const imp = button('Import pasted JSON', () => {
       try {
-        apply(edit.parseProfile(ta.value));
+        const parsed = edit.parseProfile(ta.value);
+        apply(parsed.profile);
+        if (parsed.wiqlFilter !== null) overlay = { ...overlay, wiql_filter: parsed.wiqlFilter };
         notes = [];
         render();
       } catch (e) {
@@ -505,7 +519,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
         'Advanced: link names, field names, WIQL filter',
         linksSection(p),
         fieldsSection(p),
-        filterSection(p),
+        filterSection(),
       ),
       fold('io', 'Export and import JSON', ioSection()),
     ];
@@ -526,7 +540,9 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     save.disabled = !draft || store.get().busy;
     save.addEventListener('click', () => {
       if (!draft) return;
-      void store.saveProfile(draft).then((ok) => {
+      // The project's profile is replaced, as before: a detected, preset or imported draft takes its id.
+      const id = store.get().snapshot?.profile?.id ?? '';
+      void store.saveProfile({ ...draft, id }, overlay).then((ok) => {
         if (ok) {
           dlg.close();
           opts.onSaved?.();

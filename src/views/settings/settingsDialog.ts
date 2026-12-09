@@ -1,21 +1,9 @@
 import type { AuthKind } from '../../api/generated/AuthKind';
-import type { Settings } from '../../api/generated/Settings';
 import type { SettingsForm } from '../../api/generated/SettingsForm';
 import type { Theme } from '../../api/generated/Theme';
+import { activeProject, DEFAULT_SETTINGS, withProjectName } from '../../domain/settings';
 import type { Store } from '../../state/store';
 import { banner, button, field, h, select } from '../shared/dom';
-
-/** Same values as `Settings::default()` in `crates/adomap-core/src/domain/settings.rs`. */
-const DEFAULTS: Settings = {
-  server_url: '',
-  collection: 'DefaultCollection',
-  project: '',
-  auth: 'pat',
-  api_version: '7.1',
-  allow_http: false,
-  ca_cert_path: '',
-  theme: 'system',
-};
 
 export interface SettingsOptions {
   /** First launch: the dialog cannot be dismissed without saving. */
@@ -34,7 +22,8 @@ export interface SettingsOptions {
 export function openSettings(store: Store, opts: SettingsOptions): void {
   const connection = opts.connection ?? true;
   const snap = store.get().snapshot;
-  const cur = snap?.settings ?? DEFAULTS;
+  const cur = snap?.settings ?? DEFAULT_SETTINGS;
+  const conn = cur.connection;
   const hasToken = snap?.has_token ?? false;
 
   const dlg = h('dialog', { class: 'dialog', 'aria-labelledby': 'settings-title' });
@@ -46,29 +35,29 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
     autocomplete: 'off',
     placeholder: 'https://tfs.example.com/tfs',
   });
-  server.value = cur.server_url;
+  server.value = conn.server_url;
   const collection = h('input', { type: 'text', required: true, autocomplete: 'off' });
-  collection.value = cur.collection;
+  collection.value = conn.collection;
   const project = h('input', { type: 'text', required: true, autocomplete: 'off' });
-  project.value = cur.project;
+  project.value = activeProject(cur)?.name ?? '';
   const auth = select(
     [
       ['pat', 'Personal access token'],
       ['windows', 'Windows integrated (experimental)'],
     ],
-    cur.auth,
+    conn.auth,
   );
   const apiVersion = h('input', { type: 'text', autocomplete: 'off' });
-  apiVersion.value = cur.api_version;
+  apiVersion.value = conn.api_version;
   const allowHttp = h('input', { type: 'checkbox' });
-  allowHttp.checked = cur.allow_http;
+  allowHttp.checked = conn.allow_http;
   const httpWarn = h(
     'p',
     { class: 'hint warn' },
     'Plain HTTP sends your token unencrypted. Use it only on a network you trust.',
   );
   const ca = h('input', { type: 'text', autocomplete: 'off', placeholder: '/path/to/ca.pem' });
-  ca.value = cur.ca_cert_path;
+  ca.value = conn.ca_cert_path;
   const theme = select(
     [
       ['system', 'Follow system'],
@@ -139,17 +128,24 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
 
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const body: SettingsForm = {
-      server_url: server.value.trim(),
-      collection: collection.value.trim(),
-      project: project.value.trim(),
-      auth: auth.value as AuthKind,
-      api_version: apiVersion.value.trim(),
-      allow_http: allowHttp.checked,
-      ca_cert_path: ca.value.trim(),
-      theme: theme.value as Theme,
-      token: token.value,
-    };
+    // The extension shows no connection fields: they keep their values.
+    const edited = connection
+      ? withProjectName(
+          {
+            ...cur,
+            connection: {
+              server_url: server.value.trim(),
+              collection: collection.value.trim(),
+              auth: auth.value as AuthKind,
+              api_version: apiVersion.value.trim(),
+              allow_http: allowHttp.checked,
+              ca_cert_path: ca.value.trim(),
+            },
+          },
+          project.value.trim(),
+        )
+      : cur;
+    const body: SettingsForm = { settings: { ...edited, theme: theme.value as Theme }, token: token.value };
     void store.saveSettings(body).then((ok) => {
       if (!ok) return;
       token.value = '';

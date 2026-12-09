@@ -3,6 +3,9 @@ import { toAppError, type Client } from './client';
 import type { AppSnapshot } from './generated/AppSnapshot';
 import type { Detection } from './generated/Detection';
 import type { Profile } from './generated/Profile';
+import type { ProjectInfo } from './generated/ProjectInfo';
+import type { ProjectOverlay } from './generated/ProjectOverlay';
+import type { TeamInfo } from './generated/TeamInfo';
 import type { Refreshed } from './generated/Refreshed';
 import type { SettingsForm } from './generated/SettingsForm';
 
@@ -21,8 +24,11 @@ export const tauriClient: Client = {
   refresh: () => call<Refreshed>('refresh'),
   saveSettings: (form: SettingsForm) => call<AppSnapshot>('save_settings', { form }),
   detectProfile: () => call<Detection>('detect_profile'),
-  saveProfile: (profile: Profile) => call<AppSnapshot>('save_profile', { profile }),
+  saveProfile: (profile: Profile, overlay?: ProjectOverlay | null, projectId?: string | null) =>
+    call<AppSnapshot>('save_profile', { profile, overlay: overlay ?? null, projectId: projectId ?? null }),
   listPresets: () => call<Profile[]>('list_presets'),
+  listProjects: () => call<ProjectInfo[]>('list_projects'),
+  listTeams: (projectId: string) => call<TeamInfo[]>('list_teams', { projectId }),
   clearToken: () => call<AppSnapshot>('clear_token'),
   openItem: (id: number) => call<null>('open_item', { id }),
 };

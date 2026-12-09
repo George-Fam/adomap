@@ -1,6 +1,7 @@
-//! Fetch: WIQL built from the profile (level types and dependency types, hidden types
-//! excluded, `wiql_filter` appended), then `workitemsbatch` by 200 with relations, then iterations.
-//! Mapping to `WorkItem` uses only the profile's field and link names.
+//! Fetch: WIQL built from the profile and the project overlay (level types and dependency
+//! types, hidden types of both excluded, the overlay's area path and `wiql_filter` appended),
+//! then `workitemsbatch` by 200 with relations, then iterations. Mapping to `WorkItem` uses
+//! only the profile's field and link names.
 //!
 //! The batch asks for relations, so it cannot also list `fields` (see `wire::BatchRequest`):
 //! the server returns every field, and optional values are read only when the profile names
@@ -11,7 +12,7 @@ use serde_json::Value;
 
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::profile::Profile;
-use crate::domain::settings::Settings;
+use crate::domain::settings::{ProjectOverlay, Target};
 use crate::domain::work_item::{Dependency, Iteration, Snapshot, StateCategory, WorkItem};
 
 use super::transport::{PostEndpoint, Scope, Transport};
@@ -21,14 +22,17 @@ use super::wire::{BatchRequest, ClassificationNode, List, WiqlRequest, WiqlRespo
 const BATCH_SIZE: usize = 200;
 const ITERATION_DEPTH: &str = "10";
 
+/// The items of `target`'s project that `profile` and `overlay` select, their links, and
+/// the project's iterations.
 pub async fn fetch_all<T: Transport>(
     transport: &T,
-    settings: &Settings,
+    target: &Target,
     profile: &Profile,
+    overlay: &ProjectOverlay,
 ) -> Result<Snapshot, AppError> {
-    let ids = query_ids(transport, profile).await?;
+    let ids = query_ids(transport, profile, overlay).await?;
     let wire_items = fetch_batches(transport, &ids).await?;
-    let (items, dependencies) = map_items(settings, profile, &wire_items);
+    let (items, dependencies) = map_items(target, profile, overlay, &wire_items);
     // Items are the point of a refresh: missing iterations degrade the columns, not the fetch.
     let mut warnings = Vec::new();
     let iterations = fetch_iterations(transport).await.unwrap_or_else(|e| {
@@ -73,7 +77,7 @@ fn check_wiql_filter(filter: &str) -> Result<(), AppError> {
     let refused = |why: &str| {
         AppError::new(
             ErrorCode::InvalidInput,
-            format!("The profile's WIQL filter is refused: {why}. Fix it in the profile editor."),
+            format!("The project's WIQL filter is refused: {why}. Fix it in the profile editor."),
         )
     };
     let mut depth = 0usize;
@@ -106,12 +110,13 @@ fn check_wiql_filter(filter: &str) -> Result<(), AppError> {
 }
 
 /// `Ok(None)` when the profile has no visible type (nothing to query).
-fn build_wiql(profile: &Profile) -> Result<Option<String>, AppError> {
+fn build_wiql(profile: &Profile, overlay: &ProjectOverlay) -> Result<Option<String>, AppError> {
+    let hidden = |t: &String| profile.hidden_types.contains(t) || overlay.hidden_types.contains(t);
     let mut types: Vec<&str> = Vec::new();
     // Dependency types may sit outside every level; the Blockers view still needs them.
     let level_types = profile.levels.iter().flat_map(|l| l.types.iter());
     for t in level_types.chain(profile.dependency_types.iter()) {
-        if !profile.hidden_types.contains(t) && !types.contains(&t.as_str()) {
+        if !hidden(t) && !types.contains(&t.as_str()) {
             types.push(t);
         }
     }
@@ -131,7 +136,22 @@ fn build_wiql(profile: &Profile) -> Result<Option<String>, AppError> {
         wiql_field(&f.item_type)?,
         list
     );
-    let filter = profile.wiql_filter.trim();
+    let area = overlay.area_path.trim();
+    if !area.is_empty() {
+        let Some(field) = &f.area_path else {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "The project has an area path, but the profile names no area path field. Set \
+                 it in the profile editor.",
+            ));
+        };
+        q.push_str(&format!(
+            " AND {} UNDER {}",
+            wiql_field(field)?,
+            wiql_quote(area)
+        ));
+    }
+    let filter = overlay.wiql_filter.trim();
     if !filter.is_empty() {
         check_wiql_filter(filter)?;
         q.push_str(&format!(" AND ({filter})"));
@@ -158,13 +178,17 @@ fn query_too_large(e: AppError) -> AppError {
     AppError::new(
         ErrorCode::QueryTooLarge,
         "The project has more work items than the server's query limit (20,000). Narrow the \
-         scope with the profile's WIQL filter, for example [System.AreaPath] UNDER '...', a \
+         scope with the project's area path or WIQL filter, for example [System.AreaPath] UNDER '...', a \
          state filter or a changed-date filter.",
     )
 }
 
-async fn query_ids<T: Transport>(transport: &T, profile: &Profile) -> Result<Vec<u32>, AppError> {
-    let Some(query) = build_wiql(profile)? else {
+async fn query_ids<T: Transport>(
+    transport: &T,
+    profile: &Profile,
+    overlay: &ProjectOverlay,
+) -> Result<Vec<u32>, AppError> {
+    let Some(query) = build_wiql(profile, overlay)? else {
         return Ok(Vec::new());
     };
     let body = serde_json::to_value(WiqlRequest { query }).map_err(|e| server_error("WIQL", e))?;
@@ -260,8 +284,9 @@ fn target_id(url: &str) -> Option<u32> {
 }
 
 fn map_items(
-    settings: &Settings,
+    target: &Target,
     profile: &Profile,
+    overlay: &ProjectOverlay,
     wire: &[WireItem],
 ) -> (Vec<WorkItem>, Vec<Dependency>) {
     let f = &profile.fields;
@@ -269,7 +294,7 @@ fn map_items(
     let mut kept: Vec<&WireItem> = Vec::new();
     for w in wire {
         let state = str_field(w, &f.state).unwrap_or_default();
-        if profile.hidden_states.contains(&state) {
+        if profile.hidden_states.contains(&state) || overlay.hidden_states.contains(&state) {
             continue;
         }
         let item_type = str_field(w, &f.item_type).unwrap_or_default();
@@ -298,7 +323,7 @@ fn map_items(
                 .and_then(Value::as_u64)
                 .and_then(|p| u8::try_from(p).ok()),
             assignee: assignee(w, &f.assignee),
-            url: settings.item_url(w.id),
+            url: target.item_url(w.id),
             blocked_reason: opt_str(w, f.blocked_reason.as_ref()),
             external_owner: f.external_owner.as_ref().and_then(|n| assignee(w, n)),
             changed: opt_str(w, f.changed_date.as_ref()),
@@ -474,8 +499,10 @@ mod tests {
     fn profile() -> Profile {
         Profile {
             format: PROFILE_FORMAT,
+            id: String::new(),
             name: "Test".into(),
             origin: ProfileOrigin::Edited,
+            process_template_id: String::new(),
             levels: vec![
                 Level {
                     name: "Top".into(),
@@ -528,20 +555,23 @@ mod tests {
                 closed_date: Some("F.Closed".into()),
                 target_date: Some("F.Target".into()),
                 backlog_rank: None,
+                area_path: Some("F.Area".into()),
             },
             blocked_states: vec![],
             dependency_types: vec![],
-            wiql_filter: String::new(),
         }
     }
 
-    fn settings() -> Settings {
-        serde_json::from_value(json!({
-            "server_url": "https://devops.example.com/tfs/",
-            "collection": "My Coll",
-            "project": "Atlas & Co"
-        }))
-        .unwrap()
+    fn target() -> Target {
+        Target {
+            connection: serde_json::from_value(json!({
+                "server_url": "https://devops.example.com/tfs",
+                "collection": "My Coll"
+            }))
+            .unwrap(),
+            project: "Atlas & Co".into(),
+            team: String::new(),
+        }
     }
 
     fn rel(rel: &str, id: u32) -> Value {
@@ -552,24 +582,32 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        rt.block_on(fetch_all(f, &settings(), p)).unwrap()
+        rt.block_on(fetch_all(f, &target(), p, &ProjectOverlay::default()))
+            .unwrap()
     }
 
     #[test]
-    fn wiql_text_from_profile() {
+    fn wiql_text_from_profile_and_overlay() {
         let mut p = profile();
+        let mut o = ProjectOverlay::default();
         assert_eq!(
-            build_wiql(&p).unwrap().unwrap(),
+            build_wiql(&p, &o).unwrap().unwrap(),
             "SELECT [F.Id] FROM WorkItems WHERE [F.Project] = @project AND [F.Type] IN ('Big', 'O''Neil')"
         );
-        p.wiql_filter = " [F.Tags] CONTAINS 'x' ".into();
-        assert!(build_wiql(&p)
-            .unwrap()
-            .unwrap()
-            .ends_with("IN ('Big', 'O''Neil') AND ([F.Tags] CONTAINS 'x')"));
+        o.wiql_filter = " [F.Tags] CONTAINS 'x' ".into();
+        o.area_path = r"Atlas\O'Neil".into();
+        assert!(build_wiql(&p, &o).unwrap().unwrap().ends_with(
+            r"IN ('Big', 'O''Neil') AND [F.Area] UNDER 'Atlas\O''Neil' AND ([F.Tags] CONTAINS 'x')"
+        ));
+        p.fields.area_path = None;
+        assert_eq!(
+            build_wiql(&p, &o).unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+        o.area_path.clear();
         // Parentheses and quotes inside string literals are fine.
-        p.wiql_filter = "([F.Title] CONTAINS ')' OR [F.Title] = 'it''s (\"x')".into();
-        assert!(build_wiql(&p).is_ok());
+        o.wiql_filter = "([F.Title] CONTAINS ')' OR [F.Title] = 'it''s (\"x')".into();
+        assert!(build_wiql(&p, &o).is_ok());
         // A filter that could step out of its `AND ( ... )`, or a field name that could
         // step out of its brackets, is refused.
         for bad in [
@@ -579,16 +617,21 @@ mod tests {
             "[F.Title] = 'open",
             "[F.Id] > 0; SELECT",
         ] {
-            p.wiql_filter = bad.into();
-            let err = build_wiql(&p).unwrap_err();
+            o.wiql_filter = bad.into();
+            let err = build_wiql(&p, &o).unwrap_err();
             assert_eq!(err.code, ErrorCode::InvalidInput, "{bad}");
         }
-        p.wiql_filter.clear();
+        o.wiql_filter.clear();
         p.fields.project = "F.Project] = 1 OR [F.Id".into();
-        assert_eq!(build_wiql(&p).unwrap_err().code, ErrorCode::InvalidInput);
+        assert_eq!(
+            build_wiql(&p, &o).unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
         p.fields.project = "F.Project".into();
-        p.hidden_types = vec!["Big".into(), "Secret".into(), "O'Neil".into()];
-        assert!(build_wiql(&p).unwrap().is_none());
+        // Hidden in the profile or in the overlay: both are left out.
+        p.hidden_types = vec!["Big".into(), "Secret".into()];
+        o.hidden_types = vec!["O'Neil".into()];
+        assert!(build_wiql(&p, &o).unwrap().is_none());
     }
 
     #[test]
@@ -596,7 +639,7 @@ mod tests {
         let mut p = profile();
         // "Vendor" is in no level; "Big" repeats a level type; "Secret" is hidden.
         p.dependency_types = vec!["Vendor".into(), "Big".into(), "Secret".into()];
-        assert!(build_wiql(&p)
+        assert!(build_wiql(&p, &ProjectOverlay::default())
             .unwrap()
             .unwrap()
             .ends_with("IN ('Big', 'O''Neil', 'Vendor')"));
@@ -787,7 +830,12 @@ mod tests {
             .build()
             .unwrap();
         let err = rt
-            .block_on(fetch_all(&f, &settings(), &profile()))
+            .block_on(fetch_all(
+                &f,
+                &target(),
+                &profile(),
+                &ProjectOverlay::default(),
+            ))
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::QueryTooLarge);
         assert!(err.message.contains("20,000") && err.message.contains("WIQL filter"));

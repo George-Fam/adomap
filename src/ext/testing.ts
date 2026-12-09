@@ -19,8 +19,10 @@ export const HOST: HostContext = {
 
 export function profile(name = 'Synthetic'): Profile {
   return {
-    format: 1,
+    format: 2,
+    id: '',
     name,
+    process_template_id: '',
     origin: { kind: 'edited' },
     levels: [],
     types: [],
@@ -45,10 +47,10 @@ export function profile(name = 'Synthetic'): Profile {
       closed_date: null,
       target_date: null,
       backlog_rank: null,
+      area_path: null,
     },
     blocked_states: [],
     dependency_types: [],
-    wiql_filter: '',
   };
 }
 

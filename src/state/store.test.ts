@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Client } from '../api/client';
+import { DEFAULT_SETTINGS } from '../domain/settings';
 import { createStore } from './store';
 
 /** A fake host: every call is a mock the tests program. */
@@ -12,6 +13,8 @@ const api = {
   detectProfile: vi.fn(),
   saveProfile: vi.fn(),
   listPresets: vi.fn(),
+  listProjects: vi.fn(),
+  listTeams: vi.fn(),
   openItem: vi.fn(),
 } satisfies Client;
 
@@ -19,8 +22,11 @@ const snap = (over: Partial<AppSnapshot> = {}): AppSnapshot => ({
   settings: null,
   has_token: false,
   profile: null,
+  profile_source: null,
+  profiles: [],
   data: null,
   fetched_at: null,
+  warnings: [],
   ...over,
 });
 
@@ -69,17 +75,7 @@ describe('store', () => {
   it('saveSettings replaces the snapshot', async () => {
     vi.mocked(api.saveSettings).mockResolvedValue(snap({ has_token: true }));
     const s = createStore(api);
-    const form = {
-      server_url: 'https://x',
-      collection: 'c',
-      project: 'p',
-      auth: 'pat',
-      api_version: '7.0',
-      allow_http: false,
-      ca_cert_path: '',
-      theme: 'system',
-      token: 't',
-    } as const;
+    const form = { settings: DEFAULT_SETTINGS, token: 't' };
     expect(await s.saveSettings(form)).toBe(true);
     expect(api.saveSettings).toHaveBeenCalledWith(form);
     expect(s.get().snapshot?.has_token).toBe(true);

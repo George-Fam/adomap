@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use adomap_lib::domain::error::ErrorCode;
 use adomap_lib::domain::profile::{DependencyLink, Detection, NoteSeverity, Profile};
 use adomap_lib::domain::secret::Secret;
-use adomap_lib::domain::settings::Settings;
+use adomap_lib::domain::settings::{Connection, ProjectOverlay, Target};
 use adomap_lib::domain::work_item::{Dependency, StateCategory};
 use adomap_lib::infra::auth::DefaultAuthFactory;
 use adomap_lib::infra::azure_devops::AzureDevOpsSource;
@@ -46,21 +46,24 @@ fn category(name: &str) -> StateCategory {
     }
 }
 
-fn settings(mock: &MockServer) -> Settings {
+fn settings(mock: &MockServer) -> Target {
     let sc = scenario();
-    Settings {
-        server_url: mock.base_url.clone(),
-        collection: s(&sc["collection"]).into(),
+    Target {
+        connection: Connection {
+            server_url: mock.base_url.clone(),
+            collection: s(&sc["collection"]).into(),
+            api_version: "7.1".into(),
+            allow_http: mock.base_url.starts_with("http://"),
+            ..Connection::default()
+        },
         project: s(&sc["project"]).into(),
-        api_version: "7.1".into(),
-        allow_http: mock.base_url.starts_with("http://"),
-        ..Settings::default()
+        team: String::new(),
     }
 }
 
-fn pat_auth(settings: &Settings, token: &str) -> Box<dyn Authenticator> {
+fn pat_auth(settings: &Target, token: &str) -> Box<dyn Authenticator> {
     DefaultAuthFactory
-        .authenticator(settings, Some(Secret::new(token)))
+        .authenticator(&settings.connection, Some(Secret::new(token)))
         .unwrap()
 }
 
@@ -75,7 +78,7 @@ async fn mock(options: Options) -> MockServer {
     .await
 }
 
-async fn detect(settings: &Settings, auth: &dyn Authenticator) -> Detection {
+async fn detect(settings: &Target, auth: &dyn Authenticator) -> Detection {
     AzureDevOpsSource
         .detect(settings, auth, &BuiltinPresets.presets())
         .await
@@ -371,7 +374,12 @@ async fn plain_http_detect_then_fetch_is_read_only() {
     profile.fields.external_owner = field_ref(&sc, "External Owner");
     assert!(profile.fields.blocked_reason.is_some() && profile.fields.external_owner.is_some());
     let snap = AzureDevOpsSource
-        .fetch_all(&settings, &profile, auth.as_ref())
+        .fetch_all(
+            &settings,
+            &profile,
+            &ProjectOverlay::default(),
+            auth.as_ref(),
+        )
         .await
         .unwrap_or_else(|e| panic!("fetch: {e}"));
     check_snapshot(&snap, &profile, true);
@@ -391,16 +399,25 @@ async fn tls_with_the_ca_file_and_without_it() {
     let dir = tempfile::tempdir().unwrap();
     let ca = dir.path().join("ca.pem");
     std::fs::write(&ca, mock.ca_pem.as_ref().unwrap()).unwrap();
-    let with_ca = Settings {
-        ca_cert_path: ca.to_string_lossy().into_owned(),
-        ..settings(&mock)
+    let plain = settings(&mock);
+    let with_ca = Target {
+        connection: Connection {
+            ca_cert_path: ca.to_string_lossy().into_owned(),
+            ..plain.connection.clone()
+        },
+        ..plain
     };
-    assert!(!with_ca.allow_http);
+    assert!(!with_ca.connection.allow_http);
     let auth = pat_auth(&with_ca, PAT);
     let d = detect(&with_ca, auth.as_ref()).await;
     check_detection(&d);
     let snap = AzureDevOpsSource
-        .fetch_all(&with_ca, &d.profile, auth.as_ref())
+        .fetch_all(
+            &with_ca,
+            &d.profile,
+            &ProjectOverlay::default(),
+            auth.as_ref(),
+        )
         .await
         .unwrap_or_else(|e| panic!("fetch: {e}"));
     check_snapshot(&snap, &d.profile, true);
@@ -408,7 +425,12 @@ async fn tls_with_the_ca_file_and_without_it() {
 
     let without_ca = settings(&mock);
     let err = AzureDevOpsSource
-        .fetch_all(&without_ca, &d.profile, auth.as_ref())
+        .fetch_all(
+            &without_ca,
+            &d.profile,
+            &ProjectOverlay::default(),
+            auth.as_ref(),
+        )
         .await
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Tls, "{}", err.message);
@@ -435,7 +457,12 @@ async fn wrong_pat_is_an_auth_error() {
     let good = pat_auth(&settings, PAT);
     let profile = detect(&settings, good.as_ref()).await.profile;
     let err = AzureDevOpsSource
-        .fetch_all(&settings, &profile, auth.as_ref())
+        .fetch_all(
+            &settings,
+            &profile,
+            &ProjectOverlay::default(),
+            auth.as_ref(),
+        )
         .await
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Auth, "{}", err.message);
@@ -455,7 +482,12 @@ async fn api_version_probe_steps_down() {
     let d = detect(&settings, auth.as_ref()).await;
     check_detection(&d);
     let snap = AzureDevOpsSource
-        .fetch_all(&settings, &d.profile, auth.as_ref())
+        .fetch_all(
+            &settings,
+            &d.profile,
+            &ProjectOverlay::default(),
+            auth.as_ref(),
+        )
         .await
         .unwrap_or_else(|e| panic!("fetch: {e}"));
     check_snapshot(&snap, &d.profile, true);
@@ -499,7 +531,12 @@ async fn without_dependencies_the_snapshot_has_none() {
         .message
         .starts_with("No dependency links between items on the levels")));
     let snap = AzureDevOpsSource
-        .fetch_all(&settings, &d.profile, auth.as_ref())
+        .fetch_all(
+            &settings,
+            &d.profile,
+            &ProjectOverlay::default(),
+            auth.as_ref(),
+        )
         .await
         .unwrap_or_else(|e| panic!("fetch: {e}"));
     assert!(snap.dependencies.is_empty());
