@@ -5,10 +5,11 @@ run-name: ${{ inputs.dry_run && format('Dry run ({0})', github.ref_name) || form
 # The tag is created with the release, after all builds passed. See docs/release.md.
 #
 # Jobs that run dependency code (check, build-*) hold no write token.
-# Jobs that hold one (prepare, attest, release) run no dependency code.
-# build-windows may request an OIDC token, for signing: Azure trusts it only in the `release` environment.
-# build-other holds no OIDC permission. The build steps are in build.yml.
-# The build jobs cache compiled Rust dependencies. The signing dlib is never cached.
+# Jobs that hold one (prepare, attest, release, publish-marketplace) run no dependency code.
+# build-windows and sign-extension may request an OIDC token, for signing: Azure trusts it only in the
+# `release` environment. sign-extension runs no npm or cargo code, only the pinned signing CLI.
+# build-other and build-extension hold no OIDC permission. The desktop build steps are in build.yml.
+# The desktop build jobs cache compiled Rust dependencies. The signing tools are never cached.
 on:
   workflow_dispatch:
     inputs:
@@ -22,7 +23,7 @@ on:
         type: string
         default: ''
       dry_run:
-        description: Build the packages only. No bump, push, signing or release.
+        description: Build the packages only. No bump, push, signing, release or Marketplace upload.
         type: boolean
         default: false
 
@@ -179,9 +180,131 @@ jobs:
       sha: ${{ needs.prepare.outputs.sha }}
       dry_run: ${{ inputs.dry_run }}
 
+  # The web extension. Runs dependency code (npm, cargo, tfx): no OIDC permission, no write token.
+  build-extension:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: stable, targets: wasm32-unknown-unknown }
+      - name: Install wasm-bindgen CLI
+        run: |
+          scripts/install-wasm-bindgen.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: npm ci --prefix extension
+      - name: Version matches the release
+        run: scripts/check-version.sh "$VERSION"
+      - name: Build the .vsix
+        run: |
+          VSIX_OUT="$RUNNER_TEMP/vsix" scripts/build-vsix.sh
+          shopt -s nullglob
+          files=("$RUNNER_TEMP"/vsix/*.vsix)
+          if [[ ${#files[@]} -ne 1 ]]; then
+            echo "::error::Expected exactly one .vsix, found ${#files[@]}."
+            exit 1
+          fi
+          mkdir -p release-assets
+          cp "${files[0]}" release-assets/adomap-extension.vsix
+      # Not an `assets-*` artifact: sign-extension turns it into one. In a dry run it stays as it is.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-unsigned
+          path: release-assets/adomap-extension.vsix
+          if-no-files-found: error
+          retention-days: 7
+
+  # Signs the .vsix built above. Checks out this repository's release scripts only, runs no npm or cargo code.
+  # The sign CLI is Windows-only. Azure trusts the OIDC token only in the `release` environment,
+  # which this job gets only when signing is on.
+  sign-extension:
+    needs: [prepare, build-extension]
+    if: ${{ !inputs.dry_run }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    environment: ${{ vars.AZURE_SIGNING_ACCOUNT != '' && 'release' || '' }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      EXTENSION_SIGN: ${{ vars.AZURE_SIGNING_ACCOUNT != '' }}
+      ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+      ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+      PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+    outputs:
+      sha256: ${{ steps.hash.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-unsigned
+          path: release-assets
+      - name: Signing settings
+        shell: pwsh
+        env:
+          REQUIRE_SIGNING: ${{ vars.REQUIRE_SIGNING }}
+        run: |
+          if ($env:EXTENSION_SIGN -ne 'true') {
+            if ($env:REQUIRE_SIGNING -eq 'true') { throw 'REQUIRE_SIGNING is set but AZURE_SIGNING_ACCOUNT is not.' }
+            Write-Output '::warning::AZURE_SIGNING_ACCOUNT is not set. The extension package is not signed.'
+          }
+      - name: Sign CLI setup
+        if: ${{ env.EXTENSION_SIGN == 'true' }}
+        shell: pwsh
+        run: scripts/release/extension-sign.ps1 setup
+      # OIDC, no client secret. Same identity and role as the Windows build.
+      - name: Azure login (extension signing)
+        if: ${{ env.EXTENSION_SIGN == 'true' }}
+        uses: Azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+          enable-AzPSSession: false
+      - name: Sign the .vsix
+        if: ${{ env.EXTENSION_SIGN == 'true' }}
+        shell: pwsh
+        run: scripts/release/extension-sign.ps1 sign release-assets/adomap-extension.vsix
+      - name: Azure logout (extension signing)
+        if: ${{ always() && env.EXTENSION_SIGN == 'true' }}
+        shell: pwsh
+        run: |
+          # Later steps must not reuse the session.
+          az logout 2>$null
+          foreach ($dir in @($env:AZURE_CONFIG_DIR, (Join-Path $HOME '.azure'))) {
+            if ($dir -and (Test-Path $dir)) { Remove-Item -Recurse -Force $dir }
+          }
+          $global:LASTEXITCODE = 0
+      # publish-marketplace uploads only a file with this hash.
+      - name: SHA-256
+        id: hash
+        shell: bash
+        run: echo "sha256=$(sha256sum release-assets/adomap-extension.vsix | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: assets-extension
+          path: release-assets/adomap-extension.vsix
+          if-no-files-found: error
+          retention-days: 7
+
   # No checkout and no build here: only this job can mint attestations.
   attest:
-    needs: [build-windows, build-other]
+    needs: [build-windows, build-other, sign-extension]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -199,23 +322,35 @@ jobs:
           subject-path: assets/*
 
   release:
-    needs: [prepare, build-windows, build-other, attest]
+    needs: [prepare, build-windows, build-other, sign-extension, attest]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
+      # One directory per artifact, not merged: a merge would let one file silently replace another.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: assets-*
-          merge-multiple: true
-          path: assets
+          path: artifacts
       - name: Exact set of packages
+        env:
+          EXTENSION_SHA256: ${{ needs.sign-extension.outputs.sha256 }}
         run: |
+          mkdir assets
+          while IFS= read -r -d '' f; do
+            name=$(basename "$f")
+            if [[ -e "assets/$name" ]]; then
+              echo "::error::$name is in more than one artifact."
+              exit 1
+            fi
+            mv "$f" "assets/$name"
+          done < <(find artifacts -type f -print0)
           expected=$(printf '%s\n' \
             adomap-linux-arm64.AppImage adomap-linux-arm64.deb adomap-linux-arm64.rpm \
             adomap-linux-x64.AppImage adomap-linux-x64.deb adomap-linux-x64.rpm \
+            adomap-extension.vsix \
             adomap-macos-universal.dmg \
             adomap-windows-arm64-portable.zip adomap-windows-arm64-setup.exe \
             adomap-windows-x64-portable.zip adomap-windows-x64-setup.exe | LC_ALL=C sort)
@@ -225,6 +360,15 @@ jobs:
             diff <(echo "$expected") <(echo "$actual") || true
             exit 1
           fi
+          # The .vsix that sign-extension produced, which publish-marketplace checks against the same hash.
+          actual_sha=$(sha256sum assets/adomap-extension.vsix | cut -d ' ' -f 1)
+          if [[ ! "$EXTENSION_SHA256" =~ ^[0-9a-f]{64}$ || "$actual_sha" != "$EXTENSION_SHA256" ]]; then
+            echo "::error::adomap-extension.vsix has SHA-256 $actual_sha, expected '$EXTENSION_SHA256'."
+            exit 1
+          fi
+      # Covers the files checked above. The checksum file itself is not attested; each package is.
+      - name: Checksums
+        run: (cd assets && sha256sum -- *) > SHA256SUMS
       - name: Tag and publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -238,7 +382,7 @@ jobs:
             echo "::error::Tag v$VERSION exists or could not be checked (HTTP ${status:-none})."
             exit 1
           fi
-          gh release create "v$VERSION" assets/* \
+          gh release create "v$VERSION" assets/* SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --target "$SHA" \
             --title "adomap $VERSION" \
@@ -248,3 +392,39 @@ jobs:
             echo "::error::Tag v$VERSION points at $tagged, not at the built commit $SHA."
             exit 1
           fi
+
+  # Uploads the released .vsix to the Visual Studio Marketplace with trusted publishing: a GitHub OIDC token,
+  # no PAT. The Marketplace trusts only this workflow in the `marketplace` environment, which no other job uses,
+  # so the jobs that run dependency code (and hold an OIDC token in `release`) cannot publish.
+  # Checks out only scripts/release and runs plain curl, no npm or tfx (scripts/release/publish-marketplace.sh).
+  # Off until the repository variable MARKETPLACE_PUBLISH is `true`.
+  # Updates the extension only: the first version is uploaded by hand (docs/release.md).
+  publish-marketplace:
+    needs: [prepare, sign-extension, release]
+    if: ${{ !inputs.dry_run && vars.MARKETPLACE_PUBLISH == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: marketplace
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Only this repository's release scripts: no dependency code runs here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: assets-extension
+          path: assets
+      - name: Upload to the Marketplace
+        env:
+          VSIX: assets/adomap-extension.vsix
+          EXPECTED_SHA256: ${{ needs.sign-extension.outputs.sha256 }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          MARKETPLACE_URL: https://marketplace.visualstudio.com
+          SIGNED: ${{ vars.AZURE_SIGNING_ACCOUNT != '' }}
+          REQUIRE_SIGNING: ${{ vars.REQUIRE_SIGNING }}
+        run: scripts/release/publish-marketplace.sh

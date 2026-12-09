@@ -1,6 +1,6 @@
 # Releasing
 
-A release is one manual run of the `release` workflow (`.github/workflows/release.yml`). It bumps the version, builds every package, then creates the tag and publishes the GitHub Release.
+A release is one manual run of the `release` workflow (`.github/workflows/release.yml`). It bumps the version, builds every package (the desktop app and the web extension), then creates the tag and publishes the GitHub Release. Optionally it then uploads the extension to the Visual Studio Marketplace.
 
 ## Cut a release
 
@@ -35,24 +35,31 @@ flowchart LR
 
   Prepare("<b>prepare</b><br/>bump + push commit<br/><i>no deps · write</i>"):::trusted
 
-  subgraph Builds["Parallel Package Builds (build.yml)"]
+  subgraph Builds["Parallel Package Builds"]
     direction TB
-    Win("<b>build-windows ×2</b><br/>x64 + ARM64<br/><i>OIDC signing · release env</i>"):::signing
-    Other("<b>build-other ×3</b><br/>Linux ×2 + macOS<br/><i>read-only · no OIDC</i>"):::untrusted
+    Win("<b>build-windows ×2</b><br/>x64 + ARM64 (build.yml)<br/><i>OIDC signing · release env</i>"):::signing
+    Other("<b>build-other ×3</b><br/>Linux ×2 + macOS (build.yml)<br/><i>read-only · no OIDC</i>"):::untrusted
+    Ext("<b>build-extension</b><br/>.vsix<br/><i>read-only · no OIDC</i>"):::untrusted
+    Sign("<b>sign-extension</b><br/>sign CLI, no npm/cargo<br/><i>OIDC signing · release env</i>"):::signing
+    Ext --> Sign
   end
 
   subgraph Publish["Privileged Finish (no dependency code)"]
     direction LR
     Attest("<b>attest</b><br/>provenance for all packages"):::trusted
-    Rel("<b>release</b><br/>verify files · tag · publish"):::trusted
+    Rel("<b>release</b><br/>verify files · SHA256SUMS · tag · publish"):::trusted
+    Market("<b>publish-marketplace</b><br/>curl upload · OIDC<br/><i>marketplace env · optional</i>"):::trusted
     Attest --> Rel
+    Rel --> Market
   end
 
   Check --> Prepare
   Prepare --> Win
   Prepare --> Other
+  Prepare --> Ext
   Win --> Attest
   Other --> Attest
+  Sign --> Attest
 
   style Builds fill:#FAFAFA,stroke:#CBD5E1,stroke-width:1.5px,color:#334155
   style Publish fill:#F0FDF4,stroke:#86EFAC,stroke-width:1.5px,color:#065F46
@@ -61,12 +68,16 @@ flowchart LR
 1. `check`: runs `scripts/ci-checks.sh`.
 2. `prepare`: computes the version, fails if it is lower than the current one or if tag `vX.Y.Z` exists, runs `scripts/bump-version.sh`, checks that only the version lines changed, commits `chore(release): vX.Y.Z` and pushes it to `main`.
 3. `build-windows` (2 jobs) and `build-other` (3 jobs): build that commit and upload the packages as workflow artifacts. The build steps are in `.github/workflows/build.yml`, which both call.
-4. `attest`: creates the build attestation for the 11 packages.
-5. `release`: only if everything before passed. Checks that exactly the 11 expected files are there, then creates tag `vX.Y.Z` on the bump commit and publishes the release with generated notes.
+4. `build-extension`: builds the web extension `.vsix` from that commit with `scripts/build-vsix.sh`. `sign-extension` then signs it (see [Extension signing](#extension-signing)).
+5. `attest`: creates the build attestation for the 12 packages.
+6. `release`: only if everything before passed. Checks that exactly the 12 expected files are there, that no file name came from two artifacts, and that the `.vsix` has the SHA-256 `sign-extension` output. Then it writes `SHA256SUMS` for them, then creates tag `vX.Y.Z` on the bump commit and publishes the release with generated notes.
+7. `publish-marketplace`: only if `release` passed and the repository variable `MARKETPLACE_PUBLISH` is `true`. Uploads the released `.vsix` to the Marketplace (see [Marketplace](#marketplace)).
 
-Jobs that run dependency code (`check`, `build-windows`, `build-other`) have a read-only token: they cannot push, attest or publish. The `build-windows` jobs can also request a GitHub OIDC token, which signing needs; Azure accepts it only from the `release` environment. `check` and `build-other` hold no OIDC permission. Jobs that can push, attest or publish (`prepare`, `attest`, `release`) run no dependency code. Keep it that way when changing the workflow.
+Jobs that run dependency code (`check`, `build-windows`, `build-other`, `build-extension`) have a read-only token: they cannot push, attest or publish. The `build-windows` jobs can also request a GitHub OIDC token, which signing needs; Azure accepts it only from the `release` environment. `check`, `build-other` and `build-extension` hold no OIDC permission. `sign-extension` also holds an OIDC token for signing, in the `release` environment, but runs no npm or cargo code: only this repository's release scripts and the pinned signing CLI. Jobs that can push, attest or publish (`prepare`, `attest`, `release`, `publish-marketplace`) run no dependency code. Keep it that way when changing the workflow.
 
-The build jobs cache compiled Rust dependencies between runs (GitHub drops a cache unused for 7 days). A cache written by a compromised dependency on `main` could carry over into later builds; if that is ever suspected, delete the repository's Actions caches before releasing. The signing tool is installed fresh every time and never comes from a cache. A release takes about 15 to 20 minutes.
+The desktop build jobs cache compiled Rust dependencies between runs (GitHub drops a cache unused for 7 days). A cache written by a compromised dependency on `main` could carry over into later builds; if that is ever suspected, delete the repository's Actions caches before releasing. `build-extension` uses no cache. The signing tools are installed fresh every time and never come from a cache. A release takes about 15 to 20 minutes.
+
+With signing and Marketplace upload on, a release waits for an approval of the `release` environment in each of `build-windows` (2) and `sign-extension`, and of the `marketplace` environment in `publish-marketplace`.
 
 The release is public as soon as the run ends.
 
@@ -77,6 +88,9 @@ The release is public as soon as the run ends.
 | Windows x64, ARM64 | `adomap-windows-<arch>-setup.exe` (NSIS, per-user, no admin rights), `adomap-windows-<arch>-portable.zip` |
 | Linux x64, ARM64 | `adomap-linux-<arch>.deb`, `.rpm`, `.AppImage` |
 | macOS | `adomap-macos-universal.dmg` (Apple Silicon and Intel) |
+| Web extension | `adomap-extension.vsix` (Azure DevOps Server and Services) |
+
+The release also has `SHA256SUMS`, the SHA-256 of every package.
 
 - File names carry no version, so `releases/latest/download/<name>` always points to the newest one.
 - Linux packages are built on Ubuntu 24.04 and need glibc 2.39 or later.
@@ -89,19 +103,20 @@ The release is public as soon as the run ends.
 gh workflow run release.yml --ref <branch> -f dry_run=true
 ```
 
-Builds the packages from any branch. No checks, no bump, no push, no signing, no attestation, no release. The packages stay as workflow artifacts for 7 days. Use it after changing the workflow, the bundle configuration or a native dependency.
+Builds the packages from any branch. No checks, no bump, no push, no signing, no attestation, no release, no Marketplace upload. The packages stay as workflow artifacts for 7 days; the unsigned `.vsix` is the `extension-unsigned` artifact. Use it after changing the workflow, the bundle configuration or a native dependency.
 
 ## When a run fails
 
 - A build fails: no tag and no release exist. The bump commit is already on `main`. Fix the cause, then either "Re-run failed jobs" on the same run (if the fix is not in the repository), or push the fix and run again with `bump=exact` and the same version. `prepare` makes no new commit when the files already hold that version.
 - `prepare` fails on push: `main` moved during the checks. Run again.
 - `release` fails after the tag was created: delete the release and the tag on GitHub, then re-run the job. It refuses to publish onto an existing tag.
+- `publish-marketplace` fails: the GitHub Release is already out. Re-run that job alone; it uploads the same file. If the Marketplace already has that version, expect it to reject the upload: release a new version instead.
 
 The bump commit is pushed with the workflow's own token, so it does not start the `ci` workflow. If `main` gets a ruleset that requires pull requests or status checks, that push is rejected; the workflow then needs a GitHub App token that is on the ruleset's bypass list.
 
 ## Version files
 
-The version lives in `src-tauri/Cargo.toml` (Tauri reads it from there), `Cargo.lock`, `package.json` and `package-lock.json`.
+The version lives in `src-tauri/Cargo.toml` (Tauri reads it from there), `crates/adomap-core/Cargo.toml`, `crates/adomap-wasm/Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, and for the web extension `extension/vss-extension.json`, `extension/package.json` and `extension/package-lock.json`. The bump commit changes only those version lines.
 
 ```sh
 scripts/check-version.sh            # fails if they disagree; part of ci-checks
@@ -114,7 +129,7 @@ Windows packages are signed with Azure Artifact Signing when the repository vari
 
 The Windows job compiles first with no Azure access. It then logs in to Azure with GitHub OIDC (`azure/login`, no client secret), runs `tauri bundle` with a `signCommand` that calls `signtool` from the Windows SDK with Microsoft's Artifact Signing dlib (NuGet package `Microsoft.ArtifactSigning.Client`), and logs out and deletes the Azure CLI token cache right after, even if bundling failed. The dlib only uses the Azure CLI login; every other credential type is excluded in its metadata file. It signs the app executable and the NSIS installer and uninstaller, then the portable executable. The job then fails unless the executable and the installer have a valid signature. The dlib is downloaded fresh on every run, never from a cache, with a pinned version and SHA-256 (`scripts/release/windows-sign-setup.ps1`). Local builds are never signed.
 
-Only the `build-windows` jobs may request an OIDC token (`id-token: write`); `build-other` has no OIDC permission. GitHub cannot give a permission to one matrix leg only, so the Windows and the other builds are separate jobs that call the same `build.yml`. `build.yml` declares no permissions and gets those of the calling job. Azure accepts only a token from the `release` environment, which only the signed Windows build gets. `build-windows` calls `build.yml` with `secrets: inherit`, because a called workflow sees only the secrets its caller passes. `build.yml` sets the `release` environment on the signed Windows job, so only that job gets the environment's secrets. `build-other` passes no secrets.
+Of the desktop builds, only the `build-windows` jobs may request an OIDC token (`id-token: write`); `build-other` has no OIDC permission (`sign-extension` and `publish-marketplace` also may, see below). GitHub cannot give a permission to one matrix leg only, so the Windows and the other builds are separate jobs that call the same `build.yml`. `build.yml` declares no permissions and gets those of the calling job. Azure accepts only a token from the `release` environment, which among the desktop builds only the signed Windows build gets. `build-windows` calls `build.yml` with `secrets: inherit`, because a called workflow sees only the secrets its caller passes. `build.yml` sets the `release` environment on the signed Windows job, so only that job gets the environment's secrets. `build-other` passes no secrets.
 
 <details>
 <summary>One-time Azure Artifact Signing &amp; OIDC setup</summary>
@@ -156,6 +171,37 @@ Moving from a client secret: after the first signed release that works with OIDC
 
 No long-lived secret exists any more. The remaining risk: code that runs earlier in the same Windows job, such as a build script of a dependency, can request an OIDC token while the job runs and sign with it.
 
+## Extension signing
+
+`signtool` cannot sign a `.vsix`. Microsoft's `sign` CLI can (OPC signing), but it runs on Windows only. So `build-extension` builds the unsigned `.vsix` on Linux with no OIDC permission, and `sign-extension`, a separate Windows job, signs it. `sign-extension` checks out only `scripts/release/` and runs no npm or cargo code.
+
+It uses the same Azure setup as the Windows packages: the same variables (`AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE`), the `release` environment only when `AZURE_SIGNING_ACCOUNT` is set, `azure/login` with OIDC, and logout right after. `REQUIRE_SIGNING` works the same: without a signing account the `.vsix` is released unsigned with a warning, or the run fails. `scripts/release/extension-sign.ps1` downloads the `sign` NuGet package fresh on every run with a pinned version and SHA-256, runs it with the machine-wide `dotnet.exe` whose runtimes it checked (not installed as a tool, so nothing else is fetched), allows only the Azure CLI credential, and checks that the package then holds an OPC signature part. That check finds the signature, it does not validate it. The job outputs the SHA-256 of the file it uploads.
+
+Not verified yet: a real signing run, and whether Azure DevOps Server and the Marketplace accept a signed `.vsix`. On Azure DevOps Server 25H2 the local gallery accepted an unsigned one with no warning.
+
+## Marketplace
+
+The extension is `<publisher>.adomap`, with the publisher from `extension/vss-extension.json`. The manifest has `"public": false`, so the listing is private: only organizations it is shared with (on the publisher's manage page) can install it. Making it public is a separate decision.
+
+`publish-marketplace` uses trusted publishing: no PAT and no secret. The Marketplace policy trusts GitHub Actions, repository `<owner>/adomap`, workflow `release.yml`, environment `marketplace`. That is why the job is in `release.yml` itself and not in `build.yml`. Only this job uses the `marketplace` environment. It runs only when the repository variable `MARKETPLACE_PUBLISH` is `true`, after `release` passed. It has only `contents: read` and `id-token: write`, checks out only `scripts/release`, and runs `scripts/release/publish-marketplace.sh`: plain `curl` and `jq`, no npm or `tfx`:
+
+1. Warns if the `.vsix` is not signed (no `AZURE_SIGNING_ACCOUNT`), or fails when `REQUIRE_SIGNING` is `true`.
+2. Downloads the `assets-extension` artifact and stops unless its SHA-256 equals the one `sign-extension` output (the file that was attested and released; `release` checks the same hash).
+3. Reads the publisher, id and version from `extension.vsixmanifest` inside that file, checks each against a strict pattern, and stops unless the version is the release version. The workflow holds no publisher or extension name. Nothing is sent before these checks pass.
+4. Requests a GitHub OIDC token with audience `marketplace.visualstudio.com`.
+5. Exchanges it: `POST https://marketplace.visualstudio.com/_apis/gallery/token?api-version=7.2-preview.1` with `Authorization: FederatedToken <token>` and `{"publisherName":"<publisher>"}`. The answer's `credential` is valid 15 minutes.
+6. Uploads the `.vsix` as a new version: `PUT https://marketplace.visualstudio.com/_apis/gallery/publishers/<publisher>/extensions/<id>?api-version=7.2-preview.2`, `Content-Type: application/octet-stream`, `Authorization: Basic base64("OAuth:<credential>")`.
+
+Every token is masked as soon as it is read, and headers go to `curl` on stdin, not on its command line. The log shows only the package identity, HTTP status codes, the error type of a failed call and the version the Marketplace reports. `curl` allows HTTPS only and verifies TLS.
+
+The job only updates an existing extension. Upload the first version by hand: download `adomap-extension.vsix` from the release, then on the Marketplace publisher's manage page choose New extension -> Azure DevOps and upload it. If the extension does not exist, the job fails with a message saying so.
+
+To turn it on: set the repository variable `MARKETPLACE_PUBLISH` to `true` after the first version is on the Marketplace. First create the `marketplace` environment: GitHub, Settings -> Environments -> New environment `marketplace`, "Deployment branches and tags" -> "Selected branches and tags" -> `main`, yourself as required reviewer, no secrets. The job needs no secret. On the Marketplace, the trusted publishing policy's environment must be `marketplace`.
+
+Why a separate environment: the policy matches the repository, `release.yml` and the environment, and which other claims it checks is not documented. Jobs in `release` that hold `id-token: write` include the signed `build-windows` jobs, which run dependency code. With the policy on `marketplace`, their tokens are refused. Only `publish-marketplace`, which runs only `curl` and `jq`, can publish. The same shape of risk remains for Azure signing in `build-windows`.
+
+Not verified yet, because it needs the real Marketplace: the token exchange, the update route and whether the upload takes `Basic` (as `tfx` sends a PAT) or `Bearer` for the exchanged credential. The update route and its `api-version` match `azure-devops-node-api` (`GalleryApi.updateExtension`, location `e11ea35a-16fe-4b80-ab11-c4cab88a0966`), but the route template comes from the documentation: the server's route list (`OPTIONS /_apis/gallery`) needs sign-in. The job was run against a local stub only. If the first real run fails on the upload with HTTP 401, try `Bearer`.
+
 ## Verify a download
 
 Every package has a build attestation that proves it was built by the release workflow on `main`:
@@ -167,3 +213,9 @@ gh attestation verify adomap-linux-x64.deb -R <owner>/adomap \
 ```
 
 `-R` alone accepts an attestation from any workflow and branch of the repository.
+
+Or compare with `SHA256SUMS` from the same release (this proves only that the file matches the list):
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS
+```
