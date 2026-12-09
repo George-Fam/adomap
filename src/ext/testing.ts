@@ -84,7 +84,14 @@ export function fakeExtensionData() {
     async updateDocument(c, doc) {
       maybeFail('update');
       const cur = docs.get(key(c, doc.id));
-      if (!cur || cur.__etag !== doc.__etag) {
+      if (!cur) {
+        throw {
+          status: 404,
+          message: 'Document does not exist',
+          serverError: { typeKey: 'DocumentDoesNotExistException' },
+        } satisfies Thrown;
+      }
+      if (cur.__etag !== doc.__etag) {
         throw {
           status: 400,
           message: 'version mismatch',

@@ -107,6 +107,21 @@ describe('extClient profile storage', () => {
     expect(await store.saveProfile(profile('Stale edit'))).toBe(true);
     expect(nameOf(JSON.stringify(data.docs.get(DOC_KEY)!.profile))).toBe('Stale edit');
   });
+
+  it('creates the document again when it was deleted after the page read it', async () => {
+    const { client, data } = setup();
+    await client.getState();
+    await client.saveProfile(profile('Mine'));
+    data.docs.delete(DOC_KEY);
+
+    const snap = await client.saveProfile(profile('Mine again'));
+    expect(snap.profile?.name).toBe('Mine again');
+    expect(data.docs.get(DOC_KEY)!.__etag).toBe(1);
+
+    // The new etag is kept: the next save is a normal update.
+    await client.saveProfile(profile('Third'));
+    expect(data.docs.get(DOC_KEY)!.__etag).toBe(2);
+  });
 });
 
 describe('extClient openItem', () => {
