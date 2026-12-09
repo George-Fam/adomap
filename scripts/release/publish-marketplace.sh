@@ -2,22 +2,15 @@
 # Release workflow, `publish-marketplace` job: uploads the released .vsix to the Visual Studio Marketplace
 # with trusted publishing (a GitHub OIDC token exchanged for a Marketplace credential, no PAT).
 # Updates an existing extension only: the first version is uploaded by hand (docs/release.md).
-# Env: VSIX (path), EXPECTED_SHA256 (from sign-extension), VERSION (the release), MARKETPLACE_URL,
-#   SIGNED and REQUIRE_SIGNING (true|false), ACTIONS_ID_TOKEN_REQUEST_URL and _TOKEN (set by the runner).
+# Uploads the unsigned package: the Marketplace refuses the signed one ("Invalid Signature").
+# Env: VSIX (path), EXPECTED_SHA256 (from build-extension), VERSION (the release), MARKETPLACE_URL,
+#   ACTIONS_ID_TOKEN_REQUEST_URL and _TOKEN (set by the runner).
 # Prints only HTTP status codes, an error type and the package identity. Never a token or a response body.
 set -euo pipefail
 tmp=$(mktemp -d "$RUNNER_TEMP/marketplace.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
-if [[ "$SIGNED" != true ]]; then
-  if [[ "$REQUIRE_SIGNING" == true ]]; then
-    echo "::error::REQUIRE_SIGNING is set but AZURE_SIGNING_ACCOUNT is not."
-    exit 1
-  fi
-  echo "::warning::AZURE_SIGNING_ACCOUNT is not set. The extension uploaded to the Marketplace is not signed."
-fi
-
-# The file that was signed, attested and released, nothing else.
+# The unsigned package that build-extension built and attest attested, nothing else.
 actual=$(sha256sum "$VSIX" | cut -d ' ' -f 1)
 if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ || "$actual" != "$EXPECTED_SHA256" ]]; then
   echo "::error::The .vsix has SHA-256 $actual, expected '$EXPECTED_SHA256'. Not uploaded."
