@@ -169,13 +169,22 @@ export function createProfileStore(sdk: ExtSdk, extensionId: string, projectId: 
       }
     }
     const doc: ProfileDocument = { id: docId, profile, saved_by: savedBy, saved_at: savedAt };
-    let saved: ExtDocument;
-    try {
-      saved = await op('saved', (m) =>
+    const write = () =>
+      op('saved', (m) =>
         etag === undefined
           ? m.createDocument(PROFILE_COLLECTION, doc)
           : m.updateDocument(PROFILE_COLLECTION, { ...doc, __etag: etag }),
       );
+    let saved: ExtDocument;
+    try {
+      try {
+        saved = await write();
+      } catch (e) {
+        // Deleted since it was read: there is no newer version to keep, so create it again.
+        if (etag === undefined || !isNotFound(e)) throw e;
+        etag = undefined;
+        saved = await write();
+      }
     } catch (e) {
       if (isConflict(e)) throw await refused();
       throw failure('saved', e);
