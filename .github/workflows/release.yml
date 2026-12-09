@@ -190,6 +190,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      # Of the unsigned .vsix: the file publish-marketplace uploads.
+      sha256: ${{ steps.build.outputs.sha256 }}
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
@@ -210,6 +213,7 @@ jobs:
       - name: Version matches the release
         run: scripts/check-version.sh "$VERSION"
       - name: Build the .vsix
+        id: build
         run: |
           VSIX_OUT="$RUNNER_TEMP/vsix" scripts/build-vsix.sh
           shopt -s nullglob
@@ -220,7 +224,9 @@ jobs:
           fi
           mkdir -p release-assets
           cp "${files[0]}" release-assets/adomap-extension.vsix
+          echo "sha256=$(sha256sum release-assets/adomap-extension.vsix | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       # Not an `assets-*` artifact: sign-extension turns it into one. In a dry run it stays as it is.
+      # It is also the file uploaded to the Marketplace, which refuses the signed one ("Invalid Signature").
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extension-unsigned
@@ -307,7 +313,7 @@ jobs:
 
   # No checkout and no build here: only this job can mint attestations.
   attest:
-    needs: [build-windows, build-other, sign-extension]
+    needs: [build-windows, build-other, build-extension, sign-extension]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -320,9 +326,16 @@ jobs:
           pattern: assets-*
           merge-multiple: true
           path: assets
+      # The unsigned .vsix for the Marketplace. Not a release asset, but attested too.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-unsigned
+          path: marketplace
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: assets/*
+          subject-path: |
+            assets/*
+            marketplace/*
 
   release:
     needs: [prepare, build-windows, build-other, sign-extension, attest]
@@ -403,7 +416,7 @@ jobs:
   # Off until the repository variable MARKETPLACE_PUBLISH is `true`.
   # Updates the extension only: the first version is uploaded by hand (docs/release.md).
   publish-marketplace:
-    needs: [prepare, sign-extension, release]
+    needs: [prepare, build-extension, attest, release]
     if: ${{ !inputs.dry_run && vars.MARKETPLACE_PUBLISH == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -418,16 +431,15 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
           sparse-checkout: scripts/release
+      # The unsigned .vsix: the Marketplace refuses the signed one ("Invalid Signature").
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: assets-extension
-          path: assets
+          name: extension-unsigned
+          path: marketplace
       - name: Upload to the Marketplace
         env:
-          VSIX: assets/adomap-extension.vsix
-          EXPECTED_SHA256: ${{ needs.sign-extension.outputs.sha256 }}
+          VSIX: marketplace/adomap-extension.vsix
+          EXPECTED_SHA256: ${{ needs.build-extension.outputs.sha256 }}
           VERSION: ${{ needs.prepare.outputs.version }}
           MARKETPLACE_URL: https://marketplace.visualstudio.com
-          SIGNED: ${{ vars.AZURE_SIGNING_ACCOUNT != '' }}
-          REQUIRE_SIGNING: ${{ vars.REQUIRE_SIGNING }}
         run: scripts/release/publish-marketplace.sh

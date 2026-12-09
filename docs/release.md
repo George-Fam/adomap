@@ -177,7 +177,7 @@ No long-lived secret exists any more. The remaining risk: code that runs earlier
 
 It uses the same Azure setup as the Windows packages: the same variables (`AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE`), the `release` environment only when `AZURE_SIGNING_ACCOUNT` is set, `azure/login` with OIDC, and logout right after. `REQUIRE_SIGNING` works the same: without a signing account the `.vsix` is released unsigned with a warning, or the run fails. `scripts/release/extension-sign.ps1` downloads the `sign` NuGet package fresh on every run with a pinned version and SHA-256, runs it with the machine-wide `dotnet.exe` whose runtimes it checked (not installed as a tool, so nothing else is fetched), allows only the Azure CLI credential, and checks that the package then holds an OPC signature part. That check finds the signature, it does not validate it. The job outputs the SHA-256 of the file it uploads.
 
-Not verified yet: a real signing run, and whether Azure DevOps Server and the Marketplace accept a signed `.vsix`. On Azure DevOps Server 25H2 the local gallery accepted an unsigned one with no warning.
+Checked: a signed `.vsix` is accepted and validated by the Azure DevOps Server 25H2 gallery (also an unsigned one, with no warning). The Marketplace refuses the signed one ("Invalid Signature"), so it gets the unsigned build (see below).
 
 ## Marketplace
 
@@ -185,12 +185,13 @@ The extension is `<publisher>.ado-map` (display name "adomap"), with the publish
 
 `publish-marketplace` uses trusted publishing: no PAT and no secret. The Marketplace policy trusts GitHub Actions, repository `<owner>/adomap`, workflow `release.yml`, environment `marketplace`. That is why the job is in `release.yml` itself and not in `build.yml`. Only this job uses the `marketplace` environment. It runs only when the repository variable `MARKETPLACE_PUBLISH` is `true`, after `release` passed. It has only `contents: read` and `id-token: write`, checks out only `scripts/release`, and runs `scripts/release/publish-marketplace.sh`: plain `curl` and `jq`, no npm or `tfx`:
 
-1. Warns if the `.vsix` is not signed (no `AZURE_SIGNING_ACCOUNT`), or fails when `REQUIRE_SIGNING` is `true`.
-2. Downloads the `assets-extension` artifact and stops unless its SHA-256 equals the one `sign-extension` output (the file that was attested and released; `release` checks the same hash).
-3. Reads the publisher, id and version from `extension.vsixmanifest` inside that file, checks each against a strict pattern, and stops unless the version is the release version. The workflow holds no publisher or extension name. Nothing is sent before these checks pass.
-4. Requests a GitHub OIDC token with audience `marketplace.visualstudio.com`.
-5. Exchanges it: `POST https://marketplace.visualstudio.com/_apis/gallery/token?api-version=7.2-preview.1` with `Authorization: FederatedToken <token>` and `{"publisherName":"<publisher>"}`. The answer's `credential` is valid 15 minutes.
-6. Uploads the `.vsix` as a new version: `PUT https://marketplace.visualstudio.com/_apis/gallery/publishers/<publisher>/extensions/<id>?api-version=7.2-preview.2`, `Content-Type: application/octet-stream`, `Authorization: Basic base64("OAuth:<credential>")`.
+It uploads the **unsigned** `.vsix`: the Marketplace refused the signed one with "Invalid Signature" (v0.3.0). The signed one stays in the GitHub Release for Azure DevOps Server, whose gallery accepts it.
+
+1. Downloads the `extension-unsigned` artifact and stops unless its SHA-256 equals the one `build-extension` output. `attest` attests this file too, although it is not a release asset.
+2. Reads the publisher, id and version from `extension.vsixmanifest` inside that file, checks each against a strict pattern, and stops unless the version is the release version. The workflow holds no publisher or extension name. Nothing is sent before these checks pass.
+3. Requests a GitHub OIDC token with audience `marketplace.visualstudio.com`.
+4. Exchanges it: `POST https://marketplace.visualstudio.com/_apis/gallery/token?api-version=7.2-preview.1` with `Authorization: FederatedToken <token>` and `{"publisherName":"<publisher>"}`. The answer's `credential` is valid 15 minutes.
+5. Uploads the `.vsix` as a new version: `PUT https://marketplace.visualstudio.com/_apis/gallery/publishers/<publisher>/extensions/<id>?api-version=7.2-preview.2`, `Content-Type: application/octet-stream`, `Authorization: Basic base64("OAuth:<credential>")`.
 
 Every token is masked as soon as it is read, and headers go to `curl` on stdin, not on its command line. The log shows only the package identity, HTTP status codes, the error type of a failed call and the version the Marketplace reports. `curl` allows HTTPS only and verifies TLS.
 
