@@ -26,7 +26,7 @@ struct SspiContext {
     ctx: Option<SecHandle>,
     target: Vec<u16>,
     complete: bool,
-    /// `ISC_RET_MUTUAL_AUTH` was granted once established (Kerberos); never with NTLM.
+    /// `ISC_RET_MUTUAL_AUTH` was reported once established. SSPI reports it for NTLM too.
     mutual: bool,
 }
 

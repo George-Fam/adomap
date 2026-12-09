@@ -49,8 +49,9 @@ pub trait AuthContext: Send {
     ) -> Result<Option<Vec<u8>>, AppError>;
     /// Whether the context is established (for Kerberos: the server proved its identity).
     fn is_complete(&self) -> bool;
-    /// Whether the established context authenticated the server (mutual authentication).
-    /// GSSAPI: always, else the step fails. SSPI: not with NTLM.
+    /// Whether the context reports that it authenticated the server (mutual authentication).
+    /// GSSAPI: always, else the step fails. SSPI: the flag it reports, which it also sets for
+    /// NTLM, so this does not tell Kerberos from NTLM.
     fn mutual_auth(&self) -> bool;
 }
 
@@ -167,7 +168,13 @@ impl AuthExchange for NegotiateExchange {
                 // A token on the first challenge is not expected; the context starts without
                 // input either way.
                 let Some(mut context) = (self.start)(scheme, &self.host)? else {
-                    return Ok(None);
+                    // Only NTLM is offered and this platform has none (Linux: Kerberos only).
+                    return Err(AppError::new(
+                        ErrorCode::Auth,
+                        "The server offers only NTLM for Windows sign-in, which this platform \
+                         does not support. Ask the server administrator to enable Negotiate \
+                         (Kerberos), or use a personal access token.",
+                    ));
                 };
                 let out = context.step(None, binding)?;
                 self.active = Some((scheme, context));
@@ -212,10 +219,11 @@ impl AuthExchange for NegotiateExchange {
                 let _ = context.step(Some(&decode(token)?), self.binding.as_deref())?;
             }
         }
-        // Established is required; mutual authentication is not. GSSAPI (Kerberos only) fails
-        // its step without it, but SSPI cannot have it once SPNEGO falls back to NTLM (or with
-        // the NTLM package), and that fallback is wanted. There the server's identity rests
-        // on TLS and the channel binding. `context.mutual_auth()` tells the two apart.
+        // Established is required; the mutual authentication flag is not checked. GSSAPI
+        // (Kerberos only) fails its step without mutual authentication. With NTLM (SPNEGO
+        // fallback, or the NTLM package) the server does not prove its identity, though SSPI
+        // still reports the flag; that fallback is wanted, and there the server's identity
+        // rests on TLS and the channel binding.
         if context.is_complete() {
             Ok(())
         } else {
@@ -296,6 +304,26 @@ mod tests {
         NegotiateAuthenticator::with_start(fake_start)
             .begin("tfs.example.com")
             .unwrap()
+    }
+
+    /// A platform without NTLM (Linux) facing a server that offers only NTLM says so.
+    #[test]
+    fn ntlm_only_server_without_ntlm_support_is_explained() {
+        fn kerberos_only(
+            scheme: Scheme,
+            host: &str,
+        ) -> Result<Option<Box<dyn AuthContext>>, AppError> {
+            if scheme == Scheme::Ntlm {
+                return Ok(None);
+            }
+            fake_start(scheme, host)
+        }
+        let mut ex = NegotiateAuthenticator::with_start(kerberos_only)
+            .begin("tfs.example.com")
+            .unwrap();
+        let err = ex.next(Some("NTLM")).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Auth);
+        assert!(err.message.contains("offers only NTLM"));
     }
 
     #[test]
