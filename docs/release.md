@@ -181,7 +181,7 @@ Not verified yet: a real signing run, and whether Azure DevOps Server and the Ma
 
 ## Marketplace
 
-The extension is `<publisher>.adomap`, with the publisher from `extension/vss-extension.json`. The manifest has `"public": false`, so the listing is private: only organizations it is shared with (on the publisher's manage page) can install it. Making it public is a separate decision.
+The extension is `<publisher>.ado-map` (display name "adomap"), with the publisher and id from `extension/vss-extension.json`. The manifest has `"public": false`, so the listing is private: only organizations it is shared with (on the publisher's manage page) can install it. Making it public is a separate decision.
 
 `publish-marketplace` uses trusted publishing: no PAT and no secret. The Marketplace policy trusts GitHub Actions, repository `<owner>/adomap`, workflow `release.yml`, environment `marketplace`. That is why the job is in `release.yml` itself and not in `build.yml`. Only this job uses the `marketplace` environment. It runs only when the repository variable `MARKETPLACE_PUBLISH` is `true`, after `release` passed. It has only `contents: read` and `id-token: write`, checks out only `scripts/release`, and runs `scripts/release/publish-marketplace.sh`: plain `curl` and `jq`, no npm or `tfx`:
 
