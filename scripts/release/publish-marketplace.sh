@@ -107,9 +107,3 @@ case "$status" in
     exit 1
     ;;
 esac
-published=$(jq -r '.versions[0].version // empty' "$tmp/extension.json" 2>/dev/null || true)
-if [[ ! "$published" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then published=unknown; fi
-echo "Marketplace version: $published"
-if [[ "$published" != "$VERSION" ]]; then
-  echo "::warning::The Marketplace reports version $published, expected $VERSION."
-fi

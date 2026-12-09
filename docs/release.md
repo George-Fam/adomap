@@ -193,7 +193,7 @@ It uploads the **unsigned** `.vsix`: the Marketplace refused the signed one with
 4. Exchanges it: `POST https://marketplace.visualstudio.com/_apis/gallery/token?api-version=7.2-preview.1` with `Authorization: FederatedToken <token>` and `{"publisherName":"<publisher>"}`. The answer's `credential` is valid 15 minutes.
 5. Uploads the `.vsix` as a new version: `PUT https://marketplace.visualstudio.com/_apis/gallery/publishers/<publisher>/extensions/<id>?api-version=7.2-preview.2`, `Content-Type: application/octet-stream`, `Authorization: Basic base64("OAuth:<credential>")`.
 
-Every token is masked as soon as it is read, and headers go to `curl` on stdin, not on its command line. The log shows only the package identity, HTTP status codes, the error type of a failed call and the version the Marketplace reports. `curl` allows HTTPS only and verifies TLS.
+Every token is masked as soon as it is read, and headers go to `curl` on stdin, not on its command line. The log shows only the package identity, HTTP status codes and the error type of a failed call. The Marketplace validates the package after it accepts the upload: the new version shows on the manage page a few minutes later. `curl` allows HTTPS only and verifies TLS.
 
 The job only updates an existing extension. Upload the first version by hand: download `adomap-extension.vsix` from the release, then on the Marketplace publisher's manage page choose New extension -> Azure DevOps and upload it. If the extension does not exist, the job fails with a message saying so.
 
@@ -201,7 +201,7 @@ To turn it on: set the repository variable `MARKETPLACE_PUBLISH` to `true` after
 
 Why a separate environment: the policy matches the repository, `release.yml` and the environment, and which other claims it checks is not documented. Jobs in `release` that hold `id-token: write` include the signed `build-windows` jobs, which run dependency code. With the policy on `marketplace`, their tokens are refused. Only `publish-marketplace`, which runs only `curl` and `jq`, can publish. The same shape of risk remains for Azure signing in `build-windows`.
 
-Not verified yet, because it needs the real Marketplace: the token exchange, the update route and whether the upload takes `Basic` (as `tfx` sends a PAT) or `Bearer` for the exchanged credential. The update route and its `api-version` match `azure-devops-node-api` (`GalleryApi.updateExtension`, location `e11ea35a-16fe-4b80-ab11-c4cab88a0966`), but the route template comes from the documentation: the server's route list (`OPTIONS /_apis/gallery`) needs sign-in. The job was run against a local stub only. If the first real run fails on the upload with HTTP 401, try `Bearer`.
+Verified with v0.3.1: the token exchange, the update route and `Basic` for the exchanged credential.
 
 ## Verify a download
 
