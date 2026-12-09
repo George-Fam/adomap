@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "ado-map",
   "publisher": "GeorgeFam",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "name": "adomap",
   "description": "Read-only map of work items and their links, inside Azure DevOps Boards.",
   "public": false,

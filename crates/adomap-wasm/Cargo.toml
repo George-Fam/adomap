@@ -1,6 +1,6 @@
 [package]
 name = "adomap-wasm"
-version = "0.3.0"
+version = "0.3.1"
 description = "WebAssembly bridge of adomap for the Azure DevOps Server web extension: adomap-core over the browser fetch API"
 license = "GPL-3.0-or-later"
 edition = "2021"

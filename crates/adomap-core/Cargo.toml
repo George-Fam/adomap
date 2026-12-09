@@ -1,6 +1,6 @@
 [package]
 name = "adomap-core"
-version = "0.3.0"
+version = "0.3.1"
 description = "OS-free core of adomap: domain types, presets and the transport-agnostic Azure DevOps logic"
 license = "GPL-3.0-or-later"
 edition = "2021"
