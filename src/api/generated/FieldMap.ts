@@ -32,4 +32,8 @@ target_date: string | null,
 /**
  * Backlog order (lower is higher on the backlog).
  */
-backlog_rank: string | null, };
+backlog_rank: string | null, 
+/**
+ * Area path, for a project overlay's `area_path`. Taken from the presets, never detected.
+ */
+area_path: string | null, };

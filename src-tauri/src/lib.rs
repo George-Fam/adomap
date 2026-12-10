@@ -40,13 +40,23 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let files = FileStore::new(app.path().app_data_dir()?);
+            // The files of 0.3, once, after a backup. On failure they stay as they were, the app
+            // starts as on a first launch, and the page shows why.
+            let warnings = match files.migrate() {
+                Ok(notes) => notes.unwrap_or_default(),
+                Err(e) => vec![format!(
+                    "The settings of the previous version could not be migrated ({}). They are kept in a backup-0.3 folder of the app data directory; enter the settings again.",
+                    e.message
+                )],
+            };
             let service: App = AppService::new(
                 AzureDevOpsSource,
                 DefaultAuthFactory,
                 KeyringSecretStore,
                 files,
                 BuiltinPresets,
-            );
+            )
+            .with_warnings(warnings);
             app.manage(service);
             let config = app
                 .config()
@@ -83,6 +93,8 @@ pub fn run() {
             commands::detect_profile,
             commands::save_profile,
             commands::list_presets,
+            commands::list_projects,
+            commands::list_teams,
             commands::clear_token,
             commands::open_item
         ])

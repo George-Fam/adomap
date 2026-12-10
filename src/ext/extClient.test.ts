@@ -42,12 +42,13 @@ describe('extClient profile storage', () => {
     expect(doc.saved_by).toBe('Test User');
     expect(doc.saved_at).toBe(NOW_MS / 1000);
     expect(client.profileMeta()).toEqual({ saved_by: 'Test User', saved_at: NOW_MS / 1000 });
-    expect(snap.settings).toMatchObject({
+    expect(snap.settings?.connection).toMatchObject({
       server_url: 'https://tfs.example.com/tfs',
       collection: 'Default Collection',
-      project: 'Demo Project',
       allow_http: false,
     });
+    expect(snap.settings?.projects.map((p) => [p.id, p.name])).toEqual([[PROJECT_ID, 'Demo Project']]);
+    expect(doc.format).toBe(2);
 
     // A second save updates the same document with its etag.
     await client.saveProfile(profile('Mine again'));
@@ -150,7 +151,10 @@ describe('extClient token handling', () => {
     await store.detectProfile();
     await store.listPresets();
     await store.refresh();
-    await store.saveSettings({ ...store.get().snapshot!.settings!, token: 'typed-in-form', theme: 'dark' });
+    await store.saveSettings({
+      settings: { ...store.get().snapshot!.settings!, theme: 'dark' },
+      token: 'typed-in-form',
+    });
     await store.clearToken();
     await store.openItem(7);
 

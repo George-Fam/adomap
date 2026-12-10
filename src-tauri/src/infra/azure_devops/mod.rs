@@ -11,11 +11,12 @@ pub use adomap_core::azure_devops::{discovery, fetch, request, transport, wire};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::domain::error::AppError;
+use crate::domain::dto::{ProjectInfo, TeamInfo};
+use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::profile::{Detection, Profile};
-use crate::domain::settings::Settings;
+use crate::domain::settings::{Connection, ProjectOverlay, Target};
 use crate::domain::work_item::Snapshot;
-use crate::services::ports::{Authenticator, ProcessSource, WorkItemSource};
+use crate::services::ports::{Authenticator, ProcessSource, ProjectSource, WorkItemSource};
 
 use self::http::HttpTransport;
 
@@ -25,24 +26,52 @@ pub struct AzureDevOpsSource;
 impl WorkItemSource for AzureDevOpsSource {
     async fn fetch_all(
         &self,
-        settings: &Settings,
+        target: &Target,
         profile: &Profile,
+        overlay: &ProjectOverlay,
         auth: &dyn Authenticator,
     ) -> Result<Snapshot, AppError> {
-        let transport = HttpTransport::new(settings, auth)?;
-        fetch::fetch_all(&transport, settings, profile).await
+        let transport = HttpTransport::new(target, auth)?;
+        fetch::fetch_all(&transport, target, profile, overlay).await
     }
 }
 
 impl ProcessSource for AzureDevOpsSource {
     async fn detect(
         &self,
-        settings: &Settings,
+        target: &Target,
         auth: &dyn Authenticator,
         presets: &[Profile],
     ) -> Result<Detection, AppError> {
-        let transport = HttpTransport::new(settings, auth)?;
-        discovery::detect(&transport, settings, presets, unix_now).await
+        let transport = HttpTransport::new(target, auth)?;
+        discovery::detect(&transport, target, presets, unix_now).await
+    }
+}
+
+impl ProjectSource for AzureDevOpsSource {
+    /// Not implemented yet (#9): project discovery comes with the Projects page.
+    async fn list_projects(
+        &self,
+        _connection: &Connection,
+        _auth: &dyn Authenticator,
+    ) -> Result<Vec<ProjectInfo>, AppError> {
+        Err(AppError::new(
+            ErrorCode::NotImplemented,
+            "Listing the projects of the collection is not available yet.",
+        ))
+    }
+
+    /// Not implemented yet (#9).
+    async fn list_teams(
+        &self,
+        _connection: &Connection,
+        _project_id: &str,
+        _auth: &dyn Authenticator,
+    ) -> Result<Vec<TeamInfo>, AppError> {
+        Err(AppError::new(
+            ErrorCode::NotImplemented,
+            "Listing the teams of a project is not available yet.",
+        ))
     }
 }
 

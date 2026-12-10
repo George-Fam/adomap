@@ -3,8 +3,11 @@ import type { AppError } from '../api/generated/AppError';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Detection } from '../api/generated/Detection';
 import type { Profile } from '../api/generated/Profile';
+import type { ProjectInfo } from '../api/generated/ProjectInfo';
+import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
 import type { Refreshed } from '../api/generated/Refreshed';
 import type { Settings } from '../api/generated/Settings';
+import type { TeamInfo } from '../api/generated/TeamInfo';
 import type { SettingsForm } from '../api/generated/SettingsForm';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { Theme } from '../api/generated/Theme';
@@ -18,6 +21,7 @@ import {
   type WasmBridge,
 } from './bridge';
 import { createProfileStore, type ProfileMeta } from './profileStore';
+import { EMPTY_OVERLAY } from '../domain/settings';
 import { redact, withTimeout } from './safety';
 import {
   SERVICE,
@@ -62,12 +66,18 @@ function fail(code: AppError['code'], message: string): AppError {
 }
 
 /**
- * `Settings` from the host context. The location service gives the collection URL
+ * `Settings` from the host context: one project, the host's, active, with `overlay` (stored with
+ * its profile). The location service gives the collection URL
  * (`https://<server>[/<vdir>]/<Collection>/`): its last path segment is the collection, the
  * rest is the server root. Plain HTTP is allowed only when both the page and the collection URL
  * are plain HTTP, i.e. the host itself is served that way.
  */
-export function settingsFromHost(host: HostContext, theme: Theme, pageProtocol: string): Settings {
+export function settingsFromHost(
+  host: HostContext,
+  theme: Theme,
+  pageProtocol: string,
+  overlay: ProjectOverlay = EMPTY_OVERLAY,
+): Settings {
   let url: URL;
   try {
     url = new URL(host.collectionUrl);
@@ -85,15 +95,32 @@ export function settingsFromHost(host: HostContext, theme: Theme, pageProtocol: 
   }
   const root = segments.length ? `/${segments.join('/')}` : '';
   return {
-    server_url: `${url.origin}${root}`,
-    collection,
-    project: host.projectName,
-    // Ignored by the bridge, which sends the host's Bearer token; `pat` is the default value.
-    auth: 'pat',
-    api_version: '7.1',
-    allow_http: pageProtocol === 'http:' && url.protocol === 'http:',
-    ca_cert_path: '',
+    format: 2,
+    connection: {
+      server_url: `${url.origin}${root}`,
+      collection,
+      // Ignored by the bridge, which sends the host's Bearer token; `pat` is the default value.
+      auth: 'pat',
+      api_version: '7.1',
+      allow_http: pageProtocol === 'http:' && url.protocol === 'http:',
+      ca_cert_path: '',
+    },
+    projects: [
+      {
+        id: host.projectId,
+        name: host.projectName,
+        team: '',
+        profile_id: null,
+        process_template_id: '',
+        overlay,
+      },
+    ],
+    active_project: host.projectId,
+    process_defaults: {},
+    default_profile_id: null,
     theme,
+    diagnose: false,
+    legacy_keyring_account: null,
   };
 }
 
@@ -145,7 +172,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   }
 
   function settings(): Settings {
-    return settingsFromHost(host, theme, pageProtocol);
+    return settingsFromHost(host, theme, pageProtocol, profiles.current()?.overlay);
   }
 
   function snapshot(): AppSnapshot {
@@ -154,8 +181,12 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       // The host issues a token on demand while the page is open.
       has_token: true,
       profile: profiles.current()?.profile ?? null,
+      // One profile per project, stored with it: no resolution and no profile list.
+      profile_source: null,
+      profiles: [],
       data,
       fetched_at: fetchedAt,
+      warnings: [],
     };
   }
 
@@ -217,8 +248,8 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     async saveSettings(form: SettingsForm) {
       // The connection comes from the host: only the theme is kept. The shell still sends the
       // connection fields (and an empty token); they are ignored.
-      if (!THEMES.includes(form.theme)) throw fail('invalid_input', 'Unknown theme.');
-      theme = form.theme;
+      if (!THEMES.includes(form.settings.theme)) throw fail('invalid_input', 'Unknown theme.');
+      theme = form.settings.theme;
       try {
         storage?.setItem(THEME_KEY, theme);
       } catch {
@@ -232,20 +263,31 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       return bridgeCall(() => bridge.detect_profile(s, getToken), isDetection, 'detection');
     },
 
-    async saveProfile(profile: Profile) {
+    async saveProfile(profile: Profile, overlay?: ProjectOverlay | null, projectId?: string | null) {
+      // The hub shows one project: the host's.
+      if (projectId && projectId !== host.projectId) throw fail('invalid_input', 'This project is not tracked.');
       // The core's rule, as on the desktop: nothing is written if the profile is refused.
       try {
         bridge.validate_profile(JSON.stringify(profile));
       } catch (e) {
         throw bridgeError(e);
       }
-      await profiles.save(profile, host.userName, Math.floor(now() / 1000));
+      const keep = overlay ?? profiles.current()?.overlay ?? EMPTY_OVERLAY;
+      await profiles.save(profile, keep, host.userName, Math.floor(now() / 1000));
       loadError = null;
       return snapshot();
     },
 
     async listPresets(): Promise<Profile[]> {
       return bridgeCall(async () => bridge.list_presets(), isProfileList, 'preset list');
+    },
+
+    async listProjects(): Promise<ProjectInfo[]> {
+      throw fail('not_implemented', 'Listing the projects of the collection is not available yet.');
+    },
+
+    async listTeams(): Promise<TeamInfo[]> {
+      throw fail('not_implemented', 'Listing the teams of a project is not available yet.');
     },
 
     // No-op: the host owns the token and the page never holds one.

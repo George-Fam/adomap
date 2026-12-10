@@ -4,7 +4,7 @@
 use adomap_core::azure_devops::{discovery, fetch};
 use adomap_core::domain::error::{AppError, ErrorCode};
 use adomap_core::domain::profile::Profile;
-use adomap_core::domain::settings::Settings;
+use adomap_core::domain::settings::{Connection, ProjectOverlay, Settings, Target};
 use adomap_core::presets;
 use serde::de::DeserializeOwned;
 
@@ -33,15 +33,19 @@ fn parse<T: DeserializeOwned>(json: &str, invalid: &str) -> Result<T, AppError> 
     })
 }
 
-/// The core `Settings`. The auth kind is ignored: the browser transport always sends a Bearer
-/// token from the host. An empty `api_version` becomes the default, as the desktop's
-/// `save_settings` does, so the downward probe stays on.
-fn settings(json: &str) -> Result<Settings, AppError> {
+/// The active project of the core `Settings`: where its requests go, and its overlay. The auth
+/// kind is ignored: the browser transport always sends a Bearer token from the host. An empty
+/// `api_version` becomes the default, as the desktop's `save_settings` does, so the downward
+/// probe stays on.
+fn active_project(json: &str) -> Result<(Target, ProjectOverlay), AppError> {
     let mut settings: Settings = parse(json, "The settings are not valid")?;
-    if settings.api_version.trim().is_empty() {
-        settings.api_version = Settings::default().api_version;
+    if settings.connection.api_version.trim().is_empty() {
+        settings.connection.api_version = Connection::default().api_version;
     }
-    Ok(settings)
+    let project = settings
+        .active()
+        .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "No project is set."))?;
+    Ok((settings.target(project), project.overlay.clone()))
 }
 
 /// The built-in presets, as a JSON array of `Profile`.
@@ -66,9 +70,9 @@ pub async fn detect_profile<B: Backend>(
     now: impl FnOnce() -> u64,
 ) -> Result<String, String> {
     async {
-        let settings = settings(settings_json)?;
-        let transport = FetchTransport::new(&settings, backend, page)?;
-        to_json(&discovery::detect(&transport, &settings, &presets::builtin(), now).await?)
+        let (target, _) = active_project(settings_json)?;
+        let transport = FetchTransport::new(&target, backend, page)?;
+        to_json(&discovery::detect(&transport, &target, &presets::builtin(), now).await?)
     }
     .await
     .map_err(|e| error_json(&e))
@@ -82,10 +86,10 @@ pub async fn fetch_snapshot<B: Backend>(
     page: PageOrigin<'_>,
 ) -> Result<String, String> {
     async {
-        let settings = settings(settings_json)?;
+        let (target, overlay) = active_project(settings_json)?;
         let profile: Profile = parse(profile_json, "The profile is not valid")?;
-        let transport = FetchTransport::new(&settings, backend, page)?;
-        to_json(&fetch::fetch_all(&transport, &settings, &profile).await?)
+        let transport = FetchTransport::new(&target, backend, page)?;
+        to_json(&fetch::fetch_all(&transport, &target, &profile, &overlay).await?)
     }
     .await
     .map_err(|e| error_json(&e))
@@ -96,10 +100,27 @@ mod tests {
     use adomap_core::domain::work_item::Snapshot;
 
     use super::*;
-    use crate::transport::tests::{block_on, settings as test_settings, FakeBackend, PAGE, TOKEN};
+    use crate::transport::tests::{block_on, target, FakeBackend, PAGE, TOKEN};
+
+    /// `Settings` JSON as the extension builds it: one project, active, at `server_url`.
+    fn settings_at(server_url: &str, project: &str, api_version: &str) -> String {
+        let t = target();
+        serde_json::json!({
+            "format": 2,
+            "connection": {
+                "server_url": server_url,
+                "collection": t.connection.collection,
+                "api_version": api_version,
+            },
+            "projects": [{ "id": "p1", "name": project }],
+            "active_project": "p1",
+        })
+        .to_string()
+    }
 
     fn settings_json() -> String {
-        serde_json::to_string(&test_settings()).unwrap()
+        let t = target();
+        settings_at(&t.connection.server_url, &t.project, "7.1")
     }
 
     fn error(json: &str) -> AppError {
@@ -127,22 +148,24 @@ mod tests {
     #[test]
     fn invalid_input_is_rejected_as_app_error_json_without_echo() {
         let fake = FakeBackend::default();
-        let secret_like = r#"{"server_url": 1, "project": "synthetic0token0value"}"#;
+        let secret_like = r#"{"format":2,"connection":{"server_url":1},"projects":[{"id":"synthetic0token0value"}]}"#;
         let err = error(&block_on(detect_profile(secret_like, &fake, PAGE, || 0)).unwrap_err());
         assert_eq!(err.code, ErrorCode::InvalidInput);
         assert!(!err.message.contains("synthetic0token0value"));
         let err = error(&block_on(fetch_snapshot(&settings_json(), "{", &fake, PAGE)).unwrap_err());
         assert_eq!(err.code, ErrorCode::InvalidInput);
-        // No project: refused by the core before any request.
-        let no_project = r#"{"server_url":"https://tfs.example.com","project":""}"#;
+        // No active project: refused before any request.
+        let no_project = r#"{"format":2,"connection":{"server_url":"https://tfs.example.com"}}"#;
         let profile = serde_json::to_string(&presets::builtin()[0]).unwrap();
         let err = error(&block_on(fetch_snapshot(no_project, &profile, &fake, PAGE)).unwrap_err());
         assert_eq!(err.code, ErrorCode::InvalidInput);
         assert!(fake.sent().is_empty());
         // Empty api_version falls back to the default.
         assert_eq!(
-            settings(r#"{"server_url":"x","project":"p","api_version":" "}"#)
+            active_project(&settings_at("x", "p", " "))
                 .unwrap()
+                .0
+                .connection
                 .api_version,
             "7.1"
         );
@@ -151,7 +174,7 @@ mod tests {
     #[test]
     fn foreign_server_gets_no_token_and_no_request() {
         let fake = FakeBackend::default();
-        let foreign = r#"{"server_url":"https://attacker.example.net","project":"P"}"#;
+        let foreign = &settings_at("https://attacker.example.net", "P", "7.1");
         let profile = serde_json::to_string(&presets::builtin()[0]).unwrap();
         let errors = [
             block_on(detect_profile(foreign, &fake, PAGE, || 0)).unwrap_err(),

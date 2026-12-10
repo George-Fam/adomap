@@ -18,10 +18,12 @@ const valid = (): P => ({
 
 describe('parseProfile validation', () => {
   it('accepts a valid profile', () => {
-    expect(parseProfile(JSON.stringify(valid())).origin.kind).toBe('edited');
+    const { profile, wiqlFilter } = parseProfile(JSON.stringify({ ...valid(), wiql_filter: '[x] = 1' }));
+    expect([profile.origin.kind, profile.format, wiqlFilter]).toEqual(['edited', 2, '[x] = 1']);
+    expect(profile).not.toHaveProperty('wiql_filter');
   });
   it.each([
-    ['format', (o: P) => (o.format = 2)],
+    ['format', (o: P) => (o.format = 3)],
     ['links.parent', (o: P) => delete o.links.parent],
     ['links.dependencies[0].reverse', (o: P) => (o.links.dependencies[0].reverse = 1)],
     ['fields.tags', (o: P) => delete o.fields.tags],

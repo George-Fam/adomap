@@ -1,10 +1,17 @@
 import type { AppError } from '../api/generated/AppError';
 import type { Profile } from '../api/generated/Profile';
+import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
+import { EMPTY_OVERLAY } from '../domain/settings';
 import { isProfile } from './bridge';
 import { redact, withTimeout } from './safety';
 import { SERVICE, type ExtDocument, type ExtSdk, type IExtensionDataManager, type IExtensionDataService } from './sdk';
 
-/** Extension data collection holding one profile document per project (collection scope). */
+/**
+ * Extension data collection holding one profile document per project (collection scope): the
+ * process profile and the project's overlay. A document saved before 0.4 holds a format-1
+ * profile (with the WIQL filter) and no overlay; it is read as the new shape, and the next save
+ * writes the new shape. Loading never writes.
+ */
 export const PROFILE_COLLECTION = 'adomap-profiles';
 /** Document ids are limited to 50 characters. A project GUID (36) plus this prefix is 44. */
 const DOC_PREFIX = 'profile-';
@@ -20,12 +27,18 @@ export interface ProfileMeta {
 
 export interface StoredProfile {
   profile: Profile;
+  overlay: ProjectOverlay;
   meta: ProfileMeta | null;
 }
 
-/** The document as stored: the profile, with who saved it and when next to it. */
+/** Format of the document written now. Documents saved before 0.4 have no `format`. */
+const DOC_FORMAT = 2;
+
+/** The document as stored: the profile and the overlay, with who saved them and when next to them. */
 interface ProfileDocument extends ExtDocument {
+  format: number;
   profile: Profile;
+  overlay: ProjectOverlay;
   saved_by: string;
   saved_at: number;
 }
@@ -76,6 +89,35 @@ function isNotFound(e: unknown): boolean {
 function isConflict(e: unknown): boolean {
   const d = describe(e);
   return d.status === 409 || d.status === 412 || /InvalidDocumentVersion|DocumentExists|AlreadyExists/i.test(d.typeKey);
+}
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+/**
+ * The stored profile and overlay in the current shape. A format-1 profile (before 0.4) kept the
+ * project's WIQL filter: it moves to the overlay, as `domain::migrate::profile_from_v1` does on
+ * the desktop. Hidden types and states stay in the profile.
+ */
+export function upgrade(profile: Profile, overlay: unknown): { profile: Profile; overlay: ProjectOverlay } {
+  const raw = profile as Profile & { wiql_filter?: unknown };
+  if (raw.format === 1) {
+    const { wiql_filter, ...rest } = raw;
+    return {
+      profile: { ...rest, format: 2, id: str(rest.id), process_template_id: str(rest.process_template_id) },
+      overlay: { ...EMPTY_OVERLAY, wiql_filter: str(wiql_filter) },
+    };
+  }
+  const o = typeof overlay === 'object' && overlay !== null ? (overlay as Record<string, unknown>) : {};
+  return {
+    profile,
+    overlay: {
+      wiql_filter: str(o.wiql_filter),
+      area_path: str(o.area_path),
+      hidden_types: strings(o.hidden_types),
+      hidden_states: strings(o.hidden_states),
+    },
+  };
 }
 
 function metaOf(doc: ExtDocument | null): ProfileMeta | null {
@@ -144,7 +186,7 @@ export function createProfileStore(sdk: ExtSdk, extensionId: string, projectId: 
         'The shared profile of this project could not be read. Open Profile to detect or load a new one, then save it.',
       );
     }
-    current = { profile: doc.profile, meta };
+    current = { ...upgrade(doc.profile, doc.overlay), meta };
     return current;
   }
 
@@ -157,7 +199,12 @@ export function createProfileStore(sdk: ExtSdk, extensionId: string, projectId: 
     return conflictError(meta);
   }
 
-  async function save(profile: Profile, savedBy: string, savedAt: number): Promise<StoredProfile> {
+  async function save(
+    profile: Profile,
+    overlay: ProjectOverlay,
+    savedBy: string,
+    savedAt: number,
+  ): Promise<StoredProfile> {
     if (!known) {
       // The last load failed: a document may exist that this user never saw.
       const doc = await read();
@@ -168,7 +215,14 @@ export function createProfileStore(sdk: ExtSdk, extensionId: string, projectId: 
         throw conflictError(meta);
       }
     }
-    const doc: ProfileDocument = { id: docId, profile, saved_by: savedBy, saved_at: savedAt };
+    const doc: ProfileDocument = {
+      id: docId,
+      format: DOC_FORMAT,
+      profile,
+      overlay,
+      saved_by: savedBy,
+      saved_at: savedAt,
+    };
     const write = () =>
       op('saved', (m) =>
         etag === undefined
@@ -190,7 +244,7 @@ export function createProfileStore(sdk: ExtSdk, extensionId: string, projectId: 
       throw failure('saved', e);
     }
     meta = { saved_by: savedBy, saved_at: savedAt };
-    current = { profile, meta };
+    current = { profile, overlay, meta };
     // The server returns the new etag. If it ever does not, read it back rather than guess.
     etag = saved?.__etag !== undefined ? saved.__etag : (await read())?.__etag;
     return current;

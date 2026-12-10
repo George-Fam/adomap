@@ -2,6 +2,9 @@ import type { AppError } from './generated/AppError';
 import type { AppSnapshot } from './generated/AppSnapshot';
 import type { Detection } from './generated/Detection';
 import type { Profile } from './generated/Profile';
+import type { ProjectInfo } from './generated/ProjectInfo';
+import type { ProjectOverlay } from './generated/ProjectOverlay';
+import type { TeamInfo } from './generated/TeamInfo';
 import type { Refreshed } from './generated/Refreshed';
 import type { SettingsForm } from './generated/SettingsForm';
 
@@ -17,8 +20,13 @@ export interface Client {
   refresh(): Promise<Refreshed>;
   saveSettings(form: SettingsForm): Promise<AppSnapshot>;
   detectProfile(): Promise<Detection>;
-  saveProfile(profile: Profile): Promise<AppSnapshot>;
+  /** Saves a process profile and, when given, the overlay of `projectId` (default: the active project). */
+  saveProfile(profile: Profile, overlay?: ProjectOverlay | null, projectId?: string | null): Promise<AppSnapshot>;
   listPresets(): Promise<Profile[]>;
+  /** The projects of the collection. Rejects with `not_implemented` until project discovery lands. */
+  listProjects(): Promise<ProjectInfo[]>;
+  /** The teams of a project. Rejects with `not_implemented` until project discovery lands. */
+  listTeams(projectId: string): Promise<TeamInfo[]>;
   clearToken(): Promise<AppSnapshot>;
   openItem(id: number): Promise<null>;
 }

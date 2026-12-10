@@ -21,7 +21,7 @@ use crate::domain::profile::{
     DependencyLink, Detection, DetectionNote, FieldMap, Level, LinkMap, NoteSeverity, Profile,
     ProfileOrigin, StateDef, TypeDef, PROFILE_FORMAT,
 };
-use crate::domain::settings::Settings;
+use crate::domain::settings::Target;
 use crate::domain::work_item::StateCategory;
 
 use super::transport::{PostEndpoint, Scope, Transport};
@@ -46,7 +46,7 @@ const WIQL_LINK_TYPE: &str = "System.Links.LinkType";
 /// `std::time::SystemTime` is not available on `wasm32-unknown-unknown`).
 pub async fn detect<T: Transport>(
     transport: &T,
-    settings: &Settings,
+    target: &Target,
     presets: &[Profile],
     now: impl FnOnce() -> u64,
 ) -> Result<Detection, AppError> {
@@ -126,7 +126,7 @@ pub async fn detect<T: Transport>(
             .and_then(|r| r.attributes.opposite_end_reference_name.clone())
     });
 
-    let backlog = load_backlog(transport, settings, &mut notes).await?;
+    let backlog = load_backlog(transport, target, &mut notes).await?;
     let sample = match soft(sample_parent_pairs(
         transport,
         &preset.fields,
@@ -237,8 +237,10 @@ pub async fn detect<T: Transport>(
     Ok(Detection {
         profile: Profile {
             format: PROFILE_FORMAT,
-            name: format!("Detected from {}", settings.project),
+            id: String::new(),
+            name: format!("Detected from {}", target.project),
             origin: ProfileOrigin::Detected { at: now() },
+            process_template_id: String::new(),
             levels,
             types,
             hidden_types,
@@ -247,7 +249,6 @@ pub async fn detect<T: Transport>(
             fields,
             blocked_states: Vec::new(),
             dependency_types: Vec::new(),
-            wiql_filter: String::new(),
         },
         notes: notes.0,
     })
@@ -428,33 +429,38 @@ fn keep_known(levels: Vec<Level>, known: &BTreeSet<String>) -> Vec<Level> {
         .collect()
 }
 
-/// Project, then its default team, then that team's backlog configuration. Without a team
-/// the project-scoped route is tried (the server is expected to use the default team).
+/// The target's team, or else the project's default team, then that team's backlog
+/// configuration. Without a team the project-scoped route is tried (the server is expected
+/// to use the default team).
 async fn load_backlog<T: Transport>(
     transport: &T,
-    settings: &Settings,
+    target: &Target,
     notes: &mut Notes,
 ) -> Result<Option<wire::BacklogConfiguration>, AppError> {
-    let resource = format!("projects/{}", encode_segment(&settings.project));
-    let team = match soft(get_json::<wire::Project, _>(
-        transport,
-        &Scope::Collection,
-        &resource,
-        &[],
-    ))
-    .await?
-    {
-        Ok(p) => p.default_team,
-        Err(e) => {
-            notes.warn(format!(
-                "The project could not be read ({}); trying the backlog configuration without a team.",
-                e.message
-            ));
-            None
+    let team = if !target.team.is_empty() {
+        Some(target.team.clone())
+    } else {
+        let resource = format!("projects/{}", encode_segment(&target.project));
+        match soft(get_json::<wire::Project, _>(
+            transport,
+            &Scope::Collection,
+            &resource,
+            &[],
+        ))
+        .await?
+        {
+            Ok(p) => p.default_team.map(|t| t.name),
+            Err(e) => {
+                notes.warn(format!(
+                    "The project could not be read ({}); trying the backlog configuration without a team.",
+                    e.message
+                ));
+                None
+            }
         }
     };
     let scope = match &team {
-        Some(t) => Scope::Team(t.name.clone()),
+        Some(t) => Scope::Team(t.clone()),
         None => Scope::Project,
     };
     match soft(get_json::<wire::BacklogConfiguration, _>(
@@ -467,7 +473,7 @@ async fn load_backlog<T: Transport>(
     {
         Ok(cfg) => {
             if let Some(t) = &team {
-                notes.info(format!("Backlog configuration of team {}.", t.name));
+                notes.info(format!("Backlog configuration of team {t}."));
             }
             Ok(Some(cfg))
         }
@@ -1160,11 +1166,14 @@ mod tests {
 
     const NOW: u64 = 1_700_000_000;
 
-    fn settings() -> Settings {
-        Settings {
-            server_url: "https://ado.example.com/tfs".into(),
+    fn target() -> Target {
+        Target {
+            connection: crate::domain::settings::Connection {
+                server_url: "https://ado.example.com/tfs".into(),
+                ..Default::default()
+            },
             project: "Demo".into(),
-            ..Settings::default()
+            team: String::new(),
         }
     }
 
@@ -1177,8 +1186,10 @@ mod tests {
             .collect();
         Profile {
             format: PROFILE_FORMAT,
+            id: String::new(),
             name: format!("{id} (preset)"),
             origin: ProfileOrigin::Preset { id: s(id) },
+            process_template_id: String::new(),
             levels: levels
                 .iter()
                 .map(|l| Level {
@@ -1221,10 +1232,10 @@ mod tests {
                 closed_date: Some(s("Ex.Closed")),
                 target_date: Some(s("Ex.Target")),
                 backlog_rank: Some(s("Ex.Order")),
+                area_path: Some(s("Ex.Area")),
             },
             blocked_states: vec![],
             dependency_types: vec![],
-            wiql_filter: String::new(),
         }
     }
 
@@ -1354,7 +1365,7 @@ mod tests {
 
     #[tokio::test]
     async fn backlog_configuration_gives_levels_states_fields_and_links() {
-        let d = detect(&with_backlog(base()), &settings(), &presets(), || NOW)
+        let d = detect(&with_backlog(base()), &target(), &presets(), || NOW)
             .await
             .unwrap();
         let p = &d.profile;
@@ -1469,7 +1480,7 @@ mod tests {
                     cat("Cat.Leaf", &["Leaf"])
                 ]})),
             );
-        let d = detect(&t, &settings(), &presets(), || NOW).await.unwrap();
+        let d = detect(&t, &target(), &presets(), || NOW).await.unwrap();
         assert_eq!(
             level_types(&d),
             vec![
@@ -1499,7 +1510,7 @@ mod tests {
     #[tokio::test]
     async fn parent_links_when_categories_are_missing() {
         // No project, backlog or categories: all 404 in the fake.
-        let d = detect(&base(), &settings(), &presets(), || NOW)
+        let d = detect(&base(), &target(), &presets(), || NOW)
             .await
             .unwrap();
         assert_eq!(
@@ -1535,7 +1546,7 @@ mod tests {
             ]})),
         );
         t.links.clear();
-        let d = detect(&t, &settings(), &presets(), || NOW).await.unwrap();
+        let d = detect(&t, &target(), &presets(), || NOW).await.unwrap();
         // Preset levels kept where the server has the types.
         assert_eq!(
             level_types(&d),
@@ -1571,7 +1582,7 @@ mod tests {
             ]})),
         );
         t.deps = None;
-        let d = detect(&t, &settings(), &presets(), || NOW).await.unwrap();
+        let d = detect(&t, &target(), &presets(), || NOW).await.unwrap();
         assert_eq!(
             d.profile.links.dependencies,
             vec![DependencyLink {
