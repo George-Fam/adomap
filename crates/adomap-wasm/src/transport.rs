@@ -8,7 +8,7 @@
 //! - Auth: `Authorization: Bearer <token>`, a fresh token from the host for every request. On
 //!   401 one more fresh token and one retry, then `ErrorCode::Auth`. The token lives only for
 //!   the request; every value sent is scrubbed from the error (`scrub_sent`).
-//! - `api-version`: `settings.api_version`, probing downward (7.1, 7.0, 6.0, 5.0) when the
+//! - `api-version`: `connection.api_version`, probing downward (7.1, 7.0, 6.0, 5.0) when the
 //!   server rejects it, decided once per transport. Same semantics as the desktop transport.
 //! - Redirects: never followed (`redirect: "manual"`); the opaque answer is an error.
 //! - Origin: in a page, the server must be the page's own origin (`PageOrigin`), checked when
@@ -24,7 +24,7 @@ use adomap_core::azure_devops::request::{
 use adomap_core::azure_devops::transport::{MaybeSend, MaybeSync, PostEndpoint, Scope, Transport};
 use adomap_core::domain::error::{AppError, ErrorCode};
 use adomap_core::domain::secret::Secret;
-use adomap_core::domain::settings::Settings;
+use adomap_core::domain::settings::Target;
 use url::Url;
 
 /// Attempts per request: the first, and one retry with a fresh token after a 401.
@@ -80,7 +80,7 @@ pub enum PageOrigin<'a> {
     NotABrowser,
 }
 
-/// The server (from the settings) must be the page's own origin: the token from the host is
+/// The server (from the target) must be the page's own origin: the token from the host is
 /// for this server only. Refused before any token is asked for.
 pub fn check_page_origin(roots: &Roots, page: PageOrigin<'_>) -> Result<(), AppError> {
     match page {
@@ -104,13 +104,13 @@ pub struct FetchTransport<B> {
 }
 
 impl<B: Backend> FetchTransport<B> {
-    pub fn new(settings: &Settings, backend: B, page: PageOrigin<'_>) -> Result<Self, AppError> {
-        let roots = Roots::from_settings(settings)?;
+    pub fn new(target: &Target, backend: B, page: PageOrigin<'_>) -> Result<Self, AppError> {
+        let roots = Roots::from_target(target)?;
         check_page_origin(&roots, page)?;
         Ok(FetchTransport {
             backend,
             roots,
-            configured_version: settings.api_version.trim().to_string(),
+            configured_version: target.connection.api_version.trim().to_string(),
             decided_version: Mutex::new(None),
         })
     }
@@ -246,9 +246,10 @@ pub(crate) mod tests {
     use std::task::{Context, Poll, Waker};
 
     use super::*;
+    use adomap_core::domain::settings::Connection;
 
     pub const TOKEN: &str = "synthetic0token0value";
-    /// The origin of `settings()`.
+    /// The origin of `target()`.
     pub const PAGE: PageOrigin = PageOrigin::Page("https://tfs.example.com");
 
     /// Runs a future that never waits (the fake backend answers at once).
@@ -332,12 +333,15 @@ pub(crate) mod tests {
         }
     }
 
-    pub fn settings() -> Settings {
-        Settings {
-            server_url: "https://tfs.example.com/tfs".into(),
-            collection: "Default Collection".into(),
+    pub fn target() -> Target {
+        Target {
+            connection: Connection {
+                server_url: "https://tfs.example.com/tfs".into(),
+                collection: "Default Collection".into(),
+                ..Connection::default()
+            },
             project: "My Project".into(),
-            ..Settings::default()
+            team: String::new(),
         }
     }
 
@@ -347,7 +351,7 @@ pub(crate) mod tests {
     #[test]
     fn urls_headers_and_every_send_from_an_allowed_request() {
         let fake = FakeBackend::default();
-        let t = FetchTransport::new(&settings(), &fake, PAGE).unwrap();
+        let t = FetchTransport::new(&target(), &fake, PAGE).unwrap();
         block_on(t.get(&Scope::Collection, "projects", &[("$top", "a b")])).unwrap();
         block_on(t.get(&Scope::Team("Team A".into()), "work/teamsettings", &[])).unwrap();
         block_on(t.post(PostEndpoint::Wiql, &serde_json::json!({"query": "q"}))).unwrap();
@@ -400,7 +404,7 @@ pub(crate) mod tests {
     #[test]
     fn refused_method_or_path_is_blocked_before_any_send() {
         let fake = FakeBackend::default();
-        let t = FetchTransport::new(&settings(), &fake, PAGE).unwrap();
+        let t = FetchTransport::new(&target(), &fake, PAGE).unwrap();
         let url = |s: &str| Url::parse(s).unwrap();
         let wiql = url(&format!("{BASE}/My%20Project/_apis/wit/wiql"));
         let refused = [
@@ -444,18 +448,16 @@ pub(crate) mod tests {
             "null",
             "",
         ] {
-            let err = FetchTransport::new(&settings(), &fake, PageOrigin::Page(page))
+            let err = FetchTransport::new(&target(), &fake, PageOrigin::Page(page))
                 .err()
                 .unwrap();
             assert_eq!(err.code, ErrorCode::Blocked, "{page}");
         }
         // Default port and case are normalised by the URL parser.
-        let s = Settings {
-            server_url: "https://TFS.example.com:443/tfs".into(),
-            ..settings()
-        };
+        let mut s = target();
+        s.connection.server_url = "https://TFS.example.com:443/tfs".into();
         assert!(FetchTransport::new(&s, &fake, PAGE).is_ok());
-        assert!(FetchTransport::new(&settings(), &fake, PageOrigin::NotABrowser).is_ok());
+        assert!(FetchTransport::new(&target(), &fake, PageOrigin::NotABrowser).is_ok());
         assert!(fake.sent().is_empty());
         assert_eq!(*fake.tokens.lock().unwrap(), 0);
     }
@@ -464,7 +466,7 @@ pub(crate) mod tests {
     fn api_version_is_probed_downward_and_decided_once() {
         // 25H2 answers an unknown version with 400 VssVersionOutOfRangeException.
         let fake = FakeBackend::answering(&[(400, VERSION_ERROR), (404, "{}")]);
-        let t = FetchTransport::new(&settings(), &fake, PAGE).unwrap();
+        let t = FetchTransport::new(&target(), &fake, PAGE).unwrap();
         let err = block_on(t.get(&Scope::Project, "wit/fields", &[])).unwrap_err();
         assert_eq!(err.code, ErrorCode::NotFound);
         block_on(t.post(PostEndpoint::Wiql, &serde_json::json!({}))).unwrap();
@@ -477,10 +479,8 @@ pub(crate) mod tests {
 
         // A configured version above the known ones walks down to 7.1; the bottom fails.
         let fake = FakeBackend::answering(&[(400, VERSION_ERROR); 6]);
-        let s = Settings {
-            api_version: "99.0".into(),
-            ..settings()
-        };
+        let mut s = target();
+        s.connection.api_version = "99.0".into();
         let t = FetchTransport::new(&s, &fake, PAGE).unwrap();
         let err = block_on(t.get(&Scope::Project, "wit/fields", &[])).unwrap_err();
         assert_eq!(err.code, ErrorCode::Unexpected);
@@ -494,7 +494,7 @@ pub(crate) mod tests {
 
         // A 401 or 5xx proves nothing: the next request probes again.
         let fake = FakeBackend::answering(&[(503, ""), (400, VERSION_ERROR), (200, "{}")]);
-        let t = FetchTransport::new(&settings(), &fake, PAGE).unwrap();
+        let t = FetchTransport::new(&target(), &fake, PAGE).unwrap();
         assert!(block_on(t.get(&Scope::Project, "wit/fields", &[])).is_err());
         block_on(t.get(&Scope::Project, "wit/fields", &[])).unwrap();
         assert_eq!(t.decided().as_deref(), Some("7.0"));
@@ -504,7 +504,7 @@ pub(crate) mod tests {
     fn status_mapping_and_401_retry_with_a_fresh_token() {
         let get = |answers: &[(u16, &str)]| {
             let fake = FakeBackend::answering(answers);
-            let t = FetchTransport::new(&settings(), &fake, PAGE).unwrap();
+            let t = FetchTransport::new(&target(), &fake, PAGE).unwrap();
             let result = block_on(t.get(&Scope::Project, "wit/fields", &[]));
             (result, fake.sent())
         };
@@ -546,7 +546,7 @@ pub(crate) mod tests {
             vec![(401, echo.as_str()), (401, echo.as_str())],
         ] {
             let fake = FakeBackend::answering(&answers);
-            let t = FetchTransport::new(&settings(), &fake, PAGE).unwrap();
+            let t = FetchTransport::new(&target(), &fake, PAGE).unwrap();
             let err = block_on(t.get(&Scope::Project, "wit/fields", &[])).unwrap_err();
             let text = format!("{err:?} {err}");
             assert!(!text.contains(TOKEN), "{text}");

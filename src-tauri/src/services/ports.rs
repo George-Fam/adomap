@@ -2,35 +2,57 @@
 use std::future::Future;
 
 use crate::domain::cache::Cache;
+use crate::domain::dto::{ProjectInfo, TeamInfo};
 use crate::domain::error::AppError;
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::secret::Secret;
-use crate::domain::settings::Settings;
+use crate::domain::settings::{Connection, ProjectOverlay, Settings, Target};
 use crate::domain::work_item::Snapshot;
 
 /// Where work items come from. Renders from the saved profile only, never re-detects.
 pub trait WorkItemSource {
-    /// Items matching the profile (levels, hidden types, WIQL filter), their parent and
-    /// dependency links, and the project's iterations.
+    /// Items of `target`'s project matching the profile and the overlay (levels, hidden types
+    /// and states of both, area path, WIQL filter), their parent and dependency links, and the
+    /// project's iterations.
     fn fetch_all(
         &self,
-        settings: &Settings,
+        target: &Target,
         profile: &Profile,
+        overlay: &ProjectOverlay,
         auth: &dyn Authenticator,
     ) -> impl Future<Output = Result<Snapshot, AppError>> + Send;
 }
 
-/// Builds a profile from what the server says about its process (on demand only).
+/// Builds a profile from what the server says about a project's process (on demand only).
 pub trait ProcessSource {
-    /// Fallback chain: backlog configuration, type categories, levels inferred from parent
-    /// links, then the closest of `presets`. Each fallback and each mismatch is reported in
-    /// `Detection::notes`.
+    /// Fallback chain: backlog configuration (of `target.team`, else the project's default
+    /// team), type categories, levels inferred from parent links, then the closest of
+    /// `presets`. Each fallback and each mismatch is reported in `Detection::notes`.
     fn detect(
         &self,
-        settings: &Settings,
+        target: &Target,
         auth: &dyn Authenticator,
         presets: &[Profile],
     ) -> impl Future<Output = Result<Detection, AppError>> + Send;
+}
+
+/// The projects of a collection.
+pub trait ProjectSource {
+    /// Every project of the connection's collection, with its process when the server says.
+    /// `GET` only.
+    fn list_projects(
+        &self,
+        connection: &Connection,
+        auth: &dyn Authenticator,
+    ) -> impl Future<Output = Result<Vec<ProjectInfo>, AppError>> + Send;
+
+    /// The teams of one project (by id), the default one marked. `GET` only.
+    fn list_teams(
+        &self,
+        connection: &Connection,
+        project_id: &str,
+        auth: &dyn Authenticator,
+    ) -> impl Future<Output = Result<Vec<TeamInfo>, AppError>> + Send;
 }
 
 /// Produces the `Authorization` header values for one server.
@@ -62,21 +84,23 @@ pub trait AuthExchange: Send {
     }
 }
 
-/// Picks the `Authenticator` for the settings' `auth` kind.
+/// Picks the `Authenticator` for the connection's `auth` kind.
 pub trait AuthFactory {
     /// `token` is the stored PAT; `None` for Windows integrated authentication.
     fn authenticator(
         &self,
-        settings: &Settings,
+        connection: &Connection,
         token: Option<Secret>,
     ) -> Result<Box<dyn Authenticator>, AppError>;
 }
 
-/// Where the token is kept, one entry per server.
+/// Where the token is kept: one entry per `key`, which is `Connection::token_key` (one per
+/// server and collection), or `Settings::legacy_keyring_account` for a token saved by 0.3.
 pub trait SecretStore {
-    fn get(&self, server: &str) -> Result<Option<Secret>, AppError>;
-    fn set(&self, server: &str, token: &str) -> Result<(), AppError>;
-    fn delete(&self, server: &str) -> Result<(), AppError>;
+    fn get(&self, key: &str) -> Result<Option<Secret>, AppError>;
+    fn set(&self, key: &str, token: &str) -> Result<(), AppError>;
+    /// Deleting a missing entry is not an error.
+    fn delete(&self, key: &str) -> Result<(), AppError>;
 }
 
 pub trait SettingsStore {
@@ -85,9 +109,13 @@ pub trait SettingsStore {
     fn save(&self, settings: &Settings) -> Result<(), AppError>;
 }
 
+/// The saved process profiles, by id (`settings::is_valid_id`).
 pub trait ProfileStore {
-    /// `None` until a profile was saved once.
-    fn load(&self) -> Option<Profile>;
+    /// Every saved profile, each with its `id` set. Unreadable ones are left out.
+    fn list(&self) -> Vec<Profile>;
+    /// `None` if there is no readable profile with this id.
+    fn load(&self, id: &str) -> Option<Profile>;
+    /// Saves under `profile.id`, which must be valid; replaces a profile with the same id.
     fn save(&self, profile: &Profile) -> Result<(), AppError>;
 }
 
@@ -96,8 +124,10 @@ pub trait PresetCatalog {
     fn presets(&self) -> Vec<Profile>;
 }
 
+/// The last data of each project, by project id.
 pub trait CacheStore {
-    fn load(&self) -> Option<Cache>;
-    fn save(&self, cache: &Cache) -> Result<(), AppError>;
-    fn clear(&self);
+    fn load(&self, project_id: &str) -> Option<Cache>;
+    fn save(&self, project_id: &str, cache: &Cache) -> Result<(), AppError>;
+    /// Removing a missing cache is not an error.
+    fn clear(&self, project_id: &str);
 }

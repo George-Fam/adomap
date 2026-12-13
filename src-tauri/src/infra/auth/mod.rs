@@ -11,7 +11,7 @@ mod sspi;
 
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::secret::Secret;
-use crate::domain::settings::{AuthKind, Settings};
+use crate::domain::settings::{AuthKind, Connection};
 use crate::services::ports::{AuthFactory, Authenticator};
 
 use self::negotiate::NegotiateAuthenticator;
@@ -23,10 +23,10 @@ pub struct DefaultAuthFactory;
 impl AuthFactory for DefaultAuthFactory {
     fn authenticator(
         &self,
-        settings: &Settings,
+        connection: &Connection,
         token: Option<Secret>,
     ) -> Result<Box<dyn Authenticator>, AppError> {
-        match settings.auth {
+        match connection.auth {
             AuthKind::Pat => {
                 let Some(token) = token else {
                     return Err(AppError::new(
@@ -48,7 +48,7 @@ mod tests {
     #[test]
     fn pat_needs_a_token_and_windows_depends_on_the_platform() {
         let factory = DefaultAuthFactory;
-        let pat = Settings::default();
+        let pat = Connection::default();
         assert!(factory
             .authenticator(&pat, Some(Secret::new("abc")))
             .is_ok());
@@ -56,9 +56,9 @@ mod tests {
             factory.authenticator(&pat, None).err().unwrap().code,
             ErrorCode::NoToken
         );
-        let windows = Settings {
+        let windows = Connection {
             auth: AuthKind::Windows,
-            ..Settings::default()
+            ..Connection::default()
         };
         let result = factory.authenticator(&windows, None);
         if cfg!(any(target_os = "linux", windows)) {

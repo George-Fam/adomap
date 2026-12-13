@@ -68,7 +68,8 @@ export type OptionalField =
   | 'state_change_date'
   | 'closed_date'
   | 'target_date'
-  | 'backlog_rank';
+  | 'backlog_rank'
+  | 'area_path';
 
 export const OPTIONAL_FIELDS: readonly OptionalField[] = [
   'priority',
@@ -80,14 +81,11 @@ export const OPTIONAL_FIELDS: readonly OptionalField[] = [
   'closed_date',
   'target_date',
   'backlog_rank',
+  'area_path',
 ];
 
 export function setField(p: Profile, key: OptionalField, value: string): Profile {
   return edited({ ...p, fields: { ...p.fields, [key]: value.trim() === '' ? null : value.trim() } });
-}
-
-export function setFilter(p: Profile, wiql_filter: string): Profile {
-  return edited({ ...p, wiql_filter });
 }
 
 export function setName(p: Profile, name: string): Profile {
@@ -165,9 +163,9 @@ function validate(o: unknown): asserts o is Profile {
     throw new Error(`Invalid profile: ${path} must be ${want}.`);
   };
   if (!isObj(o)) throw new Error('This JSON is not an adomap profile.');
-  if (o.format !== 1) bad('format', 'the number 1');
+  if (o.format !== 1 && o.format !== 2) bad('format', '1 or 2');
   if (!isStr(o.name)) bad('name', 'a string');
-  if (!isStr(o.wiql_filter)) bad('wiql_filter', 'a string');
+  if (o.format === 1 && !isStr(o.wiql_filter)) bad('wiql_filter', 'a string');
   for (const k of ['hidden_types', 'hidden_states'] as const) {
     if (!Array.isArray(o[k])) bad(k, 'an array');
   }
@@ -204,8 +202,18 @@ function validate(o: unknown): asserts o is Profile {
   for (const k of CORE_FIELDS) if (!isStr(o.fields[k])) bad(`fields.${k}`, 'a string');
 }
 
-/** Parses pasted JSON; throws an Error with a readable message naming the bad path. */
-export function parseProfile(text: string): Profile {
+/** A pasted profile, and the WIQL filter of a format-1 profile (null for format 2). */
+export interface ParsedProfile {
+  profile: Profile;
+  /** Format 1 kept the project's WIQL filter in the profile; it now belongs to the project. */
+  wiqlFilter: string | null;
+}
+
+/**
+ * Parses pasted JSON (format 2, or format 1 as exported before 0.4); throws an Error with a
+ * readable message naming the bad path. The profile is for the current one, so it has no id.
+ */
+export function parseProfile(text: string): ParsedProfile {
   let v: unknown;
   try {
     v = JSON.parse(text);
@@ -221,10 +229,15 @@ export function parseProfile(text: string): Profile {
     fields[k] = typeof v === 'string' && v.trim() !== '' ? v : null;
   }
   const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
-  return edited({
-    ...(o as Profile),
+  const { wiql_filter, ...rest } = o as Profile & { wiql_filter?: unknown };
+  const profile = edited({
+    ...rest,
+    format: 2,
+    id: '',
+    process_template_id: isStr(o.process_template_id) ? o.process_template_id : '',
     fields,
     blocked_states: list(o.blocked_states),
     dependency_types: list(o.dependency_types),
   });
+  return { profile, wiqlFilter: o.format === 1 && isStr(wiql_filter) ? wiql_filter : null };
 }

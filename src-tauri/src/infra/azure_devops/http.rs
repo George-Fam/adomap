@@ -1,7 +1,7 @@
 //! Real `Transport` (security-sensitive).
 //!
 //! - reqwest with rustls and the OS trust store (rustls-platform-verifier), plus the PEM
-//!   bundle at `settings.ca_cert_path` if set. No option to ignore certificate errors.
+//!   bundle at `connection.ca_cert_path` if set. No option to ignore certificate errors.
 //! - Auth: `Authenticator::begin(host)`, pre-emptive header, then answer 401 challenges
 //!   (bounded rounds). A final 2xx response's `WWW-Authenticate` goes to `AuthExchange::finish`
 //!   (Negotiate mutual authentication) before the response is accepted.
@@ -9,7 +9,7 @@
 //!   Negotiate/NTLM over HTTP/2), and every leg of a handshake on one connection: a dedicated
 //!   client per handshake that keeps at most one idle connection, each 401 body drained. The
 //!   server's leaf certificate (`TlsInfo`) goes to the exchange for the TLS channel binding.
-//! - `api-version`: `settings.api_version`, probing downward (7.1, 7.0, 6.0, 5.0) when the
+//! - `api-version`: `connection.api_version`, probing downward (7.1, 7.0, 6.0, 5.0) when the
 //!   server rejects it. Decided once per transport.
 //! - Read-only allowlist: only an `AllowedRequest` (from `adomap_core::azure_devops::request`)
 //!   is sent; building one runs `check_allowed`. Redirects are not followed.
@@ -22,7 +22,7 @@ use reqwest::{Method, StatusCode, Url};
 
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::secret::Secret;
-use crate::domain::settings::{AuthKind, Settings};
+use crate::domain::settings::{AuthKind, Target};
 use crate::services::ports::Authenticator;
 
 use super::request::{
@@ -178,7 +178,7 @@ fn header_value(secret: &Secret) -> Result<HeaderValue, AppError> {
 /// What every client of a transport is built from.
 struct ClientConfig {
     allow_http: bool,
-    /// Extra trusted roots from `settings.ca_cert_path`.
+    /// Extra trusted roots from `connection.ca_cert_path`.
     ca_certs: Vec<reqwest::Certificate>,
     /// Windows sign-in: HTTP/1.1, one connection, TLS info on responses.
     connection_bound: bool,
@@ -260,9 +260,10 @@ pub struct HttpTransport<'a> {
 }
 
 impl<'a> HttpTransport<'a> {
-    pub fn new(settings: &Settings, auth: &'a dyn Authenticator) -> Result<Self, AppError> {
-        let roots = Roots::from_settings(settings)?;
-        let windows = settings.auth == AuthKind::Windows;
+    pub fn new(target: &Target, auth: &'a dyn Authenticator) -> Result<Self, AppError> {
+        let roots = Roots::from_target(target)?;
+        let connection = &target.connection;
+        let windows = connection.auth == AuthKind::Windows;
         // Windows sign-in over plain HTTP has no TLS server identity and no channel binding,
         // and NTLM gives no mutual authentication: refused before any request or context.
         if windows && roots.collection().scheme() != "https" {
@@ -276,7 +277,7 @@ impl<'a> HttpTransport<'a> {
             .host_str()
             .unwrap_or_default()
             .to_string();
-        let ca_path = settings.ca_cert_path.trim();
+        let ca_path = connection.ca_cert_path.trim();
         let ca_certs = if ca_path.is_empty() {
             Vec::new()
         } else {
@@ -293,7 +294,7 @@ impl<'a> HttpTransport<'a> {
         };
         let config = ClientConfig {
             // Windows sign-in: HTTPS only, also in the client.
-            allow_http: settings.allow_http && !windows,
+            allow_http: connection.allow_http && !windows,
             ca_certs,
             connection_bound: windows,
         };
@@ -303,7 +304,7 @@ impl<'a> HttpTransport<'a> {
             config,
             roots,
             host,
-            configured_version: settings.api_version.trim().to_string(),
+            configured_version: connection.api_version.trim().to_string(),
             decided_version: Mutex::new(None),
             auth,
         })
@@ -505,7 +506,17 @@ mod tests {
     use base64::Engine;
 
     use super::*;
+    use crate::domain::settings::Connection;
     use crate::infra::auth::pat::PatAuthenticator;
+
+    /// The project `Atlas` on `connection`.
+    fn atlas(connection: Connection) -> Target {
+        Target {
+            connection,
+            project: "Atlas".into(),
+            team: String::new(),
+        }
+    }
 
     /// Plain-HTTP local server with canned answers: probe once, remember the version after a
     /// 404 (not only after a 2xx), send the PAT header.
@@ -542,13 +553,12 @@ mod tests {
             }
             seen
         });
-        let settings = Settings {
+        let settings = atlas(Connection {
             server_url: format!("http://127.0.0.1:{port}"),
             collection: "DefaultCollection".into(),
-            project: "Atlas".into(),
             allow_http: true,
-            ..Settings::default()
-        };
+            ..Connection::default()
+        });
         let auth = PatAuthenticator::new(&Secret::new("abc")).unwrap();
         let transport = HttpTransport::new(&settings, &auth).unwrap();
         let err = transport
@@ -593,13 +603,12 @@ mod tests {
             );
             socket.write_all(response.as_bytes()).await.unwrap();
         });
-        let settings = Settings {
+        let settings = atlas(Connection {
             server_url: format!("http://127.0.0.1:{port}"),
             collection: "DefaultCollection".into(),
-            project: "Atlas".into(),
             allow_http: true,
-            ..Settings::default()
-        };
+            ..Connection::default()
+        });
         let auth = PatAuthenticator::new(&Secret::new(TOKEN)).unwrap();
         let transport = HttpTransport::new(&settings, &auth).unwrap();
         let message = transport
@@ -695,12 +704,11 @@ mod tests {
                 .write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\n\r\n")
                 .await;
         });
-        let settings = Settings {
+        let settings = atlas(Connection {
             server_url: format!("https://127.0.0.1:{port}"),
             collection: "DefaultCollection".into(),
-            project: "Atlas".into(),
-            ..Settings::default()
-        };
+            ..Connection::default()
+        });
         let auth = PatAuthenticator::new(&Secret::new("abc")).unwrap();
         let transport = HttpTransport::new(&settings, &auth).unwrap();
         let err = transport
@@ -790,18 +798,17 @@ mod tests {
         }
 
         /// A TLS stub and Windows sign-in settings that trust its CA (kept in `dir`).
-        async fn tls_stub(last: Final, dir: &tempfile::TempDir) -> (NegotiateStub, Settings) {
+        async fn tls_stub(last: Final, dir: &tempfile::TempDir) -> (NegotiateStub, Target) {
             let stub = NegotiateStub::start(true, last).await;
             let ca = dir.path().join("ca.pem");
             std::fs::write(&ca, stub.ca_pem.as_ref().unwrap()).unwrap();
-            let settings = Settings {
+            let settings = atlas(Connection {
                 server_url: stub.base_url.clone(),
                 collection: "DefaultCollection".into(),
-                project: "Atlas".into(),
                 ca_cert_path: ca.display().to_string(),
                 auth: AuthKind::Windows,
-                ..Settings::default()
-            };
+                ..Connection::default()
+            });
             (stub, settings)
         }
 
@@ -899,14 +906,13 @@ mod tests {
         #[tokio::test]
         async fn plain_http_is_refused_without_a_request() {
             let stub = NegotiateStub::start(false, Final::Token(SERVER_FINAL.into())).await;
-            let settings = Settings {
+            let settings = atlas(Connection {
                 server_url: stub.base_url.clone(),
                 collection: "DefaultCollection".into(),
-                project: "Atlas".into(),
                 allow_http: true,
                 auth: AuthKind::Windows,
-                ..Settings::default()
-            };
+                ..Connection::default()
+            });
             let auth = NegotiateAuthenticator::with_start(fake_start);
             let err = HttpTransport::new(&settings, &auth).err().unwrap();
             assert_eq!(err.code, ErrorCode::InvalidInput);
@@ -917,8 +923,11 @@ mod tests {
             assert!(stub.legs().is_empty());
             assert!(seen().is_empty());
             let pat = PatAuthenticator::new(&Secret::new("abc")).unwrap();
-            let settings = Settings {
-                auth: AuthKind::Pat,
+            let settings = Target {
+                connection: Connection {
+                    auth: AuthKind::Pat,
+                    ..settings.connection
+                },
                 ..settings
             };
             assert!(HttpTransport::new(&settings, &pat).is_ok());

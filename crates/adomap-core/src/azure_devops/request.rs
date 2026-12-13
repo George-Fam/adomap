@@ -2,7 +2,7 @@
 //! desktop transport (`src-tauri`, reqwest) and the browser transport (`adomap-wasm`, `fetch`)
 //! cannot drift apart.
 //!
-//! - URLs: `Roots` from the settings, `api_url`, `with_api_version`.
+//! - URLs: `Roots` from the `Target` (connection and project), `api_url`, `with_api_version`.
 //! - Read-only allowlist: `check_allowed` only, and tested here. A transport sends only what
 //!   an `AllowedRequest` holds, and `AllowedRequest::new` is the only way to build one: it runs
 //!   `check_allowed` on the final URL (with `api-version`). Build one per URL, and send every
@@ -10,7 +10,7 @@
 //! - Redirects: never followed, so a `3xx` cannot lead a request outside the allowlist. The
 //!   native transport uses `reqwest::redirect::Policy::none()`; a browser `fetch` transport
 //!   must set `redirect: "manual"` or `"error"`. `map_status` turns a `3xx` into an error.
-//! - `api-version`: `settings.api_version`, probing downward (7.1, 7.0, 6.0, 5.0) when the
+//! - `api-version`: `connection.api_version`, probing downward (7.1, 7.0, 6.0, 5.0) when the
 //!   server rejects it (`next_version`, `is_version_error`, `proves_version`).
 //! - Status mapping (`map_status`) and redaction (`redact`, `scrub_sent`): never let a token,
 //!   an `Authorization` value or a URL with credentials reach an error message.
@@ -20,14 +20,14 @@ use url::Url;
 
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::secret::Secret;
-use crate::domain::settings::{validate_segment, validate_server_url, Settings};
+use crate::domain::settings::{validate_segment, validate_server_url, Target};
 
 use super::transport::{PostEndpoint, Scope};
 
 /// Known `api-version` values, highest first. The probe walks down this list.
 const API_VERSIONS: [&str; 4] = ["7.1", "7.0", "6.0", "5.0"];
 
-/// The addresses requests may go to, derived from the settings.
+/// The addresses requests may go to, derived from the target.
 #[derive(Debug, Clone)]
 pub struct Roots {
     /// `{server}/{collection}/`
@@ -37,18 +37,19 @@ pub struct Roots {
 }
 
 impl Roots {
-    pub fn from_settings(settings: &Settings) -> Result<Self, AppError> {
-        let server = validate_server_url(&settings.server_url, settings.allow_http)
-            .map_err(|e| AppError::new(ErrorCode::InvalidInput, e.0))?;
-        let collection = validate_segment(&settings.collection, "collection")
+    pub fn from_target(target: &Target) -> Result<Self, AppError> {
+        let server =
+            validate_server_url(&target.connection.server_url, target.connection.allow_http)
+                .map_err(|e| AppError::new(ErrorCode::InvalidInput, e.0))?;
+        let collection = validate_segment(&target.connection.collection, "collection")
             .map_err(|e| AppError::new(ErrorCode::InvalidInput, e.0))?;
         let server = Url::parse(&server)
             .map_err(|_| AppError::new(ErrorCode::InvalidInput, "Invalid server address."))?;
         let collection = child_dir(&server, &collection)?;
-        let project = if settings.project.trim().is_empty() {
+        let project = if target.project.trim().is_empty() {
             None
         } else {
-            let project = validate_segment(&settings.project, "project")
+            let project = validate_segment(&target.project, "project")
                 .map_err(|e| AppError::new(ErrorCode::InvalidInput, e.0))?;
             Some(child_dir(&collection, &project)?)
         };
@@ -449,17 +450,30 @@ pub fn scrub_sent(mut err: AppError, sent: &[Secret]) -> AppError {
 mod tests {
     use super::*;
 
-    fn settings() -> Settings {
-        Settings {
-            server_url: "https://tfs.example.com/tfs".into(),
-            collection: "Default Collection".into(),
-            project: "My Project".into(),
-            ..Settings::default()
+    use crate::domain::settings::Connection;
+
+    fn target_at(server_url: &str, collection: &str, project: &str) -> Target {
+        Target {
+            connection: Connection {
+                server_url: server_url.into(),
+                collection: collection.into(),
+                ..Connection::default()
+            },
+            project: project.into(),
+            team: String::new(),
         }
     }
 
+    fn target() -> Target {
+        target_at(
+            "https://tfs.example.com/tfs",
+            "Default Collection",
+            "My Project",
+        )
+    }
+
     fn roots() -> Roots {
-        Roots::from_settings(&settings()).unwrap()
+        Roots::from_target(&target()).unwrap()
     }
 
     fn url(s: &str) -> Url {
@@ -499,12 +513,12 @@ mod tests {
             "/tfs/Default%20Collection/My%20Project/_apis/wit/wiql"
         );
         // Server at the root, trailing slash.
-        let root_settings = Settings {
-            server_url: "https://tfs.example.com/".into(),
-            collection: "DefaultCollection".into(),
-            ..settings()
-        };
-        let r = Roots::from_settings(&root_settings).unwrap();
+        let root_target = target_at(
+            "https://tfs.example.com/",
+            "DefaultCollection",
+            "My Project",
+        );
+        let r = Roots::from_target(&root_target).unwrap();
         assert_eq!(
             r.collection.as_str(),
             "https://tfs.example.com/DefaultCollection/"
@@ -620,9 +634,9 @@ mod tests {
             );
         }
         // Without a project there is no POST target.
-        let no_project = Roots::from_settings(&Settings {
+        let no_project = Roots::from_target(&Target {
             project: String::new(),
-            ..settings()
+            ..target()
         })
         .unwrap();
         assert!(check_allowed(

@@ -191,8 +191,8 @@ pub fn validate_profile(profile_json: String) -> Result<(), JsValue> {
     api::validate_profile(&profile_json).map_err(JsValue::from)
 }
 
-/// Detects the process. Resolves to `Detection` JSON (profile and notes); rejects with
-/// `AppError` JSON.
+/// Detects the process of the active project of `settings_json` (a `Settings`). Resolves to
+/// `Detection` JSON (profile and notes); rejects with `AppError` JSON.
 #[wasm_bindgen(unchecked_return_type = "string")]
 pub async fn detect_profile(
     settings_json: String,
@@ -210,7 +210,8 @@ pub async fn detect_profile(
     .map_err(JsValue::from)
 }
 
-/// Fetches the work items with `profile_json` (a `Profile`, e.g. `Detection.profile`).
+/// Fetches the work items of the active project of `settings_json` (a `Settings`; its overlay
+/// applies) with `profile_json` (a `Profile`, e.g. `Detection.profile`).
 /// Resolves to `Snapshot` JSON; rejects with `AppError` JSON.
 #[wasm_bindgen(unchecked_return_type = "string")]
 pub async fn fetch_snapshot(

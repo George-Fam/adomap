@@ -2,6 +2,7 @@ import type { AppError } from '../../api/generated/AppError';
 import type { AppSnapshot } from '../../api/generated/AppSnapshot';
 import type { Profile } from '../../api/generated/Profile';
 import type { Theme } from '../../api/generated/Theme';
+import { activeProject } from '../../domain/settings';
 import type { AppState, Store } from '../../state/store';
 import { openProfile, type ProfileOptions, type SavedInfo } from '../profile/profileView';
 import { openSettings } from '../settings/settingsDialog';
@@ -119,7 +120,7 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
 
   function render(st: AppState): void {
     const snap = st.snapshot;
-    project.textContent = snap?.settings ? snap.settings.project : '';
+    project.textContent = activeProject(snap?.settings)?.name ?? '';
     fetched.textContent = snap?.fetched_at ? `Fetched ${new Date(snap.fetched_at * 1000).toLocaleString()}` : '';
     refreshBtn.disabled = st.busy || !snap?.settings;
     refreshBtn.textContent = st.busy ? 'Working…' : 'Refresh';
@@ -130,7 +131,7 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
       const extra = hint(st.error, desktop ? 'desktop' : 'extension');
       banners.append(banner('error', extra ? `${st.error.message} ${extra}` : st.error.message));
     }
-    for (const w of snap?.data?.warnings ?? []) banners.append(banner('warning', w));
+    for (const w of [...(snap?.warnings ?? []), ...(snap?.data?.warnings ?? [])]) banners.append(banner('warning', w));
 
     if (snap?.settings && snap.settings.theme !== lastTheme) {
       lastTheme = snap.settings.theme;

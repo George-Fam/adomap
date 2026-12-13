@@ -7,26 +7,70 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::error::{AppError, ErrorCode};
+use super::settings::is_valid_id;
 use super::work_item::StateCategory;
 
-/// Current profile file format. Bumped on any incompatible change.
-pub const PROFILE_FORMAT: u32 = 1;
+/// Longest name part of a new profile id, so a numeric suffix still fits `is_valid_id`.
+const MAX_ID_STEM: usize = 48;
 
+/// A new profile id from its display name, not in `taken`: the name in lowercase ASCII
+/// letters and digits joined by `-` (`profile` if none is left), then `-2`, `-3`, ... until
+/// it is free and valid (`con` becomes `con-2`).
+pub fn new_profile_id(name: &str, taken: &[&str]) -> String {
+    let mut stem = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            stem.push(c);
+        } else if !stem.is_empty() && !stem.ends_with('-') {
+            stem.push('-');
+        }
+    }
+    stem.truncate(MAX_ID_STEM);
+    let stem = match stem.trim_end_matches('-') {
+        "" => "profile",
+        s => s,
+    };
+    (1..)
+        .map(|n| match n {
+            1 => stem.to_string(),
+            n => format!("{stem}-{n}"),
+        })
+        .find(|id| is_valid_id(id) && !taken.contains(&id.as_str()))
+        .expect("an unbounded range has a free id")
+}
+
+/// Current profile file format. Bumped on any incompatible change. Format 2 moved
+/// `wiql_filter` to the project overlay (`settings::ProjectOverlay`) and added `id` and
+/// `process_template_id`.
+pub const PROFILE_FORMAT: u32 = 2;
+
+/// A process profile: the part shared by every project on the same process. What only
+/// concerns one project is in its `settings::ProjectOverlay`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Profile {
     /// File format version, `PROFILE_FORMAT` when written by this build.
     pub format: u32,
+    /// Id of the saved profile (`settings::is_valid_id`); the desktop stores it as
+    /// `profiles/<id>.json`. Empty for a profile not saved yet (detected, preset, imported):
+    /// saving it assigns one.
+    #[serde(default)]
+    pub id: String,
     /// Display name, e.g. "Detected from Demo" or "Agile (preset)".
     pub name: String,
     pub origin: ProfileOrigin,
+    /// Process template id (`templateTypeId`, lowercase) the profile was detected from.
+    /// Empty when unknown (presets, profiles from before 0.4).
+    #[serde(default)]
+    pub process_template_id: String,
     /// Hierarchy levels, top-down (for example portfolio levels, then requirements, then tasks).
     pub levels: Vec<Level>,
     /// Every known work item type, with its states. Types not in any level are still mapped.
     pub types: Vec<TypeDef>,
-    /// Types left out of the query and the map.
+    /// Types left out of the query and the map, in every project using the profile. A project
+    /// hides more with its overlay.
     #[serde(default)]
     pub hidden_types: Vec<String>,
-    /// States (by name, any type) left out of the map.
+    /// States (by name, any type) left out of the map, in every project using the profile.
     #[serde(default)]
     pub hidden_states: Vec<String>,
     pub links: LinkMap,
@@ -38,9 +82,6 @@ pub struct Profile {
     /// it empty.
     #[serde(default)]
     pub dependency_types: Vec<String>,
-    /// Extra WIQL condition joined with `AND` to the generated `WHERE` clause. Empty for none.
-    #[serde(default)]
-    pub wiql_filter: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -138,6 +179,9 @@ pub struct FieldMap {
     /// Backlog order (lower is higher on the backlog).
     #[serde(default)]
     pub backlog_rank: Option<String>,
+    /// Area path, for a project overlay's `area_path`. Taken from the presets, never detected.
+    #[serde(default)]
+    pub area_path: Option<String>,
 }
 
 /// Result of "Detect process": a profile to review, and what the user should know about it.
@@ -179,6 +223,12 @@ impl Profile {
             return Err(AppError::new(
                 ErrorCode::InvalidInput,
                 "A profile needs at least one level.",
+            ));
+        }
+        if !self.id.is_empty() && !is_valid_id(&self.id) {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Invalid process profile id.",
             ));
         }
         Ok(())

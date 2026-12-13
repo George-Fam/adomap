@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "name": "Scrum (preset)",
   "origin": {
     "kind": "preset",
@@ -282,9 +282,9 @@
     "state_change_date": "Microsoft.VSTS.Common.StateChangeDate",
     "closed_date": "Microsoft.VSTS.Common.ClosedDate",
     "target_date": "Microsoft.VSTS.Scheduling.TargetDate",
-    "backlog_rank": "Microsoft.VSTS.Common.BacklogPriority"
+    "backlog_rank": "Microsoft.VSTS.Common.BacklogPriority",
+    "area_path": "System.AreaPath"
   },
   "blocked_states": [],
-  "dependency_types": [],
-  "wiql_filter": ""
+  "dependency_types": []
 }

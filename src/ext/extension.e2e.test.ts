@@ -10,7 +10,7 @@ import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { WasmBridge } from './bridge';
 import { createExtClient } from './extClient';
-import { connectHost, SERVICE } from './sdk';
+import { connectHost, SERVICE, type ExtDocument } from './sdk';
 import { fakeSdk, TOKEN } from './testing';
 
 type Env = Record<string, string | undefined>;
@@ -68,6 +68,8 @@ interface Scenario {
 }
 const sc = JSON.parse(scenarioText) as Scenario;
 /** The mock gives `items[i]` the id `i + 1`. */
+/** A WIQL filter as 0.3 stored it in the profile. The mock ignores filters; the core checks it. */
+const FILTER_V1 = "[Synthetic.Field] <> 'x'";
 const idOf = new Map(sc.items.map((it, i) => [it.key, i + 1]));
 
 /** Levels top-down: portfolio by rank (highest first), then requirements, then tasks. */
@@ -178,7 +180,8 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
 
     const state = await client.getState();
     expect(state.profile).toBeNull();
-    expect(state.settings).toMatchObject({ server_url: baseUrl, collection: sc.collection, project: sc.project });
+    expect(state.settings?.connection).toMatchObject({ server_url: baseUrl, collection: sc.collection });
+    expect(state.settings?.projects.map((p) => p.name)).toEqual([sc.project]);
 
     const detection = await client.detectProfile();
     expect(detection.profile.levels.map((l) => l.types)).toEqual(expectedLevels());
@@ -202,6 +205,27 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     expect(refreshed.data.items.length).toBeGreaterThan(0);
     checkSnapshot(refreshed.data, detection.profile);
     expect(JSON.stringify(refreshed)).not.toContain(TOKEN);
+
+    // A document saved by 0.3: a format-1 profile holding the WIQL filter, and no overlay. It is
+    // read in the new shape and refreshes; the next save writes the new shape.
+    const [key, saved] = [...fake.data.docs][0]!;
+    const v1: Record<string, unknown> = { ...detection.profile, format: 1, wiql_filter: FILTER_V1 };
+    delete v1.id;
+    delete v1.process_template_id;
+    const doc03: ExtDocument & { __etag: number } = { ...saved, profile: v1 };
+    delete doc03.format;
+    delete doc03.overlay;
+    fake.data.docs.set(key, doc03);
+    const old = createExtClient(deps);
+    const fromOld = await old.getState();
+    expect(fromOld.profile).toEqual(detection.profile);
+    expect(fromOld.settings?.projects[0]?.overlay.wiql_filter).toBe(FILTER_V1);
+    checkSnapshot((await old.refresh()).data, detection.profile);
+    await old.saveProfile(fromOld.profile!);
+    const rewritten = fake.data.docs.get(key)!;
+    expect([rewritten.format, (rewritten.profile as Profile).format]).toEqual([2, 2]);
+    expect(rewritten.overlay).toMatchObject({ wiql_filter: FILTER_V1 });
+    expect(rewritten.profile).not.toHaveProperty('wiql_filter');
 
     // The log comes from the mock's stdout, which may lag the last response: send a marker
     // request and wait until it is logged, so every earlier request is in the log too.
