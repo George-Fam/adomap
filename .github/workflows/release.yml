@@ -61,6 +61,8 @@ jobs:
           scripts/install-linux-deps.sh
           # For the extension's end-to-end test: the release binary matching Cargo.lock, SHA-256 checked.
           scripts/install-wasm-bindgen.sh "$RUNNER_TEMP/bin"
+          # Unused Cargo dependencies: the pinned release binary, SHA-256 checked.
+          scripts/install-cargo-machete.sh "$RUNNER_TEMP/bin"
           export PATH="$RUNNER_TEMP/bin:$PATH"
           npm ci
           scripts/ci-checks.sh

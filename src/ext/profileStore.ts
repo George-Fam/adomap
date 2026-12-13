@@ -205,5 +205,3 @@ export function createProfileStore(sdk: ExtSdk, extensionId: string, projectId: 
     current: (): StoredProfile | null => current,
   };
 }
-
-export type ProfileStore = ReturnType<typeof createProfileStore>;

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/main.ext.ts", "extension/dev.ts", "public/theme.js"],
+  "project": ["src/**/*.ts", "extension/*.ts", "public/*.js", "*.config.ts"],
+  "ignoreDependencies": ["adomap-wasm-pkg"],
+  "ignoreExportsUsedInFile": true
+}
