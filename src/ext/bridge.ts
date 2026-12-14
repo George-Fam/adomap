@@ -1,7 +1,9 @@
 import type { AppError } from '../api/generated/AppError';
 import type { Detection } from '../api/generated/Detection';
 import type { Profile } from '../api/generated/Profile';
+import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { Snapshot } from '../api/generated/Snapshot';
+import type { TeamInfo } from '../api/generated/TeamInfo';
 import { redact } from './safety';
 
 /** Called by the bridge before each request; returns a fresh host token. */
@@ -24,6 +26,10 @@ export interface WasmBridge {
   detect_profile(settings_json: string, get_token: GetToken): Promise<string>;
   /** `Snapshot` JSON. */
   fetch_snapshot(settings_json: string, profile_json: string, get_token: GetToken): Promise<string>;
+  /** `ProjectInfo[]` JSON: the projects of the collection of `settings_json`. */
+  list_projects(settings_json: string, get_token: GetToken): Promise<string>;
+  /** `TeamInfo[]` JSON: the teams of project `project_id` (its id). */
+  list_teams(settings_json: string, project_id: string, get_token: GetToken): Promise<string>;
 }
 
 function isAppError(v: unknown): v is AppError {
@@ -73,6 +79,20 @@ export function isSnapshot(v: unknown): v is Snapshot {
 
 export function isProfileList(v: unknown): v is Profile[] {
   return Array.isArray(v) && v.every(isProfile);
+}
+
+const strings = (v: Obj, keys: string[]) => keys.every((k) => typeof v[k] === 'string');
+
+export function isProjectList(v: unknown): v is ProjectInfo[] {
+  return (
+    Array.isArray(v) && v.every((p) => isObj(p) && strings(p, ['id', 'name', 'process_template_id', 'process_name']))
+  );
+}
+
+export function isTeamList(v: unknown): v is TeamInfo[] {
+  return (
+    Array.isArray(v) && v.every((t) => isObj(t) && strings(t, ['id', 'name']) && typeof t.is_default === 'boolean')
+  );
 }
 
 /** Parses and checks a JSON string the bridge returned. A malformed answer is a fixed `unexpected` error. */

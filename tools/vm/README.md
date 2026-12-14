@@ -144,6 +144,20 @@ Grant `testuser` read access to the seeded project on the guest, then snapshot (
 ADOMAP_PAT=... tools/vm/check-server.sh --url https://ado-test.example.com/DefaultCollection --project Atlas --cacert pki/test-ca.pem
 ```
 
+- **Project list and process template per project (#9, unverified):** the seed also creates `Borealis` (on `Synthetic Agile`, with a second team `Borealis Platform`) and `Cygnus` (on `Synthetic Basic`, inherited from Basic). Grant `testuser` read access to them as for `Atlas`. Check `_apis/projects` paging (`$top`/`$skip`, and whether an `x-ms-continuationtoken` header comes back), `includeCapabilities=true` giving `capabilities.processTemplate.templateTypeId` and `templateName` (the inherited process's id for `Atlas` and `Borealis`, another for `Cygnus`), the `properties` fallback (`System.ProcessTemplateType`, `System.Process Template`; does it need `-preview`?), and `teams` with `defaultTeam.id` matching one team id. Then open the app's project list and compare.
+
+```sh
+# Placeholders: <vm> is the VM's address, <id> a project id from the first call. The PAT is read
+# from a 0600 file, never typed on the command line.
+ado() { local r=$1; shift; curl -sS --cacert pki/test-ca.pem -u ":$(cat secrets/read.pat)" "$@" "https://<vm>/DefaultCollection/_apis/$r"; }
+ado 'projects?%24top=1&%24skip=1&api-version=7.1'
+ado 'projects?%24top=1&api-version=7.1' -D - -o /dev/null   # look for x-ms-continuationtoken
+ado 'projects/<id>?includeCapabilities=true&api-version=7.1'
+ado 'projects/<id>/properties?api-version=7.1'
+ado 'projects/<id>/properties?api-version=7.1-preview.1'
+ado 'projects/<id>/teams?api-version=7.1'
+```
+
 Review output before sharing (custom link names and server errors can name your organisation).
 
 <details>

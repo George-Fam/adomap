@@ -12,7 +12,7 @@ use adomap_lib::infra::auth::DefaultAuthFactory;
 use adomap_lib::infra::azure_devops::AzureDevOpsSource;
 use adomap_lib::infra::presets::BuiltinPresets;
 use adomap_lib::services::ports::{
-    AuthFactory, Authenticator, PresetCatalog, ProcessSource, WorkItemSource,
+    AuthFactory, Authenticator, PresetCatalog, ProcessSource, ProjectSource, WorkItemSource,
 };
 use adomap_mock::{MockServer, Options, SCENARIO};
 use serde_json::Value;
@@ -541,4 +541,71 @@ async fn without_dependencies_the_snapshot_has_none() {
         .unwrap_or_else(|e| panic!("fetch: {e}"));
     assert!(snap.dependencies.is_empty());
     check_snapshot(&snap, &d.profile, false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn projects_with_their_process_and_teams() {
+    let mock = mock(Options::default()).await;
+    let settings = settings(&mock);
+    let auth = pat_auth(&settings, PAT);
+    let sc = scenario();
+    let process_id = |name: &str| -> String {
+        let p = std::iter::once(&sc["process"])
+            .chain(sc["otherProcesses"].as_array().unwrap())
+            .find(|p| s(&p["name"]) == name)
+            .unwrap();
+        s(&p["id"]).to_lowercase()
+    };
+    let mut expected = vec![(
+        s(&sc["project"]).to_string(),
+        process_id(s(&sc["process"]["name"])),
+    )];
+    for p in sc["otherProjects"].as_array().unwrap() {
+        expected.push((s(&p["name"]).into(), process_id(s(&p["process"]))));
+    }
+    expected.sort();
+
+    let projects = AzureDevOpsSource
+        .list_projects(&settings.connection, auth.as_ref())
+        .await
+        .unwrap_or_else(|e| panic!("list_projects: {e}"));
+    let got: Vec<(String, String)> = projects
+        .iter()
+        .map(|p| (p.name.clone(), p.process_template_id.clone()))
+        .collect();
+    assert_eq!(got, expected);
+    assert!(projects.len() >= 3);
+    for p in &projects {
+        assert_eq!(p.id, p.id.to_lowercase());
+        assert!(!p.process_name.is_empty(), "{}", p.name);
+    }
+
+    // The teams of a project with a second team: the default one is marked.
+    let other = sc["otherProjects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p.get("otherTeams").is_some())
+        .unwrap();
+    let id = &projects
+        .iter()
+        .find(|p| p.name == s(&other["name"]))
+        .unwrap()
+        .id;
+    let teams = AzureDevOpsSource
+        .list_teams(&settings.connection, id, auth.as_ref())
+        .await
+        .unwrap_or_else(|e| panic!("list_teams: {e}"));
+    let mut expected_teams: Vec<(String, bool)> = strings(&other["otherTeams"])
+        .into_iter()
+        .map(|t| (t, false))
+        .collect();
+    expected_teams.push((s(&other["team"]).into(), true));
+    expected_teams.sort();
+    let got: Vec<(String, bool)> = teams
+        .iter()
+        .map(|t| (t.name.clone(), t.is_default))
+        .collect();
+    assert_eq!(got, expected_teams);
+    assert!(mock.requests().iter().all(|r| r.method == "GET"));
 }

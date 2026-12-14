@@ -3,8 +3,8 @@
   Seeds a TEST Azure DevOps Server collection from tools/scenario/scenario.json.
 
 .DESCRIPTION
-  WRITES to the server: creates an inherited process, a project, iterations and
-  work items. Use it only on a throw-away test server (see README.md).
+  WRITES to the server: creates inherited processes, projects (the scenario's one and
+  its optional otherProjects, with their extra teams), iterations and work items. Use it only on a throw-away test server (see README.md).
   It also refuses to run when the key -> id map file (-MapPath) already exists,
   because a re-run would create every work item again; pass -Force to run anyway
   (the map is then overwritten) or revert the VM snapshot instead.
@@ -73,18 +73,19 @@ function Invoke-Ado {
   }
 }
 
-# Process.
-$list = Invoke-Ado GET "$base/_apis/work/processes"
-$process = $list.value | Where-Object { $_.name -eq $s.process.name }
-if ($process) { Write-Host "Process exists: $($s.process.name)" }
-else {
-  $parent = $list.value | Where-Object { $_.name -eq $s.process.parent }
-  if (-not $parent) { throw "Parent process '$($s.process.parent)' not found." }
-  Write-Host "Creating process $($s.process.name)"
-  $process = Invoke-Ado POST "$base/_apis/work/processes" @{
-    name = $s.process.name; parentProcessTypeId = $parent.typeId; description = 'Synthetic test process'
+# Processes. An inherited process named $Name, from the system process $Parent; created if missing.
+function Resolve-ScenarioProcess([string] $Name, [string] $Parent) {
+  $list = Invoke-Ado GET "$base/_apis/work/processes"
+  $found = $list.value | Where-Object { $_.name -eq $Name }
+  if ($found) { Write-Host "Process exists: $Name"; return $found }
+  $par = $list.value | Where-Object { $_.name -eq $Parent }
+  if (-not $par) { throw "Parent process '$Parent' not found." }
+  Write-Host "Creating process $Name"
+  Invoke-Ado POST "$base/_apis/work/processes" @{
+    name = $Name; parentProcessTypeId = $par.typeId; description = 'Synthetic test process'
   }
 }
+$process = Resolve-ScenarioProcess $s.process.name $s.process.parent
 $processId = $process.typeId
 $pbase = "$base/_apis/work/processes/$processId"
 
@@ -216,22 +217,50 @@ foreach ($t in $s.process.types) {
     ForEach-Object { $_.referenceName })
 }
 
-# Project.
-$proj = (Invoke-Ado GET "$base/_apis/projects?`$top=500").value | Where-Object { $_.name -eq $s.project }
-if (-not $proj) {
-  Write-Host "Creating project $($s.project)"
+# Projects. Project $Name on process $ProcessTypeId, created if missing; waits for creation.
+function New-ProjectIfMissing([string] $Name, [string] $ProcessTypeId) {
+  $proj = (Invoke-Ado GET "$base/_apis/projects?`$top=500").value | Where-Object { $_.name -eq $Name }
+  if ($proj) { Write-Host "Project exists: $Name"; return }
+  Write-Host "Creating project $Name"
   $op = Invoke-Ado POST "$base/_apis/projects" @{
-    name = $s.project; description = 'Synthetic test project'; visibility = 0
+    name = $Name; description = 'Synthetic test project'; visibility = 0
     capabilities = @{
       versioncontrol = @{ sourceControlType = 'Git' }
-      processTemplate = @{ templateTypeId = $processId }
+      processTemplate = @{ templateTypeId = $ProcessTypeId }
     }
   }
   for ($n = 0; $n -lt 90; $n++) {
     Start-Sleep -Seconds 3
     $st = Invoke-Ado GET "$base/_apis/operations/$($op.id)"
-    if ($st.status -eq 'succeeded') { break }
+    if ($st.status -eq 'succeeded') { return }
     if ($st.status -in 'failed', 'cancelled') { throw "Project creation $($st.status)." }
+  }
+  throw "Project creation of $Name did not finish in time."
+}
+New-ProjectIfMissing $s.project $processId
+
+# Other projects (optional `otherProjects`, `otherProcesses`): no work items, for the project
+# list. Each is on `process` or on one of `otherProcesses` (created if missing). The server
+# names the default team `<project> Team`; a scenario team with another name is only warned
+# about. `otherTeams` are created if missing.
+foreach ($other in @($s.otherProjects | Where-Object { $_ })) {
+  if ($other.process -eq $s.process.name) { $otherProcessId = $processId }
+  else {
+    $def = @($s.otherProcesses | Where-Object { $_.name -eq $other.process })
+    if (-not $def.Count) { throw "otherProjects: $($other.name) names an unknown process '$($other.process)'." }
+    $otherProcessId = (Resolve-ScenarioProcess $def[0].name $def[0].parent).typeId
+  }
+  New-ProjectIfMissing $other.name $otherProcessId
+  $otherEnc = [uri]::EscapeDataString($other.name)
+  $detail = Invoke-Ado GET "$base/_apis/projects/$otherEnc"
+  if ($detail.defaultTeam.name -ne $other.team) {
+    Write-Warning "$($other.name): default team is '$($detail.defaultTeam.name)', the scenario says '$($other.team)'."
+  }
+  $teams = (Invoke-Ado GET "$base/_apis/projects/$otherEnc/teams?`$top=500").value
+  foreach ($tn in @($other.otherTeams | Where-Object { $_ })) {
+    if ($teams | Where-Object { $_.name -eq $tn }) { Write-Host "Team exists: $tn"; continue }
+    Write-Host "Creating team $tn in $($other.name)"
+    [void](Invoke-Ado POST "$base/_apis/projects/$otherEnc/teams" @{ name = $tn; description = 'Synthetic test team' })
   }
 }
 $pjBase = "$base/$([uri]::EscapeDataString($s.project))"

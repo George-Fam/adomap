@@ -23,6 +23,12 @@ struct Scenario {
     project: String,
     team: String,
     process: Process,
+    /// Projects without work items, for the project list. Optional.
+    #[serde(default, rename = "otherProjects")]
+    other_projects: Vec<OtherProject>,
+    /// Processes of `other_projects` besides `process`. Optional.
+    #[serde(default, rename = "otherProcesses")]
+    other_processes: Vec<OtherProcess>,
     #[serde(default)]
     iterations: Vec<Iteration>,
     items: Vec<Item>,
@@ -31,7 +37,28 @@ struct Scenario {
 }
 
 #[derive(Debug, Deserialize)]
+struct OtherProject {
+    name: String,
+    team: String,
+    /// `process.name` or the name of one of `otherProcesses`.
+    process: String,
+    /// Teams besides the default one.
+    #[serde(default, rename = "otherTeams")]
+    other_teams: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OtherProcess {
+    name: String,
+    id: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct Process {
+    name: String,
+    /// Process template type id the mock serves (the VM server assigns its own). Optional.
+    #[serde(default)]
+    id: String,
     types: Vec<TypeDef>,
     backlogs: Backlogs,
     fields: Vec<FieldDef>,
@@ -168,7 +195,61 @@ struct Shared {
     parents: Vec<Option<u32>>,
     /// (predecessor id, successor id); empty with `without_dependencies`.
     deps: Vec<(u32, u32)>,
+    /// Every project of the collection, the scenario's first.
+    projects: Vec<MockProject>,
     log: Arc<Mutex<Vec<Recorded>>>,
+}
+
+/// A project of the collection as the mock serves it.
+struct MockProject {
+    id: String,
+    name: String,
+    process_id: String,
+    process_name: String,
+    /// (id, name); the first is the default team.
+    teams: Vec<(String, String)>,
+}
+
+/// The scenario's project first (fixed GUIDs), then `otherProjects` with synthetic GUIDs.
+/// Panics on a project naming an unknown process (test tool).
+fn projects(sc: &Scenario) -> Vec<MockProject> {
+    let mut out = vec![MockProject {
+        id: GUID_PROJECT.into(),
+        name: sc.project.clone(),
+        process_id: sc.process.id.clone(),
+        process_name: sc.process.name.clone(),
+        teams: vec![(GUID_TEAM.into(), sc.team.clone())],
+    }];
+    for (i, p) in sc.other_projects.iter().enumerate() {
+        let (process_id, process_name) = if p.process == sc.process.name {
+            (sc.process.id.clone(), sc.process.name.clone())
+        } else {
+            let o = sc
+                .other_processes
+                .iter()
+                .find(|o| o.name == p.process)
+                .expect("otherProjects names an unknown process");
+            (o.id.clone(), o.name.clone())
+        };
+        let n = i + 1;
+        let mut teams = vec![(synthetic_guid(2, n, 0), p.team.clone())];
+        for (j, t) in p.other_teams.iter().enumerate() {
+            teams.push((synthetic_guid(2, n, j + 1), t.clone()));
+        }
+        out.push(MockProject {
+            id: synthetic_guid(1, n, 0),
+            name: p.name.clone(),
+            process_id,
+            process_name,
+            teams,
+        });
+    }
+    out
+}
+
+/// `00000000-0000-4000-8000-0000000{kind}{n:02}{m:02}`: fixed, distinct and obviously fake.
+fn synthetic_guid(kind: usize, n: usize, m: usize) -> String {
+    format!("00000000-0000-4000-8000-0000000{kind}{n:02}{m:02}")
 }
 
 pub async fn start(scenario: &str, options: Options, port: u16) -> MockServer {
@@ -194,12 +275,14 @@ pub async fn start(scenario: &str, options: Options, port: u16) -> MockServer {
     };
     let log = Arc::new(Mutex::new(Vec::new()));
     let use_tls = options.tls;
+    let projects = projects(&sc);
     let shared = Arc::new(Shared {
         sc,
         options,
         tls: use_tls,
         parents,
         deps,
+        projects,
         log: log.clone(),
     });
 
@@ -547,20 +630,25 @@ fn route(
     let list = |v: Vec<Value>| respond(StatusCode::OK, json!({ "count": v.len(), "value": v }));
 
     match (res.as_slice(), is_post) {
-        // Collection-level project resources.
-        (["projects", p], false) if prefix.len() == 1 && p.eq_ignore_ascii_case(&sc.project) => {
-            respond(
-                StatusCode::OK,
-                json!({
-                    "id": GUID_PROJECT, "name": sc.project, "state": "wellFormed",
-                    "defaultTeam": { "id": GUID_TEAM, "name": sc.team },
-                }),
+        // Collection-level project resources. `{p}` is the project's name or id.
+        (["projects"], false) if prefix.len() == 1 => {
+            // UNVERIFIED: paging with `$top` and `$skip` (the server also sends an
+            // `x-ms-continuationtoken` header, not served here).
+            let num = |k: &str, d: usize| query.get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
+            list(
+                sh.projects
+                    .iter()
+                    .skip(num("$skip", 0))
+                    .take(num("$top", 100))
+                    .map(|p| json!({ "id": p.id, "name": p.name, "state": "wellFormed" }))
+                    .collect(),
             )
         }
-        (["projects", p, "teams"], false)
-            if prefix.len() == 1 && p.eq_ignore_ascii_case(&sc.project) =>
-        {
-            list(vec![json!({ "id": GUID_TEAM, "name": sc.team })])
+        (["projects", p, rest @ ..], false) if prefix.len() == 1 => {
+            let Some(p) = sh.project(p) else {
+                return not_found();
+            };
+            project_resource(p, rest, query)
         }
         (["wit", "workitemtypes"], false) => list(
             sc.process
@@ -660,6 +748,69 @@ const RESOURCE_LINKS: [(&str, &str); 3] = [
 // Synthetic fixed identifiers.
 const GUID_PROJECT: &str = "00000000-0000-4000-8000-000000000001";
 const GUID_TEAM: &str = "00000000-0000-4000-8000-000000000002";
+
+impl Shared {
+    /// A project of the collection by name (any case) or id.
+    fn project(&self, name_or_id: &str) -> Option<&MockProject> {
+        self.projects.iter().find(|p| {
+            p.name.eq_ignore_ascii_case(name_or_id) || p.id.eq_ignore_ascii_case(name_or_id)
+        })
+    }
+}
+
+/// `GET {collection}/_apis/projects/{p}/{rest}`.
+fn project_resource(
+    p: &MockProject,
+    rest: &[&str],
+    query: &BTreeMap<String, String>,
+) -> Response<Body> {
+    let list = |v: Vec<Value>| respond(StatusCode::OK, json!({ "count": v.len(), "value": v }));
+    match rest {
+        [] => {
+            let (team_id, team) = &p.teams[0];
+            let mut body = json!({
+                "id": p.id, "name": p.name, "state": "wellFormed",
+                "defaultTeam": { "id": team_id, "name": team },
+            });
+            // UNVERIFIED on 25H2: capabilities only with `includeCapabilities=true`.
+            if query
+                .get("includeCapabilities")
+                .is_some_and(|v| v == "true")
+            {
+                body["capabilities"] = json!({
+                    "processTemplate": {
+                        "templateName": p.process_name, "templateTypeId": p.process_id,
+                    },
+                });
+            }
+            respond(StatusCode::OK, body)
+        }
+        ["teams"] => list(
+            p.teams
+                .iter()
+                .map(|(id, name)| json!({ "id": id, "name": name, "projectId": p.id }))
+                .collect(),
+        ),
+        // UNVERIFIED on 25H2: preview only (as documented) and the property names.
+        ["properties"] => {
+            if !query
+                .get("api-version")
+                .is_some_and(|v| v.contains("-preview"))
+            {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "VssInvalidPreviewVersionException",
+                    "The requested version of the resource is under preview. The -preview flag must be supplied in the api-version for such requests.",
+                );
+            }
+            list(vec![
+                json!({ "name": "System.ProcessTemplateType", "value": p.process_id }),
+                json!({ "name": "System.Process Template", "value": p.process_name }),
+            ])
+        }
+        _ => not_found(),
+    }
+}
 
 fn names(types: &[String]) -> Vec<Value> {
     types.iter().map(|t| json!({ "name": t })).collect()

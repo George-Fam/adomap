@@ -230,3 +230,37 @@ pub async fn fetch_snapshot(
     .map(JsValue::from)
     .map_err(JsValue::from)
 }
+
+/// The projects of the collection of `settings_json` (a `Settings`; no project needed).
+/// Resolves to a JSON array of `ProjectInfo`; rejects with `AppError` JSON.
+#[wasm_bindgen(unchecked_return_type = "string")]
+pub async fn list_projects(
+    settings_json: String,
+    #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
+) -> Result<JsValue, JsValue> {
+    let origin = page_origin()?;
+    api::list_projects(&settings_json, BrowserBackend { get_token }, page(&origin))
+        .await
+        .map(JsValue::from)
+        .map_err(JsValue::from)
+}
+
+/// The teams of project `project_id` (its id) of the collection of `settings_json`.
+/// Resolves to a JSON array of `TeamInfo`; rejects with `AppError` JSON.
+#[wasm_bindgen(unchecked_return_type = "string")]
+pub async fn list_teams(
+    settings_json: String,
+    project_id: String,
+    #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
+) -> Result<JsValue, JsValue> {
+    let origin = page_origin()?;
+    api::list_teams(
+        &settings_json,
+        &project_id,
+        BrowserBackend { get_token },
+        page(&origin),
+    )
+    .await
+    .map(JsValue::from)
+    .map_err(JsValue::from)
+}

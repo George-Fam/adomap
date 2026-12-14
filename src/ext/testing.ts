@@ -198,6 +198,16 @@ export function fakeBridge() {
       seen.tokens.push(await get_token());
       return JSON.stringify(SNAPSHOT);
     },
+    async list_projects(settings_json: string, get_token: GetToken) {
+      seen.settings.push(settings_json);
+      seen.tokens.push(await get_token());
+      return '[]';
+    },
+    async list_teams(settings_json: string, _project_id: string, get_token: GetToken) {
+      seen.settings.push(settings_json);
+      seen.tokens.push(await get_token());
+      return '[]';
+    },
   };
   return { bridge, seen };
 }

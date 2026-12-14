@@ -1,6 +1,7 @@
 //! The entry points behind the `wasm-bindgen` exports, independent of the browser: JSON in,
 //! JSON out, errors as the JSON of an `AppError`. Each calls the same core function as the
-//! desktop app (`discovery::detect`, `fetch::fetch_all`, `presets::builtin`).
+//! desktop app (`discovery::detect`, `discovery::list_projects`, `discovery::list_teams`,
+//! `fetch::fetch_all`, `presets::builtin`).
 use adomap_core::azure_devops::{discovery, fetch};
 use adomap_core::domain::error::{AppError, ErrorCode};
 use adomap_core::domain::profile::Profile;
@@ -38,14 +39,25 @@ fn parse<T: DeserializeOwned>(json: &str, invalid: &str) -> Result<T, AppError> 
 /// `api_version` becomes the default, as the desktop's `save_settings` does, so the downward
 /// probe stays on.
 fn active_project(json: &str) -> Result<(Target, ProjectOverlay), AppError> {
-    let mut settings: Settings = parse(json, "The settings are not valid")?;
-    if settings.connection.api_version.trim().is_empty() {
-        settings.connection.api_version = Connection::default().api_version;
-    }
+    let settings = parse_settings(json)?;
     let project = settings
         .active()
         .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "No project is set."))?;
     Ok((settings.target(project), project.overlay.clone()))
+}
+
+/// The collection of the core `Settings`, no project: for the project and team lists.
+fn collection(json: &str) -> Result<Target, AppError> {
+    Ok(Target::collection(&parse_settings(json)?.connection))
+}
+
+/// The core `Settings`, with an empty `api_version` set to the default.
+fn parse_settings(json: &str) -> Result<Settings, AppError> {
+    let mut settings: Settings = parse(json, "The settings are not valid")?;
+    if settings.connection.api_version.trim().is_empty() {
+        settings.connection.api_version = Connection::default().api_version;
+    }
+    Ok(settings)
 }
 
 /// The built-in presets, as a JSON array of `Profile`.
@@ -90,6 +102,39 @@ pub async fn fetch_snapshot<B: Backend>(
         let profile: Profile = parse(profile_json, "The profile is not valid")?;
         let transport = FetchTransport::new(&target, backend, page)?;
         to_json(&fetch::fetch_all(&transport, &target, &profile, &overlay).await?)
+    }
+    .await
+    .map_err(|e| error_json(&e))
+}
+
+/// The projects of the collection of `settings_json`; returns a JSON array of `ProjectInfo`,
+/// the shape the desktop `list_projects` command returns.
+pub async fn list_projects<B: Backend>(
+    settings_json: &str,
+    backend: B,
+    page: PageOrigin<'_>,
+) -> Result<String, String> {
+    async {
+        let target = collection(settings_json)?;
+        let transport = FetchTransport::new(&target, backend, page)?;
+        to_json(&discovery::list_projects(&transport).await?)
+    }
+    .await
+    .map_err(|e| error_json(&e))
+}
+
+/// The teams of project `project_id` of the collection of `settings_json`; returns a JSON
+/// array of `TeamInfo`, the shape the desktop `list_teams` command returns.
+pub async fn list_teams<B: Backend>(
+    settings_json: &str,
+    project_id: &str,
+    backend: B,
+    page: PageOrigin<'_>,
+) -> Result<String, String> {
+    async {
+        let target = collection(settings_json)?;
+        let transport = FetchTransport::new(&target, backend, page)?;
+        to_json(&discovery::list_teams(&transport, project_id).await?)
     }
     .await
     .map_err(|e| error_json(&e))

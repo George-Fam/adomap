@@ -1,6 +1,8 @@
 //! Process discovery (wave 1, `discovery` worker). Fallback chain: backlog configuration,
 //! type categories, levels inferred from parent links (`domain::infer`), then the closest
 //! preset. Each fallback and each mismatch becomes a `DetectionNote`; nothing is hard-coded.
+//! Also the projects of a collection with their process, and the teams of a project
+//! (`list_projects`, `list_teams`).
 //!
 //! Dependency links: every enabled work item link pair with the `dependency` topology is a
 //! candidate (a server has several, e.g. for test cases), and only the candidates that link at
@@ -12,9 +14,11 @@
 //! field roles, the `dependency` topology, the `workItemLink` usage and the WIQL link type pseudo-field.
 use std::collections::{BTreeMap, BTreeSet};
 
+use futures::{future, stream, StreamExt, TryStreamExt};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
+use crate::domain::dto::{ProjectInfo, TeamInfo};
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::infer::{check_levels, infer_levels, ParentPair};
 use crate::domain::profile::{
@@ -1054,6 +1058,168 @@ fn field_map(
         }
     }
     f
+}
+
+// ---- Projects and teams of the collection ----------------------------------------------------
+
+/// Page size for `projects` and `teams` (the server's default `$top` is 100).
+const LIST_PAGE: usize = 100;
+/// Most per-project requests in flight at once in `list_projects`.
+const LIST_CONCURRENCY: usize = 8;
+/// Most pages read from one list, so a server that ignores `$skip` cannot loop forever.
+const LIST_MAX_PAGES: usize = 100;
+/// Project property holding the process template type id (fallback of `capabilities`).
+const PROCESS_TYPE_PROPERTY: &str = "System.ProcessTemplateType";
+/// Project property holding the process template name. UNVERIFIED on Server 25H2.
+const PROCESS_NAME_PROPERTY: &str = "System.Process Template";
+
+/// Every page of a `{ count, value }` list under the collection, paged with `$top` and
+/// `$skip`. The `continuationToken` response header is not used: `Transport::get` returns the
+/// body only. Stops at a short page, or at a page that brings no new `key`.
+async fn get_all_pages<R: DeserializeOwned, T: Transport>(
+    transport: &T,
+    resource: &str,
+    key: impl Fn(&R) -> String,
+) -> Result<Vec<R>, AppError> {
+    let top = LIST_PAGE.to_string();
+    let mut seen = BTreeSet::new();
+    let mut all = Vec::new();
+    for page in 0..LIST_MAX_PAGES {
+        let skip = (page * LIST_PAGE).to_string();
+        let list: wire::List<R> = get_json(
+            transport,
+            &Scope::Collection,
+            resource,
+            &[("$top", &top), ("$skip", &skip)],
+        )
+        .await?;
+        let len = list.value.len();
+        let before = all.len();
+        for r in list.value {
+            if seen.insert(key(&r).to_ascii_lowercase()) {
+                all.push(r);
+            }
+        }
+        if len < LIST_PAGE || all.len() == before {
+            break;
+        }
+    }
+    Ok(all)
+}
+
+/// The projects of the collection (`GET {collection}/_apis/projects`, the server's default
+/// state filter: well-formed projects), each with its process, sorted by name. Ids are
+/// lowercase. The process comes from `projects/{id}?includeCapabilities=true`, else from
+/// `projects/{id}/properties`; empty when neither says. Network, TLS and authentication
+/// errors stop the listing.
+pub async fn list_projects<T: Transport>(transport: &T) -> Result<Vec<ProjectInfo>, AppError> {
+    let projects: Vec<wire::Project> =
+        get_all_pages(transport, "projects", |p: &wire::Project| p.id.clone()).await?;
+    let mut out: Vec<ProjectInfo> = stream::iter(projects)
+        .map(|p| async move {
+            let id = p.id.trim().to_ascii_lowercase();
+            let (process_template_id, process_name) = project_process(transport, &id).await?;
+            Ok::<_, AppError>(ProjectInfo {
+                id,
+                name: p.name,
+                process_template_id,
+                process_name,
+            })
+        })
+        .buffered(LIST_CONCURRENCY)
+        .try_collect()
+        .await?;
+    out.sort_by_key(|p| p.name.to_lowercase());
+    Ok(out)
+}
+
+/// (template type id lowercase, template name) of a project; empty strings when unknown.
+async fn project_process<T: Transport>(
+    transport: &T,
+    id: &str,
+) -> Result<(String, String), AppError> {
+    let resource = format!("projects/{}", encode_segment(id));
+    let mut name = String::new();
+    if let Ok(p) = soft(get_json::<wire::Project, _>(
+        transport,
+        &Scope::Collection,
+        &resource,
+        &[("includeCapabilities", "true")],
+    ))
+    .await?
+    {
+        let t = p.capabilities.and_then(|c| c.process_template);
+        if let Some(t) = t {
+            name = t.template_name.unwrap_or_default().trim().to_string();
+            if let Some(type_id) = t.template_type_id.filter(|s| !s.trim().is_empty()) {
+                return Ok((type_id.trim().to_ascii_lowercase(), name));
+            }
+        }
+    }
+    // Fallback. UNVERIFIED on Server 25H2, to be checked on the VM: the endpoint is documented
+    // as preview only and may need a `-preview` api-version, which `Transport::get` cannot send
+    // (it sends the connection's). A refusal leaves the process unknown.
+    let resource = format!("projects/{}/properties", encode_segment(id));
+    if let Ok(props) = soft(get_json::<wire::List<wire::ProjectProperty>, _>(
+        transport,
+        &Scope::Collection,
+        &resource,
+        &[],
+    ))
+    .await?
+    {
+        let value = |key: &str| {
+            props
+                .value
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(key))
+                .and_then(|p| p.value.as_str())
+                .map(|v| v.trim().to_string())
+                .unwrap_or_default()
+        };
+        if name.is_empty() {
+            name = value(PROCESS_NAME_PROPERTY);
+        }
+        return Ok((value(PROCESS_TYPE_PROPERTY).to_ascii_lowercase(), name));
+    }
+    Ok((String::new(), name))
+}
+
+/// The teams of a project (`GET {collection}/_apis/projects/{id}/teams`), sorted by name.
+/// The default team comes from `projects/{id}` (`defaultTeam`); when that cannot be read, no
+/// team is marked default.
+pub async fn list_teams<T: Transport>(
+    transport: &T,
+    project_id: &str,
+) -> Result<Vec<TeamInfo>, AppError> {
+    let project = encode_segment(project_id.trim());
+    let teams_resource = format!("projects/{project}/teams");
+    let project_resource = format!("projects/{project}");
+    // Both at once: the team list and the project (for its default team).
+    let (teams, default) = future::join(
+        get_all_pages(transport, &teams_resource, |t: &wire::Team| t.id.clone()),
+        soft(get_json::<wire::Project, _>(
+            transport,
+            &Scope::Collection,
+            &project_resource,
+            &[],
+        )),
+    )
+    .await;
+    let teams: Vec<wire::Team> = teams?;
+    let default_id = default?.ok().and_then(|p| p.default_team).map(|t| t.id);
+    let mut out: Vec<TeamInfo> = teams
+        .into_iter()
+        .map(|t| TeamInfo {
+            is_default: default_id
+                .as_deref()
+                .is_some_and(|d| d.eq_ignore_ascii_case(&t.id)),
+            id: t.id,
+            name: t.name,
+        })
+        .collect();
+    out.sort_by_key(|t| t.name.to_lowercase());
+    Ok(out)
 }
 
 #[cfg(test)]
