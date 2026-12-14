@@ -16,12 +16,12 @@ settings: Settings | null, has_token: boolean,
  */
 profile: Profile | null, 
 /**
- * How `profile` was found. `None` without a profile, and in the web extension, which
- * keeps one profile per project.
+ * How `profile` was found. `None` without a profile.
  */
 profile_source: ProfileSource | null, 
 /**
- * Every saved process profile. Empty in the web extension.
+ * Every saved process profile of the collection. In the web extension, a project is
+ * counted once its hub has been opened.
  */
 profiles: Array<ProfileSummary>, 
 /**

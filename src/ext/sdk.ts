@@ -52,6 +52,8 @@ export interface ExtDocument {
 
 export interface IExtensionDataManager {
   getDocument(collectionName: string, id: string, options?: IDocumentOptions): Promise<ExtDocument>;
+  /** Every document of a collection. UNVERIFIED on Server: whether a collection never written answers `[]` or 404. */
+  getDocuments(collectionName: string, options?: IDocumentOptions): Promise<ExtDocument[]>;
   createDocument(collectionName: string, doc: ExtDocument, options?: IDocumentOptions): Promise<ExtDocument>;
   updateDocument(collectionName: string, doc: ExtDocument, options?: IDocumentOptions): Promise<ExtDocument>;
 }

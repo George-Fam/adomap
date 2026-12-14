@@ -1,23 +1,44 @@
 import type { AppError } from '../api/generated/AppError';
 import type { Profile } from '../api/generated/Profile';
+import type { ProfileSource } from '../api/generated/ProfileSource';
+import type { ProfileSummary } from '../api/generated/ProfileSummary';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
-import { EMPTY_OVERLAY } from '../domain/settings';
+import { EMPTY_OVERLAY, resolveProfile } from '../domain/settings';
 import { isProfile } from './bridge';
 import { redact, withTimeout } from './safety';
 import { SERVICE, type ExtDocument, type ExtSdk, type IExtensionDataManager, type IExtensionDataService } from './sdk';
 
-/**
- * Extension data collection holding one profile document per project (collection scope): the
- * process profile and the project's overlay. A document saved before 0.4 holds a format-1
- * profile (with the WIQL filter) and no overlay; it is read as the new shape, and the next save
- * writes the new shape. Loading never writes.
+/*
+ * Layout in extension data, all at the default (collection) scope, so every user of the
+ * collection reads and writes the same documents:
+ *
+ * - `PROFILES_COLLECTION`: one document per process profile, its id the profile id.
+ * - `SETTINGS_COLLECTION` / `SETTINGS_DOC_ID`: the collection default and the default profile
+ *   of each process template, as `Settings::default_profile_id` and `process_defaults`.
+ * - `PROJECTS_COLLECTION`: one document per project, its id the project GUID: the profile
+ *   pinned on it (or none), its process template id as last learnt, and its overlay.
+ *
+ * A project resolves its profile as on the desktop: pinned, else its process's default, else
+ * the collection default (`resolveProfile`).
+ *
+ * Before #83 each project had one document in `LEGACY_COLLECTION` holding its profile and
+ * overlay. On a project's first load in the new layout, that document is moved (`migrate`);
+ * the old document is kept as it was, never written or deleted.
  */
-export const PROFILE_COLLECTION = 'adomap-profiles';
-/** Document ids are limited to 50 characters. A project GUID (36) plus this prefix is 44. */
-const DOC_PREFIX = 'profile-';
+export const LEGACY_COLLECTION = 'adomap-profiles';
+export const PROFILES_COLLECTION = 'adomap-process-profiles';
+export const PROJECTS_COLLECTION = 'adomap-projects';
+export const SETTINGS_COLLECTION = 'adomap-settings';
+export const SETTINGS_DOC_ID = 'collection';
+/** Document ids are limited to 50 characters. */
 const MAX_DOC_ID = 50;
+/** Profile ids made here: a stem of at most this many characters, then `-2`, `-3`, ... */
+const MAX_ID_STEM = 40;
+const LEGACY_PREFIX = 'profile-';
 /** A hung extension data service must not leave the page pending forever. */
 export const DATA_TIMEOUT_MS = 15_000;
+/** Writes of a merged document (settings, project) retried after a concurrent change. */
+const MERGE_ATTEMPTS = 3;
 
 /** Who saved the shared profile last, and when (Unix seconds). Shown by the profile editor. */
 export interface ProfileMeta {
@@ -31,28 +52,68 @@ export interface StoredProfile {
   meta: ProfileMeta | null;
 }
 
-/** Format of the document written now. Documents saved before 0.4 have no `format`. */
-const DOC_FORMAT = 2;
-
-/** The document as stored: the profile and the overlay, with who saved them and when next to them. */
-interface ProfileDocument extends ExtDocument {
-  format: number;
-  profile: Profile;
-  overlay: ProjectOverlay;
-  saved_by: string;
-  saved_at: number;
+/** The collection default and the process defaults. */
+export interface CollectionDefaults {
+  default_profile_id: string | null;
+  process_defaults: Record<string, string>;
 }
 
-/**
- * The extension data document id for a project. Extension data has no project scope, so the
- * project id is part of the document id.
- */
+/** A project as its document holds it. */
+interface ProjectState {
+  id: string;
+  name: string;
+  profile_id: string | null;
+  process_template_id: string;
+  overlay: ProjectOverlay;
+}
+
+/** What the page shows for the host project. */
+export interface ProfileView {
+  stored: StoredProfile | null;
+  source: ProfileSource | null;
+  /** The host project, with its process template id as known now. */
+  project: ProjectState;
+  defaults: CollectionDefaults;
+  summaries: ProfileSummary[];
+  warnings: string[];
+}
+
+export interface HostProject {
+  id: string;
+  name: string;
+}
+
+/** The legacy document id of a project. Extension data has no project scope. */
 export function profileDocumentId(projectId: string): string {
-  const id = `${DOC_PREFIX}${projectId}`;
+  const id = `${LEGACY_PREFIX}${projectId}`;
   if (!projectId || id.length > MAX_DOC_ID) {
     throw storageError('The project id does not fit an extension data document id.');
   }
   return id;
+}
+
+/** Ids as the desktop makes them (`is_valid_id`), short enough for a document id. */
+export function isValidProfileId(id: string): boolean {
+  return /^[a-z0-9-]+$/.test(id) && id.length <= MAX_DOC_ID;
+}
+
+/**
+ * A new profile id from its name, not in `taken`: as `new_profile_id` in the core (lowercase
+ * ASCII letters and digits joined by `-`, then `-2`, `-3`, ...), with a shorter stem so it fits
+ * a document id.
+ */
+export function newProfileId(name: string, taken: Iterable<string>): string {
+  const used = new Set(taken);
+  let stem = '';
+  for (const c of name.toLowerCase()) {
+    if (/[a-z0-9]/.test(c)) stem += c;
+    else if (stem && !stem.endsWith('-')) stem += '-';
+  }
+  stem = stem.slice(0, MAX_ID_STEM).replace(/-+$/, '') || 'profile';
+  for (let n = 1; ; n++) {
+    const id = n === 1 ? stem : `${stem}-${n}`;
+    if (!used.has(id)) return id;
+  }
 }
 
 function storageError(message: string): AppError {
@@ -71,14 +132,14 @@ function describe(e: unknown): { status?: number; typeKey: string; message: stri
 }
 
 /** A failure for display: a fixed sentence, the HTTP status, and the redacted server message. */
-function failure(action: string, e: unknown): AppError {
-  // Our own timeout error: already a fixed sentence.
+function failure(what: string, action: string, e: unknown): AppError {
+  // Our own errors (timeout, conflict): already a fixed sentence.
   if (typeof e === 'object' && e !== null && (e as AppError).code === 'storage') {
     return storageError(redact(String((e as AppError).message)));
   }
   const d = describe(e);
   const status = d.status !== undefined ? ` (HTTP ${d.status})` : '';
-  return storageError(`The shared profile could not be ${action}${status}${d.message ? `: ${d.message}` : '.'}`);
+  return storageError(`${what} could not be ${action}${status}${d.message ? `: ${d.message}` : '.'}`);
 }
 
 function isNotFound(e: unknown): boolean {
@@ -93,6 +154,18 @@ function isConflict(e: unknown): boolean {
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+const obj = (v: unknown): Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+
+function overlayOf(v: unknown): ProjectOverlay {
+  const o = obj(v);
+  return {
+    wiql_filter: str(o.wiql_filter),
+    area_path: str(o.area_path),
+    hidden_types: strings(o.hidden_types),
+    hidden_states: strings(o.hidden_states),
+  };
+}
 
 /**
  * The stored profile and overlay in the current shape. A format-1 profile (before 0.4) kept the
@@ -108,16 +181,7 @@ export function upgrade(profile: Profile, overlay: unknown): { profile: Profile;
       overlay: { ...EMPTY_OVERLAY, wiql_filter: str(wiql_filter) },
     };
   }
-  const o = typeof overlay === 'object' && overlay !== null ? (overlay as Record<string, unknown>) : {};
-  return {
-    profile,
-    overlay: {
-      wiql_filter: str(o.wiql_filter),
-      area_path: str(o.area_path),
-      hidden_types: strings(o.hidden_types),
-      hidden_states: strings(o.hidden_states),
-    },
-  };
+  return { profile, overlay: overlayOf(overlay) };
 }
 
 function metaOf(doc: ExtDocument | null): ProfileMeta | null {
@@ -125,6 +189,41 @@ function metaOf(doc: ExtDocument | null): ProfileMeta | null {
     ? { saved_by: doc.saved_by, saved_at: doc.saved_at }
     : null;
 }
+
+function defaultsOf(doc: ExtDocument | null): CollectionDefaults {
+  const pd: Record<string, string> = {};
+  for (const [k, v] of Object.entries(obj(doc?.process_defaults))) {
+    if (k.trim() && typeof v === 'string' && v) pd[k.trim().toLowerCase()] = v;
+  }
+  const d = doc?.default_profile_id;
+  return { default_profile_id: typeof d === 'string' && d ? d : null, process_defaults: pd };
+}
+
+function projectOf(doc: ExtDocument): ProjectState {
+  const pin = doc.profile_id;
+  return {
+    id: doc.id,
+    name: str(doc.name),
+    profile_id: typeof pin === 'string' && pin ? pin : null,
+    process_template_id: str(doc.process_template_id).trim().toLowerCase(),
+    overlay: overlayOf(doc.overlay),
+  };
+}
+
+/** JSON with sorted keys, to compare two profiles whatever their key order. */
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (typeof v === 'object' && v !== null) {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(v) ?? 'null';
+}
+
+const sameProfile = (a: Profile, b: Profile): boolean => canonical({ ...a, id: '' }) === canonical({ ...b, id: '' });
 
 function conflictError(meta: ProfileMeta | null): AppError {
   const who = meta
@@ -136,126 +235,432 @@ function conflictError(meta: ProfileMeta | null): AppError {
   );
 }
 
+interface Entry<T> {
+  value: T;
+  etag: ExtDocument['__etag'];
+}
+
 /**
- * The project's shared profile in extension data, collection scope. Any Reader may overwrite it
- * (maintainer decision, #27). A save from a stale copy is refused by the server's etag check;
- * the newer document's etag and author are then read and the user is told. The profile the
- * page shows is kept, so Refresh keeps using it, and saving again is a deliberate overwrite.
+ * Process profiles shared across the projects of the collection, in extension data (see the
+ * layout above). Any Reader may overwrite a profile (maintainer decision, #27). A profile save
+ * from a stale copy is refused by the server's etag check; the newer document's etag and author
+ * are then read and the user is told, and saving again is a deliberate overwrite. The
+ * collection defaults and a project's document are merged instead: re-read, the change applied
+ * again, written again.
+ *
+ * Loading writes only to set up the host project: its first load moves its legacy document,
+ * or creates its project document so other projects count it; a changed process template id is
+ * recorded. Those writes are best effort, except that a failed move keeps the legacy profile in
+ * use, with a warning.
  *
  * The data manager is created per operation with a fresh token, so no token outlives a call.
+ * `processOf` gives the host project's process template id ('' when unknown); it must not reject.
+ * `stamp` gives who saves now and when, written next to each document.
  */
-export function createProfileStore(sdk: ExtSdk, extensionId: string, projectId: string) {
-  const docId = profileDocumentId(projectId);
-  /** Etag of the document as last read or written; undefined while none is known to exist. */
-  let etag: ExtDocument['__etag'];
-  let current: StoredProfile | null = null;
-  let meta: ProfileMeta | null = null;
-  /** False until a read succeeded: a save must not create blindly over a document never seen. */
-  let known = false;
+export function createProfileStore(
+  sdk: ExtSdk,
+  extensionId: string,
+  host: HostProject,
+  processOf: () => Promise<string>,
+  stamp: () => ProfileMeta,
+) {
+  const legacyId = profileDocumentId(host.id);
+  if (host.id.length > MAX_DOC_ID) throw storageError('The project id does not fit an extension data document id.');
 
-  function op<T>(action: string, fn: (m: IExtensionDataManager) => Promise<T>): Promise<T> {
+  let profiles = new Map<string, Entry<{ profile: Profile; meta: ProfileMeta | null }>>();
+  let defaults: Entry<CollectionDefaults> = { value: defaultsOf(null), etag: undefined };
+  let projects = new Map<string, Entry<ProjectState>>();
+  /** The host project's process template id from `processOf`, else as its document says. */
+  let hostProcess = '';
+  /** The legacy profile, used while it could not be moved. Its id is empty: a save makes it new. */
+  let fallback: StoredProfile | null = null;
+  let warnings: string[] = [];
+  /** False until a load succeeded: a save must not write over documents never seen. */
+  let loaded = false;
+
+  function op<T>(what: string, action: string, fn: (m: IExtensionDataManager) => Promise<T>): Promise<T> {
     const run = async () => {
       const service = await sdk.getService<IExtensionDataService>(SERVICE.extensionData);
       return fn(await service.getExtensionDataManager(extensionId, await sdk.getAccessToken()));
     };
     return withTimeout(run(), DATA_TIMEOUT_MS, () =>
-      storageError(`The shared profile could not be ${action}: Azure DevOps did not answer in time.`),
+      storageError(`${what} could not be ${action}: Azure DevOps did not answer in time.`),
     );
   }
 
-  /** The document, or null if there is none. Changes nothing. */
-  async function read(): Promise<ExtDocument | null> {
+  /** The document, or null if there is none. */
+  async function read(what: string, collection: string, id: string): Promise<ExtDocument | null> {
     try {
-      return await op('loaded', (m) => m.getDocument(PROFILE_COLLECTION, docId));
+      return await op(what, 'loaded', (m) => m.getDocument(collection, id));
     } catch (e) {
       if (isNotFound(e)) return null;
-      throw failure('loaded', e);
+      throw failure(what, 'loaded', e);
     }
   }
 
-  async function load(): Promise<StoredProfile | null> {
-    const doc = await read();
-    known = true;
-    // Kept even if the content is unreadable, so a new save can replace it.
-    etag = doc?.__etag;
-    meta = metaOf(doc);
-    current = null;
-    if (!doc) return null;
-    if (!isProfile(doc.profile)) {
-      throw storageError(
-        'The shared profile of this project could not be read. Open Profile to detect or load a new one, then save it.',
+  /** Every document of a collection; none if the collection does not exist. */
+  async function list(what: string, collection: string): Promise<ExtDocument[]> {
+    try {
+      const docs = await op(what, 'loaded', (m) => m.getDocuments(collection));
+      return Array.isArray(docs) ? docs : [];
+    } catch (e) {
+      if (isNotFound(e)) return [];
+      throw failure(what, 'loaded', e);
+    }
+  }
+
+  /** Creates the document if `etag` is undefined, else updates it. */
+  function write(what: string, collection: string, doc: ExtDocument, etag: ExtDocument['__etag']) {
+    return op(what, 'saved', (m) =>
+      etag === undefined ? m.createDocument(collection, doc) : m.updateDocument(collection, { ...doc, __etag: etag }),
+    );
+  }
+
+  /**
+   * Writes a merged document: `build` makes it from the current state (null if there is no
+   * document), or returns null to keep the document as it is. After a concurrent change the
+   * document is read again and `build` runs again. Returns the new state and etag.
+   */
+  async function merge<T>(
+    what: string,
+    collection: string,
+    id: string,
+    start: Entry<T> | null,
+    parse: (doc: ExtDocument | null) => T,
+    build: (current: T | null) => ExtDocument | null,
+  ): Promise<Entry<T>> {
+    let cur = start;
+    for (let attempt = 1; ; attempt++) {
+      const doc = build(cur?.value ?? null);
+      if (!doc) return cur ?? { value: parse(null), etag: undefined };
+      try {
+        const saved = await write(what, collection, doc, cur?.etag);
+        // The server returns the new etag. If it ever does not, read it back rather than guess.
+        const etag = saved?.__etag !== undefined ? saved.__etag : (await read(what, collection, id))?.__etag;
+        return { value: parse(doc), etag };
+      } catch (e) {
+        if (attempt >= MERGE_ATTEMPTS || !(isConflict(e) || isNotFound(e))) throw failure(what, 'saved', e);
+        const fresh = await read(what, collection, id);
+        cur = fresh ? { value: parse(fresh), etag: fresh.__etag } : null;
+      }
+    }
+  }
+
+  const exists = (id: string): boolean => profiles.has(id);
+
+  /** Sets the process default and the collection default if they name no saved profile. */
+  function fill(d: CollectionDefaults, profileId: string, template: string): CollectionDefaults | null {
+    const next = { default_profile_id: d.default_profile_id, process_defaults: { ...d.process_defaults } };
+    let changed = false;
+    const pd = template ? next.process_defaults[template] : undefined;
+    if (template && !(pd && exists(pd))) {
+      next.process_defaults[template] = profileId;
+      changed = true;
+    }
+    if (!(next.default_profile_id && exists(next.default_profile_id))) {
+      next.default_profile_id = profileId;
+      changed = true;
+    }
+    return changed ? next : null;
+  }
+
+  function settingsDoc(d: CollectionDefaults, by: ProfileMeta): ExtDocument {
+    return { id: SETTINGS_DOC_ID, format: 1, ...d, ...by };
+  }
+
+  function projectDoc(p: ProjectState, by: ProfileMeta, extra: Record<string, unknown> = {}): ExtDocument {
+    return { format: 1, ...p, ...by, ...extra, id: p.id };
+  }
+
+  async function writeDefaults(build: (d: CollectionDefaults) => CollectionDefaults | null, by: ProfileMeta) {
+    defaults = await merge(
+      'The collection profile settings',
+      SETTINGS_COLLECTION,
+      SETTINGS_DOC_ID,
+      defaults,
+      defaultsOf,
+      (cur) => {
+        const next = build(cur ?? defaultsOf(null));
+        return next ? settingsDoc(next, by) : null;
+      },
+    );
+  }
+
+  function hostState(): ProjectState {
+    const p = projects.get(host.id)?.value;
+    return {
+      id: host.id,
+      name: host.name,
+      profile_id: p?.profile_id ?? null,
+      process_template_id: hostProcess || (p?.process_template_id ?? ''),
+      overlay: p?.overlay ?? EMPTY_OVERLAY,
+    };
+  }
+
+  async function writeProject(build: (cur: ProjectState | null) => ProjectState | null, by: ProfileMeta, extra = {}) {
+    const entry = await merge(
+      'The project profile settings',
+      PROJECTS_COLLECTION,
+      host.id,
+      projects.get(host.id) ?? null,
+      (d) => (d ? projectOf(d) : hostState()),
+      (cur) => {
+        const next = build(cur);
+        return next ? projectDoc(next, by, extra) : null;
+      },
+    );
+    projects.set(host.id, entry);
+  }
+
+  /** Creates a profile document; a new id is taken if another session took this one meanwhile. */
+  async function createProfile(profile: Profile, meta: ProfileMeta, fresh: boolean): Promise<Profile> {
+    let p = profile;
+    const taken = new Set(profiles.keys());
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const saved = await write(
+          'The shared profile',
+          PROFILES_COLLECTION,
+          { id: p.id, format: 2, profile: p, ...meta },
+          undefined,
+        );
+        profiles.set(p.id, { value: { profile: p, meta }, etag: saved?.__etag });
+        return p;
+      } catch (e) {
+        if (!fresh || attempt >= MERGE_ATTEMPTS || !isConflict(e)) throw e;
+        taken.add(p.id);
+        p = { ...p, id: newProfileId(p.name, taken) };
+      }
+    }
+  }
+
+  /**
+   * Moves the legacy document of the host project: its profile (or an identical saved one) is
+   * shared, becomes its process's default and the collection default where they name none, and
+   * is pinned on the project only if the project would not resolve to it anyway. The project
+   * document is written last, so a move cut short runs again on the next load, and reuses the
+   * profile it already wrote.
+   */
+  async function migrate(doc: ExtDocument, raw: Profile): Promise<void> {
+    const { profile: p0, overlay } = upgrade(raw, doc.overlay);
+    const meta = metaOf(doc) ?? stamp();
+    const template = (p0.process_template_id || hostProcess).trim().toLowerCase();
+    const candidate: Profile = { ...p0, id: '', process_template_id: template };
+    let id = [...profiles].find(([, e]) => sameProfile(e.value.profile, candidate))?.[0];
+    if (!id) {
+      const made = await createProfile({ ...candidate, id: newProfileId(candidate.name, profiles.keys()) }, meta, true);
+      id = made.id;
+    }
+    const profileId = id;
+    await writeDefaults((d) => fill(d, profileId, template), stamp());
+    await writeProject(
+      (cur) => {
+        // Another session moved it meanwhile: keep theirs.
+        if (cur) return null;
+        const follows = resolveProfile(defaults.value, { profile_id: null, process_template_id: hostProcess }, exists);
+        return { ...hostState(), profile_id: follows?.profileId === profileId ? null : profileId, overlay };
+      },
+      stamp(),
+      { migrated_from: LEGACY_COLLECTION },
+    );
+  }
+
+  async function load(): Promise<void> {
+    loaded = false;
+    fallback = null;
+    warnings = [];
+    const what = 'The shared profiles';
+    const [profileDocs, settings, projectDocs, process] = await Promise.all([
+      list(what, PROFILES_COLLECTION),
+      read(what, SETTINGS_COLLECTION, SETTINGS_DOC_ID),
+      list(what, PROJECTS_COLLECTION),
+      processOf(),
+    ]);
+    profiles = new Map();
+    for (const d of profileDocs) {
+      const p = d.profile;
+      if (isValidProfileId(d.id) && isProfile(p)) {
+        profiles.set(d.id, {
+          value: { profile: { ...upgrade(p, null).profile, id: d.id }, meta: metaOf(d) },
+          etag: d.__etag,
+        });
+      } else
+        warnings.push(
+          `A shared profile (${redact(String(d.id)).slice(0, MAX_DOC_ID)}) could not be read and is ignored.`,
+        );
+    }
+    defaults = { value: defaultsOf(settings), etag: settings?.__etag };
+    projects = new Map(
+      projectDocs
+        .filter((d) => typeof d.id === 'string' && d.id)
+        .map((d) => [d.id, { value: projectOf(d), etag: d.__etag }]),
+    );
+    hostProcess = process.trim().toLowerCase();
+    const now = stamp();
+
+    const mine = projects.get(host.id);
+    if (!mine) {
+      const legacy = await read('The shared profile of this project', LEGACY_COLLECTION, legacyId);
+      if (legacy && isProfile(legacy.profile)) {
+        try {
+          await migrate(legacy, legacy.profile);
+        } catch (e) {
+          const { profile, overlay } = upgrade(legacy.profile, legacy.overlay);
+          fallback = { profile: { ...profile, id: '' }, overlay, meta: metaOf(legacy) };
+          warnings.push(
+            `The profile of this project could not be moved to the shared profiles, so it is used as it was. ${failure('It', 'moved', e).message}`,
+          );
+        }
+      } else {
+        if (legacy) {
+          warnings.push(
+            'The old profile of this project could not be read. Open Profile to detect or load a new one, then save it.',
+          );
+        }
+        // So that other projects count this one. Best effort: the page works without it.
+        await writeProject((cur) => (cur ? null : hostState()), now).catch(() => undefined);
+      }
+    } else if (hostProcess && mine.value.process_template_id !== hostProcess) {
+      await writeProject((cur) => (cur ? { ...cur, process_template_id: hostProcess } : null), now).catch(
+        () => undefined,
       );
     }
-    current = { ...upgrade(doc.profile, doc.overlay), meta };
-    return current;
+    loaded = true;
   }
 
-  /** After a refused save: learn the newer document's etag and author, keep the page's profile. */
-  async function refused(): Promise<AppError> {
-    const doc = await read();
-    known = true;
-    etag = doc?.__etag;
-    meta = metaOf(doc);
+  /** After a refused profile save: learn the newer document's etag and author, keep the page's profile. */
+  async function refused(id: string): Promise<AppError> {
+    const doc = await read('The shared profile', PROFILES_COLLECTION, id);
+    const e = profiles.get(id);
+    const meta = metaOf(doc);
+    if (e) profiles.set(id, { value: { ...e.value, meta }, etag: doc?.__etag });
     return conflictError(meta);
   }
 
-  async function save(
-    profile: Profile,
-    overlay: ProjectOverlay,
-    savedBy: string,
-    savedAt: number,
-  ): Promise<StoredProfile> {
-    if (!known) {
-      // The last load failed: a document may exist that this user never saw.
-      const doc = await read();
-      known = true;
-      if (doc) {
-        etag = doc.__etag;
-        meta = metaOf(doc);
-        throw conflictError(meta);
-      }
-    }
-    const doc: ProfileDocument = {
-      id: docId,
-      format: DOC_FORMAT,
-      profile,
-      overlay,
-      saved_by: savedBy,
-      saved_at: savedAt,
-    };
-    const write = () =>
-      op('saved', (m) =>
-        etag === undefined
-          ? m.createDocument(PROFILE_COLLECTION, doc)
-          : m.updateDocument(PROFILE_COLLECTION, { ...doc, __etag: etag }),
-      );
-    let saved: ExtDocument;
+  /**
+   * Saves a profile and, if given, the host project's overlay, as `save_profile` on the desktop:
+   * a profile without an id gets a new one and the project's process if it names none; a new
+   * profile, or one saved for a project that had none, is pinned on the project; the profile
+   * becomes its process's default and the collection default where they name none.
+   */
+  async function save(profile: Profile, overlay: ProjectOverlay | null): Promise<void> {
+    // A failed load: documents may exist that this user never saw. Read them first.
+    if (!loaded) await load();
+    const meta = stamp();
+    const before = fallback ? null : resolveProfile(defaults.value, hostState(), exists);
+    const isNew = profile.id === '';
+    if (!isNew && !isValidProfileId(profile.id)) throw storageError('The profile id is not valid.');
+    let p = isNew
+      ? {
+          ...profile,
+          id: newProfileId(profile.name, profiles.keys()),
+          process_template_id: profile.process_template_id || hostState().process_template_id,
+        }
+      : profile;
+    const known = profiles.get(p.id);
     try {
-      try {
-        saved = await write();
-      } catch (e) {
-        // Deleted since it was read: there is no newer version to keep, so create it again.
-        if (etag === undefined || !isNotFound(e)) throw e;
-        etag = undefined;
-        saved = await write();
+      if (!known) p = await createProfile(p, meta, isNew);
+      else {
+        const doc = { id: p.id, format: 2, profile: p, ...meta };
+        let saved: ExtDocument;
+        try {
+          saved = await write('The shared profile', PROFILES_COLLECTION, doc, known.etag);
+        } catch (e) {
+          // Deleted since it was read: there is no newer version to keep, so create it again.
+          if (!isNotFound(e)) throw e;
+          saved = await write('The shared profile', PROFILES_COLLECTION, doc, undefined);
+        }
+        const etag =
+          saved?.__etag !== undefined
+            ? saved.__etag
+            : (await read('The shared profile', PROFILES_COLLECTION, p.id))?.__etag;
+        profiles.set(p.id, { value: { profile: p, meta }, etag });
       }
     } catch (e) {
-      if (isConflict(e)) throw await refused();
-      throw failure('saved', e);
+      if (isConflict(e)) throw await refused(p.id);
+      throw failure('The shared profile', 'saved', e);
     }
-    meta = { saved_by: savedBy, saved_at: savedAt };
-    current = { profile, overlay, meta };
-    // The server returns the new etag. If it ever does not, read it back rather than guess.
-    etag = saved?.__etag !== undefined ? saved.__etag : (await read())?.__etag;
-    return current;
+    fallback = null;
+    const id = p.id;
+    const pin = isNew || before === null;
+    await writeDefaults((d) => fill(d, id, p.process_template_id.trim().toLowerCase()), meta);
+    if (pin || overlay || !projects.get(host.id)?.etag) {
+      await writeProject((cur) => {
+        const base = cur ?? hostState();
+        return {
+          ...base,
+          name: host.name,
+          process_template_id: hostProcess || base.process_template_id,
+          profile_id: pin ? id : base.profile_id,
+          overlay: overlay ?? base.overlay,
+        };
+      }, meta);
+    }
+  }
+
+  /** Writes the user's change of the collection default and process defaults; others' changes stay. */
+  async function saveDefaults(next: CollectionDefaults): Promise<void> {
+    const cur = defaults.value;
+    const changedDefault = (next.default_profile_id ?? null) !== cur.default_profile_id;
+    const keys = new Set([...Object.keys(cur.process_defaults), ...Object.keys(next.process_defaults)]);
+    const changed = [...keys].filter((k) => cur.process_defaults[k] !== next.process_defaults[k]);
+    if (!changedDefault && changed.length === 0) return;
+    // The change is applied over what the server holds now; a failed load is retried first.
+    if (!loaded) await load();
+    const named = [changedDefault ? next.default_profile_id : null, ...changed.map((k) => next.process_defaults[k])];
+    if (named.some((id) => id && !exists(id)))
+      throw { code: 'invalid_input', message: 'That profile does not exist.' } as AppError;
+    await writeDefaults((d) => {
+      const pd = Object.entries(d.process_defaults).filter(([k]) => !changed.includes(k));
+      for (const k of changed) {
+        const v = next.process_defaults[k];
+        if (v) pd.push([k.trim().toLowerCase(), v]);
+      }
+      return {
+        default_profile_id: changedDefault ? (next.default_profile_id ?? null) : d.default_profile_id,
+        process_defaults: Object.fromEntries(pd),
+      };
+    }, stamp());
+  }
+
+  function view(): ProfileView {
+    const project = hostState();
+    const resolved = fallback ? null : resolveProfile(defaults.value, project, exists);
+    const entry = resolved ? profiles.get(resolved.profileId) : undefined;
+    const stored: StoredProfile | null = fallback
+      ? fallback
+      : entry
+        ? { profile: entry.value.profile, overlay: project.overlay, meta: entry.value.meta }
+        : null;
+    const all = [...[...projects.values()].map((e) => e.value).filter((p) => p.id !== host.id), project];
+    const summaries: ProfileSummary[] = [...profiles.values()]
+      .map(({ value: { profile } }) => ({
+        id: profile.id,
+        name: profile.name,
+        process_template_id: profile.process_template_id,
+        projects: all
+          .filter((p) => resolveProfile(defaults.value, p, exists)?.profileId === profile.id)
+          .map((p) => p.id),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    return {
+      stored,
+      source: fallback ? 'pinned' : (resolved?.source ?? null),
+      project,
+      defaults: defaults.value,
+      summaries,
+      warnings,
+    };
   }
 
   return {
     load,
     save,
-    /** Who saved the document last and when, as last read or written. */
-    meta: (): ProfileMeta | null => meta,
+    saveDefaults,
+    view,
+    /** Who saved the project's profile last and when, as last read or written. */
+    meta: (): ProfileMeta | null => view().stored?.meta ?? null,
     /** The profile the page uses: as loaded or saved by this page. */
-    current: (): StoredProfile | null => current,
+    current: (): StoredProfile | null => view().stored,
   };
 }

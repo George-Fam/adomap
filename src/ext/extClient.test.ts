@@ -2,12 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../state/store';
 import type { WasmBridge } from './bridge';
 import { createExtClient, THEME_KEY } from './extClient';
-import { PROFILE_COLLECTION } from './profileStore';
+import { PROFILES_COLLECTION, PROJECTS_COLLECTION, SETTINGS_COLLECTION, SETTINGS_DOC_ID } from './profileStore';
 import { SERVICE } from './sdk';
 import { fakeBridge, fakeSdk, HOST, memoryStorage, profile, PROJECT_ID, TOKEN } from './testing';
 
 const NOW_MS = 1_800_000_000_000;
-const DOC_KEY = `${PROFILE_COLLECTION}/profile-${PROJECT_ID}`;
+/** The profile saved as 'Mine' first: its id comes from its name. */
+const DOC_KEY = `${PROFILES_COLLECTION}/mine`;
+const PROJECT_KEY = `${PROJECTS_COLLECTION}/${PROJECT_ID}`;
 
 function setup(services: Record<string, unknown> = {}, bridgeOverride: Partial<WasmBridge> = {}) {
   const fake = fakeSdk({ services });
@@ -29,16 +31,22 @@ const nameOf = (json: string | undefined) => (JSON.parse(json ?? '{}') as { name
 afterEach(() => vi.restoreAllMocks());
 
 describe('extClient profile storage', () => {
-  it('stores one collection-scope document per project, with who saved it and when', async () => {
+  it('stores the profile, the defaults and the project in collection-scope documents, with who saved them and when', async () => {
     const { client, data } = setup();
     expect((await client.getState()).profile).toBeNull();
 
     const snap = await client.saveProfile(profile('Mine'));
     expect(snap.profile?.name).toBe('Mine');
-    expect([...data.docs.keys()]).toEqual([DOC_KEY]);
+    expect([...data.docs.keys()].sort()).toEqual(
+      [DOC_KEY, PROJECT_KEY, `${SETTINGS_COLLECTION}/${SETTINGS_DOC_ID}`].sort(),
+    );
     const doc = data.docs.get(DOC_KEY)!;
-    expect(doc.id).toBe(`profile-${PROJECT_ID}`);
-    expect(doc.id.length).toBeLessThanOrEqual(50);
+    expect(doc.id).toBe('mine');
+    // A new profile is pinned on the project it was saved for, and is the collection default.
+    expect(snap.profile_source).toBe('pinned');
+    expect(snap.settings?.default_profile_id).toBe('mine');
+    expect(data.docs.get(PROJECT_KEY)).toMatchObject({ profile_id: 'mine', saved_by: 'Test User' });
+    expect(snap.profiles).toEqual([{ id: 'mine', name: 'Mine', process_template_id: '', projects: [PROJECT_ID] }]);
     expect(doc.saved_by).toBe('Test User');
     expect(doc.saved_at).toBe(NOW_MS / 1000);
     expect(client.profileMeta()).toEqual({ saved_by: 'Test User', saved_at: NOW_MS / 1000 });
@@ -50,8 +58,8 @@ describe('extClient profile storage', () => {
     expect(snap.settings?.projects.map((p) => [p.id, p.name])).toEqual([[PROJECT_ID, 'Demo Project']]);
     expect(doc.format).toBe(2);
 
-    // A second save updates the same document with its etag.
-    await client.saveProfile(profile('Mine again'));
+    // A second save of the project's profile updates the same document with its etag.
+    await client.saveProfile({ ...snap.profile!, name: 'Mine again' });
     expect(data.docs.get(DOC_KEY)!.__etag).toBe(2);
   });
 
@@ -67,7 +75,7 @@ describe('extClient profile storage', () => {
     );
     await client.getState();
     await expect(client.saveProfile(profile('Empty'))).rejects.toEqual(JSON.parse(refused));
-    expect(data.docs.size).toBe(0);
+    expect([...data.docs.keys()].filter((k) => k.startsWith(PROFILES_COLLECTION))).toEqual([]);
     expect(seen.validated).toEqual([]);
 
     const ok = setup();
@@ -92,7 +100,8 @@ describe('extClient profile storage', () => {
       __etag: 9,
     });
 
-    expect(await store.saveProfile(profile('Stale edit'))).toBe(false);
+    const stale = { ...profile('Stale edit'), id: 'mine' };
+    expect(await store.saveProfile(stale)).toBe(false);
     expect(store.get().error).toMatchObject({ code: 'storage' });
     expect(store.get().error!.message).toContain('Third User');
     expect(store.get().error!.message).toContain('Save again to overwrite their version');
@@ -105,7 +114,7 @@ describe('extClient profile storage', () => {
     expect(nameOf(seen.profiles.at(-1))).toBe('Theirs');
 
     // Saving again, now told, is a deliberate overwrite.
-    expect(await store.saveProfile(profile('Stale edit'))).toBe(true);
+    expect(await store.saveProfile(stale)).toBe(true);
     expect(nameOf(JSON.stringify(data.docs.get(DOC_KEY)!.profile))).toBe('Stale edit');
   });
 
@@ -115,12 +124,12 @@ describe('extClient profile storage', () => {
     await client.saveProfile(profile('Mine'));
     data.docs.delete(DOC_KEY);
 
-    const snap = await client.saveProfile(profile('Mine again'));
+    const snap = await client.saveProfile({ ...profile('Mine again'), id: 'mine' });
     expect(snap.profile?.name).toBe('Mine again');
     expect(data.docs.get(DOC_KEY)!.__etag).toBe(1);
 
     // The new etag is kept: the next save is a normal update.
-    await client.saveProfile(profile('Third'));
+    await client.saveProfile({ ...profile('Third'), id: 'mine' });
     expect(data.docs.get(DOC_KEY)!.__etag).toBe(2);
   });
 });
@@ -158,8 +167,9 @@ describe('extClient token handling', () => {
     await store.clearToken();
     await store.openItem(7);
 
-    // The bridge and the data service got the token, on demand.
-    expect(seen.tokens).toEqual([TOKEN, TOKEN]);
+    // The bridge and the data service got the token, on demand: detection, refresh, and the
+    // host project's process lookup (`listProjects`, once per page load).
+    expect(seen.tokens).toEqual([TOKEN, TOKEN, TOKEN]);
     expect(data.tokens.every((t) => t === TOKEN)).toBe(true);
     expect(store.get().error).toBeNull();
     expect(storage.map.get(THEME_KEY)).toBe('dark');
@@ -196,6 +206,7 @@ describe('extClient token handling', () => {
 
     // getDocument fails: the hub still opens, Refresh reports the load error.
     data.failing.add('get');
+    data.failing.add('list');
     expect(await store.load()).toBe(true);
     expect(store.get().snapshot!.profile).toBeNull();
     expect(await store.refresh()).toBe(false);
@@ -211,7 +222,7 @@ describe('extClient token handling', () => {
     data.failing.clear();
     expect(await store.saveProfile(profile())).toBe(true);
     data.failing.add('update');
-    expect(await store.saveProfile(profile())).toBe(false);
+    expect(await store.saveProfile(store.get().snapshot!.profile!)).toBe(false);
 
     // The bridge rejects with an AppError JSON string, or throws.
     data.failing.clear();
