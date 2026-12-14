@@ -17,7 +17,9 @@ use crate::infra::azure_devops::AzureDevOpsSource;
 use crate::infra::file_store::FileStore;
 use crate::infra::presets::BuiltinPresets;
 use crate::infra::secret_store::KeyringSecretStore;
+use crate::infra::trace::{self, Tracer};
 use crate::services::app_service::AppService;
+use crate::services::ports::SettingsStore;
 
 /// The use cases wired to the real adapters (composition root).
 pub type App = AppService<
@@ -39,7 +41,8 @@ pub fn run() {
         )
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let files = FileStore::new(app.path().app_data_dir()?);
+            let data_dir = app.path().app_data_dir()?;
+            let files = FileStore::new(data_dir.clone());
             // The files of 0.3, once, after a backup. On failure they stay as they were, the app
             // starts as on a first launch, and the page shows why.
             let warnings = match files.migrate() {
@@ -49,6 +52,14 @@ pub fn run() {
                     e.message
                 )],
             };
+            // Diagnose mode: `--diagnose`, or the saved setting, read when each transport is built.
+            let cli_diagnose = std::env::args().skip(1).any(|a| a == "--diagnose");
+            let saved = files.clone();
+            let tracer = Tracer::new(&data_dir, move || {
+                cli_diagnose || SettingsStore::load(&saved).is_some_and(|s| s.diagnose)
+            });
+            app.manage(commands::TraceFile(tracer.path()));
+            trace::install(tracer);
             let service: App = AppService::new(
                 AzureDevOpsSource,
                 DefaultAuthFactory,
@@ -96,7 +107,8 @@ pub fn run() {
             commands::list_projects,
             commands::list_teams,
             commands::clear_token,
-            commands::open_item
+            commands::open_item,
+            commands::reveal_trace
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

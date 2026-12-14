@@ -14,15 +14,19 @@
 //! - Read-only allowlist: only an `AllowedRequest` (from `adomap_core::azure_devops::request`)
 //!   is sent; building one runs `check_allowed`. Redirects are not followed.
 //! - Never log a token, an `Authorization` header or a URL with credentials.
-use std::sync::Mutex;
+//! - Diagnose mode: when `trace::active()` gives a tracer, every response (each auth round,
+//!   each `api-version` probe) and every failed send is written to it, redacted there.
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use reqwest::header::{HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
 use reqwest::{Method, StatusCode, Url};
 
 use crate::domain::error::{AppError, ErrorCode};
+use crate::domain::profile::Profile;
 use crate::domain::secret::Secret;
 use crate::domain::settings::{AuthKind, Target};
+use crate::infra::trace::{self, DataFields, Exchange, Tracer};
 use crate::services::ports::Authenticator;
 
 use super::request::{
@@ -257,6 +261,10 @@ pub struct HttpTransport<'a> {
     /// `api-version` the server accepted, once known.
     decided_version: Mutex<Option<String>>,
     auth: &'a dyn Authenticator,
+    /// Diagnose mode, if on when the transport was built.
+    trace: Option<Arc<Tracer>>,
+    /// Profile fields the trace replaces with placeholders (titles, people).
+    trace_fields: DataFields,
 }
 
 impl<'a> HttpTransport<'a> {
@@ -307,7 +315,22 @@ impl<'a> HttpTransport<'a> {
             configured_version: connection.api_version.trim().to_string(),
             decided_version: Mutex::new(None),
             auth,
+            trace: trace::active(),
+            trace_fields: DataFields::default(),
         })
+    }
+
+    /// Diagnose mode: the trace replaces the values of `profile`'s title and person fields
+    /// with placeholders.
+    pub fn with_profile(mut self, profile: &Profile) -> Self {
+        self.trace_fields = DataFields::from_profile(profile);
+        self
+    }
+
+    #[cfg(test)]
+    fn with_trace(mut self, tracer: Arc<Tracer>) -> Self {
+        self.trace = Some(tracer);
+        self
     }
 
     fn decided(&self) -> Option<String> {
@@ -415,8 +438,33 @@ impl<'a> HttpTransport<'a> {
                     .header(CONTENT_TYPE, "application/json")
                     .body(body.clone());
             }
-            let response = request.send().await.map_err(map_reqwest_error)?;
+            let response = match request.send().await {
+                Ok(response) => response,
+                Err(e) => {
+                    let err = map_reqwest_error(e);
+                    if let Some(t) = &self.trace {
+                        t.record_error(allowed.method(), allowed.url(), round, &err);
+                    }
+                    return Err(err);
+                }
+            };
             let status = response.status();
+            let headers = self.trace.as_ref().map(|_| response.headers().clone());
+            // Writes this round's response to the trace, if diagnose mode is on.
+            let traced = |body: Option<&[u8]>, sent: &[Secret]| {
+                if let (Some(t), Some(headers)) = (&self.trace, &headers) {
+                    let exchange = Exchange {
+                        method: allowed.method(),
+                        url: allowed.url(),
+                        round,
+                        status: status.as_u16(),
+                        headers,
+                        body,
+                        fields: &self.trace_fields,
+                    };
+                    t.record(&exchange, sent);
+                }
+            };
             let challenges = www_authenticate(&response);
             for token in challenge_tokens(&challenges) {
                 let token = Secret::new(token);
@@ -446,16 +494,21 @@ impl<'a> HttpTransport<'a> {
                 // Mutual authentication: before a 2xx body is accepted, the exchange checks the
                 // server's last token. Other statuses become errors anyway (`map_status`).
                 if status.is_success() {
-                    exchange.finish(&challenges)?;
+                    if let Err(e) = exchange.finish(&challenges) {
+                        traced(None, sent);
+                        return Err(e);
+                    }
                 }
                 let bytes = response.bytes().await.map_err(map_reqwest_error)?;
+                traced(Some(&bytes[..]), sent);
                 return Ok((status, bytes.to_vec()));
             }
+            // Read the body so the connection can be reused (connection-bound schemes).
+            let body = response.bytes().await.unwrap_or_default();
+            traced(Some(&body[..]), sent);
             if round == MAX_AUTH_ROUNDS {
                 break;
             }
-            // Read the body so the connection can be reused (connection-bound schemes).
-            let _ = response.bytes().await;
             // All values at once (joined as HTTP allows), so the exchange chooses its scheme
             // from everything offered, not by header order.
             let next = if challenges.is_empty() {
@@ -724,6 +777,116 @@ mod tests {
         server.await.unwrap();
     }
 
+    /// Words that must never appear in a trace, besides the secrets of each test.
+    /// Failure messages name the secret's index and the line number only: a test must not
+    /// print a credential, even a synthetic one.
+    fn assert_no_credentials(trace: &str, secrets: &[&str]) {
+        for (i, secret) in secrets.iter().enumerate() {
+            assert!(!trace.contains(secret), "secret #{i} is in the trace");
+        }
+        for (n, line) in trace.lines().enumerate() {
+            let lower = line.to_ascii_lowercase();
+            for word in ["authorization", "basic ", "bearer ", "negotiate ", "ntlm "] {
+                if let Some(i) = lower.find(word) {
+                    let after = &line[i + word.len()..];
+                    assert!(
+                        after
+                            .trim_start_matches([':', ' '])
+                            .starts_with("<redacted>"),
+                        "unredacted {word:?} on trace line {}",
+                        n + 1
+                    );
+                }
+            }
+        }
+    }
+
+    /// Diagnose mode against the mock: detection (discovery responses, `api-version` probe),
+    /// a refresh, and a wrong token. Every exchange is traced, and no credential is.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn diagnose_trace_of_detect_and_refresh_holds_no_credential() {
+        use adomap_mock::{MockServer, Options, SCENARIO};
+        const TOKEN: &str = "synthetic-trace-pat-0001";
+        let mock = MockServer::start(
+            SCENARIO,
+            Options {
+                pat: Some(TOKEN.into()),
+                ..Options::default()
+            },
+        )
+        .await;
+        let scenario: serde_json::Value = serde_json::from_str(SCENARIO).unwrap();
+        let target = Target {
+            connection: Connection {
+                server_url: mock.base_url.clone(),
+                collection: scenario["collection"].as_str().unwrap().into(),
+                api_version: "7.2".into(),
+                allow_http: true,
+                ..Connection::default()
+            },
+            project: scenario["project"].as_str().unwrap().into(),
+            team: String::new(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let tracer = Arc::new(Tracer::new(dir.path(), || true));
+        let auth = PatAuthenticator::new(&Secret::new(TOKEN)).unwrap();
+        let transport = HttpTransport::new(&target, &auth)
+            .unwrap()
+            .with_trace(tracer.clone());
+        let presets =
+            crate::services::ports::PresetCatalog::presets(&crate::infra::presets::BuiltinPresets);
+        let detection = super::super::discovery::detect(&transport, &target, &presets, || 0)
+            .await
+            .unwrap();
+        // As `AzureDevOpsSource::fetch_all` builds it: with the profile, for the placeholders.
+        let refresh = HttpTransport::new(&target, &auth)
+            .unwrap()
+            .with_trace(tracer.clone())
+            .with_profile(&detection.profile);
+        super::super::fetch::fetch_all(
+            &refresh,
+            &target,
+            &detection.profile,
+            &crate::domain::settings::ProjectOverlay::default(),
+        )
+        .await
+        .unwrap();
+        let wrong = PatAuthenticator::new(&Secret::new("synthetic-wrong-pat")).unwrap();
+        let err = HttpTransport::new(&target, &wrong)
+            .unwrap()
+            .with_trace(tracer.clone())
+            .get(&Scope::Project, "wit/fields", &[])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Auth);
+
+        let trace = std::fs::read_to_string(tracer.path()).unwrap();
+        let basic = STANDARD.encode(format!(":{TOKEN}"));
+        assert_no_credentials(&trace, &[TOKEN, &basic, "synthetic-wrong-pat"]);
+        assert!(!trace.contains("127.0.0.1"), "host in the trace");
+        // No title nor person of the scenario; placeholders instead.
+        for item in scenario["items"].as_array().unwrap() {
+            let title = format!("\"{}\"", item["title"].as_str().unwrap());
+            assert!(!trace.contains(&title), "title {title} in the trace");
+            if let Some(person) = item["assignee"].as_str() {
+                assert!(!trace.contains(person), "{person} in the trace");
+            }
+        }
+        assert!(trace.contains("<title-1>") && trace.contains("<person-1>"));
+        let exchanges = trace.matches("\n--- +").count();
+        assert_eq!(exchanges, mock.requests().len(), "{trace}");
+        for expected in [
+            "api-version=7.2 (auth round 0)\nstatus: 400",
+            "api-version=7.1 (auth round 0)\nstatus: 200",
+            "/_apis/work/backlogconfiguration?api-version=7.1",
+            "POST ",
+            "/_apis/wit/workitemsbatch?api-version=7.1",
+            "status: 401",
+        ] {
+            assert!(trace.contains(expected), "missing {expected:?}:\n{trace}");
+        }
+    }
+
     /// Windows sign-in through the real Negotiate exchange (scheme choice, binding, mutual
     /// auth), over a fake security context, against the mock's Negotiate stub.
     mod negotiate {
@@ -888,17 +1051,31 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let (_stub, settings) = tls_stub(Final::EchoError, &dir).await;
             let auth = NegotiateAuthenticator::with_start(fake_start);
-            let transport = HttpTransport::new(&settings, &auth).unwrap();
+            let tracer = Arc::new(Tracer::new(dir.path(), || true));
+            let transport = HttpTransport::new(&settings, &auth)
+                .unwrap()
+                .with_trace(tracer.clone());
             let message = transport
                 .get(&Scope::Project, "wit/fields", &[])
                 .await
                 .unwrap_err()
                 .message;
             assert!(message.contains("Rejected"), "{message}");
-            for secret in [CLIENT_2, SERVER_1] {
-                let encoded = NegotiateStub::encode(secret);
-                assert!(!message.contains(&encoded), "{message}");
+            // Diagnose mode: the challenges and the echo reach the trace without any token.
+            let trace = std::fs::read_to_string(tracer.path()).unwrap();
+            assert!(
+                trace.contains("www-authenticate: Negotiate <redacted>"),
+                "{trace}"
+            );
+            let encoded: Vec<String> = [CLIENT_1, CLIENT_2, SERVER_1]
+                .iter()
+                .map(|s| NegotiateStub::encode(s))
+                .collect();
+            for secret in &encoded {
+                assert!(!message.contains(secret), "{message}");
             }
+            let secrets: Vec<&str> = encoded.iter().map(String::as_str).collect();
+            super::assert_no_credentials(&trace, &secrets);
         }
 
         /// Windows sign-in to an `http://` address is refused before any request, and no

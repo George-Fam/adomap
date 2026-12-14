@@ -290,6 +290,10 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       throw fail('not_implemented', 'Listing the teams of a project is not available yet.');
     },
 
+    async revealTrace(): Promise<null> {
+      throw fail('not_implemented', 'Diagnose traces are available in the desktop app only.');
+    },
+
     // No-op: the host owns the token and the page never holds one.
     async clearToken() {
       return snapshot();
