@@ -3,16 +3,22 @@
 //! from the scenario file, not retyped.
 use std::collections::BTreeMap;
 
-use adomap_lib::domain::error::ErrorCode;
+use adomap_lib::domain::dto::SettingsForm;
+use adomap_lib::domain::error::{AppError, ErrorCode};
 use adomap_lib::domain::profile::{DependencyLink, Detection, NoteSeverity, Profile};
 use adomap_lib::domain::secret::Secret;
-use adomap_lib::domain::settings::{Connection, ProjectOverlay, Target};
+use adomap_lib::domain::settings::{
+    is_provisional_id, Connection, ProfileSource, ProjectEntry, ProjectOverlay, Settings, Target,
+};
 use adomap_lib::domain::work_item::{Dependency, StateCategory};
 use adomap_lib::infra::auth::DefaultAuthFactory;
 use adomap_lib::infra::azure_devops::AzureDevOpsSource;
+use adomap_lib::infra::file_store::FileStore;
 use adomap_lib::infra::presets::BuiltinPresets;
+use adomap_lib::services::app_service::AppService;
 use adomap_lib::services::ports::{
-    AuthFactory, Authenticator, PresetCatalog, ProcessSource, ProjectSource, WorkItemSource,
+    AuthFactory, Authenticator, PresetCatalog, ProcessSource, ProjectSource, SecretStore,
+    WorkItemSource,
 };
 use adomap_mock::{MockServer, Options, SCENARIO};
 use serde_json::Value;
@@ -618,4 +624,116 @@ async fn projects_with_their_process_and_teams() {
         .unwrap_err();
     assert_eq!(missing.code, ErrorCode::NotFound, "{missing}");
     assert!(mock.requests().iter().all(|r| r.method == "GET"));
+}
+
+/// Tokens in memory: the e2e tests never touch the OS keyring.
+#[derive(Default)]
+struct MemSecrets(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+impl SecretStore for MemSecrets {
+    fn get(&self, key: &str) -> Result<Option<Secret>, AppError> {
+        Ok(self.0.lock().unwrap().get(key).map(Secret::new))
+    }
+    fn set(&self, key: &str, token: &str) -> Result<(), AppError> {
+        self.0.lock().unwrap().insert(key.into(), token.into());
+        Ok(())
+    }
+    fn delete(&self, key: &str) -> Result<(), AppError> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+
+/// Settings with `name` added in front, typed in by name (no GUID, no process yet) and active.
+fn with_project(settings: Settings, name: &str) -> SettingsForm {
+    let mut settings = settings;
+    settings.projects.insert(
+        0,
+        ProjectEntry {
+            id: String::new(),
+            name: name.into(),
+            team: String::new(),
+            profile_id: None,
+            process_template_id: String::new(),
+            overlay: ProjectOverlay::default(),
+        },
+    );
+    settings.active_project = None;
+    SettingsForm {
+        settings,
+        token: String::new(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn projects_on_one_process_share_its_profile() {
+    let mock = mock(Options::default()).await;
+    let sc = scenario();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppService::new(
+        AzureDevOpsSource,
+        DefaultAuthFactory,
+        MemSecrets::default(),
+        FileStore::new(dir.path().to_path_buf()),
+        BuiltinPresets,
+    );
+    let target = settings(&mock);
+    let first = Settings {
+        connection: target.connection.clone(),
+        ..Settings::default()
+    };
+    let mut form = with_project(first, s(&sc["project"]));
+    form.token = PAT.into();
+    app.save_settings(form).unwrap();
+    let state = app.load_state();
+    assert!(is_provisional_id(
+        &state.settings.unwrap().active().unwrap().id
+    ));
+
+    // Detection learns the project's GUID and process; the saved profile is that process's.
+    let detected = app.detect_profile().await.unwrap();
+    let snap = app.save_profile(detected.profile, None, None).unwrap();
+    let settings_now = snap.settings.unwrap();
+    let atlas = settings_now.active().unwrap().clone();
+    assert!(!is_provisional_id(&atlas.id));
+    let agile = s(&sc["process"]["id"]).to_lowercase();
+    assert_eq!(atlas.process_template_id, agile);
+    let shared = snap.profile.unwrap();
+    assert_eq!(shared.process_template_id, agile);
+    app.refresh().await.unwrap();
+
+    // A second project on the same process: once its process is learnt, it shares the profile.
+    let borealis = s(&sc["otherProjects"][0]["name"]);
+    let snap = app
+        .save_settings(with_project(settings_now.clone(), borealis))
+        .unwrap();
+    assert_eq!(snap.profile_source, Some(ProfileSource::CollectionDefault));
+    // The mock serves work items of its first project only: the fetch fails, the lookup stays.
+    let _ = app.refresh().await;
+    let snap = app.load_state();
+    assert_eq!(snap.profile.as_ref().unwrap().id, shared.id);
+    assert_eq!(snap.profile_source, Some(ProfileSource::ProcessDefault));
+    let shared_by = &snap
+        .profiles
+        .iter()
+        .find(|p| p.id == shared.id)
+        .unwrap()
+        .projects;
+    assert_eq!(shared_by.len(), 2);
+
+    // A project on another process falls back to the collection default.
+    let cygnus = s(&sc["otherProjects"][1]["name"]);
+    app.save_settings(with_project(snap.settings.unwrap(), cygnus))
+        .unwrap();
+    let _ = app.refresh().await;
+    let snap = app.load_state();
+    let entry = snap.settings.as_ref().unwrap().active().unwrap();
+    assert!(!is_provisional_id(&entry.id));
+    assert!(!entry.process_template_id.is_empty());
+    assert_ne!(entry.process_template_id, agile);
+    assert_eq!(snap.profile_source, Some(ProfileSource::CollectionDefault));
+    assert!(mock
+        .requests()
+        .iter()
+        .all(|r| r.method != "PATCH" && r.method != "PUT" && r.method != "DELETE"));
 }

@@ -10,7 +10,8 @@ use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::profile::{new_profile_id, Detection, Profile};
 use crate::domain::secret::Secret;
 use crate::domain::settings::{
-    resolve_profile, AuthKind, ProfileSource, ProjectEntry, ProjectOverlay, Settings,
+    is_provisional_id, is_valid_id, resolve_profile, AuthKind, ProfileSource, ProjectEntry,
+    ProjectOverlay, Settings,
 };
 use crate::services::ports::{
     AuthFactory, Authenticator, CacheStore, PresetCatalog, ProcessSource, ProfileStore,
@@ -202,18 +203,76 @@ where
         }
     }
 
-    /// Fetches the active project with its profile and overlay. Never detects.
+    /// The active project's GUID and process template id, learnt from the server's project
+    /// list (matched by name, any case) while either is unknown: the entry takes the GUID,
+    /// `active_project` follows, the provisional cache file is dropped, and the settings are
+    /// saved. So the project's process default applies from now on. Best effort: if the list
+    /// fails or does not name the project, nothing changes and the next call tries again.
+    async fn learn_active(&self, settings: Settings, auth: &dyn Authenticator) -> Settings {
+        let Some(project) = settings.active() else {
+            return settings;
+        };
+        if !is_provisional_id(&project.id) && !project.process_template_id.is_empty() {
+            return settings;
+        }
+        let Ok(list) = self.source.list_projects(&settings.connection, auth).await else {
+            return settings;
+        };
+        let name = project.name.to_lowercase();
+        let Some(info) = list.iter().find(|p| p.name.to_lowercase() == name) else {
+            return settings;
+        };
+        // Applied to the settings as saved now: reading the token may have changed them.
+        let Some(mut fresh) = SettingsStore::load(&self.files) else {
+            return settings;
+        };
+        let old_id = project.id.clone();
+        let guid = info.id.to_ascii_lowercase();
+        let take_guid = is_provisional_id(&old_id)
+            && is_valid_id(&guid)
+            && !fresh.projects.iter().any(|p| p.id == guid);
+        let Some(entry) = fresh.projects.iter_mut().find(|p| p.id == old_id) else {
+            return settings;
+        };
+        let template = info.process_template_id.to_ascii_lowercase();
+        let learnt_template = entry.process_template_id.is_empty() && !template.is_empty();
+        if learnt_template {
+            entry.process_template_id = template;
+        }
+        if take_guid {
+            entry.id = guid.clone();
+            if fresh.active_project.as_deref() == Some(old_id.as_str()) {
+                fresh.active_project = Some(guid);
+            }
+        }
+        if !learnt_template && !take_guid {
+            return settings;
+        }
+        if SettingsStore::save(&self.files, &fresh).is_err() {
+            return settings;
+        }
+        if take_guid {
+            CacheStore::clear(&self.files, &old_id);
+        }
+        fresh
+    }
+
+    /// Fetches the active project with its profile and overlay. Never detects. First learns
+    /// the project's GUID and process if they are unknown (`learn_active`).
     pub async fn refresh(&self) -> Result<Refreshed, AppError> {
         let settings = self.settings()?;
-        let project = active(&settings)?;
-        let (profile, _) = resolve(&settings, project, &ProfileStore::list(&self.files))
-            .ok_or_else(|| {
-                AppError::new(
-                    ErrorCode::NoProfile,
-                    "No process profile yet: detect it or load a preset.",
-                )
-            })?;
+        let profiles = ProfileStore::list(&self.files);
+        let no_profile = || {
+            AppError::new(
+                ErrorCode::NoProfile,
+                "No process profile yet: detect it or load a preset.",
+            )
+        };
+        resolve(&settings, active(&settings)?, &profiles).ok_or_else(no_profile)?;
         let auth = self.authenticator(&settings)?;
+        let settings = self.learn_active(settings, auth.as_ref()).await;
+        let project = active(&settings)?;
+        let (profile, _) = resolve(&settings, project, &profiles).ok_or_else(no_profile)?;
         let data = self
             .source
             .fetch_all(
@@ -238,20 +297,28 @@ where
         Ok(Refreshed { data, fetched_at })
     }
 
-    /// Detects the active project's process. The result is for review; it is not saved.
+    /// Detects the active project's process. The result is for review; it is not saved. First
+    /// learns the project's GUID and process if they are unknown (`learn_active`).
     pub async fn detect_profile(&self) -> Result<Detection, AppError> {
         let settings = self.settings()?;
-        let target = settings.target(active(&settings)?);
+        active(&settings)?;
         let auth = self.authenticator(&settings)?;
+        let settings = self.learn_active(settings, auth.as_ref()).await;
+        let target = settings.target(active(&settings)?);
         let presets = self.presets.presets();
         self.source.detect(&target, auth.as_ref(), &presets).await
     }
 
     /// Saves a process profile (detected, preset, imported or edited) and, if given, the
     /// overlay of one project: `project_id`, or the active project when `None`. A profile
-    /// without an id gets a new one. If the collection has no default profile yet, this one
-    /// becomes it. The caches of the projects using the profile, and of the project whose
-    /// overlay changed, were drawn with the old ones, so they are dropped.
+    /// without an id gets a new one, and takes that project's process template id if it names
+    /// none. A new profile (e.g. a fork of a shared one), or one saved for a project that had
+    /// none, is pinned on that project; an edited profile the project already follows (e.g. a
+    /// shared default) is not. A profile with a process template id becomes the default of that
+    /// process if it has none, so the next project on it reuses the profile. If the collection
+    /// has no default profile yet, this one becomes it. The caches of the projects using the
+    /// profile, and of the project whose overlay changed, were drawn with the old ones, so they
+    /// are dropped.
     pub fn save_profile(
         &self,
         mut profile: Profile,
@@ -260,37 +327,69 @@ where
     ) -> Result<AppSnapshot, AppError> {
         profile.validate()?;
         let mut settings = SettingsStore::load(&self.files);
-        let mut changed_overlay = None;
-        if let Some(overlay) = overlay {
+        let target = match (settings.as_ref(), project_id) {
+            (None, _) => None,
+            (Some(s), Some(id)) => Some(
+                s.projects
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or_else(|| invalid("This project is not tracked."))?,
+            ),
+            (Some(s), None) => s.active(),
+        };
+        if overlay.is_some() {
             let s = settings
-                .as_mut()
+                .as_ref()
                 .ok_or_else(|| invalid("Settings are not configured yet."))?;
-            let id = match project_id {
-                Some(id) => id,
-                None => active(s)?.id.clone(),
-            };
-            let p = s
-                .projects
-                .iter_mut()
-                .find(|p| p.id == id)
-                .ok_or_else(|| invalid("This project is not tracked."))?;
-            p.overlay = overlay;
-            changed_overlay = Some(id);
+            if target.is_none() {
+                active(s)?;
+            }
         }
         let mut profiles = ProfileStore::list(&self.files);
-        if profile.id.is_empty() {
+        let is_new = profile.id.is_empty();
+        // Decided before the save: whether the project had a profile at all.
+        let pin = target
+            .filter(|p| {
+                is_new
+                    || settings
+                        .as_ref()
+                        .is_some_and(|s| resolve(s, p, &profiles).is_none())
+            })
+            .map(|p| p.id.clone());
+        let target_id = target.map(|p| p.id.clone());
+        if is_new {
             let taken: Vec<&str> = profiles.iter().map(|p| p.id.as_str()).collect();
             profile.id = new_profile_id(&profile.name, &taken);
+            // A new profile (detected, preset, imported) is for the process of the project it
+            // is saved for, when that is known and the profile names none.
+            if profile.process_template_id.is_empty() {
+                if let Some(p) = target {
+                    profile.process_template_id = p.process_template_id.clone();
+                }
+            }
         }
         ProfileStore::save(&self.files, &profile)?;
         profiles.retain(|p| p.id != profile.id);
         profiles.push(profile.clone());
+        let changed_overlay = overlay.is_some().then(|| target_id.clone()).flatten();
         if let Some(s) = settings.as_mut() {
-            let has_default = s
-                .default_profile_id
-                .as_ref()
-                .is_some_and(|d| profiles.iter().any(|p| &p.id == d));
-            if !has_default {
+            for p in s.projects.iter_mut() {
+                if changed_overlay.as_ref() == Some(&p.id) {
+                    if let Some(o) = &overlay {
+                        p.overlay = o.clone();
+                    }
+                }
+                if pin.as_ref() == Some(&p.id) {
+                    p.profile_id = Some(profile.id.clone());
+                }
+            }
+            let exists = |id: &String| profiles.iter().any(|p| &p.id == id);
+            let template = &profile.process_template_id;
+            if !template.is_empty() && !s.process_defaults.get(template).is_some_and(exists) {
+                s.process_defaults
+                    .insert(template.clone(), profile.id.clone());
+            }
+            if !s.default_profile_id.as_ref().is_some_and(exists) {
                 s.default_profile_id = Some(profile.id.clone());
             }
             SettingsStore::save(&self.files, s)?;
@@ -329,12 +428,18 @@ where
     /// Saves the settings (normalised) and, if one was typed, the connection's token. A typed
     /// token replaces a 0.3 token not moved yet, which is then deleted. The 0.3 key is kept
     /// only while the connection stays the same, never taken from the form. The cache of a
-    /// project that is no longer tracked, or whose overlay changed, is dropped.
+    /// project that is no longer tracked, whose overlay changed, or whose profile changed (a
+    /// new pin, process default or collection default), is dropped.
     pub fn save_settings(&self, form: SettingsForm) -> Result<AppSnapshot, AppError> {
         let mut settings = form.settings.normalized().map_err(invalid)?;
         {
             let _guard = self.lock_tokens();
             let old = SettingsStore::load(&self.files);
+            let profiles = ProfileStore::list(&self.files);
+            let uses = |s: &Settings, p: &ProjectEntry| {
+                resolve_profile(s, p, |id| profiles.iter().any(|x| x.id == id))
+                    .map(|r| r.profile_id)
+            };
             settings.legacy_keyring_account = old
                 .as_ref()
                 .filter(|o| {
@@ -353,9 +458,12 @@ where
                 }
             }
             SettingsStore::save(&self.files, &settings)?;
-            for p in old.iter().flat_map(|o| &o.projects) {
+            for (o, p) in old
+                .iter()
+                .flat_map(|o| o.projects.iter().map(move |p| (o, p)))
+            {
                 let kept = settings.projects.iter().find(|n| n.id == p.id);
-                if kept.is_none_or(|n| n.overlay != p.overlay) {
+                if kept.is_none_or(|n| n.overlay != p.overlay || uses(&settings, n) != uses(o, p)) {
                     CacheStore::clear(&self.files, &p.id);
                 }
             }
@@ -607,8 +715,15 @@ mod tests {
         assert_eq!(settings.active().unwrap().name, "Demo");
         let detected = app.detect_profile().await.unwrap();
         let snap = app.save_profile(detected.profile, None, None).unwrap();
-        assert_eq!(snap.profile_source, Some(ProfileSource::CollectionDefault));
+        // A new profile is pinned on the project it was saved for, and is the collection default.
+        assert_eq!(snap.profile_source, Some(ProfileSource::Pinned));
         assert_eq!(snap.profiles.len(), 1);
+        let saved = snap.settings.unwrap();
+        assert_eq!(
+            saved.active().unwrap().profile_id,
+            Some(snap.profiles[0].id.clone())
+        );
+        assert_eq!(saved.default_profile_id, Some(snap.profiles[0].id.clone()));
         assert_eq!(
             snap.profiles[0].projects,
             vec![settings.active_project.unwrap()]
@@ -652,6 +767,10 @@ mod tests {
             .profile
             .unwrap();
         app.refresh().await.unwrap();
+        // The project follows the collection default instead of a pin.
+        for p in &mut mem.settings.borrow_mut().as_mut().unwrap().projects {
+            p.profile_id = None;
+        }
         let overlay = ProjectOverlay {
             wiql_filter: "[x] = 1".into(),
             ..ProjectOverlay::default()
@@ -661,8 +780,104 @@ mod tests {
             .unwrap();
         assert_eq!(snap.profiles.len(), 1);
         assert_eq!(snap.profile.unwrap().id, saved.id);
-        assert_eq!(snap.settings.unwrap().active().unwrap().overlay, overlay);
+        // Editing the shared default does not pin it.
+        assert_eq!(snap.profile_source, Some(ProfileSource::CollectionDefault));
+        let project = snap.settings.unwrap().active().unwrap().clone();
+        assert_eq!((project.overlay, project.profile_id), (overlay, None));
         assert!(snap.data.is_none(), "the cache is dropped");
+    }
+
+    /// Projects `a` and `b` on process `t1`, `c` on process `t2`; `a` is active.
+    fn three_projects() -> SettingsForm {
+        let mut f = form("secret");
+        let entry = |id: &str, template: &str| ProjectEntry {
+            id: id.into(),
+            name: id.into(),
+            team: String::new(),
+            profile_id: None,
+            process_template_id: template.into(),
+            overlay: ProjectOverlay::default(),
+        };
+        f.settings.projects = vec![entry("a", "t1"), entry("b", "t1"), entry("c", "t2")];
+        f.settings.active_project = Some("a".into());
+        f
+    }
+
+    #[test]
+    fn a_profile_is_shared_by_process_and_a_fork_is_pinned() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(three_projects()).unwrap();
+        let snap = app.save_profile(profile(), None, None).unwrap();
+        let shared = snap.profile.unwrap();
+        assert_eq!(shared.process_template_id, "t1");
+        let s = snap.settings.unwrap();
+        assert_eq!(s.process_defaults.get("t1"), Some(&shared.id));
+        // `b` reuses it by process; `c` (another process) falls back to the collection default.
+        assert_eq!(snap.profiles[0].projects, vec!["a", "b", "c"]);
+        let source = |s: &Settings, id: &str| {
+            let p = s.projects.iter().find(|p| p.id == id).unwrap();
+            resolve(s, p, &ProfileStore::list(&Fake(&mem))).map(|(r, src)| (r.id, src))
+        };
+        assert_eq!(
+            source(&s, "b"),
+            Some((shared.id.clone(), ProfileSource::ProcessDefault))
+        );
+        assert_eq!(
+            source(&s, "c"),
+            Some((shared.id.clone(), ProfileSource::CollectionDefault))
+        );
+        // Forking it for `b` pins the copy on `b` only; `t1` keeps its default.
+        let fork = Profile {
+            id: String::new(),
+            name: "Fork".into(),
+            ..shared.clone()
+        };
+        let snap = app.save_profile(fork, None, Some("b".into())).unwrap();
+        let s = snap.settings.unwrap();
+        let (fork_id, src) = source(&s, "b").unwrap();
+        assert_ne!(fork_id, shared.id);
+        assert_eq!(src, ProfileSource::Pinned);
+        assert_eq!(s.process_defaults.get("t1"), Some(&shared.id));
+        assert_eq!(source(&s, "a").unwrap().0, shared.id);
+    }
+
+    #[tokio::test]
+    async fn a_new_collection_default_drops_the_caches_drawn_with_the_old_one() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(three_projects()).unwrap();
+        let first = app
+            .save_profile(profile(), None, None)
+            .unwrap()
+            .profile
+            .unwrap();
+        // Saved for `c` (not active): pinned there.
+        let s = app
+            .save_profile(profile(), None, Some("c".into()))
+            .unwrap()
+            .settings
+            .unwrap();
+        let other_id = s.projects[2].profile_id.clone().unwrap();
+        // `c` follows the collection default (`first`): no pin, no process default.
+        let mut form = three_projects();
+        form.settings = app.load_state().settings.unwrap();
+        form.token = String::new();
+        form.settings.projects[2].profile_id = None;
+        form.settings.process_defaults.clear();
+        app.save_settings(form.clone()).unwrap();
+        app.refresh().await.unwrap();
+        assert!(mem.cache.borrow().contains_key("a"));
+        form.settings.active_project = Some("c".into());
+        app.save_settings(form.clone()).unwrap();
+        app.refresh().await.unwrap();
+        // The default changes: `c` follows it, `a` is pinned and keeps its cache.
+        form.settings.default_profile_id = Some(other_id.clone());
+        let snap = app.save_settings(form).unwrap();
+        assert_ne!(first.id, other_id);
+        assert_eq!(snap.profile.unwrap().id, other_id);
+        assert!(snap.data.is_none());
+        assert!(mem.cache.borrow().contains_key("a"));
     }
 
     #[tokio::test]
