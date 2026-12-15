@@ -312,28 +312,44 @@ fn redact_schemes(text: &str) -> String {
         let boundary = i == 0 || !text[..i].ends_with(|c: char| c.is_ascii_alphanumeric());
         let rest = &lower[i..];
         if boundary && rest.starts_with("authorization") {
-            // Header name: drop everything up to the end of the line.
+            // Header name, in any form (`Authorization:`, `authorization_header=`, a JSON
+            // key, prose): drop everything up to the end of the line.
             out.push_str("Authorization: <redacted>");
             i = run_end(i, &|c| matches!(c, '\n' | '\r'));
             continue;
         }
-        if boundary {
-            if let Some(scheme) = SCHEMES
-                .iter()
-                .find(|s| rest.starts_with(*s) && rest[s.len()..].starts_with([' ', '\t']))
-            {
+        // Percent-encoded (`Basic%20…`, `…%20Basic%20…`): the scheme and the credential
+        // end at a blank, a quote or the next query parameter.
+        let encoded = |s: &str| rest[s.len()..].starts_with("%20");
+        if boundary || lower[..i].ends_with("%20") {
+            if let Some(scheme) = SCHEMES.iter().find(|s| {
+                rest.starts_with(*s) && (rest[s.len()..].starts_with([' ', '\t']) || encoded(s))
+            }) {
                 // Everything up to the next blank or quote is the credential, whatever it
                 // looks like.
                 let after = i + scheme.len();
-                let start = after
-                    + (text[after..].len() - text[after..].trim_start_matches([' ', '\t']).len());
+                let start = if encoded(scheme) {
+                    after + 3
+                } else {
+                    after
+                        + (text[after..].len()
+                            - text[after..].trim_start_matches([' ', '\t']).len())
+                };
                 out.push_str(&text[i..start]);
                 out.push_str("<redacted>");
-                i = run_end(start, &|c| {
-                    c.is_whitespace() || matches!(c, '"' | '\'' | '`')
-                });
+                i = if encoded(scheme) {
+                    run_end(start, &|c| {
+                        c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '&' | '#')
+                    })
+                } else {
+                    run_end(start, &|c| {
+                        c.is_whitespace() || matches!(c, '"' | '\'' | '`')
+                    })
+                };
                 continue;
             }
+        }
+        if boundary {
             if let Some(key) = KEYS.iter().find(|k| rest.starts_with(*k)) {
                 let start = i + key.len();
                 out.push_str(&text[i..start]);
@@ -408,7 +424,9 @@ fn server_message(body: &[u8]) -> Option<String> {
 
 /// The secret strings in an `Authorization` value that was sent: the whole value, the
 /// credential after the scheme and, for `Basic`, the decoded `user:password` and the
-/// password alone (a PAT). A server may echo any of them back bare in an error message.
+/// password alone (a PAT); each also percent-encoded (upper and lower case hex, and a space
+/// as `+`). A server may echo any of them back, bare in an error message or encoded in a URL
+/// or header.
 fn sent_secrets(header: &Secret) -> Vec<String> {
     let value = header.expose().trim();
     let mut out = vec![value.to_string()];
@@ -428,11 +446,32 @@ fn sent_secrets(header: &Secret) -> Vec<String> {
             }
         }
     }
+    let encoded: Vec<String> = out
+        .iter()
+        .flat_map(|s| {
+            let upper = percent_encode(s, true);
+            [upper.replace("%20", "+"), percent_encode(s, false), upper]
+        })
+        .collect();
+    out.extend(encoded);
     out.retain(|s| !s.is_empty());
     // Longest first, so a value is not left half-replaced by a shorter one inside it.
     out.sort_by_key(|s| std::cmp::Reverse(s.len()));
     out.dedup();
     out
+}
+
+/// `s` percent-encoded: every byte but the unreserved characters, as `%XX`.
+fn percent_encode(s: &str, upper: bool) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ if upper => format!("%{b:02X}"),
+            _ => format!("%{b:02x}"),
+        })
+        .collect()
 }
 
 /// `err` with every sent secret removed from its message. `sent`: each `Authorization`
@@ -745,6 +784,37 @@ mod tests {
                 "header authorization=Negotiate YIIabc",
                 "header Authorization: <redacted>",
             ),
+            // Any text after the word: the rest of the line goes.
+            (
+                "  \"System.Description\": \"Authorization flow for the app\",\n  \"x\": 1",
+                "  \"System.Description\": \"Authorization: <redacted>\n  \"x\": 1",
+            ),
+            (
+                "Invalid Authorization header value s3cret",
+                "Invalid Authorization: <redacted>",
+            ),
+            ("Authorization header: s3cret", "Authorization: <redacted>"),
+            (
+                "Authorization -> s3cret\nnext",
+                "Authorization: <redacted>\nnext",
+            ),
+            ("authorization_header=s3cret", "Authorization: <redacted>"),
+            (
+                "{\\\"Authorization\\\":\\\"s3cret\\\"}",
+                "{\\\"Authorization: <redacted>",
+            ),
+            (
+                "h=Authorization%3A%20Basic%20czNjcmV0",
+                "h=Authorization: <redacted>",
+            ),
+            (
+                "a?h=Basic%20czNjcmV0&x=1 b%20Bearer%20czNjcmV0 c",
+                "a?h=Basic%20<redacted>&x=1 b%20Bearer%20<redacted> c",
+            ),
+            (
+                "{\"authorization\": \"OmFiYw==\"}",
+                "{\"Authorization: <redacted>",
+            ),
             ("sent Basic OmFiYw== to it", "sent Basic <redacted> to it"),
             ("Bearer eyJhbGciOiJIUzI1NiJ9.x.y", "Bearer <redacted>"),
             ("NTLM TlRMTVNTUAABAAAAB4IIog==", "NTLM <redacted>"),
@@ -779,5 +849,15 @@ mod tests {
         .unwrap_err()
         .message;
         assert!(!message.contains("OmFiYw"), "{message}");
+        // Echoes of a sent credential, percent-encoded too, are removed.
+        let sent = [Secret::new("Basic OjErYS9i")]; // `:1+a/b`
+        let err = AppError::new(
+            ErrorCode::Auth,
+            "a Basic%20OjErYS9i b OjErYS9i c %3A1%2Ba%2Fb d %3a1%2ba%2fb e 1+a/b f 1%2Ba%2Fb",
+        );
+        assert_eq!(
+            scrub_sent(err, &sent).message,
+            "a <redacted> b <redacted> c <redacted> d <redacted> e <redacted> f <redacted>"
+        );
     }
 }

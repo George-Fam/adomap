@@ -299,6 +299,10 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       return bridgeCall(() => bridge.list_teams(s, projectId, getToken), isTeamList, 'team list');
     },
 
+    async revealTrace(): Promise<null> {
+      throw fail('not_implemented', 'Diagnose traces are available in the desktop app only.');
+    },
+
     // No-op: the host owns the token and the page never holds one.
     async clearToken() {
       return snapshot();

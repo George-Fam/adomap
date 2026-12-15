@@ -18,6 +18,7 @@ const api = {
   listProjects: vi.fn(),
   listTeams: vi.fn(),
   openItem: vi.fn(),
+  revealTrace: vi.fn(),
 } satisfies Client;
 
 const snap = (over: Partial<AppSnapshot> = {}): AppSnapshot => ({

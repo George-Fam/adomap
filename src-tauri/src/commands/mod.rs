@@ -6,6 +6,7 @@ use crate::domain::dto::{AppSnapshot, ProjectInfo, Refreshed, SettingsForm, Team
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::settings::ProjectOverlay;
+use crate::services::trace_file::TraceFile;
 use crate::App;
 
 #[tauri::command]
@@ -85,4 +86,14 @@ pub fn open_item(id: u32, handle: AppHandle, app: State<'_, App>) -> Result<(), 
         .opener()
         .open_url(url, None::<&str>)
         .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not open the browser."))
+}
+
+/// Shows this session's diagnose trace in the file manager. Fails with `not_found` until a
+/// request was traced.
+#[tauri::command]
+pub fn reveal_trace(handle: AppHandle, file: State<'_, TraceFile>) -> Result<(), AppError> {
+    handle
+        .opener()
+        .reveal_item_in_dir(file.existing()?)
+        .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not show the trace file."))
 }

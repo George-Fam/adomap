@@ -11,6 +11,7 @@ const COMMANDS: &[&str] = &[
     "list_teams",
     "clear_token",
     "open_item",
+    "reveal_trace",
 ];
 
 fn main() {

@@ -37,6 +37,8 @@ export interface Client {
   listTeams(projectId: string): Promise<TeamInfo[]>;
   clearToken(): Promise<AppSnapshot>;
   openItem(id: number): Promise<null>;
+  /** Shows this session's diagnose trace in the file manager. Desktop only. */
+  revealTrace(): Promise<null>;
 }
 
 /** A structured `AppError` is kept; anything else is wrapped as `unexpected`. */
