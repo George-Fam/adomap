@@ -9,17 +9,16 @@
 //!   401 one more fresh token and one retry, then `ErrorCode::Auth`. The token lives only for
 //!   the request; every value sent is scrubbed from the error (`scrub_sent`).
 //! - `api-version`: `connection.api_version`, probing downward (7.1, 7.0, 6.0, 5.0) when the
-//!   server rejects it, decided once per transport. Same semantics as the desktop transport.
+//!   server rejects it, decided once per transport: `request::execute` (core), shared with the
+//!   desktop transport. Only the send loop (`SendAuthenticated`) is this module's.
 //! - Redirects: never followed (`redirect: "manual"`); the opaque answer is an error.
 //! - Origin: in a page, the server must be the page's own origin (`PageOrigin`), checked when
 //!   the transport is built, so a foreign `server_url` gets no token and no request. The
 //!   browser also sends with `mode: "same-origin"`.
 use std::future::Future;
-use std::sync::Mutex;
 
 use adomap_core::azure_devops::request::{
-    api_url, is_version_error, map_status, next_version, proves_version, scrub_sent,
-    with_api_version, AllowedRequest, Roots,
+    self, AllowedRequest, ApiVersion, Roots, SendAuthenticated,
 };
 use adomap_core::azure_devops::transport::{MaybeSend, MaybeSync, PostEndpoint, Scope, Transport};
 use adomap_core::domain::error::{AppError, ErrorCode};
@@ -98,9 +97,7 @@ pub fn check_page_origin(roots: &Roots, page: PageOrigin<'_>) -> Result<(), AppE
 pub struct FetchTransport<B> {
     backend: B,
     roots: Roots,
-    configured_version: String,
-    /// `api-version` the server accepted, once known.
-    decided_version: Mutex<Option<String>>,
+    version: ApiVersion,
 }
 
 impl<B: Backend> FetchTransport<B> {
@@ -110,71 +107,18 @@ impl<B: Backend> FetchTransport<B> {
         Ok(FetchTransport {
             backend,
             roots,
-            configured_version: target.connection.api_version.trim().to_string(),
-            decided_version: Mutex::new(None),
+            version: ApiVersion::new(&target.connection),
         })
     }
+}
 
-    fn decided(&self) -> Option<String> {
-        self.decided_version
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+impl<B: Backend> SendAuthenticated for FetchTransport<B> {
+    fn roots(&self) -> &Roots {
+        &self.roots
     }
 
-    fn decide(&self, version: &str) {
-        let mut guard = self
-            .decided_version
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        if guard.is_none() {
-            *guard = Some(version.to_string());
-        }
-    }
-
-    /// Sends with the `api-version` probe. `url` has no `api-version` yet. Every
-    /// `Authorization` value sent is removed from the error, should the server echo it back.
-    pub(crate) async fn execute(
-        &self,
-        method: &str,
-        url: Url,
-        body: Option<&[u8]>,
-    ) -> Result<Vec<u8>, AppError> {
-        let mut sent = Vec::new();
-        let result = self.execute_probing(method, url, body, &mut sent).await;
-        result.map_err(|e| scrub_sent(e, &sent))
-    }
-
-    async fn execute_probing(
-        &self,
-        method: &str,
-        url: Url,
-        body: Option<&[u8]>,
-        sent: &mut Vec<Secret>,
-    ) -> Result<Vec<u8>, AppError> {
-        let decided = self.decided();
-        let probing = decided.is_none();
-        let mut version = decided.unwrap_or_else(|| self.configured_version.clone());
-        loop {
-            let full = with_api_version(&url, &version);
-            let (status, bytes) = self.send_authenticated(method, full, body, sent).await?;
-            if is_version_error(status, &bytes) {
-                if probing {
-                    if let Some(lower) = next_version(&version) {
-                        version = lower.to_string();
-                        continue;
-                    }
-                }
-                return Err(AppError::new(
-                    ErrorCode::Unexpected,
-                    format!("The server does not accept REST API version {version} or any lower known version."),
-                ));
-            }
-            if probing && proves_version(status) {
-                self.decide(&version);
-            }
-            return map_status(status, bytes);
-        }
+    fn api_version(&self) -> &ApiVersion {
+        &self.version
     }
 
     /// One request: a fresh token, and one retry with another fresh token after a 401.
@@ -220,9 +164,7 @@ impl<B: Backend> Transport for FetchTransport<B> {
         resource: &str,
         query: &[(&str, &str)],
     ) -> Result<Vec<u8>, AppError> {
-        let root = self.roots.scope(scope)?;
-        let url = api_url(&root, resource, query)?;
-        self.execute("GET", url, None).await
+        request::get(self, scope, resource, query).await
     }
 
     async fn post(
@@ -230,11 +172,7 @@ impl<B: Backend> Transport for FetchTransport<B> {
         endpoint: PostEndpoint,
         body: &serde_json::Value,
     ) -> Result<Vec<u8>, AppError> {
-        let mut url = self.roots.collection().clone();
-        url.set_path(&self.roots.post_path(endpoint)?);
-        let body = serde_json::to_vec(body)
-            .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not encode the request."))?;
-        self.execute("POST", url, Some(&body)).await
+        request::post(self, endpoint, body).await
     }
 }
 
@@ -243,6 +181,7 @@ pub(crate) mod tests {
     use std::collections::VecDeque;
     use std::future::Future;
     use std::pin::pin;
+    use std::sync::Mutex;
     use std::task::{Context, Poll, Waker};
 
     use super::*;
@@ -334,15 +273,12 @@ pub(crate) mod tests {
     }
 
     pub fn target() -> Target {
-        Target {
-            connection: Connection {
-                server_url: "https://tfs.example.com/tfs".into(),
-                collection: "Default Collection".into(),
-                ..Connection::default()
-            },
-            project: "My Project".into(),
-            team: String::new(),
-        }
+        let connection = Connection {
+            server_url: "https://tfs.example.com/tfs".into(),
+            collection: "Default Collection".into(),
+            ..Connection::default()
+        };
+        Target::new(connection, "My Project")
     }
 
     const BASE: &str = "https://tfs.example.com/tfs/Default%20Collection";
@@ -431,7 +367,7 @@ pub(crate) mod tests {
             ),
         ];
         for (method, url) in refused {
-            let err = block_on(t.execute(method, url.clone(), None)).unwrap_err();
+            let err = block_on(request::execute(&t, method, url.clone(), None)).unwrap_err();
             assert_eq!(err.code, ErrorCode::Blocked, "{method} {url}");
         }
         assert!(fake.sent().is_empty());
@@ -497,7 +433,7 @@ pub(crate) mod tests {
         let t = FetchTransport::new(&target(), &fake, PAGE).unwrap();
         assert!(block_on(t.get(&Scope::Project, "wit/fields", &[])).is_err());
         block_on(t.get(&Scope::Project, "wit/fields", &[])).unwrap();
-        assert_eq!(t.decided().as_deref(), Some("7.0"));
+        assert_eq!(t.api_version().decided().as_deref(), Some("7.0"));
     }
 
     #[test]

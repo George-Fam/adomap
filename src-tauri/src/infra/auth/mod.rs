@@ -9,7 +9,7 @@ pub mod pat;
 #[cfg(windows)]
 mod sspi;
 
-use crate::domain::error::{AppError, ErrorCode};
+use crate::domain::error::AppError;
 use crate::domain::secret::Secret;
 use crate::domain::settings::{AuthKind, Connection};
 use crate::services::ports::{AuthFactory, Authenticator};
@@ -27,15 +27,7 @@ impl AuthFactory for DefaultAuthFactory {
         token: Option<Secret>,
     ) -> Result<Box<dyn Authenticator>, AppError> {
         match connection.auth {
-            AuthKind::Pat => {
-                let Some(token) = token else {
-                    return Err(AppError::new(
-                        ErrorCode::NoToken,
-                        "No personal access token is saved for this server.",
-                    ));
-                };
-                Ok(Box::new(PatAuthenticator::new(&token)?))
-            }
+            AuthKind::Pat => Ok(Box::new(PatAuthenticator::new(token.as_ref())?)),
             AuthKind::Windows => Ok(Box::new(NegotiateAuthenticator::new()?)),
         }
     }
@@ -44,6 +36,7 @@ impl AuthFactory for DefaultAuthFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::error::ErrorCode;
 
     #[test]
     fn pat_needs_a_token_and_windows_depends_on_the_platform() {

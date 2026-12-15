@@ -9,14 +9,13 @@ pub mod http;
 
 pub use adomap_core::azure_devops::{discovery, fetch, request, transport, wire};
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use crate::domain::dto::{ProjectInfo, TeamInfo};
 use crate::domain::error::AppError;
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::settings::{Connection, ProjectOverlay, Target};
 use crate::domain::work_item::Snapshot;
 use crate::services::ports::{Authenticator, ProcessSource, ProjectSource, WorkItemSource};
+use crate::services::unix_now;
 
 use self::http::HttpTransport;
 
@@ -77,12 +76,4 @@ impl ProjectSource for AzureDevOpsSource {
         let transport = HttpTransport::new(&Target::collection(connection), auth)?;
         discovery::list_teams(&transport, project_id).await
     }
-}
-
-/// The current time in Unix seconds; 0 if the clock is before 1970.
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }

@@ -15,11 +15,11 @@ use crate::domain::profile::Profile;
 use crate::domain::settings::{ProjectOverlay, Target};
 use crate::domain::work_item::{Dependency, Iteration, Snapshot, StateCategory, WorkItem};
 
-use super::transport::{PostEndpoint, Scope, Transport};
+use super::transport::{Scope, Transport};
+use super::wiql::{self, decode, quote as wiql_quote};
 use super::wire::WorkItem as WireItem;
-use super::wire::{BatchRequest, ClassificationNode, List, WiqlRequest, WiqlResponse};
+use super::wire::{BatchRequest, ClassificationNode};
 
-const BATCH_SIZE: usize = 200;
 const ITERATION_DEPTH: &str = "10";
 
 /// The items of `target`'s project that `profile` and `overlay` select, their links, and
@@ -45,17 +45,6 @@ pub async fn fetch_all<T: Transport>(
         iterations,
         warnings,
     })
-}
-
-fn server_error(what: &str, e: serde_json::Error) -> AppError {
-    AppError::new(
-        ErrorCode::Server,
-        format!("Unexpected {what} response from the server: {e}"),
-    )
-}
-
-fn wiql_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
 }
 
 /// `[name]` for a field reference name. A name holding a bracket could end the reference
@@ -191,12 +180,9 @@ async fn query_ids<T: Transport>(
     let Some(query) = build_wiql(profile, overlay)? else {
         return Ok(Vec::new());
     };
-    let body = serde_json::to_value(WiqlRequest { query }).map_err(|e| server_error("WIQL", e))?;
-    let bytes = transport
-        .post(PostEndpoint::Wiql, &body)
+    let resp = wiql::query(transport, query)
         .await
         .map_err(query_too_large)?;
-    let resp: WiqlResponse = serde_json::from_slice(&bytes).map_err(|e| server_error("WIQL", e))?;
     let mut seen = HashSet::new();
     Ok(resp
         .work_items
@@ -210,21 +196,13 @@ async fn fetch_batches<T: Transport>(
     transport: &T,
     ids: &[u32],
 ) -> Result<Vec<WireItem>, AppError> {
-    let mut out = Vec::with_capacity(ids.len());
-    for chunk in ids.chunks(BATCH_SIZE) {
-        let req = BatchRequest {
-            ids: chunk.to_vec(),
-            expand: "Relations".into(),
-            error_policy: "Omit".into(),
-        };
-        let body = serde_json::to_value(req).map_err(|e| server_error("batch", e))?;
-        let bytes = transport.post(PostEndpoint::WorkItemsBatch, &body).await?;
-        // With `errorPolicy: Omit` the server may answer `null` for an id it cannot return.
-        let list: List<Option<WireItem>> =
-            serde_json::from_slice(&bytes).map_err(|e| server_error("batch", e))?;
-        out.extend(list.value.into_iter().flatten());
-    }
-    Ok(out)
+    wiql::work_items(transport, ids, |ids| BatchRequest {
+        ids,
+        expand: Some("Relations".into()),
+        fields: None,
+        error_policy: "Omit".into(),
+    })
+    .await
 }
 
 fn str_field(item: &WireItem, name: &str) -> Option<String> {
@@ -377,8 +355,7 @@ async fn fetch_iterations<T: Transport>(transport: &T) -> Result<Vec<Iteration>,
             &[("$depth", ITERATION_DEPTH)],
         )
         .await?;
-    let root: ClassificationNode =
-        serde_json::from_slice(&bytes).map_err(|e| server_error("iterations", e))?;
+    let root: ClassificationNode = decode(&bytes, "wit/classificationnodes/Iterations")?;
     let mut out = Vec::new();
     for child in &root.children {
         flatten(child, &root.name, &mut out);
@@ -422,9 +399,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::domain::profile::{
-        DependencyLink, FieldMap, Level, LinkMap, ProfileOrigin, StateDef, TypeDef, PROFILE_FORMAT,
-    };
+    use crate::azure_devops::transport::PostEndpoint;
+    use crate::domain::profile::{DependencyLink, Level, LinkMap, StateDef, TypeDef};
+    use crate::domain::settings::Connection;
+    use crate::presets;
 
     type GetCall = (String, Vec<(String, String)>);
     type BatchFn = Box<dyn Fn(&[u32]) -> Value + Send + Sync>;
@@ -496,82 +474,74 @@ mod tests {
         }
     }
 
+    /// A built-in preset with this test's levels, types, links and field names.
     fn profile() -> Profile {
-        Profile {
-            format: PROFILE_FORMAT,
-            id: String::new(),
-            name: "Test".into(),
-            origin: ProfileOrigin::Edited,
-            process_template_id: String::new(),
-            levels: vec![
-                Level {
-                    name: "Top".into(),
-                    types: vec!["Big".into(), "Secret".into()],
-                },
-                Level {
-                    name: "Mid".into(),
-                    types: vec!["O'Neil".into()],
-                },
-            ],
-            types: vec![
-                TypeDef {
-                    name: "Big".into(),
-                    color: String::new(),
-                    states: vec![
-                        state("New", StateCategory::Proposed),
-                        state("Doing", StateCategory::InProgress),
-                    ],
-                },
-                TypeDef {
-                    name: "O'Neil".into(),
-                    color: String::new(),
-                    states: vec![state("Doing", StateCategory::InProgress)],
-                },
-            ],
-            hidden_types: vec!["Secret".into()],
-            hidden_states: vec!["Gone".into()],
-            links: LinkMap {
-                parent: "Rel.Parent".into(),
-                dependencies: vec![DependencyLink {
-                    forward: "Rel.Succ".into(),
-                    reverse: "Rel.Pred".into(),
-                }],
+        let mut p = presets::builtin().remove(0);
+        p.levels = vec![
+            Level {
+                name: "Top".into(),
+                types: vec!["Big".into(), "Secret".into()],
             },
-            fields: FieldMap {
-                id: "F.Id".into(),
-                project: "F.Project".into(),
-                title: "F.Title".into(),
-                item_type: "F.Type".into(),
-                state: "F.State".into(),
-                iteration: "F.Iter".into(),
-                tags: "F.Tags".into(),
-                assignee: "F.Who".into(),
-                priority: Some("F.Prio".into()),
-                points: Some("F.Pts".into()),
-                blocked_reason: Some("F.Why".into()),
-                external_owner: Some("F.Owner".into()),
-                changed_date: Some("F.Changed".into()),
-                state_change_date: Some("F.StateChanged".into()),
-                closed_date: Some("F.Closed".into()),
-                target_date: Some("F.Target".into()),
-                backlog_rank: None,
-                area_path: Some("F.Area".into()),
+            Level {
+                name: "Mid".into(),
+                types: vec!["O'Neil".into()],
             },
-            blocked_states: vec![],
-            dependency_types: vec![],
-        }
+        ];
+        p.types = vec![
+            TypeDef {
+                name: "Big".into(),
+                color: String::new(),
+                states: vec![
+                    state("New", StateCategory::Proposed),
+                    state("Doing", StateCategory::InProgress),
+                ],
+            },
+            TypeDef {
+                name: "O'Neil".into(),
+                color: String::new(),
+                states: vec![state("Doing", StateCategory::InProgress)],
+            },
+        ];
+        p.hidden_types = vec!["Secret".into()];
+        p.hidden_states = vec!["Gone".into()];
+        p.links = LinkMap {
+            parent: "Rel.Parent".into(),
+            dependencies: vec![DependencyLink {
+                forward: "Rel.Succ".into(),
+                reverse: "Rel.Pred".into(),
+            }],
+        };
+        p.blocked_states.clear();
+        p.dependency_types.clear();
+        let f = &mut p.fields;
+        f.id = "F.Id".into();
+        f.project = "F.Project".into();
+        f.title = "F.Title".into();
+        f.item_type = "F.Type".into();
+        f.state = "F.State".into();
+        f.iteration = "F.Iter".into();
+        f.tags = "F.Tags".into();
+        f.assignee = "F.Who".into();
+        f.priority = Some("F.Prio".into());
+        f.points = Some("F.Pts".into());
+        f.blocked_reason = Some("F.Why".into());
+        f.external_owner = Some("F.Owner".into());
+        f.changed_date = Some("F.Changed".into());
+        f.state_change_date = Some("F.StateChanged".into());
+        f.closed_date = Some("F.Closed".into());
+        f.target_date = Some("F.Target".into());
+        f.backlog_rank = None;
+        f.area_path = Some("F.Area".into());
+        p
     }
 
     fn target() -> Target {
-        Target {
-            connection: serde_json::from_value(json!({
-                "server_url": "https://devops.example.com/tfs",
-                "collection": "My Coll"
-            }))
-            .unwrap(),
-            project: "Atlas & Co".into(),
-            team: String::new(),
-        }
+        let connection = Connection {
+            server_url: "https://devops.example.com/tfs".into(),
+            collection: "My Coll".into(),
+            ..Connection::default()
+        };
+        Target::new(connection, "Atlas & Co")
     }
 
     fn rel(rel: &str, id: u32) -> Value {

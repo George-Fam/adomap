@@ -16,7 +16,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use futures::{future, stream, StreamExt, TryStreamExt};
 use serde::de::DeserializeOwned;
-use serde_json::json;
 
 use crate::domain::dto::{ProjectInfo, TeamInfo};
 use crate::domain::error::{AppError, ErrorCode};
@@ -25,16 +24,15 @@ use crate::domain::profile::{
     DependencyLink, Detection, DetectionNote, FieldMap, Level, LinkMap, NoteSeverity, Profile,
     ProfileOrigin, StateDef, TypeDef, PROFILE_FORMAT,
 };
-use crate::domain::settings::Target;
+use crate::domain::settings::{encode_segment, Target};
 use crate::domain::work_item::StateCategory;
 
-use super::transport::{PostEndpoint, Scope, Transport};
+use super::transport::{Scope, Transport};
+use super::wiql::{self, decode, quote as wiql_quote};
 use super::wire;
 
 /// Most parent links read to infer or cross-check levels.
 const LINK_SAMPLE_CAP: usize = 2000;
-/// `workitemsbatch` accepts at most 200 IDs.
-const BATCH_SIZE: usize = 200;
 /// `backlogFields.typeFields` role of the field the backlog uses as effort (points).
 const EFFORT_ROLE: &str = "Effort";
 /// `backlogFields.typeFields` role of the field that orders the backlog (rank).
@@ -303,29 +301,7 @@ async fn get_json<R: DeserializeOwned, T: Transport>(
     query: &[(&str, &str)],
 ) -> Result<R, AppError> {
     let body = transport.get(scope, resource, query).await?;
-    parse(&body, resource)
-}
-
-fn parse<R: DeserializeOwned>(body: &[u8], what: &str) -> Result<R, AppError> {
-    serde_json::from_slice(body).map_err(|e| {
-        AppError::new(
-            ErrorCode::Unexpected,
-            format!("Unexpected response from {what}: {e}"),
-        )
-    })
-}
-
-/// Percent-encodes one path segment (everything but RFC 3986 unreserved characters).
-fn encode_segment(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
+    decode(&body, resource)
 }
 
 fn parse_category(s: &str) -> Option<StateCategory> {
@@ -683,15 +659,12 @@ async fn sample_parent_pairs<T: Transport>(
     parent_opposite: Option<&str>,
 ) -> Result<(Vec<ParentPair>, usize), AppError> {
     let query = format!(
-        "SELECT [{id}] FROM WorkItemLinks WHERE [Source].[{project}] = @project AND [{WIQL_LINK_TYPE}] = '{link}' MODE (MustContain)",
+        "SELECT [{id}] FROM WorkItemLinks WHERE [Source].[{project}] = @project AND [{WIQL_LINK_TYPE}] = {link} MODE (MustContain)",
         id = fields.id,
         project = fields.project,
         link = wiql_quote(parent),
     );
-    let body = transport
-        .post(PostEndpoint::Wiql, &json!({ "query": query }))
-        .await?;
-    let wiql: wire::WiqlResponse = parse(&body, "wit/wiql")?;
+    let wiql = wiql::query(transport, query).await?;
     let mut links: Vec<(u32, u32)> = Vec::new();
     for r in &wiql.work_item_relations {
         let (Some(rel), Some(s), Some(t)) = (&r.rel, &r.source, &r.target) else {
@@ -712,19 +685,17 @@ async fn sample_parent_pairs<T: Transport>(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    let items = wiql::work_items(transport, &ids, |ids| wire::BatchRequest {
+        ids,
+        expand: None,
+        fields: Some(vec![fields.item_type.clone()]),
+        error_policy: "Omit".into(),
+    })
+    .await?;
     let mut type_of: BTreeMap<u32, String> = BTreeMap::new();
-    for chunk in ids.chunks(BATCH_SIZE) {
-        let body = transport
-            .post(
-                PostEndpoint::WorkItemsBatch,
-                &json!({ "ids": chunk, "fields": [fields.item_type], "errorPolicy": "Omit" }),
-            )
-            .await?;
-        let batch: wire::List<Option<wire::WorkItem>> = parse(&body, "wit/workitemsbatch")?;
-        for item in batch.value.into_iter().flatten() {
-            if let Some(t) = item.fields.get(&fields.item_type).and_then(|v| v.as_str()) {
-                type_of.insert(item.id, t.to_string());
-            }
+    for item in items {
+        if let Some(t) = item.fields.get(&fields.item_type).and_then(|v| v.as_str()) {
+            type_of.insert(item.id, t.to_string());
         }
     }
     let pairs = links
@@ -790,11 +761,6 @@ fn link_map(
         parent,
         dependencies,
     }
-}
-
-/// WIQL string literal content: single quotes doubled.
-fn wiql_quote(s: &str) -> String {
-    s.replace('\'', "''")
 }
 
 fn forward_names<'a>(pairs: impl IntoIterator<Item = &'a DependencyLink>) -> String {
@@ -879,13 +845,13 @@ async fn count_dependency_links<T: Transport>(
 ) -> Result<Vec<usize>, AppError> {
     let link_clause = candidates
         .iter()
-        .map(|d| format!("[{WIQL_LINK_TYPE}] = '{}'", wiql_quote(&d.forward)))
+        .map(|d| format!("[{WIQL_LINK_TYPE}] = {}", wiql_quote(&d.forward)))
         .collect::<Vec<_>>()
         .join(" OR ");
     let types: Vec<String> = levels
         .iter()
         .flat_map(|l| &l.types)
-        .map(|t| format!("'{}'", wiql_quote(t)))
+        .map(|t| wiql_quote(t))
         .collect();
     let type_clause = if types.is_empty() {
         String::new()
@@ -901,10 +867,7 @@ async fn count_dependency_links<T: Transport>(
         id = fields.id,
         project = fields.project,
     );
-    let body = transport
-        .post(PostEndpoint::Wiql, &json!({ "query": query }))
-        .await?;
-    let wiql: wire::WiqlResponse = parse(&body, "wit/wiql")?;
+    let wiql = wiql::query(transport, query).await?;
     let mut counts = vec![0; candidates.len()];
     for r in &wiql.work_item_relations {
         let (Some(rel), Some(_), Some(_)) = (&r.rel, &r.source, &r.target) else {
@@ -1282,9 +1245,11 @@ pub async fn list_teams<T: Transport>(
 mod tests {
     use std::collections::HashMap;
 
-    use serde_json::Value;
+    use serde_json::{json, Value};
 
     use super::*;
+    use crate::azure_devops::transport::PostEndpoint;
+    use crate::presets;
 
     // Synthetic process: Alpha > Beta > Gamma, Delta beside Gamma, Leaf below.
     const TYPE_FIELD: &str = "Ex.Type";
@@ -1389,16 +1354,15 @@ mod tests {
     const NOW: u64 = 1_700_000_000;
 
     fn target() -> Target {
-        Target {
-            connection: crate::domain::settings::Connection {
-                server_url: "https://ado.example.com/tfs".into(),
-                ..Default::default()
-            },
-            project: "Demo".into(),
-            team: String::new(),
-        }
+        let connection = crate::domain::settings::Connection {
+            server_url: "https://ado.example.com/tfs".into(),
+            ..Default::default()
+        };
+        Target::new(connection, "Demo")
     }
 
+    /// A built-in preset with this test's levels, types and links. Its system fields stay;
+    /// the type field and the optional fields the tests look at are the synthetic ones.
     fn preset(id: &str, levels: &[&[&str]], extra: &[&str], points: &str) -> Profile {
         let s = |x: &str| x.to_string();
         let names: Vec<&str> = levels
@@ -1406,59 +1370,42 @@ mod tests {
             .flat_map(|l| l.iter().copied())
             .chain(extra.iter().copied())
             .collect();
-        Profile {
-            format: PROFILE_FORMAT,
-            id: String::new(),
-            name: format!("{id} (preset)"),
-            origin: ProfileOrigin::Preset { id: s(id) },
-            process_template_id: String::new(),
-            levels: levels
-                .iter()
-                .map(|l| Level {
-                    name: l.join("+"),
-                    types: l.iter().map(|t| s(t)).collect(),
-                })
-                .collect(),
-            types: names
-                .iter()
-                .map(|n| TypeDef {
-                    name: s(n),
-                    color: String::new(),
-                    states: vec![],
-                })
-                .collect(),
-            hidden_types: vec![s("Leaf")],
-            hidden_states: vec![],
-            links: LinkMap {
-                parent: s(PARENT),
-                dependencies: vec![DependencyLink {
-                    forward: s("Ex.Links.After"),
-                    reverse: s("Ex.Links.Before"),
-                }],
-            },
-            fields: FieldMap {
-                id: s("Ex.Id"),
-                project: s("Ex.Project"),
-                title: s("Ex.Title"),
-                item_type: s(TYPE_FIELD),
-                state: s("Ex.State"),
-                iteration: s("Ex.Iteration"),
-                tags: s("Ex.Tags"),
-                assignee: s("Ex.Assignee"),
-                priority: Some(s("Ex.Priority")),
-                points: Some(s(points)),
-                blocked_reason: Some(s("Ex.Why")),
-                external_owner: Some(s("Ex.Owner")),
-                changed_date: Some(s("Ex.Changed")),
-                state_change_date: Some(s("Ex.StateChanged")),
-                closed_date: Some(s("Ex.Closed")),
-                target_date: Some(s("Ex.Target")),
-                backlog_rank: Some(s("Ex.Order")),
-                area_path: Some(s("Ex.Area")),
-            },
-            blocked_states: vec![],
-            dependency_types: vec![],
-        }
+        let mut p = presets::builtin().remove(0);
+        p.name = format!("{id} (preset)");
+        p.origin = ProfileOrigin::Preset { id: s(id) };
+        p.levels = levels
+            .iter()
+            .map(|l| Level {
+                name: l.join("+"),
+                types: l.iter().map(|t| s(t)).collect(),
+            })
+            .collect();
+        p.types = names
+            .iter()
+            .map(|n| TypeDef {
+                name: s(n),
+                color: String::new(),
+                states: vec![],
+            })
+            .collect();
+        p.hidden_types = vec![s("Leaf")];
+        p.hidden_states.clear();
+        p.links = LinkMap {
+            parent: s(PARENT),
+            dependencies: vec![DependencyLink {
+                forward: s("Ex.Links.After"),
+                reverse: s("Ex.Links.Before"),
+            }],
+        };
+        let f = &mut p.fields;
+        f.item_type = s(TYPE_FIELD);
+        f.points = Some(s(points));
+        f.blocked_reason = Some(s("Ex.Why"));
+        f.external_owner = Some(s("Ex.Owner"));
+        f.changed_date = Some(s("Ex.Changed"));
+        f.closed_date = Some(s("Ex.Closed"));
+        f.backlog_rank = Some(s("Ex.Order"));
+        p
     }
 
     fn presets() -> Vec<Profile> {
@@ -1475,15 +1422,16 @@ mod tests {
 
     fn base() -> FakeTransport {
         let state = |n: &str, c: &str| json!({ "name": n, "category": c, "color": "AAAAAA" });
+        let system = presets::builtin().remove(0).fields;
         let field_list: Vec<Value> = [
-            "Ex.Id",
-            "Ex.Project",
-            "Ex.Title",
+            system.id.as_str(),
+            &system.project,
+            &system.title,
             TYPE_FIELD,
-            "Ex.State",
-            "Ex.Iteration",
-            "Ex.Tags",
-            "Ex.Assignee",
+            &system.state,
+            &system.iteration,
+            &system.tags,
+            &system.assignee,
             "Ex.Size",
             "Ex.Effort",
             "Ex.Changed",

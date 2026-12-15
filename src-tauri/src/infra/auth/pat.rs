@@ -11,14 +11,14 @@ pub struct PatAuthenticator {
 }
 
 impl PatAuthenticator {
-    /// Fails with `NoToken` when the token is empty.
-    pub fn new(token: &Secret) -> Result<Self, AppError> {
-        if token.expose().trim().is_empty() {
+    /// Fails with `NoToken` when there is no token, or an empty one. The only check for it.
+    pub fn new(token: Option<&Secret>) -> Result<Self, AppError> {
+        let Some(token) = token.filter(|t| !t.expose().trim().is_empty()) else {
             return Err(AppError::new(
                 ErrorCode::NoToken,
                 "No personal access token is saved for this server.",
             ));
-        }
+        };
         let encoded = STANDARD.encode(format!(":{}", token.expose()));
         Ok(PatAuthenticator {
             header: Secret::new(format!("Basic {encoded}")),
@@ -51,7 +51,7 @@ mod tests {
 
     #[test]
     fn header_is_basic_with_empty_user_and_sent_once() {
-        let auth = PatAuthenticator::new(&Secret::new("abc")).unwrap();
+        let auth = PatAuthenticator::new(Some(&Secret::new("abc"))).unwrap();
         let mut exchange = auth.begin("tfs.example.com").unwrap();
         let first = exchange.next(None).unwrap().unwrap();
         // base64(":abc")
@@ -71,7 +71,9 @@ mod tests {
 
     #[test]
     fn empty_token_is_no_token() {
-        let err = PatAuthenticator::new(&Secret::new("  ")).err().unwrap();
+        let err = PatAuthenticator::new(Some(&Secret::new("  ")))
+            .err()
+            .unwrap();
         assert_eq!(err.code, ErrorCode::NoToken);
     }
 }

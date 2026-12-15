@@ -54,17 +54,14 @@ fn category(name: &str) -> StateCategory {
 
 fn settings(mock: &MockServer) -> Target {
     let sc = scenario();
-    Target {
-        connection: Connection {
-            server_url: mock.base_url.clone(),
-            collection: s(&sc["collection"]).into(),
-            api_version: "7.1".into(),
-            allow_http: mock.base_url.starts_with("http://"),
-            ..Connection::default()
-        },
-        project: s(&sc["project"]).into(),
-        team: String::new(),
-    }
+    let connection = Connection {
+        server_url: mock.base_url.clone(),
+        collection: s(&sc["collection"]).into(),
+        api_version: "7.1".into(),
+        allow_http: mock.base_url.starts_with("http://"),
+        ..Connection::default()
+    };
+    Target::new(connection, s(&sc["project"]))
 }
 
 fn pat_auth(settings: &Target, token: &str) -> Box<dyn Authenticator> {
