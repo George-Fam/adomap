@@ -565,7 +565,6 @@ mod tests {
         for res in [
             "projects?%24top=100&%24skip=0",
             &format!("projects/{id}?includeCapabilities=true"),
-            &format!("projects/{id}/properties"),
             &format!("projects/{id}/teams?%24top=100&%24skip=0"),
         ] {
             assert!(ok("GET", &format!("{base}/_apis/{res}")), "{res}");

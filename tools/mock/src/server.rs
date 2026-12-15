@@ -632,8 +632,8 @@ fn route(
     match (res.as_slice(), is_post) {
         // Collection-level project resources. `{p}` is the project's name or id.
         (["projects"], false) if prefix.len() == 1 => {
-            // UNVERIFIED: paging with `$top` and `$skip` (the server also sends an
-            // `x-ms-continuationtoken` header, not served here).
+            // Paging with `$top` and `$skip`, as on 25H2 (which also sends an
+            // `x-ms-continuationtoken` header on a partial page, not served here).
             let num = |k: &str, d: usize| query.get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
             list(
                 sh.projects
@@ -646,6 +646,14 @@ fn route(
         }
         (["projects", p, rest @ ..], false) if prefix.len() == 1 => {
             let Some(p) = sh.project(p) else {
+                // As on 25H2: the teams of a missing project are a 400, the project a 404.
+                if rest == ["teams"] {
+                    return error(
+                        StatusCode::BAD_REQUEST,
+                        "ProjectDoesNotExistException",
+                        &format!("VS800075: The project with id '{p}' does not exist, or you do not have permission to access it."),
+                    );
+                }
                 return not_found();
             };
             project_resource(p, rest, query)
@@ -772,7 +780,7 @@ fn project_resource(
                 "id": p.id, "name": p.name, "state": "wellFormed",
                 "defaultTeam": { "id": team_id, "name": team },
             });
-            // UNVERIFIED on 25H2: capabilities only with `includeCapabilities=true`.
+            // As on 25H2: capabilities only with `includeCapabilities=true`.
             if query
                 .get("includeCapabilities")
                 .is_some_and(|v| v == "true")
@@ -791,23 +799,6 @@ fn project_resource(
                 .map(|(id, name)| json!({ "id": id, "name": name, "projectId": p.id }))
                 .collect(),
         ),
-        // UNVERIFIED on 25H2: preview only (as documented) and the property names.
-        ["properties"] => {
-            if !query
-                .get("api-version")
-                .is_some_and(|v| v.contains("-preview"))
-            {
-                return error(
-                    StatusCode::BAD_REQUEST,
-                    "VssInvalidPreviewVersionException",
-                    "The requested version of the resource is under preview. The -preview flag must be supplied in the api-version for such requests.",
-                );
-            }
-            list(vec![
-                json!({ "name": "System.ProcessTemplateType", "value": p.process_id }),
-                json!({ "name": "System.Process Template", "value": p.process_name }),
-            ])
-        }
         _ => not_found(),
     }
 }

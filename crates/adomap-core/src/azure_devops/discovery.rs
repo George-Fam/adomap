@@ -1068,14 +1068,15 @@ const LIST_PAGE: usize = 100;
 const LIST_CONCURRENCY: usize = 8;
 /// Most pages read from one list, so a server that ignores `$skip` cannot loop forever.
 const LIST_MAX_PAGES: usize = 100;
-/// Project property holding the process template type id (fallback of `capabilities`).
-const PROCESS_TYPE_PROPERTY: &str = "System.ProcessTemplateType";
-/// Project property holding the process template name. UNVERIFIED on Server 25H2.
-const PROCESS_NAME_PROPERTY: &str = "System.Process Template";
+/// Error code in the message of the 400 `ProjectDoesNotExistException` that `projects/{id}/teams`
+/// answers for a missing or hidden project (Server 25H2). The status mapping keeps the message.
+const PROJECT_MISSING: &str = "VS800075";
 
 /// Every page of a `{ count, value }` list under the collection, paged with `$top` and
-/// `$skip`. The `continuationToken` response header is not used: `Transport::get` returns the
-/// body only. Stops at a short page, or at a page that brings no new `key`.
+/// `$skip` (both work on Server 25H2, for projects and teams). The server also sends an
+/// `x-ms-continuationtoken` header (the next skip) on a partial page; it is not used:
+/// `Transport::get` returns the body only. Stops at a short page, or at a page that brings no
+/// new `key`.
 async fn get_all_pages<R: DeserializeOwned, T: Transport>(
     transport: &T,
     resource: &str,
@@ -1109,9 +1110,9 @@ async fn get_all_pages<R: DeserializeOwned, T: Transport>(
 
 /// The projects of the collection (`GET {collection}/_apis/projects`, the server's default
 /// state filter: well-formed projects), each with its process, sorted by name. Ids are
-/// lowercase. The process comes from `projects/{id}?includeCapabilities=true`, else from
-/// `projects/{id}/properties`; empty when neither says. Network, TLS and authentication
-/// errors stop the listing.
+/// lowercase. The process comes from `projects/{id}?includeCapabilities=true`; it is left
+/// empty when that cannot be read or does not say. Network, TLS and authentication errors
+/// stop the listing.
 pub async fn list_projects<T: Transport>(transport: &T) -> Result<Vec<ProjectInfo>, AppError> {
     let projects: Vec<wire::Project> =
         get_all_pages(transport, "projects", |p: &wire::Project| p.id.clone()).await?;
@@ -1134,60 +1135,41 @@ pub async fn list_projects<T: Transport>(transport: &T) -> Result<Vec<ProjectInf
 }
 
 /// (template type id lowercase, template name) of a project; empty strings when unknown.
+/// Checked on Server 25H2: `capabilities.processTemplate` gives both, an inherited process its
+/// own id, for a Reader too. There is no fallback: `projects/{id}/properties` is preview only
+/// there (400 at the app's api-version), and its `System.Process Template` named one process
+/// for every project.
 async fn project_process<T: Transport>(
     transport: &T,
     id: &str,
 ) -> Result<(String, String), AppError> {
     let resource = format!("projects/{}", encode_segment(id));
-    let mut name = String::new();
-    if let Ok(p) = soft(get_json::<wire::Project, _>(
+    let Ok(p) = soft(get_json::<wire::Project, _>(
         transport,
         &Scope::Collection,
         &resource,
         &[("includeCapabilities", "true")],
     ))
     .await?
-    {
-        let t = p.capabilities.and_then(|c| c.process_template);
-        if let Some(t) = t {
-            name = t.template_name.unwrap_or_default().trim().to_string();
-            if let Some(type_id) = t.template_type_id.filter(|s| !s.trim().is_empty()) {
-                return Ok((type_id.trim().to_ascii_lowercase(), name));
-            }
-        }
-    }
-    // Fallback. UNVERIFIED on Server 25H2, to be checked on the VM: the endpoint is documented
-    // as preview only and may need a `-preview` api-version, which `Transport::get` cannot send
-    // (it sends the connection's). A refusal leaves the process unknown.
-    let resource = format!("projects/{}/properties", encode_segment(id));
-    if let Ok(props) = soft(get_json::<wire::List<wire::ProjectProperty>, _>(
-        transport,
-        &Scope::Collection,
-        &resource,
-        &[],
-    ))
-    .await?
-    {
-        let value = |key: &str| {
-            props
-                .value
-                .iter()
-                .find(|p| p.name.eq_ignore_ascii_case(key))
-                .and_then(|p| p.value.as_str())
-                .map(|v| v.trim().to_string())
+    else {
+        return Ok((String::new(), String::new()));
+    };
+    let t = p.capabilities.and_then(|c| c.process_template);
+    Ok(t.map_or_else(Default::default, |t| {
+        (
+            t.template_type_id
                 .unwrap_or_default()
-        };
-        if name.is_empty() {
-            name = value(PROCESS_NAME_PROPERTY);
-        }
-        return Ok((value(PROCESS_TYPE_PROPERTY).to_ascii_lowercase(), name));
-    }
-    Ok((String::new(), name))
+                .trim()
+                .to_ascii_lowercase(),
+            t.template_name.unwrap_or_default().trim().to_string(),
+        )
+    }))
 }
 
 /// The teams of a project (`GET {collection}/_apis/projects/{id}/teams`), sorted by name.
 /// The default team comes from `projects/{id}` (`defaultTeam`); when that cannot be read, no
-/// team is marked default.
+/// team is marked default. A missing or hidden project is `NotFound`: Server 25H2 answers the
+/// team list with 400 `ProjectDoesNotExistException` (VS800075), and `projects/{id}` with 404.
 pub async fn list_teams<T: Transport>(
     transport: &T,
     project_id: &str,
@@ -1206,8 +1188,24 @@ pub async fn list_teams<T: Transport>(
         )),
     )
     .await;
-    let teams: Vec<wire::Team> = teams?;
-    let default_id = default?.ok().and_then(|p| p.default_team).map(|t| t.id);
+    let default = default?;
+    let teams: Vec<wire::Team> = teams.map_err(|e| {
+        let missing = e.code == ErrorCode::Unexpected
+            && (e.message.contains(PROJECT_MISSING)
+                || matches!(&default, Err(d) if d.code == ErrorCode::NotFound));
+        if missing {
+            AppError::new(
+                ErrorCode::NotFound,
+                format!(
+                    "Project {} not found, or the account cannot see it.",
+                    project_id.trim()
+                ),
+            )
+        } else {
+            e
+        }
+    })?;
+    let default_id = default.ok().and_then(|p| p.default_team).map(|t| t.id);
     let mut out: Vec<TeamInfo> = teams
         .into_iter()
         .map(|t| TeamInfo {

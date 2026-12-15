@@ -607,5 +607,15 @@ async fn projects_with_their_process_and_teams() {
         .map(|t| (t.name.clone(), t.is_default))
         .collect();
     assert_eq!(got, expected_teams);
+    // A missing project: the server answers its teams with a 400, the app says not found.
+    let missing = AzureDevOpsSource
+        .list_teams(
+            &settings.connection,
+            "00000000-0000-4000-8000-0000000000ff",
+            auth.as_ref(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code, ErrorCode::NotFound, "{missing}");
     assert!(mock.requests().iter().all(|r| r.method == "GET"));
 }

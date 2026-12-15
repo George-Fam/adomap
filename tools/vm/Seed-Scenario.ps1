@@ -8,6 +8,10 @@
   It also refuses to run when the key -> id map file (-MapPath) already exists,
   because a re-run would create every work item again; pass -Force to run anyway
   (the map is then overwritten) or revert the VM snapshot instead.
+  -SkipItems sets up only processes, types, states, levels, fields, projects and teams,
+  each created if missing, and skips team backlog settings, iterations, work items and
+  the map file. Use it to add the scenario's other projects to a seeded server; the map
+  guard does not apply.
   It refuses to run unless -ServerUrl is given and -ConfirmTestServer is set.
   The PAT is read from the environment variable named by -PatEnvVar (default
   ADO_SEED_PAT). It is never printed or written to disk.
@@ -21,6 +25,9 @@
 .EXAMPLE
   $env:ADO_SEED_PAT = '<test pat>'
   ./Seed-Scenario.ps1 -ServerUrl https://ado-test.example.com/DefaultCollection -ConfirmTestServer
+
+.EXAMPLE
+  ./Seed-Scenario.ps1 -ServerUrl https://ado-test.example.com/DefaultCollection -ConfirmTestServer -SkipItems
 #>
 [CmdletBinding()]
 param(
@@ -31,6 +38,7 @@ param(
   [string] $PatEnvVar = 'ADO_SEED_PAT',
   [string] $ApiVersion = '7.1',
   [switch] $SkipAssignee,
+  [switch] $SkipItems,
   [switch] $Force
 )
 
@@ -47,7 +55,7 @@ if ([string]::IsNullOrWhiteSpace($pat)) {
   throw "Environment variable $PatEnvVar is empty. Set it to a PAT for the test server."
 }
 if (-not (Test-Path $ScenarioPath)) { throw "Scenario file not found: $ScenarioPath" }
-if ((Test-Path $MapPath) -and -not $Force) {
+if ((Test-Path $MapPath) -and -not $Force -and -not $SkipItems) {
   throw "Map file $MapPath exists: this scenario was probably seeded already. Revert the VM snapshot, or pass -Force to create all work items again."
 }
 
@@ -186,6 +194,7 @@ $optionalFields = [ordered]@{
 # Custom fields (reference names starting with Custom.), created if missing, then added to
 # every type of the scenario, as are the system fields holding optional values.
 $serverFields = (Invoke-Ado GET "$base/_apis/wit/fields").value
+$typeFields = @{}   # type name -> field reference names, read before adding (and again below)
 $customFields = @($s.process.fields | Where-Object { $_.referenceName -like 'Custom.*' })
 $systemOptional = @($optionalFields.Values | Where-Object { $_ -notlike 'Custom.*' } |
   ForEach-Object { [pscustomobject]@{ referenceName = $_ } })
@@ -199,6 +208,12 @@ foreach ($f in ($customFields + $systemOptional)) {
   foreach ($t in $s.process.types) {
     $ty = Find-Type $allTypes $t.name
     if (-not $ty) { continue }
+    if (-not $typeFields.ContainsKey($t.name)) {
+      $typeFields[$t.name] = @((Invoke-Ado GET "$pbase/workitemtypes/$($ty.referenceName)/fields").value |
+        ForEach-Object { $_.referenceName })
+    }
+    if ($typeFields[$t.name] -contains $f.referenceName) { continue }
+    Write-Host "  Adding field $($f.referenceName) to $($t.name)"
     try {
       [void](Invoke-Ado POST "$pbase/workitemtypes/$($ty.referenceName)/fields" @{
         referenceName = $f.referenceName; required = $false; allowGroups = $false
@@ -209,7 +224,6 @@ foreach ($f in ($customFields + $systemOptional)) {
 }
 
 # Fields each type has after the above, so an optional value is set only where it can be.
-$typeFields = @{}
 foreach ($t in $s.process.types) {
   $ty = Find-Type $allTypes $t.name
   if (-not $ty) { continue }
@@ -262,6 +276,10 @@ foreach ($other in @($s.otherProjects | Where-Object { $_ })) {
     Write-Host "Creating team $tn in $($other.name)"
     [void](Invoke-Ado POST "$base/_apis/projects/$otherEnc/teams" @{ name = $tn; description = 'Synthetic test team' })
   }
+}
+if ($SkipItems) {
+  Write-Host 'SkipItems: no team backlog settings, iterations or work items; map file not written.'
+  return
 }
 $pjBase = "$base/$([uri]::EscapeDataString($s.project))"
 

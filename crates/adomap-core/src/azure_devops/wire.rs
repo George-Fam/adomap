@@ -273,7 +273,8 @@ pub struct Capabilities {
     pub process_template: Option<ProcessTemplate>,
 }
 
-/// `capabilities.processTemplate`. UNVERIFIED on Server 25H2.
+/// `capabilities.processTemplate` (checked on Server 25H2: an inherited process gives its own
+/// id and name).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessTemplate {
@@ -281,14 +282,6 @@ pub struct ProcessTemplate {
     pub template_type_id: Option<String>,
     #[serde(default)]
     pub template_name: Option<String>,
-}
-
-/// One entry of `GET {collection}/_apis/projects/{id}/properties`. UNVERIFIED on Server 25H2.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct ProjectProperty {
-    pub name: String,
-    #[serde(default)]
-    pub value: Value,
 }
 
 /// `GET {collection}/_apis/projects/{project}/teams`.
