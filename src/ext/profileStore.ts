@@ -4,7 +4,7 @@ import type { ProfileSource } from '../api/generated/ProfileSource';
 import type { ProfileSummary } from '../api/generated/ProfileSummary';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
 import { EMPTY_OVERLAY, resolveProfile } from '../domain/settings';
-import { isProfile } from './bridge';
+import { sharedProfile } from './bridge';
 import { redact, withTimeout } from './safety';
 import { SERVICE, type ExtDocument, type ExtSdk, type IExtensionDataManager, type IExtensionDataService } from './sdk';
 
@@ -39,6 +39,8 @@ const LEGACY_PREFIX = 'profile-';
 export const DATA_TIMEOUT_MS = 15_000;
 /** Writes of a merged document (settings, project) retried after a concurrent change. */
 const MERGE_ATTEMPTS = 3;
+/** Longest author name shown in a message, as `savedLine` in the profile view. */
+const MAX_SAVED_BY = 100;
 
 /** Who saved the shared profile last, and when (Unix seconds). Shown by the profile editor. */
 export interface ProfileMeta {
@@ -153,6 +155,19 @@ function isNotFound(e: unknown): boolean {
   return d.status === 404 || /DoesNotExist/i.test(d.typeKey);
 }
 
+/**
+ * A collection with no documents: the server says the collection or document does not exist
+ * (the typeKeys seen on Azure DevOps Server), or a 404 with no typeKey. Anything else is an error.
+ */
+function isNoDocuments(e: unknown): boolean {
+  const d = describe(e);
+  return (
+    d.typeKey === 'DocumentCollectionDoesNotExistException' ||
+    d.typeKey === 'DocumentDoesNotExistException' ||
+    (d.status === 404 && d.typeKey === '')
+  );
+}
+
 function isConflict(e: unknown): boolean {
   const d = describe(e);
   return d.status === 409 || d.status === 412 || /InvalidDocumentVersion|DocumentExists|AlreadyExists/i.test(d.typeKey);
@@ -232,8 +247,10 @@ function canonical(v: unknown): string {
 const sameProfile = (a: Profile, b: Profile): boolean => canonical({ ...a, id: '' }) === canonical({ ...b, id: '' });
 
 function conflictError(meta: ProfileMeta | null): AppError {
+  const name = meta ? redact(meta.saved_by) : '';
+  const shown = name.length > MAX_SAVED_BY ? `${name.slice(0, MAX_SAVED_BY)}…` : name;
   const who = meta
-    ? `${meta.saved_by} saved the shared profile on ${new Date(meta.saved_at * 1000).toLocaleString()}`
+    ? `${shown} saved the shared profile on ${new Date(meta.saved_at * 1000).toLocaleString()}`
     : 'Someone else saved the shared profile';
   return storageError(
     `${who} after you opened it, so yours was not saved. ` +
@@ -310,7 +327,7 @@ export function createProfileStore(
       const docs = await op(what, 'loaded', (m) => m.getDocuments(collection));
       return Array.isArray(docs) ? docs : [];
     } catch (e) {
-      if (isNotFound(e)) return [];
+      if (isNoDocuments(e)) return [];
       throw failure(what, 'loaded', e);
     }
   }
@@ -325,7 +342,8 @@ export function createProfileStore(
   /**
    * Writes a merged document: `build` makes it from the current state (null if there is no
    * document), or returns null to keep the document as it is. After a concurrent change the
-   * document is read again and `build` runs again. Returns the new state and etag.
+   * document is read again and `build` runs again, told so (`reread`): the document may then
+   * name profiles made since this page read them. Returns the new state and etag.
    */
   async function merge<T>(
     what: string,
@@ -333,11 +351,11 @@ export function createProfileStore(
     id: string,
     start: Entry<T> | null,
     parse: (doc: ExtDocument | null) => T,
-    build: (current: T | null) => ExtDocument | null,
+    build: (current: T | null, reread: boolean) => ExtDocument | null,
   ): Promise<Entry<T>> {
     let cur = start;
     for (let attempt = 1; ; attempt++) {
-      const doc = build(cur?.value ?? null);
+      const doc = build(cur?.value ?? null, attempt > 1);
       if (!doc) return cur ?? { value: parse(null), etag: undefined };
       try {
         const saved = await write(what, collection, doc, cur?.etag);
@@ -354,16 +372,28 @@ export function createProfileStore(
 
   const exists = (id: string): boolean => profiles.has(id);
 
+  /**
+   * Whether a default names a saved profile. After a re-read (`reread`) the defaults may name a
+   * profile made since this page read the profiles: one it cannot verify counts as saved, so it
+   * is not overwritten.
+   */
+  const named = (id: string | null | undefined, reread: boolean): boolean => !!id && (reread || exists(id));
+
   /** Sets the process default and the collection default if they name no saved profile. */
-  function fill(d: CollectionDefaults, profileId: string, template: string): CollectionDefaults | null {
+  function fill(
+    d: CollectionDefaults,
+    profileId: string,
+    template: string,
+    reread: boolean,
+  ): CollectionDefaults | null {
     const next = { default_profile_id: d.default_profile_id, process_defaults: { ...d.process_defaults } };
     let changed = false;
     const pd = template ? next.process_defaults[template] : undefined;
-    if (template && !(pd && exists(pd))) {
+    if (template && !named(pd, reread)) {
       next.process_defaults[template] = profileId;
       changed = true;
     }
-    if (!(next.default_profile_id && exists(next.default_profile_id))) {
+    if (!named(next.default_profile_id, reread)) {
       next.default_profile_id = profileId;
       changed = true;
     }
@@ -378,29 +408,38 @@ export function createProfileStore(
     return { format: 1, ...p, ...by, ...extra, id: p.id };
   }
 
-  async function writeDefaults(build: (d: CollectionDefaults) => CollectionDefaults | null, by: ProfileMeta) {
+  async function writeDefaults(
+    build: (d: CollectionDefaults, reread: boolean) => CollectionDefaults | null,
+    by: ProfileMeta,
+  ) {
     defaults = await merge(
       'The collection profile settings',
       SETTINGS_COLLECTION,
       SETTINGS_DOC_ID,
       defaults,
       defaultsOf,
-      (cur) => {
-        const next = build(cur ?? defaultsOf(null));
+      (cur, reread) => {
+        const next = build(cur ?? defaultsOf(null), reread);
         return next ? settingsDoc(next, by) : null;
       },
     );
   }
 
-  function hostState(): ProjectState {
-    const p = projects.get(host.id)?.value;
+  /** The host project in `projs`; while the legacy profile is used, its overlay. */
+  function hostState(projs = projects): ProjectState {
+    const p = projs.get(host.id)?.value;
     return {
       id: host.id,
       name: host.name,
       profile_id: p?.profile_id ?? null,
       process_template_id: hostProcess || (p?.process_template_id ?? ''),
-      overlay: p?.overlay ?? EMPTY_OVERLAY,
+      overlay: p?.overlay ?? fallback?.overlay ?? EMPTY_OVERLAY,
     };
+  }
+
+  /** The known projects, the host's as `hostState`. */
+  function allProjects(projs = projects): ProjectState[] {
+    return [...[...projs.values()].map((e) => e.value).filter((p) => p.id !== host.id), hostState(projs)];
   }
 
   async function writeProject(build: (cur: ProjectState | null) => ProjectState | null, by: ProfileMeta, extra = {}) {
@@ -458,12 +497,17 @@ export function createProfileStore(
       id = made.id;
     }
     const profileId = id;
-    await writeDefaults((d) => fill(d, profileId, template), stamp());
+    await writeDefaults((d, reread) => fill(d, profileId, template, reread), stamp());
     await writeProject(
       (cur) => {
         // Another session moved it meanwhile: keep theirs.
         if (cur) return null;
-        const follows = resolveProfile(defaults.value, { profile_id: null, process_template_id: hostProcess }, exists);
+        // Unpinned only if the project resolves to it for sure: its process is known (else a
+        // later process default could displace it), and a default this page does not know (made
+        // since it loaded) counts as saved.
+        const follows = hostProcess
+          ? resolveProfile(defaults.value, { profile_id: null, process_template_id: hostProcess }, () => true)
+          : null;
         return { ...hostState(), profile_id: follows?.profileId === profileId ? null : profileId, overlay };
       },
       stamp(),
@@ -471,8 +515,15 @@ export function createProfileStore(
     );
   }
 
-  /** Reads the profiles, the defaults and the project documents. Returns the warnings for unreadable profiles. */
-  async function readAll(): Promise<string[]> {
+  const projectsOf = (docs: ExtDocument[]) =>
+    new Map(
+      docs
+        .filter((d) => typeof d.id === 'string' && d.id)
+        .map((d) => [d.id, { value: projectOf(d), etag: d.__etag }] as const),
+    );
+
+  /** The profiles, the defaults and the project documents as the server holds them now. */
+  async function fetchAll() {
     const what = 'The shared profiles';
     const [profileDocs, settings, projectDocs] = await Promise.all([
       list(what, PROFILES_COLLECTION),
@@ -480,11 +531,11 @@ export function createProfileStore(
       list(what, PROJECTS_COLLECTION),
     ]);
     const unreadable: string[] = [];
-    profiles = new Map();
+    const found = new Map<string, Entry<{ profile: Profile; meta: ProfileMeta | null }>>();
     for (const d of profileDocs) {
-      const p = d.profile;
-      if (isValidProfileId(d.id) && isProfile(p)) {
-        profiles.set(d.id, {
+      const p = sharedProfile(d.profile);
+      if (isValidProfileId(d.id) && p) {
+        found.set(d.id, {
           value: { profile: { ...upgrade(p, null).profile, id: d.id }, meta: metaOf(d) },
           etag: d.__etag,
         });
@@ -493,40 +544,52 @@ export function createProfileStore(
           `A shared profile (${redact(String(d.id)).slice(0, MAX_DOC_ID)}) could not be read and is ignored.`,
         );
     }
-    defaults = { value: defaultsOf(settings), etag: settings?.__etag };
-    projects = new Map(
-      projectDocs
-        .filter((d) => typeof d.id === 'string' && d.id)
-        .map((d) => [d.id, { value: projectOf(d), etag: d.__etag }]),
-    );
-    return unreadable;
+    return {
+      profiles: found,
+      defaults: { value: defaultsOf(settings), etag: settings?.__etag },
+      projects: projectsOf(projectDocs),
+      unreadable,
+    };
   }
 
+  /** Reads the profiles, the defaults and the project documents. Returns the warnings for unreadable profiles. */
+  async function readAll(): Promise<string[]> {
+    const all = await fetchAll();
+    profiles = all.profiles;
+    defaults = all.defaults;
+    projects = all.projects;
+    return all.unreadable;
+  }
+
+  /**
+   * Reads the shared documents and sets up the host project. The legacy profile in use and the
+   * warnings are replaced only once the documents were read: a failed reload keeps them.
+   */
   async function load(): Promise<void> {
     loaded = false;
-    fallback = null;
-    warnings = [];
     const [unreadable, process] = await Promise.all([readAll(), processOf()]);
-    warnings = unreadable;
+    const notes = unreadable;
+    let legacyInUse: StoredProfile | null = null;
     hostProcess = process.trim().toLowerCase();
     const now = stamp();
 
     const mine = projects.get(host.id);
     if (!mine) {
       const legacy = await read('The shared profile of this project', LEGACY_COLLECTION, legacyId);
-      if (legacy && isProfile(legacy.profile)) {
+      const legacyProfile = legacy ? sharedProfile(legacy.profile) : null;
+      if (legacy && legacyProfile) {
         try {
-          await migrate(legacy, legacy.profile);
+          await migrate(legacy, legacyProfile);
         } catch (e) {
-          const { profile, overlay } = upgrade(legacy.profile, legacy.overlay);
-          fallback = { profile: { ...profile, id: '' }, overlay, meta: metaOf(legacy) };
-          warnings.push(
+          const { profile, overlay } = upgrade(legacyProfile, legacy.overlay);
+          legacyInUse = { profile: { ...profile, id: '' }, overlay, meta: metaOf(legacy) };
+          notes.push(
             `The profile of this project could not be moved to the shared profiles, so it is used as it was. ${failure('It', 'moved', e).message}`,
           );
         }
       } else {
         if (legacy) {
-          warnings.push(
+          notes.push(
             'The old profile of this project could not be read. Open Profile to detect or load a new one, then save it.',
           );
         }
@@ -538,6 +601,8 @@ export function createProfileStore(
         () => undefined,
       );
     }
+    fallback = legacyInUse;
+    warnings = notes;
     if (!fallback) await adoptPinned(now).catch(() => undefined);
     loaded = true;
   }
@@ -560,8 +625,10 @@ export function createProfileStore(
       PROFILES_COLLECTION,
       id,
       entry,
-      (d) =>
-        d && isProfile(d.profile) ? { profile: { ...upgrade(d.profile, null).profile, id }, meta: metaOf(d) } : null,
+      (d) => {
+        const p = d ? sharedProfile(d.profile) : null;
+        return d && p ? { profile: { ...upgrade(p, null).profile, id }, meta: metaOf(d) } : null;
+      },
       (cur) => {
         adopted = !!cur && !cur.profile.process_template_id;
         return cur && adopted
@@ -577,39 +644,83 @@ export function createProfileStore(
     }
     profiles.set(id, { value, etag: saved.etag });
     if (!adopted) return;
-    await writeDefaults((d) => {
+    await writeDefaults((d, reread) => {
       const pd = d.process_defaults[template];
-      return pd && exists(pd) ? null : { ...d, process_defaults: { ...d.process_defaults, [template]: id } };
+      return named(pd, reread) ? null : { ...d, process_defaults: { ...d.process_defaults, [template]: id } };
     }, by);
   }
 
-  /** Pinned on or resolved to by a known project, or a process default or the collection default. */
-  function inUse(id: string): boolean {
-    const d = defaults.value;
+  /**
+   * Pinned on or resolved to by a project of `projs`, or a process default or the collection
+   * default in `d`. `has` tells which profiles exist.
+   */
+  function usedBy(
+    id: string,
+    d: CollectionDefaults,
+    projs: Map<string, Entry<ProjectState>>,
+    has: (id: string) => boolean,
+  ): boolean {
     if (d.default_profile_id === id || Object.values(d.process_defaults).includes(id)) return true;
-    const all = [...[...projects.values()].map((e) => e.value).filter((p) => p.id !== host.id), hostState()];
-    return all.some((p) => p.profile_id === id || resolveProfile(d, p, exists)?.profileId === id);
+    return allProjects(projs).some((p) => p.profile_id === id || resolveProfile(d, p, has)?.profileId === id);
   }
+
+  const inUse = (id: string): boolean => usedBy(id, defaults.value, projects, exists);
 
   /**
    * Deletes a saved profile no one uses, as `delete_profile` on the desktop: no known project is
    * pinned on it or resolves to it, and it is neither a process's default nor the collection
    * default. Checked on this page's copy first, then on the documents read again, since other
-   * users share them. A profile already gone is not an error. Only the profile document is
-   * deleted, never work items.
+   * users share them. The documents read again are used for this check only: the page keeps its
+   * copy (and the etags) of everything else, so its later saves are still checked against what
+   * it showed. A profile already gone is not an error. Only the profile document is deleted,
+   * never work items.
+   *
+   * If someone pins or makes it a default between that check and the delete, it is put back
+   * (same id and content) and the user is told.
    */
   async function remove(id: string): Promise<void> {
     if (!isValidProfileId(id)) throw invalid('The profile id is not valid.');
     if (inUse(id)) throw invalid(IN_USE);
-    await readAll();
-    if (!profiles.has(id)) return;
-    if (inUse(id)) throw invalid(IN_USE);
+    const now = await fetchAll();
+    const entry = now.profiles.get(id);
+    if (!entry) {
+      profiles.delete(id);
+      return;
+    }
+    if (usedBy(id, now.defaults.value, now.projects, (x) => now.profiles.has(x))) throw invalid(IN_USE);
     try {
       await op('The shared profile', 'deleted', (m) => m.deleteDocument(PROFILES_COLLECTION, id));
     } catch (e) {
       if (!isNotFound(e)) throw failure('The shared profile', 'deleted', e);
     }
     profiles.delete(id);
+    await restoreIfUsed(id, entry.value);
+  }
+
+  /** After a delete: if the profile became used meanwhile, writes it again and tells the user. */
+  async function restoreIfUsed(id: string, value: { profile: Profile; meta: ProfileMeta | null }): Promise<void> {
+    const what = 'The shared profiles';
+    let used: boolean;
+    try {
+      const [settings, projectDocs] = await Promise.all([
+        read(what, SETTINGS_COLLECTION, SETTINGS_DOC_ID),
+        list(what, PROJECTS_COLLECTION),
+      ]);
+      used = usedBy(id, defaultsOf(settings), projectsOf(projectDocs), (x) => x !== id && exists(x));
+    } catch {
+      // Best effort: the delete was checked just before.
+      return;
+    }
+    if (!used) return;
+    const lead = 'Someone started using this profile while it was being deleted';
+    try {
+      const doc = { id, format: 2, profile: value.profile, ...(value.meta ?? {}) };
+      const saved = await write('The shared profile', PROFILES_COLLECTION, doc, undefined);
+      profiles.set(id, { value, etag: saved?.__etag });
+    } catch (e) {
+      throw storageError(`${lead}, and it could not be put back. ${failure('It', 'saved', e).message}`);
+    }
+    throw storageError(`${lead}, so it was put back.`);
   }
 
   /** After a refused profile save: learn the newer document's etag and author, keep the page's profile. */
@@ -631,9 +742,11 @@ export function createProfileStore(
     // A failed load: documents may exist that this user never saw. Read them first.
     if (!loaded) await load();
     const meta = stamp();
+    // The legacy profile's overlay (its WIQL filter) goes to the project document with it.
+    const legacyOverlay = fallback?.overlay;
     const before = fallback ? null : resolveProfile(defaults.value, hostState(), exists);
     const isNew = profile.id === '';
-    if (!isNew && !isValidProfileId(profile.id)) throw storageError('The profile id is not valid.');
+    if (!isNew && !isValidProfileId(profile.id)) throw invalid('The profile id is not valid.');
     let p = isNew
       ? {
           ...profile,
@@ -667,10 +780,10 @@ export function createProfileStore(
     fallback = null;
     const id = p.id;
     const pin = isNew || before === null;
-    await writeDefaults((d) => fill(d, id, p.process_template_id.trim().toLowerCase()), meta);
+    await writeDefaults((d, reread) => fill(d, id, p.process_template_id.trim().toLowerCase(), reread), meta);
     if (pin || overlay || !projects.get(host.id)?.etag) {
       await writeProject((cur) => {
-        const base = cur ?? hostState();
+        const base = cur ?? { ...hostState(), overlay: legacyOverlay ?? hostState().overlay };
         return {
           ...base,
           name: host.name,
@@ -715,7 +828,7 @@ export function createProfileStore(
       : entry
         ? { profile: entry.value.profile, overlay: project.overlay, meta: entry.value.meta }
         : null;
-    const all = [...[...projects.values()].map((e) => e.value).filter((p) => p.id !== host.id), project];
+    const all = allProjects();
     const summaries: ProfileSummary[] = [...profiles.values()]
       .map(({ value: { profile } }) => ({
         id: profile.id,

@@ -118,6 +118,26 @@ describe('extClient profile storage', () => {
     expect(nameOf(JSON.stringify(data.docs.get(DOC_KEY)!.profile))).toBe('Stale edit');
   });
 
+  it('still refuses a stale save after deleting another profile', async () => {
+    const { client, data } = setup();
+    await client.getState();
+    await client.saveProfile(profile('Mine'));
+    const spare = { ...profile('Spare'), id: 'spare' };
+    data.docs.set(`${PROFILES_COLLECTION}/spare`, { id: 'spare', format: 2, profile: spare, __etag: 1 });
+    const store = createStore(client);
+    await store.load();
+    // Another writer changes 'mine' after this page loaded it.
+    const theirs = data.docs.get(DOC_KEY)!;
+    data.docs.set(DOC_KEY, { ...theirs, profile: profile('Theirs'), saved_by: 'Other User', __etag: 5 });
+
+    await client.deleteProfile('spare');
+    expect(data.docs.has(`${PROFILES_COLLECTION}/spare`)).toBe(false);
+    await expect(client.saveProfile({ ...profile('Stale edit'), id: 'mine' })).rejects.toMatchObject({
+      code: 'storage',
+    });
+    expect(nameOf(JSON.stringify(data.docs.get(DOC_KEY)!.profile))).toBe('Theirs');
+  });
+
   it('creates the document again when it was deleted after the page read it', async () => {
     const { client, data } = setup();
     await client.getState();
