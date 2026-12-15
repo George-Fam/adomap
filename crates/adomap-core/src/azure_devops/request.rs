@@ -775,71 +775,14 @@ mod tests {
 
     #[test]
     fn redaction() {
-        let cases = [
-            (
-                "Authorization: Basic OmFiYw==\nnext",
-                "Authorization: <redacted>\nnext",
-            ),
-            (
-                "header authorization=Negotiate YIIabc",
-                "header Authorization: <redacted>",
-            ),
-            // Any text after the word: the rest of the line goes.
-            (
-                "  \"System.Description\": \"Authorization flow for the app\",\n  \"x\": 1",
-                "  \"System.Description\": \"Authorization: <redacted>\n  \"x\": 1",
-            ),
-            (
-                "Invalid Authorization header value s3cret",
-                "Invalid Authorization: <redacted>",
-            ),
-            ("Authorization header: s3cret", "Authorization: <redacted>"),
-            (
-                "Authorization -> s3cret\nnext",
-                "Authorization: <redacted>\nnext",
-            ),
-            ("authorization_header=s3cret", "Authorization: <redacted>"),
-            (
-                "{\\\"Authorization\\\":\\\"s3cret\\\"}",
-                "{\\\"Authorization: <redacted>",
-            ),
-            (
-                "h=Authorization%3A%20Basic%20czNjcmV0",
-                "h=Authorization: <redacted>",
-            ),
-            (
-                "a?h=Basic%20czNjcmV0&x=1 b%20Bearer%20czNjcmV0 c",
-                "a?h=Basic%20<redacted>&x=1 b%20Bearer%20<redacted> c",
-            ),
-            (
-                "{\"authorization\": \"OmFiYw==\"}",
-                "{\"Authorization: <redacted>",
-            ),
-            ("sent Basic OmFiYw== to it", "sent Basic <redacted> to it"),
-            ("Bearer eyJhbGciOiJIUzI1NiJ9.x.y", "Bearer <redacted>"),
-            ("NTLM TlRMTVNTUAABAAAAB4IIog==", "NTLM <redacted>"),
-            (
-                "https://user:secret@tfs.example.com/tfs?a",
-                "https://<redacted>@tfs.example.com/tfs?a",
-            ),
-            ("basic abc", "basic <redacted>"),
-            ("BASIC abc def", "BASIC <redacted> def"),
-            ("Negotiate  yiiabc", "Negotiate  <redacted>"),
-            ("ntlm TlRM+/=!x,y\tz", "ntlm <redacted>\tz"),
-            ("bearer a.b.c\"}", "bearer <redacted>\"}"),
-            ("Basic", "Basic"),
-            ("the Basic process", "the Basic <redacted>"),
-            ("?token=abc%3D&x=1", "?token=<redacted>&x=1"),
-            ("access_token=abc def", "access_token=<redacted> def"),
-            ("PAT=xyz#f", "PAT=<redacted>#f"),
-            ("a&Password=p@ss:w0rd!", "a&Password=<redacted>"),
-            ("xpat=1 compat=2", "xpat=1 compat=2"),
-            (
-                "no secrets here: https://tfs.example.com/x",
-                "no secrets here: https://tfs.example.com/x",
-            ),
-        ];
-        for (input, expected) in cases {
+        // Shared with the extension's `redact` (src/ext/safety.ts).
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/redaction.json")).unwrap();
+        let cases = file["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let input = case["input"].as_str().unwrap();
+            let expected = case["expected"].as_str().unwrap();
             assert_eq!(redact(input), expected, "{input}");
         }
         let message = map_status(

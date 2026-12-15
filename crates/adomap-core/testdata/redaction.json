@@ -1,0 +1,81 @@
+{
+  "about": "Redaction cases shared by the Rust `redact` (crates/adomap-core/src/azure_devops/request.rs) and the extension's `redact` (src/ext/safety.ts). Both must turn each input into exactly the expected output. There are no intended differences. The extension also cuts its result to 300 characters; every case here is shorter.",
+  "cases": [
+    { "input": "Authorization: Basic OmFiYw==\nnext", "expected": "Authorization: <redacted>\nnext" },
+    { "input": "header authorization=Negotiate YIIabc", "expected": "header Authorization: <redacted>" },
+    {
+      "note": "Any text after the word: the rest of the line goes.",
+      "input": "  \"System.Description\": \"Authorization flow for the app\",\n  \"x\": 1",
+      "expected": "  \"System.Description\": \"Authorization: <redacted>\n  \"x\": 1"
+    },
+    { "input": "Invalid Authorization header value s3cret", "expected": "Invalid Authorization: <redacted>" },
+    { "input": "Authorization header: s3cret", "expected": "Authorization: <redacted>" },
+    { "input": "Authorization -> s3cret\nnext", "expected": "Authorization: <redacted>\nnext" },
+    { "input": "authorization_header=s3cret", "expected": "Authorization: <redacted>" },
+    { "input": "{\\\"Authorization\\\":\\\"s3cret\\\"}", "expected": "{\\\"Authorization: <redacted>" },
+    { "input": "h=Authorization%3A%20Basic%20czNjcmV0", "expected": "h=Authorization: <redacted>" },
+    {
+      "input": "a?h=Basic%20czNjcmV0&x=1 b%20Bearer%20czNjcmV0 c",
+      "expected": "a?h=Basic%20<redacted>&x=1 b%20Bearer%20<redacted> c"
+    },
+    { "input": "{\"authorization\": \"OmFiYw==\"}", "expected": "{\"Authorization: <redacted>" },
+    { "input": "sent Basic OmFiYw== to it", "expected": "sent Basic <redacted> to it" },
+    { "input": "Bearer eyJhbGciOiJIUzI1NiJ9.x.y", "expected": "Bearer <redacted>" },
+    { "input": "NTLM TlRMTVNTUAABAAAAB4IIog==", "expected": "NTLM <redacted>" },
+    {
+      "input": "https://user:secret@tfs.example.com/tfs?a",
+      "expected": "https://<redacted>@tfs.example.com/tfs?a"
+    },
+    { "input": "basic abc", "expected": "basic <redacted>" },
+    { "input": "BASIC abc def", "expected": "BASIC <redacted> def" },
+    { "input": "Negotiate  yiiabc", "expected": "Negotiate  <redacted>" },
+    { "input": "ntlm TlRM+/=!x,y\tz", "expected": "ntlm <redacted>\tz" },
+    { "input": "bearer a.b.c\"}", "expected": "bearer <redacted>\"}" },
+    { "input": "Basic", "expected": "Basic" },
+    { "input": "the Basic process", "expected": "the Basic <redacted>" },
+    { "input": "?token=abc%3D&x=1", "expected": "?token=<redacted>&x=1" },
+    { "input": "access_token=abc def", "expected": "access_token=<redacted> def" },
+    { "input": "PAT=xyz#f", "expected": "PAT=<redacted>#f" },
+    { "input": "a&Password=p@ss:w0rd!", "expected": "a&Password=<redacted>" },
+    { "input": "xpat=1 compat=2", "expected": "xpat=1 compat=2" },
+    {
+      "input": "no secrets here: https://tfs.example.com/x",
+      "expected": "no secrets here: https://tfs.example.com/x"
+    },
+    {
+      "note": "Extension: a bridge failure carrying a header.",
+      "input": "401 for Authorization: Bearer s3cret",
+      "expected": "401 for Authorization: <redacted>"
+    },
+    {
+      "note": "Extension: an AppError JSON string from the bridge.",
+      "input": "{\"code\":\"auth\",\"message\":\"failed with Basic s3cret\"}",
+      "expected": "{\"code\":\"auth\",\"message\":\"failed with Basic <redacted>\"}"
+    },
+    {
+      "note": "Extension: a host fetch error with credentials in the URL and the query.",
+      "input": "Failed to fetch https://me:s3cret@tfs.example.com/tfs/_apis/x?access_token=s3cret&a=1 (TypeError)",
+      "expected": "Failed to fetch https://<redacted>@tfs.example.com/tfs/_apis/x?access_token=<redacted>&a=1 (TypeError)"
+    },
+    {
+      "note": "Extension: an SDK handshake error with several URLs.",
+      "input": "Handshake failed: http://a@h1/x and https://h2/y?pat=s3cret#f",
+      "expected": "Handshake failed: http://<redacted>@h1/x and https://h2/y?pat=<redacted>#f"
+    },
+    {
+      "note": "Extension: a server error that names a missing permission keeps its text.",
+      "input": "TF400813: The user is not authorized to access this resource.",
+      "expected": "TF400813: The user is not authorized to access this resource."
+    },
+    {
+      "note": "Extension: a WWW-Authenticate challenge.",
+      "input": "WWW-Authenticate: Negotiate, NTLM Tl\r\nnext",
+      "expected": "WWW-Authenticate: Negotiate, NTLM <redacted>\r\nnext"
+    },
+    {
+      "note": "Extension: non-ASCII text around a credential.",
+      "input": "Échec : Bearer s3cret — réessayez",
+      "expected": "Échec : Bearer <redacted> — réessayez"
+    }
+  ]
+}
