@@ -1,6 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import type { MapColumn } from '../../domain/mapModel';
+import { columnIndex, type MapColumn } from '../../domain/mapModel';
+import { columnEnd, hasDates, isCurrent, isFinished, time } from '../../domain/sprints';
 import { daysSince, descendants, isBlocked, isDone, isInProgress } from '../../domain/workspace';
 
 /** What the rules need, free of the DOM and of the map model. */
@@ -46,27 +47,9 @@ export interface RuleResult {
   off: string | null;
 }
 
-const time = (iso: string | null): number | null => {
-  if (!iso) return null;
-  const t = Date.parse(iso);
-  return Number.isNaN(t) ? null : t;
-};
-
-const hasDates = (c: MapColumn): boolean => c.path !== null && time(c.start) !== null && time(c.finish) !== null;
-
-/** Column index of an iteration path, or -1. */
-function columnOf(it: WorkItem, columns: readonly MapColumn[]): number {
-  return it.iteration === '' ? -1 : columns.findIndex((c) => c.path === it.iteration);
-}
-
 /** Index of the sprint that contains `asOf`, or -1. */
 export function currentColumn(columns: readonly MapColumn[], asOf: string): number {
-  const now = Date.parse(asOf);
-  return columns.findIndex((c) => {
-    const s = time(c.start);
-    const f = time(c.finish);
-    return hasDates(c) && s !== null && f !== null && s <= now && now < f;
-  });
+  return columns.findIndex((c) => isCurrent(c, asOf));
 }
 
 /** Index of the first sprint that starts after `asOf`, or -1. */
@@ -104,13 +87,12 @@ export function ruleNotStarted(inp: AttentionInput): Hit[] {
 }
 
 export function ruleCarryOver(inp: AttentionInput): Hit[] {
-  const now = Date.parse(inp.asOf);
+  const index = columnIndex(inp.columns);
   const out: Hit[] = [];
   for (const it of inp.items) {
     if (isDone(it)) continue;
-    const col = inp.columns[columnOf(it, inp.columns)];
-    const f = col ? time(col.finish) : null;
-    if (col && f !== null && f < now) out.push({ id: it.id, detail: `left in ${col.name}`, card: false });
+    const col = inp.columns[index.get(it.iteration) ?? -1];
+    if (col && isFinished(col, inp.asOf)) out.push({ id: it.id, detail: `left in ${col.name}`, card: false });
   }
   return out;
 }
@@ -127,8 +109,9 @@ export function ruleDoneLate(inp: AttentionInput): Hit[] {
     if (it.state_category !== 'completed') continue;
     const col = recent.find((c) => c.path === it.iteration);
     const closed = time(it.closed);
+    const end = col ? columnEnd(col) : null;
     const f = col ? time(col.finish) : null;
-    if (col && closed !== null && f !== null && closed > f) {
+    if (col && closed !== null && end !== null && f !== null && closed >= end) {
       const days = Math.max(1, Math.floor((closed - f) / 86_400_000));
       out.push({ id: it.id, detail: `closed ${days} day${days === 1 ? '' : 's'} after ${col.name}`, card: false });
     }

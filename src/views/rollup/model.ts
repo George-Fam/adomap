@@ -1,9 +1,8 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import type { MapColumn } from '../../domain/mapModel';
+import { columnIndex, type MapColumn } from '../../domain/mapModel';
+import { columnEnd, isFinished, time } from '../../domain/sprints';
 import { isBlocked, isDependencyItem, isDone, isLate, tally, type Tally } from '../../domain/workspace';
-
-const DAY = 86_400_000;
 
 export function childrenMap(items: Iterable<WorkItem>): Map<number, WorkItem[]> {
   const kids = new Map<number, WorkItem[]>();
@@ -33,10 +32,7 @@ export function descendantsOf(id: number, kids: Map<number, WorkItem[]>): WorkIt
 
 /** Iteration path -> column index (first match); anything else is the trailing unplanned column. */
 export function columnLookup(columns: readonly MapColumn[]): (iteration: string) => number {
-  const idx = new Map<string, number>();
-  columns.forEach((c, i) => {
-    if (c.path !== null && !idx.has(c.path)) idx.set(c.path, i);
-  });
+  const idx = columnIndex(columns);
   const unplanned = columns.length - 1;
   return (iteration) => idx.get(iteration) ?? unplanned;
 }
@@ -94,15 +90,14 @@ export interface Forecast {
 
 /** Average closed per completed sprint (finish <= asOf) against what remains. Null when not computable. */
 export function forecast(work: readonly WorkItem[], columns: readonly MapColumn[], asOf: string): Forecast | null {
-  const now = Date.parse(asOf);
-  const sprints = columns.filter((c) => c.path !== null && c.finish !== null && Date.parse(c.finish) <= now);
+  const sprints = columns.filter((c) => c.path !== null && isFinished(c, asOf));
   if (sprints.length === 0) return null;
   const counted = work.filter((w) => w.state_category !== 'removed');
   const usePoints = counted.some((w) => (w.points ?? 0) > 0);
   const weight = (w: WorkItem): number => (usePoints ? (w.points ?? 0) : 1);
   const bounds = sprints.map((s) => ({
-    start: s.start ? Date.parse(s.start) : -Infinity,
-    end: Date.parse(s.finish as string) + DAY,
+    start: time(s.start) ?? -Infinity,
+    end: columnEnd(s) as number,
   }));
   let closed = 0;
   for (const w of counted) {

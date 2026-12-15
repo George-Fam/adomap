@@ -40,6 +40,15 @@ export interface MapModel {
 }
 
 /** Indices of levels that still have at least one non-hidden type. */
+/** Iteration path -> index of its first column. Columns without a path (Unplanned) are left out. */
+export function columnIndex(columns: readonly MapColumn[]): Map<string, number> {
+  const idx = new Map<string, number>();
+  columns.forEach((c, i) => {
+    if (c.path !== null && !idx.has(c.path)) idx.set(c.path, i);
+  });
+  return idx;
+}
+
 export function visibleLevels(profile: Profile): number[] {
   const hidden = new Set(profile.hidden_types);
   const out: number[] = [];
@@ -84,10 +93,7 @@ export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptio
     })),
     { path: null, name: 'Unplanned', start: null, finish: null },
   ];
-  const columnOf = new Map<string, number>();
-  snapshot.iterations.forEach((it, i) => {
-    if (!columnOf.has(it.path)) columnOf.set(it.path, i);
-  });
+  const columnOf = columnIndex(columns);
   const unplanned = columns.length - 1;
 
   const groups = new Map<number | null, MapGroup>();

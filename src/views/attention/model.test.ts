@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapColumn } from '../../domain/mapModel';
-import { runRules, ruleMismatch, ruleNext, ruleStale, type AttentionInput } from './model';
+import { classify } from '../sprint/model';
+import { currentColumn, runRules, ruleDoneLate, ruleMismatch, ruleNext, ruleStale, type AttentionInput } from './model';
 
 function item(id: number, over: Partial<WorkItem> = {}): WorkItem {
   return {
@@ -89,6 +90,18 @@ describe('attention rules', () => {
       item(4, { iteration: 'P\\S2' }),
     ];
     expect(ruleNext(input(items)).map((h) => h.id)).toEqual([3, 2, 1]);
+  });
+
+  it('treats the finish date as a whole day, like the sprint view', () => {
+    const last = '2026-01-15T00:00:00Z';
+    const onLastDay = item(1, { state_category: 'completed', iteration: 'P\\S1', closed: '2026-01-15T16:00:00Z' });
+    const nextDay = item(2, { state_category: 'completed', iteration: 'P\\S1', closed: '2026-01-16T09:00:00Z' });
+    const profile = input([]).profile;
+    expect(ruleDoneLate(input([onLastDay, nextDay], { asOf: last })).map((h) => h.id)).toEqual([2]);
+    expect(classify(onLastDay, columns[0]?.finish ?? null, profile)).toBe('done');
+    expect(classify(nextDay, columns[0]?.finish ?? null, profile)).toBe('late');
+    expect(currentColumn(columns.slice(0, 1), '2026-01-15T12:00:00Z')).toBe(0);
+    expect(currentColumn(columns.slice(0, 1), '2026-01-16T00:00:00Z')).toBe(-1);
   });
 
   it('switches rules off when data is absent', () => {
