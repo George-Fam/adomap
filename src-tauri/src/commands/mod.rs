@@ -23,6 +23,12 @@ pub fn save_settings(form: SettingsForm, app: State<'_, App>) -> Result<AppSnaps
     app.save_settings(form)
 }
 
+/// Learns the active project's GUID and process with one lookup, while either is unknown.
+#[tauri::command]
+pub async fn learn_project(app: State<'_, App>) -> Result<AppSnapshot, AppError> {
+    app.learn_project().await
+}
+
 /// Detects the process; the page reviews the result and saves it with `save_profile`.
 #[tauri::command]
 pub async fn detect_profile(app: State<'_, App>) -> Result<Detection, AppError> {

@@ -104,17 +104,22 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       return d;
     },
     /**
-     * Learns the active project's GUID and process from the host's project list while they are
-     * unknown, and saves them (the desktop's settings dialog, after adding a project). Quiet: if
-     * the list fails or does not name the project, nothing changes; a refresh tries again.
+     * Learns the active project's GUID and process while they are unknown, and saves them (the
+     * desktop's settings dialog, after adding a project): with the host's one-project lookup
+     * (`Client.learnProject`), or else from its project list. Quiet: if the lookup fails or
+     * does not name the project, nothing changes.
      */
     async learnProject(): Promise<void> {
       const settings = state.snapshot?.settings;
       if (!settings || !needsLearning(settings)) return;
       let next;
-      // Busy while the list loads, so the dialog's actions wait; quiet on failure.
+      // Busy while the lookup runs, so the dialog's actions wait; quiet on failure.
       set({ busy: true });
       try {
+        if (client.learnProject) {
+          set({ snapshot: await client.learnProject() });
+          return;
+        }
         next = withLearntProject(settings, await client.listProjects());
       } catch {
         return;

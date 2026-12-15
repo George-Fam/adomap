@@ -34,6 +34,10 @@ pub struct AppService<S, A, K, F, Q> {
     /// The projects (`lookup_key`) whose GUID or process `learn_active` could not learn in
     /// this session, so a refresh does not ask again. Memory only; emptied by a settings save.
     failed_lookups: Mutex<HashSet<String>>,
+    /// The projects (ids) migrated from 0.3 at this launch (`with_migrated_projects`): only
+    /// such a project, once its process is learnt, makes a collection default with no process
+    /// that process's default (`adopt_profiles`). Memory only.
+    migrated: Mutex<HashSet<String>>,
     /// Shown to the page in every `AppSnapshot` (`with_warnings`).
     warnings: Vec<String>,
 }
@@ -72,9 +76,9 @@ fn needs_learning(project: &ProjectEntry) -> bool {
     is_provisional_id(&project.id) || project.process_template_id.is_empty()
 }
 
-/// A project of a connection, for `AppService::failed_lookups`.
-fn lookup_key(settings: &Settings, project: &ProjectEntry) -> String {
-    format!("{}\n{}", settings.connection.token_key(), project.id)
+/// The project `id` of a connection, for `AppService::failed_lookups`.
+fn lookup_key(settings: &Settings, id: &str) -> String {
+    format!("{}\n{}", settings.connection.token_key(), id)
 }
 
 /// Applies what the server says about the project `id` (`info`) to `settings`: the GUID
@@ -103,14 +107,15 @@ fn apply_learnt(settings: &mut Settings, id: &str, info: &ProjectInfo) -> Option
 /// A profile made while its project's process was unknown has no process template id, so it
 /// never became that process's default. Once a project's process is known, its profile takes
 /// that process and becomes the process's default if the process has none. Its profile is the
-/// one pinned on it, or, for a project of `learnt` (whose process was just learnt) on no pin
-/// while its process has no default, the collection default (as a project migrated from 0.3
-/// is). Changes `settings`; returns the profiles to save, after the settings
-/// (`save_adopted`).
+/// one pinned on it, or, for a project of `migrated` (migrated from 0.3, its process just
+/// learnt) on no pin while its process has no default, the collection default (the 0.3
+/// profile). Any other project on no pin adopts nothing: the collection default may have been
+/// made for another process. Changes `settings`; returns the profiles to save, after the
+/// settings (`save_adopted`).
 fn adopt_profiles(
     settings: &mut Settings,
     profiles: &[Profile],
-    learnt: &[String],
+    migrated: &[String],
 ) -> Vec<Profile> {
     let exists = |id: &String| profiles.iter().any(|p| &p.id == id);
     let mut adopted: Vec<Profile> = Vec::new();
@@ -123,7 +128,7 @@ fn adopt_profiles(
             || adopted.iter().any(|a| &a.process_template_id == template);
         let id = match &project.profile_id {
             Some(id) => Some(id),
-            None if !has_default && learnt.contains(&project.id) => {
+            None if !has_default && migrated.contains(&project.id) => {
                 settings.default_profile_id.as_ref()
             }
             None => None,
@@ -176,6 +181,7 @@ where
             presets,
             write_lock: Mutex::new(()),
             failed_lookups: Mutex::new(HashSet::new()),
+            migrated: Mutex::new(HashSet::new()),
             warnings: Vec::new(),
         }
     }
@@ -185,6 +191,21 @@ where
     pub fn with_warnings(mut self, warnings: Vec<String>) -> Self {
         self.warnings = warnings;
         self
+    }
+
+    /// Marks the projects of the saved settings as migrated from 0.3 (call it right after a
+    /// migration ran at startup). See `AppService::migrated`.
+    pub fn with_migrated_projects(self) -> Self {
+        if let Some(s) = SettingsStore::load(&self.files) {
+            self.migrated().extend(s.projects.into_iter().map(|p| p.id));
+        }
+        self
+    }
+
+    fn migrated(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.migrated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn lock_writes(&self) -> MutexGuard<'_, ()> {
@@ -310,11 +331,12 @@ where
     /// The active project's GUID and process template id, learnt while either is unknown with
     /// one request (`ProjectSource::project_info`: by name while the id is provisional, else by
     /// id): the entry takes the GUID, `active_project` follows, the provisional cache file is
-    /// dropped, and the settings are saved. So the project's process default applies from now
-    /// on (`adopt_profiles`). Best effort: if the lookup fails or does not say, nothing changes,
-    /// and the project is remembered for the session so a refresh (`explicit` false) does not
-    /// ask again; a detection (`explicit`) or a settings save does. Returns the settings as
-    /// saved now.
+    /// renamed to it, and the settings are saved. So the project's process default applies
+    /// from now on (`adopt_profiles`). Best effort: if the lookup fails or does not say (e.g.
+    /// the GUID but no process), what is still unknown stays so, and the project (under its id
+    /// before and after) is remembered for the session so a refresh (`explicit` false) does
+    /// not ask again; a detection or `learn_project` (`explicit`) or a settings save does.
+    /// Returns the settings as saved now.
     async fn learn_active(
         &self,
         settings: Settings,
@@ -327,7 +349,7 @@ where
         if !needs_learning(project) {
             return settings;
         }
-        let key = lookup_key(&settings, project);
+        let key = lookup_key(&settings, &project.id);
         if !explicit && self.failed_lookups().contains(&key) {
             return settings;
         }
@@ -353,21 +375,45 @@ where
             .iter()
             .find(|p| Some(&p.id) == learnt.as_ref() || p.id == old_id)
             .is_some_and(|p| !needs_learning(p));
-        if done {
-            self.failed_lookups().remove(&key);
-        } else {
-            self.failed_lookups().insert(key);
+        // Under both ids: a refresh after the GUID was learnt (but not the process) looks the
+        // project up by its GUID.
+        let keys = [
+            key,
+            lookup_key(&fresh, learnt.as_deref().unwrap_or(&old_id)),
+        ];
+        {
+            let mut failed = self.failed_lookups();
+            for k in keys {
+                if done {
+                    failed.remove(&k);
+                } else {
+                    failed.insert(k);
+                }
+            }
         }
         let Some(new_id) = learnt else {
             return fresh;
         };
+        let migrated = {
+            let mut m = self.migrated();
+            if m.contains(&old_id) {
+                m.insert(new_id.clone());
+                vec![new_id.clone()]
+            } else {
+                Vec::new()
+            }
+        };
         let profiles = ProfileStore::list(&self.files);
-        let adopted = adopt_profiles(&mut fresh, &profiles, std::slice::from_ref(&new_id));
+        let adopted = adopt_profiles(&mut fresh, &profiles, &migrated);
         if SettingsStore::save(&self.files, &fresh).is_err() {
             return before;
         }
         save_adopted(&self.files, &adopted);
+        // The last map stays shown under the new id until the next fetch replaces it.
         if new_id != old_id {
+            if let Some(cache) = CacheStore::load(&self.files, &old_id) {
+                let _ = CacheStore::save(&self.files, &new_id, &cache);
+            }
             CacheStore::clear(&self.files, &old_id);
         }
         // Projects that now resolve to another profile (e.g. a new process default) were
@@ -421,6 +467,17 @@ where
             },
         )?;
         Ok(Refreshed { data, fetched_at })
+    }
+
+    /// Learns the active project's GUID and process now, while either is unknown (after a
+    /// settings save added it), with one lookup (`learn_active`), and returns the state.
+    pub async fn learn_project(&self) -> Result<AppSnapshot, AppError> {
+        let settings = self.settings()?;
+        if active(&settings).is_ok_and(needs_learning) {
+            let auth = self.authenticator(&settings)?;
+            self.learn_active(settings, auth.as_ref(), true).await;
+        }
+        Ok(self.load_state())
     }
 
     /// Detects the active project's process. The result is for review; it is not saved. First
@@ -613,20 +670,27 @@ where
                     }
                 }
             }
-            // Projects whose process the page learnt (or the user picked) since the last save.
-            let learnt: Vec<String> = settings
-                .projects
-                .iter()
-                .filter(|n| {
-                    !n.process_template_id.is_empty()
-                        && old.iter().flat_map(|o| &o.projects).any(|p| {
-                            p.process_template_id.is_empty()
-                                && (p.id == n.id || p.name.eq_ignore_ascii_case(&n.name))
-                        })
-                })
-                .map(|n| n.id.clone())
-                .collect();
-            let adopted = adopt_profiles(&mut settings, &profiles, &learnt);
+            // Projects migrated from 0.3 whose process the page learnt (or the user picked)
+            // since the last save.
+            let migrated: Vec<String> = {
+                let mut m = self.migrated();
+                let ids: Vec<String> = settings
+                    .projects
+                    .iter()
+                    .filter(|n| {
+                        !n.process_template_id.is_empty()
+                            && old.iter().flat_map(|o| &o.projects).any(|p| {
+                                p.process_template_id.is_empty()
+                                    && m.contains(&p.id)
+                                    && (p.id == n.id || p.name.eq_ignore_ascii_case(&n.name))
+                            })
+                    })
+                    .map(|n| n.id.clone())
+                    .collect();
+                m.extend(ids.iter().cloned());
+                ids
+            };
+            let adopted = adopt_profiles(&mut settings, &profiles, &migrated);
             SettingsStore::save(&self.files, &settings)?;
             save_adopted(&self.files, &adopted);
             self.failed_lookups().clear();
@@ -711,13 +775,21 @@ mod tests {
             _: &Connection,
             _: &dyn Authenticator,
         ) -> Result<Vec<ProjectInfo>, AppError> {
-            // Only a project named "Learnt" is known to the server.
-            Ok(vec![ProjectInfo {
-                id: "0b9e3b5c-1111-4a5b-9c2d-000000000001".into(),
-                name: "Learnt".into(),
-                process_template_id: "t9".into(),
-                process_name: "Synthetic".into(),
-            }])
+            // Only "Learnt" and "Partial" (whose process the server does not say) are known.
+            Ok(vec![
+                ProjectInfo {
+                    id: "0b9e3b5c-1111-4a5b-9c2d-000000000001".into(),
+                    name: "Learnt".into(),
+                    process_template_id: "t9".into(),
+                    process_name: "Synthetic".into(),
+                },
+                ProjectInfo {
+                    id: "0b9e3b5c-1111-4a5b-9c2d-000000000002".into(),
+                    name: "Partial".into(),
+                    process_template_id: String::new(),
+                    process_name: String::new(),
+                },
+            ])
         }
         async fn project_info(
             &self,
@@ -1099,6 +1171,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_lookup_that_learns_the_guid_but_not_the_process_is_not_repeated_by_refresh() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(form_for("DefaultCollection", "Partial", "secret"))
+            .unwrap();
+        app.save_profile(profile(), None, None).unwrap();
+        let lookups = || app.source.lookups.load(std::sync::atomic::Ordering::SeqCst);
+        app.refresh().await.unwrap();
+        let s = app.load_state().settings.unwrap();
+        assert_eq!(
+            s.active().unwrap().id,
+            "0b9e3b5c-1111-4a5b-9c2d-000000000002"
+        );
+        assert!(s.active().unwrap().process_template_id.is_empty());
+        app.refresh().await.unwrap();
+        app.refresh().await.unwrap();
+        assert_eq!(lookups(), 1);
+    }
+
+    #[tokio::test]
     async fn a_migrated_project_makes_its_collection_default_its_process_default() {
         let mem = Mem::default();
         let app = app(&mem);
@@ -1114,6 +1206,8 @@ mod tests {
         for p in &mut mem.settings.borrow_mut().as_mut().unwrap().projects {
             p.profile_id = None;
         }
+        // The next launch, right after the migration.
+        let app = super::tests::app(&mem).with_migrated_projects();
         assert_eq!(
             app.load_state().profile_source,
             Some(ProfileSource::CollectionDefault)
@@ -1125,6 +1219,39 @@ mod tests {
         assert_eq!(s.process_defaults.get("t9"), Some(&legacy.id));
         assert_eq!(snap.profile_source, Some(ProfileSource::ProcessDefault));
         assert_eq!(snap.profile.unwrap().process_template_id, "t9");
+    }
+
+    #[tokio::test]
+    async fn a_new_project_does_not_make_the_migrated_collection_default_its_process_default() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        // Migrated "Demo" (unknown to the server, so its process stays unknown) on the old
+        // profile, the collection default with no process.
+        app.save_settings(form("secret")).unwrap();
+        let legacy = app
+            .save_profile(profile(), None, None)
+            .unwrap()
+            .profile
+            .unwrap();
+        for p in &mut mem.settings.borrow_mut().as_mut().unwrap().projects {
+            p.profile_id = None;
+        }
+        let app = super::tests::app(&mem).with_migrated_projects();
+        // A new project, added and learnt: its process gets no default from the old profile.
+        let mut f = form_for("DefaultCollection", "Learnt", "");
+        let mut s = app.load_state().settings.unwrap();
+        s.projects.insert(0, f.settings.projects.remove(0));
+        // None: the first project becomes the active one.
+        s.active_project = None;
+        f.settings = s;
+        app.save_settings(f).unwrap();
+        let snap = app.learn_project().await.unwrap();
+        let s = snap.settings.unwrap();
+        assert_eq!(s.active().unwrap().process_template_id, "t9");
+        assert!(s.process_defaults.is_empty());
+        assert!(mem.profiles.borrow()[&legacy.id]
+            .process_template_id
+            .is_empty());
     }
 
     #[test]

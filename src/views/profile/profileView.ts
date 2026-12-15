@@ -80,15 +80,19 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     askShared = false;
   };
 
-  /** Saves settings changed here (defaults). The token field is left blank, so it is kept. */
+  /**
+   * Saves settings changed here (defaults). The token field is left blank, so it is kept. A
+   * draft with unsaved changes (or detected, picked or imported) is kept.
+   */
   async function saveDefaults(next: (s: Settings) => Settings): Promise<boolean> {
     const s = store.get().snapshot?.settings;
     if (!s) return false;
-    const before = store.get().snapshot?.profile?.id;
+    const saved = store.get().snapshot?.profile ?? null;
+    const unsaved = fresh || (draft !== null && JSON.stringify(draft) !== JSON.stringify(saved));
     const ok = await store.saveSettings({ settings: next(s), token: '' });
     const after = store.get().snapshot?.profile ?? null;
     // The project now follows another profile: edit that one.
-    if (ok && after?.id !== before) {
+    if (ok && after?.id !== saved?.id && !unsaved) {
       draft = after;
       notes = [];
       askShared = false;
@@ -662,7 +666,8 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
    * for its process; otherwise it replaces the project's profile, for every project using it.
    */
   function saveDraft(fork: boolean): void {
-    if (!draft) return;
+    // Busy: a save is already on its way (e.g. a double click).
+    if (!draft || store.get().busy) return;
     const snap = store.get().snapshot;
     const current = snap?.profile ?? null;
     const project = activeProject(snap?.settings);
@@ -738,6 +743,14 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     const name = store.get().snapshot?.profile?.name ?? '';
     const n = users();
     if (draft && askShared && n > 1) {
+      const fork = button('Fork a copy for this project', () => saveShared(true));
+      const all = button(`Change it for all ${n} projects`, () => saveShared(false), 'primary');
+      const saveShared = (asFork: boolean): void => {
+        if (store.get().busy) return;
+        fork.disabled = all.disabled = true;
+        saveDraft(asFork);
+      };
+      fork.disabled = all.disabled = store.get().busy;
       kids.push(
         h(
           'div',
@@ -753,16 +766,17 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
               askShared = false;
               render();
             }),
-            button('Fork a copy for this project', () => saveDraft(true)),
-            button(`Change it for all ${n} projects`, () => saveDraft(false), 'primary'),
+            fork,
+            all,
           ),
         ),
       );
       body.replaceChildren(...kids.filter((k): k is Node => k !== null));
       return;
     }
-    if (draft) {
-      // Back to "Detect process" / "Load preset". The saved profile stays until a new one is saved.
+    if (draft && notice?.kind !== 'unknown_process') {
+      // Back to "Detect process" / "Load preset" (offered above with the notice of an unknown
+      // process). The saved profile stays until a new one is saved.
       actions.append(
         button('Detect or preset…', () => {
           draft = null;

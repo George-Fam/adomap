@@ -19,6 +19,12 @@ export interface Client {
   getState(): Promise<AppSnapshot>;
   refresh(): Promise<Refreshed>;
   saveSettings(form: SettingsForm): Promise<AppSnapshot>;
+  /**
+   * Learns the active project's GUID and process with one lookup while either is unknown, and
+   * saves them. Optional: a host without it (the web extension, whose project is its own) is
+   * served by `listProjects`.
+   */
+  learnProject?(): Promise<AppSnapshot>;
   detectProfile(): Promise<Detection>;
   /** Saves a process profile and, when given, the overlay of `projectId` (default: the active project). */
   saveProfile(profile: Profile, overlay?: ProjectOverlay | null, projectId?: string | null): Promise<AppSnapshot>;

@@ -2,6 +2,7 @@ const COMMANDS: &[&str] = &[
     "get_state",
     "refresh",
     "save_settings",
+    "learn_project",
     "detect_profile",
     "save_profile",
     "delete_profile",
