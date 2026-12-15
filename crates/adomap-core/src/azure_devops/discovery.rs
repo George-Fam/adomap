@@ -1174,6 +1174,9 @@ pub async fn list_teams<T: Transport>(
     transport: &T,
     project_id: &str,
 ) -> Result<Vec<TeamInfo>, AppError> {
+    if project_id.trim().is_empty() {
+        return Err(AppError::new(ErrorCode::InvalidInput, "No project is set."));
+    }
     let project = encode_segment(project_id.trim());
     let teams_resource = format!("projects/{project}/teams");
     let project_resource = format!("projects/{project}");
@@ -1190,9 +1193,13 @@ pub async fn list_teams<T: Transport>(
     .await;
     let default = default?;
     let teams: Vec<wire::Team> = teams.map_err(|e| {
-        let missing = e.code == ErrorCode::Unexpected
-            && (e.message.contains(PROJECT_MISSING)
-                || matches!(&default, Err(d) if d.code == ErrorCode::NotFound));
+        // A 4xx refusal (not a parse failure) is "missing" when the server names the project
+        // error or the project itself answers 404.
+        let refused = e.code == ErrorCode::Unexpected && e.message.contains("(HTTP 4");
+        let missing = e.code == ErrorCode::NotFound
+            || (refused
+                && (e.message.contains(PROJECT_MISSING)
+                    || matches!(&default, Err(d) if d.code == ErrorCode::NotFound)));
         if missing {
             AppError::new(
                 ErrorCode::NotFound,

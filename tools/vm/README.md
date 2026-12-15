@@ -160,7 +160,7 @@ ADOMAP_PAT=... tools/vm/check-server.sh --url https://ado-test.example.com/Defau
 ```sh
 # Placeholders: <vm> is the VM's address, <id> a project id from the first call. The PAT is read
 # from a 0600 file, never typed on the command line.
-ado() { local r=$1; shift; curl -sS --cacert pki/test-ca.pem -u ":$(cat secrets/read.pat)" "$@" "https://<vm>/DefaultCollection/_apis/$r"; }
+ado() { local r=$1; shift; printf 'user = ":%s"\n' "$(cat secrets/read.pat)" | curl -sS --cacert pki/test-ca.pem --config - "$@" "https://<vm>/DefaultCollection/_apis/$r"; }
 ado 'projects?%24top=1&%24skip=1&api-version=7.1'
 ado 'projects?%24top=1&api-version=7.1' -D - -o /dev/null   # x-ms-continuationtoken
 ado 'projects/<id>?includeCapabilities=true&api-version=7.1'
