@@ -46,13 +46,13 @@ pub fn list_presets(app: State<'_, App>) -> Vec<Profile> {
     app.list_presets()
 }
 
-/// The projects of the collection. Not implemented yet (#9): fails with `not_implemented`.
+/// The projects of the collection, with the process of each.
 #[tauri::command]
 pub async fn list_projects(app: State<'_, App>) -> Result<Vec<ProjectInfo>, AppError> {
     app.list_projects().await
 }
 
-/// The teams of a project. Not implemented yet (#9): fails with `not_implemented`.
+/// The teams of a project, with its default team.
 #[tauri::command]
 pub async fn list_teams(
     project_id: String,
