@@ -11,7 +11,8 @@ pub struct PatAuthenticator {
 }
 
 impl PatAuthenticator {
-    /// Fails with `NoToken` when there is no token, or an empty one. The only check for it.
+    /// Fails with `NoToken` when there is no token, or an empty one. The service checks for a
+    /// missing token first; this check also refuses an empty one.
     pub fn new(token: Option<&Secret>) -> Result<Self, AppError> {
         let Some(token) = token.filter(|t| !t.expose().trim().is_empty()) else {
             return Err(AppError::new(

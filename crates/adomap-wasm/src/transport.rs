@@ -2,14 +2,14 @@
 //! `fetch`; everything here is independent of it and unit-tested natively with a fake backend.
 //!
 //! - Read-only allowlist: a `Backend` receives an `AllowedRequest` and sends only its
-//!   `method()` and `url()`. `AllowedRequest::new` (core) is the only way to build one and runs
-//!   `check_allowed` on the final URL, `api-version` included. A refused request returns
-//!   `ErrorCode::Blocked` before the backend is called.
+//!   `method()` and `url()`. `request::execute` (core) builds it with `AllowedRequest::new`, the
+//!   only way to build one, which runs `check_allowed` on the final URL, `api-version`
+//!   included. A refused request returns `ErrorCode::Blocked` before the backend is called.
 //! - Auth: `Authorization: Bearer <token>`, a fresh token from the host for every request. On
 //!   401 one more fresh token and one retry, then `ErrorCode::Auth`. The token lives only for
 //!   the request; every value sent is scrubbed from the error (`scrub_sent`).
-//! - `api-version`: `connection.api_version`, probing downward (7.1, 7.0, 6.0, 5.0) when the
-//!   server rejects it, decided once per transport: `request::execute` (core), shared with the
+//! - `api-version`: `connection.api_version` (the default when empty), probing downward (7.1,
+//!   7.0, 6.0, 5.0) when the server rejects it, decided once per transport: `request::execute` (core), shared with the
 //!   desktop transport. Only the send loop (`SendAuthenticated`) is this module's.
 //! - Redirects: never followed (`redirect: "manual"`); the opaque answer is an error.
 //! - Origin: in a page, the server must be the page's own origin (`PageOrigin`), checked when
@@ -24,7 +24,6 @@ use adomap_core::azure_devops::transport::{MaybeSend, MaybeSync, PostEndpoint, S
 use adomap_core::domain::error::{AppError, ErrorCode};
 use adomap_core::domain::secret::Secret;
 use adomap_core::domain::settings::Target;
-use url::Url;
 
 /// Attempts per request: the first, and one retry with a fresh token after a 401.
 const AUTH_ATTEMPTS: usize = 2;
@@ -125,19 +124,16 @@ impl<B: Backend> SendAuthenticated for FetchTransport<B> {
     /// Returns the first non-401 response. Each `Authorization` value sent is added to `sent`.
     async fn send_authenticated(
         &self,
-        method: &str,
-        url: Url,
+        allowed: &AllowedRequest,
         body: Option<&[u8]>,
         sent: &mut Vec<Secret>,
     ) -> Result<(u16, Vec<u8>), AppError> {
-        // From here on, only what the allowlist admitted is sent.
-        let allowed = AllowedRequest::new(method, url, &self.roots)?;
         for _ in 0..AUTH_ATTEMPTS {
             let authorization = bearer(&self.backend.token().await?)?;
             if !sent.contains(&authorization) {
                 sent.push(authorization.clone());
             }
-            let (status, bytes) = self.backend.send(&allowed, &authorization, body).await?;
+            let (status, bytes) = self.backend.send(allowed, &authorization, body).await?;
             match status {
                 401 => continue,
                 // The opaque answer `fetch` gives a redirect under `redirect: "manual"`.
@@ -186,6 +182,7 @@ pub(crate) mod tests {
 
     use super::*;
     use adomap_core::domain::settings::Connection;
+    use url::Url;
 
     pub const TOKEN: &str = "synthetic0token0value";
     /// The origin of `target()`.

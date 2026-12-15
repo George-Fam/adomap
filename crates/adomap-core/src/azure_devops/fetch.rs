@@ -16,7 +16,7 @@ use crate::domain::settings::{ProjectOverlay, Target};
 use crate::domain::work_item::{Dependency, Iteration, Snapshot, StateCategory, WorkItem};
 
 use super::transport::{Scope, Transport};
-use super::wiql::{self, decode, quote as wiql_quote};
+use super::wiql::{self, decode, field as wiql_field, quote as wiql_quote};
 use super::wire::WorkItem as WireItem;
 use super::wire::{BatchRequest, ClassificationNode};
 
@@ -45,18 +45,6 @@ pub async fn fetch_all<T: Transport>(
         iterations,
         warnings,
     })
-}
-
-/// `[name]` for a field reference name. A name holding a bracket could end the reference
-/// and add query text, so it is refused.
-fn wiql_field(name: &str) -> Result<String, AppError> {
-    if name.is_empty() || name.contains(['[', ']']) {
-        return Err(AppError::new(
-            ErrorCode::InvalidInput,
-            format!("The profile's field name \"{name}\" is not a valid field reference."),
-        ));
-    }
-    Ok(format!("[{name}]"))
 }
 
 /// Checks that the extra WIQL filter stays inside the `AND ( ... )` it is wrapped in:

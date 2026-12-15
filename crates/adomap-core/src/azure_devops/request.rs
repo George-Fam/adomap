@@ -10,9 +10,11 @@
 //! - Redirects: never followed, so a `3xx` cannot lead a request outside the allowlist. The
 //!   native transport uses `reqwest::redirect::Policy::none()`; a browser `fetch` transport
 //!   must set `redirect: "manual"` or `"error"`. `map_status` turns a `3xx` into an error.
-//! - `api-version`: `connection.api_version`, probing downward (7.1, 7.0, 6.0, 5.0) when the
-//!   server rejects it, decided once per transport (`ApiVersion`, `execute`). Each host gives
-//!   only its authenticated send loop (`SendAuthenticated`); `get`, `post` and the probe are here.
+//! - `api-version`: `connection.api_version` (the default when empty), probing downward (7.1,
+//!   7.0, 6.0, 5.0) when the server rejects it, decided once per transport (`ApiVersion`,
+//!   `execute`). Each host gives only its authenticated send loop (`SendAuthenticated`), which
+//!   receives an `AllowedRequest` built by `execute`; `get`, `post`, the allowlist check and
+//!   the probe are here.
 //! - Status mapping (`map_status`) and redaction (`redact`, `scrub_sent`, `network_error`):
 //!   never let a token, an `Authorization` value or a URL with credentials reach an error message.
 use std::future::Future;
@@ -267,8 +269,8 @@ pub fn proves_version(status: u16) -> bool {
     }
 }
 
-/// The `api-version` of one transport: the configured one, until a response proves which one
-/// the server accepts (`execute`). Decided once.
+/// The `api-version` of one transport: the configured one (`api_version_or_default`), until a
+/// response proves which one the server accepts (`execute`). Decided once.
 #[derive(Debug)]
 pub struct ApiVersion {
     configured: String,
@@ -278,7 +280,7 @@ pub struct ApiVersion {
 impl ApiVersion {
     pub fn new(connection: &Connection) -> Self {
         ApiVersion {
-            configured: connection.api_version.trim().to_string(),
+            configured: connection.api_version_or_default(),
             decided: Mutex::new(None),
         }
     }
@@ -307,17 +309,23 @@ pub trait SendAuthenticated: MaybeSend + MaybeSync {
 
     fn api_version(&self) -> &ApiVersion;
 
-    /// Sends `method` to `url` (`api-version` included) with `body`, through
-    /// `AllowedRequest::new` first, answering auth challenges. Returns the status and body of
-    /// the first non-401 response. Every credential sent (and every token received) is added
-    /// to `sent`, so `execute` can remove it from the error.
+    /// Sends `request` (`api-version` included) with `body`, answering auth challenges.
+    /// `execute` builds the `AllowedRequest` (`AllowedRequest::new` runs the allowlist), so no
+    /// host can send an unchecked request.
+    /// Returns the status and body of the first non-401 response. Every credential sent (and
+    /// every token received) is added to `sent`, so `execute` can remove it from the error.
     fn send_authenticated(
         &self,
-        method: &str,
-        url: Url,
+        request: &AllowedRequest,
         body: Option<&[u8]>,
         sent: &mut Vec<Secret>,
     ) -> impl Future<Output = Result<(u16, Vec<u8>), AppError>> + MaybeSend;
+
+    /// Called when the allowlist refuses `method` `url` (`api-version` included), before
+    /// anything is sent. `err` is the `Blocked` error `execute` returns. Default: nothing.
+    fn refused(&self, method: &str, url: &Url, err: &AppError, sent: &[Secret]) {
+        let _ = (method, url, err, sent);
+    }
 }
 
 /// `Transport::get` of every host.
@@ -345,8 +353,9 @@ pub async fn post<S: SendAuthenticated>(
     execute(host, "POST", url, Some(&body)).await
 }
 
-/// Sends with the `api-version` probe. `url` has no `api-version` yet. Every credential sent
-/// is removed from the error, should the server echo it back.
+/// Sends with the `api-version` probe. `url` has no `api-version` yet. Each URL goes through
+/// `AllowedRequest::new` before the host sees it; a refusal is `ErrorCode::Blocked`. Every
+/// credential sent is removed from the error, should the server echo it back.
 pub async fn execute<S: SendAuthenticated>(
     host: &S,
     method: &str,
@@ -372,7 +381,14 @@ async fn execute_probing<S: SendAuthenticated>(
     let mut version = decided.unwrap_or_else(|| versions.configured.clone());
     loop {
         let full = with_api_version(&url, &version);
-        let (status, bytes) = host.send_authenticated(method, full, body, sent).await?;
+        let allowed = match AllowedRequest::new(method, full.clone(), host.roots()) {
+            Ok(allowed) => allowed,
+            Err(err) => {
+                host.refused(method, &full, &err, sent);
+                return Err(err);
+            }
+        };
+        let (status, bytes) = host.send_authenticated(&allowed, body, sent).await?;
         if is_version_error(status, &bytes) {
             if probing {
                 if let Some(lower) = next_version(&version) {

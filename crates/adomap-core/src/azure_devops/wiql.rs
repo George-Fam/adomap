@@ -1,5 +1,5 @@
 //! WIQL and `workitemsbatch` calls shared by `fetch` and `discovery`: the query, the batch loop
-//! by 200, string literals, and one error for a response body that cannot be read.
+//! by 200, string literals, field references, and one error for a response body that cannot be read.
 use serde::de::DeserializeOwned;
 
 use crate::domain::error::{AppError, ErrorCode};
@@ -13,6 +13,18 @@ pub const BATCH_SIZE: usize = 200;
 /// A WIQL string literal: `s` in single quotes, its single quotes doubled.
 pub fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
+}
+
+/// `[name]` for a field reference name. A name holding a bracket could end the reference
+/// and add query text, so it is refused.
+pub fn field(name: &str) -> Result<String, AppError> {
+    if name.is_empty() || name.contains(['[', ']']) {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            format!("The profile's field name \"{name}\" is not a valid field reference."),
+        ));
+    }
+    Ok(format!("[{name}]"))
 }
 
 /// `body` read as `R`. A body that does not fit is the server's fault: `ErrorCode::Server`.

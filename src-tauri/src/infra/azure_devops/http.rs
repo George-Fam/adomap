@@ -9,11 +9,12 @@
 //!   Negotiate/NTLM over HTTP/2), and every leg of a handshake on one connection: a dedicated
 //!   client per handshake that keeps at most one idle connection, each 401 body drained. The
 //!   server's leaf certificate (`TlsInfo`) goes to the exchange for the TLS channel binding.
-//! - `api-version`: `connection.api_version`, probing downward (7.1, 7.0, 6.0, 5.0) when the
-//!   server rejects it. Decided once per transport: `request::execute` (core), shared with the
+//! - `api-version`: `connection.api_version` (the default when empty), probing downward (7.1,
+//!   7.0, 6.0, 5.0) when the server rejects it. Decided once per transport: `request::execute` (core), shared with the
 //!   web extension. Only the send loop (`SendAuthenticated`) is this module's.
 //! - Read-only allowlist: only an `AllowedRequest` (from `adomap_core::azure_devops::request`)
-//!   is sent; building one runs `check_allowed`. Redirects are not followed.
+//!   is sent; `request::execute` builds it, which runs `check_allowed`, and traces a refusal
+//!   through `SendAuthenticated::refused`. Redirects are not followed.
 //! - Never log a token, an `Authorization` header or a URL with credentials.
 //! - Diagnose mode: when `trace::active()` gives a tracer, every response (each auth round,
 //!   each `api-version` probe) and every failed send is written to it, redacted there.
@@ -330,27 +331,23 @@ impl SendAuthenticated for HttpTransport<'_> {
         &self.version
     }
 
+    /// A refused request is traced as it was asked for (nothing was sent).
+    fn refused(&self, method: &str, url: &Url, err: &AppError, sent: &[Secret]) {
+        if let Some(t) = &self.trace {
+            t.record_error(method, url, 0, err, sent);
+        }
+    }
+
     /// One request with the auth handshake. Returns the first non-401 response, once the
     /// exchange accepted it (`finish`). Each credential sent and each challenge received is
     /// added to `sent`, so none of them can reach an error message.
     async fn send_authenticated(
         &self,
-        method: &str,
-        url: Url,
+        allowed: &AllowedRequest,
         body: Option<&[u8]>,
         sent: &mut Vec<Secret>,
     ) -> Result<(u16, Vec<u8>), AppError> {
-        // From here on, only what the allowlist admitted is sent, on every leg. A refused
-        // request is traced as it was asked for (nothing was sent).
-        let allowed = match AllowedRequest::new(method, url.clone(), &self.roots) {
-            Ok(allowed) => allowed,
-            Err(err) => {
-                if let Some(t) = &self.trace {
-                    t.record_error(method, &url, 0, &err, sent);
-                }
-                return Err(err);
-            }
-        };
+        // Only what the allowlist admitted is sent, on every leg.
         // A failure before any response: written to the trace as an error line.
         let failed = |round: usize, err: AppError, sent: &[Secret]| {
             if let Some(t) = &self.trace {

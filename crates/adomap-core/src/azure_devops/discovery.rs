@@ -28,7 +28,7 @@ use crate::domain::settings::{encode_segment, Target};
 use crate::domain::work_item::StateCategory;
 
 use super::transport::{Scope, Transport};
-use super::wiql::{self, decode, quote as wiql_quote};
+use super::wiql::{self, decode, field as wiql_field, quote as wiql_quote};
 use super::wire;
 
 /// Most parent links read to infer or cross-check levels.
@@ -659,9 +659,9 @@ async fn sample_parent_pairs<T: Transport>(
     parent_opposite: Option<&str>,
 ) -> Result<(Vec<ParentPair>, usize), AppError> {
     let query = format!(
-        "SELECT [{id}] FROM WorkItemLinks WHERE [Source].[{project}] = @project AND [{WIQL_LINK_TYPE}] = {link} MODE (MustContain)",
-        id = fields.id,
-        project = fields.project,
+        "SELECT {id} FROM WorkItemLinks WHERE [Source].{project} = @project AND [{WIQL_LINK_TYPE}] = {link} MODE (MustContain)",
+        id = wiql_field(&fields.id)?,
+        project = wiql_field(&fields.project)?,
         link = wiql_quote(parent),
     );
     let wiql = wiql::query(transport, query).await?;
@@ -858,14 +858,14 @@ async fn count_dependency_links<T: Transport>(
     } else {
         let list = types.join(", ");
         format!(
-            " AND [Source].[{t}] IN ({list}) AND [Target].[{t}] IN ({list})",
-            t = fields.item_type
+            " AND [Source].{t} IN ({list}) AND [Target].{t} IN ({list})",
+            t = wiql_field(&fields.item_type)?
         )
     };
     let query = format!(
-        "SELECT [{id}] FROM WorkItemLinks WHERE [Source].[{project}] = @project AND ({link_clause}){type_clause} MODE (MustContain)",
-        id = fields.id,
-        project = fields.project,
+        "SELECT {id} FROM WorkItemLinks WHERE [Source].{project} = @project AND ({link_clause}){type_clause} MODE (MustContain)",
+        id = wiql_field(&fields.id)?,
+        project = wiql_field(&fields.project)?,
     );
     let wiql = wiql::query(transport, query).await?;
     let mut counts = vec![0; candidates.len()];
@@ -1371,6 +1371,8 @@ mod tests {
             .chain(extra.iter().copied())
             .collect();
         let mut p = presets::builtin().remove(0);
+        p.id.clear();
+        p.process_template_id.clear();
         p.name = format!("{id} (preset)");
         p.origin = ProfileOrigin::Preset { id: s(id) };
         p.levels = levels
@@ -1390,6 +1392,8 @@ mod tests {
             .collect();
         p.hidden_types = vec![s("Leaf")];
         p.hidden_states.clear();
+        p.blocked_states.clear();
+        p.dependency_types.clear();
         p.links = LinkMap {
             parent: s(PARENT),
             dependencies: vec![DependencyLink {
