@@ -22,7 +22,7 @@ import {
   type GetToken,
   type WasmBridge,
 } from './bridge';
-import { createProfileStore, type ProfileMeta } from './profileStore';
+import { createProfileStore, type CollectionDefaults, type ProfileMeta, type ProfileView } from './profileStore';
 import { EMPTY_OVERLAY } from '../domain/settings';
 import { redact, withTimeout } from './safety';
 import {
@@ -51,6 +51,11 @@ export interface ExtClientDeps {
   now?: () => number;
   /** Protocol of the page itself (`location.protocol`), for `allow_http`. */
   pageProtocol?: string;
+  /**
+   * The host project's process template id, '' when unknown. Default: from `listProjects`
+   * (once per page load), else '' when that fails.
+   */
+  projectProcess?: () => Promise<string>;
 }
 
 /** The web extension `Client`, plus what the extension entry and views need on top. */
@@ -68,8 +73,8 @@ function fail(code: AppError['code'], message: string): AppError {
 }
 
 /**
- * `Settings` from the host context: one project, the host's, active, with `overlay` (stored with
- * its profile). The location service gives the collection URL
+ * `Settings` from the host context: one project, the host's, active, with its pin, process and
+ * overlay, and the collection defaults, from `view` (extension data). The location service gives the collection URL
  * (`https://<server>[/<vdir>]/<Collection>/`): its last path segment is the collection, the
  * rest is the server root. Plain HTTP is allowed only when both the page and the collection URL
  * are plain HTTP, i.e. the host itself is served that way.
@@ -78,7 +83,7 @@ export function settingsFromHost(
   host: HostContext,
   theme: Theme,
   pageProtocol: string,
-  overlay: ProjectOverlay = EMPTY_OVERLAY,
+  view?: Pick<ProfileView, 'project' | 'defaults'>,
 ): Settings {
   let url: URL;
   try {
@@ -112,14 +117,14 @@ export function settingsFromHost(
         id: host.projectId,
         name: host.projectName,
         team: '',
-        profile_id: null,
-        process_template_id: '',
-        overlay,
+        profile_id: view?.project.profile_id ?? null,
+        process_template_id: view?.project.process_template_id ?? '',
+        overlay: view?.project.overlay ?? EMPTY_OVERLAY,
       },
     ],
     active_project: host.projectId,
-    process_defaults: {},
-    default_profile_id: null,
+    process_defaults: { ...view?.defaults.process_defaults },
+    default_profile_id: view?.defaults.default_profile_id ?? null,
     theme,
     diagnose: false,
     legacy_keyring_account: null,
@@ -155,7 +160,17 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   const now = deps.now ?? Date.now;
   const storage = deps.themeStorage === undefined ? defaultStorage() : deps.themeStorage;
   const pageProtocol = deps.pageProtocol ?? defaultProtocol();
-  const profiles = createProfileStore(sdk, host.extensionId, host.projectId);
+  let process: Promise<string> | null = null;
+  /** Asked once per page load; never rejects. */
+  const projectProcess = (): Promise<string> =>
+    (process ??= (deps.projectProcess ?? processFromList)().catch(() => ''));
+  const profiles = createProfileStore(
+    sdk,
+    host.extensionId,
+    { id: host.projectId, name: host.projectName },
+    projectProcess,
+    () => ({ saved_by: host.userName, saved_at: Math.floor(now() / 1000) }),
+  );
   const getToken: GetToken = () => sdk.getAccessToken();
 
   let theme: Theme = readTheme();
@@ -163,6 +178,11 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   let fetchedAt: number | null = null;
   /** Why the last profile load failed; null after a good load. */
   let loadError: AppError | null = null;
+  /**
+   * The collection defaults in the last snapshot returned: the page's settings echo them back,
+   * so a change is what differs from them, not from what the store learnt since.
+   */
+  let shownDefaults: CollectionDefaults = { default_profile_id: null, process_defaults: {} };
 
   function readTheme(): Theme {
     try {
@@ -173,22 +193,30 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     }
   }
 
+  /** The host project's process from the collection's project list (`listProjects`). */
+  async function processFromList(): Promise<string> {
+    const id = host.projectId.toLowerCase();
+    const list = await client.listProjects();
+    return list.find((p) => p.id.toLowerCase() === id)?.process_template_id ?? '';
+  }
+
   function settings(): Settings {
-    return settingsFromHost(host, theme, pageProtocol, profiles.current()?.overlay);
+    return settingsFromHost(host, theme, pageProtocol, profiles.view());
   }
 
   function snapshot(): AppSnapshot {
+    const view = profiles.view();
+    shownDefaults = { ...view.defaults, process_defaults: { ...view.defaults.process_defaults } };
     return {
-      settings: settings(),
+      settings: settingsFromHost(host, theme, pageProtocol, view),
       // The host issues a token on demand while the page is open.
       has_token: true,
-      profile: profiles.current()?.profile ?? null,
-      // One profile per project, stored with it: no resolution and no profile list.
-      profile_source: null,
-      profiles: [],
+      profile: view.stored?.profile ?? null,
+      profile_source: view.source,
+      profiles: view.summaries,
       data,
       fetched_at: fetchedAt,
-      warnings: [],
+      warnings: view.warnings,
     };
   }
 
@@ -224,7 +252,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     return `${host.collectionUrl}${encodeURIComponent(host.projectId)}/_workitems/edit/${id}`;
   }
 
-  return {
+  const client: ExtClient = {
     async getState() {
       await loadProfile();
       return snapshot();
@@ -257,6 +285,9 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       } catch {
         /* storage unavailable: the choice holds for this session */
       }
+      // The collection default and process defaults (profile dialog), shared in extension data.
+      const { default_profile_id, process_defaults } = form.settings;
+      await profiles.saveDefaults({ default_profile_id, process_defaults: { ...process_defaults } }, shownDefaults);
       return snapshot();
     },
 
@@ -274,15 +305,15 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       } catch (e) {
         throw bridgeError(e);
       }
-      const keep = overlay ?? profiles.current()?.overlay ?? EMPTY_OVERLAY;
-      await profiles.save(profile, keep, host.userName, Math.floor(now() / 1000));
+      await profiles.save(profile, overlay ?? null);
       loadError = null;
       return snapshot();
     },
 
-    // Not yet: the extension's profiles live in extension data (#87).
-    async deleteProfile(): Promise<AppSnapshot> {
-      throw fail('not_implemented', 'Deleting a profile is not available in the web extension yet.');
+    // Deletes the profile's own extension data document; the store refuses one in use.
+    async deleteProfile(id: string): Promise<AppSnapshot> {
+      await profiles.remove(id);
+      return snapshot();
     },
 
     async listPresets(): Promise<Profile[]> {
@@ -332,4 +363,5 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     profileMeta: () => profiles.meta(),
     theme: () => theme,
   };
+  return client;
 }

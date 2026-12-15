@@ -61,8 +61,8 @@ export function fakeExtensionData() {
   const docs = new Map<string, ExtDocument & { __etag: number }>();
   const tokens: string[] = [];
   /** Operations that fail with a server error whose message carries a credential. */
-  const failing = new Set<'get' | 'create' | 'update'>();
-  const maybeFail = (op: 'get' | 'create' | 'update') => {
+  const failing = new Set<'get' | 'list' | 'create' | 'update' | 'delete'>();
+  const maybeFail = (op: 'get' | 'list' | 'create' | 'update' | 'delete') => {
     if (failing.has(op))
       throw { status: 500, message: `Server error. Authorization: Bearer ${TOKEN}` } satisfies Thrown;
   };
@@ -73,6 +73,10 @@ export function fakeExtensionData() {
       const d = docs.get(key(c, id));
       if (!d) throw { status: 404, message: 'Document does not exist' } satisfies Thrown;
       return structuredClone(d);
+    },
+    async getDocuments(c) {
+      maybeFail('list');
+      return [...docs].filter(([k]) => k.startsWith(`${c}/`)).map(([, d]) => structuredClone(d));
     },
     async createDocument(c, doc) {
       maybeFail('create');
@@ -103,6 +107,16 @@ export function fakeExtensionData() {
       const stored = { ...structuredClone(doc), __etag: cur.__etag + 1 };
       docs.set(key(c, doc.id), stored);
       return structuredClone(stored);
+    },
+    async deleteDocument(c, id) {
+      maybeFail('delete');
+      if (!docs.delete(key(c, id))) {
+        throw {
+          status: 404,
+          message: 'Document does not exist',
+          serverError: { typeKey: 'DocumentDoesNotExistException' },
+        } satisfies Thrown;
+      }
     },
   };
   return {

@@ -31,7 +31,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 
 - Write code, comments, docs and commit messages in English.
 - Keep the app read-only. Every Azure DevOps REST transport may send `GET`, `OPTIONS`, and `POST` only to the WIQL and `workitemsbatch` endpoints. Keep that allowlist in one place (`check_allowed` in `crates/adomap-core/src/azure_devops/request.rs`) and tested.
-- The web extension may save its own settings through the extension data service. This is the only write the app makes. The desktop app never writes, and nothing touches work items. That write goes through the Extension SDK data manager, outside any `Transport`; `check_allowed` does not change for it.
+- The web extension may save and delete its own settings documents through the extension data service. These are the only writes the app makes. The desktop app never writes, and nothing touches work items. They go through the Extension SDK data manager, outside any `Transport`; `check_allowed` does not change for them.
 - Never hard-code a work item type, state, field or link name. Take them from the profile (discovered or configured). Presets are data files.
 - Keep layers one-way: `commands` -> `services` -> `domain`; `infra` implements ports. Adapters never import each other.
 - Verify TLS. Trust the OS store, plus an optional PEM file. There is no "ignore errors" option.
@@ -51,7 +51,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 - Write the token to a file, the cache or the page. In the desktop app it lives in the keyring only. The web extension never stores its token.
 - Commit real data: exports, `*.csv`, hostnames, user names or text from a real server, `.env`.
 - Mention a real company, server or person in code, docs, fixtures or commits.
-- Add a request that changes server data, other than the extension's own settings write above.
+- Add a request that changes server data, other than the extension's own settings writes above.
 - Add tests nobody asked for.
 
 ## Git

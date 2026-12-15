@@ -16,10 +16,10 @@ pub struct AppSnapshot {
     /// Process profile of the active project (`settings::resolve_profile`); `None` until one
     /// is detected or loaded from a preset and saved.
     pub profile: Option<Profile>,
-    /// How `profile` was found. `None` without a profile, and in the web extension, which
-    /// keeps one profile per project.
+    /// How `profile` was found. `None` without a profile.
     pub profile_source: Option<ProfileSource>,
-    /// Every saved process profile. Empty in the web extension.
+    /// Every saved process profile of the collection. In the web extension, a project is
+    /// counted once its hub has been opened.
     pub profiles: Vec<ProfileSummary>,
     /// Last data of the active project.
     pub data: Option<Snapshot>,

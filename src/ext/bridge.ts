@@ -69,6 +69,55 @@ export function isProfile(v: unknown): v is Profile {
   return isObj(v) && typeof v.name === 'string' && arrays(v, ['levels', 'types']) && isObj(v.links) && isObj(v.fields);
 }
 
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+/** Absent (a serde default on the desktop) or a list of strings. */
+const optStrings = (v: Obj, k: string) => v[k] === undefined || isStrings(v[k]);
+const optString = (v: Obj, k: string) => v[k] === undefined || typeof v[k] === 'string';
+
+/**
+ * A profile from a shared document (written by any user, any version): the field types the
+ * page relies on are checked, and fields the desktop defaults when absent get that default.
+ * Extra fields (a format-1 `wiql_filter`) are kept. Null if it is not a profile.
+ */
+export function sharedProfile(v: unknown): Profile | null {
+  if (!isObj(v) || !isProfile(v) || typeof v.format !== 'number' || !isObj(v.origin)) return null;
+  const o = v as unknown as Obj;
+  const lists = ['hidden_types', 'hidden_states', 'blocked_states', 'dependency_types'];
+  if (!optString(o, 'id') || !optString(o, 'process_template_id') || !lists.every((k) => optStrings(o, k))) return null;
+  const levelsOk = v.levels.every((l) => isObj(l) && typeof l.name === 'string' && isStrings(l.types));
+  const typesOk = v.types.every(
+    (t) =>
+      isObj(t) &&
+      typeof t.name === 'string' &&
+      optString(t as unknown as Obj, 'color') &&
+      Array.isArray(t.states) &&
+      t.states.every((s) => isObj(s) && typeof s.name === 'string' && optString(s as unknown as Obj, 'color')),
+  );
+  const links = v.links as unknown as Obj;
+  const linksOk =
+    typeof links.parent === 'string' &&
+    (links.dependencies === undefined ||
+      (Array.isArray(links.dependencies) &&
+        links.dependencies.every((d) => isObj(d) && strings(d, ['forward', 'reverse']))));
+  const fieldsOk = Object.values(v.fields).every((f) => f === null || typeof f === 'string');
+  if (!levelsOk || !typesOk || !linksOk || !fieldsOk) return null;
+  return {
+    ...v,
+    id: v.id ?? '',
+    types: v.types.map((t) => ({
+      ...t,
+      color: t.color ?? '',
+      states: t.states.map((s) => ({ ...s, color: s.color ?? '' })),
+    })),
+    links: { ...v.links, dependencies: v.links.dependencies ?? [] },
+    process_template_id: v.process_template_id ?? '',
+    hidden_types: v.hidden_types ?? [],
+    hidden_states: v.hidden_states ?? [],
+    blocked_states: v.blocked_states ?? [],
+    dependency_types: v.dependency_types ?? [],
+  };
+}
+
 export function isDetection(v: unknown): v is Detection {
   return isObj(v) && isProfile(v.profile) && Array.isArray(v.notes);
 }

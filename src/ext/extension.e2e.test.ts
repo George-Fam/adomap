@@ -9,8 +9,10 @@ import type { AppError } from '../api/generated/AppError';
 import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { WasmBridge } from './bridge';
+import { profileNotice, projectsUsing } from '../domain/settings';
 import { createExtClient } from './extClient';
-import { connectHost, SERVICE, type ExtDocument } from './sdk';
+import { LEGACY_COLLECTION, PROFILES_COLLECTION } from './profileStore';
+import { connectHost, SERVICE, type ExtDocument, type IExtensionDataService } from './sdk';
 import { fakeSdk, TOKEN } from './testing';
 
 type Env = Record<string, string | undefined>;
@@ -70,6 +72,13 @@ const sc = JSON.parse(scenarioText) as Scenario;
 /** The mock gives `items[i]` the id `i + 1`. */
 /** A WIQL filter as 0.3 stored it in the profile. The mock ignores filters; the core checks it. */
 const FILTER_V1 = "[Synthetic.Field] <> 'x'";
+/** Synthetic process template ids and project ids. */
+const T1 = '00000000-0000-4000-8000-0000000000a1';
+const T2 = '00000000-0000-4000-8000-0000000000a2';
+const PROJECT_B = '00000000-0000-4000-8000-0000000000e3';
+const PROJECT_OLD = '00000000-0000-4000-8000-0000000000e4';
+const docsIn = (docs: Map<string, ExtDocument>, collection: string): string[] =>
+  [...docs.keys()].filter((k) => k.startsWith(`${collection}/`));
 const idOf = new Map(sc.items.map((it, i) => [it.key, i + 1]));
 
 /** Levels top-down: portfolio by rank (highest first), then requirements, then tasks. */
@@ -167,6 +176,18 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     mock?.kill();
   });
 
+  /** Another project's hub, on the mock's project, sharing the extension data of the first. */
+  async function hostFor(extensionData: IExtensionDataService, id: string, template: string) {
+    const fake = fakeSdk({
+      project: { id, name: sc.project },
+      services: {
+        [SERVICE.location]: { getResourceAreaLocation: async () => `${baseUrl}/${encodeURIComponent(sc.collection)}` },
+        [SERVICE.extensionData]: extensionData,
+      },
+    });
+    return { sdk: fake.sdk, host: await connectHost(fake.sdk), projectProcess: async () => template };
+  }
+
   it('detects, saves (validated), refreshes, and sends only allowed requests', async () => {
     const fake = fakeSdk({
       project: { id: '00000000-0000-4000-8000-0000000000e2', name: sc.project },
@@ -175,7 +196,15 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
       },
     });
     const host = await connectHost(fake.sdk);
-    const deps = { sdk: fake.sdk, bridge, host, themeStorage: null, pageProtocol: 'http:' };
+    // Without #9's project list in this test, each project's process is given here.
+    const deps = {
+      sdk: fake.sdk,
+      bridge,
+      host,
+      themeStorage: null,
+      pageProtocol: 'http:',
+      projectProcess: async () => T1,
+    };
     const client = createExtClient(deps);
 
     const state = await client.getState();
@@ -186,46 +215,99 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     const detection = await client.detectProfile();
     expect(detection.profile.levels.map((l) => l.types)).toEqual(expectedLevels());
 
-    // The core rule refuses a profile without levels; nothing is written.
+    // The core rule refuses a profile without levels; no profile is written.
     const refused = (await client
       .saveProfile({ ...detection.profile, levels: [] })
       .catch((e: unknown) => e)) as AppError;
     expect(refused.code).toBe('invalid_input');
-    expect(fake.data.docs.size).toBe(0);
+    expect(docsIn(fake.data.docs, PROFILES_COLLECTION)).toEqual([]);
 
-    await client.saveProfile(detection.profile);
-    expect(fake.data.docs.size).toBe(1);
+    const first = await client.saveProfile(detection.profile);
+    expect(docsIn(fake.data.docs, PROFILES_COLLECTION)).toHaveLength(1);
     expect(client.profileMeta()?.saved_by).toBe('Test User');
+    const shared = first.profile!;
+    // A new profile takes the project's process.
+    expect(shared).toEqual({ ...detection.profile, id: shared.id, process_template_id: T1 });
 
     // A new page load reads the shared profile back from extension data, then refreshes.
     const reloaded = createExtClient(deps);
     const loaded = await reloaded.getState();
-    expect(loaded.profile).toEqual(detection.profile);
+    expect(loaded.profile).toEqual(shared);
     const refreshed = await reloaded.refresh();
     expect(refreshed.data.items.length).toBeGreaterThan(0);
     checkSnapshot(refreshed.data, detection.profile);
     expect(JSON.stringify(refreshed)).not.toContain(TOKEN);
 
-    // A document saved by 0.3: a format-1 profile holding the WIQL filter, and no overlay. It is
-    // read in the new shape and refreshes; the next save writes the new shape.
-    const [key, saved] = [...fake.data.docs][0]!;
+    // Another project on the same process opens the hub: it reuses the profile, detects nothing.
+    const other = { ...deps, ...(await hostFor(fake.data.service, PROJECT_B, T1)) };
+    const b = createExtClient(other);
+    const bState = await b.getState();
+    expect(bState.profile).toEqual(shared);
+    expect(bState.profile_source).toBe('process_default');
+    expect(projectsUsing(bState, shared.id).sort()).toEqual([host.projectId, PROJECT_B].sort());
+    checkSnapshot((await b.refresh()).data, shared);
+    // The first project is told that its profile is shared.
+    expect(profileNotice(await createExtClient(deps).getState())?.text).toBe(
+      `Uses profile "${shared.name}", shared with 1 other project.`,
+    );
+
+    // Changed for all: both projects use the change.
+    const hidden = sc.items[0]!.state;
+    await b.saveProfile({ ...shared, hidden_states: [hidden] });
+    const aAfter = await createExtClient(deps).getState();
+    expect(aAfter.profile?.hidden_states).toEqual([hidden]);
+    expect(docsIn(fake.data.docs, PROFILES_COLLECTION)).toHaveLength(1);
+
+    // Forked: a copy pinned on the second project only; the process keeps its default.
+    const forked = await b.saveProfile({ ...aAfter.profile!, id: '', name: 'Fork', hidden_states: [] });
+    expect([forked.profile?.name, forked.profile_source]).toEqual(['Fork', 'pinned']);
+    expect(forked.settings?.process_defaults).toEqual({ [T1]: shared.id });
+    expect((await createExtClient(deps).getState()).profile?.id).toBe(shared.id);
+    expect(projectsUsing(forked, shared.id)).toEqual([host.projectId]);
+
+    // Delete: one in use or a default is refused; one no project uses (written by another page,
+    // unknown to this one until it reads the documents again) is deleted.
+    for (const id of [forked.profile!.id, shared.id]) {
+      expect(((await b.deleteProfile(id).catch((e: unknown) => e)) as AppError).code, id).toBe('invalid_input');
+    }
+    const spare = { ...shared, id: 'spare', name: 'Spare' };
+    fake.data.docs.set(`${PROFILES_COLLECTION}/spare`, { id: 'spare', format: 2, profile: spare, __etag: 1 });
+    const deleted = await b.deleteProfile('spare');
+    expect(deleted.profiles.map((p) => p.id).sort()).toEqual([forked.profile!.id, shared.id].sort());
+    expect(docsIn(fake.data.docs, PROFILES_COLLECTION)).toHaveLength(2);
+
+    // A project saved before #83 has one document holding its profile (here a format-1 profile
+    // with the WIQL filter, as 0.3 wrote it) and no project document. Its first load moves it: the
+    // profile is shared, becomes the default of its process (none yet), keeps its filter and its
+    // author, and the old document stays as it was.
     const v1: Record<string, unknown> = { ...detection.profile, format: 1, wiql_filter: FILTER_V1 };
     delete v1.id;
     delete v1.process_template_id;
-    const doc03: ExtDocument & { __etag: number } = { ...saved, profile: v1 };
-    delete doc03.format;
-    delete doc03.overlay;
-    fake.data.docs.set(key, doc03);
-    const old = createExtClient(deps);
-    const fromOld = await old.getState();
-    expect(fromOld.profile).toEqual(detection.profile);
-    expect(fromOld.settings?.projects[0]?.overlay.wiql_filter).toBe(FILTER_V1);
-    checkSnapshot((await old.refresh()).data, detection.profile);
-    await old.saveProfile(fromOld.profile!);
-    const rewritten = fake.data.docs.get(key)!;
-    expect([rewritten.format, (rewritten.profile as Profile).format]).toEqual([2, 2]);
-    expect(rewritten.overlay).toMatchObject({ wiql_filter: FILTER_V1 });
-    expect(rewritten.profile).not.toHaveProperty('wiql_filter');
+    const legacyKey = `${LEGACY_COLLECTION}/profile-${PROJECT_OLD}`;
+    const legacy = {
+      id: `profile-${PROJECT_OLD}`,
+      profile: v1,
+      saved_by: 'Old User',
+      saved_at: 1_700_000_000,
+      __etag: 4,
+    };
+    fake.data.docs.set(legacyKey, structuredClone(legacy));
+    const oldDeps = { ...deps, ...(await hostFor(fake.data.service, PROJECT_OLD, T2)) };
+    const old = await createExtClient(oldDeps).getState();
+    expect(old.warnings).toEqual([]);
+    expect(old.profile).toEqual({ ...detection.profile, id: old.profile!.id, process_template_id: T2 });
+    expect(old.profile_source).toBe('process_default');
+    expect(old.settings?.projects[0]?.overlay.wiql_filter).toBe(FILTER_V1);
+    expect(old.settings?.process_defaults[T2]).toBe(old.profile!.id);
+    expect(fake.data.docs.get(`${PROFILES_COLLECTION}/${old.profile!.id}`)).toMatchObject({ saved_by: 'Old User' });
+    expect(fake.data.docs.get(legacyKey)).toEqual(legacy);
+    const moved = createExtClient(oldDeps);
+    await moved.getState();
+    checkSnapshot((await moved.refresh()).data, detection.profile);
+    // Moved once: a second load finds the project document and writes no new profile.
+    const count = docsIn(fake.data.docs, PROFILES_COLLECTION).length;
+    expect((await createExtClient(oldDeps).getState()).profile?.id).toBe(old.profile!.id);
+    expect(docsIn(fake.data.docs, PROFILES_COLLECTION)).toHaveLength(count);
 
     // The log comes from the mock's stdout, which may lag the last response: send a marker
     // request and wait until it is logged, so every earlier request is in the log too.
