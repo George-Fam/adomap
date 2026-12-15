@@ -23,11 +23,4 @@ default_profile_id: string | null, theme: Theme,
 /**
  * Write a redacted trace of every request and response (diagnose mode).
  */
-diagnose: boolean, 
-/**
- * Keyring account (the server URL) of a token saved by 0.3, one per server. Set only by the
- * migration, when there was exactly one connection, so the entry is that connection's;
- * cleared once the token is moved to `Connection::token_key` or forgotten. Kept by the
- * host across saves of the same connection; never taken from the page.
- */
-legacy_keyring_account: string | null, };
+diagnose: boolean, };

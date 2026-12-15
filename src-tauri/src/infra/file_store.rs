@@ -1,11 +1,13 @@
 //! Settings, process profiles and caches in the application data directory (atomic writes):
 //!
 //! - `settings.json`: the `Settings` (connection, projects, overlays).
+//! - `legacy-keyring.json`: `Settings::legacy_keyring_account`, host-only, while it is set.
 //! - `profiles/<id>.json`: one process profile each.
 //! - `cache/<project id>.json`: the last data of each project.
 //!
 //! 0.3 kept one `settings.json`, `profile.json` and `cache.json`. `migrate` moves them to
-//! this layout once, after copying them as they were to a new `backup-0.3*/` folder.
+//! this layout once, after copying them as they were to a new `backup-0.3*/` folder, unless
+//! the newest backup already holds the same files.
 use std::fmt;
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -20,6 +22,10 @@ use crate::domain::settings::{is_valid_id, Settings};
 use crate::services::ports::{CacheStore, ProfileStore, SettingsStore};
 
 const SETTINGS: &str = "settings.json";
+/// Host-only record of `Settings::legacy_keyring_account`, which `settings.json` never holds.
+/// Builds before it kept that field in `settings.json`, under the same name.
+const LEGACY_KEY: &str = "legacy-keyring.json";
+const LEGACY_FIELD: &str = "legacy_keyring_account";
 const PROFILES: &str = "profiles";
 const CACHES: &str = "cache";
 /// Files of 0.3, and the backup folder `migrate` copies them to (suffixed when it exists).
@@ -131,10 +137,31 @@ impl FileStore {
     }
 
     /// Copies the files of 0.3, as they are, into a new folder: `backup-0.3`, or
-    /// `backup-0.3-2`, `-3`, ... when that exists. A backup is never overwritten.
+    /// `backup-0.3-2`, `-3`, ... when that exists. A backup is never overwritten. When the
+    /// newest backup already holds the same files (a migration that failed at the last launch
+    /// too), that folder is returned and nothing is copied.
     fn backup_v1(&self) -> Result<PathBuf, StoreError> {
         let failed = |e: std::io::Error| StoreError(format!("Cannot back up the old files: {e}"));
         ensure_private_dir(&self.dir).map_err(failed)?;
+        let read = |path: PathBuf| match fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(failed(e)),
+        };
+        let mut current = Vec::new();
+        for name in [SETTINGS, PROFILE_V1, CACHE_V1] {
+            current.push((name, read(self.dir.join(name))?));
+        }
+        if let Some(newest) = self.newest_backup_v1() {
+            let mut same = true;
+            for (name, bytes) in &current {
+                // An unreadable backup file counts as different.
+                same &= read(newest.join(name)).ok().as_ref() == Some(bytes);
+            }
+            if same {
+                return Ok(newest);
+            }
+        }
         let mut n = 1;
         let folder = loop {
             let folder = match n {
@@ -148,19 +175,69 @@ impl FileStore {
             }
         };
         ensure_private_dir(&folder).map_err(failed)?;
-        for name in [SETTINGS, PROFILE_V1, CACHE_V1] {
-            match fs::read(self.dir.join(name)) {
-                Ok(bytes) => write_atomic(&folder.join(name), &bytes)?,
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(e) => return Err(failed(e)),
+        for (name, bytes) in &current {
+            if let Some(bytes) = bytes {
+                write_atomic(&folder.join(name), bytes)?;
             }
         }
         Ok(folder)
     }
 
+    /// The backup folder with the highest number (`backup-0.3` is 1), if any.
+    fn newest_backup_v1(&self) -> Option<PathBuf> {
+        let suffixed = format!("{BACKUP_V1}-");
+        fs::read_dir(&self.dir)
+            .ok()?
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let n = match name.strip_prefix(&suffixed) {
+                    Some(n) => n.parse::<u64>().ok()?,
+                    None if name == BACKUP_V1 => 1,
+                    None => return None,
+                };
+                e.file_type().ok()?.is_dir().then_some((n, e.path()))
+            })
+            .max_by_key(|(n, _)| *n)
+            .map(|(_, path)| path)
+    }
+
+    /// Writes the host-only record first, then `settings.json` (which never holds it).
     fn write_settings(&self, settings: &Settings) -> Result<(), AppError> {
+        match &settings.legacy_keyring_account {
+            Some(account) => {
+                let record = serde_json::json!({ LEGACY_FIELD: account });
+                let bytes =
+                    serde_json::to_vec_pretty(&record).map_err(|e| StoreError(e.to_string()))?;
+                self.write_json(LEGACY_KEY, &bytes)?;
+            }
+            None => match fs::remove_file(self.dir.join(LEGACY_KEY)) {
+                Err(e) if e.kind() != ErrorKind::NotFound => {
+                    return Err(StoreError(format!("Cannot write {LEGACY_KEY}: {e}")).into())
+                }
+                _ => {}
+            },
+        }
         let bytes = serde_json::to_vec_pretty(settings).map_err(|e| StoreError(e.to_string()))?;
         Ok(self.write_json(SETTINGS, &bytes)?)
+    }
+
+    /// The settings, with `legacy_keyring_account` from `settings.json` when a build before
+    /// the host-only record wrote it there (it wins: such a build may have run last), else
+    /// from the record. The second value says whether `settings.json` held the field.
+    fn read_settings(&self) -> Option<(Settings, bool)> {
+        let raw: serde_json::Value =
+            serde_json::from_slice(&fs::read(self.dir.join(SETTINGS)).ok()?).ok()?;
+        let in_settings = raw
+            .get(LEGACY_FIELD)
+            .map(|v| v.as_str().map(str::to_string));
+        let mut settings: Settings = serde_json::from_value(raw).ok()?;
+        let held = in_settings.is_some();
+        settings.legacy_keyring_account = in_settings.unwrap_or_else(|| {
+            let record: serde_json::Value = self.read_json(LEGACY_KEY)?;
+            Some(record.get(LEGACY_FIELD)?.as_str()?.to_string())
+        });
+        Some((settings, held))
     }
 
     /// Moves the files of 0.3 (`settings.json` without a format, `profile.json`,
@@ -170,8 +247,15 @@ impl FileStore {
     /// (`backup_v1`); `settings.json` is written last, so an interrupted migration runs again
     /// on the next launch. `None` when there was nothing to migrate; otherwise what the user
     /// should know (`migrate::Migrated::notes`).
+    ///
+    /// A `settings.json` of this layout that still holds `legacy_keyring_account` has it moved
+    /// to its host-only record. Run at launch, before anything else reads or writes the
+    /// settings; if that fails, `load` still reads it and the next save moves it.
     pub fn migrate(&self) -> Result<Option<Vec<String>>, AppError> {
         let Some(old_settings) = self.settings_v1() else {
+            if let Some((settings, true)) = self.read_settings() {
+                let _ = self.write_settings(&settings);
+            }
             return Ok(None);
         };
         self.backup_v1()?;
@@ -231,7 +315,7 @@ impl SettingsStore for FileStore {
     /// `None` until settings have been saved once (first launch), and while the files of 0.3
     /// are not migrated.
     fn load(&self) -> Option<Settings> {
-        self.read_json(SETTINGS)
+        self.read_settings().map(|(settings, _)| settings)
     }
 
     /// Never replaces a `settings.json` of 0.3 (a migration that failed) without a backup of
@@ -467,6 +551,80 @@ mod tests {
             fs::read_to_string(second.join(PROFILE_V1)).unwrap(),
             "changed"
         );
+    }
+
+    #[test]
+    fn a_migration_that_fails_at_each_launch_keeps_one_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        fs::write(dir.join(SETTINGS), r#"{"theme":"dark"}"#).unwrap();
+        fs::write(dir.join(PROFILE_V1), profile_v1()).unwrap();
+        let store = FileStore::new(dir.to_path_buf());
+        let backups = || {
+            let mut names: Vec<String> = fs::read_dir(dir)
+                .unwrap()
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| n.starts_with(BACKUP_V1))
+                .collect();
+            names.sort();
+            names
+        };
+        // Two launches.
+        assert!(store.migrate().is_err());
+        assert!(store.migrate().is_err());
+        assert_eq!(backups(), vec![BACKUP_V1.to_string()]);
+        // Other files: a new backup, then that one is the newest.
+        fs::write(dir.join(PROFILE_V1), "changed").unwrap();
+        assert!(store.migrate().is_err());
+        assert!(store.migrate().is_err());
+        let second = format!("{BACKUP_V1}-2");
+        assert_eq!(backups(), vec![BACKUP_V1.to_string(), second.clone()]);
+        assert_eq!(
+            fs::read_to_string(dir.join(&second).join(PROFILE_V1)).unwrap(),
+            "changed"
+        );
+    }
+
+    #[test]
+    fn the_legacy_keyring_account_moves_out_of_settings_json() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        let legacy = "https://tfs.example.com/tfs";
+        // As a build before the host-only record wrote it.
+        let mut old = serde_json::to_value(settings()).unwrap();
+        old.as_object_mut()
+            .unwrap()
+            .insert(LEGACY_FIELD.into(), legacy.into());
+        fs::write(dir.join(SETTINGS), serde_json::to_vec(&old).unwrap()).unwrap();
+        let store = FileStore::new(dir.to_path_buf());
+        let account = || SettingsStore::load(&store).unwrap().legacy_keyring_account;
+        assert_eq!(account().as_deref(), Some(legacy));
+
+        assert!(store.migrate().unwrap().is_none());
+        let raw: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join(SETTINGS)).unwrap()).unwrap();
+        assert!(raw.get(LEGACY_FIELD).is_none());
+        assert!(dir.join(LEGACY_KEY).exists());
+        assert_eq!(account().as_deref(), Some(legacy));
+        // The page neither receives nor sends it.
+        let loaded = SettingsStore::load(&store).unwrap();
+        assert!(serde_json::to_value(&loaded)
+            .unwrap()
+            .get(LEGACY_FIELD)
+            .is_none());
+        let from_page: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(from_page.legacy_keyring_account, None);
+        // Kept across saves; forgotten (as once the token is moved) by saving it unset.
+        SettingsStore::save(&store, &loaded).unwrap();
+        assert_eq!(account().as_deref(), Some(legacy));
+        let forgotten = Settings {
+            legacy_keyring_account: None,
+            ..loaded
+        };
+        SettingsStore::save(&store, &forgotten).unwrap();
+        assert_eq!(account(), None);
+        assert!(!dir.join(LEGACY_KEY).exists());
     }
 
     #[cfg(unix)]
