@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Client } from '../api/client';
-import { DEFAULT_SETTINGS } from '../domain/settings';
+import type { SettingsForm } from '../api/generated/SettingsForm';
+import { DEFAULT_SETTINGS, EMPTY_OVERLAY } from '../domain/settings';
 import { createStore } from './store';
 
 /** A fake host: every call is a mock the tests program. */
@@ -12,6 +13,7 @@ const api = {
   clearToken: vi.fn(),
   detectProfile: vi.fn(),
   saveProfile: vi.fn(),
+  deleteProfile: vi.fn(),
   listPresets: vi.fn(),
   listProjects: vi.fn(),
   listTeams: vi.fn(),
@@ -30,6 +32,8 @@ const snap = (over: Partial<AppSnapshot> = {}): AppSnapshot => ({
   warnings: [],
   ...over,
 });
+
+const EMPTY_ENTRY = { id: '', name: '', team: '', profile_id: null, process_template_id: '', overlay: EMPTY_OVERLAY };
 
 describe('store', () => {
   beforeEach(() => vi.resetAllMocks());
@@ -80,5 +84,27 @@ describe('store', () => {
     expect(await s.saveSettings(form)).toBe(true);
     expect(api.saveSettings).toHaveBeenCalledWith(form);
     expect(s.get().snapshot?.has_token).toBe(true);
+  });
+
+  it('learnProject saves the GUID and process of a project typed in by name', async () => {
+    const entry = { ...EMPTY_ENTRY, id: 'local-0000000000000001', name: 'Atlas' };
+    const settings = { ...DEFAULT_SETTINGS, projects: [entry], active_project: entry.id };
+    vi.mocked(api.getState).mockResolvedValue(snap({ settings }));
+    vi.mocked(api.listProjects).mockResolvedValue([
+      { id: 'GUID-A', name: 'atlas', process_template_id: 'T1', process_name: 'Agile' },
+    ]);
+    vi.mocked(api.saveSettings).mockImplementation((f: SettingsForm) =>
+      Promise.resolve(snap({ settings: f.settings })),
+    );
+    const s = createStore(api);
+    await s.load();
+    await s.learnProject();
+    const saved = vi.mocked(api.saveSettings).mock.calls[0]?.[0];
+    expect(saved?.token).toBe('');
+    expect(saved?.settings.active_project).toBe('guid-a');
+    expect(saved?.settings.projects[0]).toMatchObject({ id: 'guid-a', process_template_id: 't1' });
+    // Known now: no second lookup.
+    await s.learnProject();
+    expect(api.listProjects).toHaveBeenCalledTimes(1);
   });
 });

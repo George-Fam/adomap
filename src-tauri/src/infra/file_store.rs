@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::domain::cache::Cache;
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::migrate;
-use crate::domain::profile::Profile;
+use crate::domain::profile::{new_profile_id, Profile};
 use crate::domain::settings::{is_valid_id, Settings};
 use crate::services::ports::{CacheStore, ProfileStore, SettingsStore};
 
@@ -194,6 +194,37 @@ impl FileStore {
         let _ = fs::remove_file(self.dir.join(CACHE_V1));
         Ok(Some(migrated.notes))
     }
+
+    /// What the 0.3 files kept in each backup folder (`backup-0.3*`) said, as `migrate` reads
+    /// them: the project's name and the id the migration gives the 0.3 profile. Only backups
+    /// with both. Read at each launch, so the migrated project is recognised until its process
+    /// is learnt (`AppService::with_migrated_projects`).
+    pub fn migrated_from_v1(&self) -> Vec<(String, String)> {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return Vec::new();
+        };
+        let suffixed = format!("{BACKUP_V1}-");
+        let mut found: Vec<(String, String)> = entries
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n == BACKUP_V1 || n.starts_with(&suffixed))
+            })
+            .filter_map(|e| {
+                let folder = e.path();
+                let read = |name: &str| -> Option<serde_json::Value> {
+                    serde_json::from_slice(&fs::read(folder.join(name)).ok()?).ok()
+                };
+                let project = read(SETTINGS)?.get("project")?.as_str()?.trim().to_string();
+                let (profile, _) = migrate::profile_from_v1(&read(PROFILE_V1)?).ok()?;
+                (!project.is_empty()).then(|| (project, new_profile_id(&profile.name, &[])))
+            })
+            .collect();
+        found.sort();
+        found.dedup();
+        found
+    }
 }
 
 impl SettingsStore for FileStore {
@@ -243,6 +274,17 @@ impl ProfileStore for FileStore {
             .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "Invalid process profile id."))?;
         let bytes = serde_json::to_vec_pretty(profile).map_err(|e| StoreError(e.to_string()))?;
         Ok(self.write_json(&file, &bytes)?)
+    }
+
+    fn delete(&self, id: &str) -> Result<(), AppError> {
+        let file = id_file(PROFILES, id)
+            .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "Invalid process profile id."))?;
+        match fs::remove_file(self.dir.join(file)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(StoreError(format!("Cannot delete the process profile: {e}")).into())
+            }
+            _ => Ok(()),
+        }
     }
 }
 
@@ -387,6 +429,11 @@ mod tests {
             assert_eq!(backup, was, "{name}");
         }
         assert!(!dir.join(PROFILE_V1).exists() && !dir.join(CACHE_V1).exists());
+        // Recognised at each launch from the backup.
+        assert_eq!(
+            store.migrated_from_v1(),
+            vec![("Atlas".to_string(), p.id.clone())]
+        );
         // Once only.
         assert!(store.migrate().unwrap().is_none());
     }

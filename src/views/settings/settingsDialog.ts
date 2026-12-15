@@ -1,8 +1,15 @@
 import type { AuthKind } from '../../api/generated/AuthKind';
 import type { SettingsForm } from '../../api/generated/SettingsForm';
 import type { Theme } from '../../api/generated/Theme';
-import { activeProject, DEFAULT_SETTINGS, withProjectName } from '../../domain/settings';
+import {
+  activeProject,
+  DEFAULT_SETTINGS,
+  profileNotice,
+  withProcessDefault,
+  withProjectName,
+} from '../../domain/settings';
 import type { Store } from '../../state/store';
+import { openProfile } from '../profile/profileView';
 import { banner, button, field, h, select } from '../shared/dom';
 
 export interface SettingsOptions {
@@ -141,11 +148,14 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
 
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    // The settings as saved now, not as the dialog opened: a refresh or detection since may
+    // have learnt the project's GUID or process. Only the fields of the form change.
+    const base = store.get().snapshot?.settings ?? cur;
     // The extension shows no connection fields: they keep their values.
     const edited = connection
       ? withProjectName(
           {
-            ...cur,
+            ...base,
             connection: {
               server_url: server.value.trim(),
               collection: collection.value.trim(),
@@ -157,18 +167,65 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
           },
           project.value.trim(),
         )
-      : cur;
+      : base;
     const body: SettingsForm = {
       settings: { ...edited, theme: theme.value as Theme, diagnose: diagnose.checked },
       token: token.value,
     };
-    void store.saveSettings(body).then((ok) => {
+    const before = activeProject(base)?.id;
+    void store.saveSettings(body).then(async (ok) => {
       if (!ok) return;
       token.value = '';
+      // A new project: learn its GUID and process first, so a shared profile is found.
+      if (connection && activeProject(store.get().snapshot?.settings)?.id !== before) await store.learnProject();
+      const snapAfter = store.get().snapshot;
+      const added = activeProject(snapAfter?.settings);
+      // A project was added: say which profile it uses, or offer a choice for an unknown process.
+      if (connection && added && added.id !== before && profileNotice(snapAfter)) {
+        showAdded(added.name);
+        return;
+      }
       dlg.close();
       opts.onSaved?.();
     });
   });
+  /** After adding a project: the profile it uses, or detect / preset / collection default. */
+  function showAdded(name: string): void {
+    const notice = profileNotice(store.get().snapshot);
+    if (!notice) return;
+    const done = (): void => {
+      dlg.close();
+      opts.onSaved?.();
+    };
+    const step = h('div', { class: 'form' }, h('h2', { id: 'settings-title' }, `Project ${name} added`), errorBox);
+    step.append(banner(notice.kind === 'unknown_process' ? 'warning' : 'info', notice.text));
+    const actions = h('div', { class: 'actions' });
+    if (notice.kind === 'unknown_process') {
+      actions.append(
+        button('Detect or pick a preset…', () => {
+          dlg.close();
+          openProfile(store, { guide: true, onSaved: opts.onSaved });
+        }),
+        button(
+          'Use the collection default',
+          () => {
+            // A known process takes the collection default as its own, so the next project
+            // on it reuses the profile. While the process is unknown there is nothing to record.
+            const s = store.get().snapshot?.settings;
+            if (!notice.templateId || !s) return done();
+            const next = withProcessDefault(s, notice.templateId, notice.profileId);
+            void store.saveSettings({ settings: next, token: '' }).then((ok) => (ok ? done() : render()));
+          },
+          'primary',
+        ),
+      );
+    } else actions.append(button('OK', done, 'primary'));
+    step.append(actions);
+    form.replaceWith(step);
+    render();
+    (actions.lastElementChild as HTMLElement | null)?.focus();
+  }
+
   if (opts.required) dlg.addEventListener('cancel', (ev) => ev.preventDefault());
   dlg.addEventListener('close', () => {
     unsub();

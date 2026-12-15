@@ -1,4 +1,5 @@
 //! Use cases. Depends only on the ports, never on a concrete adapter.
+use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,7 +11,8 @@ use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::profile::{new_profile_id, Detection, Profile};
 use crate::domain::secret::Secret;
 use crate::domain::settings::{
-    resolve_profile, AuthKind, ProfileSource, ProjectEntry, ProjectOverlay, Settings,
+    is_provisional_id, is_valid_id, resolve_profile, AuthKind, ProfileSource, ProjectEntry,
+    ProjectOverlay, Settings,
 };
 use crate::services::ports::{
     AuthFactory, Authenticator, CacheStore, PresetCatalog, ProcessSource, ProfileStore,
@@ -25,9 +27,18 @@ pub struct AppService<S, A, K, F, Q> {
     secrets: K,
     files: F,
     presets: Q,
-    /// Held while the keyring is read for a move or written: a token move and `clear_token`
-    /// (or a settings save) never interleave.
-    token_lock: Mutex<()>,
+    /// Held while the keyring is read for a move or written, and while the settings or the
+    /// profiles are read, changed and saved (never across a request): a token move,
+    /// `clear_token`, a settings or profile save and `learn_active` never interleave.
+    write_lock: Mutex<()>,
+    /// The projects (`lookup_key`) whose GUID or process `learn_active` could not learn in
+    /// this session although the server answered, so a refresh does not ask again. Memory
+    /// only; emptied by a settings save.
+    failed_lookups: Mutex<HashSet<String>>,
+    /// The projects (ids) migrated from 0.3 whose process is still unknown, recognised at each
+    /// launch (`with_migrated_projects`): only such a project, once its process is learnt,
+    /// makes a collection default with no process that process's default (`adopt_profiles`).
+    migrated: Mutex<HashSet<String>>,
     /// Shown to the page in every `AppSnapshot` (`with_warnings`).
     warnings: Vec<String>,
 }
@@ -61,6 +72,105 @@ fn resolve(
     Some((profile, r.source))
 }
 
+/// Whether a project's GUID or process template id is still unknown.
+fn needs_learning(project: &ProjectEntry) -> bool {
+    is_provisional_id(&project.id) || project.process_template_id.is_empty()
+}
+
+/// Whether two project names are the same: names are case-insensitive (Unicode lowercase, as
+/// `provisional_project_id` and the page compare them), surrounding blanks aside.
+fn same_project_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// The project `id` of a connection, for `AppService::failed_lookups`.
+fn lookup_key(settings: &Settings, id: &str) -> String {
+    format!("{}\n{}", settings.connection.token_key(), id)
+}
+
+/// Applies what the server says about the project `id` (`info`) to `settings`: the GUID
+/// replaces a provisional id (if no other entry has it, `active_project` following) and an
+/// unknown process is filled in. The project's id after that, if anything changed.
+fn apply_learnt(settings: &mut Settings, id: &str, info: &ProjectInfo) -> Option<String> {
+    let guid = info.id.to_ascii_lowercase();
+    let take_guid = is_provisional_id(id)
+        && is_valid_id(&guid)
+        && !settings.projects.iter().any(|p| p.id == guid);
+    let entry = settings.projects.iter_mut().find(|p| p.id == id)?;
+    let template = info.process_template_id.to_ascii_lowercase();
+    let learnt_template = entry.process_template_id.is_empty() && !template.is_empty();
+    if learnt_template {
+        entry.process_template_id = template;
+    }
+    if take_guid {
+        entry.id = guid.clone();
+        if settings.active_project.as_deref() == Some(id) {
+            settings.active_project = Some(guid);
+        }
+    }
+    (learnt_template || take_guid).then(|| entry.id.clone())
+}
+
+/// A profile made while its project's process was unknown has no process template id, so it
+/// never became that process's default. Once a project's process is known, its profile takes
+/// that process and becomes the process's default if the process has none. Its profile is the
+/// one pinned on it, or, for a project of `migrated` (migrated from 0.3, its process just
+/// learnt) on no pin while its process has no default, the collection default (the 0.3
+/// profile). Any other project on no pin adopts nothing: the collection default may have been
+/// made for another process. Changes `settings`; returns the profiles to save, after the
+/// settings (`save_adopted`).
+fn adopt_profiles(
+    settings: &mut Settings,
+    profiles: &[Profile],
+    migrated: &[String],
+) -> Vec<Profile> {
+    let exists = |id: &String| profiles.iter().any(|p| &p.id == id);
+    let mut adopted: Vec<Profile> = Vec::new();
+    for project in &settings.projects {
+        let template = &project.process_template_id;
+        if template.is_empty() {
+            continue;
+        }
+        let has_default = settings.process_defaults.get(template).is_some_and(exists)
+            || adopted.iter().any(|a| &a.process_template_id == template);
+        let id = match &project.profile_id {
+            Some(id) => Some(id),
+            None if !has_default && migrated.contains(&project.id) => {
+                settings.default_profile_id.as_ref()
+            }
+            None => None,
+        };
+        let Some(mut profile) = id
+            .filter(|id| !adopted.iter().any(|a| &a.id == *id))
+            .and_then(|id| profiles.iter().find(|p| &p.id == id))
+            .filter(|p| p.process_template_id.is_empty())
+            .cloned()
+        else {
+            continue;
+        };
+        profile.process_template_id = template.clone();
+        adopted.push(profile);
+    }
+    for profile in &adopted {
+        let template = &profile.process_template_id;
+        if !settings.process_defaults.get(template).is_some_and(exists) {
+            settings
+                .process_defaults
+                .insert(template.clone(), profile.id.clone());
+        }
+    }
+    adopted
+}
+
+/// Saves the profiles `adopt_profiles` stamped with a process, once the settings are saved.
+/// Best effort: a profile whose file cannot be saved keeps no process template id, and stays
+/// the process default the settings name.
+fn save_adopted<F: ProfileStore>(files: &F, adopted: &[Profile]) {
+    for profile in adopted {
+        let _ = ProfileStore::save(files, profile);
+    }
+}
+
 impl<S, A, K, F, Q> AppService<S, A, K, F, Q>
 where
     S: WorkItemSource + ProcessSource + ProjectSource,
@@ -76,7 +186,9 @@ where
             secrets,
             files,
             presets,
-            token_lock: Mutex::new(()),
+            write_lock: Mutex::new(()),
+            failed_lookups: Mutex::new(HashSet::new()),
+            migrated: Mutex::new(HashSet::new()),
             warnings: Vec::new(),
         }
     }
@@ -88,8 +200,51 @@ where
         self
     }
 
-    fn lock_tokens(&self) -> MutexGuard<'_, ()> {
-        self.token_lock
+    /// Marks the projects of the saved settings still as the migration from 0.3 left them (call
+    /// it at each launch). `legacy`: what the 0.3 files kept in the migration's backup said,
+    /// the project's name and the id the migration gave the 0.3 profile (one pair per backup).
+    /// A project matches while it has that name, no pin and no process, and that profile is the
+    /// collection default with no process: so a first lookup that failed at the launch of the
+    /// upgrade is made up for at a later one. See `AppService::migrated`.
+    pub fn with_migrated_projects(self, legacy: &[(String, String)]) -> Self {
+        if let Some(s) = SettingsStore::load(&self.files) {
+            let profiles = ProfileStore::list(&self.files);
+            let unadopted_default = |id: &str| {
+                s.default_profile_id.as_deref() == Some(id)
+                    && profiles
+                        .iter()
+                        .any(|p| p.id == id && p.process_template_id.is_empty())
+            };
+            let ids = s
+                .projects
+                .iter()
+                .filter(|p| p.profile_id.is_none() && p.process_template_id.is_empty())
+                .filter(|p| {
+                    legacy.iter().any(|(name, profile)| {
+                        same_project_name(name, &p.name) && unadopted_default(profile)
+                    })
+                })
+                .map(|p| p.id.clone())
+                .collect::<Vec<_>>();
+            self.migrated().extend(ids);
+        }
+        self
+    }
+
+    fn migrated(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.migrated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn lock_writes(&self) -> MutexGuard<'_, ()> {
+        self.write_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn failed_lookups(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.failed_lookups
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -125,7 +280,7 @@ where
     /// connection's key, deleted under the old one, and the old key forgotten. After that only
     /// the connection's key is used, so no other connection's entry is ever touched.
     fn token(&self, settings: &Settings) -> Result<Option<Secret>, AppError> {
-        let _guard = self.lock_tokens();
+        let _guard = self.lock_writes();
         let key = settings.connection.token_key();
         if let Some(token) = self.secrets.get(&key)? {
             return Ok(Some(token));
@@ -202,18 +357,131 @@ where
         }
     }
 
-    /// Fetches the active project with its profile and overlay. Never detects.
+    /// The active project's GUID and process template id, learnt while either is unknown with
+    /// one request (`ProjectSource::project_info`: by name while the id is provisional, else by
+    /// id): the entry takes the GUID, `active_project` follows, the provisional cache file is
+    /// renamed to it, and the settings are saved. So the project's process default applies
+    /// from now on (`adopt_profiles`). Best effort: if the lookup fails or does not say (e.g.
+    /// the GUID but no process), what is still unknown stays so. When the server answered (the
+    /// project, or `NotFound`), the project (under its id before and after) is remembered for
+    /// the session so a refresh (`explicit` false) does not ask again; a detection or
+    /// `learn_project` (`explicit`) or a settings save does. A request that failed otherwise
+    /// (network, TLS, sign-in, server error, e.g. before a VPN is up) is asked again by the
+    /// next refresh.
+    /// Returns the settings as saved now.
+    async fn learn_active(
+        &self,
+        settings: Settings,
+        auth: &dyn Authenticator,
+        explicit: bool,
+    ) -> Settings {
+        let Some(project) = settings.active() else {
+            return settings;
+        };
+        if !needs_learning(project) {
+            return settings;
+        }
+        let key = lookup_key(&settings, &project.id);
+        if !explicit && self.failed_lookups().contains(&key) {
+            return settings;
+        }
+        let old_id = project.id.clone();
+        let by_name = is_provisional_id(&old_id);
+        let query = if by_name { &project.name } else { &old_id };
+        let reply = self
+            .source
+            .project_info(&settings.connection, query, auth)
+            .await;
+        let answered = match &reply {
+            Ok(_) => true,
+            Err(e) => e.code == ErrorCode::NotFound,
+        };
+        let found = reply
+            .ok()
+            .filter(|info| !by_name || same_project_name(&info.name, &project.name));
+        // Applied to the settings as saved now: reading the token, or the page, may have
+        // changed them during the request.
+        let _guard = self.lock_writes();
+        let Some(mut fresh) = SettingsStore::load(&self.files) else {
+            return settings;
+        };
+        let before = fresh.clone();
+        let learnt = found.and_then(|info| apply_learnt(&mut fresh, &old_id, &info));
+        let done = fresh
+            .projects
+            .iter()
+            .find(|p| Some(&p.id) == learnt.as_ref() || p.id == old_id)
+            .is_some_and(|p| !needs_learning(p));
+        // Under both ids: a refresh after the GUID was learnt (but not the process) looks the
+        // project up by its GUID.
+        let keys = [
+            key,
+            lookup_key(&fresh, learnt.as_deref().unwrap_or(&old_id)),
+        ];
+        {
+            let mut failed = self.failed_lookups();
+            for k in keys {
+                if done {
+                    failed.remove(&k);
+                } else if answered {
+                    failed.insert(k);
+                }
+            }
+        }
+        let Some(new_id) = learnt else {
+            return fresh;
+        };
+        let migrated = {
+            let mut m = self.migrated();
+            if m.contains(&old_id) {
+                m.insert(new_id.clone());
+                vec![new_id.clone()]
+            } else {
+                Vec::new()
+            }
+        };
+        let profiles = ProfileStore::list(&self.files);
+        let adopted = adopt_profiles(&mut fresh, &profiles, &migrated);
+        if SettingsStore::save(&self.files, &fresh).is_err() {
+            return before;
+        }
+        save_adopted(&self.files, &adopted);
+        // The last map stays shown under the new id until the next fetch replaces it.
+        if new_id != old_id {
+            if let Some(cache) = CacheStore::load(&self.files, &old_id) {
+                let _ = CacheStore::save(&self.files, &new_id, &cache);
+            }
+            CacheStore::clear(&self.files, &old_id);
+        }
+        // Projects that now resolve to another profile (e.g. a new process default) were
+        // drawn with the old one.
+        let uses = |s: &Settings, p: &ProjectEntry| {
+            resolve_profile(s, p, |id| profiles.iter().any(|x| x.id == id)).map(|r| r.profile_id)
+        };
+        for (old, new) in before.projects.iter().zip(&fresh.projects) {
+            if uses(&before, old) != uses(&fresh, new) {
+                CacheStore::clear(&self.files, &new.id);
+            }
+        }
+        fresh
+    }
+
+    /// Fetches the active project with its profile and overlay. Never detects. First learns
+    /// the project's GUID and process if they are unknown (`learn_active`).
     pub async fn refresh(&self) -> Result<Refreshed, AppError> {
         let settings = self.settings()?;
-        let project = active(&settings)?;
-        let (profile, _) = resolve(&settings, project, &ProfileStore::list(&self.files))
-            .ok_or_else(|| {
-                AppError::new(
-                    ErrorCode::NoProfile,
-                    "No process profile yet: detect it or load a preset.",
-                )
-            })?;
+        let profiles = ProfileStore::list(&self.files);
+        let no_profile = || {
+            AppError::new(
+                ErrorCode::NoProfile,
+                "No process profile yet: detect it or load a preset.",
+            )
+        };
+        resolve(&settings, active(&settings)?, &profiles).ok_or_else(no_profile)?;
         let auth = self.authenticator(&settings)?;
+        let settings = self.learn_active(settings, auth.as_ref(), false).await;
+        let project = active(&settings)?;
+        let (profile, _) = resolve(&settings, project, &profiles).ok_or_else(no_profile)?;
         let data = self
             .source
             .fetch_all(
@@ -238,20 +506,39 @@ where
         Ok(Refreshed { data, fetched_at })
     }
 
-    /// Detects the active project's process. The result is for review; it is not saved.
+    /// Learns the active project's GUID and process now, while either is unknown (after a
+    /// settings save added it), with one lookup (`learn_active`), and returns the state.
+    pub async fn learn_project(&self) -> Result<AppSnapshot, AppError> {
+        let settings = self.settings()?;
+        if active(&settings).is_ok_and(needs_learning) {
+            let auth = self.authenticator(&settings)?;
+            self.learn_active(settings, auth.as_ref(), true).await;
+        }
+        Ok(self.load_state())
+    }
+
+    /// Detects the active project's process. The result is for review; it is not saved. First
+    /// learns the project's GUID and process if they are unknown (`learn_active`).
     pub async fn detect_profile(&self) -> Result<Detection, AppError> {
         let settings = self.settings()?;
-        let target = settings.target(active(&settings)?);
+        active(&settings)?;
         let auth = self.authenticator(&settings)?;
+        let settings = self.learn_active(settings, auth.as_ref(), true).await;
+        let target = settings.target(active(&settings)?);
         let presets = self.presets.presets();
         self.source.detect(&target, auth.as_ref(), &presets).await
     }
 
     /// Saves a process profile (detected, preset, imported or edited) and, if given, the
     /// overlay of one project: `project_id`, or the active project when `None`. A profile
-    /// without an id gets a new one. If the collection has no default profile yet, this one
-    /// becomes it. The caches of the projects using the profile, and of the project whose
-    /// overlay changed, were drawn with the old ones, so they are dropped.
+    /// without an id gets a new one, and takes that project's process template id if it names
+    /// none. A new profile (e.g. a fork of a shared one), or one saved for a project that had
+    /// none, is pinned on that project; an edited profile the project already follows (e.g. a
+    /// shared default) is not. A profile with a process template id becomes the default of that
+    /// process if it has none, so the next project on it reuses the profile. If the collection
+    /// has no default profile yet, this one becomes it. The caches of the projects using the
+    /// profile, and of the project whose overlay changed, were drawn with the old ones, so they
+    /// are dropped.
     pub fn save_profile(
         &self,
         mut profile: Profile,
@@ -259,38 +546,71 @@ where
         project_id: Option<String>,
     ) -> Result<AppSnapshot, AppError> {
         profile.validate()?;
+        let _guard = self.lock_writes();
         let mut settings = SettingsStore::load(&self.files);
-        let mut changed_overlay = None;
-        if let Some(overlay) = overlay {
+        let target = match (settings.as_ref(), project_id) {
+            (None, _) => None,
+            (Some(s), Some(id)) => Some(
+                s.projects
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or_else(|| invalid("This project is not tracked."))?,
+            ),
+            (Some(s), None) => s.active(),
+        };
+        if overlay.is_some() {
             let s = settings
-                .as_mut()
+                .as_ref()
                 .ok_or_else(|| invalid("Settings are not configured yet."))?;
-            let id = match project_id {
-                Some(id) => id,
-                None => active(s)?.id.clone(),
-            };
-            let p = s
-                .projects
-                .iter_mut()
-                .find(|p| p.id == id)
-                .ok_or_else(|| invalid("This project is not tracked."))?;
-            p.overlay = overlay;
-            changed_overlay = Some(id);
+            if target.is_none() {
+                active(s)?;
+            }
         }
         let mut profiles = ProfileStore::list(&self.files);
-        if profile.id.is_empty() {
+        let is_new = profile.id.is_empty();
+        // Decided before the save: whether the project had a profile at all.
+        let pin = target
+            .filter(|p| {
+                is_new
+                    || settings
+                        .as_ref()
+                        .is_some_and(|s| resolve(s, p, &profiles).is_none())
+            })
+            .map(|p| p.id.clone());
+        let target_id = target.map(|p| p.id.clone());
+        if is_new {
             let taken: Vec<&str> = profiles.iter().map(|p| p.id.as_str()).collect();
             profile.id = new_profile_id(&profile.name, &taken);
+            // A new profile (detected, preset, imported) is for the process of the project it
+            // is saved for, when that is known and the profile names none.
+            if profile.process_template_id.is_empty() {
+                if let Some(p) = target {
+                    profile.process_template_id = p.process_template_id.clone();
+                }
+            }
         }
         ProfileStore::save(&self.files, &profile)?;
         profiles.retain(|p| p.id != profile.id);
         profiles.push(profile.clone());
+        let changed_overlay = overlay.is_some().then(|| target_id.clone()).flatten();
         if let Some(s) = settings.as_mut() {
-            let has_default = s
-                .default_profile_id
-                .as_ref()
-                .is_some_and(|d| profiles.iter().any(|p| &p.id == d));
-            if !has_default {
+            for p in s.projects.iter_mut() {
+                if changed_overlay.as_ref() == Some(&p.id) {
+                    if let Some(o) = &overlay {
+                        p.overlay = o.clone();
+                    }
+                }
+                if pin.as_ref() == Some(&p.id) {
+                    p.profile_id = Some(profile.id.clone());
+                }
+            }
+            let exists = |id: &String| profiles.iter().any(|p| &p.id == id);
+            let template = &profile.process_template_id;
+            if !template.is_empty() && !s.process_defaults.get(template).is_some_and(exists) {
+                s.process_defaults
+                    .insert(template.clone(), profile.id.clone());
+            }
+            if !s.default_profile_id.as_ref().is_some_and(exists) {
                 s.default_profile_id = Some(profile.id.clone());
             }
             SettingsStore::save(&self.files, s)?;
@@ -301,6 +621,35 @@ where
                 }
             }
         }
+        Ok(self.load_state())
+    }
+
+    /// Deletes a saved profile no one uses: no tracked project is pinned on it or resolves to
+    /// it, and it is neither a process's default nor the collection default. Checked here, on
+    /// the saved settings, whatever the page showed. Only the local profile file is removed.
+    pub fn delete_profile(&self, id: &str) -> Result<AppSnapshot, AppError> {
+        let _guard = self.lock_writes();
+        let profiles = ProfileStore::list(&self.files);
+        if !profiles.iter().any(|p| p.id == id) {
+            return Err(AppError::new(
+                ErrorCode::NotFound,
+                "This profile does not exist.",
+            ));
+        }
+        if let Some(s) = SettingsStore::load(&self.files) {
+            let in_use = s.projects.iter().any(|p| {
+                p.profile_id.as_deref() == Some(id)
+                    || resolve(&s, p, &profiles).is_some_and(|(r, _)| r.id == id)
+            });
+            let is_default = s.default_profile_id.as_deref() == Some(id)
+                || s.process_defaults.values().any(|d| d == id);
+            if in_use || is_default {
+                return Err(invalid(
+                    "This profile is in use or is a default profile: it cannot be deleted.",
+                ));
+            }
+        }
+        ProfileStore::delete(&self.files, id)?;
         Ok(self.load_state())
     }
 
@@ -329,12 +678,18 @@ where
     /// Saves the settings (normalised) and, if one was typed, the connection's token. A typed
     /// token replaces a 0.3 token not moved yet, which is then deleted. The 0.3 key is kept
     /// only while the connection stays the same, never taken from the form. The cache of a
-    /// project that is no longer tracked, or whose overlay changed, is dropped.
+    /// project that is no longer tracked, whose overlay changed, or whose profile changed (a
+    /// new pin, process default or collection default), is dropped.
     pub fn save_settings(&self, form: SettingsForm) -> Result<AppSnapshot, AppError> {
         let mut settings = form.settings.normalized().map_err(invalid)?;
         {
-            let _guard = self.lock_tokens();
+            let _guard = self.lock_writes();
             let old = SettingsStore::load(&self.files);
+            let profiles = ProfileStore::list(&self.files);
+            let uses = |s: &Settings, p: &ProjectEntry| {
+                resolve_profile(s, p, |id| profiles.iter().any(|x| x.id == id))
+                    .map(|r| r.profile_id)
+            };
             settings.legacy_keyring_account = old
                 .as_ref()
                 .filter(|o| {
@@ -352,10 +707,36 @@ where
                     }
                 }
             }
+            // Projects migrated from 0.3 whose process the page learnt (or the user picked)
+            // since the last save.
+            let migrated: Vec<String> = {
+                let mut m = self.migrated();
+                let ids: Vec<String> = settings
+                    .projects
+                    .iter()
+                    .filter(|n| {
+                        !n.process_template_id.is_empty()
+                            && old.iter().flat_map(|o| &o.projects).any(|p| {
+                                p.process_template_id.is_empty()
+                                    && m.contains(&p.id)
+                                    && (p.id == n.id || same_project_name(&p.name, &n.name))
+                            })
+                    })
+                    .map(|n| n.id.clone())
+                    .collect();
+                m.extend(ids.iter().cloned());
+                ids
+            };
+            let adopted = adopt_profiles(&mut settings, &profiles, &migrated);
             SettingsStore::save(&self.files, &settings)?;
-            for p in old.iter().flat_map(|o| &o.projects) {
+            save_adopted(&self.files, &adopted);
+            self.failed_lookups().clear();
+            for (o, p) in old
+                .iter()
+                .flat_map(|o| o.projects.iter().map(move |p| (o, p)))
+            {
                 let kept = settings.projects.iter().find(|n| n.id == p.id);
-                if kept.is_none_or(|n| n.overlay != p.overlay) {
+                if kept.is_none_or(|n| n.overlay != p.overlay || uses(&settings, n) != uses(o, p)) {
                     CacheStore::clear(&self.files, &p.id);
                 }
             }
@@ -366,7 +747,7 @@ where
     /// Deletes the connection's token, and a 0.3 token not moved yet.
     pub fn clear_token(&self) -> Result<AppSnapshot, AppError> {
         if let Some(s) = SettingsStore::load(&self.files) {
-            let _guard = self.lock_tokens();
+            let _guard = self.lock_writes();
             self.secrets.delete(&s.connection.token_key())?;
             if let Some(legacy) = &s.legacy_keyring_account {
                 self.secrets.delete(legacy)?;
@@ -396,7 +777,13 @@ mod tests {
     use crate::domain::work_item::Snapshot;
     use crate::services::ports::AuthExchange;
 
-    struct FakeSource;
+    /// Counts the project lookups (`project_info`). `down`: they fail as if the server could
+    /// not be reached.
+    #[derive(Default)]
+    struct FakeSource {
+        lookups: std::sync::atomic::AtomicUsize,
+        down: std::sync::atomic::AtomicBool,
+    }
     impl WorkItemSource for FakeSource {
         async fn fetch_all(
             &self,
@@ -427,7 +814,44 @@ mod tests {
             _: &Connection,
             _: &dyn Authenticator,
         ) -> Result<Vec<ProjectInfo>, AppError> {
-            Ok(vec![])
+            // Only "Learnt", "Étoile" and "Partial" (whose process the server does not say) are
+            // known.
+            Ok(vec![
+                ProjectInfo {
+                    id: "0b9e3b5c-1111-4a5b-9c2d-000000000001".into(),
+                    name: "Learnt".into(),
+                    process_template_id: "t9".into(),
+                    process_name: "Synthetic".into(),
+                },
+                ProjectInfo {
+                    id: "0b9e3b5c-1111-4a5b-9c2d-000000000003".into(),
+                    name: "Étoile".into(),
+                    process_template_id: "t9".into(),
+                    process_name: "Synthetic".into(),
+                },
+                ProjectInfo {
+                    id: "0b9e3b5c-1111-4a5b-9c2d-000000000002".into(),
+                    name: "Partial".into(),
+                    process_template_id: String::new(),
+                    process_name: String::new(),
+                },
+            ])
+        }
+        async fn project_info(
+            &self,
+            c: &Connection,
+            project: &str,
+            auth: &dyn Authenticator,
+        ) -> Result<ProjectInfo, AppError> {
+            self.lookups
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(AppError::new(ErrorCode::Network, "unreachable"));
+            }
+            let list = self.list_projects(c, auth).await?;
+            list.into_iter()
+                .find(|p| p.name.to_lowercase() == project.to_lowercase() || p.id == project)
+                .ok_or_else(|| AppError::new(ErrorCode::NotFound, "missing"))
         }
         async fn list_teams(
             &self,
@@ -545,6 +969,10 @@ mod tests {
             self.0.profiles.borrow_mut().insert(p.id.clone(), p.clone());
             Ok(())
         }
+        fn delete(&self, id: &str) -> Result<(), AppError> {
+            self.0.profiles.borrow_mut().remove(id);
+            Ok(())
+        }
     }
     impl CacheStore for Fake<'_> {
         fn load(&self, id: &str) -> Option<Cache> {
@@ -561,7 +989,13 @@ mod tests {
 
     type TestApp<'a> = AppService<FakeSource, FakeAuth, Fake<'a>, Fake<'a>, Presets>;
     fn app(mem: &Mem) -> TestApp<'_> {
-        AppService::new(FakeSource, FakeAuth, Fake(mem), Fake(mem), Presets)
+        AppService::new(
+            FakeSource::default(),
+            FakeAuth,
+            Fake(mem),
+            Fake(mem),
+            Presets,
+        )
     }
 
     /// The settings dialog's form for one project typed in by name.
@@ -607,8 +1041,15 @@ mod tests {
         assert_eq!(settings.active().unwrap().name, "Demo");
         let detected = app.detect_profile().await.unwrap();
         let snap = app.save_profile(detected.profile, None, None).unwrap();
-        assert_eq!(snap.profile_source, Some(ProfileSource::CollectionDefault));
+        // A new profile is pinned on the project it was saved for, and is the collection default.
+        assert_eq!(snap.profile_source, Some(ProfileSource::Pinned));
         assert_eq!(snap.profiles.len(), 1);
+        let saved = snap.settings.unwrap();
+        assert_eq!(
+            saved.active().unwrap().profile_id,
+            Some(snap.profiles[0].id.clone())
+        );
+        assert_eq!(saved.default_profile_id, Some(snap.profiles[0].id.clone()));
         assert_eq!(
             snap.profiles[0].projects,
             vec![settings.active_project.unwrap()]
@@ -652,6 +1093,10 @@ mod tests {
             .profile
             .unwrap();
         app.refresh().await.unwrap();
+        // The project follows the collection default instead of a pin.
+        for p in &mut mem.settings.borrow_mut().as_mut().unwrap().projects {
+            p.profile_id = None;
+        }
         let overlay = ProjectOverlay {
             wiql_filter: "[x] = 1".into(),
             ..ProjectOverlay::default()
@@ -661,8 +1106,370 @@ mod tests {
             .unwrap();
         assert_eq!(snap.profiles.len(), 1);
         assert_eq!(snap.profile.unwrap().id, saved.id);
-        assert_eq!(snap.settings.unwrap().active().unwrap().overlay, overlay);
+        // Editing the shared default does not pin it.
+        assert_eq!(snap.profile_source, Some(ProfileSource::CollectionDefault));
+        let project = snap.settings.unwrap().active().unwrap().clone();
+        assert_eq!((project.overlay, project.profile_id), (overlay, None));
         assert!(snap.data.is_none(), "the cache is dropped");
+    }
+
+    /// Projects `a` and `b` on process `t1`, `c` on process `t2`; `a` is active.
+    fn three_projects() -> SettingsForm {
+        let mut f = form("secret");
+        let entry = |id: &str, template: &str| ProjectEntry {
+            id: id.into(),
+            name: id.into(),
+            team: String::new(),
+            profile_id: None,
+            process_template_id: template.into(),
+            overlay: ProjectOverlay::default(),
+        };
+        f.settings.projects = vec![entry("a", "t1"), entry("b", "t1"), entry("c", "t2")];
+        f.settings.active_project = Some("a".into());
+        f
+    }
+
+    #[test]
+    fn a_profile_is_shared_by_process_and_a_fork_is_pinned() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(three_projects()).unwrap();
+        let snap = app.save_profile(profile(), None, None).unwrap();
+        let shared = snap.profile.unwrap();
+        assert_eq!(shared.process_template_id, "t1");
+        let s = snap.settings.unwrap();
+        assert_eq!(s.process_defaults.get("t1"), Some(&shared.id));
+        // `b` reuses it by process; `c` (another process) falls back to the collection default.
+        assert_eq!(snap.profiles[0].projects, vec!["a", "b", "c"]);
+        let source = |s: &Settings, id: &str| {
+            let p = s.projects.iter().find(|p| p.id == id).unwrap();
+            resolve(s, p, &ProfileStore::list(&Fake(&mem))).map(|(r, src)| (r.id, src))
+        };
+        assert_eq!(
+            source(&s, "b"),
+            Some((shared.id.clone(), ProfileSource::ProcessDefault))
+        );
+        assert_eq!(
+            source(&s, "c"),
+            Some((shared.id.clone(), ProfileSource::CollectionDefault))
+        );
+        // Forking it for `b` pins the copy on `b` only; `t1` keeps its default.
+        let fork = Profile {
+            id: String::new(),
+            name: "Fork".into(),
+            ..shared.clone()
+        };
+        let snap = app.save_profile(fork, None, Some("b".into())).unwrap();
+        let s = snap.settings.unwrap();
+        let (fork_id, src) = source(&s, "b").unwrap();
+        assert_ne!(fork_id, shared.id);
+        assert_eq!(src, ProfileSource::Pinned);
+        assert_eq!(s.process_defaults.get("t1"), Some(&shared.id));
+        assert_eq!(source(&s, "a").unwrap().0, shared.id);
+    }
+
+    #[tokio::test]
+    async fn a_profile_saved_before_the_process_is_known_becomes_its_default() {
+        // Learnt on refresh (`learn_active`).
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
+            .unwrap();
+        let saved = app.save_profile(profile(), None, None).unwrap();
+        let id = saved.profile.unwrap().id;
+        assert!(saved.settings.unwrap().process_defaults.is_empty());
+        app.refresh().await.unwrap();
+        let snap = app.load_state();
+        assert_eq!(snap.profile.unwrap().process_template_id, "t9");
+        assert_eq!(snap.settings.unwrap().process_defaults.get("t9"), Some(&id));
+        // Learnt by the page, saved with the settings.
+        let mem = Mem::default();
+        let app = super::tests::app(&mem);
+        app.save_settings(form("secret")).unwrap();
+        let id = app
+            .save_profile(profile(), None, None)
+            .unwrap()
+            .profile
+            .unwrap()
+            .id;
+        let mut learnt = form("");
+        learnt.settings = app.load_state().settings.unwrap();
+        learnt.settings.projects[0].process_template_id = "t1".into();
+        let snap = app.save_settings(learnt).unwrap();
+        assert_eq!(snap.profile.unwrap().process_template_id, "t1");
+        assert_eq!(snap.settings.unwrap().process_defaults.get("t1"), Some(&id));
+    }
+
+    #[tokio::test]
+    async fn a_failed_lookup_is_not_repeated_by_refresh_in_the_session() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        // "Demo" is unknown to the server: the lookup fails.
+        app.save_settings(form("secret")).unwrap();
+        app.save_profile(profile(), None, None).unwrap();
+        let lookups = || app.source.lookups.load(std::sync::atomic::Ordering::SeqCst);
+        app.refresh().await.unwrap();
+        app.refresh().await.unwrap();
+        app.refresh().await.unwrap();
+        assert_eq!(lookups(), 1);
+        // A detection asks again.
+        app.detect_profile().await.unwrap();
+        assert_eq!(lookups(), 2);
+        app.refresh().await.unwrap();
+        assert_eq!(lookups(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_lookup_that_did_not_reach_the_server_is_retried_by_the_next_refresh() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
+            .unwrap();
+        app.save_profile(profile(), None, None).unwrap();
+        let lookups = || app.source.lookups.load(std::sync::atomic::Ordering::SeqCst);
+        // E.g. at startup, before the VPN is up.
+        app.source
+            .down
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        app.refresh().await.unwrap();
+        app.refresh().await.unwrap();
+        assert_eq!(lookups(), 2);
+        app.source
+            .down
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        app.refresh().await.unwrap();
+        let s = app.load_state().settings.unwrap();
+        assert_eq!(s.active().unwrap().process_template_id, "t9");
+        app.refresh().await.unwrap();
+        assert_eq!(lookups(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_project_name_is_matched_in_any_case_beyond_ascii() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        // The server names it "Étoile".
+        app.save_settings(form_for("DefaultCollection", "ÉTOILE", "secret"))
+            .unwrap();
+        app.save_profile(profile(), None, None).unwrap();
+        app.refresh().await.unwrap();
+        let s = app.load_state().settings.unwrap();
+        assert_eq!(
+            s.active().unwrap().id,
+            "0b9e3b5c-1111-4a5b-9c2d-000000000003"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_lookup_that_learns_the_guid_but_not_the_process_is_not_repeated_by_refresh() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(form_for("DefaultCollection", "Partial", "secret"))
+            .unwrap();
+        app.save_profile(profile(), None, None).unwrap();
+        let lookups = || app.source.lookups.load(std::sync::atomic::Ordering::SeqCst);
+        app.refresh().await.unwrap();
+        let s = app.load_state().settings.unwrap();
+        assert_eq!(
+            s.active().unwrap().id,
+            "0b9e3b5c-1111-4a5b-9c2d-000000000002"
+        );
+        assert!(s.active().unwrap().process_template_id.is_empty());
+        app.refresh().await.unwrap();
+        app.refresh().await.unwrap();
+        assert_eq!(lookups(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_migrated_project_makes_its_collection_default_its_process_default() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        // As the migration from 0.3 leaves it: a provisional project, no pin, the old profile
+        // as the collection default with no process.
+        app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
+            .unwrap();
+        let legacy = app
+            .save_profile(profile(), None, None)
+            .unwrap()
+            .profile
+            .unwrap();
+        for p in &mut mem.settings.borrow_mut().as_mut().unwrap().projects {
+            p.profile_id = None;
+        }
+        // The next launch, right after the migration.
+        let legacy = [("Learnt".to_string(), legacy.id)];
+        let app = super::tests::app(&mem).with_migrated_projects(&legacy);
+        assert_eq!(
+            app.load_state().profile_source,
+            Some(ProfileSource::CollectionDefault)
+        );
+        app.refresh().await.unwrap();
+        let snap = app.load_state();
+        let s = snap.settings.unwrap();
+        assert!(!is_provisional_id(&s.active().unwrap().id));
+        assert_eq!(s.process_defaults.get("t9"), Some(&legacy[0].1));
+        assert_eq!(snap.profile_source, Some(ProfileSource::ProcessDefault));
+        assert_eq!(snap.profile.unwrap().process_template_id, "t9");
+    }
+
+    #[tokio::test]
+    async fn a_migrated_project_whose_first_lookup_failed_is_recognised_at_a_later_launch() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        // As the migration leaves it (the 0.3 project and profile are in its backup).
+        app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
+            .unwrap();
+        let id = app
+            .save_profile(profile(), None, None)
+            .unwrap()
+            .profile
+            .unwrap()
+            .id;
+        for p in &mut mem.settings.borrow_mut().as_mut().unwrap().projects {
+            p.profile_id = None;
+        }
+        let legacy = [("learnt".to_string(), id.clone())];
+        // The launch of the upgrade: the server cannot be reached.
+        let app = super::tests::app(&mem).with_migrated_projects(&legacy);
+        app.source
+            .down
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        app.refresh().await.unwrap();
+        assert!(is_provisional_id(
+            &app.load_state().settings.unwrap().active().unwrap().id
+        ));
+        // A backup naming another project, or another profile, marks nothing.
+        let other = [
+            ("Other".to_string(), id.clone()),
+            ("Learnt".to_string(), "other".to_string()),
+        ];
+        let app = super::tests::app(&mem).with_migrated_projects(&other);
+        assert!(app.migrated().is_empty());
+        // A later launch recognises the migrated project.
+        let app = super::tests::app(&mem).with_migrated_projects(&legacy);
+        app.refresh().await.unwrap();
+        let snap = app.load_state();
+        assert_eq!(snap.settings.unwrap().process_defaults.get("t9"), Some(&id));
+        assert_eq!(snap.profile_source, Some(ProfileSource::ProcessDefault));
+    }
+
+    #[tokio::test]
+    async fn a_new_project_does_not_make_the_migrated_collection_default_its_process_default() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        // Migrated "Demo" (unknown to the server, so its process stays unknown) on the old
+        // profile, the collection default with no process.
+        app.save_settings(form("secret")).unwrap();
+        let legacy = app
+            .save_profile(profile(), None, None)
+            .unwrap()
+            .profile
+            .unwrap();
+        for p in &mut mem.settings.borrow_mut().as_mut().unwrap().projects {
+            p.profile_id = None;
+        }
+        let legacy = [("Demo".to_string(), legacy.id)];
+        let app = super::tests::app(&mem).with_migrated_projects(&legacy);
+        // A new project, added and learnt: its process gets no default from the old profile.
+        let mut f = form_for("DefaultCollection", "Learnt", "");
+        let mut s = app.load_state().settings.unwrap();
+        s.projects.insert(0, f.settings.projects.remove(0));
+        // None: the first project becomes the active one.
+        s.active_project = None;
+        f.settings = s;
+        app.save_settings(f).unwrap();
+        let snap = app.learn_project().await.unwrap();
+        let s = snap.settings.unwrap();
+        assert_eq!(s.active().unwrap().process_template_id, "t9");
+        assert!(s.process_defaults.is_empty());
+        assert!(mem.profiles.borrow()[&legacy[0].1]
+            .process_template_id
+            .is_empty());
+    }
+
+    #[test]
+    fn only_an_unused_profile_is_deleted() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(three_projects()).unwrap();
+        // `a`'s profile: pinned, process default of `t1` and collection default.
+        let shared = app
+            .save_profile(profile(), None, None)
+            .unwrap()
+            .profile
+            .unwrap();
+        // A fork pinned on `b`, then unpinned: no one uses it.
+        let fork = app
+            .save_profile(profile(), None, Some("b".into()))
+            .unwrap()
+            .settings
+            .unwrap()
+            .projects[1]
+            .profile_id
+            .clone()
+            .unwrap();
+        let mut f = three_projects();
+        f.settings = app.load_state().settings.unwrap();
+        f.token = String::new();
+        let pinned = f.settings.clone();
+        f.settings.projects[1].profile_id = None;
+        app.save_settings(f).unwrap();
+        let refused = |id: &str| app.delete_profile(id).unwrap_err().code;
+        assert_eq!(refused(&shared.id), ErrorCode::InvalidInput);
+        assert_eq!(refused("missing"), ErrorCode::NotFound);
+        // Pinned again: in use.
+        app.save_settings(SettingsForm {
+            settings: pinned,
+            token: String::new(),
+        })
+        .unwrap();
+        assert_eq!(refused(&fork), ErrorCode::InvalidInput);
+        let mut f = three_projects();
+        f.settings = app.load_state().settings.unwrap();
+        f.token = String::new();
+        f.settings.projects[1].profile_id = None;
+        app.save_settings(f).unwrap();
+        let snap = app.delete_profile(&fork).unwrap();
+        assert_eq!(snap.profiles.len(), 1);
+        assert!(!mem.profiles.borrow().contains_key(&fork));
+    }
+
+    #[tokio::test]
+    async fn a_new_collection_default_drops_the_caches_drawn_with_the_old_one() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(three_projects()).unwrap();
+        let first = app
+            .save_profile(profile(), None, None)
+            .unwrap()
+            .profile
+            .unwrap();
+        // Saved for `c` (not active): pinned there.
+        let s = app
+            .save_profile(profile(), None, Some("c".into()))
+            .unwrap()
+            .settings
+            .unwrap();
+        let other_id = s.projects[2].profile_id.clone().unwrap();
+        // `c` follows the collection default (`first`): no pin, no process default.
+        let mut form = three_projects();
+        form.settings = app.load_state().settings.unwrap();
+        form.token = String::new();
+        form.settings.projects[2].profile_id = None;
+        form.settings.process_defaults.clear();
+        app.save_settings(form.clone()).unwrap();
+        app.refresh().await.unwrap();
+        assert!(mem.cache.borrow().contains_key("a"));
+        form.settings.active_project = Some("c".into());
+        app.save_settings(form.clone()).unwrap();
+        app.refresh().await.unwrap();
+        // The default changes: `c` follows it, `a` is pinned and keeps its cache.
+        form.settings.default_profile_id = Some(other_id.clone());
+        let snap = app.save_settings(form).unwrap();
+        assert_ne!(first.id, other_id);
+        assert_eq!(snap.profile.unwrap().id, other_id);
+        assert!(snap.data.is_none());
+        assert!(mem.cache.borrow().contains_key("a"));
     }
 
     #[tokio::test]

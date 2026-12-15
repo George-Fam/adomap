@@ -1,8 +1,16 @@
 import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { Profile } from '../../api/generated/Profile';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
+import type { Settings } from '../../api/generated/Settings';
 import type { StateCategory } from '../../api/generated/StateCategory';
-import { activeProject, EMPTY_OVERLAY } from '../../domain/settings';
+import {
+  activeProject,
+  EMPTY_OVERLAY,
+  profileNotice,
+  projectsUsing,
+  withCollectionDefault,
+  withProcessDefault,
+} from '../../domain/settings';
 import type { Store } from '../../state/store';
 import { banner, button, field, h, select, uid } from '../shared/dom';
 import * as edit from './profileEdit';
@@ -20,6 +28,8 @@ export interface ProfileOptions {
    * extension passes its shared profile's author; the desktop passes nothing and shows nothing.
    */
   savedInfo?: () => SavedInfo | null;
+  /** Open on the "Detect process" / "Load preset" step even when the project has a profile. */
+  guide?: boolean;
 }
 
 /** Longest author name shown; longer ones are cut. */
@@ -35,7 +45,7 @@ export function savedLine(info: SavedInfo | null | undefined): string | null {
 
 /** Opens the profile dialog: guide when there is no profile, editor otherwise. */
 export function openProfile(store: Store, opts: ProfileOptions = {}): void {
-  let draft: Profile | null = store.get().snapshot?.profile ?? null;
+  let draft: Profile | null = opts.guide ? null : (store.get().snapshot?.profile ?? null);
   /** The active project's overlay: the WIQL filter is edited here, saved with the profile. */
   let overlay: ProjectOverlay = activeProject(store.get().snapshot?.settings)?.overlay ?? EMPTY_OVERLAY;
   let notes: DetectionNote[] = [];
@@ -43,17 +53,67 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   let message: { kind: 'error' | 'info'; text: string } | null = null;
   let ioText = '';
   /** View state kept across re-renders: folded sections and whether categories show per type. */
-  const ui = { advanced: false, io: false, perType: false };
+  const ui = { advanced: false, io: false, profiles: false, perType: false };
+  /** Saving over a profile other projects use: ask whether to change it for all or fork it. */
+  let askShared = false;
+  /** The draft was detected, picked from the presets or imported, not edited from the saved one. */
+  let fresh = false;
+  /** The "Confirm delete" button shown in the profiles fold, and how to put "Delete" back. */
+  let armed: { confirm: HTMLElement; disarm: () => void } | null = null;
 
   const dlg = h('dialog', { class: 'dialog wide', 'aria-labelledby': 'profile-title' });
   const body = h('div', { class: 'form' });
   dlg.append(body);
+  // Any click but on the shown "Confirm delete" cancels it (a render does too).
+  dlg.addEventListener(
+    'click',
+    (e) => {
+      if (armed && !(e.target instanceof Node && armed.confirm.contains(e.target))) armed.disarm();
+    },
+    true,
+  );
 
   const P = (): Profile => draft as Profile;
   const apply = (next: Profile): void => {
     draft = next;
     message = null;
+    askShared = false;
   };
+
+  /**
+   * Saves settings changed here (defaults). The token field is left blank, so it is kept. A
+   * draft with unsaved changes (or detected, picked or imported) is kept.
+   */
+  async function saveDefaults(next: (s: Settings) => Settings): Promise<boolean> {
+    const s = store.get().snapshot?.settings;
+    if (!s) return false;
+    const saved = store.get().snapshot?.profile ?? null;
+    const unsaved = fresh || (draft !== null && JSON.stringify(draft) !== JSON.stringify(saved));
+    const ok = await store.saveSettings({ settings: next(s), token: '' });
+    const after = store.get().snapshot?.profile ?? null;
+    // The project now follows another profile: edit that one.
+    if (ok && after?.id !== saved?.id && !unsaved) {
+      draft = after;
+      notes = [];
+      askShared = false;
+      fresh = false;
+    }
+    return ok;
+  }
+
+  /**
+   * "Use the collection default" for a project whose process has no profile: when the process
+   * is known, the collection default becomes that process's default, so the next project on
+   * it reuses the profile too. While it is unknown there is nothing to record.
+   */
+  async function keepCollectionDefault(templateId: string, profileId: string): Promise<void> {
+    if (templateId && !(await saveDefaults((s) => withProcessDefault(s, templateId, profileId)))) {
+      render();
+      return;
+    }
+    dlg.close();
+    opts.onSaved?.();
+  }
 
   function guide(): HTMLElement[] {
     const box = h(
@@ -69,6 +129,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
         { class: 'row' },
         button('Detect process', () => void detect(), 'primary'),
         button('Load preset', () => void loadPresets()),
+        ...keepDefaultButton(),
       ),
     );
     if (presets) {
@@ -86,6 +147,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
             if (p) {
               notes = [];
               apply(p);
+              fresh = true;
               render();
             }
           }),
@@ -95,11 +157,19 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     return [box];
   }
 
+  /** "Use the collection default", offered while the project's process has no profile. */
+  function keepDefaultButton(): HTMLElement[] {
+    const n = profileNotice(store.get().snapshot);
+    if (n?.kind !== 'unknown_process') return [];
+    return [button('Use the collection default', () => void keepCollectionDefault(n.templateId, n.profileId))];
+  }
+
   async function detect(): Promise<void> {
     const d = await store.detectProfile();
     if (d) {
       notes = d.notes;
       apply(d.profile);
+      fresh = true;
     }
     render();
   }
@@ -406,7 +476,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   }
 
   /** A folded section whose open state survives re-renders. */
-  function fold(key: 'advanced' | 'io', title: string, ...content: HTMLElement[]): HTMLElement {
+  function fold(key: 'advanced' | 'io' | 'profiles', title: string, ...content: HTMLElement[]): HTMLElement {
     const d = h('details', { class: 'group' }, h('summary', {}, title), ...content);
     d.open = ui[key];
     d.addEventListener('toggle', () => (ui[key] = d.open));
@@ -490,6 +560,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       try {
         const parsed = edit.parseProfile(ta.value);
         apply(parsed.profile);
+        fresh = true;
         if (parsed.wiqlFilter !== null) overlay = { ...overlay, wiql_filter: parsed.wiqlFilter };
         notes = [];
         render();
@@ -498,6 +569,71 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       }
     });
     return h('section', { class: 'stack' }, ta, h('div', { class: 'row' }, exp, dl, imp));
+  }
+
+  /** "Delete" then, in its place, "Confirm delete" (any other click or a render cancels it). */
+  function deleteButtons(id: string, name: string): HTMLButtonElement[] {
+    const busy = store.get().busy;
+    const confirm = button('Confirm delete', () => {
+      armed = null;
+      void store.deleteProfile(id).then(render);
+    });
+    const del = button('Delete', () => {
+      armed?.disarm();
+      del.hidden = true;
+      confirm.hidden = false;
+      confirm.focus();
+      armed = {
+        confirm,
+        disarm: () => {
+          confirm.hidden = true;
+          del.hidden = false;
+          armed = null;
+        },
+      };
+    });
+    del.setAttribute('aria-label', `Delete ${name}`);
+    confirm.setAttribute('aria-label', `Confirm delete of ${name}`);
+    confirm.hidden = true;
+    del.disabled = confirm.disabled = busy;
+    return [del, confirm];
+  }
+
+  /** Every saved profile, the projects using it, and which one is the collection default. */
+  function profilesSection(): HTMLElement | null {
+    const snap = store.get().snapshot;
+    const list = snap?.profiles ?? [];
+    if (list.length === 0 || !snap?.settings) return null;
+    armed = null;
+    const rows = list.map((p) => {
+      const n = p.projects.length;
+      const isDefault = snap.settings?.default_profile_id === p.id;
+      const make = button('Make collection default', () => {
+        void saveDefaults((s) => withCollectionDefault(s, p.id)).then(render);
+      });
+      make.setAttribute('aria-label', `Make ${p.name} the collection default`);
+      make.disabled = store.get().busy;
+      const processDefault = Object.values(snap.settings?.process_defaults ?? {}).includes(p.id);
+      // No project uses it and it is no default: it can go. The host checks this again.
+      const del = n === 0 && !isDefault && !processDefault ? deleteButtons(p.id, p.name) : [];
+      return h(
+        'tr',
+        {},
+        h('th', { scope: 'row' }, p.name),
+        h('td', {}, n === 1 ? '1 project' : `${n} projects`),
+        h('td', {}, h('div', { class: 'row' }, isDefault ? h('strong', {}, 'Collection default') : make, ...del)),
+      );
+    });
+    return fold(
+      'profiles',
+      'Profiles of this collection',
+      h(
+        'p',
+        { class: 'hint' },
+        'A project uses the profile pinned on it, else the profile of its process, else the collection default.',
+      ),
+      h('table', { class: 'ptable' }, h('tbody', {}, ...rows)),
+    );
   }
 
   function note(kind: 'error' | 'info', text: string): void {
@@ -525,33 +661,123 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     ];
   }
 
+  /**
+   * Saves the draft for the active project. `fork`: as a new profile pinned on this project,
+   * for its process; otherwise it replaces the project's profile, for every project using it.
+   */
+  function saveDraft(fork: boolean): void {
+    // Busy: a save is already on its way (e.g. a double click).
+    if (!draft || store.get().busy) return;
+    const snap = store.get().snapshot;
+    const current = snap?.profile ?? null;
+    const project = activeProject(snap?.settings);
+    let next: Profile;
+    if (fork) {
+      const name = current && project && draft.name === current.name ? `${draft.name} (${project.name})` : draft.name;
+      const template = project?.process_template_id || draft.process_template_id;
+      next = { ...draft, id: '', name, process_template_id: template };
+    } else {
+      // The replaced profile keeps its own process: a draft (detected, preset or imported from
+      // a file) names one only for a profile that has none yet.
+      const template = current?.process_template_id || draft.process_template_id;
+      next = { ...draft, id: current?.id ?? '', process_template_id: template };
+    }
+    void store.saveProfile(next, overlay).then((ok) => {
+      if (ok) {
+        dlg.close();
+        opts.onSaved?.();
+      } else render();
+    });
+  }
+
+  /** Users of the project's profile, this project included. */
+  const users = (): number => {
+    const snap = store.get().snapshot;
+    return snap?.profile ? projectsUsing(snap, snap.profile.id).length : 0;
+  };
+
   function render(): void {
     const kids: Array<Node | null> = [
       h('h2', { id: 'profile-title' }, draft ? 'Profile' : 'Set up the process profile'),
     ];
     const saved = savedLine(opts.savedInfo?.());
     if (saved) kids.push(h('p', { class: 'muted saved-by' }, saved));
+    const notice = profileNotice(store.get().snapshot);
+    if (notice) kids.push(banner(notice.kind === 'unknown_process' ? 'warning' : 'info', notice.text));
+    if (notice?.kind === 'unknown_process' && draft) {
+      kids.push(
+        h(
+          'div',
+          { class: 'row' },
+          button('Detect or pick a preset…', () => {
+            draft = null;
+            notes = [];
+            askShared = false;
+            render();
+          }),
+          ...keepDefaultButton(),
+        ),
+      );
+    }
     const err = store.get().error;
     if (err) kids.push(banner('error', err.message));
     if (message) kids.push(banner(message.kind, message.text));
     for (const n of notes) kids.push(banner(n.severity === 'warning' ? 'warning' : 'info', n.message));
     kids.push(...(draft ? editor(draft) : guide()));
+    const profiles = profilesSection();
+    if (profiles) kids.push(profiles);
     const save = h('button', { type: 'button', class: 'primary' }, 'Save profile');
     save.disabled = !draft || store.get().busy;
     save.addEventListener('click', () => {
       if (!draft) return;
-      // The project's profile is replaced, as before: a detected, preset or imported draft takes its id.
-      const id = store.get().snapshot?.profile?.id ?? '';
-      void store.saveProfile({ ...draft, id }, overlay).then((ok) => {
-        if (ok) {
-          dlg.close();
-          opts.onSaved?.();
-        } else render();
-      });
+      // A new draft for a project on the collection default is for that project's process: saved
+      // as a new profile, pinned on the project, never over the collection default. A profile
+      // other projects use: ask first. Otherwise the project's profile is replaced, as before:
+      // a detected, preset or imported draft takes its id.
+      if (fresh && store.get().snapshot?.profile_source === 'collection_default') saveDraft(true);
+      else if (users() > 1) {
+        askShared = true;
+        render();
+      } else saveDraft(false);
     });
     const actions = h('div', { class: 'actions' });
-    if (draft) {
-      // Back to "Detect process" / "Load preset". The saved profile stays until a new one is saved.
+    const name = store.get().snapshot?.profile?.name ?? '';
+    const n = users();
+    if (draft && askShared && n > 1) {
+      const fork = button('Fork a copy for this project', () => saveShared(true));
+      const all = button(`Change it for all ${n} projects`, () => saveShared(false), 'primary');
+      const saveShared = (asFork: boolean): void => {
+        if (store.get().busy) return;
+        fork.disabled = all.disabled = true;
+        saveDraft(asFork);
+      };
+      fork.disabled = all.disabled = store.get().busy;
+      kids.push(
+        h(
+          'div',
+          { class: 'stack', role: 'group', 'aria-label': 'Shared profile' },
+          banner(
+            'warning',
+            `"${name}" is used by ${n} projects. Change it for all ${n} projects, or fork a copy for this project only?`,
+          ),
+          h(
+            'div',
+            { class: 'actions' },
+            button('Back', () => {
+              askShared = false;
+              render();
+            }),
+            fork,
+            all,
+          ),
+        ),
+      );
+      body.replaceChildren(...kids.filter((k): k is Node => k !== null));
+      return;
+    }
+    if (draft && notice?.kind !== 'unknown_process') {
+      // Back to "Detect process" / "Load preset" (offered above with the notice of an unknown
+      // process). The saved profile stays until a new one is saved.
       actions.append(
         button('Detect or preset…', () => {
           draft = null;

@@ -46,6 +46,15 @@ pub trait ProjectSource {
         auth: &dyn Authenticator,
     ) -> impl Future<Output = Result<Vec<ProjectInfo>, AppError>> + Send;
 
+    /// One project of the connection's collection, by name or id, with its process when the
+    /// server says. One `GET`. A missing or hidden project is `NotFound`.
+    fn project_info(
+        &self,
+        connection: &Connection,
+        project: &str,
+        auth: &dyn Authenticator,
+    ) -> impl Future<Output = Result<ProjectInfo, AppError>> + Send;
+
     /// The teams of one project (by id), the default one marked. `GET` only.
     fn list_teams(
         &self,
@@ -117,6 +126,8 @@ pub trait ProfileStore {
     fn load(&self, id: &str) -> Option<Profile>;
     /// Saves under `profile.id`, which must be valid; replaces a profile with the same id.
     fn save(&self, profile: &Profile) -> Result<(), AppError>;
+    /// Deletes the profile with this id (a local file only). No profile with it is not an error.
+    fn delete(&self, id: &str) -> Result<(), AppError>;
 }
 
 /// Built-in presets (Agile, Scrum, CMMI, Basic), the last fallback.

@@ -53,6 +53,9 @@ pub fn run() {
                     e.message
                 )],
             };
+            // At each launch, not only the one that migrated: the migrated project's process
+            // may be learnt at a later one.
+            let legacy = files.migrated_from_v1();
             // Diagnose mode: `--diagnose`, or the saved setting, read when each transport is built.
             let cli_diagnose = std::env::args_os().skip(1).any(|a| a == "--diagnose");
             let saved = files.clone();
@@ -68,7 +71,8 @@ pub fn run() {
                 files,
                 BuiltinPresets,
             )
-            .with_warnings(warnings);
+            .with_warnings(warnings)
+            .with_migrated_projects(&legacy);
             app.manage(service);
             let config = app
                 .config()
@@ -102,8 +106,10 @@ pub fn run() {
             commands::get_state,
             commands::refresh,
             commands::save_settings,
+            commands::learn_project,
             commands::detect_profile,
             commands::save_profile,
+            commands::delete_profile,
             commands::list_presets,
             commands::list_projects,
             commands::list_teams,
