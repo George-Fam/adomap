@@ -58,10 +58,20 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   let askShared = false;
   /** The draft was detected, picked from the presets or imported, not edited from the saved one. */
   let fresh = false;
+  /** The "Confirm delete" button shown in the profiles fold, and how to put "Delete" back. */
+  let armed: { confirm: HTMLElement; disarm: () => void } | null = null;
 
   const dlg = h('dialog', { class: 'dialog wide', 'aria-labelledby': 'profile-title' });
   const body = h('div', { class: 'form' });
   dlg.append(body);
+  // Any click but on the shown "Confirm delete" cancels it (a render does too).
+  dlg.addEventListener(
+    'click',
+    (e) => {
+      if (armed && !(e.target instanceof Node && armed.confirm.contains(e.target))) armed.disarm();
+    },
+    true,
+  );
 
   const P = (): Profile => draft as Profile;
   const apply = (next: Profile): void => {
@@ -557,11 +567,40 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     return h('section', { class: 'stack' }, ta, h('div', { class: 'row' }, exp, dl, imp));
   }
 
+  /** "Delete" then, in its place, "Confirm delete" (any other click or a render cancels it). */
+  function deleteButtons(id: string, name: string): HTMLButtonElement[] {
+    const busy = store.get().busy;
+    const confirm = button('Confirm delete', () => {
+      armed = null;
+      void store.deleteProfile(id).then(render);
+    });
+    const del = button('Delete', () => {
+      armed?.disarm();
+      del.hidden = true;
+      confirm.hidden = false;
+      confirm.focus();
+      armed = {
+        confirm,
+        disarm: () => {
+          confirm.hidden = true;
+          del.hidden = false;
+          armed = null;
+        },
+      };
+    });
+    del.setAttribute('aria-label', `Delete ${name}`);
+    confirm.setAttribute('aria-label', `Confirm delete of ${name}`);
+    confirm.hidden = true;
+    del.disabled = confirm.disabled = busy;
+    return [del, confirm];
+  }
+
   /** Every saved profile, the projects using it, and which one is the collection default. */
   function profilesSection(): HTMLElement | null {
     const snap = store.get().snapshot;
     const list = snap?.profiles ?? [];
     if (list.length === 0 || !snap?.settings) return null;
+    armed = null;
     const rows = list.map((p) => {
       const n = p.projects.length;
       const isDefault = snap.settings?.default_profile_id === p.id;
@@ -570,22 +609,15 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       });
       make.setAttribute('aria-label', `Make ${p.name} the collection default`);
       make.disabled = store.get().busy;
-      // No project uses it and it is no default: it can go. The host checks this again.
       const processDefault = Object.values(snap.settings?.process_defaults ?? {}).includes(p.id);
-      const del =
-        n === 0 && !isDefault && !processDefault
-          ? button('Delete', () => {
-              void store.deleteProfile(p.id).then(render);
-            })
-          : null;
-      del?.setAttribute('aria-label', `Delete ${p.name}`);
-      if (del) del.disabled = store.get().busy;
+      // No project uses it and it is no default: it can go. The host checks this again.
+      const del = n === 0 && !isDefault && !processDefault ? deleteButtons(p.id, p.name) : [];
       return h(
         'tr',
         {},
         h('th', { scope: 'row' }, p.name),
         h('td', {}, n === 1 ? '1 project' : `${n} projects`),
-        h('td', {}, h('div', { class: 'row' }, isDefault ? h('strong', {}, 'Collection default') : make, del)),
+        h('td', {}, h('div', { class: 'row' }, isDefault ? h('strong', {}, 'Collection default') : make, ...del)),
       );
     });
     return fold(
