@@ -525,7 +525,49 @@ export function createProfileStore(
         () => undefined,
       );
     }
+    if (!fallback) await adoptPinned(now).catch(() => undefined);
     loaded = true;
+  }
+
+  /**
+   * As `adopt_pinned_profiles` on the desktop: a profile pinned on the host project while its
+   * process was unknown has no process template id, so it never became that process's default.
+   * Once the process is known, the profile takes it, and becomes the process's default if the
+   * process has none. The profile document is re-read and the change re-applied after a
+   * concurrent change; if someone else gave it a process meanwhile, it is left as it is.
+   */
+  async function adoptPinned(by: ProfileMeta): Promise<void> {
+    const { profile_id: id, process_template_id: template } = hostState();
+    const entry = id ? profiles.get(id) : undefined;
+    if (!id || !template || !entry || entry.value.profile.process_template_id) return;
+    type Value = { profile: Profile; meta: ProfileMeta | null } | null;
+    let adopted = false;
+    const saved = await merge<Value>(
+      'The shared profile',
+      PROFILES_COLLECTION,
+      id,
+      entry,
+      (d) =>
+        d && isProfile(d.profile) ? { profile: { ...upgrade(d.profile, null).profile, id }, meta: metaOf(d) } : null,
+      (cur) => {
+        adopted = !!cur && !cur.profile.process_template_id;
+        return cur && adopted
+          ? { id, format: 2, profile: { ...cur.profile, process_template_id: template }, ...by }
+          : null;
+      },
+    );
+    const value = saved.value;
+    if (!value) {
+      // Deleted meanwhile.
+      profiles.delete(id);
+      return;
+    }
+    profiles.set(id, { value, etag: saved.etag });
+    if (!adopted) return;
+    await writeDefaults((d) => {
+      const pd = d.process_defaults[template];
+      return pd && exists(pd) ? null : { ...d, process_defaults: { ...d.process_defaults, [template]: id } };
+    }, by);
   }
 
   /** After a refused profile save: learn the newer document's etag and author, keep the page's profile. */

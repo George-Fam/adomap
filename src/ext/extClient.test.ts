@@ -132,6 +132,18 @@ describe('extClient profile storage', () => {
     await client.saveProfile({ ...profile('Third'), id: 'mine' });
     expect(data.docs.get(DOC_KEY)!.__etag).toBe(2);
   });
+
+  it('gives a profile pinned before the process was known that process, and makes it its default', async () => {
+    // Saved while the process is unknown (the fake project list is empty).
+    const { client, sdk, bridge } = setup();
+    await client.getState();
+    await client.saveProfile(profile('Mine'));
+    // A later load learns the process.
+    const later = createExtClient({ sdk, bridge, host: HOST, themeStorage: null, projectProcess: async () => 't9' });
+    const snap = await later.getState();
+    expect([snap.profile?.id, snap.profile?.process_template_id]).toEqual(['mine', 't9']);
+    expect(snap.settings?.process_defaults).toEqual({ t9: 'mine' });
+  });
 });
 
 describe('extClient openItem', () => {
