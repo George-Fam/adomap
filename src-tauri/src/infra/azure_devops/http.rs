@@ -419,8 +419,18 @@ impl<'a> HttpTransport<'a> {
         } else {
             self.client.clone()
         };
-        let mut exchange = self.auth.begin(&self.host)?;
-        let mut credentials = exchange.next(None)?;
+        // A failure before any response: written to the trace as an error line.
+        let failed = |round: usize, err: AppError, sent: &[Secret]| {
+            if let Some(t) = &self.trace {
+                t.record_error(allowed.method(), allowed.url(), round, &err, sent);
+            }
+            err
+        };
+        let mut exchange = self
+            .auth
+            .begin(&self.host)
+            .map_err(|e| failed(0, e, sent))?;
+        let mut credentials = exchange.next(None).map_err(|e| failed(0, e, sent))?;
         // Leaf certificate of the handshake's connection, from the first response with one.
         let mut certificate: Option<Vec<u8>> = None;
         for round in 0..=MAX_AUTH_ROUNDS {
@@ -428,7 +438,10 @@ impl<'a> HttpTransport<'a> {
                 .request(method.clone(), allowed.url().clone())
                 .header(ACCEPT, "application/json");
             if let Some(secret) = &credentials {
-                request = request.header(AUTHORIZATION, header_value(secret)?);
+                request = request.header(
+                    AUTHORIZATION,
+                    header_value(secret).map_err(|e| failed(round, e, sent))?,
+                );
                 if !sent.contains(secret) {
                     sent.push(secret.clone());
                 }
@@ -438,20 +451,15 @@ impl<'a> HttpTransport<'a> {
                     .header(CONTENT_TYPE, "application/json")
                     .body(body.clone());
             }
-            let response = match request.send().await {
-                Ok(response) => response,
-                Err(e) => {
-                    let err = map_reqwest_error(e);
-                    if let Some(t) = &self.trace {
-                        t.record_error(allowed.method(), allowed.url(), round, &err);
-                    }
-                    return Err(err);
-                }
-            };
+            let response = request
+                .send()
+                .await
+                .map_err(|e| failed(round, map_reqwest_error(e), sent))?;
             let status = response.status();
             let headers = self.trace.as_ref().map(|_| response.headers().clone());
-            // Writes this round's response to the trace, if diagnose mode is on.
-            let traced = |body: Option<&[u8]>, sent: &[Secret]| {
+            // Writes this round's response to the trace, if diagnose mode is on, with the
+            // error that rejects it, if any.
+            let traced = |body: Option<&[u8]>, error: Option<&AppError>, sent: &[Secret]| {
                 if let (Some(t), Some(headers)) = (&self.trace, &headers) {
                     let exchange = Exchange {
                         method: allowed.method(),
@@ -460,6 +468,7 @@ impl<'a> HttpTransport<'a> {
                         status: status.as_u16(),
                         headers,
                         body,
+                        error,
                         fields: &self.trace_fields,
                     };
                     t.record(&exchange, sent);
@@ -482,10 +491,12 @@ impl<'a> HttpTransport<'a> {
                     // stay with one server endpoint. The same certificate does not prove the
                     // same connection; the dedicated client is what keeps the legs on one.
                     Some(first) if *first != der => {
-                        return Err(AppError::new(
+                        let err = AppError::new(
                             ErrorCode::Auth,
                             "The server certificate changed during sign-in.",
-                        ));
+                        );
+                        traced(None, Some(&err), sent);
+                        return Err(err);
                     }
                     Some(_) => {}
                 }
@@ -495,17 +506,24 @@ impl<'a> HttpTransport<'a> {
                 // server's last token. Other statuses become errors anyway (`map_status`).
                 if status.is_success() {
                     if let Err(e) = exchange.finish(&challenges) {
-                        traced(None, sent);
+                        traced(None, Some(&e), sent);
                         return Err(e);
                     }
                 }
-                let bytes = response.bytes().await.map_err(map_reqwest_error)?;
-                traced(Some(&bytes[..]), sent);
+                let bytes = match response.bytes().await {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        let err = map_reqwest_error(e);
+                        traced(None, Some(&err), sent);
+                        return Err(err);
+                    }
+                };
+                traced(Some(&bytes[..]), None, sent);
                 return Ok((status, bytes.to_vec()));
             }
             // Read the body so the connection can be reused (connection-bound schemes).
             let body = response.bytes().await.unwrap_or_default();
-            traced(Some(&body[..]), sent);
+            traced(Some(&body[..]), None, sent);
             if round == MAX_AUTH_ROUNDS {
                 break;
             }
@@ -514,7 +532,9 @@ impl<'a> HttpTransport<'a> {
             let next = if challenges.is_empty() {
                 None
             } else {
-                exchange.next(Some(&challenges.join(", ")))?
+                exchange
+                    .next(Some(&challenges.join(", ")))
+                    .map_err(|e| failed(round, e, sent))?
             };
             match next {
                 Some(secret) => credentials = Some(secret),

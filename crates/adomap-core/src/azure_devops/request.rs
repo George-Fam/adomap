@@ -298,6 +298,21 @@ fn redact_userinfo(text: &str) -> String {
     out
 }
 
+/// Whether `lower` starts with `authorization` as a header name: followed by `:` or `=`,
+/// possibly after a closing quote (a JSON key) and blanks. `Some(true)` for a quoted key.
+/// Not for the word in prose ("Authorization flow").
+fn authorization_header(lower: &str) -> Option<bool> {
+    let after = lower.strip_prefix("authorization")?;
+    let (quoted, after) = match after.strip_prefix(['"', '\'']) {
+        Some(a) => (true, a),
+        None => (false, after),
+    };
+    after
+        .trim_start_matches([' ', '\t'])
+        .starts_with([':', '='])
+        .then_some(quoted)
+}
+
 fn redact_schemes(text: &str) -> String {
     const SCHEMES: [&str; 4] = ["basic", "bearer", "negotiate", "ntlm"];
     const KEYS: [&str; 3] = ["token=", "pat=", "password="];
@@ -311,10 +326,26 @@ fn redact_schemes(text: &str) -> String {
     while i < text.len() {
         let boundary = i == 0 || !text[..i].ends_with(|c: char| c.is_ascii_alphanumeric());
         let rest = &lower[i..];
-        if boundary && rest.starts_with("authorization") {
-            // Header name: drop everything up to the end of the line.
-            out.push_str("Authorization: <redacted>");
-            i = run_end(i, &|c| matches!(c, '\n' | '\r'));
+        if let Some(quoted) = boundary.then(|| authorization_header(rest)).flatten() {
+            // Header form (`Authorization:`, `authorization=`, a JSON key): drop the value up
+            // to the end of the line, but keep a closing quote and what only closes JSON
+            // after it (`"`, `",`, `"}`), so a JSON line stays valid.
+            out.push_str(if quoted {
+                "Authorization\": \"<redacted>"
+            } else {
+                "Authorization: <redacted>"
+            });
+            let eol = run_end(i, &|c| matches!(c, '\n' | '\r'));
+            i = text[i..eol]
+                .rfind('"')
+                .map(|q| i + q)
+                .filter(|q| {
+                    !text[..*q].ends_with('\\')
+                        && text[q + 1..eol]
+                            .chars()
+                            .all(|c| matches!(c, ',' | '}' | ']' | ' ' | '\t'))
+                })
+                .unwrap_or(eol);
             continue;
         }
         if boundary {
@@ -408,7 +439,9 @@ fn server_message(body: &[u8]) -> Option<String> {
 
 /// The secret strings in an `Authorization` value that was sent: the whole value, the
 /// credential after the scheme and, for `Basic`, the decoded `user:password` and the
-/// password alone (a PAT). A server may echo any of them back bare in an error message.
+/// password alone (a PAT); each also percent-encoded (upper and lower case hex, and a space
+/// as `+`). A server may echo any of them back, bare in an error message or encoded in a URL
+/// or header.
 fn sent_secrets(header: &Secret) -> Vec<String> {
     let value = header.expose().trim();
     let mut out = vec![value.to_string()];
@@ -428,11 +461,32 @@ fn sent_secrets(header: &Secret) -> Vec<String> {
             }
         }
     }
+    let encoded: Vec<String> = out
+        .iter()
+        .flat_map(|s| {
+            let upper = percent_encode(s, true);
+            [upper.replace("%20", "+"), percent_encode(s, false), upper]
+        })
+        .collect();
+    out.extend(encoded);
     out.retain(|s| !s.is_empty());
     // Longest first, so a value is not left half-replaced by a shorter one inside it.
     out.sort_by_key(|s| std::cmp::Reverse(s.len()));
     out.dedup();
     out
+}
+
+/// `s` percent-encoded: every byte but the unreserved characters, as `%XX`.
+fn percent_encode(s: &str, upper: bool) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ if upper => format!("%{b:02X}"),
+            _ => format!("%{b:02x}"),
+        })
+        .collect()
 }
 
 /// `err` with every sent secret removed from its message. `sent`: each `Authorization`
@@ -734,6 +788,19 @@ mod tests {
                 "header authorization=Negotiate YIIabc",
                 "header Authorization: <redacted>",
             ),
+            // The word in prose is kept; a header in a JSON string ends at its quote.
+            (
+                "  \"System.Description\": \"Authorization flow for the app\",\n  \"x\": 1",
+                "  \"System.Description\": \"Authorization flow for the app\",\n  \"x\": 1",
+            ),
+            (
+                "  \"message\": \"bad Authorization: Basic OmFiYw==\",\n  \"x\": 1",
+                "  \"message\": \"bad Authorization: <redacted>\",\n  \"x\": 1",
+            ),
+            (
+                "{\"authorization\": \"OmFiYw==\"}",
+                "{\"Authorization\": \"<redacted>\"}",
+            ),
             ("sent Basic OmFiYw== to it", "sent Basic <redacted> to it"),
             ("Bearer eyJhbGciOiJIUzI1NiJ9.x.y", "Bearer <redacted>"),
             ("NTLM TlRMTVNTUAABAAAAB4IIog==", "NTLM <redacted>"),
@@ -768,5 +835,15 @@ mod tests {
         .unwrap_err()
         .message;
         assert!(!message.contains("OmFiYw"), "{message}");
+        // Echoes of a sent credential, percent-encoded too, are removed.
+        let sent = [Secret::new("Basic OjErYS9i")]; // `:1+a/b`
+        let err = AppError::new(
+            ErrorCode::Auth,
+            "a Basic%20OjErYS9i b OjErYS9i c %3A1%2Ba%2Fb d %3a1%2ba%2fb e 1+a/b f 1%2Ba%2Fb",
+        );
+        assert_eq!(
+            scrub_sent(err, &sent).message,
+            "a <redacted> b <redacted> c <redacted> d <redacted> e <redacted> f <redacted>"
+        );
     }
 }

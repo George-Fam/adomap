@@ -1,6 +1,4 @@
 //! Tauri commands: read arguments, call a use case, return its result. No logic.
-use std::path::PathBuf;
-
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -8,6 +6,7 @@ use crate::domain::dto::{AppSnapshot, ProjectInfo, Refreshed, SettingsForm, Team
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::settings::ProjectOverlay;
+use crate::services::trace_file::TraceFile;
 use crate::App;
 
 #[tauri::command]
@@ -77,21 +76,12 @@ pub fn open_item(id: u32, handle: AppHandle, app: State<'_, App>) -> Result<(), 
         .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not open the browser."))
 }
 
-/// The diagnose trace file of this session (managed state, set up in `lib.rs`).
-pub struct TraceFile(pub PathBuf);
-
 /// Shows this session's diagnose trace in the file manager. Fails with `not_found` until a
 /// request was traced.
 #[tauri::command]
 pub fn reveal_trace(handle: AppHandle, file: State<'_, TraceFile>) -> Result<(), AppError> {
-    if !file.0.is_file() {
-        return Err(AppError::new(
-            ErrorCode::NotFound,
-            "No trace in this session yet. Turn on diagnose mode, save, then refresh or detect the process.",
-        ));
-    }
     handle
         .opener()
-        .reveal_item_in_dir(&file.0)
+        .reveal_item_in_dir(file.existing()?)
         .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not show the trace file."))
 }

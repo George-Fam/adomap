@@ -20,6 +20,7 @@ use crate::infra::secret_store::KeyringSecretStore;
 use crate::infra::trace::{self, Tracer};
 use crate::services::app_service::AppService;
 use crate::services::ports::SettingsStore;
+use crate::services::trace_file::TraceFile;
 
 /// The use cases wired to the real adapters (composition root).
 pub type App = AppService<
@@ -53,12 +54,12 @@ pub fn run() {
                 )],
             };
             // Diagnose mode: `--diagnose`, or the saved setting, read when each transport is built.
-            let cli_diagnose = std::env::args().skip(1).any(|a| a == "--diagnose");
+            let cli_diagnose = std::env::args_os().skip(1).any(|a| a == "--diagnose");
             let saved = files.clone();
             let tracer = Tracer::new(&data_dir, move || {
                 cli_diagnose || SettingsStore::load(&saved).is_some_and(|s| s.diagnose)
             });
-            app.manage(commands::TraceFile(tracer.path()));
+            app.manage(TraceFile::new(tracer.path()));
             trace::install(tracer);
             let service: App = AppService::new(
                 AzureDevOpsSource,
