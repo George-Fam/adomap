@@ -9,7 +9,7 @@ import './styles/settings.css';
 const AUTO_REFRESH_MS = 5 * 60 * 1000;
 
 /** Desktop entry: the Tauri host. The only module that imports `api/commands` (Tauri). */
-const store = createStore(tauriClient);
+const store = createStore(tauriClient, { hostLearnsProjects: true });
 const shell: ShellOptions = { store, mode: 'desktop' };
 
 const root = document.getElementById('app');

@@ -15,11 +15,19 @@ export interface AppState {
 
 type Listener = (state: AppState) => void;
 
+export interface StoreOptions {
+  /**
+   * Whether the host learns the active project's GUID and process on a refresh or a detection
+   * and saves them (the desktop). The web extension does not: its project is the host's.
+   */
+  hostLearnsProjects?: boolean;
+}
+
 /**
  * Small observable store over a host `Client` (Tauri on the desktop, the extension SDK in the
  * web extension). Actions never throw: failures land in `state.error`.
  */
-export function createStore(client: Client) {
+export function createStore(client: Client, options: StoreOptions = {}) {
   let state: AppState = { snapshot: null, busy: false, error: null };
   const listeners = new Set<Listener>();
 
@@ -50,12 +58,11 @@ export function createStore(client: Client) {
 
   /**
    * Whether a refresh or a detection may have learnt the active project's GUID and process on
-   * the host, so the page's settings and profile are stale. Only a host with a profile list
-   * (the desktop) learns; the web extension lists none.
+   * the host, so the page's settings and profile are stale. Only a host that learns
+   * (`hostLearnsProjects`, the desktop) does, with or without saved profiles.
    */
   function mayLearn(): boolean {
-    const snap = state.snapshot;
-    return !!snap && snap.profiles.length > 0 && needsLearning(snap.settings);
+    return !!options.hostLearnsProjects && needsLearning(state.snapshot?.settings);
   }
 
   /** Reloads the snapshot after the host learnt something. Quiet: on failure the old one stays. */
@@ -105,18 +112,29 @@ export function createStore(client: Client) {
       const settings = state.snapshot?.settings;
       if (!settings || !needsLearning(settings)) return;
       let next;
+      // Busy while the list loads, so the dialog's actions wait; quiet on failure.
+      set({ busy: true });
       try {
         next = withLearntProject(settings, await client.listProjects());
       } catch {
         return;
+      } finally {
+        set({ busy: false });
       }
       if (next) {
         const learnt = next;
         await snapshotAction(() => client.saveSettings({ settings: learnt, token: '' }));
       }
     },
-    /** Deletes a saved profile no project uses. */
-    deleteProfile: (id: string) => snapshotAction(() => client.deleteProfile(id)),
+    /**
+     * Deletes a saved profile no project uses. On a refusal or a failure the snapshot is
+     * reloaded (the error stays), so the page shows the host's current profiles and settings.
+     */
+    async deleteProfile(id: string): Promise<boolean> {
+      const ok = await snapshotAction(() => client.deleteProfile(id));
+      if (!ok) await reload();
+      return ok;
+    },
     listPresets: (): Promise<Profile[] | undefined> => run(() => client.listPresets()),
     async openItem(id: number): Promise<void> {
       await run(() => client.openItem(id));

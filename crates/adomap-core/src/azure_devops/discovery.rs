@@ -2,7 +2,7 @@
 //! type categories, levels inferred from parent links (`domain::infer`), then the closest
 //! preset. Each fallback and each mismatch becomes a `DetectionNote`; nothing is hard-coded.
 //! Also the projects of a collection with their process, and the teams of a project
-//! (`list_projects`, `list_teams`).
+//! (`list_projects`, `project_info`, `list_teams`).
 //!
 //! Dependency links: every enabled work item link pair with the `dependency` topology is a
 //! candidate (a server has several, e.g. for test cases), and only the candidates that link at
@@ -1143,27 +1143,78 @@ async fn project_process<T: Transport>(
     transport: &T,
     id: &str,
 ) -> Result<(String, String), AppError> {
-    let resource = format!("projects/{}", encode_segment(id));
-    let Ok(p) = soft(get_json::<wire::Project, _>(
+    let Ok(p) = soft(get_project(transport, id)).await? else {
+        return Ok((String::new(), String::new()));
+    };
+    Ok(process_of(&p))
+}
+
+/// `GET {collection}/_apis/projects/{project}?includeCapabilities=true`.
+async fn get_project<T: Transport>(
+    transport: &T,
+    project: &str,
+) -> Result<wire::Project, AppError> {
+    let resource = format!("projects/{}", encode_segment(project));
+    get_json(
         transport,
         &Scope::Collection,
         &resource,
         &[("includeCapabilities", "true")],
-    ))
-    .await?
-    else {
-        return Ok((String::new(), String::new()));
-    };
-    let t = p.capabilities.and_then(|c| c.process_template);
-    Ok(t.map_or_else(Default::default, |t| {
+    )
+    .await
+}
+
+/// (template type id lowercase, template name) from a project's capabilities.
+fn process_of(p: &wire::Project) -> (String, String) {
+    let t = p
+        .capabilities
+        .as_ref()
+        .and_then(|c| c.process_template.as_ref());
+    t.map_or_else(Default::default, |t| {
         (
             t.template_type_id
+                .as_deref()
                 .unwrap_or_default()
                 .trim()
                 .to_ascii_lowercase(),
-            t.template_name.unwrap_or_default().trim().to_string(),
+            t.template_name
+                .as_deref()
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
         )
-    }))
+    })
+}
+
+/// One project of the collection, by name or id, with its process: a single
+/// `GET projects/{project}?includeCapabilities=true` (the server takes either; checked on
+/// Server 25H2 for the id). The id is lowercase; the process is empty when the server does not
+/// say. A missing or hidden project is `NotFound` (404 on 25H2).
+pub async fn project_info<T: Transport>(
+    transport: &T,
+    project: &str,
+) -> Result<ProjectInfo, AppError> {
+    let project = project.trim();
+    if project.is_empty() {
+        return Err(AppError::new(ErrorCode::InvalidInput, "No project is set."));
+    }
+    let p = get_project(transport, project).await.map_err(|e| {
+        if e.code == ErrorCode::NotFound {
+            AppError::new(
+                ErrorCode::NotFound,
+                format!("Project {project} not found, or the account cannot see it."),
+            )
+        } else {
+            e
+        }
+    })?;
+    let (process_template_id, process_name) = process_of(&p);
+    Ok(ProjectInfo {
+        id: p.id.trim().to_ascii_lowercase(),
+        name: p.name,
+        process_template_id,
+        process_name,
+    })
 }
 
 /// The teams of a project (`GET {collection}/_apis/projects/{id}/teams`), sorted by name.

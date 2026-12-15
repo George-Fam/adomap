@@ -58,6 +58,16 @@ impl ProjectSource for AzureDevOpsSource {
         discovery::list_projects(&transport).await
     }
 
+    async fn project_info(
+        &self,
+        connection: &Connection,
+        project: &str,
+        auth: &dyn Authenticator,
+    ) -> Result<ProjectInfo, AppError> {
+        let transport = HttpTransport::new(&Target::collection(connection), auth)?;
+        discovery::project_info(&transport, project).await
+    }
+
     async fn list_teams(
         &self,
         connection: &Connection,

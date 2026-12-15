@@ -46,6 +46,15 @@ pub trait ProjectSource {
         auth: &dyn Authenticator,
     ) -> impl Future<Output = Result<Vec<ProjectInfo>, AppError>> + Send;
 
+    /// One project of the connection's collection, by name or id, with its process when the
+    /// server says. One `GET`. A missing or hidden project is `NotFound`.
+    fn project_info(
+        &self,
+        connection: &Connection,
+        project: &str,
+        auth: &dyn Authenticator,
+    ) -> impl Future<Output = Result<ProjectInfo, AppError>> + Send;
+
     /// The teams of one project (by id), the default one marked. `GET` only.
     fn list_teams(
         &self,
