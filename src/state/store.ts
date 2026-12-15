@@ -73,6 +73,9 @@ export function createStore(client: Client) {
     async openItem(id: number): Promise<void> {
       await run(() => client.openItem(id));
     },
+    async revealTrace(): Promise<void> {
+      await run(() => client.revealTrace());
+    },
   };
 }
 

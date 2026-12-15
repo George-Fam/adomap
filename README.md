@@ -40,6 +40,10 @@ Two routes work for a server behind an internal CA:
 - Install the CA certificate in the operating system trust store. The app uses that store.
 - Or save the CA certificate as a PEM file and set its path in **Settings**, field "CA certificate (PEM file path)" (`ca_cert_path`). The app trusts it in addition to the OS store.
 
+## Diagnose mode
+
+When the app does not work with a server, turn on **Diagnose mode** in **Settings**, or start the app with `--diagnose`. The app then writes a redacted trace of every request and response. See [docs/diagnose.md](docs/diagnose.md).
+
 ## Goals
 
 - Works with any self-hosted Azure DevOps Server, including custom processes (custom work item types and states).

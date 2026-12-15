@@ -31,7 +31,7 @@ impl WorkItemSource for AzureDevOpsSource {
         overlay: &ProjectOverlay,
         auth: &dyn Authenticator,
     ) -> Result<Snapshot, AppError> {
-        let transport = HttpTransport::new(target, auth)?;
+        let transport = HttpTransport::new(target, auth)?.with_profile(profile);
         fetch::fetch_all(&transport, target, profile, overlay).await
     }
 }

@@ -31,4 +31,5 @@ export const tauriClient: Client = {
   listTeams: (projectId: string) => call<TeamInfo[]>('list_teams', { projectId }),
   clearToken: () => call<AppSnapshot>('clear_token'),
   openItem: (id: number) => call<null>('open_item', { id }),
+  revealTrace: () => call<null>('reveal_trace'),
 };

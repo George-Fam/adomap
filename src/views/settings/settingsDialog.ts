@@ -82,6 +82,18 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
   const checkRow = h('div', { class: 'field check' }, allowHttp, h('label', { for: 'allow-http' }, 'Allow plain HTTP'));
   allowHttp.id = 'allow-http';
 
+  // Diagnose mode (desktop): a redacted trace of every request, in the app data directory.
+  const diagnose = h('input', { type: 'checkbox', id: 'diagnose' });
+  diagnose.checked = cur.diagnose;
+  const revealTrace = button('Reveal trace', () => void store.revealTrace());
+  const diagnoseRow = h(
+    'div',
+    { class: 'field check' },
+    diagnose,
+    h('label', { for: 'diagnose' }, 'Diagnose mode'),
+    revealTrace,
+  );
+
   const save = h('button', { type: 'submit', class: 'primary' }, 'Save');
   const cancel = button('Cancel', () => dlg.close());
   cancel.hidden = opts.required;
@@ -109,6 +121,7 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
       : []),
     field('Theme', theme),
     ...(connection ? [field('Token', token, tokenHint), h('div', { class: 'row' }, forget)] : []),
+    ...(connection ? [diagnoseRow] : []),
     h('div', { class: 'actions' }, cancel, save),
   );
   dlg.append(form);
@@ -145,7 +158,10 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
           project.value.trim(),
         )
       : cur;
-    const body: SettingsForm = { settings: { ...edited, theme: theme.value as Theme }, token: token.value };
+    const body: SettingsForm = {
+      settings: { ...edited, theme: theme.value as Theme, diagnose: diagnose.checked },
+      token: token.value,
+    };
     void store.saveSettings(body).then((ok) => {
       if (!ok) return;
       token.value = '';
