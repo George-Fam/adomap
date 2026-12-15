@@ -56,6 +56,8 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   const ui = { advanced: false, io: false, profiles: false, perType: false };
   /** Saving over a profile other projects use: ask whether to change it for all or fork it. */
   let askShared = false;
+  /** The draft was detected, picked from the presets or imported, not edited from the saved one. */
+  let fresh = false;
 
   const dlg = h('dialog', { class: 'dialog wide', 'aria-labelledby': 'profile-title' });
   const body = h('div', { class: 'form' });
@@ -80,6 +82,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       draft = after;
       notes = [];
       askShared = false;
+      fresh = false;
     }
     return ok;
   }
@@ -130,6 +133,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
             if (p) {
               notes = [];
               apply(p);
+              fresh = true;
               render();
             }
           }),
@@ -151,6 +155,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     if (d) {
       notes = d.notes;
       apply(d.profile);
+      fresh = true;
     }
     render();
   }
@@ -541,6 +546,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       try {
         const parsed = edit.parseProfile(ta.value);
         apply(parsed.profile);
+        fresh = true;
         if (parsed.wiqlFilter !== null) overlay = { ...overlay, wiql_filter: parsed.wiqlFilter };
         notes = [];
         render();
@@ -676,9 +682,12 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     save.disabled = !draft || store.get().busy;
     save.addEventListener('click', () => {
       if (!draft) return;
-      // A profile other projects use: ask first. Otherwise the project's profile is replaced,
-      // as before: a detected, preset or imported draft takes its id.
-      if (users() > 1) {
+      // A new draft for a project on the collection default is for that project's process: saved
+      // as a new profile, pinned on the project, never over the collection default. A profile
+      // other projects use: ask first. Otherwise the project's profile is replaced, as before:
+      // a detected, preset or imported draft takes its id.
+      if (fresh && store.get().snapshot?.profile_source === 'collection_default') saveDraft(true);
+      else if (users() > 1) {
         askShared = true;
         render();
       } else saveDraft(false);

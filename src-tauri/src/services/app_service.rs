@@ -248,13 +248,58 @@ where
         if !learnt_template && !take_guid {
             return settings;
         }
+        let profiles = ProfileStore::list(&self.files);
+        let before = fresh.clone();
+        self.adopt_pinned_profiles(&mut fresh, &profiles);
         if SettingsStore::save(&self.files, &fresh).is_err() {
             return settings;
         }
         if take_guid {
             CacheStore::clear(&self.files, &old_id);
         }
+        // Projects that now resolve to the newly made process default were drawn with another.
+        let uses = |s: &Settings, p: &ProjectEntry| {
+            resolve_profile(s, p, |id| profiles.iter().any(|x| x.id == id)).map(|r| r.profile_id)
+        };
+        for (old, new) in before.projects.iter().zip(&fresh.projects) {
+            if uses(&before, old) != uses(&fresh, new) {
+                CacheStore::clear(&self.files, &new.id);
+            }
+        }
         fresh
+    }
+
+    /// A profile pinned on a project while its process was unknown has no process template
+    /// id, so it never became that process's default. Once the project's process is known
+    /// (learnt from the project list, by `learn_active` or by the page through
+    /// `save_settings`), the profile takes it and becomes that process's default if the
+    /// process has none. A profile whose file cannot be saved is left as it was.
+    fn adopt_pinned_profiles(&self, settings: &mut Settings, profiles: &[Profile]) {
+        // (profile id, process template id) of each profile that took a process.
+        let mut adopted: Vec<(String, String)> = Vec::new();
+        for project in &settings.projects {
+            let template = &project.process_template_id;
+            let Some(mut profile) = project
+                .profile_id
+                .as_ref()
+                .filter(|id| !template.is_empty() && !adopted.iter().any(|(a, _)| a == *id))
+                .and_then(|id| profiles.iter().find(|p| &p.id == id))
+                .filter(|p| p.process_template_id.is_empty())
+                .cloned()
+            else {
+                continue;
+            };
+            profile.process_template_id = template.clone();
+            if ProfileStore::save(&self.files, &profile).is_ok() {
+                adopted.push((profile.id, template.clone()));
+            }
+        }
+        let exists = |id: &String| profiles.iter().any(|p| &p.id == id);
+        for (id, template) in adopted {
+            if !settings.process_defaults.get(&template).is_some_and(exists) {
+                settings.process_defaults.insert(template, id);
+            }
+        }
     }
 
     /// Fetches the active project with its profile and overlay. Never detects. First learns
@@ -457,6 +502,7 @@ where
                     }
                 }
             }
+            self.adopt_pinned_profiles(&mut settings, &profiles);
             SettingsStore::save(&self.files, &settings)?;
             for (o, p) in old
                 .iter()
@@ -535,7 +581,13 @@ mod tests {
             _: &Connection,
             _: &dyn Authenticator,
         ) -> Result<Vec<ProjectInfo>, AppError> {
-            Ok(vec![])
+            // Only a project named "Learnt" is known to the server.
+            Ok(vec![ProjectInfo {
+                id: "0b9e3b5c-1111-4a5b-9c2d-000000000001".into(),
+                name: "Learnt".into(),
+                process_template_id: "t9".into(),
+                process_name: "Synthetic".into(),
+            }])
         }
         async fn list_teams(
             &self,
@@ -840,6 +892,38 @@ mod tests {
         assert_eq!(src, ProfileSource::Pinned);
         assert_eq!(s.process_defaults.get("t1"), Some(&shared.id));
         assert_eq!(source(&s, "a").unwrap().0, shared.id);
+    }
+
+    #[tokio::test]
+    async fn a_profile_saved_before_the_process_is_known_becomes_its_default() {
+        // Learnt on refresh (`learn_active`).
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
+            .unwrap();
+        let saved = app.save_profile(profile(), None, None).unwrap();
+        let id = saved.profile.unwrap().id;
+        assert!(saved.settings.unwrap().process_defaults.is_empty());
+        app.refresh().await.unwrap();
+        let snap = app.load_state();
+        assert_eq!(snap.profile.unwrap().process_template_id, "t9");
+        assert_eq!(snap.settings.unwrap().process_defaults.get("t9"), Some(&id));
+        // Learnt by the page, saved with the settings.
+        let mem = Mem::default();
+        let app = super::tests::app(&mem);
+        app.save_settings(form("secret")).unwrap();
+        let id = app
+            .save_profile(profile(), None, None)
+            .unwrap()
+            .profile
+            .unwrap()
+            .id;
+        let mut learnt = form("");
+        learnt.settings = app.load_state().settings.unwrap();
+        learnt.settings.projects[0].process_template_id = "t1".into();
+        let snap = app.save_settings(learnt).unwrap();
+        assert_eq!(snap.profile.unwrap().process_template_id, "t1");
+        assert_eq!(snap.settings.unwrap().process_defaults.get("t1"), Some(&id));
     }
 
     #[tokio::test]
