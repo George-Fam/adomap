@@ -56,6 +56,8 @@ export interface IExtensionDataManager {
   getDocuments(collectionName: string, options?: IDocumentOptions): Promise<ExtDocument[]>;
   createDocument(collectionName: string, doc: ExtDocument, options?: IDocumentOptions): Promise<ExtDocument>;
   updateDocument(collectionName: string, doc: ExtDocument, options?: IDocumentOptions): Promise<ExtDocument>;
+  /** Deletes one document of the extension's own data. Never used on anything else. */
+  deleteDocument(collectionName: string, id: string, options?: IDocumentOptions): Promise<void>;
 }
 
 export interface IExtensionDataService {

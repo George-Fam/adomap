@@ -265,6 +265,17 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     expect((await createExtClient(deps).getState()).profile?.id).toBe(shared.id);
     expect(projectsUsing(forked, shared.id)).toEqual([host.projectId]);
 
+    // Delete: one in use or a default is refused; one no project uses (written by another page,
+    // unknown to this one until it reads the documents again) is deleted.
+    for (const id of [forked.profile!.id, shared.id]) {
+      expect(((await b.deleteProfile(id).catch((e: unknown) => e)) as AppError).code, id).toBe('invalid_input');
+    }
+    const spare = { ...shared, id: 'spare', name: 'Spare' };
+    fake.data.docs.set(`${PROFILES_COLLECTION}/spare`, { id: 'spare', format: 2, profile: spare, __etag: 1 });
+    const deleted = await b.deleteProfile('spare');
+    expect(deleted.profiles.map((p) => p.id).sort()).toEqual([forked.profile!.id, shared.id].sort());
+    expect(docsIn(fake.data.docs, PROFILES_COLLECTION)).toHaveLength(2);
+
     // A project saved before #83 has one document holding its profile (here a format-1 profile
     // with the WIQL filter, as 0.3 wrote it) and no project document. Its first load moves it: the
     // profile is shared, becomes the default of its process (none yet), keeps its filter and its

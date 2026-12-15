@@ -120,6 +120,12 @@ function storageError(message: string): AppError {
   return { code: 'storage', message };
 }
 
+function invalid(message: string): AppError {
+  return { code: 'invalid_input', message };
+}
+
+const IN_USE = 'This profile is in use or is a default profile: it cannot be deleted.';
+
 /** Status, server exception type and redacted message of an extension data failure. */
 function describe(e: unknown): { status?: number; typeKey: string; message: string } {
   if (typeof e !== 'object' || e === null) return { typeKey: '', message: redact(String(e)) };
@@ -465,17 +471,15 @@ export function createProfileStore(
     );
   }
 
-  async function load(): Promise<void> {
-    loaded = false;
-    fallback = null;
-    warnings = [];
+  /** Reads the profiles, the defaults and the project documents. Returns the warnings for unreadable profiles. */
+  async function readAll(): Promise<string[]> {
     const what = 'The shared profiles';
-    const [profileDocs, settings, projectDocs, process] = await Promise.all([
+    const [profileDocs, settings, projectDocs] = await Promise.all([
       list(what, PROFILES_COLLECTION),
       read(what, SETTINGS_COLLECTION, SETTINGS_DOC_ID),
       list(what, PROJECTS_COLLECTION),
-      processOf(),
     ]);
+    const unreadable: string[] = [];
     profiles = new Map();
     for (const d of profileDocs) {
       const p = d.profile;
@@ -485,7 +489,7 @@ export function createProfileStore(
           etag: d.__etag,
         });
       } else
-        warnings.push(
+        unreadable.push(
           `A shared profile (${redact(String(d.id)).slice(0, MAX_DOC_ID)}) could not be read and is ignored.`,
         );
     }
@@ -495,6 +499,15 @@ export function createProfileStore(
         .filter((d) => typeof d.id === 'string' && d.id)
         .map((d) => [d.id, { value: projectOf(d), etag: d.__etag }]),
     );
+    return unreadable;
+  }
+
+  async function load(): Promise<void> {
+    loaded = false;
+    fallback = null;
+    warnings = [];
+    const [unreadable, process] = await Promise.all([readAll(), processOf()]);
+    warnings = unreadable;
     hostProcess = process.trim().toLowerCase();
     const now = stamp();
 
@@ -568,6 +581,35 @@ export function createProfileStore(
       const pd = d.process_defaults[template];
       return pd && exists(pd) ? null : { ...d, process_defaults: { ...d.process_defaults, [template]: id } };
     }, by);
+  }
+
+  /** Pinned on or resolved to by a known project, or a process default or the collection default. */
+  function inUse(id: string): boolean {
+    const d = defaults.value;
+    if (d.default_profile_id === id || Object.values(d.process_defaults).includes(id)) return true;
+    const all = [...[...projects.values()].map((e) => e.value).filter((p) => p.id !== host.id), hostState()];
+    return all.some((p) => p.profile_id === id || resolveProfile(d, p, exists)?.profileId === id);
+  }
+
+  /**
+   * Deletes a saved profile no one uses, as `delete_profile` on the desktop: no known project is
+   * pinned on it or resolves to it, and it is neither a process's default nor the collection
+   * default. Checked on this page's copy first, then on the documents read again, since other
+   * users share them. A profile already gone is not an error. Only the profile document is
+   * deleted, never work items.
+   */
+  async function remove(id: string): Promise<void> {
+    if (!isValidProfileId(id)) throw invalid('The profile id is not valid.');
+    if (inUse(id)) throw invalid(IN_USE);
+    await readAll();
+    if (!profiles.has(id)) return;
+    if (inUse(id)) throw invalid(IN_USE);
+    try {
+      await op('The shared profile', 'deleted', (m) => m.deleteDocument(PROFILES_COLLECTION, id));
+    } catch (e) {
+      if (!isNotFound(e)) throw failure('The shared profile', 'deleted', e);
+    }
+    profiles.delete(id);
   }
 
   /** After a refused profile save: learn the newer document's etag and author, keep the page's profile. */
@@ -650,8 +692,7 @@ export function createProfileStore(
     // The change is applied over what the server holds now; a failed load is retried first.
     if (!loaded) await load();
     const named = [changedDefault ? next.default_profile_id : null, ...changed.map((k) => next.process_defaults[k])];
-    if (named.some((id) => id && !exists(id)))
-      throw { code: 'invalid_input', message: 'That profile does not exist.' } as AppError;
+    if (named.some((id) => id && !exists(id))) throw invalid('That profile does not exist.');
     await writeDefaults((d) => {
       const pd = Object.entries(d.process_defaults).filter(([k]) => !changed.includes(k));
       for (const k of changed) {
@@ -699,6 +740,7 @@ export function createProfileStore(
     load,
     save,
     saveDefaults,
+    remove,
     view,
     /** Who saved the project's profile last and when, as last read or written. */
     meta: (): ProfileMeta | null => view().stored?.meta ?? null,
