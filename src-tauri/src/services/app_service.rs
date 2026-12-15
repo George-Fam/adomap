@@ -448,6 +448,34 @@ where
         Ok(self.load_state())
     }
 
+    /// Deletes a saved profile no one uses: no tracked project is pinned on it or resolves to
+    /// it, and it is neither a process's default nor the collection default. Checked here, on
+    /// the saved settings, whatever the page showed. Only the local profile file is removed.
+    pub fn delete_profile(&self, id: &str) -> Result<AppSnapshot, AppError> {
+        let profiles = ProfileStore::list(&self.files);
+        if !profiles.iter().any(|p| p.id == id) {
+            return Err(AppError::new(
+                ErrorCode::NotFound,
+                "This profile does not exist.",
+            ));
+        }
+        if let Some(s) = SettingsStore::load(&self.files) {
+            let in_use = s.projects.iter().any(|p| {
+                p.profile_id.as_deref() == Some(id)
+                    || resolve(&s, p, &profiles).is_some_and(|(r, _)| r.id == id)
+            });
+            let is_default = s.default_profile_id.as_deref() == Some(id)
+                || s.process_defaults.values().any(|d| d == id);
+            if in_use || is_default {
+                return Err(invalid(
+                    "This profile is in use or is a default profile: it cannot be deleted.",
+                ));
+            }
+        }
+        ProfileStore::delete(&self.files, id)?;
+        Ok(self.load_state())
+    }
+
     pub fn list_presets(&self) -> Vec<Profile> {
         self.presets.presets()
     }
@@ -705,6 +733,10 @@ mod tests {
             self.0.profiles.borrow_mut().insert(p.id.clone(), p.clone());
             Ok(())
         }
+        fn delete(&self, id: &str) -> Result<(), AppError> {
+            self.0.profiles.borrow_mut().remove(id);
+            Ok(())
+        }
     }
     impl CacheStore for Fake<'_> {
         fn load(&self, id: &str) -> Option<Cache> {
@@ -924,6 +956,53 @@ mod tests {
         let snap = app.save_settings(learnt).unwrap();
         assert_eq!(snap.profile.unwrap().process_template_id, "t1");
         assert_eq!(snap.settings.unwrap().process_defaults.get("t1"), Some(&id));
+    }
+
+    #[test]
+    fn only_an_unused_profile_is_deleted() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(three_projects()).unwrap();
+        // `a`'s profile: pinned, process default of `t1` and collection default.
+        let shared = app
+            .save_profile(profile(), None, None)
+            .unwrap()
+            .profile
+            .unwrap();
+        // A fork pinned on `b`, then unpinned: no one uses it.
+        let fork = app
+            .save_profile(profile(), None, Some("b".into()))
+            .unwrap()
+            .settings
+            .unwrap()
+            .projects[1]
+            .profile_id
+            .clone()
+            .unwrap();
+        let mut f = three_projects();
+        f.settings = app.load_state().settings.unwrap();
+        f.token = String::new();
+        let pinned = f.settings.clone();
+        f.settings.projects[1].profile_id = None;
+        app.save_settings(f).unwrap();
+        let refused = |id: &str| app.delete_profile(id).unwrap_err().code;
+        assert_eq!(refused(&shared.id), ErrorCode::InvalidInput);
+        assert_eq!(refused("missing"), ErrorCode::NotFound);
+        // Pinned again: in use.
+        app.save_settings(SettingsForm {
+            settings: pinned,
+            token: String::new(),
+        })
+        .unwrap();
+        assert_eq!(refused(&fork), ErrorCode::InvalidInput);
+        let mut f = three_projects();
+        f.settings = app.load_state().settings.unwrap();
+        f.token = String::new();
+        f.settings.projects[1].profile_id = None;
+        app.save_settings(f).unwrap();
+        let snap = app.delete_profile(&fork).unwrap();
+        assert_eq!(snap.profiles.len(), 1);
+        assert!(!mem.profiles.borrow().contains_key(&fork));
     }
 
     #[tokio::test]

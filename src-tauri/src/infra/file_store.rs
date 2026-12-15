@@ -244,6 +244,17 @@ impl ProfileStore for FileStore {
         let bytes = serde_json::to_vec_pretty(profile).map_err(|e| StoreError(e.to_string()))?;
         Ok(self.write_json(&file, &bytes)?)
     }
+
+    fn delete(&self, id: &str) -> Result<(), AppError> {
+        let file = id_file(PROFILES, id)
+            .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "Invalid process profile id."))?;
+        match fs::remove_file(self.dir.join(file)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(StoreError(format!("Cannot delete the process profile: {e}")).into())
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 impl CacheStore for FileStore {

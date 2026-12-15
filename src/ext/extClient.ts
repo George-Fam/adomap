@@ -280,6 +280,11 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       return snapshot();
     },
 
+    // Not yet: the extension's profiles live in extension data (#87).
+    async deleteProfile(): Promise<AppSnapshot> {
+      throw fail('not_implemented', 'Deleting a profile is not available in the web extension yet.');
+    },
+
     async listPresets(): Promise<Profile[]> {
       return bridgeCall(async () => bridge.list_presets(), isProfileList, 'preset list');
     },

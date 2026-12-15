@@ -92,6 +92,7 @@ pub fn run() {
             commands::save_settings,
             commands::detect_profile,
             commands::save_profile,
+            commands::delete_profile,
             commands::list_presets,
             commands::list_projects,
             commands::list_teams,

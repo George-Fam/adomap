@@ -117,6 +117,8 @@ pub trait ProfileStore {
     fn load(&self, id: &str) -> Option<Profile>;
     /// Saves under `profile.id`, which must be valid; replaces a profile with the same id.
     fn save(&self, profile: &Profile) -> Result<(), AppError>;
+    /// Deletes the profile with this id (a local file only). No profile with it is not an error.
+    fn delete(&self, id: &str) -> Result<(), AppError>;
 }
 
 /// Built-in presets (Agile, Scrum, CMMI, Basic), the last fallback.

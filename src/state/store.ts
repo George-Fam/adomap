@@ -115,6 +115,8 @@ export function createStore(client: Client) {
         await snapshotAction(() => client.saveSettings({ settings: learnt, token: '' }));
       }
     },
+    /** Deletes a saved profile no project uses. */
+    deleteProfile: (id: string) => snapshotAction(() => client.deleteProfile(id)),
     listPresets: (): Promise<Profile[] | undefined> => run(() => client.listPresets()),
     async openItem(id: number): Promise<void> {
       await run(() => client.openItem(id));

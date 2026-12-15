@@ -13,6 +13,7 @@ const api = {
   clearToken: vi.fn(),
   detectProfile: vi.fn(),
   saveProfile: vi.fn(),
+  deleteProfile: vi.fn(),
   listPresets: vi.fn(),
   listProjects: vi.fn(),
   listTeams: vi.fn(),

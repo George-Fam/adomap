@@ -570,12 +570,22 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       });
       make.setAttribute('aria-label', `Make ${p.name} the collection default`);
       make.disabled = store.get().busy;
+      // No project uses it and it is no default: it can go. The host checks this again.
+      const processDefault = Object.values(snap.settings?.process_defaults ?? {}).includes(p.id);
+      const del =
+        n === 0 && !isDefault && !processDefault
+          ? button('Delete', () => {
+              void store.deleteProfile(p.id).then(render);
+            })
+          : null;
+      del?.setAttribute('aria-label', `Delete ${p.name}`);
+      if (del) del.disabled = store.get().busy;
       return h(
         'tr',
         {},
         h('th', { scope: 'row' }, p.name),
         h('td', {}, n === 1 ? '1 project' : `${n} projects`),
-        h('td', {}, isDefault ? h('strong', {}, 'Collection default') : make),
+        h('td', {}, h('div', { class: 'row' }, isDefault ? h('strong', {}, 'Collection default') : make, del)),
       );
     });
     return fold(

@@ -41,6 +41,12 @@ pub fn save_profile(
     app.save_profile(profile, overlay, project_id)
 }
 
+/// Deletes a saved profile that no project uses and that is no default (a local file only).
+#[tauri::command]
+pub fn delete_profile(id: String, app: State<'_, App>) -> Result<AppSnapshot, AppError> {
+    app.delete_profile(&id)
+}
+
 #[tauri::command]
 pub fn list_presets(app: State<'_, App>) -> Vec<Profile> {
     app.list_presets()

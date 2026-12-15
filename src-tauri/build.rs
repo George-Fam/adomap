@@ -4,6 +4,7 @@ const COMMANDS: &[&str] = &[
     "save_settings",
     "detect_profile",
     "save_profile",
+    "delete_profile",
     "list_presets",
     "list_projects",
     "list_teams",
