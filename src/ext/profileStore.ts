@@ -437,9 +437,13 @@ export function createProfileStore(
     };
   }
 
-  /** The known projects, the host's as `hostState`. */
+  /**
+   * The known projects, the host's as `hostState`. While the legacy profile is used, the host
+   * uses no shared profile: it is left out.
+   */
   function allProjects(projs = projects): ProjectState[] {
-    return [...[...projs.values()].map((e) => e.value).filter((p) => p.id !== host.id), hostState(projs)];
+    const others = [...projs.values()].map((e) => e.value).filter((p) => p.id !== host.id);
+    return fallback ? others : [...others, hostState(projs)];
   }
 
   async function writeProject(build: (cur: ProjectState | null) => ProjectState | null, by: ProfileMeta, extra = {}) {
@@ -457,8 +461,18 @@ export function createProfileStore(
     projects.set(host.id, entry);
   }
 
-  /** Creates a profile document; a new id is taken if another session took this one meanwhile. */
-  async function createProfile(profile: Profile, meta: ProfileMeta, fresh: boolean): Promise<Profile> {
+  /** A shared profile document as the page keeps it; null if it is not a profile. */
+  function profileEntry(d: ExtDocument, id: string): Entry<{ profile: Profile; meta: ProfileMeta | null }> | null {
+    const p = sharedProfile(d.profile);
+    return p ? { value: { profile: { ...upgrade(p, null).profile, id }, meta: metaOf(d) }, etag: d.__etag } : null;
+  }
+
+  /**
+   * Creates a profile document; a new id is taken if another session took this one meanwhile.
+   * `reuse`: if the document that took the id holds the same profile, it is used instead (two
+   * pages moving the same legacy profile at once).
+   */
+  async function createProfile(profile: Profile, meta: ProfileMeta, fresh: boolean, reuse = false): Promise<Profile> {
     let p = profile;
     const taken = new Set(profiles.keys());
     for (let attempt = 1; ; attempt++) {
@@ -473,6 +487,14 @@ export function createProfileStore(
         return p;
       } catch (e) {
         if (!fresh || attempt >= MERGE_ATTEMPTS || !isConflict(e)) throw e;
+        if (reuse) {
+          const doc = await read('The shared profile', PROFILES_COLLECTION, p.id);
+          const there = doc ? profileEntry(doc, p.id) : null;
+          if (there && sameProfile(there.value.profile, p)) {
+            profiles.set(p.id, there);
+            return there.value.profile;
+          }
+        }
         taken.add(p.id);
         p = { ...p, id: newProfileId(p.name, taken) };
       }
@@ -493,7 +515,12 @@ export function createProfileStore(
     const candidate: Profile = { ...p0, id: '', process_template_id: template };
     let id = [...profiles].find(([, e]) => sameProfile(e.value.profile, candidate))?.[0];
     if (!id) {
-      const made = await createProfile({ ...candidate, id: newProfileId(candidate.name, profiles.keys()) }, meta, true);
+      const made = await createProfile(
+        { ...candidate, id: newProfileId(candidate.name, profiles.keys()) },
+        meta,
+        true,
+        true,
+      );
       id = made.id;
     }
     const profileId = id;
@@ -533,13 +560,9 @@ export function createProfileStore(
     const unreadable: string[] = [];
     const found = new Map<string, Entry<{ profile: Profile; meta: ProfileMeta | null }>>();
     for (const d of profileDocs) {
-      const p = sharedProfile(d.profile);
-      if (isValidProfileId(d.id) && p) {
-        found.set(d.id, {
-          value: { profile: { ...upgrade(p, null).profile, id: d.id }, meta: metaOf(d) },
-          etag: d.__etag,
-        });
-      } else
+      const entry = isValidProfileId(d.id) ? profileEntry(d, d.id) : null;
+      if (entry) found.set(d.id, entry);
+      else
         unreadable.push(
           `A shared profile (${redact(String(d.id)).slice(0, MAX_DOC_ID)}) could not be read and is ignored.`,
         );
@@ -625,14 +648,12 @@ export function createProfileStore(
       PROFILES_COLLECTION,
       id,
       entry,
-      (d) => {
-        const p = d ? sharedProfile(d.profile) : null;
-        return d && p ? { profile: { ...upgrade(p, null).profile, id }, meta: metaOf(d) } : null;
-      },
+      (d) => (d ? (profileEntry(d, id)?.value ?? null) : null),
+      // Who saved it last stays: opening the hub is not an edit.
       (cur) => {
         adopted = !!cur && !cur.profile.process_template_id;
         return cur && adopted
-          ? { id, format: 2, profile: { ...cur.profile, process_template_id: template }, ...by }
+          ? { id, format: 2, profile: { ...cur.profile, process_template_id: template }, ...(cur.meta ?? {}) }
           : null;
       },
     );
@@ -723,12 +744,18 @@ export function createProfileStore(
     throw storageError(`${lead}, so it was put back.`);
   }
 
-  /** After a refused profile save: learn the newer document's etag and author, keep the page's profile. */
-  async function refused(id: string): Promise<AppError> {
-    const doc = await read('The shared profile', PROFILES_COLLECTION, id);
-    const e = profiles.get(id);
+  /**
+   * After a refused profile save: learn the newer document's etag and author, so saving again
+   * overwrites it. The page's copy of the profile stays; a profile it did not hold is taken from
+   * the document (else the one refused, `p`).
+   */
+  async function refused(p: Profile): Promise<AppError> {
+    const doc = await read('The shared profile', PROFILES_COLLECTION, p.id);
     const meta = metaOf(doc);
-    if (e) profiles.set(id, { value: { ...e.value, meta }, etag: doc?.__etag });
+    if (doc) {
+      const profile = profiles.get(p.id)?.value.profile ?? profileEntry(doc, p.id)?.value.profile ?? p;
+      profiles.set(p.id, { value: { profile, meta }, etag: doc.__etag });
+    }
     return conflictError(meta);
   }
 
@@ -737,6 +764,10 @@ export function createProfileStore(
    * a profile without an id gets a new one and the project's process if it names none; a new
    * profile, or one saved for a project that had none, is pinned on the project; the profile
    * becomes its process's default and the collection default where they name none.
+   *
+   * Unlike the desktop: a saved profile given with no process template id (a detected or preset
+   * draft saved over it) keeps the one stored, so the projects sharing it by process default
+   * keep it; and a save from a stale copy is refused (see `refused`).
    */
   async function save(profile: Profile, overlay: ProjectOverlay | null): Promise<void> {
     // A failed load: documents may exist that this user never saw. Read them first.
@@ -755,6 +786,8 @@ export function createProfileStore(
         }
       : profile;
     const known = profiles.get(p.id);
+    const stored = known?.value.profile.process_template_id;
+    if (!p.process_template_id && stored) p = { ...p, process_template_id: stored };
     try {
       if (!known) p = await createProfile(p, meta, isNew);
       else {
@@ -774,7 +807,7 @@ export function createProfileStore(
         profiles.set(p.id, { value: { profile: p, meta }, etag });
       }
     } catch (e) {
-      if (isConflict(e)) throw await refused(p.id);
+      if (isConflict(e)) throw await refused(p);
       throw failure('The shared profile', 'saved', e);
     }
     fallback = null;
@@ -795,12 +828,16 @@ export function createProfileStore(
     }
   }
 
-  /** Writes the user's change of the collection default and process defaults; others' changes stay. */
-  async function saveDefaults(next: CollectionDefaults): Promise<void> {
-    const cur = defaults.value;
-    const changedDefault = (next.default_profile_id ?? null) !== cur.default_profile_id;
-    const keys = new Set([...Object.keys(cur.process_defaults), ...Object.keys(next.process_defaults)]);
-    const changed = [...keys].filter((k) => cur.process_defaults[k] !== next.process_defaults[k]);
+  /**
+   * Writes the user's change of the collection default and process defaults; others' changes
+   * stay. `seen`: the defaults the page showed the user (default: as this store holds them). Only
+   * what differs from them is a change: a page showing older defaults clears or resets nothing it
+   * did not touch.
+   */
+  async function saveDefaults(next: CollectionDefaults, seen: CollectionDefaults = defaults.value): Promise<void> {
+    const changedDefault = (next.default_profile_id ?? null) !== seen.default_profile_id;
+    const keys = new Set([...Object.keys(seen.process_defaults), ...Object.keys(next.process_defaults)]);
+    const changed = [...keys].filter((k) => seen.process_defaults[k] !== next.process_defaults[k]);
     if (!changedDefault && changed.length === 0) return;
     // The change is applied over what the server holds now; a failed load is retried first.
     if (!loaded) await load();

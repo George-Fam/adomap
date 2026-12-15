@@ -2,7 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../state/store';
 import type { WasmBridge } from './bridge';
 import { createExtClient, THEME_KEY } from './extClient';
-import { PROFILES_COLLECTION, PROJECTS_COLLECTION, SETTINGS_COLLECTION, SETTINGS_DOC_ID } from './profileStore';
+import {
+  LEGACY_COLLECTION,
+  profileDocumentId,
+  PROFILES_COLLECTION,
+  PROJECTS_COLLECTION,
+  SETTINGS_COLLECTION,
+  SETTINGS_DOC_ID,
+} from './profileStore';
 import { SERVICE } from './sdk';
 import { fakeBridge, fakeSdk, HOST, memoryStorage, profile, PROJECT_ID, TOKEN } from './testing';
 
@@ -163,6 +170,68 @@ describe('extClient profile storage', () => {
     const snap = await later.getState();
     expect([snap.profile?.id, snap.profile?.process_template_id]).toEqual(['mine', 't9']);
     expect(snap.settings?.process_defaults).toEqual({ t9: 'mine' });
+  });
+});
+
+describe('extClient shared defaults and profiles', () => {
+  const SETTINGS_KEY = `${SETTINGS_COLLECTION}/${SETTINGS_DOC_ID}`;
+
+  /** A profile 'shared' for process t1, the collection default and t1's default. */
+  function seedShared(data: ReturnType<typeof setup>['data']) {
+    const shared = { ...profile('Shared'), id: 'shared', process_template_id: 't1' };
+    data.docs.set(`${PROFILES_COLLECTION}/shared`, { id: 'shared', format: 2, profile: shared, __etag: 1 });
+    data.docs.set(SETTINGS_KEY, {
+      id: SETTINGS_DOC_ID,
+      format: 1,
+      default_profile_id: 'shared',
+      process_defaults: { t1: 'shared' },
+      __etag: 1,
+    });
+  }
+
+  it('changes only the defaults the user changed: a theme change from an older snapshot keeps them', async () => {
+    const { client, data } = setup();
+    seedShared(data);
+    // The first load fails: the page holds a snapshot without the defaults.
+    data.failing.add('list');
+    const snap = await client.getState();
+    expect(snap.settings?.default_profile_id).toBeNull();
+    data.failing.clear();
+    // Refresh loads the profiles, but returns no snapshot.
+    await expect(client.refresh()).rejects.toMatchObject({ code: 'storage' });
+
+    await client.saveSettings({ settings: { ...snap.settings!, theme: 'dark' }, token: '' });
+    expect(data.docs.get(SETTINGS_KEY)).toMatchObject({
+      default_profile_id: 'shared',
+      process_defaults: { t1: 'shared' },
+      __etag: 1,
+    });
+  });
+
+  it('keeps the process of a shared profile saved over with a draft that names none', async () => {
+    const { client, data } = setup();
+    seedShared(data);
+    await client.getState();
+    await client.saveProfile({ ...profile('Detected'), id: 'shared' });
+    const doc = data.docs.get(`${PROFILES_COLLECTION}/shared`)!;
+    expect((doc.profile as { name: string; process_template_id: string }).process_template_id).toBe('t1');
+    expect(nameOf(JSON.stringify(doc.profile))).toBe('Detected');
+  });
+
+  it('moves a legacy profile once when two pages move it at the same time', async () => {
+    const { client, data, sdk, bridge } = setup();
+    data.docs.set(`${LEGACY_COLLECTION}/${profileDocumentId(PROJECT_ID)}`, {
+      id: profileDocumentId(PROJECT_ID),
+      profile: profile('Legacy'),
+      overlay: { wiql_filter: '', area_path: '', hidden_types: [], hidden_states: [] },
+      __etag: 1,
+    });
+    const other = createExtClient({ sdk, bridge, host: HOST, themeStorage: null, now: () => NOW_MS });
+    const [a, b] = await Promise.all([client.getState(), other.getState()]);
+    expect([...data.docs.keys()].filter((k) => k.startsWith(`${PROFILES_COLLECTION}/`))).toEqual([
+      `${PROFILES_COLLECTION}/legacy`,
+    ]);
+    expect([a.profile?.id, b.profile?.id]).toEqual(['legacy', 'legacy']);
   });
 });
 

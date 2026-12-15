@@ -104,6 +104,12 @@ export function sharedProfile(v: unknown): Profile | null {
   return {
     ...v,
     id: v.id ?? '',
+    types: v.types.map((t) => ({
+      ...t,
+      color: t.color ?? '',
+      states: t.states.map((s) => ({ ...s, color: s.color ?? '' })),
+    })),
+    links: { ...v.links, dependencies: v.links.dependencies ?? [] },
     process_template_id: v.process_template_id ?? '',
     hidden_types: v.hidden_types ?? [],
     hidden_states: v.hidden_states ?? [],

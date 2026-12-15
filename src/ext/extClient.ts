@@ -22,7 +22,7 @@ import {
   type GetToken,
   type WasmBridge,
 } from './bridge';
-import { createProfileStore, type ProfileMeta, type ProfileView } from './profileStore';
+import { createProfileStore, type CollectionDefaults, type ProfileMeta, type ProfileView } from './profileStore';
 import { EMPTY_OVERLAY } from '../domain/settings';
 import { redact, withTimeout } from './safety';
 import {
@@ -178,6 +178,11 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   let fetchedAt: number | null = null;
   /** Why the last profile load failed; null after a good load. */
   let loadError: AppError | null = null;
+  /**
+   * The collection defaults in the last snapshot returned: the page's settings echo them back,
+   * so a change is what differs from them, not from what the store learnt since.
+   */
+  let shownDefaults: CollectionDefaults = { default_profile_id: null, process_defaults: {} };
 
   function readTheme(): Theme {
     try {
@@ -201,6 +206,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
 
   function snapshot(): AppSnapshot {
     const view = profiles.view();
+    shownDefaults = { ...view.defaults, process_defaults: { ...view.defaults.process_defaults } };
     return {
       settings: settingsFromHost(host, theme, pageProtocol, view),
       // The host issues a token on demand while the page is open.
@@ -281,7 +287,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       }
       // The collection default and process defaults (profile dialog), shared in extension data.
       const { default_profile_id, process_defaults } = form.settings;
-      await profiles.saveDefaults({ default_profile_id, process_defaults: { ...process_defaults } });
+      await profiles.saveDefaults({ default_profile_id, process_defaults: { ...process_defaults } }, shownDefaults);
       return snapshot();
     },
 
