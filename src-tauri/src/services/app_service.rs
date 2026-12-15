@@ -32,11 +32,12 @@ pub struct AppService<S, A, K, F, Q> {
     /// `clear_token`, a settings or profile save and `learn_active` never interleave.
     write_lock: Mutex<()>,
     /// The projects (`lookup_key`) whose GUID or process `learn_active` could not learn in
-    /// this session, so a refresh does not ask again. Memory only; emptied by a settings save.
+    /// this session although the server answered, so a refresh does not ask again. Memory
+    /// only; emptied by a settings save.
     failed_lookups: Mutex<HashSet<String>>,
-    /// The projects (ids) migrated from 0.3 at this launch (`with_migrated_projects`): only
-    /// such a project, once its process is learnt, makes a collection default with no process
-    /// that process's default (`adopt_profiles`). Memory only.
+    /// The projects (ids) migrated from 0.3 whose process is still unknown, recognised at each
+    /// launch (`with_migrated_projects`): only such a project, once its process is learnt,
+    /// makes a collection default with no process that process's default (`adopt_profiles`).
     migrated: Mutex<HashSet<String>>,
     /// Shown to the page in every `AppSnapshot` (`with_warnings`).
     warnings: Vec<String>,
@@ -74,6 +75,12 @@ fn resolve(
 /// Whether a project's GUID or process template id is still unknown.
 fn needs_learning(project: &ProjectEntry) -> bool {
     is_provisional_id(&project.id) || project.process_template_id.is_empty()
+}
+
+/// Whether two project names are the same: names are case-insensitive (Unicode lowercase, as
+/// `provisional_project_id` and the page compare them), surrounding blanks aside.
+fn same_project_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
 /// The project `id` of a connection, for `AppService::failed_lookups`.
@@ -193,11 +200,33 @@ where
         self
     }
 
-    /// Marks the projects of the saved settings as migrated from 0.3 (call it right after a
-    /// migration ran at startup). See `AppService::migrated`.
-    pub fn with_migrated_projects(self) -> Self {
+    /// Marks the projects of the saved settings still as the migration from 0.3 left them (call
+    /// it at each launch). `legacy`: what the 0.3 files kept in the migration's backup said,
+    /// the project's name and the id the migration gave the 0.3 profile (one pair per backup).
+    /// A project matches while it has that name, no pin and no process, and that profile is the
+    /// collection default with no process: so a first lookup that failed at the launch of the
+    /// upgrade is made up for at a later one. See `AppService::migrated`.
+    pub fn with_migrated_projects(self, legacy: &[(String, String)]) -> Self {
         if let Some(s) = SettingsStore::load(&self.files) {
-            self.migrated().extend(s.projects.into_iter().map(|p| p.id));
+            let profiles = ProfileStore::list(&self.files);
+            let unadopted_default = |id: &str| {
+                s.default_profile_id.as_deref() == Some(id)
+                    && profiles
+                        .iter()
+                        .any(|p| p.id == id && p.process_template_id.is_empty())
+            };
+            let ids = s
+                .projects
+                .iter()
+                .filter(|p| p.profile_id.is_none() && p.process_template_id.is_empty())
+                .filter(|p| {
+                    legacy.iter().any(|(name, profile)| {
+                        same_project_name(name, &p.name) && unadopted_default(profile)
+                    })
+                })
+                .map(|p| p.id.clone())
+                .collect::<Vec<_>>();
+            self.migrated().extend(ids);
         }
         self
     }
@@ -333,9 +362,12 @@ where
     /// id): the entry takes the GUID, `active_project` follows, the provisional cache file is
     /// renamed to it, and the settings are saved. So the project's process default applies
     /// from now on (`adopt_profiles`). Best effort: if the lookup fails or does not say (e.g.
-    /// the GUID but no process), what is still unknown stays so, and the project (under its id
-    /// before and after) is remembered for the session so a refresh (`explicit` false) does
-    /// not ask again; a detection or `learn_project` (`explicit`) or a settings save does.
+    /// the GUID but no process), what is still unknown stays so. When the server answered (the
+    /// project, or `NotFound`), the project (under its id before and after) is remembered for
+    /// the session so a refresh (`explicit` false) does not ask again; a detection or
+    /// `learn_project` (`explicit`) or a settings save does. A request that failed otherwise
+    /// (network, TLS, sign-in, server error, e.g. before a VPN is up) is asked again by the
+    /// next refresh.
     /// Returns the settings as saved now.
     async fn learn_active(
         &self,
@@ -356,12 +388,17 @@ where
         let old_id = project.id.clone();
         let by_name = is_provisional_id(&old_id);
         let query = if by_name { &project.name } else { &old_id };
-        let found = self
+        let reply = self
             .source
             .project_info(&settings.connection, query, auth)
-            .await
+            .await;
+        let answered = match &reply {
+            Ok(_) => true,
+            Err(e) => e.code == ErrorCode::NotFound,
+        };
+        let found = reply
             .ok()
-            .filter(|info| !by_name || info.name.eq_ignore_ascii_case(project.name.trim()));
+            .filter(|info| !by_name || same_project_name(&info.name, &project.name));
         // Applied to the settings as saved now: reading the token, or the page, may have
         // changed them during the request.
         let _guard = self.lock_writes();
@@ -386,7 +423,7 @@ where
             for k in keys {
                 if done {
                     failed.remove(&k);
-                } else {
+                } else if answered {
                     failed.insert(k);
                 }
             }
@@ -682,7 +719,7 @@ where
                             && old.iter().flat_map(|o| &o.projects).any(|p| {
                                 p.process_template_id.is_empty()
                                     && m.contains(&p.id)
-                                    && (p.id == n.id || p.name.eq_ignore_ascii_case(&n.name))
+                                    && (p.id == n.id || same_project_name(&p.name, &n.name))
                             })
                     })
                     .map(|n| n.id.clone())
@@ -740,10 +777,12 @@ mod tests {
     use crate::domain::work_item::Snapshot;
     use crate::services::ports::AuthExchange;
 
-    /// Counts the project lookups (`project_info`).
+    /// Counts the project lookups (`project_info`). `down`: they fail as if the server could
+    /// not be reached.
     #[derive(Default)]
     struct FakeSource {
         lookups: std::sync::atomic::AtomicUsize,
+        down: std::sync::atomic::AtomicBool,
     }
     impl WorkItemSource for FakeSource {
         async fn fetch_all(
@@ -775,11 +814,18 @@ mod tests {
             _: &Connection,
             _: &dyn Authenticator,
         ) -> Result<Vec<ProjectInfo>, AppError> {
-            // Only "Learnt" and "Partial" (whose process the server does not say) are known.
+            // Only "Learnt", "Étoile" and "Partial" (whose process the server does not say) are
+            // known.
             Ok(vec![
                 ProjectInfo {
                     id: "0b9e3b5c-1111-4a5b-9c2d-000000000001".into(),
                     name: "Learnt".into(),
+                    process_template_id: "t9".into(),
+                    process_name: "Synthetic".into(),
+                },
+                ProjectInfo {
+                    id: "0b9e3b5c-1111-4a5b-9c2d-000000000003".into(),
+                    name: "Étoile".into(),
                     process_template_id: "t9".into(),
                     process_name: "Synthetic".into(),
                 },
@@ -799,9 +845,12 @@ mod tests {
         ) -> Result<ProjectInfo, AppError> {
             self.lookups
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(AppError::new(ErrorCode::Network, "unreachable"));
+            }
             let list = self.list_projects(c, auth).await?;
             list.into_iter()
-                .find(|p| p.name.eq_ignore_ascii_case(project) || p.id == project)
+                .find(|p| p.name.to_lowercase() == project.to_lowercase() || p.id == project)
                 .ok_or_else(|| AppError::new(ErrorCode::NotFound, "missing"))
         }
         async fn list_teams(
@@ -1171,6 +1220,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_lookup_that_did_not_reach_the_server_is_retried_by_the_next_refresh() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
+            .unwrap();
+        app.save_profile(profile(), None, None).unwrap();
+        let lookups = || app.source.lookups.load(std::sync::atomic::Ordering::SeqCst);
+        // E.g. at startup, before the VPN is up.
+        app.source
+            .down
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        app.refresh().await.unwrap();
+        app.refresh().await.unwrap();
+        assert_eq!(lookups(), 2);
+        app.source
+            .down
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        app.refresh().await.unwrap();
+        let s = app.load_state().settings.unwrap();
+        assert_eq!(s.active().unwrap().process_template_id, "t9");
+        app.refresh().await.unwrap();
+        assert_eq!(lookups(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_project_name_is_matched_in_any_case_beyond_ascii() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        // The server names it "Étoile".
+        app.save_settings(form_for("DefaultCollection", "ÉTOILE", "secret"))
+            .unwrap();
+        app.save_profile(profile(), None, None).unwrap();
+        app.refresh().await.unwrap();
+        let s = app.load_state().settings.unwrap();
+        assert_eq!(
+            s.active().unwrap().id,
+            "0b9e3b5c-1111-4a5b-9c2d-000000000003"
+        );
+    }
+
+    #[tokio::test]
     async fn a_lookup_that_learns_the_guid_but_not_the_process_is_not_repeated_by_refresh() {
         let mem = Mem::default();
         let app = app(&mem);
@@ -1207,7 +1297,8 @@ mod tests {
             p.profile_id = None;
         }
         // The next launch, right after the migration.
-        let app = super::tests::app(&mem).with_migrated_projects();
+        let legacy = [("Learnt".to_string(), legacy.id)];
+        let app = super::tests::app(&mem).with_migrated_projects(&legacy);
         assert_eq!(
             app.load_state().profile_source,
             Some(ProfileSource::CollectionDefault)
@@ -1216,9 +1307,50 @@ mod tests {
         let snap = app.load_state();
         let s = snap.settings.unwrap();
         assert!(!is_provisional_id(&s.active().unwrap().id));
-        assert_eq!(s.process_defaults.get("t9"), Some(&legacy.id));
+        assert_eq!(s.process_defaults.get("t9"), Some(&legacy[0].1));
         assert_eq!(snap.profile_source, Some(ProfileSource::ProcessDefault));
         assert_eq!(snap.profile.unwrap().process_template_id, "t9");
+    }
+
+    #[tokio::test]
+    async fn a_migrated_project_whose_first_lookup_failed_is_recognised_at_a_later_launch() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        // As the migration leaves it (the 0.3 project and profile are in its backup).
+        app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
+            .unwrap();
+        let id = app
+            .save_profile(profile(), None, None)
+            .unwrap()
+            .profile
+            .unwrap()
+            .id;
+        for p in &mut mem.settings.borrow_mut().as_mut().unwrap().projects {
+            p.profile_id = None;
+        }
+        let legacy = [("learnt".to_string(), id.clone())];
+        // The launch of the upgrade: the server cannot be reached.
+        let app = super::tests::app(&mem).with_migrated_projects(&legacy);
+        app.source
+            .down
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        app.refresh().await.unwrap();
+        assert!(is_provisional_id(
+            &app.load_state().settings.unwrap().active().unwrap().id
+        ));
+        // A backup naming another project, or another profile, marks nothing.
+        let other = [
+            ("Other".to_string(), id.clone()),
+            ("Learnt".to_string(), "other".to_string()),
+        ];
+        let app = super::tests::app(&mem).with_migrated_projects(&other);
+        assert!(app.migrated().is_empty());
+        // A later launch recognises the migrated project.
+        let app = super::tests::app(&mem).with_migrated_projects(&legacy);
+        app.refresh().await.unwrap();
+        let snap = app.load_state();
+        assert_eq!(snap.settings.unwrap().process_defaults.get("t9"), Some(&id));
+        assert_eq!(snap.profile_source, Some(ProfileSource::ProcessDefault));
     }
 
     #[tokio::test]
@@ -1236,7 +1368,8 @@ mod tests {
         for p in &mut mem.settings.borrow_mut().as_mut().unwrap().projects {
             p.profile_id = None;
         }
-        let app = super::tests::app(&mem).with_migrated_projects();
+        let legacy = [("Demo".to_string(), legacy.id)];
+        let app = super::tests::app(&mem).with_migrated_projects(&legacy);
         // A new project, added and learnt: its process gets no default from the old profile.
         let mut f = form_for("DefaultCollection", "Learnt", "");
         let mut s = app.load_state().settings.unwrap();
@@ -1249,7 +1382,7 @@ mod tests {
         let s = snap.settings.unwrap();
         assert_eq!(s.active().unwrap().process_template_id, "t9");
         assert!(s.process_defaults.is_empty());
-        assert!(mem.profiles.borrow()[&legacy.id]
+        assert!(mem.profiles.borrow()[&legacy[0].1]
             .process_template_id
             .is_empty());
     }

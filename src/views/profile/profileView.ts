@@ -677,8 +677,9 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       const template = project?.process_template_id || draft.process_template_id;
       next = { ...draft, id: '', name, process_template_id: template };
     } else {
-      // A detected or preset draft names no process: the replaced profile keeps its own.
-      const template = draft.process_template_id || (current?.process_template_id ?? '');
+      // The replaced profile keeps its own process: a draft (detected, preset or imported from
+      // a file) names one only for a profile that has none yet.
+      const template = current?.process_template_id || draft.process_template_id;
       next = { ...draft, id: current?.id ?? '', process_template_id: template };
     }
     void store.saveProfile(next, overlay).then((ok) => {

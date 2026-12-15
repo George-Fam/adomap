@@ -135,11 +135,14 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
 
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    // The settings as saved now, not as the dialog opened: a refresh or detection since may
+    // have learnt the project's GUID or process. Only the fields of the form change.
+    const base = store.get().snapshot?.settings ?? cur;
     // The extension shows no connection fields: they keep their values.
     const edited = connection
       ? withProjectName(
           {
-            ...cur,
+            ...base,
             connection: {
               server_url: server.value.trim(),
               collection: collection.value.trim(),
@@ -151,9 +154,9 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
           },
           project.value.trim(),
         )
-      : cur;
+      : base;
     const body: SettingsForm = { settings: { ...edited, theme: theme.value as Theme }, token: token.value };
-    const before = activeProject(cur)?.id;
+    const before = activeProject(base)?.id;
     void store.saveSettings(body).then(async (ok) => {
       if (!ok) return;
       token.value = '';
