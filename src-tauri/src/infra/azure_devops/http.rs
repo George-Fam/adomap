@@ -408,16 +408,16 @@ impl<'a> HttpTransport<'a> {
         body: Option<Vec<u8>>,
         sent: &mut Vec<Secret>,
     ) -> Result<(StatusCode, Vec<u8>), AppError> {
-        // From here on, only what the allowlist admitted is sent, on every leg.
-        let allowed = AllowedRequest::new(method.as_str(), url, &self.roots)?;
-        let method = Method::from_bytes(allowed.method().as_bytes())
-            .map_err(|_| AppError::new(ErrorCode::Unexpected, "Invalid HTTP method."))?;
-        // Connection-bound schemes: a client of its own, so no other request can take the
-        // connection between legs, and dropped with the handshake.
-        let client = if self.config.connection_bound {
-            self.config.build()?
-        } else {
-            self.client.clone()
+        // From here on, only what the allowlist admitted is sent, on every leg. A refused
+        // request is traced as it was asked for (nothing was sent).
+        let allowed = match AllowedRequest::new(method.as_str(), url.clone(), &self.roots) {
+            Ok(allowed) => allowed,
+            Err(err) => {
+                if let Some(t) = &self.trace {
+                    t.record_error(method.as_str(), &url, 0, &err, sent);
+                }
+                return Err(err);
+            }
         };
         // A failure before any response: written to the trace as an error line.
         let failed = |round: usize, err: AppError, sent: &[Secret]| {
@@ -426,6 +426,20 @@ impl<'a> HttpTransport<'a> {
             }
             err
         };
+        let method = Method::from_bytes(allowed.method().as_bytes()).map_err(|_| {
+            failed(
+                0,
+                AppError::new(ErrorCode::Unexpected, "Invalid HTTP method."),
+                sent,
+            )
+        })?;
+        // Connection-bound schemes: a client of its own, so no other request can take the
+        // connection between legs, and dropped with the handshake.
+        let client = if self.config.connection_bound {
+            self.config.build().map_err(|e| failed(0, e, sent))?
+        } else {
+            self.client.clone()
+        };
         let mut exchange = self
             .auth
             .begin(&self.host)
@@ -433,7 +447,9 @@ impl<'a> HttpTransport<'a> {
         let mut credentials = exchange.next(None).map_err(|e| failed(0, e, sent))?;
         // Leaf certificate of the handshake's connection, from the first response with one.
         let mut certificate: Option<Vec<u8>> = None;
+        let mut last_round = 0;
         for round in 0..=MAX_AUTH_ROUNDS {
+            last_round = round;
             let mut request = client
                 .request(method.clone(), allowed.url().clone())
                 .header(ACCEPT, "application/json");
@@ -541,9 +557,14 @@ impl<'a> HttpTransport<'a> {
                 None => break,
             }
         }
-        Err(AppError::new(
-            ErrorCode::Auth,
-            "The server did not accept the credentials.",
+        // The last 401 is in the trace already; the error that ends the request too.
+        Err(failed(
+            last_round,
+            AppError::new(
+                ErrorCode::Auth,
+                "The server did not accept the credentials.",
+            ),
+            sent,
         ))
     }
 }
@@ -893,9 +914,11 @@ mod tests {
             }
         }
         assert!(trace.contains("<title-1>") && trace.contains("<person-1>"));
-        let exchanges = trace.matches("\n--- +").count();
+        // One response block per request; the wrong token's request ends with an error line.
+        let exchanges = trace.matches("\nstatus: ").count();
         assert_eq!(exchanges, mock.requests().len(), "{trace}");
         for expected in [
+            "(auth round 0)\nerror: Auth The server did not accept the credentials.\n",
             "api-version=7.2 (auth round 0)\nstatus: 400",
             "api-version=7.1 (auth round 0)\nstatus: 200",
             "/_apis/work/backlogconfiguration?api-version=7.1",

@@ -298,21 +298,6 @@ fn redact_userinfo(text: &str) -> String {
     out
 }
 
-/// Whether `lower` starts with `authorization` as a header name: followed by `:` or `=`,
-/// possibly after a closing quote (a JSON key) and blanks. `Some(true)` for a quoted key.
-/// Not for the word in prose ("Authorization flow").
-fn authorization_header(lower: &str) -> Option<bool> {
-    let after = lower.strip_prefix("authorization")?;
-    let (quoted, after) = match after.strip_prefix(['"', '\'']) {
-        Some(a) => (true, a),
-        None => (false, after),
-    };
-    after
-        .trim_start_matches([' ', '\t'])
-        .starts_with([':', '='])
-        .then_some(quoted)
-}
-
 fn redact_schemes(text: &str) -> String {
     const SCHEMES: [&str; 4] = ["basic", "bearer", "negotiate", "ntlm"];
     const KEYS: [&str; 3] = ["token=", "pat=", "password="];
@@ -326,45 +311,45 @@ fn redact_schemes(text: &str) -> String {
     while i < text.len() {
         let boundary = i == 0 || !text[..i].ends_with(|c: char| c.is_ascii_alphanumeric());
         let rest = &lower[i..];
-        if let Some(quoted) = boundary.then(|| authorization_header(rest)).flatten() {
-            // Header form (`Authorization:`, `authorization=`, a JSON key): drop the value up
-            // to the end of the line, but keep a closing quote and what only closes JSON
-            // after it (`"`, `",`, `"}`), so a JSON line stays valid.
-            out.push_str(if quoted {
-                "Authorization\": \"<redacted>"
-            } else {
-                "Authorization: <redacted>"
-            });
-            let eol = run_end(i, &|c| matches!(c, '\n' | '\r'));
-            i = text[i..eol]
-                .rfind('"')
-                .map(|q| i + q)
-                .filter(|q| {
-                    !text[..*q].ends_with('\\')
-                        && text[q + 1..eol]
-                            .chars()
-                            .all(|c| matches!(c, ',' | '}' | ']' | ' ' | '\t'))
-                })
-                .unwrap_or(eol);
+        if boundary && rest.starts_with("authorization") {
+            // Header name, in any form (`Authorization:`, `authorization_header=`, a JSON
+            // key, prose): drop everything up to the end of the line.
+            out.push_str("Authorization: <redacted>");
+            i = run_end(i, &|c| matches!(c, '\n' | '\r'));
             continue;
         }
-        if boundary {
-            if let Some(scheme) = SCHEMES
-                .iter()
-                .find(|s| rest.starts_with(*s) && rest[s.len()..].starts_with([' ', '\t']))
-            {
+        // Percent-encoded (`Basic%20…`, `…%20Basic%20…`): the scheme and the credential
+        // end at a blank, a quote or the next query parameter.
+        let encoded = |s: &str| rest[s.len()..].starts_with("%20");
+        if boundary || lower[..i].ends_with("%20") {
+            if let Some(scheme) = SCHEMES.iter().find(|s| {
+                rest.starts_with(*s) && (rest[s.len()..].starts_with([' ', '\t']) || encoded(s))
+            }) {
                 // Everything up to the next blank or quote is the credential, whatever it
                 // looks like.
                 let after = i + scheme.len();
-                let start = after
-                    + (text[after..].len() - text[after..].trim_start_matches([' ', '\t']).len());
+                let start = if encoded(scheme) {
+                    after + 3
+                } else {
+                    after
+                        + (text[after..].len()
+                            - text[after..].trim_start_matches([' ', '\t']).len())
+                };
                 out.push_str(&text[i..start]);
                 out.push_str("<redacted>");
-                i = run_end(start, &|c| {
-                    c.is_whitespace() || matches!(c, '"' | '\'' | '`')
-                });
+                i = if encoded(scheme) {
+                    run_end(start, &|c| {
+                        c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '&' | '#')
+                    })
+                } else {
+                    run_end(start, &|c| {
+                        c.is_whitespace() || matches!(c, '"' | '\'' | '`')
+                    })
+                };
                 continue;
             }
+        }
+        if boundary {
             if let Some(key) = KEYS.iter().find(|k| rest.starts_with(*k)) {
                 let start = i + key.len();
                 out.push_str(&text[i..start]);
@@ -788,18 +773,36 @@ mod tests {
                 "header authorization=Negotiate YIIabc",
                 "header Authorization: <redacted>",
             ),
-            // The word in prose is kept; a header in a JSON string ends at its quote.
+            // Any text after the word: the rest of the line goes.
             (
                 "  \"System.Description\": \"Authorization flow for the app\",\n  \"x\": 1",
-                "  \"System.Description\": \"Authorization flow for the app\",\n  \"x\": 1",
+                "  \"System.Description\": \"Authorization: <redacted>\n  \"x\": 1",
             ),
             (
-                "  \"message\": \"bad Authorization: Basic OmFiYw==\",\n  \"x\": 1",
-                "  \"message\": \"bad Authorization: <redacted>\",\n  \"x\": 1",
+                "Invalid Authorization header value s3cret",
+                "Invalid Authorization: <redacted>",
+            ),
+            ("Authorization header: s3cret", "Authorization: <redacted>"),
+            (
+                "Authorization -> s3cret\nnext",
+                "Authorization: <redacted>\nnext",
+            ),
+            ("authorization_header=s3cret", "Authorization: <redacted>"),
+            (
+                "{\\\"Authorization\\\":\\\"s3cret\\\"}",
+                "{\\\"Authorization: <redacted>",
+            ),
+            (
+                "h=Authorization%3A%20Basic%20czNjcmV0",
+                "h=Authorization: <redacted>",
+            ),
+            (
+                "a?h=Basic%20czNjcmV0&x=1 b%20Bearer%20czNjcmV0 c",
+                "a?h=Basic%20<redacted>&x=1 b%20Bearer%20<redacted> c",
             ),
             (
                 "{\"authorization\": \"OmFiYw==\"}",
-                "{\"Authorization\": \"<redacted>\"}",
+                "{\"Authorization: <redacted>",
             ),
             ("sent Basic OmFiYw== to it", "sent Basic <redacted> to it"),
             ("Bearer eyJhbGciOiJIUzI1NiJ9.x.y", "Bearer <redacted>"),

@@ -18,17 +18,18 @@
 //! - Request headers and bodies are not written: the only request header with content is the
 //!   credential.
 //! - Hosts: the authority of every absolute URL (`scheme://`, percent-encoded or JSON-escaped,
-//!   and scheme-relative `//host/`) is replaced: the server's with `<server>`, any other host
-//!   with `<host-N>`. The server is the host connected to and any host a response names in a
-//!   URL under the same first path segment with `/_apis/`. Those server names are also
-//!   replaced as bare words.
+//!   scheme-relative `//host/`, `http:\\host`) and UNC path (`\\host\share`) is replaced: the
+//!   server's with `<server>`, any other host with `<host-N>`. The server is the host
+//!   connected to and any host a response names in a URL under the same first path segment
+//!   with `/_apis/`. Those server names are also replaced as bare words.
 //! - Placeholders, numbered per session so a trace stays readable: people become
 //!   `<person-N>`, work item titles `<title-N>`. People are found generically (identity
 //!   objects: `displayName` with `uniqueName`, `descriptor` or `id`; strings shaped
 //!   `Name <domain\user>` or `Name <mail>`), by the profile's person fields (`DataFields`),
-//!   and by shape in any text: `DOMAIN\user` accounts (unless `DOMAIN` is a known path root),
-//!   e-mail addresses and UPNs, subject descriptors (`win.…`, `aad.…`, `vssgp.…`) and user
-//!   SIDs (`S-1-5-21-…`). An identity's id and descriptor get the person's placeholder too.
+//!   and by shape in any text: `DOMAIN\user` accounts under narrow rules
+//!   (`Placeholders::account_at`; never in a path field's value), e-mail addresses and UPNs,
+//!   subject descriptors (`win.…`, `aad.…`, `vssgp.…`) and user SIDs (`S-1-5-21-…`). An
+//!   identity's id and descriptor get the person's placeholder too.
 //!   A name, id or descriptor seen once is replaced wherever it appears later in the session
 //!   as a whole word (identity and avatar URLs, `_links`, query strings, free text), never in
 //!   JSON keys, in a request path, or inside a dotted word such as a field reference.
@@ -91,6 +92,14 @@ const MIN_DESCRIPTOR_TAIL: usize = 16;
 const MIN_SID_PARTS: usize = 4;
 /// Longest bracketed IPv6 host read in a URL.
 const MAX_IPV6: usize = 64;
+/// Characters of a URL path read to tell whether the URL names the server (`/_apis/`).
+const MAX_ALIAS_PATH: usize = 512;
+/// Longest domain of a `DOMAIN\user` account (a NetBIOS name has at most 15 characters).
+const MAX_ACCOUNT_DOMAIN: usize = 15;
+/// Shorter user parts are not taken for an account (`hello\n` is an escape).
+const MIN_ACCOUNT_USER: usize = 2;
+/// Bytes read back from an account's `\` to find a path root with spaces (`My Project\A`).
+const MAX_ROOT_SCAN: usize = 256;
 
 /// Whether diagnose mode is on right now.
 type Enabled = Box<dyn Fn() -> bool + Send + Sync>;
@@ -154,7 +163,39 @@ struct Placeholders {
     hosts: HashMap<String, String>,
     /// First segments of paths (lower case): `Root\Child` is a path, not an account.
     path_roots: HashSet<String>,
+    /// Domains of the `DOMAIN\user` accounts of known people (lower case).
+    domains: HashSet<String>,
 }
+
+/// What `Placeholders::scrub` replaces besides URL hosts and identity tokens.
+#[derive(Clone, Copy)]
+struct Scan {
+    /// Known names, accounts and bare server names. Not in a request path.
+    names: bool,
+    /// Accounts and addresses by shape. Not in the value of a path field.
+    accounts: bool,
+    /// The text is a whole JSON string value: `DOMAIN\user` alone in it is an account.
+    value: bool,
+}
+
+/// A request path: hosts and identity tokens only.
+const SCAN_PATH: Scan = Scan {
+    names: false,
+    accounts: false,
+    value: false,
+};
+/// Free text (headers, errors, a body that is not JSON).
+const SCAN_TEXT: Scan = Scan {
+    names: true,
+    accounts: true,
+    value: false,
+};
+/// A JSON string value (not of a path field).
+const SCAN_VALUE: Scan = Scan {
+    names: true,
+    accounts: true,
+    value: true,
+};
 
 impl Placeholders {
     /// One placeholder for a person known by any of `names`, reused if one is known already.
@@ -169,6 +210,11 @@ impl Placeholders {
             }
         };
         for name in names {
+            if let Some((domain, _)) = name.split_once('\\') {
+                if is_account_domain(domain) {
+                    self.domains.insert(domain.to_ascii_lowercase());
+                }
+            }
             if !self.people.contains_key(name) {
                 self.people.insert(name.to_string(), placeholder.clone());
                 self.index(name);
@@ -227,9 +273,29 @@ impl Placeholders {
         }
         for hit in url_hosts(text) {
             let Some(path) = hit.path else { continue };
+            // At most `MAX_ALIAS_PATH` characters, up to the end of the URL or the start of
+            // the next one (`:`), so that the whole pass stays linear in the text.
             let path: String = text[path..]
                 .chars()
-                .take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '<' | '>'))
+                .take(MAX_ALIAS_PATH)
+                .take_while(|c| {
+                    !c.is_whitespace()
+                        && !matches!(
+                            c,
+                            '"' | '\''
+                                | '<'
+                                | '>'
+                                | ','
+                                | ';'
+                                | '('
+                                | ')'
+                                | '['
+                                | ':'
+                                | '?'
+                                | '#'
+                                | '='
+                        )
+                })
                 .filter(|c| *c != '\\')
                 .collect::<String>()
                 .to_lowercase();
@@ -237,8 +303,11 @@ impl Placeholders {
                 .strip_prefix('/')
                 .and_then(|p| p.split('/').next())
                 .is_some_and(|s| s == first);
+            if !same_root || !path.contains("/_apis/") {
+                continue;
+            }
             let host = normalize_host(&text[hit.start..hit.end]);
-            if same_root && path.contains("/_apis/") && !self.hosts.contains_key(&host) {
+            if !self.hosts.contains_key(&host) {
                 self.server.insert(host);
             }
         }
@@ -257,11 +326,11 @@ impl Placeholders {
             .clone()
     }
 
-    /// `text` with the host of every URL replaced, then (`names`: also known names,
-    /// accounts and bare server names) identity tokens.
-    fn scrub(&mut self, text: &str, names: bool) -> String {
+    /// `text` with the host of every URL replaced, then identity tokens and what `scan`
+    /// asks for.
+    fn scrub(&mut self, text: &str, scan: Scan) -> String {
         let text = self.replace_urls(text);
-        self.replace_words(&text, names)
+        self.replace_words(&text, scan)
     }
 
     fn replace_urls(&mut self, text: &str) -> String {
@@ -291,7 +360,7 @@ impl Placeholders {
 
     /// One pass over the words of `text`: placeholders are kept, and each word that starts
     /// a token (not inside a dotted word, an account or an address) may be replaced.
-    fn replace_words(&mut self, text: &str, names: bool) -> String {
+    fn replace_words(&mut self, text: &str, scan: Scan) -> String {
         let mut out = String::with_capacity(text.len());
         let mut copied = 0;
         let mut i = 0;
@@ -308,7 +377,7 @@ impl Placeholders {
                 continue;
             }
             let end = i + token_len(&text[i..]);
-            match self.word_at(text, i, end, names) {
+            match self.word_at(text, i, end, scan) {
                 Some((start, len, replacement)) if start >= copied => {
                     out.push_str(&text[copied..start]);
                     out.push_str(&replacement);
@@ -328,20 +397,22 @@ impl Placeholders {
         text: &str,
         i: usize,
         end: usize,
-        names: bool,
+        scan: Scan,
     ) -> Option<(usize, usize, String)> {
         let token = text[i..end].trim_end_matches(['.', '-', '_']);
         if is_identity_token(token) {
             return Some((i, token.len(), self.person(&[token])));
         }
-        if !names {
+        if !scan.names {
             return None;
         }
         if let Some(found) = self.known_name_at(text, i) {
             return Some(found);
         }
-        if let Some((len, account)) = account_at(text, i, end, &self.path_roots) {
-            return Some((i, len, self.person(&[&account])));
+        if scan.accounts {
+            if let Some((len, account)) = self.account_at(text, i, end, scan.value) {
+                return Some((i, len, self.person(&[&account])));
+            }
         }
         self.is_bare_server(text, i, token)
             .then(|| (i, token.len(), "<server>".to_string()))
@@ -361,6 +432,96 @@ impl Placeholders {
             let placeholder = self.people.get(name)?.clone();
             Some((start, name.len(), placeholder))
         })
+    }
+
+    /// An account at `text[i..]`, whose first token ends at `end`: its length and its plain
+    /// form. `value`: `text` is a whole JSON string value.
+    ///
+    /// - `DOMAIN\user` (the `\` may be JSON-escaped), where `DOMAIN` is a NetBIOS-like name
+    ///   (letters, digits, `-`, `_`, at most 15) and not a path root, `user` has at least two
+    ///   characters, and no `\` comes right before or after (a path). And one of: quoted
+    ///   (`'DOMAIN\user'`, `"DOMAIN\\user"` JSON-escaped, or the whole JSON value), `DOMAIN`
+    ///   in upper case, or `DOMAIN` already seen in a known person's account.
+    /// - An address `user@domain.tld` (e-mail or UPN).
+    fn account_at(&self, text: &str, i: usize, end: usize, value: bool) -> Option<(usize, String)> {
+        let first = &text[i..end];
+        let rest = &text[end..];
+        if let Some(after) = rest.strip_prefix('\\') {
+            let (sep, user) = match after.strip_prefix('\\') {
+                Some(u) => (2, u),
+                None => (1, after),
+            };
+            // A machine account ends with `$`.
+            let len = user
+                .find(|c: char| !(is_token_char(c) || c == '$'))
+                .unwrap_or(user.len());
+            let name = user[..len].trim_end_matches(['.', '-', '_']);
+            let stop = end + sep + name.len();
+            let (before, after) = (&text[..i], &text[stop..]);
+            if !is_account_domain(first)
+                || name.chars().count() < MIN_ACCOUNT_USER
+                || !name.starts_with(char::is_alphanumeric)
+                || before.ends_with('\\')
+                || after.starts_with('\\')
+                || self.is_path_root(text, i, end)
+            {
+                return None;
+            }
+            let quoted = |q: char| before.ends_with(q) && after.starts_with(q);
+            let upper = !first.bytes().any(|b| b.is_ascii_lowercase());
+            let accepted = quoted('\'')
+                || (sep == 2 && quoted('"'))
+                || (value && i == 0 && stop == text.len())
+                || (upper && first.bytes().any(|b| b.is_ascii_alphabetic()))
+                || self.domains.contains(&first.to_ascii_lowercase());
+            return accepted.then(|| (stop - i, format!("{first}\\{name}")));
+        }
+        let after = rest.strip_prefix('@')?;
+        let domain = after[..token_len(after)].trim_end_matches(['.', '-', '_']);
+        let tld = domain.rsplit('.').next().unwrap_or("");
+        (domain.contains('.') && tld.len() >= 2 && tld.chars().all(char::is_alphabetic))
+            .then(|| (end - i + 1 + domain.len(), format!("{first}@{domain}")))
+    }
+
+    /// Whether the text before the `\\` at `end` ends with a known path root: the word at
+    /// `i`, or the words before it in the same segment (`My Project` in `My Project\Team`).
+    fn is_path_root(&self, text: &str, i: usize, end: usize) -> bool {
+        if self.path_roots.is_empty() {
+            return false;
+        }
+        let mut floor = end.saturating_sub(MAX_ROOT_SCAN);
+        while !text.is_char_boundary(floor) {
+            floor += 1;
+        }
+        let start = text[floor..i]
+            .rfind(|c: char| {
+                matches!(
+                    c,
+                    '\\' | '"'
+                        | '\''
+                        | '\n'
+                        | '\r'
+                        | '\t'
+                        | '<'
+                        | '>'
+                        | '('
+                        | '['
+                        | '{'
+                        | ','
+                        | ';'
+                        | ':'
+                        | '/'
+                        | '='
+                )
+            })
+            .map_or(floor, |p| floor + p + 1);
+        let segment = text[start..end].to_lowercase();
+        let token = text[i..end].to_lowercase();
+        self.path_roots.contains(&token)
+            || self.path_roots.contains(segment.trim_start())
+            || segment
+                .match_indices(' ')
+                .any(|(p, _)| self.path_roots.contains(&segment[p + 1..]))
     }
 
     /// Whether `token` at `text[i..]` is the server's name, as a bare word. A one-label name
@@ -450,40 +611,13 @@ fn continues_token(after: &str) -> bool {
     }
 }
 
-/// An account at `text[i..]`, whose first token ends at `end`: `DOMAIN\user` (the `\` may be
-/// JSON-escaped) unless `DOMAIN` is a path root, or an address `user@domain.tld` (e-mail or
-/// UPN). Its length and its plain form.
-fn account_at(
-    text: &str,
-    i: usize,
-    end: usize,
-    path_roots: &HashSet<String>,
-) -> Option<(usize, String)> {
-    let first = &text[i..end];
-    let rest = &text[end..];
-    if let Some(after) = rest.strip_prefix('\\') {
-        let (sep, user) = match after.strip_prefix('\\') {
-            Some(u) => (2, u),
-            None => (1, after),
-        };
-        // A machine account ends with `$`.
-        let len = user
-            .find(|c: char| !(is_token_char(c) || c == '$'))
-            .unwrap_or(user.len());
-        let name = user[..len].trim_end_matches(['.', '-', '_']);
-        let is_path = text[..i].ends_with('\\')
-            || user[name.len()..].starts_with('\\')
-            || path_roots.contains(&first.to_lowercase());
-        if name.starts_with(char::is_alphanumeric) && !is_path {
-            return Some((end - i + sep + name.len(), format!("{first}\\{name}")));
-        }
-        return None;
-    }
-    let after = rest.strip_prefix('@')?;
-    let domain = after[..token_len(after)].trim_end_matches(['.', '-', '_']);
-    let tld = domain.rsplit('.').next().unwrap_or("");
-    (domain.contains('.') && tld.len() >= 2 && tld.chars().all(char::is_alphabetic))
-        .then(|| (end - i + 1 + domain.len(), format!("{first}@{domain}")))
+/// A NetBIOS-like domain name: letters, digits, `-` and `_`, at most 15.
+fn is_account_domain(domain: &str) -> bool {
+    !domain.is_empty()
+        && domain.len() <= MAX_ACCOUNT_DOMAIN
+        && domain
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
 /// A host found in a URL: its byte range, whether the URL is scheme-relative (`//host/`),
@@ -496,13 +630,30 @@ struct UrlHost {
 }
 
 /// The hosts of every URL in `text`: after `://`, `:\/\/` (JSON-escaped), `%3A%2F%2F` and
-/// `%253A%252F%252F` (percent-encoded once and twice), and scheme-relative `//`.
+/// `%253A%252F%252F` (percent-encoded once and twice), and scheme-relative `//`. And the
+/// hosts of UNC paths and `http:\\` URLs (see `unc_host`).
 fn url_hosts(text: &str) -> Vec<UrlHost> {
     let bytes = text.as_bytes();
     let mut hits = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
         let rest = &bytes[i..];
+        if bytes[i] == b'\\' {
+            let run = rest.iter().take_while(|b| **b == b'\\').count();
+            match unc_host(text, i, run) {
+                Some((start, end)) => {
+                    hits.push(UrlHost {
+                        start,
+                        end,
+                        relative: false,
+                        path: None,
+                    });
+                    i = end;
+                }
+                None => i += run,
+            }
+            continue;
+        }
         let starts_ci = |m: &[u8]| rest.len() >= m.len() && rest[..m.len()].eq_ignore_ascii_case(m);
         // (marker length, plain path, scheme-relative)
         let marker = match bytes[i] {
@@ -546,6 +697,37 @@ fn url_hosts(text: &str) -> Vec<UrlHost> {
         }
     }
     hits
+}
+
+/// The host after the run of `run` backslashes at `text[i..]`, if it starts a UNC path
+/// (`\\\\host\\share`, at the start of the text or after a blank, a quote or `=([<>,`) or
+/// follows `http:` or `https:` (any case). JSON-escaped too: four backslashes, then two
+/// before the share. A rooted path (`\\\\Project\\\\Area` escaped) is not a UNC path.
+fn unc_host(text: &str, i: usize, run: usize) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    if run != 2 && run != 4 {
+        return None;
+    }
+    let before = &bytes[..i];
+    let ends_ci =
+        |s: &[u8]| before.len() >= s.len() && before[i - s.len()..].eq_ignore_ascii_case(s);
+    let web = ends_ci(b"http:") || ends_ci(b"https:");
+    let unc = i == 0 || b" \t\r\n\"'=(<>,[".contains(&bytes[i - 1]);
+    if !web && !unc {
+        return None;
+    }
+    let from = i + run;
+    let (start, end) = authority_host(&text[from..])?;
+    let (start, end) = (from + start, from + end);
+    // A UNC path goes on with its share: as many backslashes as the escaping uses, then a
+    // name.
+    let k = run / 2;
+    let after = &bytes[end..];
+    let share = after.len() > k
+        && after[..k].iter().all(|b| *b == b'\\')
+        && !after[k].is_ascii_whitespace()
+        && !matches!(after[k], b'\\' | b'"' | b'\'');
+    (web || share).then_some((start, end))
 }
 
 /// The host in the authority at the start of `s` (after any user information): its byte
@@ -773,10 +955,10 @@ fn request_line(
     sent: &[Secret],
     ph: &mut Placeholders,
 ) -> String {
-    let path = ph.scrub(&clean(url.path(), sent), false);
+    let path = ph.scrub(&clean(url.path(), sent), SCAN_PATH);
     let query = url
         .query()
-        .map(|q| format!("?{}", ph.scrub(&clean(q, sent), true)))
+        .map(|q| format!("?{}", ph.scrub(&clean(q, sent), SCAN_TEXT)))
         .unwrap_or_default();
     format!("\n--- +{elapsed:.3}s {method} {path}{query} (auth round {round})")
 }
@@ -784,7 +966,7 @@ fn request_line(
 /// `error: <code> <message>`, scrubbed.
 fn error_line(err: &AppError, sent: &[Secret], ph: &mut Placeholders) -> String {
     let text = format!("error: {:?} {}", err.code, err.message);
-    format!("{}\n", ph.scrub(&clean(&text, sent), true))
+    format!("{}\n", ph.scrub(&clean(&text, sent), SCAN_TEXT))
 }
 
 /// What a header value may show, before the text redaction.
@@ -842,9 +1024,9 @@ fn percent_decode(value: &[u8]) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// A body as text, with placeholders: JSON pretty-printed (one value per line, so
-/// line-based redaction cuts little) with every string value scrubbed and the keys kept,
-/// anything else scrubbed as received.
+/// A body as text, with placeholders: JSON pretty-printed with every string value and key
+/// redacted on its own (a redaction never runs past the end of a value, so the JSON stays
+/// valid) and every value scrubbed, anything else redacted and scrubbed as received.
 fn body_text(body: &[u8], fields: &DataFields, sent: &[Secret], ph: &mut Placeholders) -> String {
     // Some Azure DevOps error bodies start with a UTF-8 byte order mark.
     let json = body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(body);
@@ -852,14 +1034,16 @@ fn body_text(body: &[u8], fields: &DataFields, sent: &[Secret], ph: &mut Placeho
         .ok()
         .and_then(|mut v| {
             anonymize(&mut v, fields, ph);
-            scrub_strings(&mut v, sent, ph);
+            scrub_strings(&mut v, fields, sent, ph, SCAN_VALUE);
             serde_json::to_string_pretty(&v).ok()
         });
-    match parsed {
-        // Keys too, as a last guard against credentials.
-        Some(text) => clean(&text, sent),
-        None => ph.scrub(&clean(&String::from_utf8_lossy(body), sent), true),
-    }
+    parsed.unwrap_or_else(|| ph.scrub(&clean(&String::from_utf8_lossy(body), sent), SCAN_TEXT))
+}
+
+/// Whether the values under `key` are paths (`System.AreaPath`, `path`, the profile's
+/// project and iteration fields): never scanned for accounts.
+fn is_path_key(key: &str, fields: &DataFields) -> bool {
+    key.to_ascii_lowercase().ends_with("path") || fields.paths.iter().any(|p| p == key)
 }
 
 /// `Name <domain\user>` or `Name <name@example.test>`: the name and what is in brackets.
@@ -953,7 +1137,7 @@ fn anonymize(value: &mut serde_json::Value, fields: &DataFields, ph: &mut Placeh
                     anonymize(v, fields, ph);
                     continue;
                 };
-                if s.starts_with('\\') || fields.paths.contains(key) {
+                if s.starts_with('\\') || is_path_key(key, fields) {
                     ph.note_path_roots(s);
                 }
                 if is_descriptor_key(key) && !s.is_empty() && !s.starts_with("<person-") {
@@ -978,13 +1162,36 @@ fn anonymize(value: &mut serde_json::Value, fields: &DataFields, ph: &mut Placeh
     }
 }
 
-/// Every string value of a JSON value redacted and scrubbed, in place. Keys stay.
-fn scrub_strings(value: &mut serde_json::Value, sent: &[Secret], ph: &mut Placeholders) {
+/// Every string value of a JSON value redacted and scrubbed, in place; the values of path
+/// fields without accounts by shape. Keys are only redacted (a last guard against
+/// credentials).
+fn scrub_strings(
+    value: &mut serde_json::Value,
+    fields: &DataFields,
+    sent: &[Secret],
+    ph: &mut Placeholders,
+    scan: Scan,
+) {
     use serde_json::Value;
     match value {
-        Value::String(s) => *s = ph.scrub(&clean(s, sent), true),
-        Value::Array(items) => items.iter_mut().for_each(|v| scrub_strings(v, sent, ph)),
-        Value::Object(map) => map.values_mut().for_each(|v| scrub_strings(v, sent, ph)),
+        Value::String(s) => *s = ph.scrub(&clean(s, sent), scan),
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|v| scrub_strings(v, fields, sent, ph, scan)),
+        Value::Object(map) => {
+            let entries = std::mem::take(map);
+            *map = entries
+                .into_iter()
+                .map(|(key, mut v)| {
+                    let scan = Scan {
+                        accounts: !is_path_key(&key, fields),
+                        ..SCAN_VALUE
+                    };
+                    scrub_strings(&mut v, fields, sent, ph, scan);
+                    (clean(&key, sent), v)
+                })
+                .collect();
+        }
         _ => {}
     }
 }
@@ -1015,7 +1222,7 @@ fn format_exchange(
     let _ = write!(out, "\nstatus: {}\n", x.status);
     for (name, value) in x.headers {
         let text = header_text(name.as_str(), value.as_bytes());
-        let _ = writeln!(out, "{name}: {}", ph.scrub(&clean(&text, sent), true));
+        let _ = writeln!(out, "{name}: {}", ph.scrub(&clean(&text, sent), SCAN_TEXT));
     }
     match (x.body, body) {
         (Some(raw), Some(text)) => {
@@ -1098,7 +1305,7 @@ mod tests {
             ("x-echo-lower", &encoded.replace("%3D", "%3d")),
         ]);
         let body = format!(
-            r#"{{"message":"PAT {TOKEN} rejected","raw":"{basic}","next":"https://tfs.example.test/x?auth={encoded}&y=1","url":"https://u:{TOKEN}@h/x","self":"https://tfs.example.test/x","upper":"https://TFS.Example.TEST/y","port":"https://tfs.example.test:8443/z","creds":"https://u:{TOKEN}@TFS.example.test:8443/w","other":"https://other.example.test/v","value":[{{"name":"Atlas"}}]}}"#
+            r#"{{"message":"PAT {TOKEN} rejected","raw":"{basic}","next":"https://tfs.example.test/x?auth={encoded}&y=1","url":"https://u:{TOKEN}@h/x","self":"https://tfs.example.test/x","upper":"https://TFS.Example.TEST/y","port":"https://tfs.example.test:8443/z","creds":"https://u:{TOKEN}@TFS.example.test:8443/w","other":"https://other.example.test/v","note":"Authorization flow for the app","value":[{{"name":"Atlas"}}]}}"#
         );
         let x = Exchange {
             method: "GET",
@@ -1124,9 +1331,11 @@ mod tests {
             "www-authenticate: Negotiate <redacted>",
             "www-authenticate: NTLM <redacted> | Basic <redacted> | NTLM\n",
             "lfs-authenticate: Basic <redacted>\n",
-            "x-echo-encoded: <redacted>\n",
-            "x-echo-lower: <redacted>\n",
-            "\"next\": \"https://<server>/x?auth=<redacted>&y=1\"",
+            "x-echo-encoded: Basic%20<redacted>\n",
+            "x-echo-lower: Basic%20<redacted>\n",
+            "\"next\": \"https://<server>/x?auth=Basic%20<redacted>&y=1\"",
+            // The rest of the value goes, not the rest of the JSON line.
+            "\"note\": \"Authorization: <redacted>\",\n",
             "set-cookie: <redacted>",
             "x-vss-userdata: <redacted>",
             "\"name\": \"Atlas\"",
@@ -1142,6 +1351,11 @@ mod tests {
         assert!(
             !text.to_ascii_lowercase().contains("tfs.example.test"),
             "{text}"
+        );
+        let (_, json) = text.split_once("bytes\n").unwrap();
+        assert!(
+            serde_json::from_str::<serde_json::Value>(json).is_ok(),
+            "{json}"
         );
     }
 
@@ -1161,9 +1375,14 @@ mod tests {
             "relative":"//tfs.example.test/tfs/x",
             "plain":"192.0.2.10 and TFS.example.test:8080 and bücher.example.test",
             "unicode":"https://bücher.example.test/tfs/a",
+            "unc":"\\\\tfs.example.test\\share\\x, \\\\files\\docs$ and HTTPS:\\\\tfs.example.test\\tfs",
             "other":"https://other.example.test/x and other.example.test",
             "keys":{"System.State":"Active","path":"/tfs/DefaultCollection"}}"#;
-        let map = headers(&[("location", "https://tfs.example.test/tfs/x")]);
+        let map = headers(&[
+            ("location", "https://tfs.example.test/tfs/x"),
+            // JSON-escaped: a UNC path, and a rooted path that is not one.
+            ("x-path", r"\\\\files\\docs and \\Atlas\\Area"),
+        ]);
         let mut ph = Placeholders::default();
         // The internationalized name, connected to in its ASCII form.
         ph.note_server(&Url::parse(&format!("https://{idn_ascii}/")).unwrap(), "");
@@ -1193,6 +1412,8 @@ mod tests {
             "\"System.State\": \"Active\"",
             "\"path\": \"/tfs/DefaultCollection\"",
             "location: https://<server>/tfs/x\n",
+            r#""unc": "\\\\<server>\\share\\x, \\\\<host-2>\\docs$ and HTTPS:\\\\<server>\\tfs""#,
+            "x-path: \\\\\\\\<host-2>\\\\docs and \\\\Atlas\\\\Area\n",
         ] {
             assert!(text.contains(kept), "missing {kept:?} in {text}");
         }
@@ -1219,6 +1440,9 @@ mod tests {
                 "System":"a key named like someone",
                 "System.AreaPath":"Atlas\\Web",
                 "System.IterationPath":"Releases\\Sprint 1",
+                "Custom.ReleasePath":"TEAM\\Web",
+                "Custom.Account":"ops\\sam",
+                "Custom.Notes":"printf(\"hello\\n\") in C:\\Program Files\\Azure DevOps Server\\x.dll, see Borealis\\Platform, corp\\lee and HKLM\\Software\\Vendor",
                 "System.Description":"System.State set by System, see person-1 and Systems",
                 "System.History":"TF400813: The user 'CORP\\jdoe' is not authorized. Ask 'CORP\\\\kim', kim@corp.example.test or the UPN j.doe@corp.example. Path Releases\\Sprint 2."}},
             {"id":3,"fields":{"System.AssignedTo":{"displayName":"person","uniqueName":"CORP\\other","id":"5a5a5a5a-0000-4000-8000-00000000a003"}}}]}"#;
@@ -1253,16 +1477,100 @@ mod tests {
             "\"System.State\": \"Active\"",
             "\"System.AreaPath\": \"Atlas\\\\Web\"",
             "\"System.IterationPath\": \"Releases\\\\Sprint 1\"",
+            // A path field is never read for accounts; a whole value is an account.
+            r#""Custom.ReleasePath": "TEAM\\Web""#,
+            r#""Custom.Account": "<person-4>""#,
+            // Code, a file path, another project's path: no account. A domain seen in an
+            // identity: an account in any case.
+            r#""Custom.Notes": "printf(\"hello\\n\") in C:\\Program Files\\Azure DevOps Server\\x.dll, see Borealis\\Platform, <person-5> and HKLM\\Software\\Vendor""#,
             "\"System.Description\": \"System.State set by <person-2>, see person-1 and Systems\"",
-            "\"System.History\": \"TF400813: The user '<person-2>' is not authorized. Ask '<person-4>', <person-5> or the UPN <person-6>. Path Releases\\\\Sprint 2.\"",
+            "\"System.History\": \"TF400813: The user '<person-2>' is not authorized. Ask '<person-6>', <person-7> or the UPN <person-8>. Path Releases\\\\Sprint 2.\"",
             "x-tfs-serviceerror: TF400813: The user '<person-2>' is not authorized.\n",
-            "x-tfs-soapexception: <message><person-7></message>\n",
+            "x-tfs-soapexception: <message><person-9></message>\n",
         ] {
             assert!(text.contains(kept), "missing {kept:?} in {text}");
         }
         assert_eq!(text.matches("<person-1>").count(), 1, "{text}");
         // The person named `person` leaves the placeholders whole.
         assert!(!text.contains("<<"), "{text}");
+    }
+
+    /// Paths of a project whose name has a space stay whole, with the project in the request
+    /// path or only in the body; an all-caps mention in text too, as a known path root.
+    #[test]
+    fn paths_of_a_project_with_a_space_stay() {
+        let body = r#"{"value":[{"id":7,"fields":{
+            "System.AreaPath":"My Project\\Team A",
+            "System.IterationPath":"My Project\\Sprint 1",
+            "System.History":"Moved from MY PROJECT\\OPS to My Project\\Team A by CORP\\jdoe."}},
+            {"id":8,"path":"\\My Project\\Area\\Team A"}]}"#;
+        let fields = DataFields {
+            title: None,
+            people: Vec::new(),
+            paths: vec!["System.IterationPath".into()],
+        };
+        let map = HeaderMap::new();
+        for url in [
+            "https://tfs.example.test/DefaultCollection/My%20Project/_apis/wit/workitemsbatch?api-version=7.1",
+            "https://tfs.example.test/DefaultCollection/_apis/wit/workitemsbatch?api-version=7.1",
+        ] {
+            let url = Url::parse(url).unwrap();
+            let x = Exchange {
+                method: "POST",
+                url: &url,
+                round: 0,
+                status: 200,
+                headers: &map,
+                body: Some(body.as_bytes()),
+                error: None,
+                fields: &fields,
+            };
+            let text = format_exchange(0.0, &x, &[], &mut Placeholders::default());
+            for kept in [
+                r#""System.AreaPath": "My Project\\Team A""#,
+                r#""System.IterationPath": "My Project\\Sprint 1""#,
+                r#""System.History": "Moved from MY PROJECT\\OPS to My Project\\Team A by <person-1>.""#,
+                r#""path": "\\My Project\\Area\\Team A""#,
+            ] {
+                assert!(text.contains(kept), "missing {kept:?} in {text}");
+            }
+        }
+    }
+
+    /// Bodies built to make the host pass slow (a URL scan to the end of the body for each
+    /// URL) finish: every pass is linear in the body.
+    #[test]
+    fn pathological_bodies_finish() {
+        let url =
+            Url::parse("https://h.example.test/tfs/_apis/wit/fields?api-version=7.1").unwrap();
+        let map = HeaderMap::new();
+        let size = 1 << 20;
+        let bodies = [
+            "https://h.example.test/tfs/_apis/x,".repeat(size / 35),
+            "a://".repeat(size / 4),
+            "x://h/tfs/_apis/".repeat(size / 16),
+            "\\\\h\\".repeat(size / 5),
+        ];
+        let started = Instant::now();
+        for body in &bodies {
+            let x = Exchange {
+                method: "GET",
+                url: &url,
+                round: 0,
+                status: 200,
+                headers: &map,
+                body: Some(body.as_bytes()),
+                error: None,
+                fields: &DataFields::default(),
+            };
+            let text = format_exchange(0.0, &x, &[], &mut Placeholders::default());
+            assert!(text.contains("[truncated: "));
+        }
+        // A quadratic pass takes minutes on these; a linear one well under a second in a
+        // release build. Debug builds are too slow to time.
+        if !cfg!(debug_assertions) {
+            assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+        }
     }
 
     /// A synthetic `workitemsbatch` body: no title, name, account or email survives, the same
