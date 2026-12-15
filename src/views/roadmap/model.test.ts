@@ -49,7 +49,15 @@ describe('roadmap model', () => {
     expect(r.target).toEqual({ column: 2, frac: 1, late: false });
   });
   it('classifies columns', () => {
-    expect(columnTiming(cols[0] as MapColumn, '2026-01-20T00:00:00Z')).toBe('past');
-    expect(columnTiming(cols[1] as MapColumn, '2026-01-20T00:00:00Z')).toBe('current');
+    expect(columnTiming(cols, 0, '2026-01-20T00:00:00Z')).toBe('past');
+    expect(columnTiming(cols, 1, '2026-01-20T00:00:00Z')).toBe('current');
+  });
+  it('marks one column current when finish equals the next start', () => {
+    const touching: MapColumn[] = [
+      { path: 'P\\S1', name: 'S1', start: '2026-01-01T00:00:00Z', finish: '2026-01-15T00:00:00Z' },
+      { path: 'P\\S2', name: 'S2', start: '2026-01-15T00:00:00Z', finish: '2026-01-29T00:00:00Z' },
+    ];
+    const t = touching.map((_c, i) => columnTiming(touching, i, '2026-01-15T10:00:00Z'));
+    expect(t).toEqual(['future', 'current']);
   });
 });

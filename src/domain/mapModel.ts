@@ -39,7 +39,6 @@ export interface MapModel {
   edges: Array<readonly [number, number]>;
 }
 
-/** Indices of levels that still have at least one non-hidden type. */
 /** Iteration path -> index of its first column. Columns without a path (Unplanned) are left out. */
 export function columnIndex(columns: readonly MapColumn[]): Map<string, number> {
   const idx = new Map<string, number>();
@@ -49,6 +48,7 @@ export function columnIndex(columns: readonly MapColumn[]): Map<string, number> 
   return idx;
 }
 
+/** Indices of levels that still have at least one non-hidden type. */
 export function visibleLevels(profile: Profile): number[] {
   const hidden = new Set(profile.hidden_types);
   const out: number[] = [];

@@ -88,7 +88,7 @@ export interface Forecast {
   sprints: number;
 }
 
-/** Average closed per completed sprint (finish <= asOf) against what remains. Null when not computable. */
+/** Average closed per completed sprint (its finish day is over) against what remains. Null when not computable. */
 export function forecast(work: readonly WorkItem[], columns: readonly MapColumn[], asOf: string): Forecast | null {
   const sprints = columns.filter((c) => c.path !== null && isFinished(c, asOf));
   if (sprints.length === 0) return null;

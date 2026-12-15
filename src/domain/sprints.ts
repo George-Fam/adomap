@@ -31,6 +31,23 @@ export function isCurrent(c: MapColumn, asOf: string): boolean {
   return hasDates(c) && s !== null && e !== null && now !== null && s <= now && now < e;
 }
 
+/**
+ * Index of the current sprint, or -1. When finish and start dates touch, two sprints
+ * contain `asOf`: the one that started most recently is current.
+ */
+export function currentIndex(columns: readonly MapColumn[], asOf: string): number {
+  let best = -1;
+  let bestStart = -Infinity;
+  columns.forEach((c, i) => {
+    const s = time(c.start);
+    if (s !== null && isCurrent(c, asOf) && s > bestStart) {
+      best = i;
+      bestStart = s;
+    }
+  });
+  return best;
+}
+
 /** True once the sprint's finish day is over. Unknown finish: not finished. */
 export function isFinished(c: MapColumn, asOf: string): boolean {
   const e = columnEnd(c);

@@ -97,8 +97,8 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
   // Header row.
   const head = el('div', 'rm-row rm-headrow');
   head.append(el('div', 'rm-label rm-headcell', 'Feature'));
-  cols.forEach((c) => {
-    const h = el('div', `rm-headcell rm-${columnTiming(c, asOf)}`);
+  cols.forEach((c, i) => {
+    const h = el('div', `rm-headcell rm-${columnTiming(cols, i, asOf)}`);
     h.append(el('div', 'rm-colname', c.name));
     const dates = [shortDate(c.start), shortDate(c.finish)].filter((s) => s !== '').join(' - ');
     if (dates) h.append(el('div', 'rm-coldates', dates));
@@ -144,7 +144,9 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
     t.addEventListener('click', () => actions.select(card.id));
     label.append(t);
     r.append(label);
-    cols.forEach((c, i) => r.append(el('div', `rm-cell rm-${columnTiming(c, asOf)}${i === n - 1 ? ' rm-last' : ''}`)));
+    cols.forEach((_c, i) =>
+      r.append(el('div', `rm-cell rm-${columnTiming(cols, i, asOf)}${i === n - 1 ? ' rm-last' : ''}`)),
+    );
 
     const pctText = `${Math.round(d.pct * 100)}%`;
     const summary =

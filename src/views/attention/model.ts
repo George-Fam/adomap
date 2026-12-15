@@ -1,7 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, type MapColumn } from '../../domain/mapModel';
-import { columnEnd, hasDates, isCurrent, isFinished, time } from '../../domain/sprints';
+import { columnEnd, hasDates, currentIndex, isFinished, time } from '../../domain/sprints';
 import { daysSince, descendants, isBlocked, isDone, isInProgress } from '../../domain/workspace';
 
 /** What the rules need, free of the DOM and of the map model. */
@@ -49,7 +49,7 @@ export interface RuleResult {
 
 /** Index of the sprint that contains `asOf`, or -1. */
 export function currentColumn(columns: readonly MapColumn[], asOf: string): number {
-  return columns.findIndex((c) => isCurrent(c, asOf));
+  return currentIndex(columns, asOf);
 }
 
 /** Index of the first sprint that starts after `asOf`, or -1. */
@@ -110,9 +110,8 @@ export function ruleDoneLate(inp: AttentionInput): Hit[] {
     const col = recent.find((c) => c.path === it.iteration);
     const closed = time(it.closed);
     const end = col ? columnEnd(col) : null;
-    const f = col ? time(col.finish) : null;
-    if (col && closed !== null && end !== null && f !== null && closed >= end) {
-      const days = Math.max(1, Math.floor((closed - f) / 86_400_000));
+    if (col && closed !== null && end !== null && closed >= end) {
+      const days = Math.max(1, Math.ceil((closed - end) / 86_400_000));
       out.push({ id: it.id, detail: `closed ${days} day${days === 1 ? '' : 's'} after ${col.name}`, card: false });
     }
   }

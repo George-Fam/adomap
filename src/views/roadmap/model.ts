@@ -1,7 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, type MapColumn } from '../../domain/mapModel';
-import { columnEnd, isCurrent, isFinished, time } from '../../domain/sprints';
+import { columnEnd, currentIndex, isFinished, time } from '../../domain/sprints';
 import { isBlocked, isDependencyItem, isDone, isLate, tally } from '../../domain/workspace';
 
 export interface RoadmapCard {
@@ -125,8 +125,8 @@ export function computeCard(
   };
 }
 
-/** Current sprint: start <= asOf < end of the finish day. Past: that day is over. */
-export function columnTiming(c: MapColumn, asOf: string): 'past' | 'current' | 'future' {
-  if (isCurrent(c, asOf)) return 'current';
-  return isFinished(c, asOf) ? 'past' : 'future';
+/** Current sprint: see currentIndex. Past: that day is over. */
+export function columnTiming(columns: readonly MapColumn[], i: number, asOf: string): 'past' | 'current' | 'future' {
+  if (currentIndex(columns, asOf) === i) return 'current';
+  return isFinished(columns[i] as MapColumn, asOf) ? 'past' : 'future';
 }
