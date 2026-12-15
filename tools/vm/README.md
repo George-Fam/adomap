@@ -129,6 +129,13 @@ SSL_CERT_FILE=pki/bundle.pem pwsh -NoProfile -Command \
   '$env:ADO_SEED_PAT = (Get-Content -Raw secrets/seed.pat).Trim(); ./Seed-Scenario.ps1 -ServerUrl https://192.168.122.50/DefaultCollection -ConfirmTestServer'
 ```
 
+To add the scenario's other projects, processes and teams to a server that is already seeded, run it again with `-SkipItems`: it creates only what is missing among processes, types, states, levels, fields, projects and teams, and leaves team settings, iterations, work items and the map file alone (the map guard does not apply). A run on a fully seeded server creates nothing.
+
+```sh
+SSL_CERT_FILE=pki/bundle.pem pwsh -NoProfile -Command \
+  '$env:ADO_SEED_PAT = (Get-Content -Raw secrets/seed.pat).Trim(); ./Seed-Scenario.ps1 -ServerUrl https://192.168.122.50/DefaultCollection -ConfirmTestServer -SkipItems'
+```
+
 Grant `testuser` read access to the seeded project on the guest, then snapshot (`seeded`):
 
 ```powershell
@@ -144,12 +151,29 @@ Grant `testuser` read access to the seeded project on the guest, then snapshot (
 ADOMAP_PAT=... tools/vm/check-server.sh --url https://ado-test.example.com/DefaultCollection --project Atlas --cacert pki/test-ca.pem
 ```
 
+- **Project list and process template per project (#9):** the seed also creates `Borealis` (on `Synthetic Agile`, with a second team `Borealis Platform`) and `Cygnus` (on `Synthetic Basic`, inherited from Basic). Grant `testuser` read access to them as for `Atlas`, then open the app's project list and compare. Checked on 25H2:
+  - `includeCapabilities=true` gives `capabilities.processTemplate.templateTypeId` and `templateName`; an inherited process reports its own id (`Atlas` and `Borealis` share one, `Cygnus` has another), for a Reader too.
+  - `$top`/`$skip` page projects and teams. A partial projects page also carries an `x-ms-continuationtoken` header (the next skip); the app does not use it.
+  - `teams` lists `id` and `name`; `defaultTeam.id` of the project matches one of them. For a missing or hidden project, `teams` answers 400 `ProjectDoesNotExistException` (VS800075) while the project answers 404; the app reports both as not found.
+  - `projects/<id>/properties` is preview only (400 `VssInvalidPreviewVersionException` at 7.1) and its `System.Process Template` gave the same name (`Scrum`) for every project; only `System.ProcessTemplateType` was right. The app does not use it: a project whose capabilities lack the process shows an unknown process.
+
+```sh
+# Placeholders: <vm> is the VM's address, <id> a project id from the first call. The PAT is read
+# from a 0600 file, never typed on the command line.
+ado() { local r=$1; shift; printf 'user = ":%s"\n' "$(cat secrets/read.pat)" | curl -sS --cacert pki/test-ca.pem --config - "$@" "https://<vm>/DefaultCollection/_apis/$r"; }
+ado 'projects?%24top=1&%24skip=1&api-version=7.1'
+ado 'projects?%24top=1&api-version=7.1' -D - -o /dev/null   # x-ms-continuationtoken
+ado 'projects/<id>?includeCapabilities=true&api-version=7.1'
+ado 'projects/<id>/teams?api-version=7.1'
+ado 'projects/00000000-0000-4000-8000-0000000000ff/teams?api-version=7.1'   # 400, VS800075
+```
+
 Review output before sharing (custom link names and server errors can name your organisation).
 
 <details>
 <summary>Server 25H2 quirks &amp; seeding notes</summary>
 
-- **Seeding behaviour:** `Seed-Scenario.ps1` runs with `bypassRules` (acceptable on a test server only) and writes `key-id-map.json`. Re-run guard checks only `-MapPath`; revert the `ado-installed` snapshot instead of re-seeding.
+- **Seeding behaviour:** `Seed-Scenario.ps1` runs with `bypassRules` (acceptable on a test server only) and writes `key-id-map.json`. Re-run guard checks only `-MapPath`; revert the `ado-installed` snapshot instead of re-seeding, or pass `-SkipItems` to add only the missing processes, projects and teams.
 - **Not seeded:** `changedDate`, `stateChangeDate` and `closedDate` are set or skipped by server rules/`bypassRules`, so stale, carry-over and closed-date views will not match the mock on the VM. Check those against `tools/mock`.
 - **Differences from `scenario.json` enforced by Server 25H2:**
   - Custom type reference names become `<ProcessNameWithoutSpaces>.<Type>` (e.g. `SyntheticAgile.Initiative`); custom level categories become `Custom.<guid>`.

@@ -3,9 +3,17 @@
   "collection": "DefaultCollection",
   "project": "Atlas",
   "team": "Atlas Team",
+  "otherProjects": [
+    { "name": "Borealis", "team": "Borealis Team", "process": "Synthetic Agile", "otherTeams": ["Borealis Platform"] },
+    { "name": "Cygnus", "team": "Cygnus Team", "process": "Synthetic Basic" }
+  ],
+  "otherProcesses": [
+    { "name": "Synthetic Basic", "parent": "Basic", "id": "5b1c0000-0000-4000-8000-0000000000b2" }
+  ],
   "process": {
     "name": "Synthetic Agile",
     "parent": "Agile",
+    "id": "5a1c0000-0000-4000-8000-0000000000a1",
     "types": [
       {
         "name": "Initiative",

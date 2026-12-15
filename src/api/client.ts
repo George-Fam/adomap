@@ -23,9 +23,9 @@ export interface Client {
   /** Saves a process profile and, when given, the overlay of `projectId` (default: the active project). */
   saveProfile(profile: Profile, overlay?: ProjectOverlay | null, projectId?: string | null): Promise<AppSnapshot>;
   listPresets(): Promise<Profile[]>;
-  /** The projects of the collection. Rejects with `not_implemented` until project discovery lands. */
+  /** The projects of the collection, with the process template of each. */
   listProjects(): Promise<ProjectInfo[]>;
-  /** The teams of a project. Rejects with `not_implemented` until project discovery lands. */
+  /** The teams of a project, its default team marked. */
   listTeams(projectId: string): Promise<TeamInfo[]>;
   clearToken(): Promise<AppSnapshot>;
   openItem(id: number): Promise<null>;

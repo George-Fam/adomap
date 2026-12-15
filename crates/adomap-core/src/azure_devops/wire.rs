@@ -250,7 +250,9 @@ pub struct Field {
     pub field_type: Option<String>,
 }
 
-/// `GET {collection}/_apis/projects/{project}`; `default_team` gives the team for backlog configuration.
+/// `GET {collection}/_apis/projects/{project}`; `default_team` gives the team for backlog
+/// configuration. Also each entry of `GET {collection}/_apis/projects` (no team, no
+/// capabilities there).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
@@ -258,6 +260,28 @@ pub struct Project {
     pub name: String,
     #[serde(default)]
     pub default_team: Option<Team>,
+    /// Only with `?includeCapabilities=true`.
+    #[serde(default)]
+    pub capabilities: Option<Capabilities>,
+}
+
+/// `capabilities` of a project. Other capabilities (version control, ...) are ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+    #[serde(default)]
+    pub process_template: Option<ProcessTemplate>,
+}
+
+/// `capabilities.processTemplate` (checked on Server 25H2: an inherited process gives its own
+/// id and name).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessTemplate {
+    #[serde(default)]
+    pub template_type_id: Option<String>,
+    #[serde(default)]
+    pub template_name: Option<String>,
 }
 
 /// `GET {collection}/_apis/projects/{project}/teams`.

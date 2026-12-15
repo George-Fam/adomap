@@ -15,7 +15,9 @@ import {
   bridgeError,
   isDetection,
   isProfileList,
+  isProjectList,
   isSnapshot,
+  isTeamList,
   parseBridgeJson,
   type GetToken,
   type WasmBridge,
@@ -283,11 +285,13 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     },
 
     async listProjects(): Promise<ProjectInfo[]> {
-      throw fail('not_implemented', 'Listing the projects of the collection is not available yet.');
+      const s = JSON.stringify(settings());
+      return bridgeCall(() => bridge.list_projects(s, getToken), isProjectList, 'project list');
     },
 
-    async listTeams(): Promise<TeamInfo[]> {
-      throw fail('not_implemented', 'Listing the teams of a project is not available yet.');
+    async listTeams(projectId: string): Promise<TeamInfo[]> {
+      const s = JSON.stringify(settings());
+      return bridgeCall(() => bridge.list_teams(s, projectId, getToken), isTeamList, 'team list');
     },
 
     // No-op: the host owns the token and the page never holds one.

@@ -6,11 +6,14 @@ It describes an inherited process ("Synthetic Agile", parent Agile) shaped like 
 
 ## Format (version 1)
 
-The optional item keys (`blockedReason` to `rank`) and the optional backlog `default` were added without a format bump: they are optional, and readers that do not know them ignore them.
+The optional item keys (`blockedReason` to `rank`), the optional backlog `default`, and `otherProjects`, `otherProcesses` and `process.id` were added without a format bump: they are optional, and readers that do not know them ignore them.
 
 | Key | Meaning |
 |---|---|
 | `collection`, `project`, `team` | Names to serve or create. The team is the project's default team. |
+| `otherProjects[]` | More projects of the collection, without work items, for the project list: `name`, `team` (its default team), `process` (`process.name` or a name in `otherProcesses`), optional `otherTeams[]` (more team names). |
+| `otherProcesses[]` | Processes of `otherProjects` besides `process`: `name`, `parent` (system process), `id` (template type id the mock serves). |
+| `process.name`, `process.parent`, `process.id` | The project's inherited process, its system parent, and the template type id the mock serves. On the VM the server assigns the ids. |
 | `process.types[]` | `name`, `referenceName` (a custom type's is `<process name>.<type name>` without spaces, as the server makes it), `color` (hex, no `#`), `custom`, `states[]` with `name`, `category` (`Proposed`, `InProgress`, `Resolved`, `Completed`, `Removed`) and `color`. |
 | `process.backlogs` | `portfolio[]` (highest rank first), `requirement`, `task`: each `name`, `rank`, `types[]` (in the order the server lists them), `category` (category reference name; a custom level's is `Custom.<guid>` on the server), optional `default` (the default type; absent: the first of `types`). |
 | `process.fields[]` | Fields served by `wit/fields`: `referenceName`, `name`, `type`. |
@@ -28,6 +31,7 @@ The optional item keys (`blockedReason` to `rank`) and the optional backlog `def
   - `E4` and `S12` are `Removed`.
   - `S11` has no points.
   - `Atlas\Later` has no dates.
+  - `Atlas` and `Borealis` share `Synthetic Agile`; `Cygnus` is on `Synthetic Basic`. `Borealis` has a second, non-default team.
   - Items at portfolio levels sit in the root iteration.
   - `F4`, `S7`, `S8` and `S15` are `Blocked`, with a `blockedReason`.
   - `S7` (open), `S16` (completed) and `S17` (open) are External Dependencies with an `externalOwner` and a parent.

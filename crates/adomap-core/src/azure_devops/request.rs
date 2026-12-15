@@ -560,6 +560,17 @@ mod tests {
             }
         };
         assert!(ok("GET", &format!("{base}/_apis/projects?api-version=7.1")));
+        // Project list, process and teams (`discovery::list_projects`, `list_teams`).
+        let id = "00000000-0000-4000-8000-000000000001";
+        for res in [
+            "projects?%24top=100&%24skip=0",
+            &format!("projects/{id}?includeCapabilities=true"),
+            &format!("projects/{id}/teams?%24top=100&%24skip=0"),
+        ] {
+            assert!(ok("GET", &format!("{base}/_apis/{res}")), "{res}");
+            assert!(!ok("POST", &format!("{base}/_apis/{res}")), "{res}");
+            assert!(!ok("PATCH", &format!("{base}/_apis/{res}")), "{res}");
+        }
         assert!(ok("GET", &format!("{base}/My%20Project/_apis/wit/fields")));
         assert!(ok("OPTIONS", &format!("{base}/_apis/")));
         assert!(ok(

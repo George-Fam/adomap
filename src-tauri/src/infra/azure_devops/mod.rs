@@ -4,7 +4,7 @@
 //!   request rules of `adomap_core::azure_devops::request`, the read-only allowlist included.
 //! - From `adomap-core`, shared with the web extension: `transport` (the trait), `request`
 //!   (URLs, allowlist, probe, status mapping, redaction), `wire` (REST bodies), `fetch` (WIQL
-//!   then `workitemsbatch` in chunks of 200) and `discovery` (process discovery into a `Profile`).
+//!   then `workitemsbatch` in chunks of 200) and `discovery` (process discovery into a `Profile`, the projects and teams of a collection).
 pub mod http;
 
 pub use adomap_core::azure_devops::{discovery, fetch, request, transport, wire};
@@ -12,7 +12,7 @@ pub use adomap_core::azure_devops::{discovery, fetch, request, transport, wire};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::domain::dto::{ProjectInfo, TeamInfo};
-use crate::domain::error::{AppError, ErrorCode};
+use crate::domain::error::AppError;
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::settings::{Connection, ProjectOverlay, Target};
 use crate::domain::work_item::Snapshot;
@@ -49,29 +49,23 @@ impl ProcessSource for AzureDevOpsSource {
 }
 
 impl ProjectSource for AzureDevOpsSource {
-    /// Not implemented yet (#9): project discovery comes with the Projects page.
     async fn list_projects(
         &self,
-        _connection: &Connection,
-        _auth: &dyn Authenticator,
+        connection: &Connection,
+        auth: &dyn Authenticator,
     ) -> Result<Vec<ProjectInfo>, AppError> {
-        Err(AppError::new(
-            ErrorCode::NotImplemented,
-            "Listing the projects of the collection is not available yet.",
-        ))
+        let transport = HttpTransport::new(&Target::collection(connection), auth)?;
+        discovery::list_projects(&transport).await
     }
 
-    /// Not implemented yet (#9).
     async fn list_teams(
         &self,
-        _connection: &Connection,
-        _project_id: &str,
-        _auth: &dyn Authenticator,
+        connection: &Connection,
+        project_id: &str,
+        auth: &dyn Authenticator,
     ) -> Result<Vec<TeamInfo>, AppError> {
-        Err(AppError::new(
-            ErrorCode::NotImplemented,
-            "Listing the teams of a project is not available yet.",
-        ))
+        let transport = HttpTransport::new(&Target::collection(connection), auth)?;
+        discovery::list_teams(&transport, project_id).await
     }
 }
 

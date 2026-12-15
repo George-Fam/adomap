@@ -1,6 +1,8 @@
 //! Process discovery (wave 1, `discovery` worker). Fallback chain: backlog configuration,
 //! type categories, levels inferred from parent links (`domain::infer`), then the closest
 //! preset. Each fallback and each mismatch becomes a `DetectionNote`; nothing is hard-coded.
+//! Also the projects of a collection with their process, and the teams of a project
+//! (`list_projects`, `list_teams`).
 //!
 //! Dependency links: every enabled work item link pair with the `dependency` topology is a
 //! candidate (a server has several, e.g. for test cases), and only the candidates that link at
@@ -12,9 +14,11 @@
 //! field roles, the `dependency` topology, the `workItemLink` usage and the WIQL link type pseudo-field.
 use std::collections::{BTreeMap, BTreeSet};
 
+use futures::{future, stream, StreamExt, TryStreamExt};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
+use crate::domain::dto::{ProjectInfo, TeamInfo};
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::infer::{check_levels, infer_levels, ParentPair};
 use crate::domain::profile::{
@@ -1054,6 +1058,173 @@ fn field_map(
         }
     }
     f
+}
+
+// ---- Projects and teams of the collection ----------------------------------------------------
+
+/// Page size for `projects` and `teams` (the server's default `$top` is 100).
+const LIST_PAGE: usize = 100;
+/// Most per-project requests in flight at once in `list_projects`.
+const LIST_CONCURRENCY: usize = 8;
+/// Most pages read from one list, so a server that ignores `$skip` cannot loop forever.
+const LIST_MAX_PAGES: usize = 100;
+/// Error code in the message of the 400 `ProjectDoesNotExistException` that `projects/{id}/teams`
+/// answers for a missing or hidden project (Server 25H2). The status mapping keeps the message.
+const PROJECT_MISSING: &str = "VS800075";
+
+/// Every page of a `{ count, value }` list under the collection, paged with `$top` and
+/// `$skip` (both work on Server 25H2, for projects and teams). The server also sends an
+/// `x-ms-continuationtoken` header (the next skip) on a partial page; it is not used:
+/// `Transport::get` returns the body only. Stops at a short page, or at a page that brings no
+/// new `key`.
+async fn get_all_pages<R: DeserializeOwned, T: Transport>(
+    transport: &T,
+    resource: &str,
+    key: impl Fn(&R) -> String,
+) -> Result<Vec<R>, AppError> {
+    let top = LIST_PAGE.to_string();
+    let mut seen = BTreeSet::new();
+    let mut all = Vec::new();
+    for page in 0..LIST_MAX_PAGES {
+        let skip = (page * LIST_PAGE).to_string();
+        let list: wire::List<R> = get_json(
+            transport,
+            &Scope::Collection,
+            resource,
+            &[("$top", &top), ("$skip", &skip)],
+        )
+        .await?;
+        let len = list.value.len();
+        let before = all.len();
+        for r in list.value {
+            if seen.insert(key(&r).to_ascii_lowercase()) {
+                all.push(r);
+            }
+        }
+        if len < LIST_PAGE || all.len() == before {
+            break;
+        }
+    }
+    Ok(all)
+}
+
+/// The projects of the collection (`GET {collection}/_apis/projects`, the server's default
+/// state filter: well-formed projects), each with its process, sorted by name. Ids are
+/// lowercase. The process comes from `projects/{id}?includeCapabilities=true`; it is left
+/// empty when that cannot be read or does not say. Network, TLS and authentication errors
+/// stop the listing.
+pub async fn list_projects<T: Transport>(transport: &T) -> Result<Vec<ProjectInfo>, AppError> {
+    let projects: Vec<wire::Project> =
+        get_all_pages(transport, "projects", |p: &wire::Project| p.id.clone()).await?;
+    let mut out: Vec<ProjectInfo> = stream::iter(projects)
+        .map(|p| async move {
+            let id = p.id.trim().to_ascii_lowercase();
+            let (process_template_id, process_name) = project_process(transport, &id).await?;
+            Ok::<_, AppError>(ProjectInfo {
+                id,
+                name: p.name,
+                process_template_id,
+                process_name,
+            })
+        })
+        .buffered(LIST_CONCURRENCY)
+        .try_collect()
+        .await?;
+    out.sort_by_key(|p| p.name.to_lowercase());
+    Ok(out)
+}
+
+/// (template type id lowercase, template name) of a project; empty strings when unknown.
+/// Checked on Server 25H2: `capabilities.processTemplate` gives both, an inherited process its
+/// own id, for a Reader too. There is no fallback: `projects/{id}/properties` is preview only
+/// there (400 at the app's api-version), and its `System.Process Template` named one process
+/// for every project.
+async fn project_process<T: Transport>(
+    transport: &T,
+    id: &str,
+) -> Result<(String, String), AppError> {
+    let resource = format!("projects/{}", encode_segment(id));
+    let Ok(p) = soft(get_json::<wire::Project, _>(
+        transport,
+        &Scope::Collection,
+        &resource,
+        &[("includeCapabilities", "true")],
+    ))
+    .await?
+    else {
+        return Ok((String::new(), String::new()));
+    };
+    let t = p.capabilities.and_then(|c| c.process_template);
+    Ok(t.map_or_else(Default::default, |t| {
+        (
+            t.template_type_id
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase(),
+            t.template_name.unwrap_or_default().trim().to_string(),
+        )
+    }))
+}
+
+/// The teams of a project (`GET {collection}/_apis/projects/{id}/teams`), sorted by name.
+/// The default team comes from `projects/{id}` (`defaultTeam`); when that cannot be read, no
+/// team is marked default. A missing or hidden project is `NotFound`: Server 25H2 answers the
+/// team list with 400 `ProjectDoesNotExistException` (VS800075), and `projects/{id}` with 404.
+pub async fn list_teams<T: Transport>(
+    transport: &T,
+    project_id: &str,
+) -> Result<Vec<TeamInfo>, AppError> {
+    if project_id.trim().is_empty() {
+        return Err(AppError::new(ErrorCode::InvalidInput, "No project is set."));
+    }
+    let project = encode_segment(project_id.trim());
+    let teams_resource = format!("projects/{project}/teams");
+    let project_resource = format!("projects/{project}");
+    // Both at once: the team list and the project (for its default team).
+    let (teams, default) = future::join(
+        get_all_pages(transport, &teams_resource, |t: &wire::Team| t.id.clone()),
+        soft(get_json::<wire::Project, _>(
+            transport,
+            &Scope::Collection,
+            &project_resource,
+            &[],
+        )),
+    )
+    .await;
+    let default = default?;
+    let teams: Vec<wire::Team> = teams.map_err(|e| {
+        // A 4xx refusal (not a parse failure) is "missing" when the server names the project
+        // error or the project itself answers 404.
+        let refused = e.code == ErrorCode::Unexpected && e.message.contains("(HTTP 4");
+        let missing = e.code == ErrorCode::NotFound
+            || (refused
+                && (e.message.contains(PROJECT_MISSING)
+                    || matches!(&default, Err(d) if d.code == ErrorCode::NotFound)));
+        if missing {
+            AppError::new(
+                ErrorCode::NotFound,
+                format!(
+                    "Project {} not found, or the account cannot see it.",
+                    project_id.trim()
+                ),
+            )
+        } else {
+            e
+        }
+    })?;
+    let default_id = default.ok().and_then(|p| p.default_team).map(|t| t.id);
+    let mut out: Vec<TeamInfo> = teams
+        .into_iter()
+        .map(|t| TeamInfo {
+            is_default: default_id
+                .as_deref()
+                .is_some_and(|d| d.eq_ignore_ascii_case(&t.id)),
+            id: t.id,
+            name: t.name,
+        })
+        .collect();
+    out.sort_by_key(|t| t.name.to_lowercase());
+    Ok(out)
 }
 
 #[cfg(test)]
