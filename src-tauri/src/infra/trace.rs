@@ -23,8 +23,12 @@
 //!   `<person-N>`, work item titles `<title-N>`. People are found generically (identity
 //!   objects: `displayName` with `uniqueName`, `descriptor` or `id`; strings shaped
 //!   `Name <domain\user>` or `Name <mail>`) and by the profile's person fields (`DataFields`);
-//!   titles by the profile's title field. A name seen once is also replaced wherever it
-//!   appears later in the session. Ids, states, types, paths and field reference names stay.
+//!   titles by the profile's title field. An identity's id and subject descriptor get the
+//!   person's placeholder too, so do descriptor keys anywhere, and subject descriptors
+//!   (`win.…`, `aad.…`, `vssgp.…`) and user SIDs (`S-1-5-21-…`) found by shape in any text.
+//!   A name, id or descriptor seen once is also replaced wherever it appears later in the
+//!   session (identity and avatar URLs, `_links`, query strings). Work item ids, states,
+//!   types, paths and field reference names stay.
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
@@ -60,10 +64,24 @@ const HIDDEN: [&str; 5] = [
 const CHALLENGES: [&str; 2] = ["www-authenticate", "proxy-authenticate"];
 /// Keys of an identity object that name a person.
 const IDENTITY_NAMES: [&str; 3] = ["displayName", "uniqueName", "mailAddress"];
+/// Keys of an identity object that identify a person without naming them: the identity id
+/// (a GUID) and the subject descriptor (`win.<base64 SID>` and the like). They get the
+/// person's placeholder, and so do the URLs that embed them (`url`, `imageUrl`, `_links`).
+const IDENTITY_IDS: [&str; 3] = ["id", "descriptor", "subjectDescriptor"];
 /// With `displayName`, any of these makes an object an identity.
 const IDENTITY_MARKS: [&str; 3] = ["uniqueName", "descriptor", "id"];
 /// Shorter names are not replaced in free text (too likely to hit ordinary words).
 const MIN_FREE_TEXT_NAME: usize = 3;
+/// Subject descriptor types: `<type>.<base64url>` is a person or group anywhere in a trace.
+const DESCRIPTOR_TYPES: [&str; 14] = [
+    "aad", "aadgp", "aadsp", "bnd", "cuid", "imp", "msa", "s2s", "svc", "ungrp", "unusr", "vss",
+    "vssgp", "win",
+];
+/// Shorter base64url parts after a descriptor type are not taken for a descriptor.
+const MIN_DESCRIPTOR_TAIL: usize = 16;
+/// Sub-authorities a SID needs to be replaced (`S-1-5-21-a-b-c-rid` has 7; well-known
+/// SIDs such as `S-1-5-18` have fewer and name nobody).
+const MIN_SID_PARTS: usize = 4;
 
 /// Whether diagnose mode is on right now.
 type Enabled = Box<dyn Fn() -> bool + Send + Sync>;
@@ -129,6 +147,19 @@ impl Placeholders {
             .entry(title.to_string())
             .or_insert_with(|| format!("<title-{n}>"))
             .clone()
+    }
+
+    /// Gives a placeholder to every subject descriptor and SID in `text` that has none yet,
+    /// so that `replace_known_people` replaces them too.
+    fn note_identity_tokens(&mut self, text: &str) {
+        let tokens = text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')))
+            .map(|t| t.trim_end_matches('.'));
+        for token in tokens {
+            if !self.people.contains_key(token) && is_identity_token(token) {
+                self.person(&[token]);
+            }
+        }
     }
 
     /// `text` with every known person name of at least `MIN_FREE_TEXT_NAME` characters
@@ -364,20 +395,64 @@ fn is_identity(map: &serde_json::Map<String, serde_json::Value>) -> bool {
     map.contains_key("displayName") && IDENTITY_MARKS.iter().any(|k| map.contains_key(*k))
 }
 
+/// A subject descriptor (`win.<base64url>`, `aad.…`, `vssgp.…`) or a user or domain SID
+/// (`S-1-5-21-…`, `S-1-12-1-…`).
+fn is_identity_token(token: &str) -> bool {
+    if let Some(parts) = token.strip_prefix("S-1-") {
+        let parts: Vec<&str> = parts.split('-').collect();
+        return parts.len() > MIN_SID_PARTS
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    }
+    let Some((kind, tail)) = token.split_once('.') else {
+        return false;
+    };
+    DESCRIPTOR_TYPES.contains(&kind.to_ascii_lowercase().as_str())
+        && tail.len() >= MIN_DESCRIPTOR_TAIL
+        && tail
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+/// A descriptor key (`descriptor`, `subjectDescriptor`, `identityDescriptor`): its value
+/// identifies a person or group even outside an identity object.
+fn is_descriptor_key(key: &str) -> bool {
+    key == "descriptor" || key.ends_with("Descriptor")
+}
+
+/// The forms an identity id or descriptor may take elsewhere in a trace: as is, and a GUID
+/// in lower and upper case. The all-zero GUID identifies nobody.
+fn id_forms(id: &str) -> Vec<String> {
+    let is_guid = id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    if is_guid && id.bytes().all(|b| matches!(b, b'0' | b'-')) {
+        return Vec::new();
+    }
+    let mut forms = vec![id.to_string()];
+    if is_guid {
+        forms.push(id.to_ascii_lowercase());
+        forms.push(id.to_ascii_uppercase());
+    }
+    forms
+}
+
 /// Replaces people and titles in a JSON value, in place. Keys, ids and other values stay.
 fn anonymize(value: &mut serde_json::Value, fields: &DataFields, ph: &mut Placeholders) {
     use serde_json::Value;
     match value {
         Value::Object(map) => {
             if is_identity(map) {
+                let text = |k: &&str| map.get(*k).and_then(Value::as_str);
                 let names: Vec<String> = IDENTITY_NAMES
                     .iter()
-                    .filter_map(|k| map.get(*k).and_then(Value::as_str).map(str::to_string))
+                    .filter_map(text)
+                    .map(str::to_string)
+                    .chain(IDENTITY_IDS.iter().filter_map(text).flat_map(id_forms))
                     .collect();
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 let placeholder = ph.person(&names);
-                for key in IDENTITY_NAMES {
-                    if let Some(v @ Value::String(_)) = map.get_mut(key) {
+                for key in IDENTITY_NAMES.iter().chain(&IDENTITY_IDS) {
+                    if let Some(v @ Value::String(_)) = map.get_mut(*key) {
                         *v = Value::String(placeholder.clone());
                     }
                 }
@@ -387,7 +462,9 @@ fn anonymize(value: &mut serde_json::Value, fields: &DataFields, ph: &mut Placeh
                     anonymize(v, fields, ph);
                     continue;
                 };
-                if fields.title.as_deref() == Some(key.as_str()) {
+                if is_descriptor_key(key) && !s.is_empty() && !s.starts_with("<person-") {
+                    *s = ph.person(&[s.as_str()]);
+                } else if fields.title.as_deref() == Some(key.as_str()) {
                     *s = ph.title(s);
                 } else if let Some(p) = person_in_string(s, fields.people.contains(key), ph) {
                     *s = p;
@@ -458,7 +535,10 @@ fn format_exchange(
     match x.body {
         None => out.push_str("body: not read\n"),
         Some(body) => {
+            // People before the cut, so that it never leaves half a name or descriptor.
             let text = clean(&body_text(body, x.fields, ph), sent);
+            ph.note_identity_tokens(&text);
+            let text = ph.replace_known_people(&text);
             let total = text.chars().count();
             let _ = writeln!(out, "body: {} bytes", body.len());
             out.extend(text.chars().take(MAX_BODY_CHARS));
@@ -473,8 +553,11 @@ fn format_exchange(
         }
     }
     // Header values and the request line too.
-    // A name seen anywhere in the session, wherever it appears now.
-    let out = ph.replace_known_people(&clean(&out, sent));
+    // A name, identity id or descriptor seen anywhere in the session, wherever it appears
+    // now; descriptors and SIDs also by their shape.
+    let out = clean(&out, sent);
+    ph.note_identity_tokens(&out);
+    let out = ph.replace_known_people(&out);
     // The server's host name in the URLs of bodies and headers.
     match x.url.host_str() {
         Some(host) if !host.is_empty() => replace_host(&out, host),
@@ -589,20 +672,30 @@ mod tests {
             title: Some("Custom.Heading".into()),
             people: vec!["System.AssignedTo".into(), "Custom.Owner".into()],
         };
+        // Synthetic identity: the descriptor is `win.` + base64url of a made-up SID
+        // (`S-1-5-21-1111111111-2222222222-3333333333-100100`).
         let first = r#"{"count":2,"value":[
-            {"id":101,"rev":3,"fields":{
+            {"id":101,"rev":3,"url":"https://tfs.example.test/DefaultCollection/0f0f0f0f-0000-4000-8000-000000000101/_apis/wit/workItems/101","fields":{
                 "System.WorkItemType":"User Story","System.State":"Active",
                 "System.AreaPath":"Atlas\\Web","Custom.Heading":"Synthetic launch plan",
                 "System.AssignedTo":{"displayName":"Riley Sample","uniqueName":"CORP\\rsample",
-                    "id":"0000-0001","descriptor":"win.synthetic","imageUrl":"https://tfs.example.test/_api/x?id=0000-0001"},
+                    "id":"5a5a5a5a-0000-4000-8000-00000000a001",
+                    "descriptor":"win.Uy0xLTUtMjEtMTExMTExMTExMS0yMjIyMjIyMjIyLTMzMzMzMzMzMzMtMTAwMTAw",
+                    "url":"https://tfs.example.test/DefaultCollection/_apis/Identities/5a5a5a5a-0000-4000-8000-00000000a001",
+                    "imageUrl":"https://tfs.example.test/DefaultCollection/_apis/GraphProfile/MemberAvatars/win.Uy0xLTUtMjEtMTExMTExMTExMS0yMjIyMjIyMjIyLTMzMzMzMzMzMzMtMTAwMTAw",
+                    "_links":{"avatar":{"href":"https://tfs.example.test/DefaultCollection/_apis/GraphProfile/MemberAvatars/win.Uy0xLTUtMjEtMTExMTExMTExMS0yMjIyMjIyMjIyLTMzMzMzMzMzMzMtMTAwMTAw"}}},
                 "System.CreatedBy":"Riley Sample <CORP\\rsample>",
                 "System.ChangedBy":"Casey Doe <casey.doe@example.test>",
                 "Custom.Owner":"Jordan Dummy",
-                "System.History":"Jordan Dummy asked Riley Sample"}},
+                "System.History":"Jordan Dummy asked Riley Sample, see S-1-5-21-1111111111-2222222222-3333333333-100200"}},
             {"id":102,"fields":{"Custom.Heading":"Synthetic launch plan",
                 "System.AssignedTo":{"displayName":"Morgan Example","id":null}}}]}"#;
+        // The same person by id only (upper case), by descriptor in a query string, and a
+        // group descriptor never seen in an identity object.
         let second = r#"{"value":[{"id":103,"fields":{"Custom.Heading":"Another synthetic title",
-            "System.AssignedTo":{"displayName":"Riley Sample","uniqueName":"CORP\\rsample","id":"0000-0001"}}}]}"#;
+            "System.AssignedTo":{"displayName":"Riley Sample","uniqueName":"CORP\\rsample","id":"5A5A5A5A-0000-4000-8000-00000000A001"},
+            "Custom.Link":"https://tfs.example.test/_apis/graph/users?subjectDescriptors=win.Uy0xLTUtMjEtMTExMTExMTExMS0yMjIyMjIyMjIyLTMzMzMzMzMzMzMtMTAwMTAw&x=1",
+            "Custom.Group":"vssgp.U3ludGhldGljR3JvdXBEZXNjcmlwdG9y"}}]}"#;
         let map = HeaderMap::new();
         let mut ph = Placeholders::default();
         let mut text = String::new();
@@ -627,6 +720,11 @@ mod tests {
             "casey.doe",
             "Jordan",
             "Morgan",
+            "Uy0xLTUtMjE",
+            "S-1-5-",
+            "5a5a5a5a",
+            "5A5A5A5A",
+            "U3ludGhldGlj",
         ] {
             assert!(!text.contains(gone), "{gone:?} in {text}");
         }
@@ -644,10 +742,17 @@ mod tests {
             "\"uniqueName\": \"<person-2>\"",
             "\"System.CreatedBy\": \"<person-2>\"",
             "\"System.ChangedBy\": \"<person-3>\"",
-            "\"System.History\": \"<person-1> asked <person-2>\"",
+            "\"System.History\": \"<person-1> asked <person-2>, see <person-5>\"",
             "\"displayName\": \"<person-4>\"",
-            "\"descriptor\": \"win.synthetic\"",
-            "\"id\": \"0000-0001\"",
+            "\"descriptor\": \"<person-2>\"",
+            "\"id\": \"<person-2>\"",
+            "\"url\": \"https://<server>/DefaultCollection/_apis/Identities/<person-2>\"",
+            "\"imageUrl\": \"https://<server>/DefaultCollection/_apis/GraphProfile/MemberAvatars/<person-2>\"",
+            "\"href\": \"https://<server>/DefaultCollection/_apis/GraphProfile/MemberAvatars/<person-2>\"",
+            "\"Custom.Link\": \"https://<server>/_apis/graph/users?subjectDescriptors=<person-2>&x=1\"",
+            "\"Custom.Group\": \"<person-6>\"",
+            // Work item ids and the project id in their URLs stay.
+            "/0f0f0f0f-0000-4000-8000-000000000101/_apis/wit/workItems/101\"",
         ] {
             assert!(text.contains(kept), "missing {kept:?} in {text}");
         }
