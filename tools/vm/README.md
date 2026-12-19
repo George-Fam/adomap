@@ -177,6 +177,28 @@ ado 'projects/00000000-0000-4000-8000-0000000000ff/teams?api-version=7.1'   # 40
 
 Review output before sharing (custom link names and server errors can name your organisation).
 
+## 7. Seed the edit history (clock steps)
+
+WIQL `ASOF` and `workitemsbatch` `asOf` answer from the server's revision stamps, which come from the server's own clock: a past `System.ChangedDate` set with `bypassRules` does not move them. `seed-history.sh` therefore replays the scenario's `revisions` into a **new** project (default `Meridian`, same process as `Atlas`) while stepping the guest's clock through the past dates. It **writes to the server and sets the guest's clock**: take a snapshot first.
+
+```sh
+virsh -c qemu:///system snapshot-create-as ado-test pre-timetravel --description "before clock-stepped seed"   # VM shut off
+virsh -c qemu:///system start ado-test
+tools/vm/seed-history.sh --ssh ~/vms/ado-test/ssh.sh \
+  --server-url https://ado-test.example.com/tfs/DefaultCollection \
+  --project Meridian --state-out ./history-state.json --confirm-test-server
+```
+
+- **Time sync:** the driver records the start types of `w32time` and `vmictimesync`, stops and disables both, and on exit (also on failure or Ctrl-C) sets the guest clock to the host's UTC time, restores both start types, starts `w32time` and forces a resync (`w32tm /resync /force`). It prints the guest-host difference. The VM has no QEMU guest agent and no other hypervisor time sync (`hypervclock` is a clock source, not a sync service).
+- **Dates:** every scenario date moves by one whole number of days, as the mock does, so the newest `changedDate` falls on the seed day (`Sprint 8` is current then). The shift is saved in the state file. Weekdays move with it (243 days on 2026-12-19: Mondays became Saturdays).
+- **Steps:** project setup (`Seed-Scenario.ps1 -SetupOnly -UseDefaultCredentials` on a renamed, shifted copy of the scenario) one day before the first revision, then one clock step per distinct revision date. A first revision creates the item, later ones set what they name. State changes also set `StateChangeDate`, `ActivatedDate` and `ClosedDate` to the revision date (`bypassRules` skips the rules that would). An item whose `changedDate` is later than its last revision gets a comment on that date. Links are added as soon as both items exist, and dated dependencies from their `added` date.
+- **Auth and TLS:** a PAT made at real time is not yet valid at a past server time, so the replay runs inside the guest with the admin's Windows sign-in (NTLM to the local server works over a key-based SSH session). The test CA and server certificate are not yet valid at past dates: `Seed-History.ps1 -PinnedCertThumbprint` accepts the HTTPS binding's certificate (read by the driver) when its only chain errors are time validity errors. Nothing else is accepted.
+- **SQL Server's clock:** the server stamps revisions with SQL Server's `GETUTCDATE()`, which kept the old time for a few seconds after a step while `SYSUTCDATETIME()` and the OS clock had moved (SQL Server 2025 Express). Without a wait, revisions got the date of an earlier step. `Seed-History.ps1` waits after each step until `GETUTCDATE()` is within a second of the OS clock (`-SqlInstance`, default `.\SQLEXPRESS`).
+- **Copying files:** the driver sends files as base64 chunks inside the command line and checks their SHA-256: a guest command that reads stdin to its end hangs, because Windows OpenSSH does not pass the end of stdin through.
+- **Re-run:** progress is saved after every step in `C:\seed-history\history-state.json`; a re-run resumes there and creates nothing twice. A run on a fresh project needs that file removed.
+- **Server stamps differ from the scenario:** a server revision is stamped up to about a second after the revision's date (several revisions at one date follow each other within seconds).
+- **Checked on 25H2 on 2026-12-19** (project `Meridian`, shift 243 days, Sprint 8 = 2026-12-12 to 2026-12-23): at 21 instants between revision dates, WIQL `ASOF` (project and Sprint 8 membership) and `workitemsbatch` `asOf` (state, points, iteration, blocking reason of all 59 items) matched the scenario's history; the final `StateChangeDate`, `ActivatedDate`, `ClosedDate` and `changedDate` matched the shifted scenario; the `S34` -> `S33` dependency appears in `asOf` relations from its `added` date. The server's own burndown (`_apis/work/iterations/<id>/chartimages/burndown`, `7.1-preview.1`) answers but stays empty: it plots Remaining Work on tasks, which the scenario has none of, and it leaves out weekends.
+
 <details>
 <summary>Server 25H2 quirks &amp; seeding notes</summary>
 

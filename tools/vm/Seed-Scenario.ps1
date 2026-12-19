@@ -17,9 +17,13 @@
   -TeamSettingsOnly is for a server seeded before the scenario had areas and teams: it
   creates what is missing up to the team settings, sets them, moves the items of the map
   file to their area, and creates no work item. It needs the map file.
+  -SetupOnly creates what is missing up to the team settings (iterations and areas
+  included), sets the team settings, and stops before the work items; the map guard does
+  not apply. Seed-History.ps1 uses it to set up a project before replaying the items.
   It refuses to run unless -ServerUrl is given and -ConfirmTestServer is set.
   The PAT is read from the environment variable named by -PatEnvVar (default
-  ADO_SEED_PAT). It is never printed or written to disk.
+  ADO_SEED_PAT). It is never printed or written to disk. -UseDefaultCredentials uses the
+  Windows sign-in of the current user instead (inside the server's guest), and needs no PAT.
 
   Run once against Azure DevOps Server 25H2 with api-version 7.1 (see README.md,
   section 8). Check the REST shapes again on another release.
@@ -45,6 +49,8 @@ param(
   [switch] $SkipAssignee,
   [switch] $SkipItems,
   [switch] $TeamSettingsOnly,
+  [switch] $SetupOnly,
+  [switch] $UseDefaultCredentials,
   [switch] $Force
 )
 
@@ -57,20 +63,23 @@ if ($ServerUrl -notmatch '^https?://[^/@\s]+(/.*)?$') {
   throw 'ServerUrl must be http(s)://host[/collection] with no credentials.'
 }
 $pat = [Environment]::GetEnvironmentVariable($PatEnvVar)
-if ([string]::IsNullOrWhiteSpace($pat)) {
+if (-not $UseDefaultCredentials -and [string]::IsNullOrWhiteSpace($pat)) {
   throw "Environment variable $PatEnvVar is empty. Set it to a PAT for the test server."
 }
 if (-not (Test-Path $ScenarioPath)) { throw "Scenario file not found: $ScenarioPath" }
 if ($TeamSettingsOnly -and -not (Test-Path $MapPath)) {
   throw "-TeamSettingsOnly needs the map file $MapPath of the earlier seed."
 }
-if ((Test-Path $MapPath) -and -not $Force -and -not $SkipItems -and -not $TeamSettingsOnly) {
+if ((Test-Path $MapPath) -and -not $Force -and -not $SkipItems -and -not $TeamSettingsOnly -and -not $SetupOnly) {
   throw "Map file $MapPath exists: this scenario was probably seeded already. Revert the VM snapshot, or pass -Force to create all work items again."
 }
 
 $base = $ServerUrl.TrimEnd('/')
-$basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes(':' + $pat))
-$headers = @{ Authorization = "Basic $basic" }
+$headers = @{}
+if (-not $UseDefaultCredentials) {
+  $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes(':' + $pat))
+  $headers = @{ Authorization = "Basic $basic" }
+}
 $pat = $null; $basic = $null
 
 $s = Get-Content $ScenarioPath -Raw | ConvertFrom-Json
@@ -81,6 +90,7 @@ function Invoke-Ado {
   $sep = if ($Url.Contains('?')) { '&' } else { '?' }
   $uri = "$Url${sep}api-version=$ApiVersion"
   $call = @{ Method = $Method; Uri = $uri; Headers = $headers; ContentType = $ContentType }
+  if ($UseDefaultCredentials) { $call.UseDefaultCredentials = $true }
   if ($null -ne $Body) { $call.Body = (ConvertTo-Json -InputObject $Body -Depth 20 -Compress) }
   try { Invoke-RestMethod @call }
   catch {
@@ -372,6 +382,11 @@ foreach ($tn in @($s.team) + @($otherTeams | ForEach-Object { $_.name })) {
     [void](Invoke-Ado POST "$tb/iterations" @{ id = $iterationIds[$p] })
   }
   Write-Host "$($t.name): sprints $($t.iterations -join ', '); areas $(($t.areas | ForEach-Object { $_.path }) -join ', ')"
+}
+
+if ($SetupOnly) {
+  Write-Host 'SetupOnly: no work items; map file not written.'
+  return
 }
 
 # -TeamSettingsOnly: a server seeded before areas and teams. Move the mapped items to their
