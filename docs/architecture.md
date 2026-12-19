@@ -60,13 +60,13 @@ A failure before the shell is up shows a redacted error in the page. The bridge 
 
 `refresh` (`fetch.rs`, the same in every host) reads one project as one team sees it. The team is the project's `team` setting; when it is empty, the project's default team.
 
-1. The team's area paths: `GET {project}/{team}/_apis/work/teamsettings/teamfieldvalues`. Each value becomes `[field] UNDER 'path'` (with sub-areas) or `[field] = 'path'` (without), joined with `OR`. The field comes from the server, usually `System.AreaPath`.
+1. The team's area paths: `GET {project}/{team}/_apis/work/teamsettings/teamfieldvalues`. Each value becomes `[field] UNDER 'path'` (with sub-areas) or `[field] = 'path'` (without), joined with `OR`. The field comes from the server, usually `System.AreaPath`. `UNDER` is used only when that field is the profile's area path field (see below); a team on another field gets `=` for every value. A team with more than 500 values, or one that would make the query longer than the 32K-character WIQL limit, is not filtered by area, and the snapshot carries a warning.
 2. A WIQL query: the profile's types, `AND` the team's area condition, `AND` the project overlay's area path and WIQL filter. Then `workitemsbatch` by 200.
 3. The team's sprints, as the columns: `GET {project}/{team}/_apis/work/teamsettings/iterations`, in the server's order. An item in another iteration goes to the Unplanned column.
 
 For the default team, both team settings requests omit the team segment. If the server refuses or does not know a team settings request (401, 403, 404, an older server), that part falls back to the project: every area, and the project's iteration tree (`wit/classificationnodes/Iterations`). The snapshot then carries a warning, and the refresh still succeeds.
 
-The overlay's area path uses the profile's area path field. A profile from 0.3 names none: the field then comes from the built-in preset the profile was loaded from, or else the first preset that names one. The saved profile is not changed.
+The overlay's area path, and the choice of `UNDER` above, use the profile's area path field. A profile from 0.3 names none: the field then comes from the built-in preset the profile was loaded from, or else the first preset that names one. The saved profile is not changed.
 
 ## Process discovery
 

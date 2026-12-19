@@ -44,8 +44,8 @@ pub async fn fetch_all<T: Transport>(
 ) -> Result<Snapshot, AppError> {
     let team = TeamScope::of(target);
     let mut warnings = Vec::new();
-    let areas = match team_areas(transport, &team.scope).await {
-        Ok(clause) => Some(clause),
+    let areas = match team_areas(transport, &team.scope, profile).await {
+        Ok(areas) => Some(areas),
         Err(e) if falls_back(&e) => {
             warnings.push(format!(
                 "The area paths of {} are unavailable ({}); showing the whole project's work items.",
@@ -55,7 +55,16 @@ pub async fn fetch_all<T: Transport>(
         }
         Err(e) => return Err(e),
     };
-    let ids = query_ids(transport, profile, overlay, areas.as_deref()).await?;
+    let mut query = build_wiql(profile, overlay, areas.as_ref().map(|a| a.clause.as_str()))?;
+    let too_long = query.as_ref().is_some_and(|q| q.len() > MAX_WIQL_CHARS);
+    if areas.is_some_and(|a| a.values > MAX_TEAM_AREAS || too_long) {
+        warnings.push(format!(
+            "{} has too many area paths to filter by; showing the whole project's work items.",
+            capitalized(&team.label)
+        ));
+        query = build_wiql(profile, overlay, None)?;
+    }
+    let ids = query_ids(transport, query).await?;
     let wire_items = fetch_batches(transport, &ids).await?;
     let (items, dependencies) = map_items(target, profile, overlay, &wire_items);
     // Items are the point of a refresh: missing iterations degrade the columns, not the fetch.
@@ -117,15 +126,45 @@ fn falls_back(e: &AppError) -> bool {
     )
 }
 
-/// The team's area paths as a WIQL condition (`team_area_clause`).
-async fn team_areas<T: Transport>(transport: &T, scope: &Scope) -> Result<String, AppError> {
-    let bytes = transport.get(scope, TEAM_FIELD_VALUES, &[]).await?;
-    team_area_clause(&decode(&bytes, TEAM_FIELD_VALUES)?)
+/// Microsoft documents a 32K-character limit on WIQL text; stay under it.
+const MAX_WIQL_CHARS: usize = 32_000;
+/// More team field values than this are not sent as a filter (a query of hundreds of `OR`s
+/// is slow on the server even under the length limit).
+const MAX_TEAM_AREAS: usize = 500;
+
+/// The team's area condition and how many values it holds.
+struct TeamAreas {
+    clause: String,
+    values: usize,
 }
 
-/// `([field] UNDER 'a' OR [field] = 'b')`: `UNDER` for a value that includes its children.
-/// The field reference comes from the server and is checked like a profile's (no brackets).
-fn team_area_clause(team: &TeamFieldValues) -> Result<String, AppError> {
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+/// The team's area paths as a WIQL condition (`team_area_clause`).
+async fn team_areas<T: Transport>(
+    transport: &T,
+    scope: &Scope,
+    profile: &Profile,
+) -> Result<TeamAreas, AppError> {
+    let bytes = transport.get(scope, TEAM_FIELD_VALUES, &[]).await?;
+    let team: TeamFieldValues = decode(&bytes, TEAM_FIELD_VALUES)?;
+    Ok(TeamAreas {
+        clause: team_area_clause(&team, area_field(profile).as_deref())?,
+        values: team.values.len(),
+    })
+}
+
+/// `([field] UNDER 'a' OR [field] = 'b')`: `UNDER` for a value that includes its children,
+/// but only when the team field is the area path field the fetch uses (`area_field`), as
+/// `UNDER` works on tree paths only. Another team field (a custom one) gets `=` for every
+/// value. The field reference comes from the server and is checked like a profile's (no
+/// brackets).
+fn team_area_clause(team: &TeamFieldValues, area_field: Option<&str>) -> Result<String, AppError> {
     let server = |m: &str| AppError::new(ErrorCode::Server, m);
     let name = team
         .field
@@ -136,11 +175,16 @@ fn team_area_clause(team: &TeamFieldValues) -> Result<String, AppError> {
     if team.values.is_empty() {
         return Err(server("the team has no area paths"));
     }
+    let is_tree = area_field.is_some_and(|a| a.eq_ignore_ascii_case(&name.reference_name));
     let terms: Vec<String> = team
         .values
         .iter()
         .map(|v| {
-            let op = if v.include_children { "UNDER" } else { "=" };
+            let op = if v.include_children && is_tree {
+                "UNDER"
+            } else {
+                "="
+            };
             format!("{field} {op} {}", wiql_quote(&v.value))
         })
         .collect();
@@ -309,13 +353,12 @@ fn query_too_large(e: AppError) -> AppError {
     )
 }
 
+/// The ids `query` (from `build_wiql`) returns; none without a query.
 async fn query_ids<T: Transport>(
     transport: &T,
-    profile: &Profile,
-    overlay: &ProjectOverlay,
-    team_areas: Option<&str>,
+    query: Option<String>,
 ) -> Result<Vec<u32>, AppError> {
-    let Some(query) = build_wiql(profile, overlay, team_areas)? else {
+    let Some(query) = query else {
         return Ok(Vec::new());
     };
     let resp = wiql::query(transport, query)
@@ -537,6 +580,7 @@ mod tests {
 
     use super::*;
     use crate::azure_devops::transport::PostEndpoint;
+    use crate::azure_devops::wire::{FieldRef, TeamFieldValue};
     use crate::domain::profile::{DependencyLink, Level, LinkMap, StateDef, TypeDef};
     use crate::domain::settings::Connection;
     use crate::presets;
@@ -975,7 +1019,7 @@ mod tests {
     fn team_areas_and_sprints_scope_the_fetch() {
         let mut f = Fake::new(&[], |_| json!({ "value": [] }));
         f.team_fields = body(json!({
-            "field": { "referenceName": "T.Area" },
+            "field": { "referenceName": "F.Area" },
             "defaultValue": "Atlas\\Web",
             "values": [
                 { "value": "Atlas\\Web", "includeChildren": true },
@@ -992,7 +1036,7 @@ mod tests {
         let snap = try_run(&f, &target, &profile()).unwrap();
         assert!(snap.warnings.is_empty(), "{:?}", snap.warnings);
         assert!(f.wiql_text().ends_with(
-            r"IN ('Big', 'O''Neil') AND ([T.Area] UNDER 'Atlas\Web' OR [T.Area] = 'Atlas\O''Neil')"
+            r"IN ('Big', 'O''Neil') AND ([F.Area] UNDER 'Atlas\Web' OR [F.Area] = 'Atlas\O''Neil')"
         ));
         // The team's order is kept; a node path is converted to item form.
         let got: Vec<(&str, &str, Option<&str>)> = snap
@@ -1015,6 +1059,68 @@ mod tests {
                 (team, TEAM_ITERATIONS.to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn team_field_other_than_the_area_path_is_matched_exactly() {
+        let team = |field: &str| TeamFieldValues {
+            field: Some(FieldRef {
+                reference_name: field.into(),
+            }),
+            values: vec![
+                TeamFieldValue {
+                    value: "Web".into(),
+                    include_children: true,
+                },
+                TeamFieldValue {
+                    value: "Ops".into(),
+                    include_children: false,
+                },
+            ],
+        };
+        assert_eq!(
+            team_area_clause(&team("C.Team"), Some("F.Area")).unwrap(),
+            "([C.Team] = 'Web' OR [C.Team] = 'Ops')"
+        );
+        assert_eq!(
+            team_area_clause(&team("f.area"), Some("F.Area")).unwrap(),
+            "([f.area] UNDER 'Web' OR [f.area] = 'Ops')"
+        );
+        assert_eq!(
+            team_area_clause(&team("F.Area"), None).unwrap(),
+            "([F.Area] = 'Web' OR [F.Area] = 'Ops')"
+        );
+    }
+
+    #[test]
+    fn too_many_team_areas_are_not_sent() {
+        let values = |n: usize, len: usize| -> Vec<Value> {
+            (0..n)
+                .map(|i| json!({ "value": format!("Atlas\\{i:0len$}"), "includeChildren": true }))
+                .collect()
+        };
+        // Too many values, or few values making the query longer than the WIQL limit.
+        for vs in [values(MAX_TEAM_AREAS + 1, 1), values(4, MAX_WIQL_CHARS / 4)] {
+            let mut f = Fake::new(&[], |_| json!({ "value": [] }));
+            f.team_fields = body(json!({ "field": { "referenceName": "F.Area" }, "values": vs }));
+            f.team_iterations = body(json!({ "value": [] }));
+            let snap = run(&f, &profile());
+            assert_eq!(
+                snap.warnings,
+                vec![
+                    "The default team has too many area paths to filter by; showing the whole \
+                     project's work items."
+                ]
+            );
+            assert!(f.wiql_text().ends_with("IN ('Big', 'O''Neil')"));
+        }
+        // At the bound, the condition is sent.
+        let mut f = Fake::new(&[], |_| json!({ "value": [] }));
+        let vs = values(MAX_TEAM_AREAS, 1);
+        f.team_fields = body(json!({ "field": { "referenceName": "F.Area" }, "values": vs }));
+        f.team_iterations = body(json!({ "value": [] }));
+        assert!(run(&f, &profile()).warnings.is_empty());
+        assert!(f.wiql_text().contains("[F.Area] UNDER 'Atlas\\499'"));
     }
 
     #[test]
