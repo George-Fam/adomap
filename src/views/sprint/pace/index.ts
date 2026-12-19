@@ -61,6 +61,7 @@ export function renderPace(container: HTMLElement, ctx: PaceContext, charts = CH
     }
     for (const chart of charts) {
       const { region, host } = chartRegion(`pace-${chart.id}`, chart.title);
+      if (chart.wide) region.classList.add('pace-wide');
       body.append(region);
       views.push(chart.render(host, ctx));
     }

@@ -170,6 +170,9 @@
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--surface);
+  /* The two-column rule below follows the panel's width, not the window's: in Azure DevOps the
+     extension frame is narrower than the browser window. */
+  container-type: inline-size;
 }
 .pace-summary {
   cursor: pointer;
@@ -184,6 +187,19 @@
   gap: 1rem;
   padding: 0.75rem;
 }
+/* Two columns on a wide panel, each at least about 475 px; charts marked wide span both. 1000 px
+   leaves room in the extension's frame (about 1175 px, so a panel of about 1130 px). Without
+   container queries (Chromium and WebView2 before 105, WebKit before Safari 16), one column. */
+@container (min-width: 1000px) {
+  .pace-body {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 1.5rem;
+  }
+  .pace-body > .pace-wide,
+  .pace-body > .pace-empty {
+    grid-column: 1 / -1;
+  }
+}
 .pace-empty {
   margin: 0;
 }
@@ -195,7 +211,7 @@
   margin: 0;
 }
 .pace-forecast-line {
-  margin: 0 0 0.5rem;
+  margin: 0.5rem 0 0;
   font-size: 0.8125rem;
 }
 .chart-bar-running {

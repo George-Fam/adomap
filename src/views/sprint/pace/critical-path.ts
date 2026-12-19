@@ -92,6 +92,7 @@ export function sequentialDays(chain: readonly WorkItem[], median: number, now: 
 export const criticalPath: PaceChart = {
   id: 'critical-path',
   title: 'Critical path',
+  wide: true,
   render(host, ctx) {
     if (!ctx.usePoints) return note(host, 'Critical path needs story points; this profile has no points field.');
     const { model, profile, asOf } = ctx.view;

@@ -140,6 +140,7 @@ function dayLabel(d: Date): string {
 export const burndown: PaceChart = {
   id: 'sprint-burndown',
   title: 'Sprint burndown',
+  wide: true,
   render(host, ctx) {
     if (!ctx.usePoints) return note(host, 'The burndown needs story points; this profile has no points field.');
     const col = ctx.view.model.columns[ctx.sprint];
