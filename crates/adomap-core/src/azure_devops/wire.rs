@@ -246,18 +246,52 @@ pub struct NodeAttributes {
     pub start_date: Option<String>,
     #[serde(default)]
     pub finish_date: Option<String>,
+    /// `past`, `current` or `future`: team iterations only.
+    #[serde(default)]
+    pub time_frame: Option<String>,
 }
 
 /// One entry of `GET {project}/{team}/_apis/work/teamsettings/iterations` (a `List`): a sprint
 /// the team selected (read for a named team only).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct TeamIteration {
+    /// The iteration's GUID, for `teamdaysoff`.
+    #[serde(default)]
+    pub id: Option<String>,
     pub name: String,
     /// Item form, e.g. `Atlas\Sprint 1` (no structure segment, unlike classification nodes).
     pub path: String,
-    /// `startDate`, `finishDate` (and `timeFrame`, ignored); dates may be null.
+    /// `startDate`, `finishDate` and `timeFrame`; dates may be null.
     #[serde(default)]
     pub attributes: Option<NodeAttributes>,
+}
+
+/// `GET {project}/{team}/_apis/work/teamsettings` (the default team's without `{team}`). Not a
+/// `List`. Only `workingDays` is read: day names (`"monday"`), kept raw here so an unknown
+/// value or form is skipped, not an error (`fetch::weekday`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSetting {
+    #[serde(default)]
+    pub working_days: Vec<Value>,
+}
+
+/// `GET {project}/{team}/_apis/work/teamsettings/iterations/{iterationId}/teamdaysoff`. Not a
+/// `List`. Each range is whole days at UTC midnight, both ends included (Microsoft's example
+/// sets 14 to 15 March for a weekend).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamDaysOff {
+    #[serde(default)]
+    pub days_off: Vec<DateRange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DateRange {
+    #[serde(default)]
+    pub start: Option<String>,
+    #[serde(default)]
+    pub end: Option<String>,
 }
 
 /// `GET {project}/{team}/_apis/work/teamsettings/teamfieldvalues`. Not a `List`. The team

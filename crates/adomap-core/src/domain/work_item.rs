@@ -88,4 +88,67 @@ pub struct Snapshot {
     /// Problems that did not stop the refresh (e.g. iterations unavailable), for display.
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// The team's working days and days off. `None` when the server gave none (or refused
+    /// them): then every day counts as a working day.
+    #[serde(default)]
+    pub calendar: Option<TeamCalendar>,
+}
+
+/// A day of the week, as Azure DevOps team settings name it (`workingDays`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Weekday {
+    Sunday,
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+}
+
+impl Weekday {
+    /// Sunday first, as JavaScript's `Date.getDay()` and .NET's `DayOfWeek` number them.
+    pub const ALL: [Weekday; 7] = [
+        Weekday::Sunday,
+        Weekday::Monday,
+        Weekday::Tuesday,
+        Weekday::Wednesday,
+        Weekday::Thursday,
+        Weekday::Friday,
+        Weekday::Saturday,
+    ];
+
+    /// Lower-case English name, as serialized.
+    pub fn name(self) -> &'static str {
+        match self {
+            Weekday::Sunday => "sunday",
+            Weekday::Monday => "monday",
+            Weekday::Tuesday => "tuesday",
+            Weekday::Wednesday => "wednesday",
+            Weekday::Thursday => "thursday",
+            Weekday::Friday => "friday",
+            Weekday::Saturday => "saturday",
+        }
+    }
+}
+
+/// Whole calendar days, both ends included, as `YYYY-MM-DD` (the date part the server gives,
+/// never converted to a time zone).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DayRange {
+    pub start: String,
+    pub end: String,
+}
+
+/// When the team works: its working days of the week (team settings) and the team days off of
+/// its sprints. Read from the server, never assumed.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+pub struct TeamCalendar {
+    /// Days of the week the team works, Sunday first, never empty.
+    pub working_days: Vec<Weekday>,
+    /// Team days off of the team's sprints (not each member's). Empty when there are none or
+    /// they could not be read (`Snapshot::warnings` says which).
+    #[serde(default)]
+    pub days_off: Vec<DayRange>,
 }

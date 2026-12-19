@@ -293,7 +293,16 @@ export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Wo
     const l = links(model);
     const cards = cardRows(model).map((r) => r.item);
     const readySet = new Set(cards.filter((c) => isReady(c.id, l, byId)).map((c) => c.id));
-    ctx = { model, profile, byId, links: l, ready: readySet, asOf: asOfDate(snapshot.items, fetchedAt) };
+    ctx = {
+      model,
+      profile,
+      byId,
+      links: l,
+      ready: readySet,
+      asOf: asOfDate(snapshot.items, fetchedAt),
+      // Absent from a snapshot cached by an older version (the extension's, say).
+      calendar: snapshot.calendar ?? null,
+    };
     fillLevels(profile, model.groupLevel, model.cardLevel);
     renderPriorities(cards, profile);
     renderTotals(cards);
