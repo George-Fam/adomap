@@ -4,6 +4,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::domain::dto::{AppSnapshot, ProjectInfo, Refreshed, SettingsForm, TeamInfo};
 use crate::domain::error::{AppError, ErrorCode};
+use crate::domain::history::{HistoryRequest, HistoryResult};
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::settings::ProjectOverlay;
 use crate::services::trace_file::TraceFile;
@@ -17,6 +18,16 @@ pub fn get_state(app: State<'_, App>) -> AppSnapshot {
 #[tauri::command]
 pub async fn refresh(app: State<'_, App>) -> Result<Refreshed, AppError> {
     app.refresh().await
+}
+
+/// History snapshots of the active project, for the pace charts. Read-only: WIQL `ASOF` and
+/// `workitemsbatch` `asOf`; past instants come from the cache.
+#[tauri::command]
+pub async fn history(
+    request: HistoryRequest,
+    app: State<'_, App>,
+) -> Result<HistoryResult, AppError> {
+    app.history(request).await
 }
 
 #[tauri::command]

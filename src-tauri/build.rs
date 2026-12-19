@@ -1,6 +1,7 @@
 const COMMANDS: &[&str] = &[
     "get_state",
     "refresh",
+    "history",
     "save_settings",
     "learn_project",
     "detect_profile",

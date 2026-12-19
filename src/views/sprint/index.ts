@@ -16,6 +16,8 @@ import {
   type Summary,
 } from './model';
 import { h } from '../shared/dom';
+import { renderPace, sharedHistory } from './pace';
+import type { PaceChartView } from './pace/types';
 import { isoDay, plural } from '../shared/format';
 
 const LABEL: Record<Bucket, string> = {
@@ -56,6 +58,9 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
     );
 
   let chosen: number | null = defaultSprint(model.columns, ctx.asOf, openIn());
+  /** History answers shared by the pace charts until the next data update rebuilds the view. */
+  const history = sharedHistory(actions.loadHistory);
+  let pace: PaceChartView | null = null;
 
   const root = h('div', { class: 'sprint-root' });
   container.replaceChildren(root);
@@ -100,6 +105,8 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
   }
 
   function render(): void {
+    pace?.destroy();
+    pace = null;
     root.replaceChildren();
     if (chosen === null) {
       root.append(h('p', { class: 'sprint-empty' }, 'No iterations in this project.'));
@@ -178,6 +185,9 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
     tile('Committed', com, 'sprint-tile-committed');
     for (const b of BUCKETS) tile(LABEL[b], sum[b], `sprint-tile-${b}`);
     root.append(tiles);
+
+    // Pace charts.
+    pace = renderPace(root, { view: ctx, sprint: cur, usePoints, visible, actions, history });
 
     // Groups.
     const gsec = h('section', { class: 'sprint-section' });
@@ -294,6 +304,8 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
       }
     },
     destroy() {
+      pace?.destroy();
+      pace = null;
       root.replaceChildren();
     },
   };

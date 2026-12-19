@@ -193,3 +193,29 @@
 .sprint-plan-over {
   color: var(--crit);
 }
+.pace {
+  margin-bottom: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+.pace-summary {
+  cursor: pointer;
+  padding: 0.5rem 0.75rem;
+  font-weight: 600;
+}
+.pace[open] > .pace-summary {
+  border-bottom: 1px solid var(--line);
+}
+.pace-body {
+  display: grid;
+  gap: 1rem;
+  padding: 0.75rem;
+}
+.pace-empty {
+  margin: 0;
+}
+.chart-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.875rem;
+}

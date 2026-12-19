@@ -1,0 +1,44 @@
+import type { AppError } from '../../../api/generated/AppError';
+import type { HistoryRequest } from '../../../api/generated/HistoryRequest';
+import type { HistoryResult } from '../../../api/generated/HistoryResult';
+import type { ViewActions, ViewContext } from '../../contract';
+
+/** What a pace chart gets from the Sprint view. Rebuilt on each render of the view. */
+export interface PaceContext {
+  /** The workspace's context: model (columns are the sprints), profile, items, links, `asOf`. */
+  view: ViewContext;
+  /** The selected sprint: an index into `view.model.columns`. */
+  sprint: number;
+  /** Story points when the profile names a points field, else item counts. */
+  usePoints: boolean;
+  /** The Sprint view's current filters (search, status, priority...). */
+  visible: (id: number) => boolean;
+  /** Select a card or open it on the server. */
+  actions: Pick<ViewActions, 'select' | 'openItem'>;
+  /**
+   * History snapshots of the active project (`Client.history`), or the failure; never rejects.
+   * Answers to the same request are shared for the life of the Sprint view (until the next data
+   * update), so charts may ask for what they need without coordinating.
+   */
+  history(request: HistoryRequest): Promise<HistoryResult | AppError>;
+}
+
+/** A rendered chart. */
+export interface PaceChartView {
+  /** Remove listeners and timers; ignore history answers that arrive later. */
+  destroy(): void;
+}
+
+/**
+ * One chart of the Pace panel: a file in `views/sprint/pace/`, listed once in `CHARTS`
+ * (`pace/index.ts`). The panel gives it a titled region and renders it only while the panel is
+ * open.
+ */
+export interface PaceChart {
+  /** Stable id, lowercase with dashes (`sprint-burndown`): the region's DOM id and test hook. */
+  id: string;
+  /** Shown as the region's heading. */
+  title: string;
+  /** Draws into `container` (empty, owned by the chart until `destroy`). May load history first. */
+  render(container: HTMLElement, ctx: PaceContext): PaceChartView;
+}

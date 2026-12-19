@@ -7,10 +7,12 @@
 //! - `wire`: REST bodies. `fetch`: WIQL (IDs only) then `workitemsbatch` in chunks of 200.
 //! - `wiql`: the WIQL query, the `workitemsbatch` loop and response decoding, for both.
 //! - `discovery`: process discovery into a `Profile`.
+//! - `history`: the items matched at past instants (WIQL `ASOF`, `workitemsbatch` `asOf`).
 //! - `extension_data`: read-only access to the web extension's shared profiles (extension data).
 pub mod discovery;
 pub mod extension_data;
 pub mod fetch;
+pub mod history;
 pub mod request;
 pub mod transport;
 pub mod wiql;

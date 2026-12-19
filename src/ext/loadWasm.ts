@@ -1,5 +1,6 @@
 import init, {
   detect_profile,
+  fetch_history,
   fetch_snapshot,
   list_presets,
   list_projects,
@@ -20,5 +21,5 @@ export async function loadBridge(): Promise<WasmBridge> {
   const res = await fetch(wasmUrl);
   if (!res.ok) throw new Error(`The module could not be downloaded (HTTP ${res.status}).`);
   await init({ module_or_path: await res.arrayBuffer() });
-  return { list_presets, validate_profile, detect_profile, fetch_snapshot, list_projects, list_teams };
+  return { list_presets, validate_profile, detect_profile, fetch_snapshot, fetch_history, list_projects, list_teams };
 }

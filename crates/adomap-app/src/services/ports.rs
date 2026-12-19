@@ -4,6 +4,7 @@ use std::future::Future;
 use crate::domain::cache::Cache;
 use crate::domain::dto::{ProjectInfo, TeamInfo};
 use crate::domain::error::AppError;
+use crate::domain::history::{HistoryRequest, HistoryResult};
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::secret::Secret;
 use crate::domain::settings::{Connection, ProjectOverlay, Settings, Target};
@@ -21,6 +22,22 @@ pub trait WorkItemSource {
         overlay: &ProjectOverlay,
         auth: &dyn Authenticator,
     ) -> impl Future<Output = Result<Snapshot, AppError>> + Send;
+}
+
+/// Where history snapshots come from (pace charts). Same scope as `WorkItemSource::fetch_all`.
+pub trait HistorySource {
+    /// The items `fetch_all` would select at each instant of `request` that is not in the
+    /// future, with their values then (`adomap_core::azure_devops::history::fetch_history`).
+    /// Fetches every instant it is given: the caller keeps the past ones (`HistoryCache`)
+    /// and asks only for the others.
+    fn fetch_history(
+        &self,
+        target: &Target,
+        profile: &Profile,
+        overlay: &ProjectOverlay,
+        request: &HistoryRequest,
+        auth: &dyn Authenticator,
+    ) -> impl Future<Output = Result<HistoryResult, AppError>> + Send;
 }
 
 /// Builds a profile from what the server says about a project's process (on demand only).

@@ -218,6 +218,30 @@ pub async fn fetch_snapshot(
     .map_err(JsValue::from)
 }
 
+/// History snapshots of the active project of `settings_json` (a `Settings`; its overlay
+/// applies) with `profile_json` (a `Profile`), for `request_json` (a `HistoryRequest`).
+/// Resolves to `HistoryResult` JSON; rejects with `AppError` JSON.
+#[wasm_bindgen(unchecked_return_type = "string")]
+pub async fn fetch_history(
+    settings_json: String,
+    profile_json: String,
+    request_json: String,
+    #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
+) -> Result<JsValue, JsValue> {
+    let origin = page_origin()?;
+    api::fetch_history(
+        &settings_json,
+        &profile_json,
+        &request_json,
+        BrowserBackend { get_token },
+        page(&origin),
+        now,
+    )
+    .await
+    .map(JsValue::from)
+    .map_err(JsValue::from)
+}
+
 /// The projects of the collection of `settings_json` (a `Settings`; no project needed).
 /// Resolves to a JSON array of `ProjectInfo`; rejects with `AppError` JSON.
 #[wasm_bindgen(unchecked_return_type = "string")]

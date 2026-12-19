@@ -1,9 +1,10 @@
 //! The entry points behind the `wasm-bindgen` exports, independent of the browser: JSON in,
 //! JSON out, errors as the JSON of an `AppError`. Each calls the same core function as the
 //! desktop app (`discovery::detect`, `discovery::list_projects`, `discovery::list_teams`,
-//! `fetch::fetch_all`, `presets::builtin`).
-use adomap_core::azure_devops::{discovery, fetch};
+//! `fetch::fetch_all`, `history::fetch_history`, `presets::builtin`).
+use adomap_core::azure_devops::{discovery, fetch, history};
 use adomap_core::domain::error::{AppError, ErrorCode};
+use adomap_core::domain::history::HistoryRequest;
 use adomap_core::domain::profile::Profile;
 use adomap_core::domain::settings::{ProjectOverlay, Settings, Target};
 use adomap_core::presets;
@@ -100,6 +101,32 @@ pub async fn fetch_snapshot<B: Backend>(
         let profile: Profile = parse(profile_json, "The profile is not valid")?;
         let transport = FetchTransport::new(&target, backend, page)?;
         to_json(&fetch::fetch_all(&transport, &target, &profile, &overlay).await?)
+    }
+    .await
+    .map_err(|e| error_json(&e))
+}
+
+/// History snapshots of the active project with `profile`, for `request_json` (a
+/// `HistoryRequest`); returns the `HistoryResult` JSON, the shape the desktop `history` command
+/// returns. No cache here: the extension's client keeps the snapshots marked `past`.
+/// `now`: Unix seconds.
+pub async fn fetch_history<B: Backend>(
+    settings_json: &str,
+    profile_json: &str,
+    request_json: &str,
+    backend: B,
+    page: PageOrigin<'_>,
+    now: impl FnOnce() -> u64,
+) -> Result<String, String> {
+    async {
+        let (target, overlay) = active_project(settings_json)?;
+        let profile: Profile = parse(profile_json, "The profile is not valid")?;
+        let request: HistoryRequest = parse(request_json, "The history request is not valid")?;
+        let transport = FetchTransport::new(&target, backend, page)?;
+        to_json(
+            &history::fetch_history(&transport, &target, &profile, &overlay, &request, now())
+                .await?,
+        )
     }
     .await
     .map_err(|e| error_json(&e))

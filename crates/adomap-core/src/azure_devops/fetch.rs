@@ -434,6 +434,7 @@ async fn fetch_batches<T: Transport>(
         expand: Some("Relations".into()),
         fields: None,
         error_policy: "Omit".into(),
+        as_of: None,
     })
     .await
 }
@@ -582,6 +583,7 @@ fn map_items(
             external_owner: f.external_owner.as_ref().and_then(|n| assignee(w, n)),
             changed: opt_str(w, f.changed_date.as_ref()),
             state_changed: opt_str(w, f.state_change_date.as_ref()),
+            activated: opt_str(w, f.activated_date.as_ref()),
             closed: opt_str(w, f.closed_date.as_ref()),
             target: opt_str(w, f.target_date.as_ref()),
             rank: opt_f64(w, f.backlog_rank.as_ref()),

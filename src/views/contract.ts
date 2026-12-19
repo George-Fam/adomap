@@ -1,3 +1,6 @@
+import type { AppError } from '../api/generated/AppError';
+import type { HistoryRequest } from '../api/generated/HistoryRequest';
+import type { HistoryResult } from '../api/generated/HistoryResult';
 import type { Profile } from '../api/generated/Profile';
 import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapModel } from '../domain/mapModel';
@@ -30,6 +33,11 @@ export interface ViewActions {
   openItem(id: number): void;
   /** Collapse or expand a map row. `null` is the "Ungrouped" row. */
   toggleGroup(groupId: number | null): void;
+  /**
+   * History snapshots of the active project (`Client.history`), or the failure. Never rejects. The
+   * host caches past instants, so asking again is cheap.
+   */
+  loadHistory(request: HistoryRequest): Promise<HistoryResult | AppError>;
 }
 
 /** A rendered content view. Filtering and selection must not rebuild the DOM. */

@@ -2,6 +2,8 @@ import { appError, toAppError, type Client } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Detection } from '../api/generated/Detection';
+import type { HistoryRequest } from '../api/generated/HistoryRequest';
+import type { HistoryResult } from '../api/generated/HistoryResult';
 import type { Profile } from '../api/generated/Profile';
 import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
@@ -14,6 +16,7 @@ import type { Theme } from '../api/generated/Theme';
 import {
   bridgeError,
   isDetection,
+  isHistoryResult,
   isProfileList,
   isProjectList,
   isSnapshot,
@@ -294,6 +297,18 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       data = snap;
       fetchedAt = Math.floor(now() / 1000);
       return { data: snap, fetched_at: fetchedAt };
+    },
+
+    // WORKER (history, extension): keep the snapshots marked `past` in memory for this page load,
+    // keyed by (request.iteration, instant), ask the bridge only for the others, drop them when
+    // the profile, overlay or team changes, and answer in request order. Until then: no cache.
+    async history(request: HistoryRequest): Promise<HistoryResult> {
+      const stored = profiles.current();
+      if (!stored) throw appError('no_profile', 'No process profile yet.');
+      const s = JSON.stringify(settings());
+      const p = JSON.stringify(stored.profile);
+      const r = JSON.stringify(request);
+      return bridgeCall(() => bridge.fetch_history(s, p, r, getToken), isHistoryResult, 'history');
     },
 
     async saveSettings(form: SettingsForm) {

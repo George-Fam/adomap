@@ -1,6 +1,8 @@
 import type { AppError } from './generated/AppError';
 import type { AppSnapshot } from './generated/AppSnapshot';
 import type { Detection } from './generated/Detection';
+import type { HistoryRequest } from './generated/HistoryRequest';
+import type { HistoryResult } from './generated/HistoryResult';
 import type { Profile } from './generated/Profile';
 import type { ProjectInfo } from './generated/ProjectInfo';
 import type { ProjectOverlay } from './generated/ProjectOverlay';
@@ -18,6 +20,13 @@ import type { SettingsForm } from './generated/SettingsForm';
 export interface Client {
   getState(): Promise<AppSnapshot>;
   refresh(): Promise<Refreshed>;
+  /**
+   * History snapshots of the active project (pace charts): the items its profile, overlay and team
+   * matched at each requested instant, with their values then. Read-only (WIQL `ASOF`,
+   * `workitemsbatch` `asOf`). Past instants are cached by the host; instants in the future are
+   * listed in `future`, not fetched.
+   */
+  history(request: HistoryRequest): Promise<HistoryResult>;
   saveSettings(form: SettingsForm): Promise<AppSnapshot>;
   /**
    * Learns the active project's GUID and process with one lookup while either is unknown, and

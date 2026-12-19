@@ -170,6 +170,10 @@ pub struct FieldMap {
     /// Date of the last state change.
     #[serde(default)]
     pub state_change_date: Option<String>,
+    /// Date the item was activated (moved to an in-progress state), for cycle time and the
+    /// age of work in progress. Added in 0.5; older profiles read without it.
+    #[serde(default)]
+    pub activated_date: Option<String>,
     /// Date the item was closed (moved to a completed state).
     #[serde(default)]
     pub closed_date: Option<String>,

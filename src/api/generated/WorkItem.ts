@@ -28,6 +28,10 @@ changed: string | null,
  */
 state_changed: string | null, 
 /**
+ * Activated date (from the profile's `activated_date`), ISO 8601 as the server gives it.
+ */
+activated: string | null, 
+/**
  * Closed (completed) date, ISO 8601 as the server gives it.
  */
 closed: string | null, 

@@ -19,7 +19,7 @@ if (root) {
   onMapData((snapshot, profile) => {
     const container = document.getElementById('map-root');
     if (!container || !snapshot.data) return;
-    workspace ??= mountWorkspace(container, (id) => void store.openItem(id));
+    workspace ??= mountWorkspace(container, store);
     workspace.update(snapshot.data, profile, snapshot.fetched_at);
   });
   void start(shell);

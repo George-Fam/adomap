@@ -2,6 +2,14 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": ["src/main.ext.ts", "extension/dev.ts", "public/theme.js"],
   "project": ["src/**/*.ts", "extension/*.ts", "public/*.js", "*.config.ts"],
-  "ignoreDependencies": ["adomap-wasm-pkg"],
+  "ignoreDependencies": [
+    "adomap-wasm-pkg",
+    "d3-scale",
+    "d3-shape",
+    "d3-time",
+    "@types/d3-scale",
+    "@types/d3-shape",
+    "@types/d3-time"
+  ],
   "ignoreExportsUsedInFile": true
 }

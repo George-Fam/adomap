@@ -285,6 +285,7 @@
     "external_owner": null,
     "changed_date": "System.ChangedDate",
     "state_change_date": "Microsoft.VSTS.Common.StateChangeDate",
+    "activated_date": "Microsoft.VSTS.Common.ActivatedDate",
     "closed_date": "Microsoft.VSTS.Common.ClosedDate",
     "target_date": "Microsoft.VSTS.Scheduling.TargetDate",
     "backlog_rank": "Microsoft.VSTS.Common.StackRank",

@@ -45,6 +45,9 @@ pub struct WorkItem {
     /// Last state change, ISO 8601 as the server gives it.
     #[serde(default)]
     pub state_changed: Option<String>,
+    /// Activated date (from the profile's `activated_date`), ISO 8601 as the server gives it.
+    #[serde(default)]
+    pub activated: Option<String>,
     /// Closed (completed) date, ISO 8601 as the server gives it.
     #[serde(default)]
     pub closed: Option<String>,

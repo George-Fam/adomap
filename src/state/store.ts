@@ -2,6 +2,8 @@ import { toAppError, type Client } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Detection } from '../api/generated/Detection';
+import type { HistoryRequest } from '../api/generated/HistoryRequest';
+import type { HistoryResult } from '../api/generated/HistoryResult';
 import type { Profile } from '../api/generated/Profile';
 import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
@@ -151,6 +153,11 @@ export function createStore(client: Client, options: StoreOptions = {}) {
      * stay): the Projects dialog shows the failure itself, and it must not outlive the dialog.
      */
     listProjects: (): Promise<ProjectInfo[] | AppError> => quiet(() => client.listProjects()),
+    /**
+     * History snapshots of the active project (pace charts), or the failure. Quiet: a chart shows
+     * its own failure, and the rest of the page stays usable.
+     */
+    history: (request: HistoryRequest): Promise<HistoryResult | AppError> => quiet(() => client.history(request)),
     /**
      * The teams of a project. Quiet (the busy flag and the state's error stay): several lists
      * load at once and each failure belongs to its own project.

@@ -2,6 +2,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { toAppError, type Client } from './client';
 import type { AppSnapshot } from './generated/AppSnapshot';
 import type { Detection } from './generated/Detection';
+import type { HistoryRequest } from './generated/HistoryRequest';
+import type { HistoryResult } from './generated/HistoryResult';
 import type { Profile } from './generated/Profile';
 import type { ProjectInfo } from './generated/ProjectInfo';
 import type { ProjectOverlay } from './generated/ProjectOverlay';
@@ -22,6 +24,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 export const tauriClient: Client = {
   getState: () => call<AppSnapshot>('get_state'),
   refresh: () => call<Refreshed>('refresh'),
+  history: (request: HistoryRequest) => call<HistoryResult>('history', { request }),
   saveSettings: (form: SettingsForm) => call<AppSnapshot>('save_settings', { form }),
   learnProject: () => call<AppSnapshot>('learn_project'),
   detectProfile: () => call<Detection>('detect_profile'),
