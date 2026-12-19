@@ -1,0 +1,811 @@
+// The MCP tools: compact, read-only answers computed by the page's own models (src/domain/,
+// src/views/*/model.ts). Each tool reads one `adomap-cli snapshot` and returns plain JSON.
+import type { Profile } from '../../src/api/generated/Profile';
+import type { WorkItem } from '../../src/api/generated/WorkItem';
+import { visibleLevels, type MapColumn, type MapOptions } from '../../src/domain/mapModel';
+import { currentIndex, isFinished } from '../../src/domain/sprints';
+import {
+  chain,
+  daysSince,
+  isBlocked,
+  isDone,
+  isLate,
+  matchesFilters,
+  noFilters,
+  tally,
+} from '../../src/domain/workspace';
+import { runRules, type RuleKey } from '../../src/views/attention/model';
+import { ageOf, blockedRows, dependencyRows, summary as blockerSummary } from '../../src/views/blockers/model';
+import {
+  columnLookup,
+  descendantsOf,
+  forecast,
+  summarize,
+  type Forecast,
+  type Summary,
+} from '../../src/views/rollup/model';
+import {
+  BUCKETS,
+  classify,
+  committed,
+  defaultSprint,
+  recentAverage,
+  sprintIndices,
+  summarize as sprintSummarize,
+  velocities,
+  type Summary as SprintSummary,
+} from '../../src/views/sprint/model';
+import { linkedIds } from '../../src/views/waves/layout';
+import { scheduleWaves, type WaveCapUnit } from '../../src/views/waves/schedule';
+import { z } from 'zod';
+import { ToolError, type SnapshotDoc } from './cli';
+import { brief, buildContext, capped, cardOf, columnName, lineage, ref, type Context } from './context';
+
+type Args = Record<string, unknown>;
+
+export interface Tool {
+  name: string;
+  description: string;
+  /** Checks of the arguments that need no data, run before adomap-cli. Throws a ToolError. */
+  precheck?(args: Args): void;
+  /** Arguments, a strict zod object: the SDK validates them and lists them as JSON Schema. */
+  inputSchema: z.ZodObject;
+  run(ctx: Context, args: Args): unknown;
+}
+
+const REFRESH_NOTE =
+  'Reads the data the adomap desktop app last fetched (its cache). refresh: true fetches fresh data from the server ' +
+  'through adomap-cli instead (read-only); a project the app has never refreshed needs it.';
+
+const common = {
+  project: z
+    .string()
+    .optional()
+    .describe('Project name (any case) or id, as tracked in the app. Default: the project the app shows.'),
+  refresh: z
+    .boolean()
+    .optional()
+    .describe('Fetch fresh data from the server instead of reading the app cache. Slower.'),
+  card_level: z
+    .string()
+    .optional()
+    .describe(
+      'Level name of the cards (dependencies, waves and sprints are computed between cards), e.g. "Stories". ' +
+        'Default: the second visible level of the profile. get_project_summary lists the levels.',
+    ),
+  group_level: z
+    .string()
+    .optional()
+    .describe(
+      'Level name of the groups (rows of the map). Default: the first visible level of the profile; with card_level ' +
+        'alone, the visible level above it. Must not be below the card level.',
+    ),
+};
+
+/** `card_level` and `group_level` (level names, any case) as indices into the profile's levels. */
+function levelOptions(profile: Profile, args: Args): MapOptions {
+  const find = (key: string): number | undefined => {
+    const name = str(args, key)?.trim();
+    if (!name) return undefined;
+    const i = profile.levels.findIndex((l) => l.name.toLowerCase() === name.toLowerCase());
+    if (i < 0) {
+      throw new ToolError(`${key}: no level named "${name}". Levels: ${profile.levels.map((l) => l.name).join(', ')}.`);
+    }
+    return i;
+  };
+  const cardLevel = find('card_level');
+  const groupLevel = find('group_level');
+  if (groupLevel !== undefined) {
+    // The card level buildMap would take: as given, else the second visible level, else the group level.
+    const card = cardLevel ?? visibleLevels(profile)[1] ?? groupLevel;
+    if (groupLevel > card) {
+      const name = (i: number): string => profile.levels[i]?.name ?? String(i);
+      throw new ToolError(
+        `group_level "${name(groupLevel)}" is below card_level "${name(card)}": groups hold cards, so pick a group ` +
+          'level above the card level (or the same level for no groups).',
+      );
+    }
+  }
+  if (cardLevel === undefined) return groupLevel === undefined ? {} : { groupLevel };
+  // A card level alone: group by the nearest visible level above it, or none (flat) at the top.
+  const above = visibleLevels(profile).filter((i) => i < cardLevel);
+  return { cardLevel, groupLevel: groupLevel ?? above[above.length - 1] ?? cardLevel };
+}
+const limitProp = (what: string, dflt: number) =>
+  z
+    .number()
+    .int()
+    .min(1)
+    .max(500)
+    .optional()
+    .describe(`Most ${what} to list (default ${dflt}). Counts always cover everything.`);
+const optBool = (description: string) => z.boolean().optional().describe(description);
+const optStr = (description: string) => z.string().optional().describe(description);
+const itemId = z.number().int().describe('Work item id.');
+
+/** The arguments every tool takes, then the tool's own; any other argument is refused. */
+function schema(props: z.ZodRawShape): z.ZodObject {
+  return z.strictObject({ ...common, ...props });
+}
+
+function str(args: Args, key: string): string | undefined {
+  const v = args[key];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== 'string') throw new ToolError(`${key} must be a string.`);
+  return v;
+}
+function bool(args: Args, key: string, dflt: boolean): boolean {
+  const v = args[key];
+  if (v === undefined || v === null) return dflt;
+  if (typeof v !== 'boolean') throw new ToolError(`${key} must be true or false.`);
+  return v;
+}
+function num(args: Args, key: string, dflt: number, min: number, max: number): number {
+  const v = args[key];
+  if (v === undefined || v === null) return dflt;
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) {
+    throw new ToolError(`${key} must be a number from ${min} to ${max}.`);
+  }
+  return v;
+}
+function int(args: Args, key: string, dflt: number, min = 1, max = 500): number {
+  const v = num(args, key, dflt, min, max);
+  if (!Number.isInteger(v)) throw new ToolError(`${key} must be a whole number.`);
+  return v;
+}
+function itemArg(ctx: Context, args: Args): WorkItem {
+  const id = args.id;
+  if (typeof id !== 'number' || !Number.isInteger(id))
+    throw new ToolError('id must be a work item id (a whole number).');
+  const it = ctx.byId.get(id);
+  if (!it) {
+    throw new ToolError(
+      `Work item ${id} is not in the data of ${ctx.doc.project.name} (not fetched, hidden by the profile, or another project).`,
+    );
+  }
+  return it;
+}
+
+/** Arguments shared by every tool: which project, and whether to fetch fresh data. */
+export function sourceArgs(args: Args): { project?: string; refresh: boolean } {
+  const project = str(args, 'project')?.trim();
+  if (project === '') throw new ToolError('project must not be empty. Leave it out for the project the app shows.');
+  return { ...(project !== undefined ? { project } : {}), refresh: bool(args, 'refresh', false) };
+}
+
+const round1 = (n: number): number => Math.round(n * 10) / 10;
+
+/** Open, with no open direct predecessor. A done card has nothing left to start. */
+function isReadyCard(ctx: Context, card: number): boolean {
+  const it = ctx.byId.get(card);
+  return it !== undefined && !isDone(it) && ctx.ready.has(card);
+}
+
+/** get_waves' limit: unit and amount; cap_limit is needed with a unit. */
+function capArgs(args: Args): { unit: WaveCapUnit; capLimit: number } {
+  const unit = (str(args, 'cap_unit') ?? 'none') as WaveCapUnit;
+  if (!['none', 'cards', 'points'].includes(unit)) throw new ToolError('cap_unit must be none, cards or points.');
+  const capLimit = unit === 'none' ? 0 : num(args, 'cap_limit', NaN, Number.MIN_VALUE, 1e9);
+  if (unit !== 'none' && Number.isNaN(capLimit)) throw new ToolError('cap_limit is needed with cap_unit.');
+  return { unit, capLimit };
+}
+
+function forecastOut(f: Forecast | null): object | null {
+  return (
+    f && { sprints_left: f.sprints, remaining: round1(f.remaining), per_sprint: round1(f.perSprint), unit: f.unit }
+  );
+}
+
+function summaryOut(ctx: Context, s: Summary): object {
+  const t = s.tally;
+  const cols = ctx.model.columns;
+  return {
+    done: t.done,
+    count: t.count,
+    in_progress: t.inProgress,
+    ...(t.points > 0 ? { points: t.points, done_points: t.donePoints } : {}),
+    blocked: s.blocked,
+    open_dependencies: s.deps,
+    late: s.late,
+    sprints: s.first === null ? null : { first: columnName(cols, s.first), last: columnName(cols, s.last) },
+    unplanned_open_work: s.unplanned,
+  };
+}
+
+/** Rollup of one item as the Rollup view shows a card: progress of what is below it, flags of it and below. */
+function rollupOf(ctx: Context, it: WorkItem): { summary: Summary; work: WorkItem[] } {
+  const desc = descendantsOf(it.id, ctx.kids);
+  const work = desc.length > 0 ? desc : [it];
+  const cols = ctx.model.columns;
+  return {
+    summary: summarize(work, [it, ...desc], ctx.doc.profile, ctx.asOf, columnLookup(cols), cols.length - 1),
+    work,
+  };
+}
+
+function sprintOut(c: MapColumn | undefined): object | null {
+  return c ? { name: c.name, start: c.start, finish: c.finish } : null;
+}
+
+const getProjectSummary: Tool = {
+  name: 'get_project_summary',
+  description:
+    'Overview of a project: profile, levels with progress, card totals (ready, blocked, late), dependencies and cycles, ' +
+    `the current sprint and a forecast. ${REFRESH_NOTE}`,
+  inputSchema: schema({}),
+  run(ctx) {
+    const { profile, snapshot } = ctx.doc;
+    const cols = ctx.model.columns;
+    const cards = ctx.rows.map((r) => r.item);
+    const open = cards.filter((c) => !isDone(c));
+    const t = tally(cards);
+    const work = cards.flatMap((c) => rollupOf(ctx, c).work);
+    return {
+      profile: { name: profile.name, source: ctx.doc.profile_source },
+      hierarchy: profile.levels.map((l) => {
+        const lt = tally(snapshot.items.filter((it) => l.types.includes(it.item_type)));
+        return {
+          name: l.name,
+          types: l.types,
+          done: lt.done,
+          count: lt.count,
+          in_progress: lt.inProgress,
+        };
+      }),
+      items: snapshot.items.length,
+      cards: {
+        count: t.count,
+        done: t.done,
+        in_progress: t.inProgress,
+        ...(t.points > 0 ? { points: t.points, done_points: t.donePoints } : {}),
+        ready: open.filter((c) => ctx.ready.has(c.id)).length,
+      },
+      blocked: snapshot.items.filter((it) => !isDone(it) && isBlocked(it, profile)).length,
+      late: snapshot.items.filter((it) => isLate(it, ctx.asOf)).length,
+      dependencies: { card_links: ctx.model.edges.length, cycles: ctx.model.cycles.length },
+      current_sprint: sprintOut(cols[currentIndex(cols, ctx.asOf)]),
+      forecast: forecastOut(forecast(work, cols, ctx.asOf)),
+      warnings: snapshot.warnings,
+    };
+  },
+};
+
+const getRollup: Tool = {
+  name: 'get_rollup',
+  description:
+    'Progress rollup as in the Rollup view: per group (top level), done/total, points, blocked, open external ' +
+    'dependencies, late items, sprint span and a forecast. With id: that item and each direct child. ' +
+    `Done rows are left out unless include_done. ${REFRESH_NOTE}`,
+  inputSchema: schema({
+    id: z.number().int().optional().describe('Roll up this item and its direct children instead of the groups.'),
+    include_done: optBool('Also list rows with nothing open (default false).'),
+    limit: limitProp('rows', 50),
+  }),
+  run(ctx, args) {
+    const includeDone = bool(args, 'include_done', false);
+    const limit = int(args, 'limit', 50);
+    const cols = ctx.model.columns;
+    const hasOpen = (s: Summary): boolean => s.tally.count > s.tally.done;
+    if (args.id !== undefined) {
+      const it = itemArg(ctx, args);
+      const own = rollupOf(ctx, it);
+      const children = (ctx.kids.get(it.id) ?? [])
+        .map((c) => ({ c, r: rollupOf(ctx, c) }))
+        .filter(({ c, r }) => includeDone || !isDone(c) || hasOpen(r.summary));
+      const list = capped(children, limit);
+      return {
+        item: brief(it),
+        summary: summaryOut(ctx, own.summary),
+        forecast: forecastOut(forecast(own.work, cols, ctx.asOf)),
+        children: list.items.map(({ c, r }) => ({ ...brief(c), ...summaryOut(ctx, r.summary) })),
+        more_children: list.more,
+      };
+    }
+    // Groups as the Rollup view computes them: the cards' work, or the group's own items when it has no card.
+    const rows = ctx.model.groups.map((g) => {
+      const cards = g.cells.flat();
+      const work = cards.flatMap((c) => rollupOf(ctx, c).work);
+      const subtree = cards.flatMap((c) => [c, ...descendantsOf(c.id, ctx.kids)]);
+      const own = g.item ? descendantsOf(g.item.id, ctx.kids) : [];
+      const fallback = cards.length > 0 ? null : own.length > 0 ? own : g.item ? [g.item] : [];
+      const s = summarize(
+        fallback ?? work,
+        fallback ?? subtree,
+        ctx.doc.profile,
+        ctx.asOf,
+        columnLookup(cols),
+        cols.length - 1,
+      );
+      return { g, s, cards: cards.length, work: fallback ?? work };
+    });
+    const shown = rows.filter(({ g, s }) => includeDone || hasOpen(s) || (g.item !== null && !isDone(g.item)));
+    const list = capped(shown, limit);
+    return {
+      groups: list.items.map(({ g, s, cards, work }) => ({
+        group: g.item ? brief(g.item) : 'Ungrouped',
+        cards,
+        ...summaryOut(ctx, s),
+        forecast: forecastOut(forecast(work, cols, ctx.asOf)),
+      })),
+      more_groups: list.more,
+      hidden_done_groups: rows.length - shown.length,
+    };
+  },
+};
+
+const getWaves: Tool = {
+  name: 'get_waves',
+  description:
+    'Dependency waves as in the Waves view: wave 1 holds the cards that can start now, each later wave the cards ' +
+    'whose predecessors sit in earlier waves. Also the ready cards, cycles, and an optional per-wave limit in cards ' +
+    `or points that defers cards to later waves. ${REFRESH_NOTE}`,
+  inputSchema: schema({
+    cap_unit: z.enum(['none', 'cards', 'points']).optional().describe('Per-wave limit unit (default none).'),
+    cap_limit: z.number().positive().optional().describe('Cards or points per wave, with cap_unit.'),
+    include_done: optBool('List done and removed cards too (default false).'),
+    include_unlinked: optBool(
+      'Include cards with no dependency link at all (default false; they could start any time).',
+    ),
+    max_waves: limitProp('waves', 20),
+    limit: limitProp('cards per wave', 50),
+  }),
+  precheck: (args) => void capArgs(args),
+  run(ctx, args) {
+    const { unit, capLimit } = capArgs(args);
+    const includeDone = bool(args, 'include_done', false);
+    const maxWaves = int(args, 'max_waves', 20);
+    const limit = int(args, 'limit', 50);
+    const { waves, edges, cycles } = ctx.model;
+    if (waves === null) {
+      return {
+        waves: null,
+        note: 'No dependency links between cards in this data. The profile decides which link types count as dependencies.',
+      };
+    }
+    // As the Waves view: with no link between two cards, every card is unlinked and shown.
+    const includeUnlinked = bool(args, 'include_unlinked', edges.length === 0);
+    const cards = ctx.rows.map((r) => r.item);
+    const items = new Map(cards.map((c) => [c.id, c]));
+    const linked = linkedIds(edges);
+    const sched = scheduleWaves({
+      waves,
+      edges,
+      items,
+      isDone,
+      counts: (id) => includeUnlinked || linked.has(id),
+      cap: { unit, limit: capLimit },
+    });
+    const shown = (c: WorkItem): boolean => (includeUnlinked || linked.has(c.id)) && (includeDone || !isDone(c));
+    const byWave = new Map<number, WorkItem[]>();
+    for (const c of cards) {
+      const w = sched.waves.get(c.id);
+      if (w === undefined || !shown(c)) continue;
+      byWave.set(w, [...(byWave.get(w) ?? []), c]);
+    }
+    const order = [...byWave.keys()].sort((a, b) => a - b);
+    const inCycle = new Set(cycles.flat());
+    const behind = cards.filter((c) => !waves.has(c.id) && !inCycle.has(c.id) && !isDone(c));
+    const ready = cards.filter((c) => !isDone(c) && ctx.ready.has(c.id) && (includeUnlinked || linked.has(c.id)));
+    return {
+      waves: order.slice(0, maxWaves).map((w) => {
+        const list = capped(byWave.get(w) ?? [], limit);
+        return {
+          wave: w + 1,
+          open: (byWave.get(w) ?? []).filter((c) => !isDone(c)).length,
+          items: list.items.map((c) => {
+            const d = sched.deferred.get(c.id);
+            return {
+              ...brief(c),
+              ...(c.points !== null ? { points: c.points } : {}),
+              ...(d !== undefined ? { ready_in_wave: d + 1 } : {}),
+            };
+          }),
+          more: list.more,
+        };
+      }),
+      more_waves: Math.max(0, order.length - maxWaves),
+      ready: capped(ready, limit).items.map(brief),
+      ready_count: ready.length,
+      unlinked_open: cards.filter((c) => !linked.has(c.id) && !isDone(c)).length,
+      ...(edges.length === 0
+        ? {
+            note:
+              'No dependency links between cards at these levels: every card is in wave 1. The links in this data ' +
+              'join items that roll up to no card or to the same card; try another card_level.',
+          }
+        : {}),
+      cycles: cycles.map((ids) => ids.map((id) => ref(ctx, id))),
+      behind_cycle: behind.map((c) => c.id),
+      ...(unit !== 'none'
+        ? {
+            cap: {
+              unit,
+              limit: capLimit,
+              deferred: sched.deferred.size,
+              ...(unit === 'points'
+                ? {
+                    unestimated: sched.unestimated,
+                    unestimated_cost: sched.unestimatedCost === null ? null : round1(sched.unestimatedCost),
+                  }
+                : {}),
+            },
+          }
+        : {}),
+    };
+  },
+};
+
+const getBlockers: Tool = {
+  name: 'get_blockers',
+  description:
+    'Blocked items (in a blocked state of the profile) with age and how much open work they hold up downstream and ' +
+    'below; external dependencies with the cards waiting on them; and open cards waiting on open predecessors. ' +
+    REFRESH_NOTE,
+  inputSchema: schema({ limit: limitProp('rows per list', 50) }),
+  run(ctx, args) {
+    const limit = int(args, 'limit', 50);
+    const profile = ctx.doc.profile;
+    const inp = { byId: ctx.byId, profile, links: ctx.links, asOf: ctx.asOf, cardIds: ctx.cardIds };
+    const haveBlocked = profile.blocked_states.length > 0;
+    const haveDeps = profile.dependency_types.length > 0;
+    const blocked = haveBlocked ? blockedRows(inp) : [];
+    const deps = haveDeps ? dependencyRows(inp) : { open: [], closed: [] };
+    const waiting = ctx.rows
+      .map((r) => r.item)
+      .filter((c) => !isDone(c) && !ctx.ready.has(c.id))
+      .map((c) => ({
+        ...brief(c),
+        open_predecessors: (ctx.links.before.get(c.id) ?? [])
+          .filter((p) => {
+            const it = ctx.byId.get(p);
+            return it !== undefined && !isDone(it);
+          })
+          .map((p) => ref(ctx, p)),
+      }));
+    const b = capped(blocked, limit);
+    const d = capped(deps.open, limit);
+    const w = capped(waiting, limit);
+    return {
+      summary: blockerSummary(blocked, deps.open.length),
+      blocked: haveBlocked
+        ? {
+            items: b.items.map((r) => ({
+              ...brief(r.item),
+              age_days: r.age,
+              reason: r.item.blocked_reason,
+              parent: r.parentTitle,
+              holds_up: r.holdsUp,
+            })),
+            more: b.more,
+          }
+        : { off: 'The profile names no blocked states.' },
+      external_dependencies: haveDeps
+        ? {
+            open: d.items.map((r) => ({
+              ...brief(r.item),
+              age_days: r.age,
+              late: r.late,
+              target: r.item.target,
+              owner: r.item.external_owner,
+              parent: r.parentTitle,
+              waiting: r.waiting.map(brief),
+              affects: r.affects,
+            })),
+            more_open: d.more,
+            closed: deps.closed.length,
+          }
+        : { off: 'The profile names no dependency types.' },
+      waiting_on_predecessors: { items: w.items, more: w.more },
+    };
+  },
+};
+
+const RULE_KEYS = [
+  'stale',
+  'notStarted',
+  'carryOver',
+  'doneLate',
+  'noEstimate',
+  'noOwner',
+  'orphan',
+  'mismatch',
+  'lateTarget',
+  'blockedNoReason',
+  'next',
+] as const satisfies readonly RuleKey[];
+
+const getAttention: Tool = {
+  name: 'get_attention',
+  description:
+    'The Attention rules: stale work, not started in the current sprint, carry-over, done late, missing estimate or ' +
+    'owner, orphans, parent/child state mismatch, late targets, blocked without a reason, and what is next. A rule ' +
+    `whose data the profile lacks says so in "off". ${REFRESH_NOTE}`,
+  inputSchema: schema({
+    stale_days: z.number().int().min(1).max(3650).optional().describe('Days without change for "stale" (default 14).'),
+    rules: z.array(z.enum(RULE_KEYS)).optional().describe('Only these rules (default all).'),
+    limit: limitProp('hits per rule', 25),
+  }),
+  run(ctx, args) {
+    const staleDays = int(args, 'stale_days', 14, 1, 3650);
+    const limit = int(args, 'limit', 25);
+    const only = args.rules;
+    if (
+      only !== undefined &&
+      (!Array.isArray(only) || only.some((k) => !(RULE_KEYS as readonly string[]).includes(k as string)))
+    ) {
+      throw new ToolError(`rules must list rule keys: ${RULE_KEYS.join(', ')}.`);
+    }
+    const results = runRules({
+      items: ctx.doc.snapshot.items,
+      cards: ctx.rows.map((r) => ({ item: r.item, column: r.column, grouped: r.group !== null })),
+      columns: ctx.model.columns,
+      profile: ctx.doc.profile,
+      asOf: ctx.asOf,
+      ready: ctx.ready,
+      staleDays,
+    });
+    return {
+      rules: results
+        .filter((r) => only === undefined || (only as string[]).includes(r.key))
+        .map((r) => {
+          const hits = capped(r.hits, limit);
+          return {
+            key: r.key,
+            title: r.title,
+            ...(r.off !== null ? { off: `needs ${r.off}` } : {}),
+            count: r.hits.length,
+            hits: hits.items.map((h) => ({ ...ref(ctx, h.id), detail: h.detail })),
+            more: hits.more,
+          };
+        }),
+    };
+  },
+};
+
+const getDependencyChain: Tool = {
+  name: 'get_dependency_chain',
+  description:
+    'Everything upstream (must finish first) and downstream (waits on it) of an item, through card-level dependency ' +
+    'links, with its direct predecessors and successors, wave, and parent lineage. ' +
+    REFRESH_NOTE,
+  inputSchema: schema({ id: itemId, limit: limitProp('items per direction', 100) }),
+  run(ctx, args) {
+    const it = itemArg(ctx, args);
+    const limit = int(args, 'limit', 100);
+    const card = cardOf(ctx, it.id);
+    const itemLinks = ctx.doc.snapshot.dependencies;
+    const base = {
+      item: brief(it),
+      lineage: lineage(ctx, it.id).map(brief),
+      children: (ctx.kids.get(it.id) ?? []).length,
+      item_predecessors: itemLinks.filter((d) => d.successor === it.id).map((d) => ref(ctx, d.predecessor)),
+      item_successors: itemLinks.filter((d) => d.predecessor === it.id).map((d) => ref(ctx, d.successor)),
+    };
+    if (card === null) {
+      return { ...base, card: null, note: 'Above the card level: the chain is computed between cards.' };
+    }
+    const c = chain(card, ctx.links);
+    const out = (ids: Iterable<number>): { items: object[]; more: number } => {
+      const list = capped(
+        [...ids].sort((a, b) => a - b),
+        limit,
+      );
+      return {
+        items: list.items.map((id) => {
+          const x = ctx.byId.get(id);
+          return { ...ref(ctx, id), done: x ? isDone(x) : null };
+        }),
+        more: list.more,
+      };
+    };
+    const wave = ctx.model.waves?.get(card);
+    return {
+      ...base,
+      card: card === it.id ? 'self' : ref(ctx, card),
+      wave: wave === undefined ? null : wave + 1,
+      on_cycle: ctx.model.cycles.some((cy) => cy.includes(card)),
+      ready: isReadyCard(ctx, card),
+      direct_predecessors: (ctx.links.before.get(card) ?? []).map((id) => ref(ctx, id)),
+      direct_successors: (ctx.links.after.get(card) ?? []).map((id) => ref(ctx, id)),
+      upstream: out(c.upstream),
+      downstream: out(c.downstream),
+    };
+  },
+};
+
+const getSprintReview: Tool = {
+  name: 'get_sprint_review',
+  description:
+    'Sprint review as in the Sprint view: committed vs done, done late, in progress, blocked, not started and ' +
+    'removed (counts and points), per group, the items, and velocity of finished sprints against the plan. ' +
+    `Default sprint: the current one, else the last started. ${REFRESH_NOTE}`,
+  inputSchema: schema({
+    sprint: optStr('Sprint name or iteration path (any case). Default: the current sprint.'),
+    limit: limitProp('items', 100),
+  }),
+  run(ctx, args) {
+    const { columns, groups } = ctx.model;
+    const profile = ctx.doc.profile;
+    const limit = int(args, 'limit', 100);
+    const sprints = sprintIndices(columns);
+    const cardsIn = (col: number, gi?: number): WorkItem[] =>
+      groups.flatMap((g, i) => (gi === undefined || gi === i ? (g.cells[col] ?? []) : []));
+    const asked = str(args, 'sprint')?.trim();
+    const want = asked?.toLowerCase();
+    let chosen: number | null;
+    if (want) {
+      chosen =
+        sprints.find((i) => columns[i]?.name.toLowerCase() === want || columns[i]?.path?.toLowerCase() === want) ??
+        null;
+      if (chosen === null) {
+        const names = sprints.map((i) => columns[i]?.name).join(', ');
+        throw new ToolError(`No sprint named "${asked}". Sprints: ${names || 'none'}.`);
+      }
+    } else {
+      const open = columns.map((_, i) => cardsIn(i).some((it) => !isDone(it)));
+      chosen = defaultSprint(columns, ctx.asOf, open);
+    }
+    if (chosen === null) return { sprint: null, note: 'No iterations in this project.' };
+    const cur = chosen;
+    const col = columns[cur] as MapColumn;
+    const usePoints = profile.fields.points !== null;
+    const amount = (a: { count: number; points: number }): object => (usePoints ? a : { count: a.count });
+    const sumOut = (s: SprintSummary): object => ({
+      committed: amount(committed(s)),
+      ...Object.fromEntries(BUCKETS.map((b) => [b, amount(s[b])])),
+    });
+    const items = cardsIn(cur);
+    const perSprint = new Map(
+      sprints.map((i) => [i, sprintSummarize(cardsIn(i), columns[i]?.finish ?? null, profile)]),
+    );
+    const vel = velocities(columns, perSprint, ctx.asOf, cur, usePoints);
+    const before = vel.filter((v) => v.index < cur).map((v) => v.value);
+    const avg = recentAverage(before);
+    const planned = (i: number): number => {
+      const c = committed(perSprint.get(i) ?? sprintSummarize([], null, profile));
+      return usePoints ? c.points : c.count;
+    };
+    const next = sprints[sprints.indexOf(cur) + 1];
+    const list = capped(items, limit);
+    return {
+      sprint: { ...sprintOut(col), finished: isFinished(col, ctx.asOf) },
+      unit: usePoints ? 'points' : 'items',
+      ...sumOut(perSprint.get(cur) ?? sprintSummarize(items, col.finish, profile)),
+      by_group: groups
+        .map((g, gi) => ({ g, its: cardsIn(cur, gi) }))
+        .filter(({ its }) => its.length > 0)
+        .map(({ g, its }) => ({
+          group: g.item ? brief(g.item) : 'Ungrouped',
+          ...sumOut(sprintSummarize(its, col.finish, profile)),
+        })),
+      items: list.items.map((it) => ({
+        ...brief(it),
+        bucket: classify(it, col.finish, profile),
+        ...(usePoints && it.points !== null ? { points: it.points } : {}),
+      })),
+      more_items: list.more,
+      velocity: vel.map((v) => ({ sprint: v.name, done: round1(v.value) })),
+      recent_average: avg === null ? null : round1(avg),
+      planned: round1(planned(cur)),
+      ...(next !== undefined
+        ? { next_sprint: { name: columns[next]?.name ?? '', planned: round1(planned(next)) } }
+        : {}),
+    };
+  },
+};
+
+const searchItems: Tool = {
+  name: 'search_items',
+  description:
+    'Finds work items by title text or id, optionally by type and state. Returns ids, titles, types, states and ' +
+    `where they sit. ${REFRESH_NOTE}`,
+  inputSchema: schema({
+    query: optStr('Text in the title, or an id ("#123" or "123"). Empty: every item.'),
+    type: optStr('Work item type name (any case).'),
+    state: optStr('State name (any case).'),
+    open_only: optBool('Leave out done and removed items (default false).'),
+    limit: limitProp('items', 25),
+  }),
+  run(ctx, args) {
+    const query = str(args, 'query') ?? '';
+    const type = str(args, 'type')?.toLowerCase();
+    const state = str(args, 'state')?.toLowerCase();
+    const limit = int(args, 'limit', 25);
+    const filters = {
+      ...noFilters,
+      query,
+      status: bool(args, 'open_only', false) ? ('open' as const) : ('all' as const),
+    };
+    const hits = ctx.doc.snapshot.items.filter(
+      (it) =>
+        matchesFilters(it, filters, true) &&
+        (type === undefined || it.item_type.toLowerCase() === type) &&
+        (state === undefined || it.state.toLowerCase() === state),
+    );
+    const list = capped(hits, limit);
+    return {
+      count: hits.length,
+      items: list.items.map((it) => ({
+        ...brief(it),
+        parent: it.parent,
+        iteration: it.iteration || null,
+        assignee: it.assignee,
+      })),
+      more: list.more,
+    };
+  },
+};
+
+const getItem: Tool = {
+  name: 'get_item',
+  description:
+    'One work item: its fields (state, iteration, points, priority, dates, assignee, blocked reason), parent and ' +
+    `children, dependency links, wave and readiness. ${REFRESH_NOTE}`,
+  inputSchema: schema({ id: itemId }),
+  run(ctx, args) {
+    const it = itemArg(ctx, args);
+    const card = cardOf(ctx, it.id);
+    const kids = ctx.kids.get(it.id) ?? [];
+    const deps = ctx.doc.snapshot.dependencies;
+    const wave = card === null ? undefined : ctx.model.waves?.get(card);
+    return {
+      ...brief(it),
+      state_category: it.state_category,
+      iteration: it.iteration || null,
+      points: it.points,
+      priority: it.priority,
+      rank: it.rank,
+      assignee: it.assignee,
+      tags: it.tags,
+      blocked: isBlocked(it, ctx.doc.profile),
+      blocked_reason: it.blocked_reason,
+      external_owner: it.external_owner,
+      changed: it.changed,
+      state_changed: it.state_changed,
+      age_in_state_days: ageOf(it, ctx.asOf),
+      closed: it.closed,
+      target: it.target,
+      late: isLate(it, ctx.asOf),
+      days_since_change: daysSince(it.changed, ctx.asOf),
+      url: it.url,
+      parent: it.parent === null ? null : ref(ctx, it.parent),
+      children: {
+        count: kids.length,
+        open: kids.filter((k) => !isDone(k)).length,
+        items: kids.slice(0, 50).map(brief),
+      },
+      predecessors: deps.filter((d) => d.successor === it.id).map((d) => ref(ctx, d.predecessor)),
+      successors: deps.filter((d) => d.predecessor === it.id).map((d) => ref(ctx, d.successor)),
+      card: card === null ? null : card === it.id ? 'self' : ref(ctx, card),
+      wave: wave === undefined ? null : wave + 1,
+      ready: card !== null && isReadyCard(ctx, card),
+    };
+  },
+};
+
+export const TOOLS: readonly Tool[] = [
+  getProjectSummary,
+  getRollup,
+  getWaves,
+  getBlockers,
+  getAttention,
+  getDependencyChain,
+  getSprintReview,
+  searchItems,
+  getItem,
+];
+
+/** Runs a tool on a snapshot. Adds where the data comes from to every answer. */
+export function runTool(tool: Tool, doc: SnapshotDoc, args: Args): object {
+  const ctx = buildContext(doc, levelOptions(doc.profile, args));
+  const result = tool.run(ctx, args) as object;
+  const level = (i: number): string | null => doc.profile.levels[i]?.name ?? null;
+  return {
+    project: { id: doc.project.id, name: doc.project.name },
+    fetched_at: new Date(doc.fetched_at * 1000).toISOString(),
+    refreshed: doc.refreshed,
+    as_of: ctx.asOf,
+    levels: { group: level(ctx.model.groupLevel), card: level(ctx.model.cardLevel) },
+    ...result,
+  };
+}

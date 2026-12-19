@@ -1,0 +1,33 @@
+{
+  "name": "adomap-mcp",
+  "version": "0.3.2",
+  "description": "Read-only MCP server for adomap: project, wave, blocker and sprint queries over the adomap desktop app's data",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "bin": {
+    "adomap-mcp": "dist/adomap-mcp.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "mcp",
+    "azure-devops",
+    "adomap"
+  ],
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc -p .",
+    "lint": "eslint . && prettier --check src *.ts *.js",
+    "test": "vitest run",
+    "check": "npm run lint && npm run typecheck && npm run test && npm run build"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@types/node": "24.19.5",
+    "zod": "4.6.7"
+  }
+}
