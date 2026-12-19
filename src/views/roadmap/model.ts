@@ -21,30 +21,29 @@ export interface RoadmapCard {
 }
 
 /**
- * Column holding the target date and the 0..1 position in it. Before the first dated column: its
- * start. After the last: its end. In a gap: the nearer edge. Null when no column has dates.
+ * Column holding the target date and the 0..1 position in it; the first in column order wins when
+ * several hold it. Outside every column: before all, the earliest start; after all, the latest
+ * end; in a gap, the nearer of the latest end before it and the earliest start after it. Null
+ * when no column has dates.
  */
 export function targetPlace(iso: string, columns: readonly MapColumn[]): { column: number; frac: number } | null {
   const t = localDayStart(iso);
   if (t === null) return null;
-  const dated: { i: number; s: number; end: number }[] = [];
-  columns.forEach((c, i) => {
-    const s = columnStart(c);
-    const end = columnEnd(c);
-    if (s !== null && end !== null) dated.push({ i, s, end });
-  });
-  dated.sort((a, b) => a.s - b.s);
-  const first = dated[0];
-  const last = dated[dated.length - 1];
-  if (!first || !last) return null;
-  if (t < first.s) return { column: first.i, frac: 0 };
-  let prev = first;
-  for (const c of dated) {
-    if (t >= c.s && t < c.end) return { column: c.i, frac: c.end > c.s ? (t - c.s) / (c.end - c.s) : 0 };
-    if (t >= c.end) prev = c;
-    else if (t < c.s) return t - prev.end <= c.s - t ? { column: prev.i, frac: 1 } : { column: c.i, frac: 0 };
+  let prev: { i: number; end: number } | null = null;
+  let next: { i: number; s: number } | null = null;
+  for (let i = 0; i < columns.length; i++) {
+    const c = columns[i];
+    const s = c ? columnStart(c) : null;
+    const end = c ? columnEnd(c) : null;
+    if (s === null || end === null) continue;
+    if (t >= s && t < end) return { column: i, frac: end > s ? (t - s) / (end - s) : 0 };
+    if (end <= t && (prev === null || end > prev.end)) prev = { i, end };
+    if (s > t && (next === null || s < next.s)) next = { i, s };
   }
-  return { column: last.i, frac: 1 };
+  if (prev && next) return t - prev.end <= next.s - t ? { column: prev.i, frac: 1 } : { column: next.i, frac: 0 };
+  if (prev) return { column: prev.i, frac: 1 };
+  if (next) return { column: next.i, frac: 0 };
+  return null;
 }
 
 export function computeCard(

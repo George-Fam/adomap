@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { eventDay } from './format';
 import { arrowPath, dependencyChain, hexColor } from './helpers';
 
 describe('dependencyChain', () => {
@@ -21,5 +22,17 @@ describe('arrowPath and hexColor', () => {
   it('validates colours', () => {
     expect(hexColor('FF7B00')).toBe('#FF7B00');
     expect(hexColor('red;x')).toBeNull();
+  });
+});
+
+describe('eventDay', () => {
+  it('shows the local day of the instant, with no midnight rule', () => {
+    vi.stubEnv('TZ', 'UTC');
+    expect(eventDay('2026-01-15T00:00:00Z')).toBe('2026-01-15');
+    expect(eventDay('2026-01-15T00:00:01Z')).toBe('2026-01-15');
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    expect(eventDay('2026-01-15T00:00:00Z')).toBe('2026-01-14');
+    expect(eventDay('2026-01-15T00:00:01Z')).toBe('2026-01-14');
+    vi.unstubAllEnvs();
   });
 });

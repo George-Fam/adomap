@@ -14,8 +14,8 @@ export function hasDates(c: MapColumn): boolean {
   return c.path !== null && columnStart(c) !== null && columnEnd(c) !== null;
 }
 
-/** Exactly midnight UTC, or a bare date: how iteration dates arrive, and how a date is meant. */
-const UTC_MIDNIGHT = /^(\d{4})-(\d{2})-(\d{2})(?:T00:00:00(?:\.0+)?(?:Z|\+00:00))?$/;
+/** A bare date, or a midnight with any offset: the date part is the intended day. */
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})(?:T00:00:00(?:\.0+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 
 /** A calendar date; `m` is 1-12. */
 export interface CalendarDate {
@@ -25,15 +25,16 @@ export interface CalendarDate {
 }
 
 /**
- * The calendar date of `iso`. At exactly midnight UTC (or a bare date) the date part as written:
- * `2026-01-15T00:00:00Z` is 15 January, never converted. Any other instant (a target date a user
- * set as their local midnight, say `2026-01-14T23:00:00Z` for 15 January in UTC+1) is the date in
- * the user's own time zone. Null when absent or invalid.
+ * The calendar date of a date-only field (target, iteration dates). At midnight in any offset, or
+ * a bare date, the date part as written: `2026-01-15T00:00:00Z` is 15 January, never converted.
+ * Any other instant (a target date a user set as their local midnight, say `2026-01-14T23:00:00Z`
+ * for 15 January in UTC+1) is the date in the viewer's own time zone. Known limit: a viewer west
+ * of the setter then sees the day before. Null when absent or invalid.
  */
 export function localDate(iso: string | null | undefined): CalendarDate | null {
   const t = time(iso);
   if (t === null) return null;
-  const m = UTC_MIDNIGHT.exec(iso as string);
+  const m = DATE_ONLY.exec(iso as string);
   if (m) return { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) };
   const d = new Date(t);
   return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() };

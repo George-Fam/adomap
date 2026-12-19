@@ -59,6 +59,19 @@ describe('roadmap model', () => {
     expect(targetPlace('2026-01-15T00:00:00Z', gap)).toEqual({ column: 0, frac: 1 });
     expect(targetPlace('2026-01-28T00:00:00Z', gap)).toEqual({ column: 1, frac: 0 });
   });
+  it('keeps the first column in order when columns overlap, and snaps to the latest end in a gap', () => {
+    const overlap: MapColumn[] = [
+      { path: 'P\\S2', name: 'S2', start: '2026-01-15T00:00:00Z', finish: '2026-01-28T00:00:00Z' },
+      { path: 'P\\R1', name: 'R1', start: '2026-01-01T00:00:00Z', finish: '2026-03-31T00:00:00Z' },
+    ];
+    expect(targetPlace('2026-01-20T00:00:00Z', overlap)?.column).toBe(0);
+    const nested: MapColumn[] = [
+      { path: 'P\\A', name: 'A', start: '2026-01-01T00:00:00Z', finish: '2026-01-19T00:00:00Z' },
+      { path: 'P\\B', name: 'B', start: '2026-01-03T00:00:00Z', finish: '2026-01-05T00:00:00Z' },
+      { path: 'P\\C', name: 'C', start: '2026-01-25T00:00:00Z', finish: '2026-02-05T00:00:00Z' },
+    ];
+    expect(targetPlace('2026-01-21T00:00:00Z', nested)).toEqual({ column: 0, frac: 1 });
+  });
   it('classifies columns', () => {
     expect(columnTiming(cols, 0, '2026-01-20T00:00:00Z')).toBe('past');
     expect(columnTiming(cols, 1, '2026-01-20T00:00:00Z')).toBe('current');
