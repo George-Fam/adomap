@@ -42,11 +42,12 @@ else
   # three in Cargo.lock (one per workspace crate).
   files=(Cargo.lock package.json package-lock.json src-tauri/Cargo.toml
     crates/adomap-core/Cargo.toml crates/adomap-wasm/Cargo.toml
-    extension/package.json extension/package-lock.json extension/vss-extension.json)
+    extension/package.json extension/package-lock.json extension/vss-extension.json
+    mcp/package.json mcp/package-lock.json)
   expected=$(
     printf '1\t1\t%s\n' package.json src-tauri/Cargo.toml crates/adomap-core/Cargo.toml \
-      crates/adomap-wasm/Cargo.toml extension/package.json extension/vss-extension.json
-    printf '2\t2\t%s\n' package-lock.json extension/package-lock.json
+      crates/adomap-wasm/Cargo.toml extension/package.json extension/vss-extension.json mcp/package.json
+    printf '2\t2\t%s\n' package-lock.json extension/package-lock.json mcp/package-lock.json
     printf '3\t3\tCargo.lock\n'
   )
   if [[ "$(git diff --numstat | LC_ALL=C sort)" != "$(LC_ALL=C sort <<<"$expected")" ]]; then

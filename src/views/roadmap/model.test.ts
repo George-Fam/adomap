@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapColumn } from '../../domain/mapModel';
 import { childrenIndex } from '../../domain/workspace';
 import { columnTiming, computeCard, targetPlace } from './model';
+
+// Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
+vi.stubEnv('TZ', 'UTC');
 
 const cols: MapColumn[] = [
   { path: 'P\\S1', name: 'S1', start: '2026-01-01T00:00:00Z', finish: '2026-01-14T00:00:00Z' },
@@ -42,12 +45,32 @@ describe('roadmap model', () => {
     expect(r.openDeps).toBe(1);
     expect(r.pct).toBeCloseTo(0.75);
   });
-  it('places the target by dates and falls back to the end', () => {
+  it('places the target by dates and clamps outside the sprints', () => {
     expect(targetPlace('2026-01-20T00:00:00Z', cols)?.column).toBe(1);
-    expect(targetPlace('2027-01-01T00:00:00Z', cols)).toBeNull();
+    expect(targetPlace('2027-01-01T00:00:00Z', cols)).toEqual({ column: 1, frac: 1 });
+    expect(targetPlace('2025-06-01T00:00:00Z', cols)).toEqual({ column: 0, frac: 0 });
     const card = item(1, { target: '2027-01-01T00:00:00Z' });
     const r = computeCard(card, childrenIndex([card]), cols, profile, '2026-01-10T00:00:00Z');
-    expect(r.target).toEqual({ column: 2, frac: 1, late: false });
+    expect(r.target).toEqual({ column: 1, frac: 1, late: false });
+    const gap: MapColumn[] = [
+      { path: 'P\\S1', name: 'S1', start: '2026-01-01T00:00:00Z', finish: '2026-01-10T00:00:00Z' },
+      { path: 'P\\S2', name: 'S2', start: '2026-02-01T00:00:00Z', finish: '2026-02-10T00:00:00Z' },
+    ];
+    expect(targetPlace('2026-01-15T00:00:00Z', gap)).toEqual({ column: 0, frac: 1 });
+    expect(targetPlace('2026-01-28T00:00:00Z', gap)).toEqual({ column: 1, frac: 0 });
+  });
+  it('keeps the first column in order when columns overlap, and snaps to the latest end in a gap', () => {
+    const overlap: MapColumn[] = [
+      { path: 'P\\S2', name: 'S2', start: '2026-01-15T00:00:00Z', finish: '2026-01-28T00:00:00Z' },
+      { path: 'P\\R1', name: 'R1', start: '2026-01-01T00:00:00Z', finish: '2026-03-31T00:00:00Z' },
+    ];
+    expect(targetPlace('2026-01-20T00:00:00Z', overlap)?.column).toBe(0);
+    const nested: MapColumn[] = [
+      { path: 'P\\A', name: 'A', start: '2026-01-01T00:00:00Z', finish: '2026-01-19T00:00:00Z' },
+      { path: 'P\\B', name: 'B', start: '2026-01-03T00:00:00Z', finish: '2026-01-05T00:00:00Z' },
+      { path: 'P\\C', name: 'C', start: '2026-01-25T00:00:00Z', finish: '2026-02-05T00:00:00Z' },
+    ];
+    expect(targetPlace('2026-01-21T00:00:00Z', nested)).toEqual({ column: 0, frac: 1 });
   });
   it('classifies columns', () => {
     expect(columnTiming(cols, 0, '2026-01-20T00:00:00Z')).toBe('past');

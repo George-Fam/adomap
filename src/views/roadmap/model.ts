@@ -1,7 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, type MapColumn } from '../../domain/mapModel';
-import { columnEnd, currentIndex, isFinished, time } from '../../domain/sprints';
+import { columnEnd, columnStart, currentIndex, isFinished, localDayStart } from '../../domain/sprints';
 import { descendantsIn, isBlocked, isDependencyItem, isDone, isLate, tally } from '../../domain/workspace';
 
 export interface RoadmapCard {
@@ -20,17 +20,29 @@ export interface RoadmapCard {
   target: { column: number; frac: number; late: boolean } | null;
 }
 
-/** Column containing `iso` by dates and the position in it; null when no column has dates around it. */
+/**
+ * Column holding the target date and the 0..1 position in it; the first in column order wins when
+ * several hold it. Outside every column: before all, the earliest start; after all, the latest
+ * end; in a gap, the nearer of the latest end before it and the earliest start after it. Null
+ * when no column has dates.
+ */
 export function targetPlace(iso: string, columns: readonly MapColumn[]): { column: number; frac: number } | null {
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return null;
+  const t = localDayStart(iso);
+  if (t === null) return null;
+  let prev: { i: number; end: number } | null = null;
+  let next: { i: number; s: number } | null = null;
   for (let i = 0; i < columns.length; i++) {
     const c = columns[i];
-    const s = c ? time(c.start) : null;
+    const s = c ? columnStart(c) : null;
     const end = c ? columnEnd(c) : null;
     if (s === null || end === null) continue;
     if (t >= s && t < end) return { column: i, frac: end > s ? (t - s) / (end - s) : 0 };
+    if (end <= t && (prev === null || end > prev.end)) prev = { i, end };
+    if (s > t && (next === null || s < next.s)) next = { i, s };
   }
+  if (prev && next) return t - prev.end <= next.s - t ? { column: prev.i, frac: 1 } : { column: next.i, frac: 0 };
+  if (prev) return { column: prev.i, frac: 1 };
+  if (next) return { column: next.i, frac: 0 };
   return null;
 }
 
@@ -79,7 +91,7 @@ export function computeCard(
     const place = targetPlace(card.target, columns);
     target = place
       ? { ...place, late }
-      : Number.isNaN(Date.parse(card.target))
+      : localDayStart(card.target) === null
         ? null
         : { column: columns.length - 1, frac: 1, late };
   }

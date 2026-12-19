@@ -30,7 +30,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 ## Always
 
 - Write code, comments, docs and commit messages in English.
-- Keep the app read-only. Every Azure DevOps REST transport may send `GET`, `OPTIONS`, and `POST` only to the WIQL and `workitemsbatch` endpoints. Keep that allowlist in one place (`check_allowed` in `crates/adomap-core/src/azure_devops/request.rs`) and tested.
+- Keep the app read-only. Every Azure DevOps REST transport may send `GET` and `OPTIONS` under the collection (this covers `adomap-cli`'s `GET` of the web extension's shared profile documents in extension data), and `POST` only to the WIQL and `workitemsbatch` endpoints. Keep that allowlist in one place (`check_allowed` in `crates/adomap-core/src/azure_devops/request.rs`) and tested.
 - The web extension may save and delete its own settings documents through the extension data service. These are the only writes the app makes. The desktop app never writes, and nothing touches work items. They go through the Extension SDK data manager, outside any `Transport`; `check_allowed` does not change for them.
 - Never hard-code a work item type, state, field or link name. Take them from the profile (discovered or configured). Presets are data files.
 - Keep layers one-way: `commands` -> `services` -> `domain`; `infra` implements ports. Adapters never import each other.

@@ -1,6 +1,7 @@
 import type { Profile } from '../api/generated/Profile';
 import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapModel } from './mapModel';
+import { localDayEnd } from './sprints';
 
 export type ViewMode = 'rollup' | 'roadmap' | 'waves' | 'map' | 'table' | 'blockers' | 'attention' | 'sprint';
 
@@ -180,12 +181,12 @@ export function daysSince(iso: string | null, asOf: string): number | null {
   return Math.floor((b - a) / 86_400_000);
 }
 
-/** Open item whose target date is strictly before `asOf`. */
+/** Open item whose target date, a whole local day, is over at `asOf`. */
 export function isLate(it: WorkItem, asOf: string): boolean {
   if (!it.target || isDone(it)) return false;
-  const t = Date.parse(it.target);
+  const end = localDayEnd(it.target);
   const now = Date.parse(asOf);
-  return !Number.isNaN(t) && !Number.isNaN(now) && t < now;
+  return end !== null && !Number.isNaN(now) && end <= now;
 }
 
 /** Direct children of each item, by parent id, in the order of `items`. */

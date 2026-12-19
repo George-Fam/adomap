@@ -2,6 +2,8 @@
 
 `adomap-cli` prints the desktop app's data as JSON. It is for scripts and for the MCP package (`adomap-mcp`), which reads its output. It is a console program: it never opens a window.
 
+It also works without the desktop app, for teams that use only the web extension: see [Without the desktop app](#without-the-desktop-app).
+
 It ships with the desktop app:
 
 | Package | Where |
@@ -23,18 +25,47 @@ The same files and credentials as the app, so set the app up first:
 
 With `--refresh` it sends the same read-only requests as the app's Refresh, through the same allowlist. It never writes to the server.
 
-It never changes the app's files or the keyring either, so it is safe while the app runs. A token saved by adomap 0.3 is read where it is; only the app moves it to its current place. What a refresh fetches is printed, not cached: the app's cache changes only when the app refreshes. A project whose id and process the app has not learnt yet (one added but never refreshed in the app) is looked up again on each `--refresh`.
+It never changes the app's files, so it is safe while the app runs. It writes nothing else to disk either: no settings, cache or trace of its own. A token saved by adomap 0.3 is read where it is; only the app moves it to its current place. What a refresh fetches is printed, not cached: the app's cache changes only when the app refreshes. A project whose id and process the app has not learnt yet (one added but never refreshed in the app) is looked up again on each `--refresh`.
+
+It reads the keyring only, with two exceptions, both asked for by name:
+
+- `adomap-cli login` saves a token in the keyring.
+- `adomap-cli logout` deletes the connection's token, and a token of adomap 0.3 the app would still use for it.
 
 Without `--refresh` it reads only the app's files: no keyring, no request.
+
+### The team's shared profile
+
+When no local profile resolves for the project, `snapshot --refresh` uses the profile the team shares in the web extension. The extension keeps its profiles in Azure DevOps extension data. The project is looked up first; if a local profile resolves once its process is known, that one is used and extension data is not read. Otherwise the CLI reads it with `GET` requests:
+
+- `adomap-settings/collection`: the collection default and the default of each process.
+- `adomap-projects/<project id>`: the profile pinned on the project, and its process.
+- `adomap-process-profiles`: the shared profiles.
+- Only for a project without a document in `adomap-projects`: `adomap-profiles/profile-<project id>`, where extension versions before 0.4 kept the project's profile. The hub moves it on the project's next load; until then the CLI uses it as the project's pinned profile (id `legacy-project-profile`), with its overlay, without moving it.
+
+A profile still in format 1 is upgraded as the extension does: its WIQL filter becomes the project's overlay.
+
+They are documents of the extension `GeorgeFam.ado-map` (another with `--extension <publisher>.<id>`, e.g. a test build packaged under another publisher), at the collection scope, under `{collection}/_apis/ExtensionManagement/InstalledExtensions/...`. The project's profile is resolved as in the app and the extension: pinned, else its process's default, else the collection default. `profile_source` says which. A project tracked in the app keeps its own overlay. A local profile always wins over a shared one.
+
+**Token scopes.** For this, the token needs the scope **Extension Data (Read)** in addition to **Work Items (Read)**. In CLI-only use (`--server`) the shared profile is always read, so a token for the CLI needs both. Without it, the server answers 401 and the error says the scope may be missing.
+
+- **Work Items (Read)**: the work items, queries and iterations, and the project lookup (on Azure DevOps Server 25H2 the lookup works with this scope alone, as in the app; see the README).
+- **Extension Data (Read)**: the web extension's shared profiles.
+- `--team` lists the project's teams, which Microsoft's scope list puts under **Project and Team (Read)**. Not checked with a token without it: if `--team` fails with `auth`, add that scope.
+
+If nothing is shared under that id, `snapshot` fails with `no_profile`. An extension that is not installed under that id makes Azure DevOps Server 25H2 answer 500: `snapshot` then fails with `server` and says the extension is likely not installed under that id. In both cases, an extension installed under another id (a test build) is given with `--extension`.
 
 ## `adomap-cli snapshot`
 
 ```text
-adomap-cli snapshot [--project <name or id>] [--refresh]
+adomap-cli snapshot [--project <name or id>] [--refresh] [--extension <publisher>.<id>]
+adomap-cli snapshot --server <url> --collection <name> [--ca-file <pem>] --project <name or id> [--team <name>] [--extension <publisher>.<id>]
 ```
 
 - `--project`: a project tracked in the app, by name (any case) or id. Default: the project the app shows.
 - `--refresh`: fetch fresh data and print it. Without it, the last data the app fetched for that project is printed.
+- `--extension`: the web extension whose shared profiles are read ([The team's shared profile](#the-teams-shared-profile)). Default: `GeorgeFam.ado-map`.
+- `--server`, `--collection`, `--ca-file`, `--team`: see [Without the desktop app](#without-the-desktop-app).
 
 ### Output
 
@@ -66,7 +97,7 @@ One JSON object on stdout:
 One line on stderr, and exit code 1:
 
 ```text
-adomap-cli: error [no_token]: No access token saved for this server. Save one in the adomap app (Settings).
+adomap-cli: error [no_token]: No access token saved for this server. Save one in the adomap app (Settings), or run adomap-cli login.
 ```
 
 The word in brackets is the app's error code (`no_token`, `no_profile`, `not_found`, `auth`, `tls`, `network`, ...). A usage error exits with code 2 and prints the usage. No output ever holds a token, an `Authorization` header or a URL with credentials.
@@ -80,5 +111,47 @@ Common cases:
 | `not_found`: no tracked project named ... | Use a name or id from the list in the message, or add the project in the app. |
 | `not_found`: no cached data | Run with `--refresh`, or refresh the project in the app. |
 | `invalid_input`: more than one tracked project is named ... | Use one of the ids in the message. |
-| `no_profile` | Detect the process or load a preset in the app. |
-| `no_token`, `auth` | Save a valid token in the app's settings. |
+| `no_profile` | Detect the process or load a preset in the app, or save a shared profile in the web extension's hub and run with `--refresh`. |
+| `no_token`, `auth` | Save a valid token in the app's settings, or run `adomap-cli login`. |
+| `forbidden` or `auth` from the shared profiles | Give the token the Extension Data (Read) scope. |
+| `server`: the web extension is likely not installed under that id | Check that the extension is installed in the collection, or give its id with `--extension`. |
+| `not_found`: no team named ... | Use a team from the list in the message. |
+
+## `adomap-cli login` and `logout`
+
+```text
+adomap-cli login [--server <url> --collection <name> [--ca-file <pem>]] [--project <name or id>]
+adomap-cli logout [--server <url> --collection <name> [--ca-file <pem>]]
+```
+
+`login` reads a personal access token from stdin, checks it with one read-only request, and saves it in the system keyring. It saves nothing if the check fails.
+
+- The token comes from stdin only, never from an argument or an environment variable. Typed at a terminal or a Windows console, it is not echoed. Piped, the first line is read.
+- Echo comes back after the prompt, also when it is interrupted (Ctrl-C) or the process is killed: on Linux and macOS a small `sh` watchdog restores the terminal, on Windows a console control handler restores the console. If the terminal still shows no typing, run `stty sane`.
+- The check is the project lookup when a project is known (`--project`, else the project the app shows), else the first project of the collection. An answer that is not a project list is refused (`server`).
+- The keyring entry is the one the app uses for that server and collection. A token saved with `login` is the app's token too, and the other way round. With `--server`, a collection spelt in another case than in the app's settings (same server) takes the app's spelling, so the entry is the same; `logout --server` does the same.
+- Without `--server`, the app's connection is used. A connection that signs in with Windows needs no token: `login` refuses it.
+
+`logout` deletes that keyring entry. The app then has no token for that connection either. A token saved by adomap 0.3 that the app has not moved yet, and would still use for this connection, is deleted too. To find it with `--server`, `logout` reads the app's settings (only that). If those settings exist but cannot be read, it warns that such a token may remain. When there was no token, it says so and exits with 0.
+
+```sh
+# Linux, macOS: type the token (not echoed), or pipe it from a password manager.
+adomap-cli login --server https://tfs.example.com/tfs --collection DefaultCollection
+pass show adomap | adomap-cli login --server https://tfs.example.com/tfs --collection DefaultCollection
+```
+
+On Windows, type the token at the console (not echoed), or pipe it, for example `Get-Clipboard | adomap-cli login ...` in PowerShell.
+
+## Without the desktop app
+
+Give the connection on the command line each time: `--server` and `--collection`, and `--ca-file` for a server behind a private CA. The CLI then reads none of the app's files (except `logout`, above), and keeps no settings of its own: it writes no file at all.
+
+```sh
+adomap-cli login    --server https://tfs.example.com/tfs --collection DefaultCollection
+adomap-cli snapshot --server https://tfs.example.com/tfs --collection DefaultCollection --project Atlas
+```
+
+- The server must use HTTPS (an `http://` address is refused). Sign-in is by personal access token only.
+- `snapshot` needs `--project`, and always fetches fresh data (there is no cache). The profile and the overlay are the ones the team shares in the web extension ([The team's shared profile](#the-teams-shared-profile)). Without one, it fails with `no_profile`.
+- `--team <name>`: a team of the project, by name in any case, instead of its default team. An unknown team is an error (`not_found`) that lists the project's teams. It is printed as `project.team`. Today it changes nothing else in the snapshot: the levels come from the profile and the iterations from the project, as in the app's Refresh; the team matters for process detection, which the CLI does not run.
+- Without `--server`, the team saved in the app is used (`--team` is refused).
