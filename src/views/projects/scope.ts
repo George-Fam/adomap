@@ -1,22 +1,22 @@
 import type { TeamInfo } from '../../api/generated/TeamInfo';
 import { teamOptions } from '../../domain/projects';
-import { activeProject } from '../../domain/settings';
+import { activeProject, isProvisional } from '../../domain/settings';
 import type { AppState, Store } from '../../state/store';
 import { h } from '../shared/dom';
 import { pendingSelect, type Picker } from './switcher';
 
-/** A failed team list is asked again on a later update, no sooner than this. */
+/** A failed team list is asked again this long after the failure. */
 const RETRY_MS = 60_000;
 
-/** A project's team list: loading, loaded, or failed at a time (ms). */
-type Teams = 'loading' | TeamInfo[] | { failedAt: number };
+/** A project's team list: loading, loaded, or failed (asked again later). */
+type Teams = 'loading' | TeamInfo[] | 'failed';
 
 /**
  * The scope switch of the toolbar: the active project's whole project or one of its
  * teams (`Store.switchTeam`: saved, in the web extension per user in this browser, then
  * refreshed). The team lists are loaded once per project
- * (`list_teams`). Hidden until the active project's list is loaded; a failed list is asked again
- * quietly on a later update.
+ * (`list_teams`). Until the list is known, or if it failed, it offers the whole project and the
+ * saved team; a failed list is asked again quietly a minute later.
  */
 export function scopeSwitch(store: Store): Picker {
   const teams = new Map<string, Teams>();
@@ -28,7 +28,12 @@ export function scopeSwitch(store: Store): Picker {
   function load(projectId: string): void {
     teams.set(projectId, 'loading');
     void store.listTeams(projectId).then((t) => {
-      teams.set(projectId, Array.isArray(t) ? t : { failedAt: Date.now() });
+      teams.set(projectId, Array.isArray(t) ? t : 'failed');
+      if (!Array.isArray(t))
+        setTimeout(() => {
+          teams.delete(projectId);
+          update(store.get());
+        }, RETRY_MS);
       update(store.get());
     });
   }
@@ -36,17 +41,13 @@ export function scopeSwitch(store: Store): Picker {
   function update(state: AppState): void {
     const project = activeProject(state.snapshot?.settings);
     // A project whose GUID is unknown has no team list yet.
-    const id = project && !project.id.startsWith('local-') ? project.id : null;
+    const id = project && !isProvisional(project.id) ? project.id : null;
     const list = id ? teams.get(id) : undefined;
-    if (
-      id &&
-      (list === undefined || (typeof list === 'object' && 'failedAt' in list && Date.now() - list.failedAt > RETRY_MS))
-    )
-      load(id);
-    const known = Array.isArray(list) ? list : null;
-    el.hidden = !project || !known;
-    if (!project || !known) return;
-    const options = teamOptions(known, project.team);
+    if (id && list === undefined) load(id);
+    el.hidden = !project;
+    if (!project) return;
+    // Until the list is known (or after it failed): the whole project and the saved team.
+    const options = teamOptions(Array.isArray(list) ? list : [], project.team);
     const key = JSON.stringify([project.id, options]);
     if (key !== shown) {
       shown = key;

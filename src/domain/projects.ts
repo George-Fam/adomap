@@ -4,7 +4,7 @@ import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { TeamInfo } from '../api/generated/TeamInfo';
 import type { Settings } from '../api/generated/Settings';
 import { resolveProfile } from './profileRules';
-import { projectEntry } from './settings';
+import { isProvisional, projectEntry } from './settings';
 
 /*
  * The Projects page: which projects of the collection are tracked, with which team, and which
@@ -28,9 +28,6 @@ export interface ProjectRow {
 }
 
 const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
-
-/** Prefix of a provisional project id: the GUID is unknown (`is_provisional_id` in the core). */
-const isProvisional = (id: string): boolean => id.startsWith('local-');
 
 /**
  * The rows of the Projects page: every project of the server list (null while unknown or after a
@@ -101,13 +98,17 @@ export function withTrackedProjects(
     picks.get(r.id) ?? { tracked: r.entry !== null, team: r.entry?.team ?? '' };
   /**
    * An entry matched by GUID takes the server's current name (a renamed project: its URLs are
-   * built from the name). An entry whose GUID is unknown takes the server's, unless another entry
+   * built from the name), and its process if it has none. An entry whose GUID is unknown takes the server's, unless another entry
    * has it, and its process.
    */
   const learnt = (entry: ProjectEntry, row: ProjectRow): ProjectEntry => {
     if (!row.listed) return entry;
-    if (!isProvisional(entry.id))
-      return entry.id === row.guid && entry.name !== row.name ? { ...entry, name: row.name } : entry;
+    if (!isProvisional(entry.id)) {
+      if (entry.id !== row.guid) return entry;
+      const process = entry.process_template_id || row.processTemplateId;
+      if (entry.name === row.name && process === entry.process_template_id) return entry;
+      return { ...entry, name: row.name, process_template_id: process };
+    }
     const takeGuid = row.guid !== '' && !settings.projects.some((p) => p.id === row.guid);
     return {
       ...entry,

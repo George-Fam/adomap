@@ -1,3 +1,4 @@
+import type { AppError } from '../../api/generated/AppError';
 import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { Profile } from '../../api/generated/Profile';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
@@ -518,17 +519,35 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     );
   }
 
-  /** The presets, loaded once, for the area path field of a profile without one. */
-  let presetFields: Profile[] | null = null;
+  /**
+   * The presets, for the area path field of a profile without one: loaded once, quietly, one load
+   * at a time; a failed load is tried again next time.
+   */
+  let presetLoad: Promise<Profile[] | AppError> | null = null;
+  function presetsForFields(): Promise<Profile[] | AppError> {
+    presetLoad ??= store.presets().then((p) => {
+      if (!Array.isArray(p)) presetLoad = null;
+      return p;
+    });
+    return presetLoad;
+  }
 
   /**
    * Gives a draft without an area path field, for a project with an area path, the field the
-   * presets name (`presetAreaPathField`), with a notice; or says to set it when no preset names one.
+   * presets name (`presetAreaPathField`), with a notice; or says to set it when no preset names
+   * one, or that the presets could not be read.
    */
   async function fillAreaPathField(): Promise<void> {
-    presetFields ??= (await store.listPresets()) ?? null;
+    const presets = await presetsForFields();
     if (!draft || !edit.needsAreaPathField(draft, overlay.area_path)) return;
-    const field = edit.presetAreaPathField(draft, presetFields ?? []);
+    if (!Array.isArray(presets)) {
+      message = {
+        kind: 'error',
+        text: `This project has an area path, but the profile names no area path field, and the presets could not be read (${presets.message}). Set it under Fields.`,
+      };
+      return;
+    }
+    const field = edit.presetAreaPathField(draft, presets);
     if (!field) {
       message = {
         kind: 'error',
@@ -733,12 +752,11 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     // Busy: a save is already on its way (e.g. a double click).
     if (!draft || store.get().busy) return;
     // An area path needs an area path field: a profile without one (from 0.3) takes the presets'
-    // one first, or the user is told to set it and nothing is saved.
+    // one, or the user is told to set it. Nothing is saved now: the notice says what changed (and
+    // for how many projects), and a second Save keeps it.
     if (edit.needsAreaPathField(draft, overlay.area_path)) {
-      void fillAreaPathField().then(() => {
-        if (draft && !edit.needsAreaPathField(draft, overlay.area_path)) saveDraft(fork);
-        else render();
-      });
+      askShared = false;
+      void fillAreaPathField().then(render);
       return;
     }
     const snap = store.get().snapshot;

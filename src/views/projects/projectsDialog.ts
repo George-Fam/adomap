@@ -115,6 +115,7 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
       return;
     }
     const before = s.active_project;
+    const beforeTeam = s.projects.find((p) => p.id === before)?.team;
     void store.saveSettings({ settings: next, token: '' }).then((ok) => {
       if (!ok) {
         confirming = false;
@@ -122,7 +123,10 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
         return;
       }
       dlg.close();
-      if (store.get().snapshot?.settings?.active_project !== before) opts.onActiveChanged?.();
+      // Another active project, or another scope of it: what is shown was fetched for the old one.
+      const after = store.get().snapshot?.settings;
+      const team = after?.projects.find((p) => p.id === after.active_project)?.team;
+      if (after?.active_project !== before || team !== beforeTeam) opts.onActiveChanged?.();
     });
   }
 

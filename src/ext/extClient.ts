@@ -302,12 +302,6 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       // token); they are ignored.
       if (!THEMES.includes(form.settings.theme)) throw appError('invalid_input', 'Unknown theme.');
       const picked = form.settings.projects.find((p) => p.id === host.projectId)?.team.trim() ?? team;
-      if (picked !== team) {
-        writeTeam(picked);
-        // The last fetch was for the other scope.
-        data = null;
-        fetchedAt = null;
-      }
       theme = form.settings.theme;
       try {
         storage?.setItem(THEME_KEY, theme);
@@ -317,6 +311,13 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       // The collection default and process defaults (profile dialog), shared in extension data.
       const { default_profile_id, process_defaults } = form.settings;
       await profiles.saveDefaults({ default_profile_id, process_defaults: { ...process_defaults } }, shownDefaults);
+      // Only once the shared save went through, so a failed save changes nothing of the scope.
+      if (picked !== team) {
+        writeTeam(picked);
+        // The last fetch was for the other scope.
+        data = null;
+        fetchedAt = null;
+      }
       return snapshot();
     },
 

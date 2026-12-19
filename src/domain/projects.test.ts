@@ -41,7 +41,7 @@ describe('withTrackedProjects', () => {
     ]);
     const next = withTrackedProjects(settings, rows, picks);
     expect(next.projects.map((p) => [p.id, p.team, p.profile_id, p.process_template_id])).toEqual([
-      ['a', 'Blue', 'p', ''],
+      ['a', 'Blue', 'p', 't1'],
       ['local-gone', '', null, ''],
       ['c', '', null, 't1'],
     ]);
@@ -52,7 +52,7 @@ describe('withTrackedProjects', () => {
   it('without picks, only gives a provisional entry the GUID and process of its server project', () => {
     const next = withTrackedProjects(settings, projectRows(settings, server), new Map());
     expect(next.projects.map((p) => [p.id, p.process_template_id])).toEqual([
-      ['a', ''],
+      ['a', 't1'],
       ['b', 't1'],
       ['local-gone', ''],
     ]);

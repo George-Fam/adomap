@@ -95,6 +95,15 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     return true;
   }
 
+  /** The result of `fn`, or its failure as an `AppError`. Quiet: the busy flag and the state's error stay. */
+  async function quiet<T>(fn: () => Promise<T>): Promise<T | AppError> {
+    try {
+      return await fn();
+    } catch (e) {
+      return toAppError(e);
+    }
+  }
+
   /** Saves `settings` (the host answers with the active project's cache), then fetches it if it can. */
   async function saveThenRefresh(settings: Settings): Promise<boolean> {
     const ok = await snapshotAction(() => client.saveSettings({ settings, token: '' }));
@@ -141,24 +150,12 @@ export function createStore(client: Client, options: StoreOptions = {}) {
      * The projects of the collection, or the failure. Quiet (the busy flag and the state's error
      * stay): the Projects dialog shows the failure itself, and it must not outlive the dialog.
      */
-    async listProjects(): Promise<ProjectInfo[] | AppError> {
-      try {
-        return await client.listProjects();
-      } catch (e) {
-        return toAppError(e);
-      }
-    },
+    listProjects: (): Promise<ProjectInfo[] | AppError> => quiet(() => client.listProjects()),
     /**
      * The teams of a project. Quiet (the busy flag and the state's error stay): several lists
      * load at once and each failure belongs to its own project.
      */
-    async listTeams(projectId: string): Promise<TeamInfo[] | AppError> {
-      try {
-        return await client.listTeams(projectId);
-      } catch (e) {
-        return toAppError(e);
-      }
-    },
+    listTeams: (projectId: string): Promise<TeamInfo[] | AppError> => quiet(() => client.listTeams(projectId)),
     clearToken: () => snapshotAction(() => client.clearToken()),
     /** Saves a process profile and, when given, the active project's overlay. */
     saveProfile: (profile: Profile, overlay?: ProjectOverlay | null) =>
@@ -207,6 +204,8 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       return ok;
     },
     listPresets: (): Promise<Profile[] | undefined> => run(() => client.listPresets()),
+    /** The presets, or the failure. Quiet (the busy flag and the state's error stay). */
+    presets: (): Promise<Profile[] | AppError> => quiet(() => client.listPresets()),
     async openItem(id: number): Promise<void> {
       await run(() => client.openItem(id));
     },
