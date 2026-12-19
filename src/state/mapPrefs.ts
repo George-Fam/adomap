@@ -4,6 +4,24 @@ import { VIEWS, type ViewMode } from '../domain/workspace';
 
 const KEY = 'adomap.mapLevels';
 
+/** The stored object under `key`; empty when nothing usable is stored. */
+function readPrefs(key: string): Record<string, unknown> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(key) ?? '{}');
+    return typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePrefs(key: string, prefs: object): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(prefs));
+  } catch {
+    /* storage unavailable: the choice lasts for this session only */
+  }
+}
+
 /** The chosen row and card levels, by level name so a reordered or edited profile still resolves. */
 export interface LevelPrefs {
   group?: string;
@@ -11,25 +29,15 @@ export interface LevelPrefs {
 }
 
 export function loadLevelPrefs(): LevelPrefs {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-    if (typeof raw !== 'object' || raw === null) return {};
-    const { group, card } = raw as Record<string, unknown>;
-    return {
-      group: typeof group === 'string' ? group : undefined,
-      card: typeof card === 'string' ? card : undefined,
-    };
-  } catch {
-    return {};
-  }
+  const { group, card } = readPrefs(KEY);
+  return {
+    group: typeof group === 'string' ? group : undefined,
+    card: typeof card === 'string' ? card : undefined,
+  };
 }
 
 export function saveLevelPrefs(prefs: LevelPrefs): void {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(prefs));
-  } catch {
-    /* storage unavailable: the choice lasts for this session only */
-  }
+  writePrefs(KEY, prefs);
 }
 
 /** Level indices for the names in `prefs`. A name the profile no longer has falls back to the default. */
@@ -52,25 +60,16 @@ export interface ViewPrefs {
 }
 
 export function loadViewPrefs(): ViewPrefs {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}');
-    const o = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
-    const collapsed = Array.isArray(o.collapsed)
-      ? o.collapsed.filter((x): x is number | null => x === null || typeof x === 'number')
-      : [];
-    const view = VIEWS.find(([v]) => v === o.view)?.[0] ?? 'rollup';
-    return { view, collapsed };
-  } catch {
-    return { view: 'rollup', collapsed: [] };
-  }
+  const o = readPrefs(VIEW_KEY);
+  const collapsed = Array.isArray(o.collapsed)
+    ? o.collapsed.filter((x): x is number | null => x === null || typeof x === 'number')
+    : [];
+  const view = VIEWS.find(([v]) => v === o.view)?.[0] ?? 'rollup';
+  return { view, collapsed };
 }
 
 export function saveViewPrefs(prefs: ViewPrefs): void {
-  try {
-    localStorage.setItem(VIEW_KEY, JSON.stringify(prefs));
-  } catch {
-    /* storage unavailable: the choice lasts for this session only */
-  }
+  writePrefs(VIEW_KEY, prefs);
 }
 
 const WAVES_KEY = 'adomap.waves';
@@ -85,24 +84,15 @@ export interface WavePrefs {
 export const DEFAULT_WAVE_PREFS: WavePrefs = { capUnit: 'none', capLimit: 5 };
 
 export function loadWavePrefs(): WavePrefs {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(WAVES_KEY) ?? '{}');
-    const o = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
-    const capUnit = o.capUnit === 'cards' || o.capUnit === 'points' ? o.capUnit : 'none';
-    const capLimit =
-      typeof o.capLimit === 'number' && Number.isFinite(o.capLimit) && o.capLimit > 0
-        ? o.capLimit
-        : DEFAULT_WAVE_PREFS.capLimit;
-    return { capUnit, capLimit };
-  } catch {
-    return { ...DEFAULT_WAVE_PREFS };
-  }
+  const o = readPrefs(WAVES_KEY);
+  const capUnit = o.capUnit === 'cards' || o.capUnit === 'points' ? o.capUnit : 'none';
+  const capLimit =
+    typeof o.capLimit === 'number' && Number.isFinite(o.capLimit) && o.capLimit > 0
+      ? o.capLimit
+      : DEFAULT_WAVE_PREFS.capLimit;
+  return { capUnit, capLimit };
 }
 
 export function saveWavePrefs(prefs: WavePrefs): void {
-  try {
-    localStorage.setItem(WAVES_KEY, JSON.stringify(prefs));
-  } catch {
-    /* storage unavailable: the choice lasts for this session only */
-  }
+  writePrefs(WAVES_KEY, prefs);
 }
