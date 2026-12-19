@@ -269,7 +269,8 @@ describe('extClient new profile fields', () => {
     const override: Partial<WasmBridge> = {
       async fill_profile_fields(_s, profileJson, fieldsJson) {
         const p = JSON.parse(profileJson) as Profile;
-        if (p.fields.activated_date !== null) return JSON.stringify({ profile: null, notice: null, fields: null });
+        if (p.fields.activated_date !== null || p.declined_fields.includes('activated_date'))
+          return JSON.stringify({ profile: null, notice: null, fields: null });
         let fields = JSON.parse(fieldsJson) as string[] | null;
         if (!fields) {
           calls.reads++;
@@ -290,6 +291,7 @@ describe('extClient new profile fields', () => {
     const store = createStore(client);
     await store.load();
     expect(store.get().snapshot!.profile!.fields.activated_date).toBeNull();
+    expect(store.get().snapshot!.profile!.declined_fields).toEqual([]);
 
     expect(await store.refresh()).toBe(true);
     expect(activatedOf(data.docs.get(SHARED_KEY))).toBe(ACTIVATED);
@@ -319,6 +321,24 @@ describe('extClient new profile fields', () => {
     // The second refresh gave the bridge the list kept for the process.
     expect(calls.reads).toBe(1);
     expect(store.get().snapshot!.profile!.fields.activated_date).toBeNull();
+  });
+
+  it('leaves a field the user declined unset, and saves nothing', async () => {
+    const { override } = filling([ACTIVATED]);
+    const { client, data, seen } = setup({}, override);
+    seedOld(data);
+    const doc = data.docs.get(SHARED_KEY)!;
+    doc.profile = { ...(doc.profile as Profile), declined_fields: ['activated_date', 'activated_date'] };
+    const store = createStore(client);
+    await store.load();
+    expect(store.get().snapshot!.profile!.declined_fields).toEqual(['activated_date']);
+
+    expect(await store.refresh()).toBe(true);
+    expect(activatedOf(data.docs.get(SHARED_KEY))).toBeUndefined();
+    expect(data.docs.get(SHARED_KEY)!.__etag).toBe(1);
+    expect(store.get().notice).toBeNull();
+    // The fetch used the profile as shared, list included.
+    expect((JSON.parse(seen.profiles.at(-1)!) as Profile).declined_fields).toEqual(['activated_date']);
   });
 
   it('never overwrites a newer save by someone else', async () => {

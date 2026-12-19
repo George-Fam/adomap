@@ -99,7 +99,7 @@ const optString = (v: Obj, k: string) => v[k] === undefined || typeof v[k] === '
 export function sharedProfile(v: unknown): Profile | null {
   if (!isObj(v) || !isProfile(v) || typeof v.format !== 'number' || !isObj(v.origin)) return null;
   const o = v as unknown as Obj;
-  const lists = ['hidden_types', 'hidden_states', 'blocked_states', 'dependency_types'];
+  const lists = ['hidden_types', 'hidden_states', 'blocked_states', 'dependency_types', 'declined_fields'];
   if (!optString(o, 'id') || !optString(o, 'process_template_id') || !lists.every((k) => optStrings(o, k))) return null;
   const levelsOk = v.levels.every((l) => isObj(l) && typeof l.name === 'string' && isStrings(l.types));
   const typesOk = v.types.every(
@@ -134,6 +134,8 @@ export function sharedProfile(v: unknown): Profile | null {
     hidden_states: v.hidden_states ?? [],
     blocked_states: v.blocked_states ?? [],
     dependency_types: v.dependency_types ?? [],
+    // Added in 0.5: none in a profile shared by an older version. Repeats are dropped.
+    declined_fields: [...new Set(v.declined_fields ?? [])],
   };
 }
 

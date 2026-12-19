@@ -158,9 +158,10 @@ flowchart LR
 
 A profile saved before a release that added an optional field has that field unset (`activated_date`, added in 0.5, for cycle time and the age of work in progress). Each such field is listed in `NEW_FIELDS` (`domain/profile_rules.rs`), and the presets name its reference name. On a refresh, before the fetch, the desktop (`AppService::fill_profile`) and the web extension (`fill_profile_fields` in the bridge) fill it:
 
-- Only while a new field is unset and a preset names it. Then the project's field list is read: one `GET wit/fields`, the request detection uses, once per process for the session (desktop) or the page load (extension).
+- Only while a new field is unset, not declined, and a preset names it. Then the project's field list is read: one `GET wit/fields`, the request detection uses, once per process for the session (desktop) or the page load (extension).
 - The field takes the first reference name the presets give it that the server lists. A field already set is never changed. A field the server lacks stays unset, and nothing is saved.
 - The filled profile is saved where it lives: the desktop's profile file, or the extension's own shared profile document (the allowed settings write; a newer save by someone else is not overwritten). The fetch uses it at once, and the page shows a short note once: "Profile updated: Activated date set from the server."
 - Best effort: if the request or the save fails, the profile stays as it was and the refresh goes on. A profile from 0.3 still in use by the extension (not moved to the shared profiles) is left for the user to save.
+- A field left empty on purpose is never filled. The profile keeps the keys of such fields in `declined_fields` (e.g. `activated_date`; absent in older profiles, read as none). The profile editor adds a key when the user empties the field and removes it when the user names one; the input then shows "Not used". A save drops repeated keys and the keys of fields now set; unknown keys are kept and ignored.
 
 Detection fills the same fields from the same preset names when the server lists them.

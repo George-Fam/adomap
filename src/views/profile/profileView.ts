@@ -502,9 +502,14 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
 
   function fieldsSection(p: Profile): HTMLElement {
     const rows = optionalFields.flatMap(([key, label, example]) => {
-      const input = h('input', { type: 'text', autocomplete: 'off', placeholder: example });
+      // Left empty on purpose: "Not used", and never filled from the server.
+      const placeholder = (q: Profile) => (edit.isDeclined(q, key) ? 'Not used' : example);
+      const input = h('input', { type: 'text', autocomplete: 'off', placeholder: placeholder(p) });
       input.value = p.fields[key] ?? '';
-      input.addEventListener('input', () => apply(edit.setField(P(), key, input.value)));
+      input.addEventListener('input', () => {
+        apply(edit.setField(P(), key, input.value));
+        input.placeholder = placeholder(P());
+      });
       return kvRow(label, input);
     });
     return h(
@@ -514,7 +519,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       h(
         'p',
         { class: 'hint' },
-        'Reference names, as on the server. Leave a field empty if the server does not have it.',
+        'Reference names, as on the server. Leave a field empty if the server does not have it or you do not use it: an emptied field is not filled from the server.',
       ),
       h('div', { class: 'kv' }, ...rows),
     );

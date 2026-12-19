@@ -12,7 +12,7 @@ use crate::domain::history::{plan, HistoryRequest, HistoryResult};
 use crate::domain::profile::{new_profile_id, Detection, Profile};
 use crate::domain::profile_rules::{
     adopt_profiles, check_delete, fill_defaults, fill_new_fields, filled_notice, needs_new_fields,
-    prepare_save,
+    prepare_save, tidy_declined,
 };
 use crate::domain::secret::Secret;
 use crate::domain::settings::{
@@ -567,6 +567,7 @@ where
         project_id: Option<String>,
     ) -> Result<AppSnapshot, AppError> {
         profile.validate()?;
+        tidy_declined(&mut profile);
         let _guard = self.lock_writes();
         let mut settings = SettingsStore::load(&self.files);
         let target = match (settings.as_ref(), project_id) {

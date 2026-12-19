@@ -5,7 +5,7 @@ import type { ProfileSource } from '../api/generated/ProfileSource';
 import type { ProfileSummary } from '../api/generated/ProfileSummary';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
 import { adoptProfiles, checkDelete, fillDefaults, isInUse, prepareSave, resolveProfile } from '../domain/profileRules';
-import { str, strings, upgradeProfile } from '../domain/profileUpgrade';
+import { str, strings, tidyDeclined, upgradeProfile } from '../domain/profileUpgrade';
 import { EMPTY_OVERLAY } from '../domain/settings';
 import { sharedProfile } from './bridge';
 import { redact, withTimeout } from './safety';
@@ -771,6 +771,7 @@ export function createProfileStore(
     const known = profiles.get(p.id);
     const stored = known?.value.profile.process_template_id;
     if (!p.process_template_id && stored) p = { ...p, process_template_id: stored };
+    p = { ...p, declined_fields: tidyDeclined(p.declined_fields, p.fields) };
     try {
       if (!known) p = await createProfile(p, meta, isNew);
       else {

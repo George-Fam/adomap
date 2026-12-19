@@ -54,4 +54,11 @@ blocked_states: Array<string>,
  * Work item types that stand for an external dependency. Set by the user; detection leaves
  * it empty.
  */
-dependency_types: Array<string>, };
+dependency_types: Array<string>, 
+/**
+ * Keys of optional `FieldMap` entries (e.g. `activated_date`) the user left empty on
+ * purpose: the hosts never fill them from the server (`profile_rules::fill_new_fields`).
+ * Set by the profile editor; choosing a field removes its key. Unknown keys are kept and
+ * ignored. Added in 0.5; older profiles read with none.
+ */
+declined_fields: Array<string>, };
