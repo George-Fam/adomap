@@ -2,7 +2,7 @@
 use std::ffi::OsString;
 
 pub const USAGE: &str = "\
-usage: adomap-cli snapshot [--project <name or id>] [--refresh] [<connection>]
+usage: adomap-cli snapshot [--project <name or id>] [--refresh] [<connection> [--team <name>]]
        adomap-cli login [--project <name or id>] [<connection>]
        adomap-cli logout [<connection>]
        adomap-cli --help | --version
@@ -24,7 +24,9 @@ Connection, without the desktop app (the app's settings are then not read):
   --server <url>           The server, e.g. https://tfs.example.com/tfs.
   --collection <name>      The collection, e.g. DefaultCollection.
   --ca-file <path>         A PEM file with the private CA of the server (not for logout).
-  With --server, snapshot needs --project and always fetches fresh data.";
+  --team <name>            snapshot: the team to use instead of the project's default team.
+  With --server, snapshot needs --project and always fetches fresh data. Without it, the
+  team saved in the app is used.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -56,6 +58,8 @@ pub struct SnapshotArgs {
     pub project: Option<String>,
     pub refresh: bool,
     pub connection: ConnectionArgs,
+    /// With `--server`: the team, `None` for the project's default team.
+    pub team: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -72,6 +76,7 @@ struct Values {
     server: Option<String>,
     collection: Option<String>,
     ca_file: Option<String>,
+    team: Option<String>,
     refresh: bool,
 }
 
@@ -116,6 +121,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             "--server",
             "--collection",
             "--ca-file",
+            "--team",
         ],
         Some("login") => &["--project", "--server", "--collection", "--ca-file"],
         Some("logout") => &["--server", "--collection"],
@@ -157,6 +163,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             "--project" => &mut v.project,
             "--server" => &mut v.server,
             "--collection" => &mut v.collection,
+            "--team" => &mut v.team,
             _ => &mut v.ca_file,
         };
         if slot.is_some() {
@@ -181,10 +188,16 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             if connection.server.is_some() && v.project.is_none() {
                 return Err("with --server, snapshot needs --project".into());
             }
+            if connection.server.is_none() && v.team.is_some() {
+                return Err(
+                    "--team needs --server (otherwise the team saved in the app is used)".into(),
+                );
+            }
             Command::Snapshot(SnapshotArgs {
                 project: v.project,
                 refresh: v.refresh,
                 connection,
+                team: v.team,
             })
         }
         Some("login") => Command::Login(LoginArgs {
@@ -223,6 +236,7 @@ mod tests {
             project: Some("Demo Project".into()),
             refresh: true,
             connection: ConnectionArgs::default(),
+            team: None,
         });
         assert_eq!(
             p(&["snapshot", "--project", "Demo Project", "--refresh"]),
@@ -251,11 +265,13 @@ mod tests {
                 "--ca-file",
                 "/tmp/ca.pem",
                 "--project",
-                "Atlas"
+                "Atlas",
+                "--team=Atlas Team"
             ]),
             Ok(Command::Snapshot(SnapshotArgs {
                 project: Some("Atlas".into()),
                 refresh: false,
+                team: Some("Atlas Team".into()),
                 connection: cli(
                     "https://tfs.example.com/tfs",
                     "Default Collection",
@@ -335,6 +351,8 @@ mod tests {
         assert!(p(&["login", "--pat=x"]).is_err());
         assert!(p(&["logout", "--project", "A"]).is_err());
         assert!(p(&["logout", "--ca-file", "/tmp/ca.pem"]).is_err());
+        assert!(p(&["snapshot", "--team", "T"]).is_err());
+        assert!(p(&["login", "--team", "T"]).is_err());
         // A token pasted in the wrong place is not repeated.
         let pat = "a".repeat(52);
         for args in [

@@ -5,7 +5,7 @@ use adomap_core::azure_devops::extension_data::{self, SharedProfiles};
 use adomap_lib::domain::dto::ProjectInfo;
 use adomap_lib::domain::error::{AppError, ErrorCode};
 use adomap_lib::domain::secret::Secret;
-use adomap_lib::domain::settings::{Connection, ProjectEntry, Settings, Target};
+use adomap_lib::domain::settings::{validate_segment, Connection, ProjectEntry, Settings, Target};
 use adomap_lib::infra::auth::DefaultAuthFactory;
 use adomap_lib::infra::azure_devops::discovery;
 use adomap_lib::infra::azure_devops::http::HttpTransport;
@@ -50,6 +50,37 @@ pub async fn lookup_and_read(
             )
         })?;
     Ok((info, shared))
+}
+
+/// The team `wanted` of the project `project_id`, by name in any case (surrounding blanks
+/// aside), as the server spells it: one read-only listing of the project's teams. An unknown
+/// team is `NotFound`, with the project's teams.
+pub async fn find_team(
+    connection: &Connection,
+    token: Option<Secret>,
+    project_id: &str,
+    wanted: &str,
+) -> Result<String, AppError> {
+    let wanted = validate_segment(wanted, "team")?;
+    let auth = DefaultAuthFactory.authenticator(connection, token)?;
+    let transport = HttpTransport::new(&Target::collection(connection), auth.as_ref())?;
+    let teams = discovery::list_teams(&transport, project_id).await?;
+    let lower = wanted.to_lowercase();
+    if let Some(t) = teams.iter().find(|t| t.name.trim().to_lowercase() == lower) {
+        return Ok(t.name.clone());
+    }
+    let names: Vec<&str> = teams.iter().map(|t| t.name.as_str()).collect();
+    Err(AppError::new(
+        ErrorCode::NotFound,
+        format!(
+            "No team named '{wanted}' in this project. Its teams: {}.",
+            if names.is_empty() {
+                "none".to_string()
+            } else {
+                names.join(", ")
+            }
+        ),
+    ))
 }
 
 /// `settings` with the shared profile choice for the project `id`: its pin, the process

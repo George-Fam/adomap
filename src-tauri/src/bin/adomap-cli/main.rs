@@ -217,7 +217,7 @@ fn no_settings(dir: &Path) -> AppError {
 /// no request).
 fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
     if let (Some(c), Some(project)) = (&a.connection.server, &a.project) {
-        return detached_snapshot(c, project);
+        return detached_snapshot(c, project, a.team.as_deref());
     }
     let (files, settings) = desktop_settings()?;
     let selected = match &a.project {
@@ -341,19 +341,29 @@ async fn shared_fallback(store: &SelectedProject) -> Result<(), AppError> {
     Ok(())
 }
 
-/// `snapshot --server ... --project ...`: no app file is read. The project is looked up, its
-/// profile and overlay are the team's shared ones, and its data is fetched (there is no cache).
-fn detached_snapshot(c: &CliConnection, query: &str) -> Result<String, AppError> {
+/// `snapshot --server ... --project ... [--team ...]`: no app file is read. The project (and
+/// the team) is looked up, its profile and overlay are the team's shared ones, and its data is
+/// fetched (there is no cache).
+fn detached_snapshot(
+    c: &CliConnection,
+    query: &str,
+    team: Option<&str>,
+) -> Result<String, AppError> {
     let connection = cli_connection(c)?;
     let token = KeyringSecretStore
         .get(&connection.token_key())?
         .ok_or_else(no_token)?;
     tauri::async_runtime::block_on(async {
-        let (info, shared) = shared::lookup_and_read(&connection, Some(token), query).await?;
+        let (info, shared) =
+            shared::lookup_and_read(&connection, Some(token.clone()), query).await?;
+        let team = match team {
+            Some(t) => shared::find_team(&connection, Some(token), &info.id, t).await?,
+            None => String::new(),
+        };
         let entry = ProjectEntry {
             id: info.id.clone(),
             name: info.name.clone(),
-            team: String::new(),
+            team,
             profile_id: None,
             process_template_id: String::new(),
             overlay: ProjectOverlay::default(),
