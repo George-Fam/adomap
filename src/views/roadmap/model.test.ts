@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapColumn } from '../../domain/mapModel';
 import { childrenIndex } from '../../domain/workspace';
 import { columnTiming, computeCard, targetPlace } from './model';
+
+// Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
+vi.stubEnv('TZ', 'UTC');
 
 const cols: MapColumn[] = [
   { path: 'P\\S1', name: 'S1', start: '2026-01-01T00:00:00Z', finish: '2026-01-14T00:00:00Z' },

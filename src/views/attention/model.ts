@@ -1,8 +1,8 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, type MapColumn } from '../../domain/mapModel';
-import { columnEnd, columnStart, hasDates, currentIndex, isFinished, time } from '../../domain/sprints';
-import { daysSince, descendants, isBlocked, isDone, isInProgress } from '../../domain/workspace';
+import { columnEnd, columnStart, hasDates, currentIndex, isFinished, localDayEnd, time } from '../../domain/sprints';
+import { daysSince, descendants, isBlocked, isDone, isInProgress, isLate } from '../../domain/workspace';
 
 /** What the rules need, free of the DOM and of the map model. */
 export interface AttentionInput {
@@ -160,8 +160,11 @@ export function ruleMismatch(inp: AttentionInput): Hit[] {
 export function ruleLateTarget(inp: AttentionInput): Hit[] {
   const out: Hit[] = [];
   for (const it of inp.items) {
-    const d = isDone(it) ? null : daysSince(it.target, inp.asOf);
-    if (d !== null && d > 0) out.push({ id: it.id, detail: `target passed ${d} days ago`, card: false });
+    const end = localDayEnd(it.target);
+    if (end === null || !isLate(it, inp.asOf)) continue;
+    // Whole local days since the target day ended: 1 on the day after the target.
+    const d = Math.floor((Date.parse(inp.asOf) - end) / 86_400_000) + 1;
+    out.push({ id: it.id, detail: `target passed ${d} days ago`, card: false });
   }
   return out;
 }

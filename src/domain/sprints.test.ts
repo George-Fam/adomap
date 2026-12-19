@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkItem } from '../api/generated/WorkItem';
+import { ruleLateTarget, type AttentionInput } from '../views/attention/model';
 import { columnEnd, isCurrent, isFinished } from './sprints';
 import { isLate } from './workspace';
 
@@ -24,5 +25,13 @@ describe('finish and target dates are whole local days', () => {
     const it = { target: '2026-01-15T00:00:00Z', state_category: 'in_progress' } as WorkItem;
     expect(isLate(it, local(2026, 1, 15, 23, 30))).toBe(false);
     expect(isLate(it, local(2026, 1, 16, 0, 30))).toBe(true);
+  });
+
+  it.each(ZONES)('ruleLateTarget: flags a target only once its local day is over in %s', (tz) => {
+    vi.stubEnv('TZ', tz);
+    const items = [{ id: 1, target: '2026-01-15T00:00:00Z', state_category: 'in_progress' }] as WorkItem[];
+    const hits = (asOf: string) => ruleLateTarget({ items, asOf } as unknown as AttentionInput);
+    expect(hits(local(2026, 1, 15, 23, 30))).toEqual([]);
+    expect(hits(local(2026, 1, 16, 0, 30))).toMatchObject([{ id: 1, detail: 'target passed 1 days ago' }]);
   });
 });

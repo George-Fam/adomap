@@ -1,9 +1,10 @@
 /** Text formatting shared by the views. */
 
-/** "12 Mar" in UTC, or '' when `iso` is missing or invalid. */
+/** "12 Mar" for the date part of `iso` as written, or '' when `iso` is missing or invalid. */
 export function shortDate(iso: string | null | undefined): string {
   if (!iso) return '';
-  const d = new Date(iso);
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  const d = m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) : new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
 }
