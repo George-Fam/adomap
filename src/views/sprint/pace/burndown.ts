@@ -20,6 +20,7 @@ import { drawLine, drawStackedArea, type Point as XY } from '../../shared/chart/
 import { s } from '../../shared/chart/svg';
 import type { Tip } from '../../shared/chart/tooltip';
 import { h } from '../../shared/dom';
+import { daysControls, onWorkingOnlyChange, workingOnlyChoice } from './days';
 import { paceInput, type PaceChart, type PaceChartView, type PaceContext } from './types';
 
 const READY = 'var(--s-proposed)';
@@ -37,9 +38,6 @@ const GAP = 22;
 /** The shade of a non-working day; `.burndown-off` in burndown.css uses the same. */
 const OFF = 'color-mix(in srgb, var(--muted) 22%, transparent)';
 
-/** "Working days only" is on; kept for the session, like the Pace panel's open state. */
-let workingOnly = false;
-
 function note(host: HTMLElement, text: string): PaceChartView {
   const p = h('p', { class: 'sprint-muted pace-note' }, text);
   host.append(p);
@@ -56,6 +54,7 @@ export const burndown: PaceChart = {
     if ('note' in plan) return note(host, plan.note);
     host.classList.add('burndown');
     let dead = false;
+    let stop: (() => void) | null = null;
     let chart: ChartHandle | null = null;
     let detail: HTMLElement | null = null;
     let state: HTMLElement | null = h(
@@ -85,28 +84,9 @@ export const burndown: PaceChart = {
       const { working, switchable, only } = burndownDays(
         calendar,
         plan.bounds,
-        ctx.headless?.workingOnly ?? workingOnly,
+        ctx.headless?.workingOnly ?? workingOnlyChoice(),
       );
-      const controls: HTMLElement[] = [];
-      if (!calendar) {
-        controls.push(h('span', { class: 'sprint-muted burndown-calendar' }, 'No team working days: every day counts'));
-      } else if (switchable) {
-        const toggle = h(
-          'button',
-          {
-            type: 'button',
-            class: 'chart-toggle burndown-days',
-            'aria-pressed': String(only),
-            title: only ? 'Show every day of the sprint' : 'Take the non-working days out of the axis',
-          },
-          'Working days only',
-        );
-        toggle.addEventListener('click', () => {
-          workingOnly = !workingOnly;
-          mount(true);
-        });
-        controls.push(toggle);
-      }
+      const controls = daysControls(calendar, switchable, only);
       const answers = past;
       const usual = (points: readonly Point[]): Usual | null =>
         answers ? usualFrom(input, sources, answers, points, only) : null;
@@ -135,11 +115,14 @@ export const burndown: PaceChart = {
       }
       snaps = res.snapshots;
       mount(false);
+      // The cumulative flow shares the choice.
+      stop = onWorkingOnlyChange((source) => mount(source !== null && host.contains(source)));
     });
 
     return {
       destroy() {
         dead = true;
+        stop?.();
         chart?.destroy();
         state?.remove();
         detail?.remove();

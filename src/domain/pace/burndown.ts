@@ -66,7 +66,7 @@ export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', '
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /** `YYYY-MM-DDTHH:MM:SSZ`, the form the history request and its answer use. */
-function canonical(t: Date): string {
+export function canonical(t: Date): string {
   return `${t.toISOString().slice(0, 19)}Z`;
 }
 
@@ -190,7 +190,7 @@ export function burndownDays(
 }
 
 /** The points of the chosen view (see `BurndownPoint`). */
-function burndownPoints(
+export function burndownPoints(
   bounds: readonly Date[],
   working: readonly boolean[],
   only: boolean,

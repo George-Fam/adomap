@@ -19,7 +19,7 @@ const server = new McpServer(
   {
     instructions:
       'Read-only views of an Azure DevOps project computed by adomap: summary, rollup, waves, blockers, attention, ' +
-      'dependency chains, sprint review, pace (burndown, velocity, forecast, cycle time, critical path), search. Data comes from the adomap desktop app (adomap-cli). ' +
+      'dependency chains, sprint review, pace (burndown, cumulative flow, velocity, forecast, cycle time, critical path), search. Data comes from the adomap desktop app (adomap-cli). ' +
       'Pass refresh: true to fetch fresh data, needed for a project the app has never refreshed. ' +
       "The pace tools return the app's chart as a PNG image with image: true.",
   },

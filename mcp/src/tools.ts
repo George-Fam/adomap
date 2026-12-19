@@ -6,6 +6,7 @@ import type { HistoryResult } from '../../src/api/generated/HistoryResult';
 import type { Profile } from '../../src/api/generated/Profile';
 import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { visibleLevels, type MapColumn, type MapOptions } from '../../src/domain/mapModel';
+import { cumulativeFlowSeries, flowTotal, flowWip } from '../../src/domain/pace/cumulativeFlow';
 import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../../src/domain/pace/burndown';
 import { criticalPath } from '../../src/domain/pace/criticalPath';
 import { busiestDay, perDayFlow } from '../../src/domain/pace/perDay';
@@ -64,6 +65,7 @@ import {
   type Summary as SprintSummary,
 } from '../../src/domain/sprintReview';
 import { burndown } from '../../src/views/sprint/pace/burndown';
+import { cumulativeFlow } from '../../src/views/sprint/pace/cumulative-flow';
 import { criticalPath as criticalPathChart } from '../../src/views/sprint/pace/critical-path';
 import { aging, cycleTime } from '../../src/views/sprint/pace/cycle-time';
 import { forecast as forecastChart } from '../../src/views/sprint/pace/forecast';
@@ -1055,6 +1057,85 @@ function usualOut(
   };
 }
 
+const getCumulativeFlow: Tool = {
+  name: 'get_cumulative_flow',
+  description:
+    'Cumulative flow as in the Pace panel: story points of the sprint by state category (completed, resolved, in ' +
+    'progress, not started) at the start of the sprint and at the end of each day, the same days and snapshots as ' +
+    'the burndown; work in progress (in progress plus resolved) and its trend. Removed items are left out. ' +
+    `days_mode "working" leaves the non-working days out of the axis. ${PACE_NOTE}`,
+  inputSchema: paceSchema({
+    days_mode: z
+      .enum(['all', 'working'])
+      .optional()
+      .describe('"all" (default): every day; "working": the team\'s working days only.'),
+  }),
+  charts: (ctx, args) => ({
+    charts: [cumulativeFlow],
+    input: paceArg(ctx, args),
+    workingOnly: str(args, 'days_mode') === 'working',
+  }),
+  async run(ctx, args, env) {
+    const mode = str(args, 'days_mode') ?? 'all';
+    if (mode !== 'all' && mode !== 'working') throw new ToolError('days_mode must be all or working.');
+    const input = paceArg(ctx, args);
+    const plan = burndownPlan(input);
+    if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
+    const history = await env.history(plan.request);
+    const days = burndownDays(input.calendar, plan.bounds, mode === 'working');
+    const points = cumulativeFlowSeries(plan, history.snapshots, input.visible, days);
+    const reached = points.filter((p) => p.flow !== null);
+    const first = reached[0]?.flow;
+    const last = reached.at(-1);
+    const sprint = input.model.columns[input.sprint]?.name ?? '';
+    const wip = reached.map((p) => (p.flow ? flowWip(p.flow) : 0));
+    const peak = Math.max(0, ...wip);
+    const peakAt = reached[wip.indexOf(peak)];
+    const from = first ? flowWip(first) : 0;
+    const to = last?.flow ? flowWip(last.flow) : 0;
+    const trend = to > from ? 'is up' : to < from ? 'is down' : 'is unchanged';
+    const at = (p: { label: string; sofar?: boolean }): string =>
+      p.label === 'Start' ? 'the start' : `the end of ${p.label}${p.sofar ? ', so far' : ''}`;
+    return {
+      sprint: sprintOf(input),
+      unit: 'points',
+      days_mode: days.only ? 'working' : 'all',
+      ...(mode === 'working' && !days.only
+        ? { note: 'Working days only changes nothing here: no team calendar, or no non-working day in the sprint.' }
+        : {}),
+      team_calendar: input.calendar !== null,
+      days: points.map((p) => {
+        const f = p.flow;
+        return {
+          day: p.day ? localDay(p.day.getTime()) : null,
+          label: p.label,
+          ...(f
+            ? {
+                completed: round1(f.completed),
+                resolved: round1(f.resolved),
+                in_progress: round1(f.in_progress),
+                not_started: round1(f.proposed),
+                total: round1(flowTotal(f)),
+                work_in_progress: round1(flowWip(f)),
+              }
+            : { reached: false }),
+          ...(p.off ? { non_working: true } : {}),
+          ...(p.folded > 0 ? { non_working_after: p.folded } : {}),
+          ...(p.sofar ? { so_far: true } : {}),
+        };
+      }),
+      warnings: history.warnings,
+      summary:
+        last?.flow && first
+          ? `${sprint}: ${round1(flowTotal(last.flow))} pts at ${at(last)}: ${round1(last.flow.completed)} completed, ` +
+            `${round1(last.flow.resolved)} resolved, ${round1(last.flow.in_progress)} in progress, ${round1(last.flow.proposed)} not started. ` +
+            `Work in progress ${trend}: ${round1(from)} pts at ${at(reached[0] ?? { label: 'Start' })}, ${round1(to)} at the last point` +
+            (peak > 0 && peakAt ? `, peak ${round1(peak)} at ${at(peakAt)}.` : '.')
+          : `${sprint}: no history for this sprint yet.`,
+    };
+  },
+};
+
 const getVelocity: Tool = {
   name: 'get_velocity',
   description:
@@ -1264,6 +1345,7 @@ export const TOOLS: readonly Tool[] = [
   getDependencyChain,
   getSprintReview,
   getSprintBurndown,
+  getCumulativeFlow,
   getVelocity,
   getForecast,
   getCycleTime,

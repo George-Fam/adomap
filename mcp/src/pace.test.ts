@@ -5,6 +5,7 @@ import type { HistoryResult } from '../../src/api/generated/HistoryResult';
 import type { Profile } from '../../src/api/generated/Profile';
 import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../../src/domain/pace/burndown';
+import { cumulativeFlowSeries, flowTotal, flowWip } from '../../src/domain/pace/cumulativeFlow';
 import { criticalPath } from '../../src/domain/pace/criticalPath';
 import { cycleData } from '../../src/domain/pace/cycleTime';
 import { forecastFrom, forecastPlan } from '../../src/domain/pace/forecast';
@@ -247,6 +248,39 @@ describe('pace tools give the numbers of the shared domain functions', () => {
     }
   });
 
+  it('get_cumulative_flow', async () => {
+    const out = (await run('get_cumulative_flow', { days_mode: 'working' })) as {
+      days_mode: string;
+      days: Array<{
+        completed?: number;
+        resolved?: number;
+        in_progress?: number;
+        not_started?: number;
+        total?: number;
+        work_in_progress?: number;
+        so_far?: boolean;
+      }>;
+      summary: string;
+    };
+    const i = input();
+    const plan = burndownPlan(i);
+    if ('note' in plan) throw new Error(plan.note);
+    const days = burndownDays(i.calendar, plan.bounds, true);
+    const snaps = (await history(plan.request)).snapshots;
+    const points = cumulativeFlowSeries(plan, snaps, i.visible, days);
+    expect(out.days_mode).toBe('working');
+    expect(out.days).toHaveLength(points.length);
+    expect(out.days.map((d) => d.completed ?? null)).toEqual(points.map((p) => p.flow?.completed ?? null));
+    expect(out.days.map((d) => d.in_progress ?? null)).toEqual(points.map((p) => p.flow?.in_progress ?? null));
+    expect(out.days.map((d) => d.not_started ?? null)).toEqual(points.map((p) => p.flow?.proposed ?? null));
+    expect(out.days.map((d) => d.total ?? null)).toEqual(points.map((p) => (p.flow ? flowTotal(p.flow) : null)));
+    expect(out.days.map((d) => d.work_in_progress ?? null)).toEqual(
+      points.map((p) => (p.flow ? flowWip(p.flow) : null)),
+    );
+    expect(out.days.map((d) => d.so_far ?? false)).toEqual(points.map((p) => p.sofar));
+    expect(out.summary).toMatch(/Work in progress/);
+  });
+
   it('get_velocity', async () => {
     const out = (await run('get_velocity')) as {
       sprints: Array<{ sprint: string; done: number }>;
@@ -327,6 +361,7 @@ function pngSize(data: Buffer): { width: number; height: number } {
 describe('pace tools draw their charts as PNG images', () => {
   const charts: Record<string, number> = {
     get_sprint_burndown: 1,
+    get_cumulative_flow: 1,
     get_velocity: 1,
     get_forecast: 1,
     get_cycle_time: 2,
