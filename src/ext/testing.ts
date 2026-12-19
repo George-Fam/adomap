@@ -2,7 +2,7 @@
 // `src/ext/`. Synthetic values only.
 import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
-import type { GetToken, WasmBridge } from './bridge';
+import type { GetToken, ProfileRules, WasmBridge } from './bridge';
 import { SERVICE, type ExtDocument, type ExtSdk, type HostContext, type IExtensionDataManager } from './sdk';
 
 /** A synthetic token: tests check it never shows up where it must not. */
@@ -187,8 +187,11 @@ export function fakeSdk(opts: FakeSdkOptions = {}) {
 
 export const SNAPSHOT: Snapshot = { items: [], dependencies: [], iterations: [], warnings: [] };
 
-/** The wasm bridge in memory. It calls `get_token` like the real one, and records what it got. */
-export function fakeBridge() {
+/**
+ * The wasm bridge in memory, with the profile rules of `rules` (the real ones: a fake would test
+ * itself). It calls `get_token` like the real one, and records what it got.
+ */
+export function fakeBridge(rules: ProfileRules) {
   const seen: { settings: string[]; profiles: string[]; tokens: string[]; validated: string[] } = {
     settings: [],
     profiles: [],
@@ -196,6 +199,11 @@ export function fakeBridge() {
     validated: [],
   };
   const bridge: WasmBridge = {
+    resolve_profiles: rules.resolve_profiles,
+    prepare_save: rules.prepare_save,
+    fill_defaults: rules.fill_defaults,
+    adopt_profiles: rules.adopt_profiles,
+    check_delete: rules.check_delete,
     list_presets: () => JSON.stringify([profile('Agile (preset)')]),
     // Accepts any profile: the rule itself is tested in Rust (`Profile::validate`).
     validate_profile(profile_json: string) {

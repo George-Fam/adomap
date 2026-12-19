@@ -1,3 +1,4 @@
+import { appError, isAppError } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import type { Detection } from '../api/generated/Detection';
 import type { Profile } from '../api/generated/Profile';
@@ -10,11 +11,31 @@ import { redact } from './safety';
 export type GetToken = () => Promise<string>;
 
 /**
+ * The profile rules of the core (`domain::profile_rules`, `resolve_profile`), the same as the
+ * desktop's: JSON strings in and out, synchronous. `settings_json` is a `Settings`, of which
+ * only the projects and the defaults are read; `saved_json` is `{ ids, any }`, the ids of the
+ * saved profiles (`any`: every id counts as saved). Errors throw a JSON string of `AppError`.
+ * See `profileRules.ts` for the typed calls.
+ */
+export interface ProfileRules {
+  /** One `{ profile_id, source }` or `null` per project, in order. */
+  resolve_profiles(settings_json: string, saved_json: string): string;
+  /** `{ pin, process_template_id }`: what saving `profile_json` for project `project_id` decides. */
+  prepare_save(settings_json: string, project_id: string, profile_json: string, saved_json: string): string;
+  /** `{ default_profile_id, process_defaults }` after a save, or `null` if they do not change. */
+  fill_defaults(settings_json: string, profile_id: string, template: string, saved_json: string): string;
+  /** `{ process_defaults, adopted: [{ id, process_template_id }] }`: profiles that take their project's process. */
+  adopt_profiles(settings_json: string, profiles_json: string, saved_json: string): string;
+  /** Throws if the profile is in use or a default. */
+  check_delete(settings_json: string, profile_id: string, saved_json: string): void;
+}
+
+/**
  * The wasm bridge (`crates/adomap-wasm`, #26): `adomap-core` over the browser `fetch`. JSON
  * strings in and out, with the types of `src/api/generated/`. Errors reject with a JSON string
  * of `AppError`. The bridge asks for the token through `get_token` on each use and keeps none.
  */
-export interface WasmBridge {
+export interface WasmBridge extends ProfileRules {
   /** `Profile[]` JSON. */
   list_presets(): string;
   /**
@@ -32,15 +53,6 @@ export interface WasmBridge {
   list_teams(settings_json: string, project_id: string, get_token: GetToken): Promise<string>;
 }
 
-function isAppError(v: unknown): v is AppError {
-  return (
-    typeof v === 'object' &&
-    v !== null &&
-    typeof (v as AppError).code === 'string' &&
-    typeof (v as AppError).message === 'string'
-  );
-}
-
 /**
  * A bridge failure as an `AppError`: the JSON string it rejects with, or anything else wrapped
  * as `unexpected`. The message is always redacted.
@@ -55,9 +67,9 @@ export function bridgeError(e: unknown): AppError {
     } catch {
       parsed = undefined;
     }
-    err = isAppError(parsed) ? parsed : { code: 'unexpected', message: e };
-  } else err = { code: 'unexpected', message: e instanceof Error ? e.message : String(e) };
-  return { code: err.code, message: redact(err.message) };
+    err = isAppError(parsed) ? parsed : appError('unexpected', e);
+  } else err = appError('unexpected', e instanceof Error ? e.message : String(e));
+  return appError(err.code, redact(err.message));
 }
 
 type Obj = Record<string, unknown>;
@@ -153,8 +165,7 @@ export function parseBridgeJson<T>(json: string, check: (v: unknown) => v is T, 
     v = undefined;
   }
   if (!check(v)) {
-    const err: AppError = { code: 'unexpected', message: `The wasm bridge returned an unreadable ${what}.` };
-    throw err;
+    throw appError('unexpected', `The wasm bridge returned an unreadable ${what}.`);
   }
   return v;
 }

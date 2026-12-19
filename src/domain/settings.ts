@@ -1,5 +1,4 @@
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
-import type { ProfileSource } from '../api/generated/ProfileSource';
 import type { ProjectEntry } from '../api/generated/ProjectEntry';
 import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
@@ -26,6 +25,15 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export const EMPTY_OVERLAY: ProjectOverlay = { wiql_filter: '', area_path: '', hidden_types: [], hidden_states: [] };
 
+/** A tracked project: no team (the default one), no pin, process unknown and no overlay, unless `over` says. */
+export function projectEntry(
+  id: string,
+  name: string,
+  over: Partial<Omit<ProjectEntry, 'id' | 'name'>> = {},
+): ProjectEntry {
+  return { id, name, team: '', profile_id: null, process_template_id: '', overlay: EMPTY_OVERLAY, ...over };
+}
+
 /** The project the app shows, or null. */
 export function activeProject(settings: Settings | null | undefined): ProjectEntry | null {
   if (!settings?.active_project) return null;
@@ -40,14 +48,7 @@ export function activeProject(settings: Settings | null | undefined): ProjectEnt
 export function withProjectName(settings: Settings, name: string): Settings {
   const current = activeProject(settings);
   if (current?.name === name) return settings;
-  const entry: ProjectEntry = {
-    id: '',
-    name,
-    team: '',
-    profile_id: null,
-    process_template_id: '',
-    overlay: current?.overlay ?? EMPTY_OVERLAY,
-  };
+  const entry = projectEntry('', name, { overlay: current?.overlay ?? EMPTY_OVERLAY });
   const others = settings.projects.filter((p) => p !== current);
   // The host makes the first project active when `active_project` names none.
   return { ...settings, projects: [entry, ...others], active_project: null };
@@ -134,31 +135,4 @@ export function profileNotice(snapshot: AppSnapshot | null | undefined): Profile
         ? `Uses profile "${profile.name}", shared with ${otherProjects(others)}.`
         : `Uses profile "${profile.name}".`,
   };
-}
-
-/** How a project's profile was found, as `resolve_profile` says it. */
-export interface ResolvedProfile {
-  profileId: string;
-  source: ProfileSource;
-}
-
-/**
- * The profile `project` uses: pinned, else its process's default, else the collection default;
- * a candidate that does not exist is skipped. The same rule as `resolve_profile` in
- * `crates/adomap-core/src/domain/settings.rs`, for a host that resolves in the page (the web
- * extension). Keep both in step.
- */
-export function resolveProfile(
-  settings: Pick<Settings, 'process_defaults' | 'default_profile_id'>,
-  project: Pick<ProjectEntry, 'profile_id' | 'process_template_id'>,
-  exists: (id: string) => boolean,
-): ResolvedProfile | null {
-  const template = project.process_template_id ? settings.process_defaults[project.process_template_id] : undefined;
-  const candidates: Array<[string | null | undefined, ProfileSource]> = [
-    [project.profile_id, 'pinned'],
-    [template, 'process_default'],
-    [settings.default_profile_id, 'collection_default'],
-  ];
-  for (const [id, source] of candidates) if (id && exists(id)) return { profileId: id, source };
-  return null;
 }

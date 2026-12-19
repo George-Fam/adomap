@@ -17,6 +17,21 @@ declare module 'adomap-wasm-pkg/adomap_wasm.js' {
     project_id: string,
     get_token: () => Promise<string>,
   ): Promise<string>;
+  export function resolve_profiles(settings_json: string, saved_json: string): string;
+  export function prepare_save(
+    settings_json: string,
+    project_id: string,
+    profile_json: string,
+    saved_json: string,
+  ): string;
+  export function fill_defaults(
+    settings_json: string,
+    profile_id: string,
+    template: string,
+    saved_json: string,
+  ): string;
+  export function adopt_profiles(settings_json: string, profiles_json: string, saved_json: string): string;
+  export function check_delete(settings_json: string, profile_id: string, saved_json: string): void;
   /** Instantiates the module from its bytes (`WebAssembly.instantiate`). */
   export default function init(options: { module_or_path: BufferSource }): Promise<unknown>;
 }

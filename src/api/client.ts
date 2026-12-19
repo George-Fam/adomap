@@ -41,8 +41,22 @@ export interface Client {
   revealTrace(): Promise<null>;
 }
 
+/** An `AppError`. */
+export function appError(code: AppError['code'], message: string): AppError {
+  return { code, message };
+}
+
+/** Whether `v` has the shape of an `AppError`: a code and a message, both strings. */
+export function isAppError(v: unknown): v is AppError {
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    typeof (v as AppError).code === 'string' &&
+    typeof (v as AppError).message === 'string'
+  );
+}
+
 /** A structured `AppError` is kept; anything else is wrapped as `unexpected`. */
 export function toAppError(e: unknown): AppError {
-  if (typeof e === 'object' && e !== null && 'code' in e && 'message' in e) return e as AppError;
-  return { code: 'unexpected', message: String(e) };
+  return isAppError(e) ? e : appError('unexpected', String(e));
 }

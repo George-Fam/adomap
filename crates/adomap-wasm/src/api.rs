@@ -1,13 +1,19 @@
 //! The entry points behind the `wasm-bindgen` exports, independent of the browser: JSON in,
 //! JSON out, errors as the JSON of an `AppError`. Each calls the same core function as the
 //! desktop app (`discovery::detect`, `discovery::list_projects`, `discovery::list_teams`,
-//! `fetch::fetch_all`, `presets::builtin`).
+//! `fetch::fetch_all`, `presets::builtin`, `resolve_profile` and the rules of `profile_rules`).
+use std::collections::BTreeMap;
+
 use adomap_core::azure_devops::{discovery, fetch};
 use adomap_core::domain::error::{AppError, ErrorCode};
 use adomap_core::domain::profile::Profile;
-use adomap_core::domain::settings::{ProjectOverlay, Settings, Target};
+use adomap_core::domain::profile_rules;
+use adomap_core::domain::settings::{
+    resolve_profile, ProfileSource, ProjectOverlay, Settings, Target,
+};
 use adomap_core::presets;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::transport::{Backend, FetchTransport, PageOrigin};
 
@@ -136,6 +142,171 @@ pub async fn list_teams<B: Backend>(
     }
     .await
     .map_err(|e| error_json(&e))
+}
+
+/// Which profile ids name a saved profile, for the profile rules: `ids`, or any id when `any`
+/// (the extension after re-reading a document that may name profiles made since it read them).
+#[derive(Deserialize)]
+struct Saved {
+    ids: Vec<String>,
+    #[serde(default)]
+    any: bool,
+}
+
+impl Saved {
+    fn parse(json: &str) -> Result<Self, AppError> {
+        parse(json, "The list of saved profiles is not valid")
+    }
+
+    fn has(&self, id: &str) -> bool {
+        self.any || self.ids.iter().any(|x| x == id)
+    }
+}
+
+/// The settings and the saved profiles a profile rule reads. Of the settings, only the projects
+/// and the defaults are used.
+fn rule_input(settings_json: &str, saved_json: &str) -> Result<(Settings, Saved), AppError> {
+    Ok((
+        parse(settings_json, "The settings are not valid")?,
+        Saved::parse(saved_json)?,
+    ))
+}
+
+/// `resolve_profile` of one project.
+#[derive(Serialize)]
+struct ResolvedJson {
+    profile_id: String,
+    source: ProfileSource,
+}
+
+/// The profile each project of `settings_json` uses (`resolve_profile`): a JSON array, in the
+/// order of the projects, of `{ profile_id, source }` or `null`.
+pub fn resolve_profiles(settings_json: &str, saved_json: &str) -> Result<String, String> {
+    let run = || {
+        let (settings, saved) = rule_input(settings_json, saved_json)?;
+        let resolved: Vec<Option<ResolvedJson>> = settings
+            .projects
+            .iter()
+            .map(|p| {
+                resolve_profile(&settings, p, |id| saved.has(id)).map(|r| ResolvedJson {
+                    profile_id: r.profile_id,
+                    source: r.source,
+                })
+            })
+            .collect();
+        to_json(&resolved)
+    };
+    run().map_err(|e| error_json(&e))
+}
+
+#[derive(Serialize)]
+struct SaveJson {
+    pin: bool,
+    process_template_id: String,
+}
+
+/// What saving `profile_json` for the project `project_id` decides (`profile_rules::prepare_save`):
+/// `{ pin, process_template_id }`, the latter the profile's after the rule.
+pub fn prepare_save(
+    settings_json: &str,
+    project_id: &str,
+    profile_json: &str,
+    saved_json: &str,
+) -> Result<String, String> {
+    let run = || {
+        let (settings, saved) = rule_input(settings_json, saved_json)?;
+        let mut profile: Profile = parse(profile_json, "The profile is not valid")?;
+        let project = settings
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .ok_or_else(|| {
+                AppError::new(ErrorCode::InvalidInput, "This project is not tracked.")
+            })?;
+        let pin = profile_rules::prepare_save(&settings, project, &mut profile, |id| saved.has(id));
+        to_json(&SaveJson {
+            pin,
+            process_template_id: profile.process_template_id,
+        })
+    };
+    run().map_err(|e| error_json(&e))
+}
+
+#[derive(Serialize)]
+struct DefaultsJson {
+    default_profile_id: Option<String>,
+    process_defaults: BTreeMap<String, String>,
+}
+
+/// The defaults of `settings_json` after `profile_id` was saved for the process `template`
+/// (`profile_rules::fill_defaults`): `{ default_profile_id, process_defaults }`, or `null` when
+/// nothing changes.
+pub fn fill_defaults(
+    settings_json: &str,
+    profile_id: &str,
+    template: &str,
+    saved_json: &str,
+) -> Result<String, String> {
+    let run = || {
+        let (mut settings, saved) = rule_input(settings_json, saved_json)?;
+        if !profile_rules::fill_defaults(&mut settings, profile_id, template, |id| saved.has(id)) {
+            return Ok("null".to_string());
+        }
+        to_json(&DefaultsJson {
+            default_profile_id: settings.default_profile_id,
+            process_defaults: settings.process_defaults,
+        })
+    };
+    run().map_err(|e| error_json(&e))
+}
+
+#[derive(Serialize)]
+struct AdoptedJson {
+    id: String,
+    process_template_id: String,
+}
+
+#[derive(Serialize)]
+struct AdoptJson {
+    process_defaults: BTreeMap<String, String>,
+    adopted: Vec<AdoptedJson>,
+}
+
+/// The profiles of `profiles_json` (a `Profile` array) that take the process of a project of
+/// `settings_json`, and the process defaults after that (`profile_rules::adopt_profiles`, no
+/// project migrated from 0.3): `{ process_defaults, adopted: [{ id, process_template_id }] }`.
+pub fn adopt_profiles(
+    settings_json: &str,
+    profiles_json: &str,
+    saved_json: &str,
+) -> Result<String, String> {
+    let run = || {
+        let (mut settings, saved) = rule_input(settings_json, saved_json)?;
+        let profiles: Vec<Profile> = parse(profiles_json, "The profiles are not valid")?;
+        let adopted =
+            profile_rules::adopt_profiles(&mut settings, &profiles, &[], |id| saved.has(id));
+        to_json(&AdoptJson {
+            process_defaults: settings.process_defaults,
+            adopted: adopted
+                .into_iter()
+                .map(|p| AdoptedJson {
+                    id: p.id,
+                    process_template_id: p.process_template_id,
+                })
+                .collect(),
+        })
+    };
+    run().map_err(|e| error_json(&e))
+}
+
+/// Refuses to delete `profile_id` when a project of `settings_json` uses it or it is a default
+/// (`profile_rules::check_delete`). The error is the `AppError` JSON.
+pub fn check_delete(settings_json: &str, profile_id: &str, saved_json: &str) -> Result<(), String> {
+    rule_input(settings_json, saved_json)
+        .and_then(|(settings, saved)| {
+            profile_rules::check_delete(&settings, profile_id, |id| saved.has(id))
+        })
+        .map_err(|e| error_json(&e))
 }
 
 #[cfg(test)]

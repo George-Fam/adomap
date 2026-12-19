@@ -1,3 +1,4 @@
+import { appError, isAppError } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import { redact } from './safety';
 
@@ -84,10 +85,6 @@ export interface HostContext {
   extensionId: string;
 }
 
-export function hostError(code: AppError['code'], message: string): AppError {
-  return { code, message };
-}
-
 /**
  * Handshake with the host, then read the context the client needs. `notifyLoadSucceeded` is
  * sent as soon as that context is known, before any profile or work item request, so the host
@@ -104,7 +101,7 @@ export async function connectHost(sdk: ExtSdk): Promise<HostContext> {
     const location = await sdk.getService<ILocationService>(SERVICE.location);
     const collectionUrl = await location.getResourceAreaLocation(CORE_AREA_ID);
     if (typeof collectionUrl !== 'string' || collectionUrl === '') {
-      throw hostError('unexpected', 'The host did not give the collection URL.');
+      throw appError('unexpected', 'The host did not give the collection URL.');
     }
     const user = sdk.getUser();
     const ctx: HostContext = {
@@ -130,15 +127,12 @@ async function readProject(sdk: ExtSdk): Promise<{ id: string; name: string }> {
   const pageData = await sdk.getService<IProjectPageService>(SERVICE.pageData);
   const p = await pageData.getProject();
   if (p?.id && p.name) return { id: p.id, name: p.name };
-  throw hostError('unexpected', 'The host did not say which project this hub is in.');
+  throw appError('unexpected', 'The host did not say which project this hub is in.');
 }
 
 function asHostError(e: unknown): AppError {
-  if (typeof e === 'object' && e !== null && 'code' in e && 'message' in e) {
-    const err = e as AppError;
-    return { code: err.code, message: redact(String(err.message)) };
-  }
-  return hostError(
+  if (isAppError(e)) return appError(e.code, redact(e.message));
+  return appError(
     'unexpected',
     `The Azure DevOps host could not be read: ${redact(e instanceof Error ? e.message : String(e))}`,
   );

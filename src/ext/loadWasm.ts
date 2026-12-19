@@ -1,9 +1,14 @@
 import init, {
+  adopt_profiles,
+  check_delete,
   detect_profile,
   fetch_snapshot,
+  fill_defaults,
   list_presets,
   list_projects,
   list_teams,
+  prepare_save,
+  resolve_profiles,
   validate_profile,
 } from 'adomap-wasm-pkg/adomap_wasm.js';
 import wasmUrl from 'adomap-wasm-pkg/adomap_wasm_bg.wasm?url';
@@ -20,5 +25,17 @@ export async function loadBridge(): Promise<WasmBridge> {
   const res = await fetch(wasmUrl);
   if (!res.ok) throw new Error(`The module could not be downloaded (HTTP ${res.status}).`);
   await init({ module_or_path: await res.arrayBuffer() });
-  return { list_presets, validate_profile, detect_profile, fetch_snapshot, list_projects, list_teams };
+  return {
+    list_presets,
+    validate_profile,
+    detect_profile,
+    fetch_snapshot,
+    list_projects,
+    list_teams,
+    resolve_profiles,
+    prepare_save,
+    fill_defaults,
+    adopt_profiles,
+    check_delete,
+  };
 }

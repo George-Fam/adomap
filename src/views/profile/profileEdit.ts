@@ -1,5 +1,6 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { StateCategory } from '../../api/generated/StateCategory';
+import { isStr, strings, upgradeProfile } from '../../domain/profileUpgrade';
 
 /** Pure profile edits. Each returns a new profile marked as edited. */
 const edited = (p: Profile): Profile => ({ ...p, origin: { kind: 'edited' } });
@@ -155,7 +156,6 @@ export function stateRows(p: Profile): StateRow[] {
 const CORE_FIELDS = ['id', 'project', 'title', 'item_type', 'state', 'iteration', 'tags', 'assignee'] as const;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const isStr = (v: unknown): v is string => typeof v === 'string';
 
 /** Throws naming the first bad path, e.g. `types[1].states[0].category`. */
 function validate(o: unknown): asserts o is Profile {
@@ -228,16 +228,13 @@ export function parseProfile(text: string): ParsedProfile {
     const v: unknown = fields[k];
     fields[k] = typeof v === 'string' && v.trim() !== '' ? v : null;
   }
-  const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
-  const { wiql_filter, ...rest } = o as Profile & { wiql_filter?: unknown };
+  const { profile: upgraded, wiqlFilter } = upgradeProfile(o);
   const profile = edited({
-    ...rest,
-    format: 2,
+    ...upgraded,
     id: '',
-    process_template_id: isStr(o.process_template_id) ? o.process_template_id : '',
     fields,
-    blocked_states: list(o.blocked_states),
-    dependency_types: list(o.dependency_types),
+    blocked_states: strings(o.blocked_states),
+    dependency_types: strings(o.dependency_types),
   });
-  return { profile, wiqlFilter: o.format === 1 && isStr(wiql_filter) ? wiql_filter : null };
+  return { profile, wiqlFilter };
 }

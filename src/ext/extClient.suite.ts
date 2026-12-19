@@ -1,0 +1,355 @@
+// The extension client's tests, with the core's profile rules from the built wasm bridge: run by
+// `extension.e2e.test.ts` (`scripts/e2e-ext.sh`), which loads it.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createStore } from '../state/store';
+import type { ProfileRules, WasmBridge } from './bridge';
+import { createExtClient, THEME_KEY } from './extClient';
+import {
+  LEGACY_COLLECTION,
+  profileDocumentId,
+  PROFILES_COLLECTION,
+  PROJECTS_COLLECTION,
+  SETTINGS_COLLECTION,
+  SETTINGS_DOC_ID,
+} from './profileStore';
+import { SERVICE } from './sdk';
+import { fakeBridge, fakeSdk, HOST, memoryStorage, profile, PROJECT_ID, TOKEN } from './testing';
+
+/** `v`, which the test expects to be there. */
+function must<T>(v: T | null | undefined): T {
+  if (v === null || v === undefined) throw new Error('expected a value');
+  return v;
+}
+
+/** Declares the tests. `rules`: the core's profile rules, once the bridge is loaded. */
+export function extClientTests(rules: () => ProfileRules): void {
+  const NOW_MS = 1_800_000_000_000;
+  /** The profile saved as 'Mine' first: its id comes from its name. */
+  const DOC_KEY = `${PROFILES_COLLECTION}/mine`;
+  const PROJECT_KEY = `${PROJECTS_COLLECTION}/${PROJECT_ID}`;
+
+  function setup(services: Record<string, unknown> = {}, bridgeOverride: Partial<WasmBridge> = {}) {
+    const fake = fakeSdk({ services });
+    const { bridge, seen } = fakeBridge(rules());
+    const storage = memoryStorage();
+    const client = createExtClient({
+      sdk: fake.sdk,
+      bridge: { ...bridge, ...bridgeOverride },
+      host: HOST,
+      themeStorage: storage,
+      now: () => NOW_MS,
+      pageProtocol: 'https:',
+    });
+    return { ...fake, bridge, seen, storage, client };
+  }
+
+  const nameOf = (json: string | undefined) => (JSON.parse(json ?? '{}') as { name?: string }).name;
+
+  afterEach(() => vi.restoreAllMocks());
+
+  describe('extClient profile storage', () => {
+    it('stores the profile, the defaults and the project in collection-scope documents, with who saved them and when', async () => {
+      const { client, data } = setup();
+      expect((await client.getState()).profile).toBeNull();
+
+      const snap = await client.saveProfile(profile('Mine'));
+      expect(snap.profile?.name).toBe('Mine');
+      expect([...data.docs.keys()].sort()).toEqual(
+        [DOC_KEY, PROJECT_KEY, `${SETTINGS_COLLECTION}/${SETTINGS_DOC_ID}`].sort(),
+      );
+      const doc = must(data.docs.get(DOC_KEY));
+      expect(doc.id).toBe('mine');
+      // A new profile is pinned on the project it was saved for, and is the collection default.
+      expect(snap.profile_source).toBe('pinned');
+      expect(snap.settings?.default_profile_id).toBe('mine');
+      expect(data.docs.get(PROJECT_KEY)).toMatchObject({ profile_id: 'mine', saved_by: 'Test User' });
+      expect(snap.profiles).toEqual([{ id: 'mine', name: 'Mine', process_template_id: '', projects: [PROJECT_ID] }]);
+      expect(doc.saved_by).toBe('Test User');
+      expect(doc.saved_at).toBe(NOW_MS / 1000);
+      expect(client.profileMeta()).toEqual({ saved_by: 'Test User', saved_at: NOW_MS / 1000 });
+      expect(snap.settings?.connection).toMatchObject({
+        server_url: 'https://tfs.example.com/tfs',
+        collection: 'Default Collection',
+        allow_http: false,
+      });
+      expect(snap.settings?.projects.map((p) => [p.id, p.name])).toEqual([[PROJECT_ID, 'Demo Project']]);
+      expect(doc.format).toBe(2);
+
+      // A second save of the project's profile updates the same document with its etag.
+      await client.saveProfile({ ...must(snap.profile), name: 'Mine again' });
+      expect(must(data.docs.get(DOC_KEY)).__etag).toBe(2);
+    });
+
+    it('checks the profile with the core rule before writing, and writes nothing if it is refused', async () => {
+      const refused = JSON.stringify({ code: 'invalid_input', message: 'A profile needs at least one level.' });
+      const { client, data, seen } = setup(
+        {},
+        {
+          validate_profile: () => {
+            throw refused;
+          },
+        },
+      );
+      await client.getState();
+      await expect(client.saveProfile(profile('Empty'))).rejects.toEqual(JSON.parse(refused));
+      expect([...data.docs.keys()].filter((k) => k.startsWith(PROFILES_COLLECTION))).toEqual([]);
+      expect(seen.validated).toEqual([]);
+
+      const ok = setup();
+      await ok.client.saveProfile(profile('Mine'));
+      expect(ok.seen.validated.map(nameOf)).toEqual(['Mine']);
+    });
+
+    it('on a newer save by someone else, tells the user, keeps the shown profile, and lets them overwrite', async () => {
+      const { client, data, seen } = setup();
+      await client.getState();
+      await client.saveProfile(profile('Mine'));
+      // Another Reader saves in the meantime.
+      const theirs = must(data.docs.get(DOC_KEY));
+      data.docs.set(DOC_KEY, { ...theirs, profile: profile('Theirs'), saved_by: 'Other User', __etag: 7 });
+
+      const store = createStore(client);
+      await store.load();
+      data.docs.set(DOC_KEY, {
+        ...must(data.docs.get(DOC_KEY)),
+        profile: profile('Newer'),
+        saved_by: 'Third User',
+        __etag: 9,
+      });
+
+      const stale = { ...profile('Stale edit'), id: 'mine' };
+      expect(await store.saveProfile(stale)).toBe(false);
+      expect(store.get().error).toMatchObject({ code: 'storage' });
+      expect(store.get().error?.message).toContain('Third User');
+      expect(store.get().error?.message).toContain('Save again to overwrite their version');
+      expect(nameOf(JSON.stringify(must(data.docs.get(DOC_KEY)).profile))).toBe('Newer');
+      expect(client.profileMeta()?.saved_by).toBe('Third User');
+
+      // Refresh keeps using the profile the page shows.
+      expect(store.get().snapshot?.profile?.name).toBe('Theirs');
+      await store.refresh();
+      expect(nameOf(seen.profiles.at(-1))).toBe('Theirs');
+
+      // Saving again, now told, is a deliberate overwrite.
+      expect(await store.saveProfile(stale)).toBe(true);
+      expect(nameOf(JSON.stringify(must(data.docs.get(DOC_KEY)).profile))).toBe('Stale edit');
+    });
+
+    it('still refuses a stale save after deleting another profile', async () => {
+      const { client, data } = setup();
+      await client.getState();
+      await client.saveProfile(profile('Mine'));
+      const spare = { ...profile('Spare'), id: 'spare' };
+      data.docs.set(`${PROFILES_COLLECTION}/spare`, { id: 'spare', format: 2, profile: spare, __etag: 1 });
+      const store = createStore(client);
+      await store.load();
+      // Another writer changes 'mine' after this page loaded it.
+      const theirs = must(data.docs.get(DOC_KEY));
+      data.docs.set(DOC_KEY, { ...theirs, profile: profile('Theirs'), saved_by: 'Other User', __etag: 5 });
+
+      await client.deleteProfile('spare');
+      expect(data.docs.has(`${PROFILES_COLLECTION}/spare`)).toBe(false);
+      await expect(client.saveProfile({ ...profile('Stale edit'), id: 'mine' })).rejects.toMatchObject({
+        code: 'storage',
+      });
+      expect(nameOf(JSON.stringify(must(data.docs.get(DOC_KEY)).profile))).toBe('Theirs');
+    });
+
+    it('creates the document again when it was deleted after the page read it', async () => {
+      const { client, data } = setup();
+      await client.getState();
+      await client.saveProfile(profile('Mine'));
+      data.docs.delete(DOC_KEY);
+
+      const snap = await client.saveProfile({ ...profile('Mine again'), id: 'mine' });
+      expect(snap.profile?.name).toBe('Mine again');
+      expect(must(data.docs.get(DOC_KEY)).__etag).toBe(1);
+
+      // The new etag is kept: the next save is a normal update.
+      await client.saveProfile({ ...profile('Third'), id: 'mine' });
+      expect(must(data.docs.get(DOC_KEY)).__etag).toBe(2);
+    });
+
+    it('gives a profile pinned before the process was known that process, and makes it its default', async () => {
+      // Saved while the process is unknown (the fake project list is empty).
+      const { client, sdk, bridge } = setup();
+      await client.getState();
+      await client.saveProfile(profile('Mine'));
+      // A later load learns the process.
+      const later = createExtClient({ sdk, bridge, host: HOST, themeStorage: null, projectProcess: async () => 't9' });
+      const snap = await later.getState();
+      expect([snap.profile?.id, snap.profile?.process_template_id]).toEqual(['mine', 't9']);
+      expect(snap.settings?.process_defaults).toEqual({ t9: 'mine' });
+    });
+  });
+
+  describe('extClient shared defaults and profiles', () => {
+    const SETTINGS_KEY = `${SETTINGS_COLLECTION}/${SETTINGS_DOC_ID}`;
+
+    /** A profile 'shared' for process t1, the collection default and t1's default. */
+    function seedShared(data: ReturnType<typeof setup>['data']) {
+      const shared = { ...profile('Shared'), id: 'shared', process_template_id: 't1' };
+      data.docs.set(`${PROFILES_COLLECTION}/shared`, { id: 'shared', format: 2, profile: shared, __etag: 1 });
+      data.docs.set(SETTINGS_KEY, {
+        id: SETTINGS_DOC_ID,
+        format: 1,
+        default_profile_id: 'shared',
+        process_defaults: { t1: 'shared' },
+        __etag: 1,
+      });
+    }
+
+    it('changes only the defaults the user changed: a theme change from an older snapshot keeps them', async () => {
+      const { client, data } = setup();
+      seedShared(data);
+      // The first load fails: the page holds a snapshot without the defaults.
+      data.failing.add('list');
+      const snap = await client.getState();
+      expect(snap.settings?.default_profile_id).toBeNull();
+      data.failing.clear();
+      // Refresh loads the profiles, but returns no snapshot.
+      await expect(client.refresh()).rejects.toMatchObject({ code: 'storage' });
+
+      await client.saveSettings({ settings: { ...must(snap.settings), theme: 'dark' }, token: '' });
+      expect(data.docs.get(SETTINGS_KEY)).toMatchObject({
+        default_profile_id: 'shared',
+        process_defaults: { t1: 'shared' },
+        __etag: 1,
+      });
+    });
+
+    it('keeps the process of a shared profile saved over with a draft that names none', async () => {
+      const { client, data } = setup();
+      seedShared(data);
+      await client.getState();
+      await client.saveProfile({ ...profile('Detected'), id: 'shared' });
+      const doc = must(data.docs.get(`${PROFILES_COLLECTION}/shared`));
+      expect((doc.profile as { name: string; process_template_id: string }).process_template_id).toBe('t1');
+      expect(nameOf(JSON.stringify(doc.profile))).toBe('Detected');
+    });
+
+    it('moves a legacy profile once when two pages move it at the same time', async () => {
+      const { client, data, sdk, bridge } = setup();
+      data.docs.set(`${LEGACY_COLLECTION}/${profileDocumentId(PROJECT_ID)}`, {
+        id: profileDocumentId(PROJECT_ID),
+        profile: profile('Legacy'),
+        overlay: { wiql_filter: '', area_path: '', hidden_types: [], hidden_states: [] },
+        __etag: 1,
+      });
+      const other = createExtClient({ sdk, bridge, host: HOST, themeStorage: null, now: () => NOW_MS });
+      const [a, b] = await Promise.all([client.getState(), other.getState()]);
+      expect([...data.docs.keys()].filter((k) => k.startsWith(`${PROFILES_COLLECTION}/`))).toEqual([
+        `${PROFILES_COLLECTION}/legacy`,
+      ]);
+      expect([a.profile?.id, b.profile?.id]).toEqual(['legacy', 'legacy']);
+    });
+  });
+
+  describe('extClient openItem', () => {
+    it('opens the work item dialog without waiting for it to close', async () => {
+      const openWorkItem = vi.fn(() => new Promise<never>(() => undefined));
+      const { client } = setup({ [SERVICE.workItemForm]: { openWorkItem } });
+      await expect(client.openItem(42)).resolves.toBeNull();
+      await Promise.resolve();
+      expect(openWorkItem).toHaveBeenCalledWith(42);
+    });
+  });
+
+  describe('extClient token handling', () => {
+    it('keeps the token out of state, errors, storage, documents and the console', async () => {
+      const logs: unknown[] = [];
+      for (const m of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+        vi.spyOn(console, m).mockImplementation((...args: unknown[]) => void logs.push(args));
+      }
+      const { client, data, seen, storage } = setup({
+        [SERVICE.workItemForm]: { openWorkItem: async () => undefined },
+      });
+      const store = createStore(client);
+      const states: unknown[] = [];
+      store.subscribe((s) => states.push(s));
+
+      await store.load();
+      await store.saveProfile(profile());
+      await store.detectProfile();
+      await store.listPresets();
+      await store.refresh();
+      await store.saveSettings({
+        settings: { ...must(store.get().snapshot?.settings), theme: 'dark' },
+        token: 'typed-in-form',
+      });
+      await store.clearToken();
+      await store.openItem(7);
+
+      // The bridge and the data service got the token, on demand: detection, refresh, and the
+      // host project's process lookup (`listProjects`, once per page load).
+      expect(seen.tokens).toEqual([TOKEN, TOKEN, TOKEN]);
+      expect(data.tokens.every((t) => t === TOKEN)).toBe(true);
+      expect(store.get().error).toBeNull();
+      expect(storage.map.get(THEME_KEY)).toBe('dark');
+      // Nowhere else.
+      for (const where of [states, [...storage.map], [...data.docs.values()], logs, seen.settings]) {
+        const text = JSON.stringify(where);
+        expect(text).not.toContain(TOKEN);
+        expect(text).not.toContain('typed-in-form');
+      }
+    });
+
+    it('redacts credentials from bridge and extension data failures', async () => {
+      const logs: unknown[] = [];
+      for (const m of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+        vi.spyOn(console, m).mockImplementation((...args: unknown[]) => void logs.push(args));
+      }
+      const { client, data, storage } = setup(
+        {},
+        {
+          fetch_snapshot: async () => {
+            throw JSON.stringify({ code: 'auth', message: `401 for Authorization: Bearer ${TOKEN}` });
+          },
+          detect_profile: () => {
+            throw new Error(`failed with Basic ${TOKEN}`);
+          },
+          list_presets: () => {
+            throw `Negotiate ${TOKEN}`;
+          },
+        },
+      );
+      const store = createStore(client);
+      const errors: unknown[] = [];
+      store.subscribe((s) => void (s.error && errors.push(s.error)));
+
+      // getDocument fails: the hub still opens, Refresh reports the load error.
+      data.failing.add('get');
+      data.failing.add('list');
+      expect(await store.load()).toBe(true);
+      expect(must(store.get().snapshot).profile).toBeNull();
+      expect(await store.refresh()).toBe(false);
+      expect(store.get().error).toMatchObject({ code: 'storage' });
+      expect(await store.saveProfile(profile())).toBe(false);
+
+      // createDocument fails.
+      data.failing.clear();
+      data.failing.add('create');
+      expect(await store.saveProfile(profile())).toBe(false);
+
+      // updateDocument fails.
+      data.failing.clear();
+      expect(await store.saveProfile(profile())).toBe(true);
+      data.failing.add('update');
+      expect(await store.saveProfile(must(store.get().snapshot?.profile))).toBe(false);
+
+      // The bridge rejects with an AppError JSON string, or throws.
+      data.failing.clear();
+      expect(await store.refresh()).toBe(false);
+      expect(store.get().error).toMatchObject({ code: 'auth' });
+      expect(await store.detectProfile()).toBeUndefined();
+      expect(await store.listPresets()).toBeUndefined();
+
+      expect(errors.length).toBeGreaterThanOrEqual(7);
+      for (const where of [errors, logs, [...storage.map]]) {
+        const text = JSON.stringify(where);
+        expect(text).not.toContain(TOKEN);
+      }
+      expect(JSON.stringify(errors)).toContain('<redacted>');
+    });
+  });
+}
