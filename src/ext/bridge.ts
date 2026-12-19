@@ -1,4 +1,4 @@
-import { appError, isAppError } from '../api/client';
+import { appError, errorText, isAppError } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import type { Detection } from '../api/generated/Detection';
 import type { Profile } from '../api/generated/Profile';
@@ -68,7 +68,7 @@ export function bridgeError(e: unknown): AppError {
       parsed = undefined;
     }
     err = isAppError(parsed) ? parsed : appError('unexpected', e);
-  } else err = appError('unexpected', e instanceof Error ? e.message : String(e));
+  } else err = appError('unexpected', errorText(e));
   return appError(err.code, redact(err.message));
 }
 

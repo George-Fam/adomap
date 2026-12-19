@@ -1,4 +1,4 @@
-import { appError, isAppError } from '../api/client';
+import { appError, errorText, isAppError } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import type { Profile } from '../api/generated/Profile';
 import type { ProfileSource } from '../api/generated/ProfileSource';
@@ -7,7 +7,7 @@ import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
 import { str, strings, upgradeProfile } from '../domain/profileUpgrade';
 import { EMPTY_OVERLAY } from '../domain/settings';
 import { sharedProfile, type ProfileRules } from './bridge';
-import { createProfileRules, type CollectionDefaults, type Saved } from './profileRules';
+import { createProfileRules, type CollectionDefaults, type ResolvedProfile, type Saved } from './profileRules';
 import { redact, withTimeout } from './safety';
 import { SERVICE, type ExtDocument, type ExtSdk, type IExtensionDataManager, type IExtensionDataService } from './sdk';
 
@@ -698,14 +698,9 @@ export function createProfileStore(
         list(what, PROJECTS_COLLECTION),
       ]);
       const others = [...profiles.keys()].filter((x) => x !== id);
-      try {
-        checkUnused(id, defaultsOf(settings), projectsOf(projectDocs), { ids: others });
-        used = false;
-      } catch {
-        used = true;
-      }
+      used = rules.inUse(defaultsOf(settings), allProjects(projectsOf(projectDocs)), id, { ids: others });
     } catch {
-      // Best effort: the delete was checked just before.
+      // Best effort (a failed read or rule): the delete was checked just before.
       return;
     }
     if (!used) return;
@@ -835,10 +830,23 @@ export function createProfileStore(
     }, stamp());
   }
 
+  /**
+   * The profile each of `projs` uses. Never throws, as the page renders from it: if the rule
+   * fails, none resolves, with a warning on the console.
+   */
+  function resolveAll(projs: ProjectState[]): (ResolvedProfile | null)[] {
+    try {
+      return rules.resolve(defaults.value, projs, savedIds());
+    } catch (e) {
+      console.warn(`adomap: the profiles could not be resolved: ${redact(errorText(e))}`);
+      return projs.map(() => null);
+    }
+  }
+
   function view(): ProfileView {
     const project = hostState();
     const all = allProjects();
-    const resolutions = rules.resolve(defaults.value, all, savedIds());
+    const resolutions = resolveAll(all);
     const resolved = fallback ? null : (resolutions[all.findIndex((p) => p.id === host.id)] ?? null);
     const entry = resolved ? profiles.get(resolved.profileId) : undefined;
     const stored: StoredProfile | null = fallback
