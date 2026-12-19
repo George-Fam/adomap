@@ -409,9 +409,15 @@ fn keep_known(levels: Vec<Level>, known: &BTreeSet<String>) -> Vec<Level> {
         .collect()
 }
 
+/// Server error code of "the backlog iteration path that you specified is no longer valid"
+/// (`InvalidTeamSettingsException`, HTTP 500): a team whose backlog iteration is not set, as a
+/// team created through REST is until someone sets it (seen on Server 25H2).
+const NO_BACKLOG_ITERATION: &str = "TF400497";
+
 /// The target's team, or else the project's default team, then that team's backlog
 /// configuration. Without a team the project-scoped route is tried (the server is expected
-/// to use the default team).
+/// to use the default team). A team named in the settings whose backlog cannot be read falls
+/// back to the project-scoped route, with a warning.
 async fn load_backlog<T: Transport>(
     transport: &T,
     target: &Target,
@@ -443,17 +449,38 @@ async fn load_backlog<T: Transport>(
         Some(t) => Scope::Team(t.clone()),
         None => Scope::Project,
     };
-    match soft(get_json::<wire::BacklogConfiguration, _>(
-        transport,
-        &scope,
-        "work/backlogconfiguration",
-        &[],
-    ))
-    .await?
-    {
+    let backlog = |scope: Scope| async move {
+        soft(get_json::<wire::BacklogConfiguration, _>(
+            transport,
+            &scope,
+            "work/backlogconfiguration",
+            &[],
+        ))
+        .await
+    };
+    let mut result = backlog(scope).await?;
+    let mut source = team.map(|t| format!("team {t}"));
+    // A team chosen in the settings that cannot serve its backlog (e.g. a new team without a
+    // backlog iteration: HTTP 500 TF400497): the project's default team instead.
+    if let (Err(e), false) = (&result, target.team.is_empty()) {
+        let mut note = format!(
+            "The backlog configuration of team {} is unavailable ({}); trying the project's default team.",
+            target.team, e.message
+        );
+        if e.message.contains(NO_BACKLOG_ITERATION) {
+            note.push_str(&format!(
+                " Team {} has no backlog iteration set: open its settings in Azure DevOps.",
+                target.team
+            ));
+        }
+        notes.warn(note);
+        result = backlog(Scope::Project).await?;
+        source = Some("the project's default team".into());
+    }
+    match result {
         Ok(cfg) => {
-            if let Some(t) = &team {
-                notes.info(format!("Backlog configuration of team {t}."));
+            if let Some(s) = &source {
+                notes.info(format!("Backlog configuration of {s}."));
             }
             Ok(Some(cfg))
         }
@@ -1264,6 +1291,8 @@ mod tests {
         links: Vec<(u32, u32)>,
         deps: Option<Vec<(u32, u32, &'static str)>>,
         item_types: HashMap<u32, String>,
+        /// Failures with a message, checked before `gets`.
+        errors: HashMap<(String, String), AppError>,
     }
 
     fn scope_key(s: &Scope) -> String {
@@ -1278,6 +1307,11 @@ mod tests {
         fn with(mut self, scope: Scope, resource: &str, body: Result<Value, ErrorCode>) -> Self {
             self.gets
                 .insert((scope_key(&scope), resource.to_string()), body);
+            self
+        }
+        fn fail(mut self, scope: Scope, resource: &str, err: AppError) -> Self {
+            self.errors
+                .insert((scope_key(&scope), resource.to_string()), err);
             self
         }
         fn link(mut self, child: (u32, &str), parent: (u32, &str)) -> Self {
@@ -1299,7 +1333,11 @@ mod tests {
             resource: &str,
             _query: &[(&str, &str)],
         ) -> Result<Vec<u8>, AppError> {
-            match self.gets.get(&(scope_key(scope), resource.to_string())) {
+            let key = (scope_key(scope), resource.to_string());
+            if let Some(e) = self.errors.get(&key) {
+                return Err(e.clone());
+            }
+            match self.gets.get(&key) {
                 Some(Ok(v)) => Ok(serde_json::to_vec(v).unwrap()),
                 Some(Err(code)) => Err(AppError::new(*code, "synthetic failure")),
                 None => Err(AppError::new(ErrorCode::NotFound, "not found")),
@@ -1495,10 +1533,6 @@ mod tests {
     }
 
     fn with_backlog(t: FakeTransport) -> FakeTransport {
-        let level = |name: &str, rank: i32, types: &[&str], hidden: bool| {
-            json!({ "name": name, "rank": rank, "isHidden": hidden,
-                    "workItemTypes": types.iter().map(|t| json!({ "name": t })).collect::<Vec<_>>() })
-        };
         t.with(
             Scope::Collection,
             "projects/Demo",
@@ -1507,20 +1541,28 @@ mod tests {
         .with(
             Scope::Team("Demo Team".into()),
             "work/backlogconfiguration",
-            Ok(json!({
-                "portfolioBacklogs": [
-                    level("Betas", 2, &["Beta"], false),
-                    level("Hidden", 5, &["Omega"], true),
-                    level("Alphas", 3, &["Alpha", "Retired"], false)
-                ],
-                "requirementBacklog": level("Gammas", 1, &["Gamma", "Delta"], false),
-                "taskBacklog": level("Leaves", 0, &["Leaf"], false),
-                "workItemTypeMappedStates": [
-                    { "workItemTypeName": "Beta", "states": { "Doing": "Resolved", "Parked": "Proposed" } }
-                ],
-                "backlogFields": { "typeFields": { "Effort": "Ex.Effort", "Order": "Ex.Rank" } }
-            })),
+            Ok(backlog_json()),
         )
+    }
+
+    fn backlog_json() -> Value {
+        let level = |name: &str, rank: i32, types: &[&str], hidden: bool| {
+            json!({ "name": name, "rank": rank, "isHidden": hidden,
+                    "workItemTypes": types.iter().map(|t| json!({ "name": t })).collect::<Vec<_>>() })
+        };
+        json!({
+            "portfolioBacklogs": [
+                level("Betas", 2, &["Beta"], false),
+                level("Hidden", 5, &["Omega"], true),
+                level("Alphas", 3, &["Alpha", "Retired"], false)
+            ],
+            "requirementBacklog": level("Gammas", 1, &["Gamma", "Delta"], false),
+            "taskBacklog": level("Leaves", 0, &["Leaf"], false),
+            "workItemTypeMappedStates": [
+                { "workItemTypeName": "Beta", "states": { "Doing": "Resolved", "Parked": "Proposed" } }
+            ],
+            "backlogFields": { "typeFields": { "Effort": "Ex.Effort", "Order": "Ex.Rank" } }
+        })
     }
 
     fn level_types(d: &Detection) -> Vec<Vec<&str>> {
@@ -1629,6 +1671,39 @@ mod tests {
             &d,
             NoteSeverity::Warning,
             "skip a level: Gamma under Alpha (1 link)"
+        ));
+    }
+
+    #[tokio::test]
+    async fn team_without_backlog_iteration_uses_the_default_team() {
+        let t = base()
+            .fail(
+                Scope::Team("New Team".into()),
+                "work/backlogconfiguration",
+                AppError::new(
+                    ErrorCode::Server,
+                    "The server failed to answer (HTTP 500): TF400497: The backlog iteration \
+                     path that you specified is no longer valid.",
+                ),
+            )
+            .with(
+                Scope::Project,
+                "work/backlogconfiguration",
+                Ok(backlog_json()),
+            );
+        let mut target = target();
+        target.team = "New Team".into();
+        let d = detect(&t, &target, &presets(), || NOW).await.unwrap();
+        assert_eq!(level_types(&d)[0], vec!["Alpha"]);
+        assert!(has_note(
+            &d,
+            NoteSeverity::Warning,
+            "Team New Team has no backlog iteration set: open its settings in Azure DevOps."
+        ));
+        assert!(has_note(
+            &d,
+            NoteSeverity::Info,
+            "Backlog configuration of the project's default team."
         ));
     }
 

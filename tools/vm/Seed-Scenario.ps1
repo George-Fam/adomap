@@ -301,18 +301,6 @@ if ($SkipItems) {
 }
 $pjBase = "$base/$pjEnc"
 
-# Team backlogs: a new team shows only Features and Stories (Epics and a new custom portfolio
-# level start hidden), and the app leaves hidden levels out. Show every level, as in the scenario.
-foreach ($tn in @($s.team) + @($otherTeams | ForEach-Object { $_.name })) {
-  $teamBase = "$pjBase/$([uri]::EscapeDataString($tn))"
-  $cfg = Invoke-Ado GET "$teamBase/_apis/work/backlogconfiguration"
-  $vis = @{}
-  foreach ($pb in $cfg.portfolioBacklogs) { $vis[$pb.id] = $true }
-  $vis[$cfg.requirementBacklog.id] = $true
-  Write-Host "$($tn): showing team backlogs $(($cfg.portfolioBacklogs | ForEach-Object { $_.name }) -join ', ')"
-  [void](Invoke-Ado PATCH "$teamBase/_apis/work/teamsettings" @{ backlogVisibilities = $vis })
-}
-
 # Iterations (direct children of the project root).
 foreach ($it in $s.iterations) {
   $name = ($it.path -split '\\')[-1]
@@ -342,18 +330,35 @@ foreach ($a in @($s.areas | Where-Object { $_ })) {
   }
 }
 
-# Team settings (optional `teams`): each team's area paths and sprints, as the scenario lists
-# them. Sprints a team has that the scenario does not list (e.g. the process's default
-# iterations) are removed from the team, not from the project. The backlog iteration is set
-# to the project root first, as sprints must sit under it.
+# Team settings, per team (the default one and the other teams of `teams`), in this order:
+# 1. Backlog iteration: the project root. A team created through REST has none, and until it
+#    is set the server answers its backlog configuration with HTTP 500 TF400497
+#    (InvalidTeamSettingsException). Sprints must also sit under it.
+# 2. Area paths (team field values), when the scenario lists the team in `teams`.
+# 3. Backlogs: a new team shows only Features and Stories (Epics and a new custom portfolio
+#    level start hidden), and the app leaves hidden levels out. Show every level.
+# 4. Sprints, when the scenario lists the team in `teams`. Sprints a team has that the
+#    scenario does not list (e.g. the process's default iterations) are removed from the team,
+#    not from the project.
+# Every step sets a value or skips what exists, so a re-run changes nothing.
 $tree = Invoke-Ado GET "$pjBase/_apis/wit/classificationnodes/iterations?`$depth=1"
 $iterationIds = @{}
 foreach ($c in @($tree.children | Where-Object { $_ })) { $iterationIds["$($s.project)\$($c.name)"] = $c.identifier }
-foreach ($t in @($s.teams | Where-Object { $_ })) {
-  $tb = "$pjBase/$([uri]::EscapeDataString($t.name))/_apis/work/teamsettings"
-  $values = @($t.areas | ForEach-Object { @{ value = $_.path; includeChildren = [bool]$_.includeChildren } })
-  [void](Invoke-Ado PATCH "$tb/teamfieldvalues" @{ defaultValue = $t.areas[0].path; values = $values })
+foreach ($tn in @($s.team) + @($otherTeams | ForEach-Object { $_.name })) {
+  $tb = "$pjBase/$([uri]::EscapeDataString($tn))/_apis/work/teamsettings"
   [void](Invoke-Ado PATCH $tb @{ backlogIteration = $tree.identifier })
+  $t = @($s.teams | Where-Object { $_ -and $_.name -eq $tn })[0]
+  if ($t) {
+    $values = @($t.areas | ForEach-Object { @{ value = $_.path; includeChildren = [bool]$_.includeChildren } })
+    [void](Invoke-Ado PATCH "$tb/teamfieldvalues" @{ defaultValue = $t.areas[0].path; values = $values })
+  }
+  $cfg = Invoke-Ado GET "$pjBase/$([uri]::EscapeDataString($tn))/_apis/work/backlogconfiguration"
+  $vis = @{}
+  foreach ($pb in $cfg.portfolioBacklogs) { $vis[$pb.id] = $true }
+  $vis[$cfg.requirementBacklog.id] = $true
+  Write-Host "$($tn): showing team backlogs $(($cfg.portfolioBacklogs | ForEach-Object { $_.name }) -join ', ')"
+  [void](Invoke-Ado PATCH $tb @{ backlogVisibilities = $vis })
+  if (-not $t) { continue }
   $have = @((Invoke-Ado GET "$tb/iterations").value | Where-Object { $_ })
   foreach ($h in $have) {
     if ($t.iterations -notcontains $h.path) {
