@@ -113,7 +113,7 @@ npm ci && npm ci --prefix mcp
 npm run --prefix mcp check    # lint, typecheck, tests, then the bundle in mcp/dist/
 ```
 
-`mcp/dist/adomap-mcp.js` is one ES module with no runtime dependencies (the MCP SDK is bundled), next to `LICENSE` and `THIRD_PARTY_LICENSES.txt`, the licences of the bundled packages. To try it against the mock server, point `ADOMAP_BIN` at a built `adomap-cli` (`cargo build -p adomap --bin adomap-cli`) set up as in [cli.md](cli.md), and run `node mcp/dist/adomap-mcp.js` from an MCP client.
+`mcp/dist/adomap-mcp.js` is one ES module with no runtime dependencies (the MCP SDK is bundled), next to `LICENSE` and `THIRD_PARTY_LICENSES.txt`, the licences of the bundled packages. To try it against the mock server, point `ADOMAP_BIN` at a built `adomap-cli` (`cargo build -p adomap-cli`) set up as in [cli.md](cli.md), and run `node mcp/dist/adomap-mcp.js` from an MCP client.
 
 The package's version is the app's: `scripts/check-version.sh` checks `mcp/package.json` and `mcp/package-lock.json`, `scripts/bump-version.sh` sets them. The release workflow publishes it to npm ([release.md](release.md#npm)).
 
