@@ -8,6 +8,7 @@ import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { visibleLevels, type MapColumn, type MapOptions } from '../../src/domain/mapModel';
 import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../../src/domain/pace/burndown';
 import { criticalPath } from '../../src/domain/pace/criticalPath';
+import { busiestDay, perDayFlow } from '../../src/domain/pace/perDay';
 import { USUAL_TOLERANCE, usualFrom, usualPlan, usualSentence, type Usual } from '../../src/domain/pace/usual';
 import {
   agingLimit,
@@ -911,7 +912,8 @@ const getSprintBurndown: Tool = {
     'split into ready, in progress and blocked or waiting (blocked state, or an open predecessor), against the ideal ' +
     'line; non-working days of the team, and what each day completed, added or newly blocked; and the usual sprint: ' +
     'the median and range of the last finished sprints (up to 6) at the same share of the sprint elapsed, with a status ' +
-    'line (behind, ahead of or on the usual pace: within 10 percentage points of the median). ' +
+    'line (behind, ahead of or on the usual pace: within 10 percentage points of the median); and the story points ' +
+    'completed and added each day. ' +
     `days_mode "working" leaves the non-working days out of the axis. ${PACE_NOTE}`,
   inputSchema: paceSchema({
     days_mode: z
@@ -945,6 +947,9 @@ const getSprintBurndown: Tool = {
       ),
     );
     const usual = usualFrom(input, sources, past, points, days.only);
+    const flow = perDayFlow(points);
+    const busiest = busiestDay(flow);
+    const addedTotal = flow.reduce((a, d) => a + (d.added ?? 0), 0);
     const ids = (list: readonly { id: number }[]): number[] => list.map((m) => m.id);
     const reached = points.filter((p) => p.remaining !== null);
     const last = reached.at(-1);
@@ -983,13 +988,30 @@ const getSprintBurndown: Tool = {
         };
       }),
       usual: usualOut(usual, points, start),
+      per_day: flow.map((d) => {
+        const p = points[d.x];
+        return {
+          day: p?.day ? localDay(p.day.getTime()) : null,
+          label: p?.label ?? '',
+          ...(d.completed === null
+            ? { reached: false }
+            : { completed: round1(d.completed), added: round1(d.added ?? 0) }),
+          ...(d.off ? { non_working: true } : {}),
+          ...(d.folded > 0 ? { non_working_after: d.folded } : {}),
+          ...(d.sofar ? { so_far: true } : {}),
+        };
+      }),
       warnings: history.warnings,
       summary:
         (last
           ? `${sprint}: ${round1(burndownTotal(last))} of ${round1(start)} pts left at ${last.label === 'Start' ? 'the start' : `the end of ${last.label}${last.sofar ? ', so far' : ''}`} ` +
             `(ideal ${round1(start * last.ideal)}), ${round1(blocked)} blocked or waiting; ${reached.length - 1} of ${points.length - 1} ${days.only ? 'working ' : ''}days reached.`
           : `${sprint}: no history for this sprint yet.`) +
-        ('note' in usual ? ` ${usual.note}` : usual.status ? ` ${usualSentence(usual.status)}` : ''),
+        ('note' in usual ? ` ${usual.note}` : usual.status ? ` ${usualSentence(usual.status)}` : '') +
+        (last && last.x > 0
+          ? ` Per day: ${busiest ? `most points completed on ${points[busiest.x]?.label ?? ''} (${round1(busiest.completed ?? 0)})` : 'no points completed yet'}` +
+            `, ${round1(addedTotal)} pts added after the start.`
+          : ''),
     };
   },
 };

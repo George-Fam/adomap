@@ -1,4 +1,4 @@
-import { scaleLinear } from 'd3-scale';
+import { scaleLinear, type ScaleLinear } from 'd3-scale';
 import '../../../styles/burndown.css';
 import { isAppError } from '../../../api/client';
 import type { HistorySnapshot } from '../../../api/generated/HistorySnapshot';
@@ -11,9 +11,10 @@ import {
   type BurndownMini as Mini,
   type BurndownPoint as Point,
 } from '../../../domain/pace/burndown';
+import { perDayFlow, type DayFlow } from '../../../domain/pace/perDay';
 import { usualFrom, usualPlan, usualSentence, type Usual } from '../../../domain/pace/usual';
 import { axisBottom, axisLeft } from '../../shared/chart/axes';
-import { mountChart, type ChartHandle } from '../../shared/chart/frame';
+import { mountChart, type ChartHandle, type Plot } from '../../shared/chart/frame';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
 import { drawLine, drawStackedArea, type Point as XY } from '../../shared/chart/marks';
 import { s } from '../../shared/chart/svg';
@@ -27,6 +28,12 @@ const BLOCKED = 'var(--crit)';
 const IDEAL = 'var(--fg)';
 /** The usual sprint's median line, labelled "usual" at its right end; `.burndown-usual*` in burndown.css. */
 const USUAL = 'var(--muted)';
+/** Points completed and added per day (#101); `.burndown-bar*` in burndown.css. */
+const DONE = 'var(--s-completed)';
+const ADDED = 'var(--behind)';
+/** The per-day bars under the burndown: their height, and the gap above them (px). */
+const BARS = 72;
+const GAP = 22;
 /** The shade of a non-working day; `.burndown-off` in burndown.css uses the same. */
 const OFF = 'color-mix(in srgb, var(--muted) 22%, transparent)';
 
@@ -158,6 +165,8 @@ function mountBurndown(
   const fmt = formatNumber;
   const points = burndownSeries(plan, snaps, ctx.view.profile, ctx.visible, view);
   const usual = view.usual(points);
+  const flow = perDayFlow(points);
+  const flowAt = new Map(flow.map((d) => [d.x, d]));
   const band = usual && !('note' in usual) ? usual : null;
   const last = points.length - 1;
   const offDays = view.working.filter((w) => !w).length;
@@ -201,6 +210,13 @@ function mountBurndown(
     return p.sofar ? `${base} (so far)` : base;
   };
   const running = points.some((p) => p.sofar && p.remaining !== null);
+  const dayTip = (p: Point, d: DayFlow): Tip => ({
+    title: p.title,
+    rows: [
+      { label: 'Completed', value: pts(d.completed ?? 0), color: DONE },
+      { label: 'Added to the sprint', value: pts(d.added ?? 0), color: ADDED },
+    ],
+  });
 
   function showDay(p: Point): void {
     picked = p.x;
@@ -297,10 +313,13 @@ function mountBurndown(
     ? ` A grey line shows our usual sprint: the median of the last ${n} finished sprints, each scaled to ` +
       `this sprint's ${view.only ? 'working days' : 'days'} and to the points at its start.${band.status ? ` ${usualSentence(band.status)}` : ''}`
     : '';
+  const barsSummary =
+    ' Under it, one bar per day shows the story points completed that day, upward, and the points of the cards ' +
+    'added to the sprint, downward.';
   const chart: ChartHandle = mountChart(host, {
     width: ctx.headless?.width,
-    summary: `${summary}${usualSummary}${running ? ` The last point is as of now, as ${view.only ? 'the next working day has not started' : 'today is not over'}.` : ''} Select a day to list what was completed, added or became blocked or waiting.`,
-    height: 260,
+    summary: `${summary}${usualSummary}${barsSummary}${running ? ` The last point is as of now, as ${view.only ? 'the next working day has not started' : 'today is not over'}.` : ''} Select a day to list what was completed, added or became blocked or waiting.`,
+    height: 260 + GAP + BARS,
     legend: [
       { label: 'Ready', color: READY },
       { label: 'In progress', color: PROGRESS },
@@ -308,6 +327,8 @@ function mountBurndown(
       { label: 'Ideal', color: IDEAL, kind: 'dashed' },
       ...(band ? [{ label: `Usual sprint (median of last ${n})`, color: USUAL, kind: 'dotted' as const }] : []),
       ...(shaded ? [{ label: 'Non-working day', color: OFF }] : []),
+      { label: 'Completed per day', color: DONE },
+      { label: 'Added per day', color: ADDED },
       ...(running ? [{ label: 'So far (dashed edge)', color: 'var(--muted)', kind: 'dashed' as const }] : []),
     ],
     controls: view.controls,
@@ -321,10 +342,14 @@ function mountBurndown(
         'Remaining',
         'Ideal',
         ...(band ? ['Usual', 'Usual range'] : []),
+        'Completed',
+        'Added',
       ],
       rows: points.map((p) => {
         const u = usualAt(p);
         const usualCells = u ? [fmt(u.median), `${fmt(u.low)}–${fmt(u.high)}`] : [];
+        const d = flowAt.get(p.x);
+        const dayCells = d && d.completed !== null ? [fmt(d.completed), fmt(d.added ?? 0)] : ['–', '–'];
         return p.remaining
           ? [
               rowLabel(p),
@@ -334,29 +359,40 @@ function mountBurndown(
               fmt(total(p)),
               fmt(ideal(p)),
               ...usualCells,
+              ...dayCells,
             ]
-          : [rowLabel(p), '–', '–', '–', '–', fmt(ideal(p)), ...usualCells];
+          : [rowLabel(p), '–', '–', '–', '–', fmt(ideal(p)), ...usualCells, ...dayCells];
       }),
     },
-    draw({ g, width, height, tooltip }) {
+    draw({ g, width, height: full, tooltip }) {
+      // The burndown on top, the per-day bars under it; the time axis under both.
+      const height = full - GAP - BARS;
       const y = linearScale(peak, height);
       const x = scaleLinear().domain([0, last]).range([0, width]);
       const step = width / last;
       // Behind everything: one light band per non-working day.
       if (shaded) {
         for (const p of points) {
-          if (p.off) g.append(s('rect', { class: 'burndown-off', x: x(p.x - 1), y: 0, width: step, height }));
+          if (!p.off) continue;
+          g.append(s('rect', { class: 'burndown-off', x: x(p.x - 1), y: 0, width: step, height }));
+          g.append(s('rect', { class: 'burndown-off', x: x(p.x - 1), y: height + GAP, width: step, height: BARS }));
         }
       }
       axisLeft(g, y, width, { unit: 'pts' });
       const every = Math.max(1, Math.ceil(46 / Math.max(1, step)));
-      axisBottom(g, x, height, {
-        tickValues: points.filter((p) => p.x % every === 0 || p.x === last).map((p) => p.x),
-        format: (v) => {
-          const day = points[v]?.day;
-          return day ? `${day.getDate()} ${MONTHS[day.getMonth()] ?? ''}` : 'Start';
-        },
-      });
+      // Marks on the day boundaries (where the points are), each day's date in the middle of its column
+      // (where its bar is): a point is the end of the day to its left.
+      axisBottom(g, x, full, { tickValues: points.map((p) => p.x), format: () => '' });
+      for (const p of points) {
+        if (!p.day || (p.x - 1) % every !== 0) continue;
+        g.append(
+          s(
+            'text',
+            { class: 'chart-tick', x: x(p.x - 0.5), y: full + 18, 'text-anchor': 'middle' },
+            `${p.day.getDate()} ${MONTHS[p.day.getMonth()] ?? ''}`,
+          ),
+        );
+      }
       const xs = reached.map((p) => x(p.x));
       const series = [
         { color: READY, values: reached.map((p) => p.remaining?.ready ?? 0) },
@@ -424,8 +460,81 @@ function mountBurndown(
         });
         if (!can) r.style.cursor = 'default';
       }
+      drawDays(g, { x, step, width, top: height + GAP, tooltip });
     },
   });
+  /** The per-day bars, `BARS` px tall from `top`: completed above the zero line, added below it. */
+  function drawDays(
+    g: SVGGElement,
+    o: { x: ScaleLinear<number, number>; step: number; width: number; top: number; tooltip: Plot['tooltip'] },
+  ): void {
+    const { x, step, top } = o;
+    const most = (k: 'completed' | 'added'): number => Math.max(0, ...flow.map((d) => d[k] ?? 0));
+    const up = most('completed');
+    const down = most('added');
+    // Room for the values over and under the bars when the days are wide enough to show them.
+    const label = step >= 26;
+    const pad = label ? 11 : 0;
+    const yb = scaleLinear()
+      .domain([-down, up > 0 || down > 0 ? up : 1])
+      .range([top + BARS - (down > 0 ? pad : 0), top + (up > 0 ? pad : 0)]);
+    const zero = yb(0);
+    // The unit; the values at the ends of the scale when the bars carry none; the zero line across.
+    g.append(s('text', { class: 'chart-unit', x: 0, y: top - 6, 'text-anchor': 'start' }, 'pts per day'));
+    if (!label) {
+      for (const [v, at, dy] of [
+        [up, yb(up), '0.7em'],
+        [down, yb(-down), '0em'],
+      ] as const) {
+        if (v > 0) g.append(s('text', { class: 'chart-tick', x: -8, y: at, dy, 'text-anchor': 'end' }, fmt(v)));
+      }
+    }
+    g.append(s('line', { class: 'chart-axis-line', x1: 0, x2: o.width, y1: zero, y2: zero }));
+    const bw = Math.max(2, Math.min(28, step * 0.62));
+    for (const d of flow) {
+      const p = points[d.x];
+      if (!p || d.completed === null) continue;
+      const mid = x(d.x) - step / 2;
+      if (picked === d.x) {
+        g.append(s('rect', { class: 'burndown-bar-pick', x: x(d.x - 1), y: top, width: step, height: BARS }));
+      }
+      const bar = (v: number, kind: 'completed' | 'added'): void => {
+        if (v <= 0) return;
+        const y0 = kind === 'completed' ? yb(v) : zero;
+        const h0 = Math.abs(yb(v * (kind === 'completed' ? 1 : -1)) - zero);
+        const color = kind === 'completed' ? DONE : ADDED;
+        g.append(
+          s('rect', {
+            class: `burndown-bar burndown-bar-${kind}${d.sofar ? ' burndown-bar-sofar' : ''}`,
+            x: mid - bw / 2,
+            y: y0,
+            width: bw,
+            height: Math.max(1, h0),
+            rx: Math.min(2, bw / 4),
+            fill: color,
+            stroke: color,
+          }),
+        );
+        if (label) {
+          const ty = kind === 'completed' ? y0 - 3 : y0 + h0 + 10;
+          g.append(
+            s('text', { class: 'chart-tick burndown-bar-value', x: mid, y: ty, 'text-anchor': 'middle' }, fmt(v)),
+          );
+        }
+      };
+      bar(d.completed, 'completed');
+      bar(d.added ?? 0, 'added');
+      // One focusable column per day, over the bars.
+      const r = s('rect', { class: 'burndown-hit burndown-bar-hit', x: x(d.x - 1), y: top, width: step, height: BARS });
+      g.append(r);
+      const can = p.events !== null;
+      o.tooltip.bind(r, dayTip(p, d), {
+        onActivate: can ? () => showDay(p) : undefined,
+        label: `${p.title}: ${fmt(d.completed)} points completed, ${fmt(d.added ?? 0)} points added.${can ? ' List what changed.' : ''}`,
+      });
+    }
+  }
+
   return {
     redraw: () => chart.redraw(),
     destroy() {

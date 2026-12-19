@@ -8,6 +8,7 @@ import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../..
 import { criticalPath } from '../../src/domain/pace/criticalPath';
 import { cycleData } from '../../src/domain/pace/cycleTime';
 import { forecastFrom, forecastPlan } from '../../src/domain/pace/forecast';
+import { perDayFlow } from '../../src/domain/pace/perDay';
 import { usualFrom, usualPlan, usualSentence } from '../../src/domain/pace/usual';
 import type { PaceInput } from '../../src/domain/pace/input';
 import { velocityData } from '../../src/domain/pace/velocity';
@@ -191,6 +192,23 @@ describe('pace tools give the numbers of the shared domain functions', () => {
     expect(out.days.map((d) => d.ideal)).toEqual(points.map((p) => round1(start * p.ideal)));
     expect(out.days.map((d) => d.so_far ?? false)).toEqual(points.map((p) => p.sofar));
     expect(start).toBe(18);
+  });
+
+  it('get_sprint_burndown: points completed and added per day', async () => {
+    for (const mode of ['all', 'working'] as const) {
+      const out = (await run('get_sprint_burndown', { days_mode: mode })) as {
+        per_day: Array<{ completed?: number; added?: number; so_far?: boolean; reached?: false }>;
+      };
+      const i = input();
+      const plan = burndownPlan(i);
+      if ('note' in plan) throw new Error(plan.note);
+      const days = burndownDays(i.calendar, plan.bounds, mode === 'working');
+      const flow = perDayFlow(burndownSeries(plan, (await history(plan.request)).snapshots, profile, i.visible, days));
+      expect(out.per_day.map((d) => d.completed ?? null)).toEqual(flow.map((d) => d.completed));
+      expect(out.per_day.map((d) => d.added ?? null)).toEqual(flow.map((d) => d.added));
+      expect(out.per_day.map((d) => d.so_far ?? false)).toEqual(flow.map((d) => d.sofar));
+      expect(flow.filter((d) => d.completed !== null).length).toBeGreaterThan(2);
+    }
   });
 
   it('get_sprint_burndown: the usual sprint', async () => {
