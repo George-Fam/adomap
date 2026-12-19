@@ -267,12 +267,40 @@ pub fn proves_version(status: u16) -> bool {
     }
 }
 
-/// Removes credentials from text that may end up in an error message: the value after an
-/// `Authorization` header name, the whole credential after an auth scheme (`Basic`,
-/// `Bearer`, `Negotiate`, `NTLM`, any case), `token=`/`pat=`/`password=` values, and the
-/// user information of URLs.
+/// Removes credentials from text that may end up in an error message: the rest of the line
+/// after an `Authorization` header name (also at the end of a longer key, `proxyAuthorization:`),
+/// the whole credential after an auth scheme (`Basic`, `Bearer`, `Negotiate`, `NTLM`, any case,
+/// after any white space or `%20`, `%09`, `%0A`, `%0D`, `+`, `%2B`, quoted or not), the value of a
+/// `token`, `pat`, `password`, `secret`, `apikey`, `api_key` or `api-key` key (`key=value`,
+/// `key: value`, `"key": "value"`, `key%3Dvalue`; also `accesstoken`, `client_secret`...), and
+/// the user information of URLs. Shared cases and known limits:
+/// `crates/adomap-core/testdata/redaction.json`.
 pub fn redact(text: &str) -> String {
     redact_schemes(&redact_userinfo(text))
+}
+
+const MARK: &str = "<redacted>";
+const SCHEMES: [&str; 4] = ["basic", "bearer", "negotiate", "ntlm"];
+/// Encoded blanks that join a scheme to its credential (lower case).
+const ENCODED_BLANKS: [&str; 6] = ["%20", "%09", "%0a", "%0d", "+", "%2b"];
+/// Secret keys, and whether a longer key may end in one (`accesstoken`, but not `compat`).
+const KEYS: [(&str, bool); 7] = [
+    ("token", true),
+    ("password", true),
+    ("secret", true),
+    ("apikey", true),
+    ("api_key", true),
+    ("api-key", true),
+    ("pat", false),
+];
+/// Quotes before or after a key or a value, JSON-escaped too (`\"`).
+const QUOTES: [char; 4] = ['"', '\'', '`', '\\'];
+/// Quotes that end a value.
+const CLOSE: [char; 3] = ['"', '\'', '`'];
+
+/// End of the run of characters of `text` starting at `from` that `stop` does not match.
+fn run_end(text: &str, from: usize, stop: impl Fn(char) -> bool) -> usize {
+    text[from..].find(stop).map_or(text.len(), |e| from + e)
 }
 
 fn redact_userinfo(text: &str) -> String {
@@ -281,13 +309,18 @@ fn redact_userinfo(text: &str) -> String {
     while let Some(i) = rest.find("://") {
         let (head, tail) = rest.split_at(i + 3);
         out.push_str(head);
-        let end = tail
-            .find(|c: char| c == '/' || c == '?' || c == '#' || c.is_whitespace())
-            .unwrap_or(tail.len());
+        // The authority ends at the path, query or fragment, a blank, a character a URL
+        // cannot hold, or the next `://`. Not at `'` or `,`: user information may hold them.
+        let mut end = run_end(tail, 0, |c| {
+            matches!(c, '/' | '?' | '#' | '"' | '`' | '<' | '>') || c.is_whitespace()
+        });
+        if tail[..end].ends_with(':') && tail[end..].starts_with("//") {
+            end -= 1;
+        }
         let authority = &tail[..end];
         match authority.rfind('@') {
             Some(at) => {
-                out.push_str("<redacted>");
+                out.push_str(MARK);
                 out.push_str(&authority[at..]);
             }
             None => out.push_str(authority),
@@ -298,67 +331,159 @@ fn redact_userinfo(text: &str) -> String {
     out
 }
 
-fn redact_schemes(text: &str) -> String {
-    const SCHEMES: [&str; 4] = ["basic", "bearer", "negotiate", "ntlm"];
-    const KEYS: [&str; 3] = ["token=", "pat=", "password="];
-    let lower = text.to_ascii_lowercase();
-    // End of the run of characters starting at `from` that `stop` does not match.
-    let run_end = |from: usize, stop: &dyn Fn(char) -> bool| {
-        text[from..].find(stop).map_or(text.len(), |e| from + e)
+/// Length of what joins a key to its value in `after` (lower case): `=`, `:`, `%3d` or `%3a`,
+/// with quotes and white space around (`": "`). `None` when there is none.
+fn key_separator(after: &str) -> Option<usize> {
+    let a = after
+        .trim_start_matches(QUOTES)
+        .trim_start_matches(char::is_whitespace);
+    let b = if a.starts_with([':', '=']) {
+        &a[1..]
+    } else if a.starts_with("%3a") || a.starts_with("%3d") {
+        &a[3..]
+    } else {
+        return None;
     };
+    let b = b
+        .trim_start_matches(char::is_whitespace)
+        .trim_start_matches(QUOTES);
+    Some(after.len() - b.len())
+}
+
+/// Start and end of the credential after an auth scheme at `i`, if one is there. Everything
+/// up to the next blank or quote is the credential, whatever it looks like; when encoded, also
+/// up to the next query parameter.
+fn credential(text: &str, lower: &str, i: usize) -> Option<(usize, usize)> {
+    let rest = &lower[i..];
+    let after = i + SCHEMES.iter().find(|s| rest.starts_with(**s))?.len();
+    let blanks = &lower[after..];
+    let (sep, encoded) = match ENCODED_BLANKS.iter().find(|b| blanks.starts_with(**b)) {
+        Some(b) => (b.len(), true),
+        None => (
+            blanks.len() - blanks.trim_start_matches(char::is_whitespace).len(),
+            false,
+        ),
+    };
+    if sep == 0 {
+        return None;
+    }
+    let value = &text[after + sep..];
+    let start = text.len() - value.trim_start_matches(QUOTES).len();
+    let end = value_run_end(text, lower, start, |c| {
+        c.is_whitespace() || CLOSE.contains(&c) || (encoded && matches!(c, '&' | '#'))
+    });
+    Some((start, end))
+}
+
+/// Start of the value of a secret key at `i` (after its separator), if one is there.
+fn key_value_start(text: &str, lower: &str, i: usize) -> Option<usize> {
+    let boundary = !text[..i].ends_with(|c: char| c.is_ascii_alphanumeric());
+    let rest = &lower[i..];
+    KEYS.iter().find_map(|(key, suffix)| {
+        if !(rest.starts_with(key) && (boundary || *suffix)) {
+            return None;
+        }
+        key_separator(&rest[key.len()..]).map(|sep| i + key.len() + sep)
+    })
+}
+
+/// End of a value from `start`: the first character `stop` matches, or where a secret key or
+/// an auth scheme starts, with its separator (values glued together, `a=1;password=2`).
+/// What follows is then redacted by its own rule.
+fn value_run_end(text: &str, lower: &str, start: usize, stop: impl Fn(char) -> bool) -> usize {
+    let mut j = start;
+    for c in text[start..].chars() {
+        let scheme = || {
+            SCHEMES.iter().any(|s| {
+                let next = lower[j..].strip_prefix(s).unwrap_or("x");
+                next.starts_with(char::is_whitespace)
+                    || ENCODED_BLANKS.iter().any(|b| next.starts_with(b))
+            }) && scheme_may_start(text, lower, j)
+        };
+        if stop(c) || key_value_start(text, lower, j).is_some() || scheme() {
+            return j;
+        }
+        j += c.len_utf8();
+    }
+    text.len()
+}
+
+/// Whether an auth scheme may start at `i`: after a non-alphanumeric character or an encoded
+/// blank.
+fn scheme_may_start(text: &str, lower: &str, i: usize) -> bool {
+    !text[..i].ends_with(|c: char| c.is_ascii_alphanumeric())
+        || ENCODED_BLANKS.iter().any(|b| lower[..i].ends_with(b))
+}
+
+/// End of the line from `from`. When the line ends with an auth scheme (`… Bearer`), the
+/// credential on the next line goes too, and the rest of that line.
+fn line_end(text: &str, lower: &str, mut from: usize) -> usize {
+    loop {
+        let end = run_end(text, from, |c| matches!(c, '\n' | '\r'));
+        let line = lower[from..end].trim_end_matches(char::is_whitespace);
+        let next = SCHEMES
+            .iter()
+            .find(|s| line.ends_with(**s))
+            .map(|s| from + line.len() - s.len())
+            .filter(|&at| scheme_may_start(text, lower, at))
+            .and_then(|at| credential(text, lower, at))
+            .map(|(_, e)| e);
+        match next {
+            Some(e) if e > end => from = e,
+            _ => return end,
+        }
+    }
+}
+
+/// `end`, or the end of the line when the value from `start` holds the word `Authorization`
+/// (a header inside the value: the rest of the line goes, as after the header name).
+fn value_end(text: &str, lower: &str, start: usize, end: usize) -> usize {
+    if lower[start..end].contains("authorization") {
+        line_end(text, lower, end)
+    } else {
+        end
+    }
+}
+
+fn redact_schemes(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < text.len() {
         let boundary = i == 0 || !text[..i].ends_with(|c: char| c.is_ascii_alphanumeric());
         let rest = &lower[i..];
-        if boundary && rest.starts_with("authorization") {
+        const AUTHORIZATION: &str = "authorization";
+        if rest.starts_with(AUTHORIZATION)
+            && (boundary || key_separator(&rest[AUTHORIZATION.len()..]).is_some())
+        {
             // Header name, in any form (`Authorization:`, `authorization_header=`, a JSON
             // key, prose): drop everything up to the end of the line.
-            out.push_str("Authorization: <redacted>");
-            i = run_end(i, &|c| matches!(c, '\n' | '\r'));
+            out.push_str("Authorization: ");
+            out.push_str(MARK);
+            i = line_end(text, &lower, i);
             continue;
         }
-        // Percent-encoded (`Basic%20…`, `…%20Basic%20…`): the scheme and the credential
-        // end at a blank, a quote or the next query parameter.
-        let encoded = |s: &str| rest[s.len()..].starts_with("%20");
-        if boundary || lower[..i].ends_with("%20") {
-            if let Some(scheme) = SCHEMES.iter().find(|s| {
-                rest.starts_with(*s) && (rest[s.len()..].starts_with([' ', '\t']) || encoded(s))
-            }) {
-                // Everything up to the next blank or quote is the credential, whatever it
-                // looks like.
-                let after = i + scheme.len();
-                let start = if encoded(scheme) {
-                    after + 3
-                } else {
-                    after
-                        + (text[after..].len()
-                            - text[after..].trim_start_matches([' ', '\t']).len())
-                };
+        if scheme_may_start(text, &lower, i) {
+            if let Some((start, end)) = credential(text, &lower, i) {
                 out.push_str(&text[i..start]);
-                out.push_str("<redacted>");
-                i = if encoded(scheme) {
-                    run_end(start, &|c| {
-                        c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '&' | '#')
-                    })
-                } else {
-                    run_end(start, &|c| {
-                        c.is_whitespace() || matches!(c, '"' | '\'' | '`')
-                    })
-                };
+                out.push_str(MARK);
+                i = value_end(text, &lower, start, end);
                 continue;
             }
         }
-        if boundary {
-            if let Some(key) = KEYS.iter().find(|k| rest.starts_with(*k)) {
-                let start = i + key.len();
-                out.push_str(&text[i..start]);
-                out.push_str("<redacted>");
-                i = run_end(start, &|c| {
-                    c.is_whitespace() || matches!(c, '&' | '#' | '"' | '\'' | '`')
+        if let Some(start) = key_value_start(text, &lower, i) {
+            // A value that is itself a scheme and credential (`"token": "Bearer …"`) ends
+            // with the credential.
+            let (start, end) = credential(text, &lower, start).unwrap_or_else(|| {
+                let end = value_run_end(text, &lower, start, |c| {
+                    c.is_whitespace() || CLOSE.contains(&c) || matches!(c, '&' | '#')
                 });
-                continue;
-            }
+                (start, end)
+            });
+            out.push_str(&text[i..start]);
+            out.push_str(MARK);
+            i = value_end(text, &lower, start, end);
+            continue;
         }
         let c = text[i..].chars().next().unwrap_or(' ');
         out.push(c);
@@ -775,71 +900,14 @@ mod tests {
 
     #[test]
     fn redaction() {
-        let cases = [
-            (
-                "Authorization: Basic OmFiYw==\nnext",
-                "Authorization: <redacted>\nnext",
-            ),
-            (
-                "header authorization=Negotiate YIIabc",
-                "header Authorization: <redacted>",
-            ),
-            // Any text after the word: the rest of the line goes.
-            (
-                "  \"System.Description\": \"Authorization flow for the app\",\n  \"x\": 1",
-                "  \"System.Description\": \"Authorization: <redacted>\n  \"x\": 1",
-            ),
-            (
-                "Invalid Authorization header value s3cret",
-                "Invalid Authorization: <redacted>",
-            ),
-            ("Authorization header: s3cret", "Authorization: <redacted>"),
-            (
-                "Authorization -> s3cret\nnext",
-                "Authorization: <redacted>\nnext",
-            ),
-            ("authorization_header=s3cret", "Authorization: <redacted>"),
-            (
-                "{\\\"Authorization\\\":\\\"s3cret\\\"}",
-                "{\\\"Authorization: <redacted>",
-            ),
-            (
-                "h=Authorization%3A%20Basic%20czNjcmV0",
-                "h=Authorization: <redacted>",
-            ),
-            (
-                "a?h=Basic%20czNjcmV0&x=1 b%20Bearer%20czNjcmV0 c",
-                "a?h=Basic%20<redacted>&x=1 b%20Bearer%20<redacted> c",
-            ),
-            (
-                "{\"authorization\": \"OmFiYw==\"}",
-                "{\"Authorization: <redacted>",
-            ),
-            ("sent Basic OmFiYw== to it", "sent Basic <redacted> to it"),
-            ("Bearer eyJhbGciOiJIUzI1NiJ9.x.y", "Bearer <redacted>"),
-            ("NTLM TlRMTVNTUAABAAAAB4IIog==", "NTLM <redacted>"),
-            (
-                "https://user:secret@tfs.example.com/tfs?a",
-                "https://<redacted>@tfs.example.com/tfs?a",
-            ),
-            ("basic abc", "basic <redacted>"),
-            ("BASIC abc def", "BASIC <redacted> def"),
-            ("Negotiate  yiiabc", "Negotiate  <redacted>"),
-            ("ntlm TlRM+/=!x,y\tz", "ntlm <redacted>\tz"),
-            ("bearer a.b.c\"}", "bearer <redacted>\"}"),
-            ("Basic", "Basic"),
-            ("the Basic process", "the Basic <redacted>"),
-            ("?token=abc%3D&x=1", "?token=<redacted>&x=1"),
-            ("access_token=abc def", "access_token=<redacted> def"),
-            ("PAT=xyz#f", "PAT=<redacted>#f"),
-            ("a&Password=p@ss:w0rd!", "a&Password=<redacted>"),
-            ("xpat=1 compat=2", "xpat=1 compat=2"),
-            (
-                "no secrets here: https://tfs.example.com/x",
-                "no secrets here: https://tfs.example.com/x",
-            ),
-        ];
-        for (input, expected) in cases {
+        // Shared with the extension's `redact` (src/ext/safety.ts).
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/redaction.json")).unwrap();
+        let cases = file["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let input = case["input"].as_str().unwrap();
+            let expected = case["expected"].as_str().unwrap();
             assert_eq!(redact(input), expected, "{input}");
         }
         let message = map_status(

@@ -337,6 +337,6 @@ describe('extClient token handling', () => {
       const text = JSON.stringify(where);
       expect(text).not.toContain(TOKEN);
     }
-    expect(JSON.stringify(errors)).toContain('[redacted]');
+    expect(JSON.stringify(errors)).toContain('<redacted>');
   });
 });
