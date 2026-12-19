@@ -51,7 +51,7 @@ They are documents of the extension `GeorgeFam.ado-map` (another with `--extensi
 
 - **Work Items (Read)**: the work items, queries and iterations, and the project lookup (on Azure DevOps Server 25H2 the lookup works with this scope alone, as in the app; see the README).
 - **Extension Data (Read)**: the web extension's shared profiles.
-- With `--server`, `--team <name>` lists the project's teams, which the scope list puts under **Project and Team (Read)**. Not checked with a token without it: if `--team` fails with `auth`, add that scope.
+- With `--server`, `--team <name>` lists the project's teams, which Microsoft's scope list puts under **Project and Team (Read)**. Not checked with a token without it: if `--team` fails with `auth`, add that scope.
 
 If nothing is shared under that id, `snapshot` fails with `no_profile`. An extension that is not installed under that id makes Azure DevOps Server 25H2 answer 500: `snapshot` then fails with `server` and says the extension is likely not installed under that id. In both cases, an extension installed under another id (a test build) is given with `--extension`.
 

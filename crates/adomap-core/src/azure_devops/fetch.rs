@@ -153,7 +153,7 @@ fn falls_back(e: &AppError) -> bool {
     )
 }
 
-/// The documented WIQL limit is 32K characters; stay under it (counted in characters).
+/// Microsoft documents a 32K-character limit on WIQL text; stay under it (counted in characters).
 const MAX_WIQL_CHARS: usize = 32_000;
 /// More team field values than this are not sent as a filter (a query of hundreds of `OR`s
 /// is slow on the server even under the length limit).

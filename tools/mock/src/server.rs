@@ -715,7 +715,7 @@ fn route(
             respond(StatusCode::OK, backlog_config(sc))
         }
         // UNVERIFIED: the routes without a team segment answering for the default team, and
-        // the response shapes (from the REST reference; `timeFrame` and `url` left out).
+        // the response shapes (from Microsoft's REST reference; `timeFrame` and `url` left out).
         (["work", "teamsettings", "iterations"], false) if prefix.len() >= 2 => {
             let (paths, _) = sc.team_settings(team);
             list(
