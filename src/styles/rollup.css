@@ -1,45 +1,9 @@
 .ru-root {
-  --ru-surface: #ffffff;
-  --ru-head: #f1f1f4;
-  --ru-track: #e4e4e8;
-  --ru-done: #2e8540;
-  --ru-wip: #0b6bcb;
-  --s-proposed: #6b6b70;
-  --s-in_progress: #0b6bcb;
-  --s-resolved: #8a5cc2;
-  --s-completed: #2e8540;
-  --s-removed: #9a9aa2;
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
   font-size: 0.8125rem;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .ru-root {
-    --ru-surface: #232326;
-    --ru-head: #2a2a2e;
-    --ru-track: #3a3a3f;
-    --ru-done: #5cb872;
-    --ru-wip: #5aa2f0;
-    --s-proposed: #9a9aa2;
-    --s-in_progress: #5aa2f0;
-    --s-resolved: #b48ce6;
-    --s-completed: #5cb872;
-    --s-removed: #75757c;
-  }
-}
-:root[data-theme='dark'] .ru-root {
-  --ru-surface: #232326;
-  --ru-head: #2a2a2e;
-  --ru-track: #3a3a3f;
-  --ru-done: #5cb872;
-  --ru-wip: #5aa2f0;
-  --s-proposed: #9a9aa2;
-  --s-in_progress: #5aa2f0;
-  --s-resolved: #b48ce6;
-  --s-completed: #5cb872;
-  --s-removed: #75757c;
 }
 
 .ru-bar {
@@ -71,7 +35,7 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--ru-head);
+  background: var(--head);
   color: var(--muted);
   font-weight: 600;
   margin: 0 0rem;
@@ -80,7 +44,7 @@
   background: var(--bg-alt);
 }
 .ru-group {
-  background: var(--ru-head);
+  background: var(--head);
   font-weight: 600;
 }
 .ru-dim {
@@ -155,15 +119,15 @@
   height: 0.5rem;
   overflow: hidden;
   border-radius: 999px;
-  background: var(--ru-track);
+  background: var(--track);
 }
 .ru-fill-done {
   width: var(--done, 0%);
-  background: var(--ru-done);
+  background: var(--s-completed);
 }
 .ru-fill-wip {
   width: var(--wip, 0%);
-  background: var(--ru-wip);
+  background: var(--s-in_progress);
 }
 .ru-counts {
   display: flex;

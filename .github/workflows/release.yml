@@ -433,7 +433,7 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
           sparse-checkout: scripts/release
-      # The unsigned .vsix: the Marketplace refuses the signed one ("Invalid Signature").
+      # The unsigned .vsix: the Marketplace's validation refuses the signed one ("Invalid Signature", #82).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: extension-unsigned

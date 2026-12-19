@@ -4,6 +4,7 @@ pub mod error;
 pub mod infer;
 pub mod migrate;
 pub mod profile;
+pub mod profile_rules;
 pub mod secret;
 pub mod settings;
 pub mod work_item;

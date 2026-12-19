@@ -1,9 +1,4 @@
 .panel {
-  --p-proposed: #6b6b70;
-  --p-in_progress: #0b6bcb;
-  --p-resolved: #8a5cc2;
-  --p-completed: #2e8540;
-  --p-removed: #9a9aa2;
   box-sizing: border-box;
   width: 22rem;
   height: 100%;
@@ -12,22 +7,6 @@
   background: var(--bg-alt, var(--bg));
   color: var(--fg);
   border-left: 1px solid var(--line);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .panel {
-    --p-proposed: #9a9aa2;
-    --p-in_progress: #5aa2f0;
-    --p-resolved: #b48ce6;
-    --p-completed: #5cb872;
-    --p-removed: #75757c;
-  }
-}
-:root[data-theme='dark'] .panel {
-  --p-proposed: #9a9aa2;
-  --p-in_progress: #5aa2f0;
-  --p-resolved: #b48ce6;
-  --p-completed: #5cb872;
-  --p-removed: #75757c;
 }
 .panel[hidden] {
   display: none;
@@ -89,20 +68,20 @@
   border: 1px solid var(--line);
 }
 .panel-state {
-  color: var(--p-proposed);
+  color: var(--s-proposed);
   font-weight: 600;
 }
 .panel-state.s-in_progress {
-  color: var(--p-in_progress);
+  color: var(--s-in_progress);
 }
 .panel-state.s-resolved {
-  color: var(--p-resolved);
+  color: var(--s-resolved);
 }
 .panel-state.s-completed {
-  color: var(--p-completed);
+  color: var(--s-completed);
 }
 .panel-state.s-removed {
-  color: var(--p-removed);
+  color: var(--s-removed);
 }
 .panel-open {
   padding: 0.3rem 0.7rem;
@@ -124,7 +103,7 @@
   overflow-wrap: anywhere;
 }
 .panel-done {
-  color: var(--p-completed);
+  color: var(--s-completed);
 }
 .panel-muted {
   color: var(--muted);

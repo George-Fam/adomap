@@ -10,11 +10,12 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "adomap"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "adomap-core",
  "adomap-mock",
  "base64 0.23.1",
+ "dirs",
  "keyring",
  "libgssapi",
  "rcgen",
@@ -34,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "adomap-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64 0.23.1",
  "futures",
@@ -61,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "adomap-wasm"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "adomap-core",
  "js-sys",

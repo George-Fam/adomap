@@ -1,4 +1,4 @@
-import { toAppError, type Client } from '../api/client';
+import { appError, toAppError, type Client } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Detection } from '../api/generated/Detection';
@@ -23,7 +23,7 @@ import {
   type WasmBridge,
 } from './bridge';
 import { createProfileStore, type CollectionDefaults, type ProfileMeta, type ProfileView } from './profileStore';
-import { EMPTY_OVERLAY } from '../domain/settings';
+import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry } from '../domain/settings';
 import { redact, withTimeout } from './safety';
 import {
   SERVICE,
@@ -68,10 +68,6 @@ export interface ExtClient extends Client {
 
 const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
 
-function fail(code: AppError['code'], message: string): AppError {
-  return { code, message };
-}
-
 /**
  * `Settings` from the host context: one project, the host's, active, with its pin, process and
  * overlay, and the collection defaults, from `view` (extension data). The location service gives the collection URL
@@ -89,44 +85,39 @@ export function settingsFromHost(
   try {
     url = new URL(host.collectionUrl);
   } catch {
-    throw fail('invalid_input', 'The collection URL from the host is not a valid URL.');
+    throw appError('invalid_input', 'The collection URL from the host is not a valid URL.');
   }
   const segments = url.pathname.split('/').filter((s) => s !== '');
   const last = segments.pop();
-  if (!last) throw fail('invalid_input', 'The collection URL from the host has no collection.');
+  if (!last) throw appError('invalid_input', 'The collection URL from the host has no collection.');
   let collection: string;
   try {
     collection = decodeURIComponent(last);
   } catch {
-    throw fail('invalid_input', 'The collection name in the host URL is not valid.');
+    throw appError('invalid_input', 'The collection name in the host URL is not valid.');
   }
   const root = segments.length ? `/${segments.join('/')}` : '';
   return {
-    format: 2,
+    ...DEFAULT_SETTINGS,
     connection: {
+      ...DEFAULT_SETTINGS.connection,
       server_url: `${url.origin}${root}`,
       collection,
       // Ignored by the bridge, which sends the host's Bearer token; `pat` is the default value.
       auth: 'pat',
-      api_version: '7.1',
       allow_http: pageProtocol === 'http:' && url.protocol === 'http:',
-      ca_cert_path: '',
     },
     projects: [
-      {
-        id: host.projectId,
-        name: host.projectName,
-        team: '',
+      projectEntry(host.projectId, host.projectName, {
         profile_id: view?.project.profile_id ?? null,
         process_template_id: view?.project.process_template_id ?? '',
         overlay: view?.project.overlay ?? EMPTY_OVERLAY,
-      },
+      }),
     ],
     active_project: host.projectId,
     process_defaults: { ...view?.defaults.process_defaults },
     default_profile_id: view?.defaults.default_profile_id ?? null,
     theme,
-    diagnose: false,
   };
 }
 
@@ -225,7 +216,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       loadError = null;
     } catch (e) {
       const err = toAppError(e);
-      loadError = { code: err.code, message: redact(err.message) };
+      loadError = appError(err.code, redact(err.message));
     }
   }
 
@@ -241,7 +232,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
 
   /** A host service, or undefined if it is missing, fails or does not answer in time. */
   function service<T>(id: string): Promise<T | undefined> {
-    return withTimeout(sdk.getService<T>(id), NAV_SERVICE_TIMEOUT_MS, () => fail('unexpected', 'timeout')).catch(
+    return withTimeout(sdk.getService<T>(id), NAV_SERVICE_TIMEOUT_MS, () => appError('unexpected', 'timeout')).catch(
       () => undefined,
     );
   }
@@ -262,10 +253,11 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
         await loadProfile();
         if (loadError) throw loadError;
         // The page holds no profile yet: it learns of the loaded one on its next load.
-        if (profiles.current()) throw fail('storage', 'The shared profile is available now. Reload the hub to use it.');
+        if (profiles.current())
+          throw appError('storage', 'The shared profile is available now. Reload the hub to use it.');
       }
       const stored = profiles.current();
-      if (!stored) throw fail('no_profile', 'No process profile yet.');
+      if (!stored) throw appError('no_profile', 'No process profile yet.');
       const s = JSON.stringify(settings());
       const p = JSON.stringify(stored.profile);
       const snap = await bridgeCall(() => bridge.fetch_snapshot(s, p, getToken), isSnapshot, 'snapshot');
@@ -277,7 +269,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     async saveSettings(form: SettingsForm) {
       // The connection comes from the host: only the theme is kept. The shell still sends the
       // connection fields (and an empty token); they are ignored.
-      if (!THEMES.includes(form.settings.theme)) throw fail('invalid_input', 'Unknown theme.');
+      if (!THEMES.includes(form.settings.theme)) throw appError('invalid_input', 'Unknown theme.');
       theme = form.settings.theme;
       try {
         storage?.setItem(THEME_KEY, theme);
@@ -297,7 +289,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
 
     async saveProfile(profile: Profile, overlay?: ProjectOverlay | null, projectId?: string | null) {
       // The hub shows one project: the host's.
-      if (projectId && projectId !== host.projectId) throw fail('invalid_input', 'This project is not tracked.');
+      if (projectId && projectId !== host.projectId) throw appError('invalid_input', 'This project is not tracked.');
       // The core's rule, as on the desktop: nothing is written if the profile is refused.
       try {
         bridge.validate_profile(JSON.stringify(profile));
@@ -330,7 +322,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     },
 
     async revealTrace(): Promise<null> {
-      throw fail('not_implemented', 'Diagnose traces are available in the desktop app only.');
+      throw appError('not_implemented', 'Diagnose traces are available in the desktop app only.');
     },
 
     // No-op: the host owns the token and the page never holds one.
@@ -339,7 +331,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     },
 
     async openItem(id: number): Promise<null> {
-      if (!Number.isSafeInteger(id) || id <= 0) throw fail('invalid_input', 'Invalid work item id.');
+      if (!Number.isSafeInteger(id) || id <= 0) throw appError('invalid_input', 'Invalid work item id.');
       const [form, nav] = await Promise.all([
         service<IWorkItemFormNavigationService>(SERVICE.workItemForm),
         service<IHostNavigationService>(SERVICE.hostNavigation),
@@ -356,7 +348,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
         nav.navigate(itemUrl(id));
         return null;
       }
-      throw fail('unexpected', `Work item ${id} could not be opened: the host offers no navigation service.`);
+      throw appError('unexpected', `Work item ${id} could not be opened: the host offers no navigation service.`);
     },
 
     profileMeta: () => profiles.meta(),

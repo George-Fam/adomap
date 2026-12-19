@@ -20,23 +20,16 @@ case "${1:-}" in
   *) echo "usage: scripts/build-vsix.sh [--no-pack | --wasm-only]" >&2; exit 2 ;;
 esac
 
-want=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3; exit }' Cargo.lock)
-[[ -n "$want" ]] || { echo "build-vsix: wasm-bindgen not found in Cargo.lock" >&2; exit 1; }
-if ! command -v wasm-bindgen >/dev/null 2>&1; then
-  echo "build-vsix: wasm-bindgen CLI not found. Install the exact version: cargo install wasm-bindgen-cli --version $want --locked" >&2
-  exit 1
-fi
-have=$(wasm-bindgen --version | awk '{print $2}')
-if [[ "$have" != "$want" ]]; then
-  echo "build-vsix: wasm-bindgen CLI is $have, Cargo.lock needs $want. Install it: cargo install wasm-bindgen-cli --version $want --locked --force" >&2
-  exit 1
-fi
+# shellcheck source=scripts/lib.sh
+source scripts/lib.sh
+check_wasm_bindgen build-vsix
+target_dir=$(cargo_target_dir)
 
 echo "build-vsix: building adomap-wasm"
 cargo build -p adomap-wasm --target wasm32-unknown-unknown --release --locked
 rm -rf extension/pkg
 wasm-bindgen --target web --out-dir extension/pkg --out-name adomap_wasm \
-  "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/adomap_wasm.wasm"
+  "$target_dir/wasm32-unknown-unknown/release/adomap_wasm.wasm"
 if [[ $wasm_only -eq 1 ]]; then
   echo "build-vsix: built extension/pkg/"
   exit 0

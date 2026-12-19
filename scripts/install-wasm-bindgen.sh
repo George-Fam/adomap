@@ -9,12 +9,14 @@ dir="${1:?usage: scripts/install-wasm-bindgen.sh DIR}"
 # A relative DIR is the caller's, so resolve it before changing directory.
 [[ "$dir" == /* ]] || dir="$PWD/$dir"
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/lib.sh
+source scripts/lib.sh
 mkdir -p "${TMPDIR:-${RUNNER_TEMP:-target}}"
 
 version=0.2.130
 sha256=9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
 
-want=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3; exit }' Cargo.lock)
+want=$(lock_version wasm-bindgen)
 if [[ "$want" != "$version" ]]; then
   echo "install-wasm-bindgen: Cargo.lock needs $want, this script pins $version. Update version and sha256." >&2
   exit 1

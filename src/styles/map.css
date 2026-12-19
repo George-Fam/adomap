@@ -1,45 +1,12 @@
 .map-root {
-  --map-surface: #ffffff;
-  --map-head: #f1f1f4;
   --map-line: var(--line, #d8d8dc);
   --map-muted: var(--muted, #6b6b70);
   --map-hl: var(--accent, #0b6bcb);
-  --s-proposed: #6b6b70;
-  --s-in_progress: #0b6bcb;
-  --s-resolved: #8a5cc2;
-  --s-completed: #2e8540;
-  --s-removed: #9a9aa2;
-  --map-cycle: #c0392b;
-  --map-behind: #b8700a;
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
   font-size: 0.8125rem;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .map-root {
-    --map-surface: #232326;
-    --map-head: #2a2a2e;
-    --s-proposed: #9a9aa2;
-    --s-in_progress: #5aa2f0;
-    --s-resolved: #b48ce6;
-    --s-completed: #5cb872;
-    --s-removed: #75757c;
-    --map-cycle: #ef6b5c;
-    --map-behind: #e0a040;
-  }
-}
-:root[data-theme='dark'] .map-root {
-  --map-surface: #232326;
-  --map-head: #2a2a2e;
-  --s-proposed: #9a9aa2;
-  --s-in_progress: #5aa2f0;
-  --s-resolved: #b48ce6;
-  --s-completed: #5cb872;
-  --s-removed: #75757c;
-  --map-cycle: #ef6b5c;
-  --map-behind: #e0a040;
 }
 
 .map-empty,
@@ -68,7 +35,7 @@
   position: sticky;
   top: 0;
   z-index: 3;
-  background: var(--map-head);
+  background: var(--head);
   border-bottom: 1px solid var(--map-line);
   border-right: 1px solid var(--map-line);
   padding: 0.4rem 0.6rem;
@@ -88,7 +55,7 @@
   position: sticky;
   left: 0;
   z-index: 2;
-  background: var(--map-head);
+  background: var(--head);
   border-bottom: 1px solid var(--map-line);
   border-right: 1px solid var(--map-line);
   padding: 0.5rem 0.6rem;
@@ -118,7 +85,7 @@
   text-align: left;
   font: inherit;
   color: inherit;
-  background: var(--map-surface);
+  background: var(--surface);
   border: 1px solid var(--map-line);
   border-left: 4px solid var(--type-color);
   border-radius: 3px;
@@ -197,20 +164,20 @@
   font-weight: 600;
 }
 .map-badge.cycle {
-  color: var(--map-cycle);
-  border-color: var(--map-cycle);
+  color: var(--crit);
+  border-color: var(--crit);
 }
 .map-badge.behind {
-  color: var(--map-behind);
-  border-color: var(--map-behind);
+  color: var(--behind);
+  border-color: var(--behind);
   border-style: dashed;
 }
 .map-card.is-cycle {
-  border-color: var(--map-cycle);
+  border-color: var(--crit);
 }
 .map-card.is-behind {
   border-style: dashed;
-  border-color: var(--map-behind);
+  border-color: var(--behind);
 }
 
 .map-arrows {

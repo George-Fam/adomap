@@ -4,8 +4,11 @@
 $ErrorActionPreference = 'Stop'
 
 $exe = "target/$env:TARGET/release/adomap.exe"
+# Tauri signs every other binary of the crate in place before it packs them, so this is the signed
+# file the installer holds too.
+$cli = "target/$env:TARGET/release/adomap-cli.exe"
 if ($env:WINDOWS_SIGN -eq 'true') {
-  foreach ($f in @($exe, "release-assets/adomap-windows-$env:ARCH-setup.exe")) {
+  foreach ($f in @($exe, $cli, "release-assets/adomap-windows-$env:ARCH-setup.exe")) {
     $status = (Get-AuthenticodeSignature $f).Status
     if ($status -ne 'Valid') { throw "$f is not signed: $status" }
   }
@@ -14,10 +17,12 @@ if ($env:WINDOWS_SIGN -eq 'true') {
 $stage = Join-Path $env:RUNNER_TEMP 'portable'
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item $exe (Join-Path $stage 'adomap.exe')
+Copy-Item $cli (Join-Path $stage 'adomap-cli.exe')
 @(
   "adomap $env:VERSION, portable ($env:ARCH)",
   '',
   'Run adomap.exe. Nothing is installed.',
+  'adomap-cli.exe prints the app''s data as JSON, for scripts and the MCP package.',
   'Needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally include.',
   'Settings are still stored in your user profile (AppData) and the token in Windows Credential Manager.'
 ) | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding utf8

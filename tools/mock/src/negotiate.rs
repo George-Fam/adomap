@@ -15,7 +15,7 @@
 //! `401 Negotiate`, as a connection-bound scheme would be. Every leg is recorded with its
 //! peer address (one per TCP connection) and HTTP version.
 use std::collections::HashMap;
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use axum::body::{to_bytes, Body};
@@ -23,7 +23,7 @@ use axum::extract::ConnectInfo;
 use axum::http::{header, Request, Response, StatusCode};
 use axum::Router;
 
-use crate::tls;
+use crate::util::base64_encode;
 
 pub const CLIENT_1: &str = "fake-client-token-1";
 pub const SERVER_1: &str = "fake-server-challenge-1";
@@ -70,27 +70,6 @@ struct State {
     legs: Arc<Mutex<Vec<Leg>>>,
     /// Handshake stage per connection: 1 after the bare 401, 2 after the challenge.
     stages: Mutex<HashMap<SocketAddr, u8>>,
-}
-
-fn b64(text: &str) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in text.as_bytes().chunks(3) {
-        let b = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(ALPHABET[(n >> (18 - 6 * i)) as usize & 63] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
 }
 
 fn response(status: StatusCode, challenges: &[String], body: String) -> Response<Body> {
@@ -148,29 +127,29 @@ async fn handle(state: &State, peer: SocketAddr, req: Request<Body>) -> Response
                 r#"{"message":"sign in"}"#.into(),
             )
         }
-        Some(v) if v == format!("Negotiate {}", b64(CLIENT_1)) && stage == 1 => {
+        Some(v) if v == format!("Negotiate {}", base64_encode(CLIENT_1)) && stage == 1 => {
             stages.insert(peer, 2);
             response(
                 StatusCode::UNAUTHORIZED,
-                &[format!("Negotiate\t{}, NTLM", b64(SERVER_1))],
+                &[format!("Negotiate\t{}, NTLM", base64_encode(SERVER_1))],
                 r#"{"message":"continue"}"#.into(),
             )
         }
-        Some(v) if v == format!("Negotiate {}", b64(CLIENT_2)) && stage == 2 => {
+        Some(v) if v == format!("Negotiate {}", base64_encode(CLIENT_2)) && stage == 2 => {
             stages.remove(&peer);
             match &state.last {
                 Final::Token(token) => response(
                     StatusCode::OK,
-                    &[format!("Negotiate {}", b64(token))],
+                    &[format!("Negotiate {}", base64_encode(token))],
                     r#"{"count":0,"value":[]}"#.into(),
                 ),
                 Final::NoToken => response(StatusCode::OK, &[], r#"{"count":0,"value":[]}"#.into()),
                 Final::EchoError => {
                     let message = format!(
                         "Rejected {v}; token {}; challenge {}; raw Negotiate {}",
-                        b64(CLIENT_2),
-                        b64(SERVER_1),
-                        b64(SERVER_1)
+                        base64_encode(CLIENT_2),
+                        base64_encode(SERVER_1),
+                        base64_encode(SERVER_1)
                     );
                     response(
                         StatusCode::BAD_REQUEST,
@@ -200,39 +179,12 @@ impl NegotiateStub {
                 async move { handle(&state, peer, req).await }
             },
         );
-        let service = app.into_make_service_with_connect_info::<SocketAddr>();
-        let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind");
-        listener.set_nonblocking(true).expect("nonblocking");
-        let port = listener.local_addr().expect("local addr").port();
-        if use_tls {
-            let m = tls::generate();
-            let config = axum_server::tls_rustls::RustlsConfig::from_pem(
-                m.cert_pem.into(),
-                m.key_pem.into(),
-            )
-            .await
-            .expect("tls config");
-            let server = axum_server::from_tcp_rustls(listener, config).expect("tls server");
-            let task = tokio::spawn(async move {
-                let _ = server.serve(service).await;
-            });
-            NegotiateStub {
-                base_url: format!("https://127.0.0.1:{port}"),
-                ca_pem: Some(m.ca_pem),
-                legs,
-                task,
-            }
-        } else {
-            let server = axum_server::from_tcp(listener).expect("server");
-            let task = tokio::spawn(async move {
-                let _ = server.serve(service).await;
-            });
-            NegotiateStub {
-                base_url: format!("http://127.0.0.1:{port}"),
-                ca_pem: None,
-                legs,
-                task,
-            }
+        let (task, base_url, ca_pem) = crate::util::serve(app, use_tls, 0).await;
+        NegotiateStub {
+            base_url,
+            ca_pem,
+            legs,
+            task,
         }
     }
 
@@ -243,7 +195,7 @@ impl NegotiateStub {
 
     /// `base64(text)`, as the stub encodes tokens.
     pub fn encode(text: &str) -> String {
-        b64(text)
+        base64_encode(text)
     }
 }
 
