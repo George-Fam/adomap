@@ -4,7 +4,6 @@
 //! types, backlog levels and identity fields were checked against an Azure DevOps Server 25H2
 //! test VM (issue #15); points still unchecked are marked `UNVERIFIED`.
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::{SocketAddr, TcpListener};
 use std::sync::{Arc, Mutex};
 
 use axum::body::{to_bytes, Body};
@@ -13,7 +12,8 @@ use axum::Router;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::{tls, MockServer, Options, Recorded};
+use crate::util::base64_decode;
+use crate::{MockServer, Options, Recorded};
 
 // ---- Scenario (own reading of tools/scenario/README.md; independent of the app) -------------
 
@@ -291,32 +291,7 @@ pub async fn start(scenario: &str, options: Options, port: u16) -> MockServer {
         async move { handle(&shared, req).await }
     });
 
-    let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).expect("bind");
-    listener.set_nonblocking(true).expect("nonblocking");
-    let addr = listener.local_addr().expect("local addr");
-
-    let (task, base_url, ca_pem) = if use_tls {
-        let m = tls::generate();
-        let config =
-            axum_server::tls_rustls::RustlsConfig::from_pem(m.cert_pem.into(), m.key_pem.into())
-                .await
-                .expect("tls config");
-        let server = axum_server::from_tcp_rustls(listener, config).expect("tls server");
-        let task = tokio::spawn(async move {
-            let _ = server.serve(app.into_make_service()).await;
-        });
-        (
-            task,
-            format!("https://127.0.0.1:{}", addr.port()),
-            Some(m.ca_pem),
-        )
-    } else {
-        let server = axum_server::from_tcp(listener).expect("server");
-        let task = tokio::spawn(async move {
-            let _ = server.serve(app.into_make_service()).await;
-        });
-        (task, format!("http://127.0.0.1:{}", addr.port()), None)
-    };
+    let (task, base_url, ca_pem) = crate::util::serve(app, use_tls, port).await;
     MockServer {
         base_url,
         ca_pem,
@@ -405,29 +380,6 @@ fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
-}
-
-fn base64_decode(s: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let (mut acc, mut bits) = (0u32, 0);
-    for c in s.trim_end_matches('=').bytes() {
-        let v = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        } as u32;
-        acc = (acc << 6) | v;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
 }
 
 fn authorized(req: &Request<Body>, pat: &str) -> bool {
