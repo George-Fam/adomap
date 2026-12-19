@@ -23,7 +23,7 @@ export interface Context {
   /** Cards with no open direct predecessor. */
   ready: Set<number>;
   kids: Map<number, WorkItem[]>;
-  /** Newest `changed` date in the data, else now: the page's reference time. */
+  /** The fetch time (not before the newest change): the page's reference time. */
   asOf: string;
 }
 
@@ -43,7 +43,7 @@ export function buildContext(doc: SnapshotDoc, options: MapOptions = {}): Contex
     cardIds: new Set(cards.map((c) => c.id)),
     ready: new Set(cards.filter((c) => isReady(c.id, l, byId)).map((c) => c.id)),
     kids: childrenIndex(snapshot.items),
-    asOf: asOfDate(snapshot.items),
+    asOf: asOfDate(snapshot.items, doc.fetched_at),
   };
 }
 

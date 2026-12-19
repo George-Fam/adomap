@@ -1,14 +1,16 @@
 //! `cargo run -p adomap-mock -- [--tls] [--pat TOKEN] [--bearer TOKEN] [--cors-origin ORIGIN]
-//! [--print-requests] [--port N] [--scenario FILE]`: serve the scenario (the bundled one, or a
+//! [--print-requests] [--fixed-dates] [--port N] [--scenario FILE]`: serve the scenario (the bundled one, or a
 //! scenario JSON file of the same format) for manual runs and the extension's end-to-end test.
 //! `--bearer`, `--cors-origin` and `--print-requests` are dev and test options, off by default.
+//! The scenario's dates are shifted so its newest change is today; `--fixed-dates` serves them
+//! as written.
 use adomap_mock::{MockServer, Options, SCENARIO};
 use std::io::Write;
 
 fn usage() -> ! {
     eprintln!(
         "usage: adomap-mock [--tls] [--pat TOKEN] [--bearer TOKEN] [--cors-origin ORIGIN] \
-         [--print-requests] [--port N] [--scenario FILE]"
+         [--print-requests] [--fixed-dates] [--port N] [--scenario FILE]"
     );
     std::process::exit(2);
 }
@@ -29,7 +31,10 @@ fn is_origin(s: &str) -> bool {
 
 #[tokio::main]
 async fn main() {
-    let mut options = Options::default();
+    let mut options = Options {
+        fixed_dates: false,
+        ..Options::default()
+    };
     let mut port: u16 = 0;
     let mut scenario = SCENARIO.to_string();
     let mut args = std::env::args().skip(1);
@@ -48,6 +53,7 @@ async fn main() {
                 options.cors_origin = Some(origin);
             }
             "--print-requests" => options.print_requests = true,
+            "--fixed-dates" => options.fixed_dates = true,
             "--port" => {
                 port = args
                     .next()

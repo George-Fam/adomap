@@ -252,8 +252,51 @@ fn synthetic_guid(kind: usize, n: usize, m: usize) -> String {
     format!("00000000-0000-4000-8000-0000000{kind}{n:02}{m:02}")
 }
 
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Moves every date of the scenario (item dates, iteration start and finish) by the same whole
+/// number of days, so that the newest `changedDate` falls on `now` or less than a day before it.
+/// Without any `changedDate` nothing moves. The scenario text itself stays as written.
+fn shift_dates(sc: &mut Scenario, now: i64) {
+    let Some(anchor) = sc
+        .items
+        .iter()
+        .filter_map(|it| it.changed_date.as_deref().and_then(crate::util::iso_secs))
+        .max()
+    else {
+        return;
+    };
+    let days = (now - anchor).div_euclid(86_400);
+    let shift = |d: &mut Option<String>| {
+        if let Some(s) = d.as_mut() {
+            *s = crate::util::shift_iso(s, days);
+        }
+    };
+    for it in &mut sc.items {
+        for d in [
+            &mut it.changed_date,
+            &mut it.state_change_date,
+            &mut it.closed_date,
+            &mut it.target_date,
+        ] {
+            shift(d);
+        }
+    }
+    for it in &mut sc.iterations {
+        shift(&mut it.start);
+        shift(&mut it.finish);
+    }
+}
+
 pub async fn start(scenario: &str, options: Options, port: u16) -> MockServer {
-    let sc: Scenario = serde_json::from_str(scenario).expect("invalid scenario JSON");
+    let mut sc: Scenario = serde_json::from_str(scenario).expect("invalid scenario JSON");
+    if !options.fixed_dates {
+        shift_dates(&mut sc, now_secs());
+    }
     let ids: BTreeMap<&str, u32> = sc
         .items
         .iter()
@@ -1076,4 +1119,43 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
         out.push(w);
     }
     respond(StatusCode::OK, json!({ "count": out.len(), "value": out }))
+}
+
+#[cfg(test)]
+mod shift_tests {
+    use super::*;
+    use crate::util::{iso_secs, shift_iso};
+
+    #[test]
+    fn shift_moves_whole_days_and_keeps_the_rest() {
+        assert_eq!(shift_iso("2026-02-28T10:00:00Z", 1), "2026-03-01T10:00:00Z");
+        assert_eq!(
+            shift_iso("2026-01-05T00:00:00Z", -5),
+            "2025-12-31T00:00:00Z"
+        );
+        assert_eq!(shift_iso("not a date", 3), "not a date");
+    }
+
+    #[test]
+    fn newest_change_lands_on_now_and_spans_are_kept() {
+        let mut sc: Scenario = serde_json::from_str(crate::SCENARIO).unwrap();
+        let newest = |sc: &Scenario| {
+            sc.items
+                .iter()
+                .filter_map(|i| i.changed_date.as_deref().and_then(iso_secs))
+                .max()
+                .unwrap()
+        };
+        let before = newest(&sc);
+        let span = |it: &Iteration| {
+            iso_secs(it.finish.as_deref().unwrap()).unwrap()
+                - iso_secs(it.start.as_deref().unwrap()).unwrap()
+        };
+        let span0 = span(&sc.iterations[0]);
+        let now = iso_secs("2031-07-20T15:30:00Z").unwrap();
+        shift_dates(&mut sc, now);
+        assert!((0..86_400).contains(&(now - newest(&sc))));
+        assert_ne!(before, newest(&sc));
+        assert_eq!(span0, span(&sc.iterations[0]));
+    }
 }

@@ -37,7 +37,7 @@ import { renderWaves } from '../waves';
  */
 export interface Workspace {
   /** New data or profile: rebuild the model and the views, keep filters and selection. */
-  update(snapshot: Snapshot, profile: Profile): void;
+  update(snapshot: Snapshot, profile: Profile, fetchedAt: number | null): void;
 }
 
 export function mountWorkspace(container: HTMLElement, openItem: (id: number) => void): Workspace {
@@ -46,7 +46,7 @@ export function mountWorkspace(container: HTMLElement, openItem: (id: number) =>
   const collapsed = new Set<number | null>(prefs.collapsed);
   let filters: Filters = { ...noFilters };
   let selected: number | null = null;
-  let data: { snapshot: Snapshot; profile: Profile } | null = null;
+  let data: { snapshot: Snapshot; profile: Profile; fetchedAt: number | null } | null = null;
   let ctx: ViewContext | null = null;
   let content: ContentView | null = null;
 
@@ -276,13 +276,13 @@ export function mountWorkspace(container: HTMLElement, openItem: (id: number) =>
 
   function rebuild(): void {
     if (!data) return;
-    const { snapshot, profile } = data;
+    const { snapshot, profile, fetchedAt } = data;
     const model = buildMap(snapshot, profile, levelOptions(profile, loadLevelPrefs()));
     const byId = new Map(snapshot.items.map((it) => [it.id, it]));
     const l = links(model);
     const cards = cardRows(model).map((r) => r.item);
     const readySet = new Set(cards.filter((c) => isReady(c.id, l, byId)).map((c) => c.id));
-    ctx = { model, profile, byId, links: l, ready: readySet, asOf: asOfDate(snapshot.items) };
+    ctx = { model, profile, byId, links: l, ready: readySet, asOf: asOfDate(snapshot.items, fetchedAt) };
     fillLevels(profile, model.groupLevel, model.cardLevel);
     renderPriorities(cards, profile);
     renderTotals(cards);
@@ -298,8 +298,8 @@ export function mountWorkspace(container: HTMLElement, openItem: (id: number) =>
 
   renderContent();
   return {
-    update(snapshot, profile) {
-      data = { snapshot, profile };
+    update(snapshot, profile, fetchedAt) {
+      data = { snapshot, profile, fetchedAt };
       rebuild();
     },
   };

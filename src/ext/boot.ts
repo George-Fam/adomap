@@ -64,7 +64,7 @@ export async function bootExtension(opts: BootOptions): Promise<void> {
     const container = document.getElementById('map-root');
     if (!container || !snapshot.data) return;
     workspace ??= mountWorkspace(container, (id) => void store.openItem(id));
-    workspace.update(snapshot.data, profile);
+    workspace.update(snapshot.data, profile, snapshot.fetched_at);
   });
   await start(shell);
   autoRefresh(store, AUTO_REFRESH_MS);

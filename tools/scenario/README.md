@@ -36,9 +36,9 @@ The optional item keys (`blockedReason` to `rank`), the optional backlog `defaul
   - `F4`, `S7`, `S8` and `S15` are `Blocked`, with a `blockedReason`.
   - `S7` (open), `S16` (completed) and `S17` (open) are External Dependencies with an `externalOwner` and a parent.
   - `S2` and `S14` were completed after their sprint ended (carry-over); the other completed items close inside their sprint.
-  - `S3`, `S9` and `T2` are in progress with a `changedDate` weeks older than the newest one in the file (stale, relative to the data, not to today).
+  - `S3`, `S9` and `T2` are in progress with a `changedDate` weeks older than the newest one in the file (stale: the mock shifts the dates so that the newest change is recent, see below).
   - `F2` (still `Active`) and `S7` (open) have a `targetDate` in the past (late). The other open targets are in 2030, so they stay in the future for years.
-  - Dates are fixed. A view that compares with today will see every open January/February 2026 item as old.
+  - The file's dates are fixed, but the mock shifts every date it serves (item dates, sprint start and finish) by one whole number of days at startup, so that the newest `changedDate` falls within the last 24 hours: the stale items stay stale relative to the data, and the sprint that holds that date is current. `adomap-mock --fixed-dates` (or `Options::fixed_dates`, the library default) serves the dates as written. The VM seed does not shift them. Write the dates in UTC (ending in `Z`): the shift reads them as UTC.
 - Field values use the reference names in `process.fields`. The mock and the seed script map `points` to Story Points, `priority` to Priority, `blockedReason` to `Custom.BlockingReason`, `externalOwner` to `Custom.ExternalOwner`, `changedDate` to `System.ChangedDate`, `stateChangeDate` to `Microsoft.VSTS.Common.StateChangeDate`, `closedDate` to `Microsoft.VSTS.Common.ClosedDate`, `targetDate` to `Microsoft.VSTS.Scheduling.TargetDate` and `rank` to `Microsoft.VSTS.Common.StackRank` (the backlog order field the mock reports).
 - Blocked states and dependency types are not detected by the app: to see them in the app, tick `Blocked` and `External Dependency` and set the two custom field names in the profile editor.
 - Change the format only through the `architect`, and bump `format`.
