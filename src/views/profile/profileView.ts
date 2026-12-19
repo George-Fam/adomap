@@ -535,7 +535,9 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       apply(next);
       message = {
         kind: 'info',
-        text: `The profile named no area path field: it now uses ${edit.DEFAULT_AREA_PATH_FIELD} (see Fields). Save to keep it.`,
+        text:
+          `The profile named no area path field: it now uses ${edit.DEFAULT_AREA_PATH_FIELD} (see Fields). Save to keep it.` +
+          (users() > 1 ? ` The profile is shared: this applies to all ${users()} projects using it.` : ''),
       };
       render();
     });
@@ -735,13 +737,26 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     });
   }
 
-  /** "Used by Atlas and Borealis": the projects sharing the saved profile, when more than one. */
+  /** "Borealis and Cygnus": the other projects using the saved profile, or null for none. */
   function sharedWith(): string | null {
     const snap = store.get().snapshot;
     if (!snap?.profile) return null;
-    const names = projectNames(snap.settings, projectsUsing(snap, snap.profile.id));
-    if (names.length < 2) return null;
-    return `Used by ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}.`;
+    const self = activeProject(snap.settings)?.id;
+    const names = projectNames(
+      snap.settings,
+      projectsUsing(snap, snap.profile.id).filter((id) => id !== self),
+    );
+    if (names.length === 0) return null;
+    return names.length === 1 ? (names[0] ?? null) : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  }
+
+  /** The notice about the project's profile, naming the other projects that share it. */
+  function noticeText(notice: ReturnType<typeof profileNotice>): string | null {
+    const others = sharedWith();
+    const name = store.get().snapshot?.profile?.name ?? '';
+    if (!others) return notice?.text ?? null;
+    if (notice?.kind === 'shared') return `Uses profile "${name}", shared with ${others}.`;
+    return notice ? `${notice.text} Shared with ${others}.` : `Shared with ${others}.`;
   }
 
   /** Users of the project's profile, this project included. */
@@ -757,9 +772,8 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     const saved = savedLine(opts.savedInfo?.());
     if (saved) kids.push(h('p', { class: 'muted saved-by' }, saved));
     const notice = profileNotice(store.get().snapshot);
-    if (notice) kids.push(banner(notice.kind === 'unknown_process' ? 'warning' : 'info', notice.text));
-    const sharing = sharedWith();
-    if (sharing) kids.push(h('p', { class: 'muted shared-by' }, sharing));
+    const text = noticeText(notice);
+    if (text) kids.push(banner(notice?.kind === 'unknown_process' ? 'warning' : 'info', text));
     if (notice?.kind === 'unknown_process' && draft) {
       kids.push(
         h(

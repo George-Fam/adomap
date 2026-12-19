@@ -69,6 +69,8 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
     const pick = select(opts, p.team);
     pick.setAttribute('aria-label', `Team of ${r.name}`);
     pick.disabled = !p.tracked;
+    // The full name, should the column cut it.
+    pick.title = pick.selectedOptions[0]?.text ?? '';
     pick.addEventListener('change', () => {
       picks.set(r.id, { ...pickOf(r), team: pick.value });
       confirming = false;
@@ -185,10 +187,16 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
     const actions = h('div', { class: 'actions' });
     if (confirming && dropped.length > 0) {
       const names = dropped.map((d) => d.name).join(', ');
+      // The active project is untracked: say which one is shown instead.
+      const nextActive =
+        s && next && next.active_project !== s.active_project
+          ? next.projects.find((e) => e.id === next.active_project)
+          : undefined;
+      const then = nextActive ? ` ${nextActive.name} becomes the active project.` : '';
       kids.push(
         banner(
           'warning',
-          `Untracking ${names} deletes ${dropped.length === 1 ? 'its' : 'their'} cached data and project settings (area path, WIQL filter, hidden types and states). Profiles are kept.`,
+          `Untracking ${names} deletes ${dropped.length === 1 ? 'its' : 'their'} cached data and project settings (area path, WIQL filter, hidden types and states). Profiles are kept.${then}`,
         ),
       );
       actions.append(

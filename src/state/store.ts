@@ -82,11 +82,14 @@ export function createStore(client: Client, options: StoreOptions = {}) {
    */
   async function refresh(): Promise<boolean> {
     const learn = mayLearn();
-    const before = activeProject(state.snapshot?.settings)?.name;
+    const before = activeProject(state.snapshot?.settings);
     const r = await run(() => client.refresh());
     if (learn) await reload();
     if (!r || !state.snapshot) return false;
-    if (activeProject(state.snapshot.settings)?.name !== before) return false;
+    const now = activeProject(state.snapshot.settings);
+    // Compared by id. A refresh that learnt the project's GUID changed its id, not its name.
+    const same = now?.id === before?.id || (learn && !!now && now.name === before?.name);
+    if (!same) return false;
     set({ snapshot: { ...state.snapshot, data: r.data, fetched_at: r.fetched_at } });
     return true;
   }

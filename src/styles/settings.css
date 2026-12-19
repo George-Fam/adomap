@@ -239,8 +239,11 @@ details.group > .group h4 {
 .projects-table .col-track {
   width: 4rem;
 }
+.dialog.projects {
+  width: min(60rem, 96vw);
+}
 .projects-table .col-team {
-  width: 16rem;
+  width: 18rem;
 }
 .projects-table select:disabled {
   opacity: 0.5;
@@ -266,8 +269,4 @@ details.group > .group h4 {
 }
 .bar .switcher select {
   font-weight: 600;
-}
-.shared-by {
-  margin: 0;
-  font-size: 0.9em;
 }
