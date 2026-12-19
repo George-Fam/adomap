@@ -13,6 +13,8 @@ fi
 cargo machete
 npm run typecheck
 npm run test:ui
+# The MCP package (mcp/, needs `npm ci --prefix mcp`): lint, typecheck, tests and the bundle.
+npm run --prefix mcp check
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 # The browser side of adomap-wasm builds for wasm32 only: check it there too.

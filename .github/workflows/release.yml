@@ -65,6 +65,7 @@ jobs:
           scripts/install-cargo-machete.sh "$RUNNER_TEMP/bin"
           export PATH="$RUNNER_TEMP/bin:$PATH"
           npm ci
+          npm ci --prefix mcp
           scripts/ci-checks.sh
 
   # Runs only this repository's scripts, npm and cargo metadata commands. No install scripts, no build.
