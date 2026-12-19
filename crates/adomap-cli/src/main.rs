@@ -2,10 +2,10 @@
 //!
 //! A console executable (no `windows_subsystem` attribute, unlike the app's), so a parent
 //! process reads its stdout on Windows too. It composes the app's own adapters and use cases
-//! (`adomap_lib`): the same data directory, settings, profiles, cache, keyring entry, TLS and
-//! CA settings, Windows sign-in and read-only allowlist. It never shows a window, and never
-//! writes a local file: the app may be running (`store.rs`). The keyring is read only too,
-//! except for `login` and `logout`, which save and delete the connection's token there.
+//! (`adomap-app`, without Tauri): the same data directory, settings, profiles, cache, keyring
+//! entry, TLS and CA settings, Windows sign-in and read-only allowlist. It never shows a window,
+//! and never writes a local file: the app may be running (`store.rs`). The keyring is read only
+//! too, except for `login` and `logout`, which save and delete the connection's token there.
 //!
 //! Without the desktop app, a connection is given on the command line (`--server`,
 //! `--collection`) each time: the CLI keeps no settings file of its own. A project no local
@@ -23,24 +23,24 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use adomap_lib::domain::error::{AppError, ErrorCode};
-use adomap_lib::domain::profile::Profile;
-use adomap_lib::domain::secret::Secret;
-use adomap_lib::domain::settings::{
+use adomap_app::domain::error::{AppError, ErrorCode};
+use adomap_app::domain::profile::Profile;
+use adomap_app::domain::secret::Secret;
+use adomap_app::domain::settings::{
     is_provisional_id, resolve_profile, validate_segment, validate_server_url, AuthKind,
     Connection, ProjectEntry, ProjectOverlay, Settings, Target,
 };
-use adomap_lib::infra::auth::DefaultAuthFactory;
-use adomap_lib::infra::azure_devops::discovery;
-use adomap_lib::infra::azure_devops::http::HttpTransport;
-use adomap_lib::infra::azure_devops::request::redact;
-use adomap_lib::infra::azure_devops::transport::{Scope, Transport};
-use adomap_lib::infra::azure_devops::AzureDevOpsSource;
-use adomap_lib::infra::file_store::FileStore;
-use adomap_lib::infra::presets::BuiltinPresets;
-use adomap_lib::infra::secret_store::KeyringSecretStore;
-use adomap_lib::services::app_service::AppService;
-use adomap_lib::services::ports::{
+use adomap_app::infra::auth::DefaultAuthFactory;
+use adomap_app::infra::azure_devops::discovery;
+use adomap_app::infra::azure_devops::http::HttpTransport;
+use adomap_app::infra::azure_devops::request::redact;
+use adomap_app::infra::azure_devops::transport::{Scope, Transport};
+use adomap_app::infra::azure_devops::AzureDevOpsSource;
+use adomap_app::infra::file_store::FileStore;
+use adomap_app::infra::presets::BuiltinPresets;
+use adomap_app::infra::secret_store::KeyringSecretStore;
+use adomap_app::services::app_service::AppService;
+use adomap_app::services::ports::{
     AuthFactory, CacheStore, ProfileStore, SecretStore, SettingsStore,
 };
 
@@ -60,7 +60,7 @@ type Cli = AppService<
 >;
 
 /// The app's configuration, for its identifier (which names its data directory).
-const TAURI_CONF: &str = include_str!("../../../tauri.conf.json");
+const TAURI_CONF: &str = include_str!("../../../src-tauri/tauri.conf.json");
 
 fn main() -> ExitCode {
     match args::parse(std::env::args_os().skip(1)) {
@@ -126,6 +126,16 @@ fn print_out(json: &str) -> Result<(), AppError> {
 
 fn storage(message: impl Into<String>) -> AppError {
     AppError::new(ErrorCode::Storage, message)
+}
+
+/// Runs `task` to completion on one multi-threaded tokio runtime, made on first use and kept for
+/// the process: what Tauri's `async_runtime::block_on` did here before the CLI left the app's
+/// crate. Panics, as Tauri's does, if the runtime cannot be made.
+fn block_on<F: std::future::Future>(task: F) -> F::Output {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| tokio::runtime::Runtime::new().expect("cannot start the async runtime"))
+        .block_on(task)
 }
 
 /// The app's data directory, as Tauri resolves `app_data_dir()`: `dirs::data_dir()` joined
@@ -242,7 +252,7 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
         )
         .with_migrated_projects(&legacy);
         // What the refresh learns and fetches stays in `store`, in memory.
-        tauri::async_runtime::block_on(async {
+        block_on(async {
             shared_fallback(&store, &extension).await?;
             service.refresh().await
         })?;
@@ -375,7 +385,7 @@ fn detached_snapshot(
     let token = KeyringSecretStore
         .get(&connection.token_key())?
         .ok_or_else(no_token)?;
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         let lookup = shared::lookup(&connection, Some(token.clone()), query).await?;
         let shared = shared::read(&connection, Some(token.clone()), &lookup, extension).await?;
         let info = lookup.info;
@@ -458,8 +468,7 @@ fn login(a: &LoginArgs) -> Result<(), AppError> {
         e.message = e.message.replace(token.expose(), "<redacted>");
         e
     };
-    tauri::async_runtime::block_on(check_token(&connection, &token, project.as_deref()))
-        .map_err(scrub)?;
+    block_on(check_token(&connection, &token, project.as_deref())).map_err(scrub)?;
     KeyringSecretStore
         .set(&connection.token_key(), token.expose())
         .map_err(scrub)?;

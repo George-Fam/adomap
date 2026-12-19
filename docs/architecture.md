@@ -13,20 +13,22 @@ The Rust code is a Cargo workspace.
 | Crate | Responsibility |
 |---|---|
 | `crates/adomap-core/` | OS-free code shared by the desktop app and the web extension. Builds for native and `wasm32-unknown-unknown`. Holds `domain/`, the bundled presets, and `azure_devops/` (below). |
+| `crates/adomap-app/` | The native code without Tauri, shared by the desktop app and `adomap-cli`: `services/` and `infra/` (below). Never depends on `tauri`. |
+| `crates/adomap-cli/` | The `adomap-cli` console program ([cli.md](cli.md)): the app's use cases and adapters from `adomap-app`, without Tauri, GTK or WebKitGTK. The release bundles it next to the app. |
 | `crates/adomap-wasm/` | The web extension bridge: `adomap-core` over a same-origin browser `fetch` transport. Exports `list_presets`, `detect_profile`, `fetch_snapshot` and `validate_profile`. Built with `wasm-bindgen` (`--target web`). |
-| `src-tauri/` | The desktop app: services, native adapters, Tauri commands. |
+| `src-tauri/` | The desktop app: the Tauri builder, the composition root (`lib.rs`) and the Tauri commands, over `adomap-app`. |
 
 ### Backend
 
-Dependencies point inwards: `commands -> services -> domain`, and `infra` implements the traits in `services/ports.rs`. Adapters never import each other. `src-tauri` re-exports `adomap-core` as `crate::domain` and `infra::azure_devops::{transport, request, wire, fetch, discovery}`.
+Dependencies point inwards: `commands -> services -> domain`, and `infra` implements the traits in `services/ports.rs`. Adapters never import each other. `adomap-app` re-exports `adomap-core` as `crate::domain` and `infra::azure_devops::{transport, request, wire, fetch, discovery}`; `src-tauri` re-exports `adomap-app`'s `domain`, `services` and `infra`, so `commands` sees them as `crate::...`.
 
 | Layer | Where | Responsibility |
 |---|---|---|
 | `domain/` | `crates/adomap-core/src/domain/` | Pure types and rules (`WorkItem`, `Profile`, `Settings`, `Secret`, `infer`, `AppError`). No I/O. |
 | `azure_devops/` | `crates/adomap-core/src/azure_devops/` | The `Transport` trait, `request.rs` (URLs, read-only allowlist, `api-version` probe, status mapping, redaction), `wire.rs` (REST bodies), `fetch.rs` (team settings, WIQL + `workitemsbatch`), `discovery.rs` (process discovery). No I/O of its own. |
 | presets | `crates/adomap-core/presets/` | Bundled JSON presets, compiled in by `presets.rs`. |
-| `services/` | `src-tauri/src/services/` | `AppService` use cases and port traits (`WorkItemSource`, `ProcessSource`, `Authenticator`, `AuthExchange`, `AuthFactory`, `SecretStore`, `SettingsStore`, `ProfileStore`, `CacheStore`, `PresetCatalog`). |
-| `infra/` | `src-tauri/src/infra/` | Native adapters: `azure_devops/http.rs` (the `Transport`: TLS, auth handshake), `auth/` (PAT Basic), `secret_store.rs` (OS keyring), `file_store.rs` (0700/0600 JSON), `presets.rs` (exposes the core presets as `PresetCatalog`). |
+| `services/` | `crates/adomap-app/src/services/` | `AppService` use cases and port traits (`WorkItemSource`, `ProcessSource`, `Authenticator`, `AuthExchange`, `AuthFactory`, `SecretStore`, `SettingsStore`, `ProfileStore`, `CacheStore`, `PresetCatalog`). |
+| `infra/` | `crates/adomap-app/src/infra/` | Native adapters: `azure_devops/http.rs` (the `Transport`: TLS, auth handshake), `auth/` (PAT Basic), `secret_store.rs` (OS keyring), `file_store.rs` (0700/0600 JSON), `presets.rs` (exposes the core presets as `PresetCatalog`). |
 | `commands/` | `src-tauri/src/commands/` | Thin Tauri command handles wired in `lib.rs`. No business logic. |
 
 ### Frontend (`src/`)

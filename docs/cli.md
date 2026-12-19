@@ -16,6 +16,23 @@ It ships with the desktop app:
 
 Signed Windows builds sign `adomap-cli.exe` too.
 
+### Build it
+
+`adomap-cli` is its own crate, `crates/adomap-cli`. It uses the app's code from `crates/adomap-app`, not Tauri, so building it needs no GTK or WebKitGTK:
+
+```sh
+cargo build -p adomap-cli --release    # target/release/adomap-cli
+```
+
+On Linux it still needs the krb5 headers, libclang and pkg-config, for Kerberos sign-in (`libgssapi`, as `scripts/install-linux-deps.sh` installs them).
+
+The release builds it the same way (`scripts/release/build-cli.sh`) and bundles it next to the app through `src-tauri/tauri.adomap-cli.conf.json` ([release.md](release.md)). A plain `npm run tauri build` leaves it out of the packages; to include it in a local package build:
+
+```sh
+scripts/release/build-cli.sh <target triple>    # e.g. x86_64-unknown-linux-gnu
+npm run tauri build -- --target <target triple> --config src-tauri/tauri.adomap-cli.conf.json
+```
+
 ## What it reads
 
 The same files and credentials as the app, so set the app up first:

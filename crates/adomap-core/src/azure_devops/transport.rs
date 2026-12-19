@@ -1,6 +1,6 @@
 //! How `fetch` and `discovery` talk to the server. They depend on this trait only, so they are
 //! tested with a fake `Transport` serving hand-written JSON. The hosts implement it:
-//! `src-tauri/src/infra/azure_devops/http.rs` (native) and `adomap-wasm` (browser `fetch`).
+//! `crates/adomap-app/src/infra/azure_devops/http.rs` (native) and `adomap-wasm` (browser `fetch`).
 //!
 //! Every implementation applies the rules in `super::request`, `check_allowed` first.
 use std::future::Future;

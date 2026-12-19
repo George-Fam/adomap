@@ -5,8 +5,6 @@ description = "Read-only map of the work items of a self-hosted Azure DevOps Ser
 license = "GPL-3.0-or-later"
 edition = "2021"
 rust-version = "1.88"
-# Two binaries: `cargo run` and `tauri dev` start the app.
-default-run = "adomap"
 
 [lib]
 name = "adomap_lib"
@@ -16,12 +14,6 @@ crate-type = ["rlib"]
 name = "adomap"
 path = "src/main.rs"
 
-# Console executable for scripts and the MCP package (docs/cli.md). Tauri bundles it next to
-# the app.
-[[bin]]
-name = "adomap-cli"
-path = "src/bin/adomap-cli/main.rs"
-
 [features]
 # Enabled by `tauri build`: the page is embedded instead of served by `tauri dev`.
 custom-protocol = ["tauri/custom-protocol"]
@@ -30,43 +22,9 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# Domain types, presets and the transport-agnostic Azure DevOps logic (shared with the web extension).
-adomap-core = { path = "../crates/adomap-core" }
+# Use cases, ports and adapters, without Tauri (shared with adomap-cli). Re-exports the domain.
+adomap-app = { path = "../crates/adomap-app" }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-window-state = "2"
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-keyring = "4"
-# HTTP client; default TLS is rustls with rustls-platform-verifier (OS trust store).
-reqwest = "0.13"
-base64 = "0.23"
-# Same rustls as reqwest; only to classify TLS errors by type.
-rustls = { version = "0.23", default-features = false }
-# Negotiate sign-in: hash of the server certificate for the TLS channel binding (RFC 5929).
-sha2 = "0.11"
-# adomap-cli: the app's data directory, resolved as Tauri's `app_data_dir` does (same crate).
-dirs = "7"
-
-# Negotiate sign-in on Linux: GSSAPI (Kerberos, the user's `kinit` cache). Its -sys crate runs
-# bindgen, so the build needs libclang and the krb5 headers (scripts/install-linux-deps.sh).
-[target.'cfg(target_os = "linux")'.dependencies]
-libgssapi = { version = "0.11", default-features = false }
-
-# Negotiate sign-in on Windows: SSPI (Negotiate, NTLM when the server offers only NTLM).
-[target.'cfg(windows)'.dependencies]
-windows = { version = "0.101", features = [
-    "Win32_Foundation",
-    "Win32_Security_Authentication_Identity",
-    "Win32_Security_Credentials",
-    # adomap-cli login: console echo off while the token is typed.
-    "Win32_System_Console",
-] }
-
-[dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
-tempfile = "3"
-# In-process mock Azure DevOps server for end-to-end adapter tests.
-adomap-mock = { path = "../tools/mock" }
-# Synthetic certificates for the channel binding tests (already used by the mock).
-rcgen = "0.14"

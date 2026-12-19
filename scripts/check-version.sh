@@ -15,8 +15,12 @@ lock_root=$(node -p "require('./package-lock.json').version")
 lock_pkg=$(node -p "require('./package-lock.json').packages[''].version")
 
 core_toml=$(crate_version crates/adomap-core/Cargo.toml)
+app_toml=$(crate_version crates/adomap-app/Cargo.toml)
+cli_toml=$(crate_version crates/adomap-cli/Cargo.toml)
 wasm_toml=$(crate_version crates/adomap-wasm/Cargo.toml)
 core_lock=$(lock_version adomap-core)
+app_lock=$(lock_version adomap-app)
+cli_lock=$(lock_version adomap-cli)
 wasm_lock=$(lock_version adomap-wasm)
 ext_manifest=$(node -p "require('./extension/vss-extension.json').version")
 ext_package=$(node -p "require('./extension/package.json').version")
@@ -40,8 +44,12 @@ check package.json "$package_json"
 check package-lock.json "$lock_root"
 check "package-lock.json (root package)" "$lock_pkg"
 check crates/adomap-core/Cargo.toml "$core_toml"
+check crates/adomap-app/Cargo.toml "$app_toml"
+check crates/adomap-cli/Cargo.toml "$cli_toml"
 check crates/adomap-wasm/Cargo.toml "$wasm_toml"
 check "Cargo.lock (adomap-core)" "$core_lock"
+check "Cargo.lock (adomap-app)" "$app_lock"
+check "Cargo.lock (adomap-cli)" "$cli_lock"
 check "Cargo.lock (adomap-wasm)" "$wasm_lock"
 check extension/vss-extension.json "$ext_manifest"
 check extension/package.json "$ext_package"

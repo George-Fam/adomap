@@ -1,0 +1,25 @@
+[package]
+name = "adomap-cli"
+version = "0.3.2"
+description = "Console program that prints the adomap desktop app's data as JSON, for scripts and the MCP package"
+license = "GPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+# The `adomap-cli` executable (docs/cli.md). It composes the desktop app's adapters and use cases
+# from `adomap-app`, without Tauri. The release workflow builds it on its own and bundles it next
+# to the app (`src-tauri/tauri.adomap-cli.conf.json`).
+[dependencies]
+adomap-app = { path = "../adomap-app" }
+adomap-core = { path = "../adomap-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The app's data directory, resolved as Tauri's `app_data_dir` does (same crate).
+dirs = "7"
+# The runtime the requests run on, as Tauri's `async_runtime` (a multi-threaded tokio runtime).
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+# login: console echo off while the token is typed.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Console"] }

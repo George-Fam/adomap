@@ -4,17 +4,20 @@ Rules for contributors and coding assistants.
 
 ## Stack
 
-Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, shared), `crates/adomap-wasm` (web extension bridge), `src-tauri/` (the desktop app). TypeScript page (no framework, Vite) in `src/`. Reads work items from a self-hosted Azure DevOps Server over REST. Read-only.
+Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, shared), `crates/adomap-app` (native, no Tauri: use cases and adapters), `crates/adomap-cli` (the `adomap-cli` console program, no Tauri), `crates/adomap-wasm` (web extension bridge), `src-tauri/` (the desktop app). TypeScript page (no framework, Vite) in `src/`. Reads work items from a self-hosted Azure DevOps Server over REST. Read-only.
 
 ## Map
 
 - `crates/adomap-core/`: the OS-free Rust shared by the desktop app and the web extension. Builds for native and `wasm32-unknown-unknown`.
-  - `src/domain/`: pure types and rules. No I/O. `src-tauri` re-exports it as `crate::domain`. `presets/`: preset profiles (data), compiled in by `src/presets.rs`.
+  - `src/domain/`: pure types and rules. No I/O. `adomap-app` and `src-tauri` re-export it as `crate::domain`. `presets/`: preset profiles (data), compiled in by `src/presets.rs`.
   - `src/azure_devops/`: the `Transport` trait, the REST logic over it (`wire`, `fetch`, `discovery`) and `request.rs`, the rules every transport applies: URLs, the read-only allowlist, the `api-version` probe, status mapping, redaction.
+- `crates/adomap-app/`: the native code without Tauri, shared by the desktop app and `adomap-cli`. Must never depend on `tauri`. Re-exports `adomap-core`'s domain as `crate::domain`.
+  - `src/services/`: use cases and the ports (traits) they need.
+  - `src/infra/`: adapters (`azure_devops/` with the native `http.rs` transport, `auth/`, `file_store.rs`, `secret_store.rs`). Implement the ports.
+- `crates/adomap-cli/`: the `adomap-cli` console program (docs/cli.md) over `adomap-app`. The release bundles it next to the app (`src-tauri/tauri.adomap-cli.conf.json`, `scripts/release/build-cli.sh`).
 - `crates/adomap-wasm/`: the WebAssembly bridge for the web extension: `adomap-core` over the browser `fetch` API.
-- `src-tauri/src/services/`: use cases and the ports (traits) they need.
-- `src-tauri/src/infra/`: adapters (`azure_devops/` with the native `http.rs` transport, `auth/`, `file_store.rs`, `secret_store.rs`). Implement the ports.
-- `src-tauri/src/commands/`: thin Tauri handles. No logic.
+- `src-tauri/`: the desktop app. `src/lib.rs`: the Tauri builder and the composition root; re-exports `adomap-app`'s `domain`, `services` and `infra`.
+  - `src/commands/`: thin Tauri handles. No logic.
 - `src/api/`: `client.ts`, the host-neutral `Client` interface; `commands.ts`, its Tauri implementation (imported by `main.ts` only). `generated/`: TypeScript types generated from Rust. Never edit by hand.
 - `src/{domain,state,views,styles}/`: the page, in layers. A layer knows only the ones below it.
 - `tools/scenario/`: the synthetic project both the mock and the VM seed read. `tools/mock/`: mock server crate (dev and test only). `tools/vm/`: VM scripts. `docs/`: documentation.
@@ -22,8 +25,9 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 ## Commands
 
 - All checks: `scripts/ci-checks.sh`.
-- Rust only (Cargo workspace at the root: `crates/adomap-core`, `crates/adomap-wasm`, `src-tauri`, `tools/mock`): `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`.
+- Rust only (Cargo workspace at the root: `crates/adomap-core`, `crates/adomap-app`, `crates/adomap-cli`, `crates/adomap-wasm`, `src-tauri`, `tools/mock`): `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`.
 - Page only: `npm run lint && npm run typecheck && npm run test:ui`.
+- `adomap-cli` alone, without Tauri, GTK or WebKitGTK: `cargo build -p adomap-cli` (`--release` for an optimized one).
 - Release: the `release` workflow, run by the maintainer only. See [docs/release.md](docs/release.md). `scripts/check-version.sh` checks the version files; `scripts/bump-version.sh` sets them.
 - After changing a Rust type that crosses IPC: `npm run bindings`, then commit the generated files.
 
@@ -68,7 +72,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 ## Parallel work
 
 - Each worker owns a set of files and edits nothing else. If a change is needed elsewhere, report it.
-- Only `architect` edits shared files: `crates/adomap-core/src/domain/`, `crates/adomap-core/src/azure_devops/{transport,request}.rs`, `services/ports.rs`, `commands/`, `lib.rs`, `build.rs`, `capabilities/`, `Cargo.toml`, `package.json`, `src/api/`, `tools/scenario/`.
+- Only `architect` edits shared files: `crates/adomap-core/src/domain/`, `crates/adomap-core/src/azure_devops/{transport,request}.rs`, `crates/adomap-app/src/services/ports.rs`, `src-tauri/src/commands/`, `lib.rs` (of every crate), `build.rs`, `capabilities/`, `Cargo.toml`, `package.json`, `src/api/`, `tools/scenario/`.
 - Each worker uses its own git worktree and branch from the current branch. Do not commit unless asked. Regenerate `src/api/generated/` once, after merging. Never hand-merge it.
 
 ## Working with agents

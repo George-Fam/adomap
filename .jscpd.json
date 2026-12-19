@@ -1,5 +1,5 @@
 {
-  "path": ["src", "mcp/src", "crates", "src-tauri/src", "src-tauri/tests", "tools/mock/src", "scripts", "extension", "public"],
+  "path": ["src", "mcp/src", "crates", "src-tauri/src", "tools/mock/src", "scripts", "extension", "public"],
   "ignore": ["**/node_modules/**", "**/target/**", "**/generated/**", "extension/pkg/**", "**/*.json", "**/*.md", "**/*.html"],
   "format": ["typescript", "javascript", "rust", "css", "bash"],
   "minTokens": 70,

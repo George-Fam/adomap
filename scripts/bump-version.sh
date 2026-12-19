@@ -27,7 +27,8 @@ case "$arg" in
 esac
 
 # On any failure, put the files back as they were.
-cargo_tomls=(src-tauri/Cargo.toml crates/adomap-core/Cargo.toml crates/adomap-wasm/Cargo.toml)
+cargo_tomls=(src-tauri/Cargo.toml crates/adomap-core/Cargo.toml crates/adomap-app/Cargo.toml
+  crates/adomap-cli/Cargo.toml crates/adomap-wasm/Cargo.toml)
 files=(package.json package-lock.json "${cargo_tomls[@]}" Cargo.lock
   extension/package.json extension/package-lock.json extension/vss-extension.json
   mcp/package.json mcp/package-lock.json)

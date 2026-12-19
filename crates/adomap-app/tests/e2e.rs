@@ -3,20 +3,20 @@
 //! from the scenario file, not retyped.
 use std::collections::BTreeMap;
 
-use adomap_lib::domain::dto::SettingsForm;
-use adomap_lib::domain::error::{AppError, ErrorCode};
-use adomap_lib::domain::profile::{DependencyLink, Detection, NoteSeverity, Profile};
-use adomap_lib::domain::secret::Secret;
-use adomap_lib::domain::settings::{
+use adomap_app::domain::dto::SettingsForm;
+use adomap_app::domain::error::{AppError, ErrorCode};
+use adomap_app::domain::profile::{DependencyLink, Detection, NoteSeverity, Profile};
+use adomap_app::domain::secret::Secret;
+use adomap_app::domain::settings::{
     is_provisional_id, Connection, ProfileSource, ProjectEntry, ProjectOverlay, Settings, Target,
 };
-use adomap_lib::domain::work_item::{Dependency, StateCategory};
-use adomap_lib::infra::auth::DefaultAuthFactory;
-use adomap_lib::infra::azure_devops::AzureDevOpsSource;
-use adomap_lib::infra::file_store::FileStore;
-use adomap_lib::infra::presets::BuiltinPresets;
-use adomap_lib::services::app_service::AppService;
-use adomap_lib::services::ports::{
+use adomap_app::domain::work_item::{Dependency, StateCategory};
+use adomap_app::infra::auth::DefaultAuthFactory;
+use adomap_app::infra::azure_devops::AzureDevOpsSource;
+use adomap_app::infra::file_store::FileStore;
+use adomap_app::infra::presets::BuiltinPresets;
+use adomap_app::services::app_service::AppService;
+use adomap_app::services::ports::{
     AuthFactory, Authenticator, PresetCatalog, ProcessSource, ProjectSource, SecretStore,
     WorkItemSource,
 };
@@ -199,7 +199,7 @@ fn key_ids(sc: &Value) -> BTreeMap<String, u32> {
 }
 
 fn check_snapshot(
-    snap: &adomap_lib::domain::work_item::Snapshot,
+    snap: &adomap_app::domain::work_item::Snapshot,
     profile: &Profile,
     with_deps: bool,
 ) {
@@ -260,7 +260,7 @@ fn scenario_team(sc: &Value, name: &str) -> Value {
 /// the items in its areas and their parents (`team_keys`), its sprints as the iterations, and
 /// the links between those items. Warnings are not checked here.
 fn check_snapshot_of(
-    snap: &adomap_lib::domain::work_item::Snapshot,
+    snap: &adomap_app::domain::work_item::Snapshot,
     profile: &Profile,
     with_deps: bool,
     team: Option<&Value>,

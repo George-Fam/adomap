@@ -1,6 +1,6 @@
 //! Azure DevOps Server logic shared by every transport.
 //!
-//! - `transport`: the trait `fetch` and `discovery` use. The hosts implement it: `src-tauri`
+//! - `transport`: the trait `fetch` and `discovery` use. The hosts implement it: `adomap-app`
 //!   (`infra/azure_devops/http.rs`, reqwest) and `adomap-wasm` (browser `fetch`).
 //! - `request`: the rules every transport applies: URLs, the read-only allowlist, the
 //!   `api-version` probe, status mapping and redaction.

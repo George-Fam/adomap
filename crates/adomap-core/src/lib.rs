@@ -1,5 +1,6 @@
-//! adomap core: the code the desktop app (`src-tauri`) and the web extension (`adomap-wasm`)
-//! share. No I/O of its own: the host supplies a `Transport` and the clock.
+//! adomap core: the code the native side (`adomap-app`, used by the desktop app and
+//! `adomap-cli`) and the web extension (`adomap-wasm`) share. No I/O of its own: the host
+//! supplies a `Transport` and the clock.
 //!
 //! - `domain`: pure types and rules.
 //! - `presets`: the built-in process profiles (data files, compiled in).

@@ -1,18 +1,18 @@
 //! The team's shared profile from the web extension, for a project no local profile resolves:
 //! the extension keeps its profiles in Azure DevOps extension data (`extension_data`). Read
 //! with `GET`s only, through the app's transport and so its allowlist, TLS and CA settings.
-use adomap_core::azure_devops::extension_data::{self, ExtensionId, SharedProfiles};
-use adomap_lib::domain::dto::ProjectInfo;
-use adomap_lib::domain::error::{AppError, ErrorCode};
-use adomap_lib::domain::secret::Secret;
-use adomap_lib::domain::settings::{
+use adomap_app::domain::dto::ProjectInfo;
+use adomap_app::domain::error::{AppError, ErrorCode};
+use adomap_app::domain::secret::Secret;
+use adomap_app::domain::settings::{
     validate_segment, AuthKind, Connection, ProjectEntry, Settings, Target,
 };
-use adomap_lib::infra::auth::DefaultAuthFactory;
-use adomap_lib::infra::azure_devops::discovery;
-use adomap_lib::infra::azure_devops::http::HttpTransport;
-use adomap_lib::infra::azure_devops::request::SendAuthenticated;
-use adomap_lib::services::ports::AuthFactory;
+use adomap_app::infra::auth::DefaultAuthFactory;
+use adomap_app::infra::azure_devops::discovery;
+use adomap_app::infra::azure_devops::http::HttpTransport;
+use adomap_app::infra::azure_devops::request::SendAuthenticated;
+use adomap_app::services::ports::AuthFactory;
+use adomap_core::azure_devops::extension_data::{self, ExtensionId, SharedProfiles};
 
 /// What the project lookup learnt: the project, and the `api-version` the server accepted,
 /// which the extension data reads take with `-preview.1`.

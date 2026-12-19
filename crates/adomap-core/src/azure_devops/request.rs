@@ -1,5 +1,5 @@
 //! Request rules every `Transport` applies (security-sensitive). Kept here, once, so the
-//! desktop transport (`src-tauri`, reqwest) and the browser transport (`adomap-wasm`, `fetch`)
+//! native transport (`adomap-app`, reqwest) and the browser transport (`adomap-wasm`, `fetch`)
 //! cannot drift apart.
 //!
 //! - URLs: `Roots` from the `Target` (connection and project), `api_url`, `with_api_version`.
