@@ -30,11 +30,11 @@ export interface Filters {
 
 export const noFilters: Filters = { query: '', status: 'all', readyOnly: false, priority: null };
 
-export function isDone(it: WorkItem): boolean {
+export function isDone(it: Pick<WorkItem, 'state_category'>): boolean {
   return it.state_category === 'completed' || it.state_category === 'removed';
 }
 
-export function isInProgress(it: WorkItem): boolean {
+export function isInProgress(it: Pick<WorkItem, 'state_category'>): boolean {
   return it.state_category === 'in_progress' || it.state_category === 'resolved';
 }
 
@@ -146,7 +146,7 @@ export function priorities(items: readonly WorkItem[]): number[] {
 }
 
 /** In one of the profile's blocked states. */
-export function isBlocked(it: WorkItem, profile: Profile): boolean {
+export function isBlocked(it: Pick<WorkItem, 'state'>, profile: Profile): boolean {
   return profile.blocked_states.includes(it.state);
 }
 
