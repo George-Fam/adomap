@@ -1,7 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, type MapColumn } from '../../domain/mapModel';
-import { columnEnd, currentIndex, isFinished, time } from '../../domain/sprints';
+import { columnEnd, columnStart, currentIndex, isFinished, localDayStart } from '../../domain/sprints';
 import { descendantsIn, isBlocked, isDependencyItem, isDone, isLate, tally } from '../../domain/workspace';
 
 export interface RoadmapCard {
@@ -22,11 +22,11 @@ export interface RoadmapCard {
 
 /** Column containing `iso` by dates and the position in it; null when no column has dates around it. */
 export function targetPlace(iso: string, columns: readonly MapColumn[]): { column: number; frac: number } | null {
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return null;
+  const t = localDayStart(iso);
+  if (t === null) return null;
   for (let i = 0; i < columns.length; i++) {
     const c = columns[i];
-    const s = c ? time(c.start) : null;
+    const s = c ? columnStart(c) : null;
     const end = c ? columnEnd(c) : null;
     if (s === null || end === null) continue;
     if (t >= s && t < end) return { column: i, frac: end > s ? (t - s) / (end - s) : 0 };

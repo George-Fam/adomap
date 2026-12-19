@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { workItem } from '../../testing/workItem';
 import type { MapColumn } from '../../domain/mapModel';
 import { currentColumn, runRules, ruleDoneLate, ruleMismatch, ruleNext, ruleStale, type AttentionInput } from './model';
+
+// Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
+vi.stubEnv('TZ', 'UTC');
 
 function item(id: number, over: Partial<WorkItem> = {}): WorkItem {
   return workItem(id, { state: 'Active', state_category: 'in_progress', points: 1, assignee: 'a', ...over });

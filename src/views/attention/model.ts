@@ -1,7 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, type MapColumn } from '../../domain/mapModel';
-import { columnEnd, hasDates, currentIndex, isFinished, time } from '../../domain/sprints';
+import { columnEnd, columnStart, hasDates, currentIndex, isFinished, time } from '../../domain/sprints';
 import { daysSince, descendants, isBlocked, isDone, isInProgress } from '../../domain/workspace';
 
 /** What the rules need, free of the DOM and of the map model. */
@@ -57,8 +57,8 @@ export function nextColumn(columns: readonly MapColumn[], asOf: string): number 
   const now = Date.parse(asOf);
   let best = -1;
   columns.forEach((c, i) => {
-    const s = time(c.start);
-    if (hasDates(c) && s !== null && s > now && (best < 0 || s < (time(columns[best]?.start ?? null) as number)))
+    const s = columnStart(c);
+    if (hasDates(c) && s !== null && s > now && (best < 0 || s < (columnStart(columns[best] as MapColumn) as number)))
       best = i;
   });
   return best;
@@ -101,7 +101,7 @@ export function ruleCarryOver(inp: AttentionInput): Hit[] {
 export function ruleDoneLate(inp: AttentionInput): Hit[] {
   const now = Date.parse(inp.asOf);
   const recent = inp.columns
-    .filter((c) => hasDates(c) && (time(c.start) as number) <= now)
+    .filter((c) => hasDates(c) && (columnStart(c) as number) <= now)
     .sort((a, b) => (time(a.finish) as number) - (time(b.finish) as number))
     .slice(-2);
   const out: Hit[] = [];
