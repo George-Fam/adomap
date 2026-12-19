@@ -18,13 +18,12 @@
   color: var(--muted);
 }
 .sprint-tiles {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
   gap: 0.5rem;
   margin-bottom: 1rem;
 }
 .sprint-tile {
-  min-width: 6.5rem;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--line);
   border-left-width: 4px;
