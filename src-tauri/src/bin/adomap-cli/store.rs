@@ -16,7 +16,7 @@ use adomap_lib::services::ports::{CacheStore, ProfileStore, SecretStore, Setting
 ///
 /// - Settings are read from disk with `active_project` replaced by the selected project's id,
 ///   so the use cases (which work on the active project) serve the project chosen with
-///   `--project`.
+///   `--project`. With `with_team`, that project's team is replaced too (`--team`).
 /// - Every save, delete or clear (a refresh learns a project's GUID and process, and caches
 ///   what it fetched) is kept in memory for this run only. Reads see those changes, so a run
 ///   stays consistent with itself, and the app's files are never changed: the app may be
@@ -38,6 +38,8 @@ pub struct SelectedProject {
 struct Memory {
     /// Id of the selected project; `None` keeps the app's active project.
     selected: Option<String>,
+    /// The team for this run (`""`: the whole project); `None` keeps the saved one.
+    team: Option<String>,
     /// The settings as last saved in this run.
     settings: Option<Settings>,
     /// Profiles saved (`Some`) or deleted (`None`) in this run, by id.
@@ -57,6 +59,12 @@ impl SelectedProject {
                 ..Memory::default()
             })),
         }
+    }
+
+    /// The active project's team replaced by `team` for this run; `None` keeps the saved one.
+    pub fn with_team(self, team: Option<String>) -> Self {
+        self.memory().team = team;
+        self
     }
 
     /// No files: `settings` (with their active project) and nothing else.
@@ -105,6 +113,16 @@ impl SettingsStore for SelectedProject {
             // Even if the project is gone (removed in the app meanwhile): then no project is
             // active and the use case says so, instead of serving another project.
             settings.active_project = Some(id.clone());
+        }
+        if let Some(team) = &memory.team {
+            let active = settings.active_project.clone();
+            if let Some(p) = settings
+                .projects
+                .iter_mut()
+                .find(|p| Some(&p.id) == active.as_ref())
+            {
+                p.team = team.trim().to_string();
+            }
         }
         Some(settings)
     }

@@ -229,7 +229,8 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
         None => None,
         Some(wanted) => Some(find_project(&settings, wanted)?.id.clone()),
     };
-    let store = SelectedProject::new(files.clone(), selected);
+    // `--team` (only with `--refresh`) replaces the saved team for this run.
+    let store = SelectedProject::new(files.clone(), selected).with_team(a.team.clone());
     if a.refresh {
         let legacy = files.migrated_from_v1();
         let service: Cli = AppService::new(
@@ -378,7 +379,8 @@ fn detached_snapshot(
         let lookup = shared::lookup(&connection, Some(token.clone()), query).await?;
         let shared = shared::read(&connection, Some(token.clone()), &lookup, extension).await?;
         let info = lookup.info;
-        let team = match team {
+        // No team (or `--team ""`): the whole project.
+        let team = match team.map(str::trim).filter(|t| !t.is_empty()) {
             Some(t) => shared::find_team(&connection, Some(token), &info.id, t).await?,
             None => String::new(),
         };

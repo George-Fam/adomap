@@ -2,8 +2,8 @@
 use std::ffi::OsString;
 
 pub const USAGE: &str = "\
-usage: adomap-cli snapshot [--project <name or id>] [--refresh] [--extension <publisher>.<id>]
-                           [<connection> [--team <name>]]
+usage: adomap-cli snapshot [--project <name or id>] [--refresh] [--team <name>]
+                           [--extension <publisher>.<id>] [<connection>]
        adomap-cli login [--project <name or id>] [<connection>]
        adomap-cli logout [<connection>]
        adomap-cli --help | --version
@@ -20,6 +20,9 @@ Commands:
 Options:
   --project <name or id>   A tracked project (default: the project the app shows).
   --refresh                Fetch fresh data, as the app's Refresh does, without saving it.
+  --team <name>            With --refresh: that team's area paths and sprints, parents shown
+                           as context; --team \"\" for the whole project. Absent: the team saved
+                           in the app (with --server: the whole project).
   --extension <pub>.<id>   The web extension whose shared profiles are read when no local
                            profile applies (default: GeorgeFam.ado-map).
   -h, --help               Show this help.
@@ -29,9 +32,7 @@ Connection, without the desktop app (the app's settings are then not read):
   --server <url>           The server, e.g. https://tfs.example.com/tfs.
   --collection <name>      The collection, e.g. DefaultCollection.
   --ca-file <path>         A PEM file with the private CA of the server (logout ignores it).
-  --team <name>            snapshot: the team to use instead of the project's default team.
-  With --server, snapshot needs --project and always fetches fresh data. Without it, the
-  team saved in the app is used.";
+  With --server, snapshot needs --project and always fetches fresh data.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -63,7 +64,8 @@ pub struct SnapshotArgs {
     pub project: Option<String>,
     pub refresh: bool,
     pub connection: ConnectionArgs,
-    /// With `--server`: the team, `None` for the project's default team.
+    /// The team for this run: `Some("")` for the whole project, `None` for the saved scope
+    /// (with `--server`: the whole project).
     pub team: Option<String>,
     /// `publisher.id` of the web extension, `None` for the published one.
     pub extension: Option<String>,
@@ -166,7 +168,8 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                 .ok_or_else(|| format!("{name} needs a value"))?,
         };
         let value = value.trim();
-        if value.is_empty() {
+        // `--team ""` is the whole project.
+        if value.is_empty() && name != "--team" {
             return Err(format!("{name} needs a value"));
         }
         let slot = match name.as_str() {
@@ -199,9 +202,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             if connection.server.is_some() && v.project.is_none() {
                 return Err("with --server, snapshot needs --project".into());
             }
-            if connection.server.is_none() && v.team.is_some() {
+            if connection.server.is_none() && v.team.is_some() && !v.refresh {
                 return Err(
-                    "--team needs --server (otherwise the team saved in the app is used)".into(),
+                    "--team needs --refresh (the app's cached data is of its saved team)".into(),
                 );
             }
             Command::Snapshot(SnapshotArgs {
@@ -377,7 +380,22 @@ mod tests {
             "/tmp/ca.pem"
         ])
         .is_ok());
+        // The app's cache is of its saved team: another team needs a refresh. `""` is the
+        // whole project.
         assert!(p(&["snapshot", "--team", "T"]).is_err());
+        for (arg, team) in [("--team=T", "T"), ("--team=", ""), ("--team= ", "")] {
+            assert_eq!(
+                p(&["snapshot", "--refresh", arg]),
+                Ok(Command::Snapshot(SnapshotArgs {
+                    refresh: true,
+                    team: Some(team.into()),
+                    ..SnapshotArgs::default()
+                })),
+                "{arg}"
+            );
+        }
+        assert!(p(&["snapshot", "--refresh", "--team", ""]).is_ok());
+        assert!(p(&["snapshot", "--refresh", "--project="]).is_err());
         assert!(p(&["login", "--team", "T"]).is_err());
         assert!(p(&["login", "--extension", "a.b"]).is_err());
         // A token pasted in the wrong place is not repeated.
