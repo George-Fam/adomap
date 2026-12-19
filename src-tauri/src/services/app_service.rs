@@ -704,7 +704,7 @@ mod tests {
     use std::collections::{BTreeMap, HashMap};
 
     use super::*;
-    use crate::domain::profile::{FieldMap, Level, LinkMap, ProfileOrigin, PROFILE_FORMAT};
+    use crate::domain::profile::{ProfileOrigin, PROFILE_FORMAT};
     use crate::domain::settings::Connection;
     use crate::domain::settings::{Target, Theme};
     use crate::domain::work_item::Snapshot;
@@ -813,47 +813,16 @@ mod tests {
         }
     }
     fn profile() -> Profile {
-        let f = |s: &str| s.to_string();
-        Profile {
-            format: PROFILE_FORMAT,
-            id: String::new(),
-            name: f("Test"),
-            origin: ProfileOrigin::Preset { id: f("test") },
-            process_template_id: String::new(),
-            levels: vec![Level {
-                name: f("Top"),
-                types: vec![f("T")],
-            }],
-            types: vec![],
-            hidden_types: vec![],
-            hidden_states: vec![],
-            links: LinkMap {
-                parent: f("parent"),
-                dependencies: vec![],
-            },
-            fields: FieldMap {
-                id: f("id"),
-                project: f("project"),
-                title: f("title"),
-                item_type: f("type"),
-                state: f("state"),
-                iteration: f("iteration"),
-                tags: f("tags"),
-                assignee: f("assignee"),
-                priority: None,
-                points: None,
-                blocked_reason: None,
-                external_owner: None,
-                changed_date: None,
-                state_change_date: None,
-                closed_date: None,
-                target_date: None,
-                backlog_rank: None,
-                area_path: None,
-            },
-            blocked_states: vec![],
-            dependency_types: vec![],
-        }
+        let mut p = adomap_core::presets::builtin()
+            .into_iter()
+            .find(|p| matches!(&p.origin, ProfileOrigin::Preset { id } if id == "agile"))
+            .expect("the Agile preset");
+        p.id = String::new();
+        p.name = "Test".into();
+        p.origin = ProfileOrigin::Preset { id: "test".into() };
+        // Tests rely on a profile of no process; do not inherit one from the preset.
+        p.process_template_id = String::new();
+        p
     }
     struct Presets;
     impl PresetCatalog for Presets {
