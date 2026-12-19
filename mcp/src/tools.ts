@@ -37,6 +37,7 @@ import {
 } from '../../src/views/sprint/model';
 import { linkedIds } from '../../src/views/waves/layout';
 import { scheduleWaves, type WaveCapUnit } from '../../src/views/waves/schedule';
+import { z } from 'zod';
 import { ToolError, type SnapshotDoc } from './cli';
 import { brief, buildContext, capped, cardOf, columnName, lineage, ref, type Context } from './context';
 
@@ -45,7 +46,8 @@ type Args = Record<string, unknown>;
 export interface Tool {
   name: string;
   description: string;
-  inputSchema: { type: 'object'; properties: Record<string, object>; required?: string[]; additionalProperties: false };
+  /** Arguments, a strict zod object: the SDK validates them and lists them as JSON Schema. */
+  inputSchema: z.ZodObject;
   run(ctx: Context, args: Args): unknown;
 }
 
@@ -53,25 +55,26 @@ const REFRESH_NOTE =
   'Reads the data the adomap desktop app last fetched (its cache). refresh: true fetches fresh data from the server ' +
   'through adomap-cli instead (read-only); a project the app has never refreshed needs it.';
 
-const common: Record<string, object> = {
-  project: {
-    type: 'string',
-    description: 'Project name (any case) or id, as tracked in the app. Default: the project the app shows.',
-  },
-  refresh: {
-    type: 'boolean',
-    description: 'Fetch fresh data from the server instead of reading the app cache. Slower.',
-  },
-  card_level: {
-    type: 'string',
-    description:
+const common = {
+  project: z
+    .string()
+    .optional()
+    .describe('Project name (any case) or id, as tracked in the app. Default: the project the app shows.'),
+  refresh: z
+    .boolean()
+    .optional()
+    .describe('Fetch fresh data from the server instead of reading the app cache. Slower.'),
+  card_level: z
+    .string()
+    .optional()
+    .describe(
       'Level name of the cards (dependencies, waves and sprints are computed between cards), e.g. "Stories". ' +
-      'Default: the second visible level of the profile. get_project_summary lists the levels.',
-  },
-  group_level: {
-    type: 'string',
-    description: 'Level name of the groups (rows of the map). Default: the first visible level of the profile.',
-  },
+        'Default: the second visible level of the profile. get_project_summary lists the levels.',
+    ),
+  group_level: z
+    .string()
+    .optional()
+    .describe('Level name of the groups (rows of the map). Default: the first visible level of the profile.'),
 };
 
 /** `card_level` and `group_level` (level names, any case) as indices into the profile's levels. */
@@ -92,20 +95,21 @@ function levelOptions(profile: Profile, args: Args): MapOptions {
   const above = visibleLevels(profile).filter((i) => i < cardLevel);
   return { cardLevel, groupLevel: groupLevel ?? above[above.length - 1] ?? cardLevel };
 }
-const limitProp = (what: string, dflt: number): object => ({
-  type: 'integer',
-  minimum: 1,
-  maximum: 500,
-  description: `Most ${what} to list (default ${dflt}). Counts always cover everything.`,
-});
+const limitProp = (what: string, dflt: number) =>
+  z
+    .number()
+    .int()
+    .min(1)
+    .max(500)
+    .optional()
+    .describe(`Most ${what} to list (default ${dflt}). Counts always cover everything.`);
+const optBool = (description: string) => z.boolean().optional().describe(description);
+const optStr = (description: string) => z.string().optional().describe(description);
+const itemId = z.number().int().describe('Work item id.');
 
-function schema(props: Record<string, object>, required: string[] = []): Tool['inputSchema'] {
-  return {
-    type: 'object',
-    properties: { ...common, ...props },
-    ...(required.length > 0 ? { required } : {}),
-    additionalProperties: false,
-  };
+/** The arguments every tool takes, then the tool's own; any other argument is refused. */
+function schema(props: z.ZodRawShape): z.ZodObject {
+  return z.strictObject({ ...common, ...props });
 }
 
 function str(args: Args, key: string): string | undefined {
@@ -242,8 +246,8 @@ const getRollup: Tool = {
     'dependencies, late items, sprint span and a forecast. With id: that item and each direct child. ' +
     `Done rows are left out unless include_done. ${REFRESH_NOTE}`,
   inputSchema: schema({
-    id: { type: 'integer', description: 'Roll up this item and its direct children instead of the groups.' },
-    include_done: { type: 'boolean', description: 'Also list rows with nothing open (default false).' },
+    id: z.number().int().optional().describe('Roll up this item and its direct children instead of the groups.'),
+    include_done: optBool('Also list rows with nothing open (default false).'),
     limit: limitProp('rows', 50),
   }),
   run(ctx, args) {
@@ -305,13 +309,12 @@ const getWaves: Tool = {
     'whose predecessors sit in earlier waves. Also the ready cards, cycles, and an optional per-wave limit in cards ' +
     `or points that defers cards to later waves. ${REFRESH_NOTE}`,
   inputSchema: schema({
-    cap_unit: { type: 'string', enum: ['none', 'cards', 'points'], description: 'Per-wave limit unit (default none).' },
-    cap_limit: { type: 'number', exclusiveMinimum: 0, description: 'Cards or points per wave, with cap_unit.' },
-    include_done: { type: 'boolean', description: 'List done and removed cards too (default false).' },
-    include_unlinked: {
-      type: 'boolean',
-      description: 'Include cards with no dependency link at all (default false; they could start any time).',
-    },
+    cap_unit: z.enum(['none', 'cards', 'points']).optional().describe('Per-wave limit unit (default none).'),
+    cap_limit: z.number().positive().optional().describe('Cards or points per wave, with cap_unit.'),
+    include_done: optBool('List done and removed cards too (default false).'),
+    include_unlinked: optBool(
+      'Include cards with no dependency link at all (default false; they could start any time).',
+    ),
     max_waves: limitProp('waves', 20),
     limit: limitProp('cards per wave', 50),
   }),
@@ -460,7 +463,7 @@ const getBlockers: Tool = {
   },
 };
 
-const RULE_KEYS: readonly RuleKey[] = [
+const RULE_KEYS = [
   'stale',
   'notStarted',
   'carryOver',
@@ -472,7 +475,7 @@ const RULE_KEYS: readonly RuleKey[] = [
   'lateTarget',
   'blockedNoReason',
   'next',
-];
+] as const satisfies readonly RuleKey[];
 
 const getAttention: Tool = {
   name: 'get_attention',
@@ -481,24 +484,18 @@ const getAttention: Tool = {
     'owner, orphans, parent/child state mismatch, late targets, blocked without a reason, and what is next. A rule ' +
     `whose data the profile lacks says so in "off". ${REFRESH_NOTE}`,
   inputSchema: schema({
-    stale_days: {
-      type: 'integer',
-      minimum: 1,
-      maximum: 3650,
-      description: 'Days without change for "stale" (default 14).',
-    },
-    rules: {
-      type: 'array',
-      items: { type: 'string', enum: RULE_KEYS },
-      description: 'Only these rules (default all).',
-    },
+    stale_days: z.number().int().min(1).max(3650).optional().describe('Days without change for "stale" (default 14).'),
+    rules: z.array(z.enum(RULE_KEYS)).optional().describe('Only these rules (default all).'),
     limit: limitProp('hits per rule', 25),
   }),
   run(ctx, args) {
     const staleDays = int(args, 'stale_days', 14, 1, 3650);
     const limit = int(args, 'limit', 25);
     const only = args.rules;
-    if (only !== undefined && (!Array.isArray(only) || only.some((k) => !RULE_KEYS.includes(k as RuleKey)))) {
+    if (
+      only !== undefined &&
+      (!Array.isArray(only) || only.some((k) => !(RULE_KEYS as readonly string[]).includes(k as string)))
+    ) {
       throw new ToolError(`rules must list rule keys: ${RULE_KEYS.join(', ')}.`);
     }
     const results = runRules({
@@ -534,10 +531,7 @@ const getDependencyChain: Tool = {
     'Everything upstream (must finish first) and downstream (waits on it) of an item, through card-level dependency ' +
     'links, with its direct predecessors and successors, wave, and parent lineage. ' +
     REFRESH_NOTE,
-  inputSchema: schema(
-    { id: { type: 'integer', description: 'Work item id.' }, limit: limitProp('items per direction', 100) },
-    ['id'],
-  ),
+  inputSchema: schema({ id: itemId, limit: limitProp('items per direction', 100) }),
   run(ctx, args) {
     const it = itemArg(ctx, args);
     const limit = int(args, 'limit', 100);
@@ -589,7 +583,7 @@ const getSprintReview: Tool = {
     'removed (counts and points), per group, the items, and velocity of finished sprints against the plan. ' +
     `Default sprint: the current one, else the last started. ${REFRESH_NOTE}`,
   inputSchema: schema({
-    sprint: { type: 'string', description: 'Sprint name or iteration path (any case). Default: the current sprint.' },
+    sprint: optStr('Sprint name or iteration path (any case). Default: the current sprint.'),
     limit: limitProp('items', 100),
   }),
   run(ctx, args) {
@@ -668,10 +662,10 @@ const searchItems: Tool = {
     'Finds work items by title text or id, optionally by type and state. Returns ids, titles, types, states and ' +
     `where they sit. ${REFRESH_NOTE}`,
   inputSchema: schema({
-    query: { type: 'string', description: 'Text in the title, or an id ("#123" or "123"). Empty: every item.' },
-    type: { type: 'string', description: 'Work item type name (any case).' },
-    state: { type: 'string', description: 'State name (any case).' },
-    open_only: { type: 'boolean', description: 'Leave out done and removed items (default false).' },
+    query: optStr('Text in the title, or an id ("#123" or "123"). Empty: every item.'),
+    type: optStr('Work item type name (any case).'),
+    state: optStr('State name (any case).'),
+    open_only: optBool('Leave out done and removed items (default false).'),
     limit: limitProp('items', 25),
   }),
   run(ctx, args) {
@@ -709,7 +703,7 @@ const getItem: Tool = {
   description:
     'One work item: its fields (state, iteration, points, priority, dates, assignee, blocked reason), parent and ' +
     `children, dependency links, wave and readiness. ${REFRESH_NOTE}`,
-  inputSchema: schema({ id: { type: 'integer', description: 'Work item id.' } }, ['id']),
+  inputSchema: schema({ id: itemId }),
   run(ctx, args) {
     const it = itemArg(ctx, args);
     const card = cardOf(ctx, it.id);

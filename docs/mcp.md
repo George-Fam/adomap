@@ -93,6 +93,7 @@ A failed call returns an MCP tool error with one message:
 | `adomap-cli printed snapshot format N ...` | The app and the package are different versions. Use the package version it names. |
 | `adomap-cli refused its arguments` | Same cause: an app too old or too new for this package. |
 | `No sprint named ...`, `no level named ...`, `Work item N is not in the data ...` | The message lists the valid names. |
+| `Input validation error: ...` | An argument of the wrong type or range, a missing `id`, or an unknown argument. Checked before `adomap-cli` runs. |
 
 ## Security
 
