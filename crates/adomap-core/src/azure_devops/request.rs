@@ -435,14 +435,19 @@ pub fn network_error(failure: NetworkFailure, detail: &str) -> AppError {
     AppError::new(ErrorCode::Network, with_detail(message, detail))
 }
 
-/// `message (detail)`, with `detail` redacted and shortened; `message` alone when the detail
-/// is empty.
+/// `message (detail)`, with `detail` redacted and shortened, before the final period of a
+/// `message` that ends with one ("Could not connect to the server (detail)."); `message` alone
+/// when the detail is empty.
 pub fn with_detail(message: &str, detail: &str) -> String {
     let detail = short_detail(detail);
+    // A detail that is itself a sentence would end in ".)." otherwise.
+    let detail = detail.strip_suffix('.').unwrap_or(&detail).trim_end();
     if detail.is_empty() {
-        message.to_string()
-    } else {
-        format!("{message} ({detail})")
+        return message.to_string();
+    }
+    match message.strip_suffix('.') {
+        Some(sentence) => format!("{sentence} ({detail})."),
+        None => format!("{message} ({detail})"),
     }
 }
 

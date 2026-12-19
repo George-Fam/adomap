@@ -1,3 +1,4 @@
+import { appError, errorText, isAppError } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import type { Detection } from '../api/generated/Detection';
 import type { Profile } from '../api/generated/Profile';
@@ -32,15 +33,6 @@ export interface WasmBridge {
   list_teams(settings_json: string, project_id: string, get_token: GetToken): Promise<string>;
 }
 
-function isAppError(v: unknown): v is AppError {
-  return (
-    typeof v === 'object' &&
-    v !== null &&
-    typeof (v as AppError).code === 'string' &&
-    typeof (v as AppError).message === 'string'
-  );
-}
-
 /**
  * A bridge failure as an `AppError`: the JSON string it rejects with, or anything else wrapped
  * as `unexpected`. The message is always redacted.
@@ -55,9 +47,9 @@ export function bridgeError(e: unknown): AppError {
     } catch {
       parsed = undefined;
     }
-    err = isAppError(parsed) ? parsed : { code: 'unexpected', message: e };
-  } else err = { code: 'unexpected', message: e instanceof Error ? e.message : String(e) };
-  return { code: err.code, message: redact(err.message) };
+    err = isAppError(parsed) ? parsed : appError('unexpected', e);
+  } else err = appError('unexpected', errorText(e));
+  return appError(err.code, redact(err.message));
 }
 
 type Obj = Record<string, unknown>;
@@ -153,8 +145,7 @@ export function parseBridgeJson<T>(json: string, check: (v: unknown) => v is T, 
     v = undefined;
   }
   if (!check(v)) {
-    const err: AppError = { code: 'unexpected', message: `The wasm bridge returned an unreadable ${what}.` };
-    throw err;
+    throw appError('unexpected', `The wasm bridge returned an unreadable ${what}.`);
   }
   return v;
 }

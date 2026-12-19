@@ -9,6 +9,7 @@ use crate::domain::dto::{
 };
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::profile::{new_profile_id, Detection, Profile};
+use crate::domain::profile_rules::{adopt_profiles, check_delete, fill_defaults, prepare_save};
 use crate::domain::secret::Secret;
 use crate::domain::settings::{
     is_provisional_id, is_valid_id, resolve_profile, AuthKind, ProfileSource, ProjectEntry,
@@ -111,55 +112,9 @@ fn apply_learnt(settings: &mut Settings, id: &str, info: &ProjectInfo) -> Option
     (learnt_template || take_guid).then(|| entry.id.clone())
 }
 
-/// A profile made while its project's process was unknown has no process template id, so it
-/// never became that process's default. Once a project's process is known, its profile takes
-/// that process and becomes the process's default if the process has none. Its profile is the
-/// one pinned on it, or, for a project of `migrated` (migrated from 0.3, its process just
-/// learnt) on no pin while its process has no default, the collection default (the 0.3
-/// profile). Any other project on no pin adopts nothing: the collection default may have been
-/// made for another process. Changes `settings`; returns the profiles to save, after the
-/// settings (`save_adopted`).
-fn adopt_profiles(
-    settings: &mut Settings,
-    profiles: &[Profile],
-    migrated: &[String],
-) -> Vec<Profile> {
-    let exists = |id: &String| profiles.iter().any(|p| &p.id == id);
-    let mut adopted: Vec<Profile> = Vec::new();
-    for project in &settings.projects {
-        let template = &project.process_template_id;
-        if template.is_empty() {
-            continue;
-        }
-        let has_default = settings.process_defaults.get(template).is_some_and(exists)
-            || adopted.iter().any(|a| &a.process_template_id == template);
-        let id = match &project.profile_id {
-            Some(id) => Some(id),
-            None if !has_default && migrated.contains(&project.id) => {
-                settings.default_profile_id.as_ref()
-            }
-            None => None,
-        };
-        let Some(mut profile) = id
-            .filter(|id| !adopted.iter().any(|a| &a.id == *id))
-            .and_then(|id| profiles.iter().find(|p| &p.id == id))
-            .filter(|p| p.process_template_id.is_empty())
-            .cloned()
-        else {
-            continue;
-        };
-        profile.process_template_id = template.clone();
-        adopted.push(profile);
-    }
-    for profile in &adopted {
-        let template = &profile.process_template_id;
-        if !settings.process_defaults.get(template).is_some_and(exists) {
-            settings
-                .process_defaults
-                .insert(template.clone(), profile.id.clone());
-        }
-    }
-    adopted
+/// Whether `id` names one of `profiles`, for the rules of `profile_rules`.
+fn saved(profiles: &[Profile]) -> impl Fn(&str) -> bool + '_ {
+    |id| profiles.iter().any(|p| p.id == id)
 }
 
 /// Saves the profiles `adopt_profiles` stamped with a process, once the settings are saved.
@@ -441,7 +396,7 @@ where
             }
         };
         let profiles = ProfileStore::list(&self.files);
-        let adopted = adopt_profiles(&mut fresh, &profiles, &migrated);
+        let adopted = adopt_profiles(&mut fresh, &profiles, &migrated, saved(&profiles));
         if SettingsStore::save(&self.files, &fresh).is_err() {
             return before;
         }
@@ -569,25 +524,16 @@ where
         let mut profiles = ProfileStore::list(&self.files);
         let is_new = profile.id.is_empty();
         // Decided before the save: whether the project had a profile at all.
-        let pin = target
-            .filter(|p| {
-                is_new
-                    || settings
-                        .as_ref()
-                        .is_some_and(|s| resolve(s, p, &profiles).is_none())
-            })
-            .map(|p| p.id.clone());
+        let pin = match (settings.as_ref(), target) {
+            (Some(s), Some(p)) => {
+                prepare_save(s, p, &mut profile, saved(&profiles)).then(|| p.id.clone())
+            }
+            _ => None,
+        };
         let target_id = target.map(|p| p.id.clone());
         if is_new {
             let taken: Vec<&str> = profiles.iter().map(|p| p.id.as_str()).collect();
             profile.id = new_profile_id(&profile.name, &taken);
-            // A new profile (detected, preset, imported) is for the process of the project it
-            // is saved for, when that is known and the profile names none.
-            if profile.process_template_id.is_empty() {
-                if let Some(p) = target {
-                    profile.process_template_id = p.process_template_id.clone();
-                }
-            }
         }
         ProfileStore::save(&self.files, &profile)?;
         profiles.retain(|p| p.id != profile.id);
@@ -604,15 +550,12 @@ where
                     p.profile_id = Some(profile.id.clone());
                 }
             }
-            let exists = |id: &String| profiles.iter().any(|p| &p.id == id);
-            let template = &profile.process_template_id;
-            if !template.is_empty() && !s.process_defaults.get(template).is_some_and(exists) {
-                s.process_defaults
-                    .insert(template.clone(), profile.id.clone());
-            }
-            if !s.default_profile_id.as_ref().is_some_and(exists) {
-                s.default_profile_id = Some(profile.id.clone());
-            }
+            fill_defaults(
+                s,
+                &profile.id,
+                &profile.process_template_id,
+                saved(&profiles),
+            );
             SettingsStore::save(&self.files, s)?;
             for p in &s.projects {
                 let uses = resolve(s, p, &profiles).is_some_and(|(r, _)| r.id == profile.id);
@@ -637,17 +580,7 @@ where
             ));
         }
         if let Some(s) = SettingsStore::load(&self.files) {
-            let in_use = s.projects.iter().any(|p| {
-                p.profile_id.as_deref() == Some(id)
-                    || resolve(&s, p, &profiles).is_some_and(|(r, _)| r.id == id)
-            });
-            let is_default = s.default_profile_id.as_deref() == Some(id)
-                || s.process_defaults.values().any(|d| d == id);
-            if in_use || is_default {
-                return Err(invalid(
-                    "This profile is in use or is a default profile: it cannot be deleted.",
-                ));
-            }
+            check_delete(&s, id, saved(&profiles))?;
         }
         ProfileStore::delete(&self.files, id)?;
         Ok(self.load_state())
@@ -727,7 +660,7 @@ where
                 m.extend(ids.iter().cloned());
                 ids
             };
-            let adopted = adopt_profiles(&mut settings, &profiles, &migrated);
+            let adopted = adopt_profiles(&mut settings, &profiles, &migrated, saved(&profiles));
             SettingsStore::save(&self.files, &settings)?;
             save_adopted(&self.files, &adopted);
             self.failed_lookups().clear();
