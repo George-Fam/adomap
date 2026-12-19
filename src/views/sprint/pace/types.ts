@@ -13,6 +13,8 @@ export interface PaceContext {
   usePoints: boolean;
   /** The Sprint view's current filters (search, status, priority...). */
   visible: (id: number) => boolean;
+  /** Open another sprint in the Sprint view (an index into `view.model.columns`), as its picker does. */
+  selectSprint(index: number): void;
   /** Select a card or open it on the server. */
   actions: Pick<ViewActions, 'select' | 'openItem'>;
   /**

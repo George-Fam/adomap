@@ -162,34 +162,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sprint-vel {
-  display: flex;
-  align-items: flex-end;
-  gap: 0.75rem;
-  height: 6rem;
-  margin-bottom: 0.5rem;
-}
-.sprint-vel-col {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  align-items: center;
-  height: 100%;
-  min-width: 3rem;
-}
-.sprint-vel-bar {
-  display: block;
-  width: 1.5rem;
-  height: calc(var(--h) * 0.6);
-  min-height: 2px;
-  background: var(--s-completed);
-  border-radius: 2px 2px 0 0;
-}
-.sprint-vel-v,
-.sprint-vel-name {
-  color: var(--muted);
-  font-size: 0.75rem;
-}
 .sprint-plan-over {
   color: var(--crit);
 }
@@ -218,4 +190,17 @@
 .chart-title {
   margin: 0 0 0.5rem;
   font-size: 0.875rem;
+}
+.pace-note {
+  margin: 0;
+}
+.chart-bar-running {
+  fill: color-mix(in srgb, var(--s-completed) 25%, transparent);
+  stroke: var(--s-completed);
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 3;
+}
+.chart-bar-selected {
+  stroke: var(--fg);
+  stroke-width: 2px;
 }
