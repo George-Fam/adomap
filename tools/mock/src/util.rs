@@ -80,3 +80,63 @@ pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
     }
     Some(out)
 }
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (Hinnant's algorithm).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Inverse of `days_from_civil`: (year, month, day).
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// The `YYYY-MM-DD` start of an ISO 8601 text as days since the epoch.
+fn iso_days(s: &str) -> Option<i64> {
+    let b = s.get(..10)?;
+    let (y, m, d) = (b.get(..4)?, b.get(5..7)?, b.get(8..10)?);
+    if &b[4..5] != "-" || &b[7..8] != "-" {
+        return None;
+    }
+    Some(days_from_civil(
+        y.parse().ok()?,
+        m.parse().ok()?,
+        d.parse().ok()?,
+    ))
+}
+
+/// Seconds since the epoch of `YYYY-MM-DDTHH:MM:SS...` (the time part is read as UTC, a zone or
+/// fraction after it is ignored); a bare date counts as midnight.
+pub fn iso_secs(s: &str) -> Option<i64> {
+    let days = iso_days(s)?;
+    let t = s.get(11..19).unwrap_or("00:00:00");
+    let (h, m, sec) = (t.get(..2)?, t.get(3..5)?, t.get(6..8)?);
+    Some(
+        days * 86_400
+            + h.parse::<i64>().ok()? * 3_600
+            + m.parse::<i64>().ok()? * 60
+            + sec.parse::<i64>().ok()?,
+    )
+}
+
+/// `s` with its date moved by `days`; the rest of the text is kept. Unparsable text is unchanged.
+pub fn shift_iso(s: &str, days: i64) -> String {
+    let Some(d) = iso_days(s) else {
+        return s.to_string();
+    };
+    let (y, m, day) = civil_from_days(d + days);
+    format!("{y:04}-{m:02}-{day:02}{}", &s[10..])
+}

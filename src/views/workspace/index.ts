@@ -37,7 +37,7 @@ import { renderWaves } from '../waves';
  */
 export interface Workspace {
   /** New data or profile: rebuild the model and the views, keep filters and selection. */
-  update(snapshot: Snapshot, profile: Profile, fetchedAt?: number | null): void;
+  update(snapshot: Snapshot, profile: Profile, fetchedAt: number | null): void;
 }
 
 export function mountWorkspace(container: HTMLElement, openItem: (id: number) => void): Workspace {
@@ -298,7 +298,7 @@ export function mountWorkspace(container: HTMLElement, openItem: (id: number) =>
 
   renderContent();
   return {
-    update(snapshot, profile, fetchedAt = null) {
+    update(snapshot, profile, fetchedAt) {
       data = { snapshot, profile, fetchedAt };
       rebuild();
     },

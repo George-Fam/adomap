@@ -30,6 +30,16 @@ describe('asOfDate', () => {
     expect(isLate(item, asOf)).toBe(false);
   });
 
+  it('never lies before the newest change, whatever the client clock says', () => {
+    const behind = Date.parse('2026-01-10T00:00:00Z') / 1000 - 5;
+    expect(asOfDate([item], behind)).toBe('2026-01-10T00:00:00.000Z');
+    expect(daysSince(item.changed, asOfDate([item], behind))).toBe(0);
+  });
+
+  it('treats a fetch time of zero as unknown', () => {
+    expect(asOfDate([item], 0)).toBe('2026-01-10T00:00:00.000Z');
+  });
+
   it('falls back to now with neither', () => {
     expect(asOfDate([], null, new Date('2026-03-01T00:00:00Z'))).toBe('2026-03-01T00:00:00.000Z');
   });

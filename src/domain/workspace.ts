@@ -155,17 +155,20 @@ export function isDependencyItem(it: WorkItem, profile: Profile): boolean {
 }
 
 /**
- * The "as of" moment of the date rules, ISO 8601: the fetch time (unix seconds) when known,
- * else the newest `changed` date in the items, else now.
+ * The "as of" moment of the date rules, ISO 8601: the fetch time (unix seconds) when known
+ * (positive), but never before the newest `changed` date (the server's clock may be ahead of
+ * the client's, and a change must not lie in the future); without a fetch time, that newest
+ * date; without either, now.
  */
 export function asOfDate(items: readonly WorkItem[], fetchedAt: number | null = null, now: Date = new Date()): string {
-  if (fetchedAt !== null && Number.isFinite(fetchedAt)) return new Date(fetchedAt * 1000).toISOString();
   let best: number | null = null;
   for (const it of items) {
     const t = it.changed ? Date.parse(it.changed) : NaN;
     if (!Number.isNaN(t) && (best === null || t > best)) best = t;
   }
-  return new Date(best ?? now.getTime()).toISOString();
+  const fetched = fetchedAt !== null && Number.isFinite(fetchedAt) && fetchedAt > 0 ? fetchedAt * 1000 : null;
+  const known = [fetched, best].filter((t): t is number => t !== null);
+  return new Date(known.length > 0 ? Math.max(...known) : now.getTime()).toISOString();
 }
 
 /** Whole days from `iso` to `asOf`, or null when `iso` is missing or invalid. */

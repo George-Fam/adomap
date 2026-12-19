@@ -17,8 +17,8 @@ export interface ViewContext {
   /** Card ids with no open direct predecessor. */
   ready: Set<number>;
   /**
-   * Reference time for "stale" / "late" / "current sprint": the newest `changed` date in the data,
-   * else the clock. ISO 8601.
+   * Reference time for "stale" / "late" / "current sprint": the fetch time when known (or the
+   * newest `changed` date if later), else the newest `changed` date, else the clock. ISO 8601.
    */
   asOf: string;
 }

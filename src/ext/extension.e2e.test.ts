@@ -151,7 +151,7 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     await glue.default({ module_or_path: node.readFileSync(`${PKG}/adomap_wasm_bg.wasm`) });
     bridge = glue;
 
-    const child = node.spawn(MOCK_BIN!, ['--bearer', TOKEN, '--print-requests', '--port', '0'], {
+    const child = node.spawn(MOCK_BIN!, ['--bearer', TOKEN, '--print-requests', '--fixed-dates', '--port', '0'], {
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     mock = child;

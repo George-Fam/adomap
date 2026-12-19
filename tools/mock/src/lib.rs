@@ -40,6 +40,11 @@ pub struct Options {
     /// Print `request: <METHOD> <path and query>` to stdout for each request (never a header),
     /// so a test driving the binary can check the requests like `MockServer::requests`.
     pub print_requests: bool,
+    /// Serve the scenario's dates as written. When unset, every date the mock serves is shifted
+    /// by one whole number of days so that the scenario's newest `changedDate` falls on today
+    /// (see `shift_dates`). `Options::default()` sets it, so tests see the file's literal dates;
+    /// the binary clears it unless given `--fixed-dates`.
+    pub fixed_dates: bool,
 }
 
 impl Default for Options {
@@ -52,6 +57,7 @@ impl Default for Options {
             bearer: None,
             cors_origin: None,
             print_requests: false,
+            fixed_dates: true,
         }
     }
 }
