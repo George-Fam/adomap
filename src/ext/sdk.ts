@@ -1,4 +1,4 @@
-import { appError, isAppError } from '../api/client';
+import { appError, errorText, isAppError } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import { redact } from './safety';
 
@@ -132,8 +132,5 @@ async function readProject(sdk: ExtSdk): Promise<{ id: string; name: string }> {
 
 function asHostError(e: unknown): AppError {
   if (isAppError(e)) return appError(e.code, redact(e.message));
-  return appError(
-    'unexpected',
-    `The Azure DevOps host could not be read: ${redact(e instanceof Error ? e.message : String(e))}`,
-  );
+  return appError('unexpected', `The Azure DevOps host could not be read: ${redact(errorText(e))}`);
 }

@@ -24,6 +24,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 - All checks: `scripts/ci-checks.sh`.
 - Rust only (Cargo workspace at the root: `crates/adomap-core`, `crates/adomap-wasm`, `src-tauri`, `tools/mock`): `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`.
 - Page only: `npm run lint && npm run typecheck && npm run test:ui`.
+- The extension client tests (`src/ext/extClient.suite.ts`) need the built wasm package: they run in `scripts/e2e-ext.sh` (part of `scripts/ci-checks.sh`), not in `npm run test:ui`.
 - Release: the `release` workflow, run by the maintainer only. See [docs/release.md](docs/release.md). `scripts/check-version.sh` checks the version files; `scripts/bump-version.sh` sets them.
 - After changing a Rust type that crosses IPC: `npm run bindings`, then commit the generated files.
 

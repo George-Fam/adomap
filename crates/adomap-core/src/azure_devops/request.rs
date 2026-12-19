@@ -436,8 +436,8 @@ pub fn network_error(failure: NetworkFailure, detail: &str) -> AppError {
 }
 
 /// `message (detail)`, with `detail` redacted and shortened, before the final period of a
-/// `message` that ends with one ("Could not connect (detail)."); `message` alone when the
-/// detail is empty.
+/// `message` that ends with one ("Could not connect to the server (detail)."); `message` alone
+/// when the detail is empty.
 pub fn with_detail(message: &str, detail: &str) -> String {
     let detail = short_detail(detail);
     if detail.is_empty() {

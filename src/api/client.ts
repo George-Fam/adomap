@@ -56,7 +56,13 @@ export function isAppError(v: unknown): v is AppError {
   );
 }
 
-/** A structured `AppError` is kept; anything else is wrapped as `unexpected`. */
+/** The text of a failure that is not an `AppError`: its string `message` if it has one (an `Error`, a host error object), else `String(e)`. Not redacted. */
+export function errorText(e: unknown): string {
+  const message = typeof e === 'object' && e !== null ? (e as { message?: unknown }).message : undefined;
+  return typeof message === 'string' ? message : String(e);
+}
+
+/** A structured `AppError` is kept; anything else is wrapped as `unexpected`, with `errorText`. */
 export function toAppError(e: unknown): AppError {
-  return isAppError(e) ? e : appError('unexpected', String(e));
+  return isAppError(e) ? e : appError('unexpected', errorText(e));
 }
