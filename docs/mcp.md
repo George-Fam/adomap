@@ -30,6 +30,8 @@ The AppImage and the Windows portable zip are not found on their own: set `ADOMA
 
 Every tool call runs `adomap-cli snapshot`. Without `refresh`, that prints the data the app fetched last (its cache): no request, no keyring access. With `refresh: true`, `adomap-cli` fetches fresh data from the server with the app's settings, token and TLS settings, through the same read-only allowlist.
 
+A call waits at most 120 seconds for a cached read and 300 seconds with `refresh: true`, then stops `adomap-cli` and fails. For a project too large to refresh in that time, refresh it in the app (no time limit there) and call without `refresh`.
+
 `adomap-cli` never writes the app's cache. So:
 
 - A project the app has never refreshed has no cached data: call with `refresh: true`, or refresh it in the app.
@@ -46,7 +48,7 @@ Every tool takes these optional arguments:
 | `project` | Project name (any case) or id, as tracked in the app. Default: the project the app shows. |
 | `refresh` | Fetch fresh data instead of reading the app's cache. |
 | `card_level` | Level name of the cards, e.g. `Stories`. Dependencies, waves, readiness and sprints are computed between cards. Default: the second visible level of the profile, as the app shows first. |
-| `group_level` | Level name of the groups. Default: the first visible level; with `card_level` alone, the visible level above it. |
+| `group_level` | Level name of the groups. Default: the first visible level; with `card_level` alone, the visible level above it. A level below the card level is refused. |
 
 The app remembers the levels picked in its toolbar; the package does not see that choice, so pass `card_level` to match it.
 
@@ -92,12 +94,13 @@ A failed call returns an MCP tool error with one message:
 | `adomap-cli: <message> [<code>].` | The error `adomap-cli` reported, with its code ([cli.md](cli.md#errors)). For no cached data, it adds: call again with `refresh: true`. |
 | `adomap-cli printed snapshot format N ...` | The app and the package are different versions. Use the package version it names. |
 | `adomap-cli refused its arguments` | Same cause: an app too old or too new for this package. |
+| `adomap-cli did not finish within N s` | With `refresh: true`: refresh the project in the app, then call without `refresh`. |
 | `No sprint named ...`, `no level named ...`, `Work item N is not in the data ...` | The message lists the valid names. |
 | `Input validation error: ...` | An argument of the wrong type or range, a missing `id`, or an unknown argument. Checked before `adomap-cli` runs. |
 
 ## Security
 
-- Read-only. The only program the server starts is `adomap-cli snapshot`, with `--project` and `--refresh`. It writes no file and opens no network connection itself. Every tool is marked `readOnlyHint`.
+- Read-only. The only program the server starts is `adomap-cli snapshot`, with `--project=<name>` (one argument, so a name starting with `-` works) and `--refresh`. It writes no file and opens no network connection itself. Every tool is marked `readOnlyHint`.
 - No credential reaches Node. The token, the keyring, TLS and Windows sign-in stay in `adomap-cli`, which never prints a token, an `Authorization` header or a URL with credentials, on stdout or stderr. The server passes on `adomap-cli`'s one-line error.
 - stdout carries only the MCP protocol. The server writes to stderr only for an unexpected internal error.
 

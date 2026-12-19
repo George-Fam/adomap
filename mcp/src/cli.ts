@@ -140,19 +140,35 @@ export interface SnapshotRequest {
   refresh?: boolean;
 }
 
-/** Runs `adomap-cli snapshot`. Up to 10 minutes for a refresh of a large project. */
-export function runSnapshot(bin: string, req: SnapshotRequest): Promise<SnapshotDoc> {
+/** How long a call waits for adomap-cli: a cached read is quick; a refresh fetches every item. */
+export const TIMEOUT_MS = { read: 120_000, refresh: 300_000 } as const;
+
+/** The arguments of `adomap-cli snapshot`. The project is one `--project=` element, so a name starting with `-` works. */
+export function snapshotArgs(req: SnapshotRequest): string[] {
   const args = ['snapshot'];
-  if (req.project !== undefined) args.push('--project', req.project);
+  if (req.project !== undefined) args.push(`--project=${req.project}`);
   if (req.refresh) args.push('--refresh');
+  return args;
+}
+
+/** Runs `adomap-cli snapshot`, for at most TIMEOUT_MS. */
+export function runSnapshot(bin: string, req: SnapshotRequest): Promise<SnapshotDoc> {
+  const timeout = req.refresh ? TIMEOUT_MS.refresh : TIMEOUT_MS.read;
   return new Promise((resolve, reject) => {
     execFile(
       bin,
-      args,
-      { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, timeout: 600_000, windowsHide: true },
+      snapshotArgs(req),
+      { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, timeout, windowsHide: true },
       (error, stdout, stderr) => {
         if (error && typeof error.code !== 'number') {
-          const why = error.killed ? 'timed out' : String(error.code ?? error.signal ?? error.message);
+          if (error.killed) {
+            const what = req.refresh
+              ? 'Refresh the project in the adomap app instead (no time limit there), then call without refresh.'
+              : 'Check that the adomap app data directory is reachable.';
+            reject(new ToolError(`adomap-cli did not finish within ${timeout / 1000} s and was stopped. ${what}`));
+            return;
+          }
+          const why = String(error.code ?? error.signal ?? error.message);
           reject(new ToolError(`adomap-cli could not run (${why}): ${bin}`));
           return;
         }

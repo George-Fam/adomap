@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findCli, parseResult } from './cli';
+import { findCli, parseResult, snapshotArgs } from './cli';
 
 const lookup = (platform: string, env: Record<string, string>, files: string[]) => ({
   platform,
@@ -52,4 +52,8 @@ describe('parseResult', () => {
       /format 2 \(adomap 9\.0\.0\); this adomap-mcp reads format 1 only/,
     );
   });
+});
+
+it('passes the project as one --project= argument, so a name starting with - works', () => {
+  expect(snapshotArgs({ project: '-x', refresh: true })).toEqual(['snapshot', '--project=-x', '--refresh']);
 });

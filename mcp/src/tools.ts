@@ -90,6 +90,17 @@ function levelOptions(profile: Profile, args: Args): MapOptions {
   };
   const cardLevel = find('card_level');
   const groupLevel = find('group_level');
+  if (groupLevel !== undefined) {
+    // The card level buildMap would take: as given, else the second visible level, else the group level.
+    const card = cardLevel ?? visibleLevels(profile)[1] ?? groupLevel;
+    if (groupLevel > card) {
+      const name = (i: number): string => profile.levels[i]?.name ?? String(i);
+      throw new ToolError(
+        `group_level "${name(groupLevel)}" is below card_level "${name(card)}": groups hold cards, so pick a group ` +
+          'level above the card level (or the same level for no groups).',
+      );
+    }
+  }
   if (cardLevel === undefined) return groupLevel === undefined ? {} : { groupLevel };
   // A card level alone: group by the nearest visible level above it, or none (flat) at the top.
   const above = visibleLevels(profile).filter((i) => i < cardLevel);
