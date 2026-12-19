@@ -29,6 +29,8 @@ type Teams = 'loading' | TeamInfo[] | AppError;
 export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
   let server: ProjectInfo[] | null = null;
   let loading = true;
+  /** Why the project list could not be loaded, shown in the dialog only. */
+  let loadError: AppError | null = null;
   const teams = new Map<string, Teams>();
   const picks = new Map<string, ProjectPick>();
   /** Saving would untrack projects: ask first. */
@@ -46,9 +48,10 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
   const pickOf = (r: ProjectRow): ProjectPick =>
     picks.get(r.id) ?? { tracked: r.entry !== null, team: r.entry?.team ?? '' };
 
-  /** Loads the team list of a project the server names, once. */
+  /** Loads the team list of a project the server names, while the dialog is open: once, or again after a failure. */
   function loadTeams(r: ProjectRow): void {
-    if (!r.guid || teams.has(r.guid)) return;
+    const known = r.guid ? teams.get(r.guid) : undefined;
+    if (!r.guid || !dlg.open || known === 'loading' || Array.isArray(known)) return;
     teams.set(r.guid, 'loading');
     void store.listTeams(r.guid).then((t) => {
       teams.set(r.guid, t);
@@ -64,9 +67,11 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
     const opts: Array<[string, string]> = [['', def ? `Default team (${def.name})` : 'Default team']];
     for (const t of [...known].sort((a, b) => a.name.localeCompare(b.name)))
       if (!t.is_default) opts.push([t.name, t.name]);
+    // The default team saved by name is the default option, not a second one.
+    const team = def && p.team === def.name ? '' : p.team;
     // A saved team the list does not name (or not yet) stays selectable.
-    if (p.team && !opts.some(([v]) => v === p.team)) opts.push([p.team, p.team]);
-    const pick = select(opts, p.team);
+    if (team && !opts.some(([v]) => v === team)) opts.push([team, team]);
+    const pick = select(opts, team);
     pick.setAttribute('aria-label', `Team of ${r.name}`);
     pick.disabled = !p.tracked;
     // The full name, should the column cut it.
@@ -78,8 +83,11 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
     });
     const cell = h('td', {}, pick);
     if (list === 'loading') cell.append(h('span', { class: 'hint' }, 'Loading teams…'));
-    else if (list && !Array.isArray(list))
-      cell.append(h('span', { class: 'hint warn' }, `Teams could not be loaded: ${list.message}`));
+    else if (list && !Array.isArray(list)) {
+      const retry = button('Retry', () => loadTeams(r));
+      retry.setAttribute('aria-label', `Retry loading the teams of ${r.name}`);
+      cell.append(h('span', { class: 'hint warn' }, `Teams could not be loaded: ${list.message}`), retry);
+    }
     return cell;
   }
 
@@ -93,7 +101,8 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
       if (track.checked) loadTeams(r);
       render();
     });
-    const entry = next.projects.find((e) => e.id === r.id);
+    // A provisional entry takes the server's GUID on save.
+    const entry = next.projects.find((e) => e.id === r.id) ?? next.projects.find((e) => r.entry && e.id === r.guid);
     const active = settings()?.active_project === r.id && r.entry !== null;
     const name = h('th', { scope: 'row' }, r.name);
     if (active) name.append(' ', h('span', { class: 'badge' }, 'active'));
@@ -132,10 +141,10 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
       el instanceof HTMLElement && body.contains(el) ? (el.getAttribute('aria-label') ?? el.textContent) : null;
     draw();
     if (confirming || key === null) return;
-    const same = [...body.querySelectorAll<HTMLElement>('button, input, select')].find(
-      (c) => (c.getAttribute('aria-label') ?? c.textContent) === key,
-    );
-    same?.focus();
+    const controls = [...body.querySelectorAll<HTMLElement>('button, input, select')];
+    const same = controls.find((c) => (c.getAttribute('aria-label') ?? c.textContent) === key);
+    // The control is gone (e.g. "Back"): Save, else the first control.
+    (same ?? controls.find((c) => c.classList.contains('primary')) ?? controls[0])?.focus();
   }
 
   function draw(): void {
@@ -150,7 +159,7 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
         'Tick the projects of the collection to track. The team decides which backlog levels detection reads. Each project uses the profile pinned on it, else the profile of its process, else the collection default.',
       ),
     );
-    const err = store.get().error;
+    const err = store.get().error ?? loadError;
     if (err) kids.push(banner('error', err.message));
     if (loading) kids.push(h('p', { class: 'muted' }, 'Loading the projects of the collection…'));
     if (s && next) {
@@ -227,10 +236,11 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
   (body.querySelector('input, button') as HTMLElement | null)?.focus();
 
   void store.listProjects().then((list) => {
-    server = list ?? null;
+    if (!dlg.open) return;
+    server = Array.isArray(list) ? list : null;
+    loadError = Array.isArray(list) ? null : list;
     loading = false;
     for (const r of rows()) if (pickOf(r).tracked) loadTeams(r);
-    if (!dlg.open) return;
     render();
     // The focus left the dialog's controls while they were redrawn: back to the first one.
     if (!body.contains(document.activeElement)) (body.querySelector('input, button') as HTMLElement | null)?.focus();

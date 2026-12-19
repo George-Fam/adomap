@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
-import { DEFAULT_AREA_PATH_FIELD, parseProfile, withAreaPathField } from './profileEdit';
+import { needsAreaPathField, parseProfile, presetAreaPathField } from './profileEdit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type P = Record<string, any>;
@@ -37,17 +37,27 @@ describe('parseProfile validation', () => {
   });
 });
 
-describe('withAreaPathField', () => {
+describe('area path field', () => {
   const { profile } = parseProfile(JSON.stringify(valid()));
-  const withField = (area_path: string | null): Profile => ({ ...profile, fields: { ...profile.fields, area_path } });
-
-  it('gives a profile without an area path field the default one when the project has an area path', () => {
-    expect(withAreaPathField(withField(null), 'Atlas\\Team').fields.area_path).toBe(DEFAULT_AREA_PATH_FIELD);
+  const withField = (area_path: string | null, origin: Profile['origin'] = { kind: 'edited' }): Profile => ({
+    ...profile,
+    origin,
+    fields: { ...profile.fields, area_path },
   });
-  it('keeps the profile without an area path, or with its own field', () => {
-    const none = withField(null);
-    const own = withField('Custom.Area');
-    expect(withAreaPathField(none, ' ')).toBe(none);
-    expect(withAreaPathField(own, 'Atlas')).toBe(own);
+
+  it('is needed only with an area path and no field', () => {
+    expect(needsAreaPathField(withField(null), 'Atlas\\Team')).toBe(true);
+    expect(needsAreaPathField(withField(null), ' ')).toBe(false);
+    expect(needsAreaPathField(withField('F.Area'), 'Atlas')).toBe(false);
+  });
+  it('comes from the preset the profile came from, else from the first preset naming one', () => {
+    const presets = [
+      withField(null, { kind: 'preset', id: 'p0' }),
+      withField('F.First', { kind: 'preset', id: 'p1' }),
+      withField('F.Own', { kind: 'preset', id: 'p2' }),
+    ];
+    expect(presetAreaPathField(withField(null, { kind: 'preset', id: 'p2' }), presets)).toBe('F.Own');
+    expect(presetAreaPathField(withField(null), presets)).toBe('F.First');
+    expect(presetAreaPathField(withField(null), presets.slice(0, 1))).toBeNull();
   });
 });

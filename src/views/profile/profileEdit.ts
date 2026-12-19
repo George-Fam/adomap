@@ -90,19 +90,22 @@ export function setField(p: Profile, key: OptionalField, value: string): Profile
 }
 
 /**
- * The area path field a profile gets when a project scopes it by area path and it names none
- * (a profile from 0.3 has none). Area Path is a system field of every process.
+ * The area path field a profile without one (a profile from 0.3) can take, from the presets (data):
+ * the field of the preset the profile came from, else of the first preset that names one. Null
+ * when no preset names one.
  */
-export const DEFAULT_AREA_PATH_FIELD = 'System.AreaPath';
+export function presetAreaPathField(p: Profile, presets: readonly Profile[]): string | null {
+  const origin = p.origin.kind === 'preset' ? p.origin.id : null;
+  const own = presets.find((x) => x.origin.kind === 'preset' && x.origin.id === origin)?.fields.area_path;
+  return own || presets.find((x) => x.fields.area_path)?.fields.area_path || null;
+}
 
 /**
- * The profile a project with area path `areaPath` needs: unchanged when the area path is empty or
- * the profile names an area path field, else with `DEFAULT_AREA_PATH_FIELD`, so the fetch does not
- * fail with "the profile names no area path field".
+ * Whether a project with area path `areaPath` needs an area path field the profile does not name
+ * (else the fetch fails with "the profile names no area path field").
  */
-export function withAreaPathField(p: Profile, areaPath: string): Profile {
-  if (areaPath.trim() === '' || p.fields.area_path) return p;
-  return setField(p, 'area_path', DEFAULT_AREA_PATH_FIELD);
+export function needsAreaPathField(p: Profile, areaPath: string): boolean {
+  return areaPath.trim() !== '' && !p.fields.area_path;
 }
 
 export function setName(p: Profile, name: string): Profile {

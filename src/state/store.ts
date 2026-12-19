@@ -122,8 +122,17 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       if (snap?.profile && snap.has_token) await refresh();
       return true;
     },
-    /** The projects of the collection, or undefined on failure (the error is in the state). */
-    listProjects: (): Promise<ProjectInfo[] | undefined> => run(() => client.listProjects()),
+    /**
+     * The projects of the collection, or the failure. Quiet (the busy flag and the state's error
+     * stay): the Projects dialog shows the failure itself, and it must not outlive the dialog.
+     */
+    async listProjects(): Promise<ProjectInfo[] | AppError> {
+      try {
+        return await client.listProjects();
+      } catch (e) {
+        return toAppError(e);
+      }
+    },
     /**
      * The teams of a project. Quiet (the busy flag and the state's error stay): several lists
      * load at once and each failure belongs to its own project.

@@ -518,7 +518,34 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     );
   }
 
-  /** The active project's area path. A profile without an area path field gets the default one. */
+  /** The presets, loaded once, for the area path field of a profile without one. */
+  let presetFields: Profile[] | null = null;
+
+  /**
+   * Gives a draft without an area path field, for a project with an area path, the field the
+   * presets name (`presetAreaPathField`), with a notice; or says to set it when no preset names one.
+   */
+  async function fillAreaPathField(): Promise<void> {
+    presetFields ??= (await store.listPresets()) ?? null;
+    if (!draft || !edit.needsAreaPathField(draft, overlay.area_path)) return;
+    const field = edit.presetAreaPathField(draft, presetFields ?? []);
+    if (!field) {
+      message = {
+        kind: 'error',
+        text: 'This project has an area path, but the profile names no area path field. Set it under Fields.',
+      };
+      return;
+    }
+    apply(edit.setField(draft, 'area_path', field));
+    message = {
+      kind: 'info',
+      text:
+        `The profile named no area path field: it now uses ${field} (see Fields). Save to keep it.` +
+        (users() > 1 ? ` The profile is shared: this applies to all ${users()} projects using it.` : ''),
+    };
+  }
+
+  /** The active project's area path. A profile without an area path field takes the presets' one. */
   function areaSection(): HTMLElement {
     const area = textInput(
       'Area path',
@@ -530,16 +557,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       'Project\\Team',
     );
     area.addEventListener('change', () => {
-      const next = edit.withAreaPathField(P(), overlay.area_path);
-      if (next === P()) return;
-      apply(next);
-      message = {
-        kind: 'info',
-        text:
-          `The profile named no area path field: it now uses ${edit.DEFAULT_AREA_PATH_FIELD} (see Fields). Save to keep it.` +
-          (users() > 1 ? ` The profile is shared: this applies to all ${users()} projects using it.` : ''),
-      };
-      render();
+      if (edit.needsAreaPathField(P(), overlay.area_path)) void fillAreaPathField().then(render);
     });
     return h(
       'section',
@@ -640,7 +658,8 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   function usedBy(settings: Settings | null | undefined, ids: string[]): string {
     const names = projectNames(settings, ids);
     const count = ids.length === 1 ? '1 project' : `${ids.length} projects`;
-    return names.length > 0 ? `${count}: ${names.join(', ')}` : count;
+    if (names.length === 0) return count;
+    return names.length === ids.length ? `${count}: ${names.join(', ')}` : nameList(names, ids.length);
   }
 
   /** Every saved profile, the projects using it, and which one is the collection default. */
@@ -713,8 +732,15 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   function saveDraft(fork: boolean): void {
     // Busy: a save is already on its way (e.g. a double click).
     if (!draft || store.get().busy) return;
-    // An area path needs an area path field: a profile without one (from 0.3) takes the default.
-    draft = edit.withAreaPathField(draft, overlay.area_path);
+    // An area path needs an area path field: a profile without one (from 0.3) takes the presets'
+    // one first, or the user is told to set it and nothing is saved.
+    if (edit.needsAreaPathField(draft, overlay.area_path)) {
+      void fillAreaPathField().then(() => {
+        if (draft && !edit.needsAreaPathField(draft, overlay.area_path)) saveDraft(fork);
+        else render();
+      });
+      return;
+    }
     const snap = store.get().snapshot;
     const current = snap?.profile ?? null;
     const project = activeProject(snap?.settings);
@@ -737,17 +763,24 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     });
   }
 
+  /**
+   * "Atlas, Borealis and Cygnus", or "Atlas and 2 others" when only some of the `total` projects
+   * have a known name (the web extension counts projects it has no settings entry for).
+   */
+  function nameList(names: string[], total: number): string {
+    const unnamed = total - names.length;
+    const parts = unnamed > 0 ? [...names, `${unnamed} other${unnamed === 1 ? '' : 's'}`] : names;
+    if (names.length === 0) return `${total} other project${total === 1 ? '' : 's'}`;
+    return parts.length === 1 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+  }
+
   /** "Borealis and Cygnus": the other projects using the saved profile, or null for none. */
   function sharedWith(): string | null {
     const snap = store.get().snapshot;
     if (!snap?.profile) return null;
     const self = activeProject(snap.settings)?.id;
-    const names = projectNames(
-      snap.settings,
-      projectsUsing(snap, snap.profile.id).filter((id) => id !== self),
-    );
-    if (names.length === 0) return null;
-    return names.length === 1 ? (names[0] ?? null) : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+    const ids = projectsUsing(snap, snap.profile.id).filter((id) => id !== self);
+    return ids.length === 0 ? null : nameList(projectNames(snap.settings, ids), ids.length);
   }
 
   /** The notice about the project's profile, naming the other projects that share it. */
