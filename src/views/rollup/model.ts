@@ -1,7 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, type MapColumn } from '../../domain/mapModel';
-import { columnEnd, isFinished, time } from '../../domain/sprints';
+import { columnEnd, columnStart, isFinished } from '../../domain/sprints';
 import { descendantsIn, isBlocked, isDependencyItem, isDone, isLate, tally, type Tally } from '../../domain/workspace';
 
 /** Every descendant of `id`, tolerant of loops, in rank order. */
@@ -75,7 +75,7 @@ export function forecast(work: readonly WorkItem[], columns: readonly MapColumn[
   const usePoints = counted.some((w) => (w.points ?? 0) > 0);
   const weight = (w: WorkItem): number => (usePoints ? (w.points ?? 0) : 1);
   const bounds = sprints.map((s) => ({
-    start: time(s.start) ?? -Infinity,
+    start: columnStart(s) ?? -Infinity,
     end: columnEnd(s) as number,
   }));
   let closed = 0;
