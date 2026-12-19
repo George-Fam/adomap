@@ -669,7 +669,10 @@ where
                 .flat_map(|o| o.projects.iter().map(move |p| (o, p)))
             {
                 let kept = settings.projects.iter().find(|n| n.id == p.id);
-                if kept.is_none_or(|n| n.overlay != p.overlay || uses(&settings, n) != uses(o, p)) {
+                // A cache was fetched for one overlay, team and profile.
+                if kept.is_none_or(|n| {
+                    n.overlay != p.overlay || n.team != p.team || uses(&settings, n) != uses(o, p)
+                }) {
                     CacheStore::clear(&self.files, &p.id);
                 }
             }
@@ -962,6 +965,12 @@ mod tests {
             app.item_url(7).unwrap(),
             "https://tfs.example.com/tfs/DefaultCollection/Demo/_workitems/edit/7"
         );
+        // The cache was fetched for the whole project: another team drops it.
+        let mut settings = app.load_state().settings.unwrap();
+        settings.projects[0].team = "Team A".into();
+        let token = String::new();
+        let snap = app.save_settings(SettingsForm { settings, token }).unwrap();
+        assert!(snap.data.is_none());
     }
 
     #[tokio::test]
