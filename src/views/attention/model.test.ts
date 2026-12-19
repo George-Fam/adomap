@@ -1,32 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { workItem } from '../../testing/workItem';
 import type { MapColumn } from '../../domain/mapModel';
 import { currentColumn, runRules, ruleDoneLate, ruleMismatch, ruleNext, ruleStale, type AttentionInput } from './model';
 
 function item(id: number, over: Partial<WorkItem> = {}): WorkItem {
-  return {
-    id,
-    title: `t${id}`,
-    item_type: 'Story',
-    state: 'Active',
-    state_category: 'in_progress',
-    parent: null,
-    iteration: '',
-    tags: [],
-    points: 1,
-    priority: null,
-    assignee: 'a',
-    url: '',
-    blocked_reason: null,
-    external_owner: null,
-    changed: null,
-    state_changed: null,
-    closed: null,
-    target: null,
-    rank: null,
-    ...over,
-  };
+  return workItem(id, { state: 'Active', state_category: 'in_progress', points: 1, assignee: 'a', ...over });
 }
 
 const columns: MapColumn[] = [

@@ -5,11 +5,13 @@ import '../../styles/waves.css';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import { arrowPath, dependencyChain } from '../shared/helpers';
 import { button, h, select, uid } from '../shared/dom';
+import { plural } from '../shared/format';
+import { SVG_NS, arrowMarker, highlightChain } from '../shared/graph';
+import { dragToPan } from '../shared/pan';
 import { CARD_H, CARD_W, layoutWaves, linkedIds, type WaveLayout } from './layout';
 import { scheduleWaves, type Schedule } from './schedule';
 import { clampScale, fitScale, scrollAfterZoom } from './viewport';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const DRAG_THRESHOLD = 3;
 /** Card font size at scale 1, in px. Card sizes in waves.css are in em of this. */
 const BASE_FONT = 13;
@@ -26,8 +28,6 @@ function message(container: HTMLElement, ...lines: string[]): ContentView {
   container.replaceChildren(h('div', { class: 'wv-empty' }, ...lines.map((l) => h('p', {}, l))));
   return { setFilter: () => undefined, setSelected: () => undefined, destroy: () => undefined };
 }
-
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
  * Cards laid out in dependency waves: columns are waves (everything a card depends on is in an
@@ -200,19 +200,7 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
     [tipId, 'wv-tip'],
     [tipOnId, 'wv-tip on'],
   ] as const) {
-    const marker = document.createElementNS(SVG_NS, 'marker');
-    marker.setAttribute('id', id);
-    marker.setAttribute('viewBox', '0 0 8 8');
-    marker.setAttribute('refX', '7');
-    marker.setAttribute('refY', '4');
-    marker.setAttribute('markerWidth', '7');
-    marker.setAttribute('markerHeight', '7');
-    marker.setAttribute('orient', 'auto');
-    const tip = document.createElementNS(SVG_NS, 'path');
-    tip.setAttribute('d', 'M0 0 L8 4 L0 8 z');
-    tip.setAttribute('class', cls);
-    marker.append(tip);
-    defs.append(marker);
+    defs.append(arrowMarker(id, cls));
   }
   svg.append(defs);
   const paths = edges.map((edge) => {
@@ -423,14 +411,10 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
   function setChain(): void {
     const id = hovered ?? selected;
     const chain = id !== null && cardEls.has(id) && linked.has(id) ? dependencyChain(id, edges) : null;
-    content.classList.toggle('has-chain', chain !== null);
     content.classList.toggle('all-arrows', allArrows);
-    for (const [cid, card] of cardEls) card.classList.toggle('in-chain', chain?.has(cid) ?? false);
-    for (const { path, edge } of paths) {
-      const on = chain !== null && chain.has(edge[0]) && chain.has(edge[1]);
-      path.classList.toggle('on', on);
-      path.setAttribute('marker-end', `url(#${on ? tipOnId : tipId})`);
-    }
+    highlightChain(content, cardEls, paths, chain, 'on', (path, on) =>
+      path.setAttribute('marker-end', `url(#${on ? tipOnId : tipId})`),
+    );
   }
 
   // Scrolling: the strips follow the board. A strip scrolled by the browser (focus on a lane label)
@@ -492,36 +476,12 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
   );
 
   // Drag the background to pan (scrolls the board).
-  let drag: { id: number; x: number; y: number; moved: boolean } | null = null;
-  viewport.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || !(e.target instanceof Element) || e.target.closest('button')) return;
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
-    try {
-      viewport.setPointerCapture(e.pointerId);
-    } catch {
-      // Not an active pointer (synthetic event): pan without capture.
-    }
+  const stopPan = dragToPan(viewport, board, {
+    activeClass: 'is-dragging',
+    ignore: 'button',
+    threshold: DRAG_THRESHOLD,
+    capture: 'down',
   });
-  viewport.addEventListener('pointermove', (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    const dx = e.clientX - drag.x;
-    const dy = e.clientY - drag.y;
-    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < DRAG_THRESHOLD) return;
-    drag.moved = true;
-    viewport.classList.add('is-dragging');
-    board.scrollLeft -= dx;
-    board.scrollTop -= dy;
-    drag.x = e.clientX;
-    drag.y = e.clientY;
-  });
-  const endDrag = (e: PointerEvent): void => {
-    if (!drag || e.pointerId !== drag.id) return;
-    if (viewport.hasPointerCapture(e.pointerId)) viewport.releasePointerCapture(e.pointerId);
-    viewport.classList.remove('is-dragging');
-    drag = null;
-  };
-  viewport.addEventListener('pointerup', endDrag);
-  viewport.addEventListener('pointercancel', endDrag);
 
   viewport.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -582,6 +542,7 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
     destroy() {
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
+      stopPan();
     },
   };
 }

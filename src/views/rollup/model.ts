@@ -2,32 +2,11 @@ import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, type MapColumn } from '../../domain/mapModel';
 import { columnEnd, isFinished, time } from '../../domain/sprints';
-import { isBlocked, isDependencyItem, isDone, isLate, tally, type Tally } from '../../domain/workspace';
+import { descendantsIn, isBlocked, isDependencyItem, isDone, isLate, tally, type Tally } from '../../domain/workspace';
 
-export function childrenMap(items: Iterable<WorkItem>): Map<number, WorkItem[]> {
-  const kids = new Map<number, WorkItem[]>();
-  for (const it of items) {
-    if (it.parent === null) continue;
-    const list = kids.get(it.parent);
-    if (list) list.push(it);
-    else kids.set(it.parent, [it]);
-  }
-  return kids;
-}
-
-/** Every descendant of `id`, tolerant of loops. */
-export function descendantsOf(id: number, kids: Map<number, WorkItem[]>): WorkItem[] {
-  const out: WorkItem[] = [];
-  const seen = new Set<number>([id]);
-  const stack = [...(kids.get(id) ?? [])];
-  while (stack.length > 0) {
-    const it = stack.pop() as WorkItem;
-    if (seen.has(it.id)) continue;
-    seen.add(it.id);
-    out.push(it);
-    stack.push(...(kids.get(it.id) ?? []));
-  }
-  return out.sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.id - b.id);
+/** Every descendant of `id`, tolerant of loops, in rank order. */
+export function descendantsOf(id: number, kids: ReadonlyMap<number, WorkItem[]>): WorkItem[] {
+  return descendantsIn(id, kids).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.id - b.id);
 }
 
 /** Iteration path -> column index (first match); anything else is the trailing unplanned column. */

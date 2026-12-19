@@ -1,30 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { workItem } from '../../testing/workItem';
 import type { Profile } from '../../api/generated/Profile';
 import { blockedRows, dependencyRows, summary } from './model';
 
-const mk = (id: number, o: Partial<WorkItem> = {}): WorkItem => ({
-  id,
-  title: `t${id}`,
-  item_type: 'Story',
-  state: 'Active',
-  state_category: 'in_progress',
-  parent: null,
-  iteration: '',
-  tags: [],
-  points: null,
-  priority: null,
-  assignee: null,
-  url: '',
-  blocked_reason: null,
-  external_owner: null,
-  changed: null,
-  state_changed: null,
-  closed: null,
-  target: null,
-  rank: null,
-  ...o,
-});
+const mk = (id: number, o: Partial<WorkItem> = {}): WorkItem =>
+  workItem(id, { state: 'Active', state_category: 'in_progress', ...o });
 
 describe('blockers model', () => {
   const profile = { blocked_states: ['Blocked'], dependency_types: ['Ext'] } as unknown as Profile;

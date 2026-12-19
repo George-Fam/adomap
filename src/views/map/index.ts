@@ -1,22 +1,9 @@
 import type { ContentView, MapViewState, ViewActions, ViewContext } from '../contract';
 import '../../styles/map.css';
 import { arrowPath, dependencyChain, hexColor, type Box, type Edge } from '../shared/helpers';
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-}
-
-function shortDate(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
-}
+import { h } from '../shared/dom';
+import { shortDate, waveLabel } from '../shared/format';
+import { SVG_NS, arrowMarker, highlightChain } from '../shared/graph';
 
 export function renderMap(
   container: HTMLElement,
@@ -27,13 +14,13 @@ export function renderMap(
   container.replaceChildren();
 
   const { model: m, profile } = ctx;
-  const root = el('div', 'map-root');
+  const root = h('div', { class: 'map-root' });
   container.append(root);
 
   const total = m.groups.reduce((n, g) => n + g.cells.reduce((k, c) => k + c.length, 0), 0);
   const hasIterations = m.columns.some((c) => c.path !== null);
   if (total === 0) {
-    root.append(el('p', 'map-empty', 'No cards at these levels with the current profile.'));
+    root.append(h('p', { class: 'map-empty' }, 'No cards at these levels with the current profile.'));
     return { setFilter: () => undefined, setSelected: () => undefined, destroy: () => undefined };
   }
 
@@ -42,24 +29,24 @@ export function renderMap(
   const cycleIds = new Set(m.cycles.flat());
 
   if (!hasIterations) {
-    root.append(el('p', 'map-note', 'The project has no iterations; every card is in the Unplanned column.'));
+    root.append(h('p', { class: 'map-note' }, 'The project has no iterations; every card is in the Unplanned column.'));
   }
 
-  const scroll = el('div', 'map-scroll');
+  const scroll = h('div', { class: 'map-scroll' });
   scroll.tabIndex = 0;
   scroll.setAttribute('aria-label', 'Planning map');
-  const grid = el('div', 'map-grid');
+  const grid = h('div', { class: 'map-grid' });
   grid.style.setProperty('--map-n', String(m.columns.length));
   scroll.append(grid);
   root.append(scroll);
 
-  grid.append(el('div', 'map-corner map-head', ''));
+  grid.append(h('div', { class: 'map-corner map-head' }));
   for (const c of m.columns) {
-    const h = el('div', 'map-colhead map-head');
-    h.append(el('div', 'map-colname', c.name));
+    const head = h('div', { class: 'map-colhead map-head' });
+    head.append(h('div', { class: 'map-colname' }, c.name));
     const dates = [shortDate(c.start), shortDate(c.finish)].filter((s) => s !== '').join(' - ');
-    if (dates) h.append(el('div', 'map-dates', dates));
-    grid.append(h);
+    if (dates) head.append(h('div', { class: 'map-dates' }, dates));
+    grid.append(head);
   }
 
   const cardEls = new Map<number, HTMLElement>();
@@ -68,64 +55,64 @@ export function renderMap(
     const key = g.item ? g.item.id : null;
     const isCollapsed = state.collapsed.has(key);
     const count = g.cells.reduce((n, c) => n + c.length, 0);
-    const head = el('div', `map-rowhead${isCollapsed ? ' is-collapsed' : ''}`);
-    const toggle = el('button', 'map-rowtoggle');
+    const head = h('div', { class: `map-rowhead${isCollapsed ? ' is-collapsed' : ''}` });
+    const toggle = h('button', { class: 'map-rowtoggle' });
     toggle.type = 'button';
     toggle.setAttribute('aria-expanded', String(!isCollapsed));
-    toggle.append(el('span', 'map-chevron', isCollapsed ? '\u25B8' : '\u25BE'));
-    toggle.append(el('span', 'map-rowtitle', g.item ? g.item.title : 'Ungrouped'));
+    toggle.append(h('span', { class: 'map-chevron' }, isCollapsed ? '\u25B8' : '\u25BE'));
+    toggle.append(h('span', { class: 'map-rowtitle' }, g.item ? g.item.title : 'Ungrouped'));
     toggle.addEventListener('click', () => actions.toggleGroup(key));
     head.append(toggle);
-    if (isCollapsed) head.append(el('span', 'map-rowcount', `(${count} cards)`));
+    if (isCollapsed) head.append(h('span', { class: 'map-rowcount' }, `(${count} cards)`));
     if (g.item) {
-      const meta = el('div', 'map-rowmeta');
+      const meta = h('div', { class: 'map-rowmeta' });
       meta.append(
-        el('span', `map-state s-${g.item.state_category}`, g.item.state),
-        el('span', 'map-id', ` #${g.item.id}`),
+        h('span', { class: `map-state s-${g.item.state_category}` }, g.item.state),
+        h('span', { class: 'map-id' }, ` #${g.item.id}`),
       );
       head.append(meta);
     }
     grid.append(head);
 
     for (const cell of g.cells) {
-      const td = el('div', isCollapsed ? 'map-cell is-collapsed' : 'map-cell');
+      const td = h('div', { class: isCollapsed ? 'map-cell is-collapsed' : 'map-cell' });
       if (isCollapsed) {
         grid.append(td);
         continue;
       }
       for (const it of cell) {
-        const card = el('button', `map-card s-${it.state_category}`);
+        const card = h('button', { class: `map-card s-${it.state_category}` });
         card.type = 'button';
         card.dataset.id = String(it.id);
         const accent = typeColor.get(it.item_type);
         if (accent) card.style.setProperty('--type-color', accent);
         else card.classList.add('no-type');
 
-        const top = el('div', 'map-card-top');
-        top.append(el('span', 'map-id', `#${it.id}`));
+        const top = h('div', { class: 'map-card-top' });
+        top.append(h('span', { class: 'map-id' }, `#${it.id}`));
         if (m.waves) {
           const w = m.waves.get(it.id);
           if (cycleIds.has(it.id)) {
-            const b = el('span', 'map-badge cycle', 'Cycle');
+            const b = h('span', { class: 'map-badge cycle' }, 'Cycle');
             b.title = 'Part of a dependency cycle';
             top.append(b);
           } else if (w === undefined) {
-            const b = el('span', 'map-badge behind', 'After cycle');
+            const b = h('span', { class: 'map-badge behind' }, 'After cycle');
             b.title = 'Depends on a dependency cycle; no wave';
             top.append(b);
           } else {
-            const b = el('span', 'map-badge wave', `W${w + 1}`);
+            const b = h('span', { class: 'map-badge wave' }, waveLabel({ wave: w, inCycle: false }));
             b.title = `Wave ${w + 1}`;
             top.append(b);
           }
         }
         if (cycleIds.has(it.id)) card.classList.add('is-cycle');
         else if (m.waves && !m.waves.has(it.id)) card.classList.add('is-behind');
-        card.append(top, el('div', 'map-card-title', it.title));
-        const foot = el('div', 'map-card-foot');
-        foot.append(el('span', `map-state s-${it.state_category}`, it.state));
-        if (it.assignee) foot.append(el('span', 'map-assignee', it.assignee));
-        if (it.points !== null) foot.append(el('span', 'map-points', `${it.points} pt`));
+        card.append(top, h('div', { class: 'map-card-title' }, it.title));
+        const foot = h('div', { class: 'map-card-foot' });
+        foot.append(h('span', { class: `map-state s-${it.state_category}` }, it.state));
+        if (it.assignee) foot.append(h('span', { class: 'map-assignee' }, it.assignee));
+        if (it.points !== null) foot.append(h('span', { class: 'map-points' }, `${it.points} pt`));
         card.append(foot);
         card.setAttribute('aria-pressed', 'false');
         card.addEventListener('click', () => actions.select(it.id));
@@ -145,19 +132,7 @@ export function renderMap(
     svg.setAttribute('class', 'map-arrows');
     svg.setAttribute('aria-hidden', 'true');
     const defs = document.createElementNS(SVG_NS, 'defs');
-    const marker = document.createElementNS(SVG_NS, 'marker');
-    marker.setAttribute('id', 'map-arrowhead');
-    marker.setAttribute('viewBox', '0 0 8 8');
-    marker.setAttribute('refX', '7');
-    marker.setAttribute('refY', '4');
-    marker.setAttribute('markerWidth', '7');
-    marker.setAttribute('markerHeight', '7');
-    marker.setAttribute('orient', 'auto');
-    const tip = document.createElementNS(SVG_NS, 'path');
-    tip.setAttribute('d', 'M0 0 L8 4 L0 8 z');
-    tip.setAttribute('class', 'map-arrowtip');
-    marker.append(tip);
-    defs.append(marker);
+    defs.append(arrowMarker('map-arrowhead', 'map-arrowtip'));
     svg.append(defs);
     for (const edge of edges) {
       if (!cardEls.has(edge[0]) || !cardEls.has(edge[1])) continue;
@@ -205,11 +180,7 @@ export function renderMap(
 
   const setChain = (id: number | null): void => {
     const chain = id === null || edges.length === 0 ? null : dependencyChain(id, edges);
-    grid.classList.toggle('has-chain', chain !== null);
-    for (const [cid, card] of cardEls) card.classList.toggle('in-chain', chain?.has(cid) ?? false);
-    for (const { path, edge } of paths) {
-      path.classList.toggle('in-chain', chain !== null && chain.has(edge[0]) && chain.has(edge[1]));
-    }
+    highlightChain(grid, cardEls, paths, chain, 'in-chain');
   };
   const idOf = (t: EventTarget | null): number | null => {
     const card = t instanceof HTMLElement ? t.closest<HTMLElement>('.map-card') : null;

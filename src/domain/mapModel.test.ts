@@ -2,29 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { WorkItem } from '../api/generated/WorkItem';
+import { workItem } from '../testing/workItem';
 import { buildMap, visibleLevels } from './mapModel';
 
-const item = (id: number, item_type: string, parent: number | null, iteration = '', state = 'New'): WorkItem => ({
-  id,
-  title: `Item ${id}`,
-  item_type,
-  state,
-  state_category: 'proposed',
-  parent,
-  iteration,
-  tags: [],
-  points: null,
-  priority: null,
-  assignee: null,
-  url: '',
-  blocked_reason: null,
-  external_owner: null,
-  changed: null,
-  state_changed: null,
-  closed: null,
-  target: null,
-  rank: null,
-});
+const item = (id: number, item_type: string, parent: number | null, iteration = '', state = 'New'): WorkItem =>
+  workItem(id, { title: `Item ${id}`, item_type, state, parent, iteration });
 
 const profile = {
   levels: [

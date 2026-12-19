@@ -2,15 +2,9 @@ import type { ContentView, ViewActions, ViewContext } from '../contract';
 import '../../styles/attention.css';
 import { cardRows } from '../../domain/workspace';
 import { runRules, type RuleResult } from './model';
+import { h } from '../shared/dom';
 
 const THRESHOLDS = [7, 14, 30] as const;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-}
 
 /** "What needs my action this week?": rule hits grouped by rule. */
 export function renderAttention(container: HTMLElement, ctx: ViewContext, actions: ViewActions): ContentView {
@@ -24,14 +18,14 @@ export function renderAttention(container: HTMLElement, ctx: ViewContext, action
   let results: RuleResult[] = [];
   let destroyed = false;
 
-  const root = el('div', 'att');
-  const head = el('div', 'att-head');
-  const total = el('strong', 'att-total');
-  const chips = el('div', 'att-chips');
-  const thrWrap = el('div', 'att-thr');
-  thrWrap.append(el('span', 'muted', 'Stale after'));
+  const root = h('div', { class: 'att' });
+  const head = h('div', { class: 'att-head' });
+  const total = h('strong', { class: 'att-total' });
+  const chips = h('div', { class: 'att-chips' });
+  const thrWrap = h('div', { class: 'att-thr' });
+  thrWrap.append(h('span', { class: 'muted' }, 'Stale after'));
   const thrBtns = THRESHOLDS.map((d) => {
-    const b = el('button', 'att-thr-btn', `${d} d`);
+    const b = h('button', { class: 'att-thr-btn' }, `${d} d`);
     b.type = 'button';
     b.addEventListener('click', () => {
       staleDays = d;
@@ -41,8 +35,8 @@ export function renderAttention(container: HTMLElement, ctx: ViewContext, action
     return [d, b] as const;
   });
   head.append(total, chips, thrWrap);
-  const body = el('div', 'att-body');
-  const foot = el('p', 'att-foot muted');
+  const body = h('div', { class: 'att-body' });
+  const foot = h('p', { class: 'att-foot muted' });
   root.append(head, body, foot);
   container.replaceChildren(root);
 
@@ -68,20 +62,20 @@ export function renderAttention(container: HTMLElement, ctx: ViewContext, action
     let sum = 0;
     for (const r of results) {
       if (r.off !== null) continue;
-      const hits = r.hits.filter((h) => isShown(h.card, h.id));
+      const hits = r.hits.filter((hit) => isShown(hit.card, hit.id));
       sum += hits.length;
-      const section = el('section', 'att-group');
+      const section = h('section', { class: 'att-group' });
       section.id = `att-${r.key}`;
-      const toggle = el('button', 'att-group-head');
+      const toggle = h('button', { class: 'att-group-head' });
       toggle.type = 'button';
       const isCollapsed = collapsed.has(r.key);
       toggle.setAttribute('aria-expanded', String(!isCollapsed));
       toggle.append(
-        el('span', 'att-caret', isCollapsed ? '▸' : '▾'),
-        el('span', 'att-title', r.title),
-        el('span', 'att-count', String(hits.length)),
+        h('span', { class: 'att-caret' }, isCollapsed ? '▸' : '▾'),
+        h('span', { class: 'att-title' }, r.title),
+        h('span', { class: 'att-count' }, String(hits.length)),
       );
-      const list = el('div', 'att-list');
+      const list = h('div', { class: 'att-list' });
       list.hidden = isCollapsed;
       toggle.addEventListener('click', () => {
         const now = !list.hidden;
@@ -91,28 +85,28 @@ export function renderAttention(container: HTMLElement, ctx: ViewContext, action
         toggle.setAttribute('aria-expanded', String(!now));
         (toggle.firstChild as HTMLElement).textContent = now ? '▸' : '▾';
       });
-      for (const h of hits) {
-        const it = ctx.byId.get(h.id);
+      for (const hit of hits) {
+        const it = ctx.byId.get(hit.id);
         if (!it) continue;
-        const row = el('button', 'att-row');
+        const row = h('button', { class: 'att-row' });
         row.type = 'button';
-        row.dataset.id = String(h.id);
-        row.classList.toggle('selected', h.id === selected);
+        row.dataset.id = String(hit.id);
+        row.classList.toggle('selected', hit.id === selected);
         row.append(
-          el('span', 'att-id', `#${it.id}`),
-          el('span', 'att-item-title', it.title),
-          el('span', 'att-type muted', it.item_type),
-          el('span', 'att-state', it.state),
-          el('span', 'att-detail', h.detail),
+          h('span', { class: 'att-id' }, `#${it.id}`),
+          h('span', { class: 'att-item-title' }, it.title),
+          h('span', { class: 'att-type muted' }, it.item_type),
+          h('span', { class: 'att-state' }, it.state),
+          h('span', { class: 'att-detail' }, hit.detail),
         );
-        row.addEventListener('click', () => actions.select(h.id));
+        row.addEventListener('click', () => actions.select(hit.id));
         list.append(row);
       }
-      if (hits.length === 0) list.append(el('p', 'att-none muted', 'Nothing here.'));
+      if (hits.length === 0) list.append(h('p', { class: 'att-none muted' }, 'Nothing here.'));
       section.append(toggle, list);
       groups.push(section);
 
-      const chip = el('button', `att-chip${hits.length === 0 ? ' zero' : ''}`, `${r.title} ${hits.length}`);
+      const chip = h('button', { class: `att-chip${hits.length === 0 ? ' zero' : ''}` }, `${r.title} ${hits.length}`);
       chip.type = 'button';
       chip.addEventListener('click', () => {
         if (collapsed.delete(r.key)) {

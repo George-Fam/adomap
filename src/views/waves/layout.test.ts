@@ -1,30 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { workItem } from '../../testing/workItem';
 import { CARD_H, CARD_W, PAD, layoutWaves, type Edge, type WaveInput } from './layout';
 import { fitScale, scrollAfterZoom } from './viewport';
 
 function card(id: number, rank: number | null = null): WorkItem {
-  return {
-    id,
-    title: `Card ${id}`,
-    item_type: 'T',
-    state: 'S',
-    state_category: 'proposed',
-    parent: null,
-    iteration: '',
-    tags: [],
-    points: null,
-    priority: null,
-    assignee: null,
-    url: '',
-    blocked_reason: null,
-    external_owner: null,
-    changed: null,
-    state_changed: null,
-    closed: null,
-    target: null,
-    rank,
-  };
+  return workItem(id, { title: `Card ${id}`, item_type: 'T', state: 'S', rank });
 }
 
 function input(over: Partial<WaveInput>): WaveInput {

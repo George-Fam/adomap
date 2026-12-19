@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { workItem } from '../../testing/workItem';
 import type { Edge } from './layout';
 import { scheduleWaves, type ScheduleInput, type WaveCap } from './schedule';
 
@@ -11,27 +12,15 @@ interface Opts {
 }
 
 function card(id: number, o: Opts = {}): WorkItem {
-  return {
-    id,
+  return workItem(id, {
     title: `Card ${id}`,
     item_type: 'T',
     state: o.done ? 'Closed' : 'New',
     state_category: o.done ? 'completed' : 'proposed',
-    parent: null,
-    iteration: '',
-    tags: [],
     points: o.points ?? null,
     priority: o.priority ?? null,
-    assignee: null,
-    url: '',
-    blocked_reason: null,
-    external_owner: null,
-    changed: null,
-    state_changed: null,
-    closed: null,
-    target: null,
     rank: o.rank ?? null,
-  };
+  });
 }
 
 const isDone = (it: WorkItem): boolean => it.state_category === 'completed' || it.state_category === 'removed';

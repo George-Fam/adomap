@@ -1,6 +1,16 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { chain, daysSince, isBlocked, isDependencyItem, isDone, isLate, type Links } from '../../domain/workspace';
+import {
+  chain,
+  childrenIndex,
+  daysSince,
+  descendantsIn,
+  isBlocked,
+  isDependencyItem,
+  isDone,
+  isLate,
+  type Links,
+} from '../../domain/workspace';
 
 export interface BlockedRow {
   item: WorkItem;
@@ -32,25 +42,9 @@ export interface Inputs {
   cardIds: ReadonlySet<number>;
 }
 
-function childrenMap(items: Iterable<WorkItem>): Map<number, WorkItem[]> {
-  const kids = new Map<number, WorkItem[]>();
-  for (const it of items) if (it.parent !== null) kids.set(it.parent, [...(kids.get(it.parent) ?? []), it]);
-  return kids;
-}
-
 /** Open descendants of `id`, `id` itself excluded. Cycle safe. */
-export function openDescendants(id: number, kids: Map<number, WorkItem[]>): number {
-  const seen = new Set<number>([id]);
-  const stack = [...(kids.get(id) ?? [])];
-  let n = 0;
-  while (stack.length > 0) {
-    const it = stack.pop() as WorkItem;
-    if (seen.has(it.id)) continue;
-    seen.add(it.id);
-    if (!isDone(it)) n += 1;
-    stack.push(...(kids.get(it.id) ?? []));
-  }
-  return n;
+export function openDescendants(id: number, kids: ReadonlyMap<number, WorkItem[]>): number {
+  return descendantsIn(id, kids).filter((it) => !isDone(it)).length;
 }
 
 export function ageOf(it: WorkItem, asOf: string): number | null {
@@ -60,7 +54,7 @@ export function ageOf(it: WorkItem, asOf: string): number | null {
 const ageKey = (a: number | null): number => a ?? -1;
 
 export function blockedRows(inp: Inputs): BlockedRow[] {
-  const kids = childrenMap(inp.byId.values());
+  const kids = childrenIndex(inp.byId.values());
   const rows: BlockedRow[] = [];
   for (const item of inp.byId.values()) {
     if (isDone(item) || !isBlocked(item, inp.profile)) continue;
@@ -83,7 +77,7 @@ export function blockedRows(inp: Inputs): BlockedRow[] {
 
 /** Open ones first (oldest first), then closed ones. */
 export function dependencyRows(inp: Inputs): { open: DependencyRow[]; closed: DependencyRow[] } {
-  const kids = childrenMap(inp.byId.values());
+  const kids = childrenIndex(inp.byId.values());
   const open: DependencyRow[] = [];
   const closed: DependencyRow[] = [];
   for (const item of inp.byId.values()) {

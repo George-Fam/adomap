@@ -25,11 +25,6 @@ export interface SortState {
   dir: SortDir;
 }
 
-export function waveLabel(r: Pick<TableRow, 'wave' | 'inCycle'>): string {
-  if (r.wave !== null) return `W${r.wave + 1}`;
-  return r.inCycle ? 'Cycle' : 'After cycle';
-}
-
 /** Waves in order, then cycle members, then cards behind a cycle. */
 function waveKey(r: TableRow): number {
   if (r.wave !== null) return r.wave;

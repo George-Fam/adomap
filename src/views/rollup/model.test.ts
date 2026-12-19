@@ -1,30 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { workItem } from '../../testing/workItem';
 import type { MapColumn } from '../../domain/mapModel';
 import { forecast, summarize } from './model';
 
-const item = (id: number, o: Partial<WorkItem> = {}): WorkItem => ({
-  id,
-  title: `t${id}`,
-  item_type: 'Story',
-  state: 'Active',
-  state_category: 'in_progress',
-  parent: null,
-  iteration: '',
-  tags: [],
-  points: 2,
-  priority: null,
-  assignee: null,
-  url: '',
-  blocked_reason: null,
-  external_owner: null,
-  changed: null,
-  state_changed: null,
-  closed: null,
-  target: null,
-  rank: null,
-  ...o,
-});
+const item = (id: number, o: Partial<WorkItem> = {}): WorkItem =>
+  workItem(id, { state: 'Active', state_category: 'in_progress', points: 2, ...o });
 const cols: MapColumn[] = [
   { path: 'P\\S1', name: 'S1', start: '2026-01-01', finish: '2026-01-14' },
   { path: 'P\\S2', name: 'S2', start: '2026-01-15', finish: '2026-01-28' },
