@@ -186,7 +186,7 @@ export function fakeSdk(opts: FakeSdkOptions = {}) {
   return { sdk, calls, data };
 }
 
-export const SNAPSHOT: Snapshot = { items: [], dependencies: [], iterations: [], warnings: [] };
+export const SNAPSHOT: Snapshot = { items: [], dependencies: [], iterations: [], warnings: [], calendar: null };
 
 /** The wasm bridge in memory. It calls `get_token` like the real one, and records what it got. */
 export function fakeBridge() {
@@ -229,6 +229,10 @@ export function fakeBridge() {
       seen.settings.push(settings_json);
       seen.tokens.push(await get_token());
       return '[]';
+    },
+    // Fills nothing: the rule itself is tested in Rust (`profile_rules::fill_new_fields`).
+    async fill_profile_fields() {
+      return JSON.stringify({ profile: null, notice: null, fields: null });
     },
   };
   return { bridge, seen };

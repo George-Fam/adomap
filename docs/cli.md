@@ -101,7 +101,7 @@ One JSON object on stdout:
   "overlay": { "wiql_filter": "", "area_path": "", "hidden_types": [], "hidden_states": [] },
   "fetched_at": 1797647780,
   "refreshed": true,
-  "snapshot": { "items": [], "dependencies": [], "iterations": [], "warnings": [] }
+  "snapshot": { "items": [], "dependencies": [], "iterations": [], "warnings": [], "calendar": null }
 }
 ```
 

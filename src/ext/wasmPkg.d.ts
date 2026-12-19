@@ -24,6 +24,12 @@ declare module 'adomap-wasm-pkg/adomap_wasm.js' {
     project_id: string,
     get_token: () => Promise<string>,
   ): Promise<string>;
+  export function fill_profile_fields(
+    settings_json: string,
+    profile_json: string,
+    fields_json: string,
+    get_token: () => Promise<string>,
+  ): Promise<string>;
   /** Instantiates the module from its bytes (`WebAssembly.instantiate`). */
   export default function init(options: { module_or_path: BufferSource }): Promise<unknown>;
 }

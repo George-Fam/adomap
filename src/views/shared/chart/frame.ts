@@ -29,6 +29,8 @@ export interface ChartOptions {
   legend?: readonly LegendItem[];
   /** The same numbers as a table; adds the "Show table" toggle. */
   table?: TableData;
+  /** More controls or notes for the header, before the "Show table" toggle (a view switch, say). */
+  controls?: readonly HTMLElement[];
   /** Draws the marks into `plot.g`. Runs again, on an emptied group, whenever the width changes. */
   draw(plot: Plot): void;
 }
@@ -61,6 +63,8 @@ export function mountChart(host: HTMLElement, opts: ChartOptions): ChartHandle {
   const key = opts.legend && opts.legend.length > 0 ? legend(opts.legend) : null;
   if (key) bar.append(key);
   const root = h('div', { class: 'chart' }, bar, stage);
+  // Kept together at the end of the header.
+  const actions = h('div', { class: 'chart-actions' }, ...(opts.controls ?? []));
 
   let toggle: HTMLButtonElement | null = null;
   if (opts.table) {
@@ -80,9 +84,10 @@ export function mountChart(host: HTMLElement, opts: ChartOptions): ChartHandle {
       if (toggle) toggle.textContent = on ? 'Show chart' : 'Show table';
       if (!on) paint();
     });
-    bar.append(toggle);
+    actions.append(toggle);
     root.append(wrap);
   }
+  if (actions.childElementCount > 0) bar.append(actions);
   host.append(root);
 
   let width = 0;

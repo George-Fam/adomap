@@ -44,6 +44,15 @@ const WORK_ITEM_LINK_USAGE: &str = "workItemLink";
 /// WIQL pseudo-field holding a link's type in `FROM WorkItemLinks` queries.
 const WIQL_LINK_TYPE: &str = "System.Links.LinkType";
 
+/// The reference names of the project's fields: one `GET wit/fields`. Detection reads it, and
+/// the hosts read it on load to fill new optional fields of a saved profile
+/// (`profile_rules::fill_new_fields`).
+pub async fn field_names<T: Transport>(transport: &T) -> Result<BTreeSet<String>, AppError> {
+    let list: wire::List<wire::Field> =
+        get_json(transport, &Scope::Project, "wit/fields", &[]).await?;
+    Ok(list.value.into_iter().map(|f| f.reference_name).collect())
+}
+
 /// `now`: the host clock, Unix seconds, read once when the profile is built (core reads none:
 /// `std::time::SystemTime` is not available on `wasm32-unknown-unknown`).
 pub async fn detect<T: Transport>(
@@ -81,20 +90,8 @@ pub async fn detect<T: Transport>(
         ));
     }
 
-    let server_fields = match soft(get_json::<wire::List<wire::Field>, _>(
-        transport,
-        &Scope::Project,
-        "wit/fields",
-        &[],
-    ))
-    .await?
-    {
-        Ok(list) => Some(
-            list.value
-                .into_iter()
-                .map(|f| f.reference_name)
-                .collect::<BTreeSet<_>>(),
-        ),
+    let server_fields = match soft(field_names(transport)).await? {
+        Ok(names) => Some(names),
         Err(e) => {
             notes.warn(format!(
                 "Fields could not be listed ({}); points, priority and the optional date and rank fields are left unset.",

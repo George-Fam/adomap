@@ -16,6 +16,14 @@
   fill: color-mix(in srgb, var(--fg) 5%, transparent);
   filter: none;
 }
+/* A non-working day: the same shade as OFF in burndown.ts. */
+.burndown-off {
+  fill: color-mix(in srgb, var(--muted) 22%, transparent);
+  pointer-events: none;
+}
+.burndown-calendar {
+  font-size: 0.75rem;
+}
 .burndown-pick {
   stroke: var(--muted);
   stroke-width: 1;

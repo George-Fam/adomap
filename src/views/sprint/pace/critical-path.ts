@@ -1,4 +1,6 @@
+import type { TeamCalendar } from '../../../api/generated/TeamCalendar';
 import type { WorkItem } from '../../../api/generated/WorkItem';
+import { workingDaysBetween } from '../../../domain/calendar';
 import { calendarDays, columnEnd, columnStart, time } from '../../../domain/sprints';
 import { isDone, isInProgress, isLate } from '../../../domain/workspace';
 import { h } from '../../shared/dom';
@@ -78,14 +80,23 @@ const plural = (n: number, word: string): string => `${formatNumber(n)} ${word}$
 /**
  * Days each item of an ordered chain takes, one after the other: the team's median cycle time
  * (at least 1 day) for an open item, and for an item in progress what is left of it (the median
- * minus the days since it was activated, at least 1 day). `now`: the as-of time in ms.
+ * minus the days since it was activated, at least 1 day). `now`: the as-of time in ms. With a team
+ * calendar the median and the days since are in working days (as `medianCycleTime` gives them).
  */
-export function sequentialDays(chain: readonly WorkItem[], median: number, now: number | null): number[] {
+export function sequentialDays(
+  chain: readonly WorkItem[],
+  median: number,
+  now: number | null,
+  calendar: TeamCalendar | null = null,
+): number[] {
   const whole = Math.max(1, median);
   return chain.map((it) => {
     const since = time(it.activated);
     if (!isInProgress(it) || since === null || now === null) return whole;
-    return Math.max(1, median - Math.max(0, calendarDays(since, now)));
+    return Math.max(
+      1,
+      median - Math.max(0, calendar ? workingDaysBetween(calendar, since, now) : calendarDays(since, now)),
+    );
   });
 }
 
@@ -115,10 +126,15 @@ export const criticalPath: PaceChart = {
     const start = col ? columnStart(col) : null;
     const end = col ? columnEnd(col) : null;
     const now = time(asOf);
-    const length = start !== null && end !== null ? calendarDays(start, end) : 0;
+    // With the team's working days, only those count, as the estimates are in days of work.
+    const { calendar } = ctx.view;
+    const days = (from: number, to: number): number =>
+      calendar ? workingDaysBetween(calendar, from, to) : calendarDays(from, to);
+    const day = calendar ? 'working day' : 'day';
+    const length = start !== null && end !== null ? days(start, end) : 0;
     const left =
       start !== null && end !== null && now !== null
-        ? Math.max(0, Math.min(length, calendarDays(Math.max(now, start), end)))
+        ? Math.max(0, Math.min(length, days(Math.max(now, start), end)))
         : null;
     const fmt = formatNumber;
     if (left === null || length <= 0) {
@@ -133,8 +149,8 @@ export const criticalPath: PaceChart = {
     // cycle time. Without cycle times (date fields, finished items), the team's points per day.
     const median = medianCycleTime(ctx);
     const inDays = median !== null;
-    const unit = inDays ? 'days' : 'pts';
-    const estimate = median ? sequentialDays(chain, median.days, now) : [];
+    const unit = inDays ? `${day}s` : 'pts';
+    const estimate = median ? sequentialDays(chain, median.days, now, calendar) : [];
     const sizes = chain.map((it, k) => (inDays ? (estimate[k] ?? 0) : (it.points ?? 0)));
     const total = sizes.reduce((a, n) => a + n, 0);
     let perDay = 0;
@@ -170,13 +186,13 @@ export const criticalPath: PaceChart = {
       reason = `the sprint is over and ${plural(chain.length, 'item')} of the chain ${chain.length === 1 ? 'is' : 'are'} still open`;
     } else if (median) {
       reason =
-        `${plural(chain.length, 'item')} in sequence need about ${plural(total, 'day')} ` +
-        `(median cycle time ${plural(median.days, 'day')}); ${plural(left, 'day')} left`;
+        `${plural(chain.length, 'item')} in sequence need about ${plural(total, day)} ` +
+        `(median cycle time ${plural(median.days, day)}); ${plural(left, day)} left`;
     } else {
       reason =
         `no cycle time to estimate with (it needs finished items with activated and closed dates), so by pace: ` +
         `${fmt(total)} pts left on a chain of ${plural(chain.length, 'item')}, against ${fmt(capacity)} pts of pace in ` +
-        `${plural(left, 'day')} (${fmt(perDay)} pts/day, average of the last ${sprintsUsed} sprints)`;
+        `${plural(left, day)} (${fmt(perDay)} pts/${day}, average of the last ${sprintsUsed} sprints)`;
     }
     const late = new Set(chain.filter((it) => isLate(it, asOf)).map((it) => it.id));
 
@@ -194,7 +210,7 @@ export const criticalPath: PaceChart = {
       rows: [
         { label: 'State', value: it.state },
         { label: 'Points', value: it.points === null ? 'not estimated' : `${fmt(it.points)} pts` },
-        ...(inDays ? [{ label: 'Estimate', value: plural(estimate[k] ?? 0, 'day') }] : []),
+        ...(inDays ? [{ label: 'Estimate', value: plural(estimate[k] ?? 0, day) }] : []),
         { label: 'Chain so far', value: `${fmt(from + (sizes[k] ?? 0))} of ${amount(total)}` },
         ...(late.has(it.id) ? [{ label: 'Target date', value: 'passed', color: LATE }] : []),
       ],
@@ -204,26 +220,34 @@ export const criticalPath: PaceChart = {
       summary:
         `The longest open dependency chain of the sprint: ${plural(chain.length, 'item')}, ` +
         (inDays
-          ? `about ${plural(total, 'day')} in sequence, against ${plural(left, 'day')} left.`
-          : `${fmt(points)} points, against ${fmt(capacity)} points of pace in the ${plural(left, 'day')} left.`) +
+          ? `about ${plural(total, day)} in sequence, against ${plural(left, day)} left.`
+          : `${fmt(points)} points, against ${fmt(capacity)} points of pace in the ${plural(left, day)} left.`) +
         ` ${label}. Select an item to open it.`,
       height: 150,
       margin: { left: 56 },
       legend: [
-        { label: `Open item of the chain (width = ${inDays ? 'estimated days' : 'points'})`, color: OPEN },
+        { label: `Open item of the chain (width = ${inDays ? `estimated ${day}s` : 'points'})`, color: OPEN },
         ...(late.size > 0 ? [{ label: 'Past its target date', color: LATE }] : []),
         inDays
-          ? { label: `Days left in the sprint (${fmt(left)})`, color: CAPACITY, kind: 'outline' as const }
-          : { label: `Pace until the sprint ends (${fmt(perDay)} pts/day)`, color: CAPACITY, kind: 'outline' as const },
+          ? {
+              label: `${calendar ? 'Working days' : 'Days'} left in the sprint (${fmt(left)})`,
+              color: CAPACITY,
+              kind: 'outline' as const,
+            }
+          : {
+              label: `Pace until the sprint ends (${fmt(perDay)} pts/${day})`,
+              color: CAPACITY,
+              kind: 'outline' as const,
+            },
       ],
       table: {
-        caption: `Open items of the longest dependency chain, in order${inDays ? ', with the estimated days' : ''}`,
+        caption: `Open items of the longest dependency chain, in order${inDays ? `, with the estimated ${day}s` : ''}`,
         columns: [
           'Order',
           'Item',
           'State',
           'Points',
-          ...(inDays ? ['Estimated days'] : []),
+          ...(inDays ? [`Estimated ${day}s`] : []),
           'Chain so far',
           'Target passed',
         ],
@@ -283,7 +307,7 @@ export const criticalPath: PaceChart = {
             s(
               'text',
               { class: 'chart-bar-label', x: 8, y: capY + rowH / 2, dy: '0.32em' },
-              `${plural(left, 'day')} × ${fmt(perDay)} pts`,
+              `${plural(left, day)} × ${fmt(perDay)} pts`,
             ),
           );
         }
@@ -308,7 +332,7 @@ export const criticalPath: PaceChart = {
             onActivate: () => ctx.actions.openItem(it.id),
             label:
               `#${it.id} ${it.title}, ${it.points === null ? 'no points' : `${fmt(it.points)} points`}, ` +
-              `${inDays ? `${plural(n, 'day')} estimated, ` : ''}${it.state}` +
+              `${inDays ? `${plural(n, day)} estimated, ` : ''}${it.state}` +
               `${isLateItem ? ', past its target date' : ''}. Open this item.`,
           });
           // The id and as much of the title as fits (about 6.5 px a character).

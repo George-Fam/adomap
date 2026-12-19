@@ -188,7 +188,9 @@
     {
       "name": "Atlas Team",
       "iterations": ["Atlas\\Sprint 1", "Atlas\\Sprint 2", "Atlas\\Sprint 3", "Atlas\\Sprint 4", "Atlas\\Sprint 5", "Atlas\\Sprint 6", "Atlas\\Sprint 7", "Atlas\\Sprint 8", "Atlas\\Later"],
-      "areas": [{ "path": "Atlas", "includeChildren": true }]
+      "areas": [{ "path": "Atlas", "includeChildren": true }],
+      "workingDays": ["monday", "tuesday", "wednesday", "thursday", "friday"],
+      "daysOff": [{ "iteration": "Atlas\\Sprint 8", "start": "2026-04-17", "end": "2026-04-17" }]
     },
     {
       "name": "Atlas Data",

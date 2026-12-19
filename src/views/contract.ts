@@ -2,6 +2,7 @@ import type { AppError } from '../api/generated/AppError';
 import type { HistoryRequest } from '../api/generated/HistoryRequest';
 import type { HistoryResult } from '../api/generated/HistoryResult';
 import type { Profile } from '../api/generated/Profile';
+import type { TeamCalendar } from '../api/generated/TeamCalendar';
 import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapModel } from '../domain/mapModel';
 import type { Links } from '../domain/workspace';
@@ -24,6 +25,11 @@ export interface ViewContext {
    * newest `changed` date if later), else the newest `changed` date, else the clock. ISO 8601.
    */
   asOf: string;
+  /**
+   * The team's working days and days off (`Snapshot.calendar`). Null when the server gave none:
+   * then every day counts as a working day.
+   */
+  calendar: TeamCalendar | null;
 }
 
 export interface ViewActions {

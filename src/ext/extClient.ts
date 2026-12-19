@@ -18,6 +18,7 @@ import {
   bridgeError,
   isDetection,
   isHistoryResult,
+  isProfileFill,
   isProfileList,
   isProjectList,
   isSnapshot,
@@ -26,7 +27,13 @@ import {
   type GetToken,
   type WasmBridge,
 } from './bridge';
-import { createProfileStore, type CollectionDefaults, type ProfileMeta, type ProfileView } from './profileStore';
+import {
+  createProfileStore,
+  type CollectionDefaults,
+  type ProfileMeta,
+  type ProfileView,
+  type StoredProfile,
+} from './profileStore';
 import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry } from '../domain/settings';
 import { redact, withTimeout } from './safety';
 import {
@@ -204,6 +211,8 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
    */
   const pastHistory = new Map<string, HistorySnapshot>();
   let historyScope = '';
+  /** The project's field references by process, read this page load by `fillProfile`, so asked once. */
+  const fieldLists = new Map<string, string[]>();
 
   function readTheme(): Theme {
     try {
@@ -271,6 +280,34 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     }
   }
 
+  /**
+   * As the desktop's refresh (`AppService::fill_profile`): the new optional fields the shared
+   * profile has unset are filled from the project's field list (read only while one is unset,
+   * once per process), and the profile is saved to its own document. A set field is never
+   * changed. Best effort: on a failure the profile stays as it is. The legacy profile in use (no
+   * id) is left to the user, as saving it moves it.
+   */
+  async function fillProfile(stored: StoredProfile, s: string): Promise<{ profile: Profile; notice: string | null }> {
+    const { profile } = stored;
+    if (!profile.id) return { profile, notice: null };
+    const key = settings().projects[0]?.process_template_id || host.projectId;
+    try {
+      const known = JSON.stringify(fieldLists.get(key) ?? null);
+      const p = JSON.stringify(profile);
+      const fill = await bridgeCall(
+        () => bridge.fill_profile_fields(s, p, known, getToken),
+        isProfileFill,
+        'profile fill',
+      );
+      if (fill.fields) fieldLists.set(key, fill.fields);
+      if (!fill.profile) return { profile, notice: null };
+      await profiles.save(fill.profile, null);
+      return { profile: fill.profile, notice: fill.notice };
+    } catch {
+      return { profile, notice: null };
+    }
+  }
+
   async function bridgeCall<T>(fn: () => Promise<string>, check: (v: unknown) => v is T, what: string): Promise<T> {
     let json: string;
     try {
@@ -310,11 +347,12 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       const stored = profiles.current();
       if (!stored) throw appError('no_profile', 'No process profile yet.');
       const s = JSON.stringify(settings());
-      const p = JSON.stringify(stored.profile);
+      const { profile, notice } = await fillProfile(stored, s);
+      const p = JSON.stringify(profile);
       const snap = await bridgeCall(() => bridge.fetch_snapshot(s, p, getToken), isSnapshot, 'snapshot');
       data = snap;
       fetchedAt = Math.floor(now() / 1000);
-      return { data: snap, fetched_at: fetchedAt };
+      return { data: snap, fetched_at: fetchedAt, profile: notice ? profile : null, notice };
     },
 
     // As the desktop (`AppService::history`): past snapshots are kept, keyed by the request's

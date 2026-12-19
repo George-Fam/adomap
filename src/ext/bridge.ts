@@ -3,6 +3,7 @@ import type { AppError } from '../api/generated/AppError';
 import type { Detection } from '../api/generated/Detection';
 import type { HistoryResult } from '../api/generated/HistoryResult';
 import type { Profile } from '../api/generated/Profile';
+import type { ProfileFill } from '../api/generated/ProfileFill';
 import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { TeamInfo } from '../api/generated/TeamInfo';
@@ -44,6 +45,17 @@ export interface WasmBridge {
   list_projects(settings_json: string, get_token: GetToken): Promise<string>;
   /** `TeamInfo[]` JSON: the teams of project `project_id` (its id). */
   list_teams(settings_json: string, project_id: string, get_token: GetToken): Promise<string>;
+  /**
+   * `ProfileFill` JSON: `profile_json` with its new optional fields filled from the project's
+   * field list (`profile_rules::fill_new_fields`). `fields_json`: the list kept for the process
+   * (a JSON array), or `null` to read it (one `GET`, only while a new field is unset).
+   */
+  fill_profile_fields(
+    settings_json: string,
+    profile_json: string,
+    fields_json: string,
+    get_token: GetToken,
+  ): Promise<string>;
 }
 
 /**
@@ -141,6 +153,15 @@ export function isHistoryResult(v: unknown): v is HistoryResult {
     (v.snapshots as unknown[]).every(
       (s) => isObj(s) && typeof s.instant === 'string' && arrays(s, ['items', 'predecessors', 'dependencies']),
     )
+  );
+}
+
+export function isProfileFill(v: unknown): v is ProfileFill {
+  return (
+    isObj(v) &&
+    (v.profile === null || isProfile(v.profile)) &&
+    (v.notice === null || typeof v.notice === 'string') &&
+    (v.fields === null || isStrings(v.fields))
   );
 }
 

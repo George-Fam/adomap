@@ -9,6 +9,8 @@ pub mod http;
 
 pub use adomap_core::azure_devops::{discovery, fetch, history, request, transport, wire};
 
+use std::collections::BTreeSet;
+
 use crate::domain::dto::{ProjectInfo, TeamInfo};
 use crate::domain::error::AppError;
 use crate::domain::history::{HistoryRequest, HistoryResult};
@@ -61,6 +63,15 @@ impl ProcessSource for AzureDevOpsSource {
     ) -> Result<Detection, AppError> {
         let transport = HttpTransport::new(target, auth)?;
         discovery::detect(&transport, target, presets, unix_now).await
+    }
+
+    async fn field_names(
+        &self,
+        target: &Target,
+        auth: &dyn Authenticator,
+    ) -> Result<BTreeSet<String>, AppError> {
+        let transport = HttpTransport::new(target, auth)?;
+        discovery::field_names(&transport).await
     }
 }
 
