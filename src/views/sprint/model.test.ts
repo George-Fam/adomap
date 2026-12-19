@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapColumn } from '../../domain/mapModel';
 import { classify, defaultSprint, recentAverage, summarize } from './model';
+
+// Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
+vi.stubEnv('TZ', 'UTC');
 
 const profile = { blocked_states: ['Blocked'] } as unknown as Profile;
 const item = (o: Partial<WorkItem>): WorkItem =>

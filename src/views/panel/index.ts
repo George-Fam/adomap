@@ -4,7 +4,7 @@ import { chain, isBlocked, isDone, isLate, isReady } from '../../domain/workspac
 import type { ViewActions, ViewContext } from '../contract';
 import { hexColor } from '../shared/helpers';
 import { h } from '../shared/dom';
-import { isoDay, waveLabel } from '../shared/format';
+import { eventDay, isoDay, waveLabel } from '../shared/format';
 
 function button(cls: string, text: string, onClick: () => void): HTMLButtonElement {
   const b = h('button', { class: cls }, text);
@@ -106,9 +106,9 @@ export function renderPanel(container: HTMLElement, ctx: ViewContext, id: number
       late ? h('span', { class: 'panel-overdue' }, `${isoDay(item.target)} (overdue)`) : isoDay(item.target),
     );
   }
-  if (item.changed) row(dl, 'Changed', isoDay(item.changed));
-  if (item.state_changed) row(dl, 'State changed', isoDay(item.state_changed));
-  if (item.closed) row(dl, 'Closed', isoDay(item.closed));
+  if (item.changed) row(dl, 'Changed', eventDay(item.changed));
+  if (item.state_changed) row(dl, 'State changed', eventDay(item.state_changed));
+  if (item.closed) row(dl, 'Closed', eventDay(item.closed));
 
   const waves = ctx.model.waves;
   if (waves) {

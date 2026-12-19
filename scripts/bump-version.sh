@@ -2,7 +2,8 @@
 # Sets the app version in every file that carries it.
 # Usage: scripts/bump-version.sh patch|minor|major|X.Y.Z
 # Edits package.json, package-lock.json, src-tauri/Cargo.toml, crates/*/Cargo.toml, Cargo.lock,
-# extension/package.json, extension/package-lock.json and extension/vss-extension.json.
+# extension/package.json, extension/package-lock.json, extension/vss-extension.json,
+# mcp/package.json and mcp/package-lock.json.
 # Does not commit or tag. Prints the new version as the last line.
 set -euo pipefail
 export LC_ALL=C
@@ -28,7 +29,8 @@ esac
 # On any failure, put the files back as they were.
 cargo_tomls=(src-tauri/Cargo.toml crates/adomap-core/Cargo.toml crates/adomap-wasm/Cargo.toml)
 files=(package.json package-lock.json "${cargo_tomls[@]}" Cargo.lock
-  extension/package.json extension/package-lock.json extension/vss-extension.json)
+  extension/package.json extension/package-lock.json extension/vss-extension.json
+  mcp/package.json mcp/package-lock.json)
 backup=$(mktemp -d)
 cp --parents "${files[@]}" "$backup"
 restore() {
@@ -42,6 +44,8 @@ trap restore EXIT
 npm version "$new" --no-git-tag-version --allow-same-version --ignore-scripts >/dev/null
 
 (cd extension && npm version "$new" --no-git-tag-version --allow-same-version --ignore-scripts >/dev/null)
+
+(cd mcp && npm version "$new" --no-git-tag-version --allow-same-version --ignore-scripts >/dev/null)
 
 # The manifest keeps its formatting: only its first "version" line changes.
 sed -i -E '0,/^  "version": "[^"]*"/s//  "version": "'"$new"'"/' extension/vss-extension.json

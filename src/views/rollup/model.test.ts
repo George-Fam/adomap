@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { workItem } from '../../testing/workItem';
 import type { MapColumn } from '../../domain/mapModel';
 import { forecast, summarize } from './model';
+
+// Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
+vi.stubEnv('TZ', 'UTC');
 
 const item = (id: number, o: Partial<WorkItem> = {}): WorkItem =>
   workItem(id, { state: 'Active', state_category: 'in_progress', points: 2, ...o });

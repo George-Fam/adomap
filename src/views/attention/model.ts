@@ -1,8 +1,18 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, type MapColumn } from '../../domain/mapModel';
-import { columnEnd, hasDates, currentIndex, isFinished, time } from '../../domain/sprints';
-import { daysSince, descendants, isBlocked, isDone, isInProgress } from '../../domain/workspace';
+import {
+  calendarDays,
+  columnEnd,
+  columnStart,
+  hasDates,
+  currentIndex,
+  isFinished,
+  localDayEnd,
+  time,
+} from '../../domain/sprints';
+import { daysSince, descendants, isBlocked, isDone, isInProgress, isLate } from '../../domain/workspace';
+import { plural } from '../shared/format';
 
 /** What the rules need, free of the DOM and of the map model. */
 export interface AttentionInput {
@@ -57,8 +67,8 @@ export function nextColumn(columns: readonly MapColumn[], asOf: string): number 
   const now = Date.parse(asOf);
   let best = -1;
   columns.forEach((c, i) => {
-    const s = time(c.start);
-    if (hasDates(c) && s !== null && s > now && (best < 0 || s < (time(columns[best]?.start ?? null) as number)))
+    const s = columnStart(c);
+    if (hasDates(c) && s !== null && s > now && (best < 0 || s < (columnStart(columns[best] as MapColumn) as number)))
       best = i;
   });
   return best;
@@ -101,7 +111,7 @@ export function ruleCarryOver(inp: AttentionInput): Hit[] {
 export function ruleDoneLate(inp: AttentionInput): Hit[] {
   const now = Date.parse(inp.asOf);
   const recent = inp.columns
-    .filter((c) => hasDates(c) && (time(c.start) as number) <= now)
+    .filter((c) => hasDates(c) && (columnStart(c) as number) <= now)
     .sort((a, b) => (time(a.finish) as number) - (time(b.finish) as number))
     .slice(-2);
   const out: Hit[] = [];
@@ -111,8 +121,8 @@ export function ruleDoneLate(inp: AttentionInput): Hit[] {
     const closed = time(it.closed);
     const end = col ? columnEnd(col) : null;
     if (col && closed !== null && end !== null && closed >= end) {
-      const days = Math.max(1, Math.ceil((closed - end) / 86_400_000));
-      out.push({ id: it.id, detail: `closed ${days} day${days === 1 ? '' : 's'} after ${col.name}`, card: false });
+      const days = calendarDays(end - 1, closed);
+      out.push({ id: it.id, detail: `closed ${plural(days, 'day')} after ${col.name}`, card: false });
     }
   }
   return out;
@@ -160,8 +170,11 @@ export function ruleMismatch(inp: AttentionInput): Hit[] {
 export function ruleLateTarget(inp: AttentionInput): Hit[] {
   const out: Hit[] = [];
   for (const it of inp.items) {
-    const d = isDone(it) ? null : daysSince(it.target, inp.asOf);
-    if (d !== null && d > 0) out.push({ id: it.id, detail: `target passed ${d} days ago`, card: false });
+    const end = localDayEnd(it.target);
+    if (end === null || !isLate(it, inp.asOf)) continue;
+    // Whole calendar days since the target day: 1 on the day after it.
+    const d = calendarDays(end - 1, Date.parse(inp.asOf));
+    out.push({ id: it.id, detail: `target passed ${plural(d, 'day')} ago`, card: false });
   }
   return out;
 }

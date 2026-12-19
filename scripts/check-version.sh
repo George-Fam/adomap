@@ -22,6 +22,9 @@ ext_manifest=$(node -p "require('./extension/vss-extension.json').version")
 ext_package=$(node -p "require('./extension/package.json').version")
 ext_lock_root=$(node -p "require('./extension/package-lock.json').version")
 ext_lock_pkg=$(node -p "require('./extension/package-lock.json').packages[''].version")
+mcp_package=$(node -p "require('./mcp/package.json').version")
+mcp_lock_root=$(node -p "require('./mcp/package-lock.json').version")
+mcp_lock_pkg=$(node -p "require('./mcp/package-lock.json').packages[''].version")
 
 want="${1:-$cargo_toml}"
 fail=0
@@ -44,6 +47,9 @@ check extension/vss-extension.json "$ext_manifest"
 check extension/package.json "$ext_package"
 check extension/package-lock.json "$ext_lock_root"
 check "extension/package-lock.json (root package)" "$ext_lock_pkg"
+check mcp/package.json "$mcp_package"
+check mcp/package-lock.json "$mcp_lock_root"
+check "mcp/package-lock.json (root package)" "$mcp_lock_pkg"
 [[ $fail -eq 0 ]] || exit 1
 if [[ ! "$want" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
   echo "check-version: '$want' is not X.Y.Z" >&2

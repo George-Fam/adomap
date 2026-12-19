@@ -1,7 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapColumn } from '../../domain/mapModel';
-import { columnEnd, hasDates, isFinished, time } from '../../domain/sprints';
+import { columnEnd, columnStart, hasDates, isFinished, time } from '../../domain/sprints';
 import { isBlocked, isInProgress } from '../../domain/workspace';
 
 export type Bucket = 'done' | 'late' | 'blocked' | 'inProgress' | 'notStarted' | 'removed';
@@ -74,7 +74,7 @@ export function defaultSprint(columns: readonly MapColumn[], asOf: string, open:
   if (columns.some(hasDates) && now !== null) {
     let lastStarted: number | null = null;
     for (const i of idx) {
-      const s = time(columns[i]?.start ?? null);
+      const s = columnStart(columns[i] ?? { start: null });
       const e = columnEnd(columns[i] ?? { finish: null });
       if (s === null) continue;
       if (s <= now && (e === null || now < e)) return i;
