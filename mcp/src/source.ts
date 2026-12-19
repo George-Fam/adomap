@@ -3,28 +3,49 @@ import { ToolError } from './cli';
 
 export type Loader = (req: SnapshotRequest) => Promise<SnapshotDoc>;
 
+/** Prefix of a project id the app has not learnt yet (docs/cli.md): a refresh learns the real one. */
+const PROVISIONAL = 'local-';
+
+/**
+ * Same project: same id; or, while one of the ids is still provisional (the cache has `local-…`,
+ * a refresh prints the GUID it learnt for its own run), same name in any case.
+ */
+function sameProject(a: SnapshotDoc['project'], b: SnapshotDoc['project']): boolean {
+  if (a.id === b.id) return true;
+  const provisional = a.id.startsWith(PROVISIONAL) || b.id.startsWith(PROVISIONAL);
+  return provisional && a.name.toLowerCase() === b.name.toLowerCase();
+}
+
+/** The `project` argument names this project: its id, or its name in any case. */
+function names(project: string, p: SnapshotDoc['project']): boolean {
+  return project === p.id || project.toLowerCase() === p.name.toLowerCase();
+}
+
 /**
  * adomap-cli never writes the app cache, so after `refresh: true` a plain read would go back to
- * older data. This keeps each project's last refreshed snapshot in memory (never on disk) and
- * answers with it while the app's cache is older, or has none for that project.
+ * older data. This keeps each project's last refreshed snapshot in memory (never on disk), by the
+ * project it holds, and answers with it while the app's cache of that same project is older. When
+ * the app has no cached data at all, it answers with it only for an explicit `project` argument:
+ * without one, the project the app shows may have changed since.
  */
 export function rememberRefreshes(load: Loader): Loader {
-  const fresh = new Map<string, SnapshotDoc>();
-  const key = (project: string | undefined): string => (project ?? '').toLowerCase();
+  let kept: SnapshotDoc[] = [];
+  const asKept = (d: SnapshotDoc): SnapshotDoc => ({ ...d, refreshed: false });
   return async (req) => {
-    const k = key(req.project);
     if (req.refresh) {
       const doc = await load(req);
-      fresh.set(k, doc);
+      kept = [...kept.filter((k) => !sameProject(k.project, doc.project)), doc];
       return doc;
     }
-    const kept = fresh.get(k);
-    const asKept = (d: SnapshotDoc): SnapshotDoc => ({ ...d, refreshed: false });
     try {
       const doc = await load(req);
-      return kept && kept.fetched_at > doc.fetched_at ? asKept(kept) : doc;
+      const mine = kept.find((k) => sameProject(k.project, doc.project));
+      return mine && mine.fetched_at > doc.fetched_at ? asKept(mine) : doc;
     } catch (e) {
-      if (kept && e instanceof ToolError && e.message.includes('[not_found]')) return asKept(kept);
+      const project = req.project;
+      const noCache = e instanceof ToolError && e.message.includes('[not_found]') && /cache/i.test(e.message);
+      const mine = noCache && project !== undefined ? kept.find((k) => names(project, k.project)) : undefined;
+      if (mine) return asKept(mine);
       throw e;
     }
   };
