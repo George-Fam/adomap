@@ -8,19 +8,9 @@ set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
 
-want=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3; exit }' Cargo.lock)
-have=$(wasm-bindgen --version 2>/dev/null | awk '{print $2}' || true)
-if [[ -z "$have" ]]; then
-  echo "e2e-ext: wasm-bindgen CLI not found. Install it: cargo install wasm-bindgen-cli --version $want --locked" >&2
-  exit 1
-fi
-if [[ "$have" != "$want" ]]; then
-  echo "e2e-ext: wasm-bindgen CLI is $have, Cargo.lock needs $want" >&2
-  exit 1
-fi
-
-target_dir=$(cargo metadata --format-version 1 --no-deps |
-  node -e 'let b = ""; process.stdin.on("data", (d) => (b += d)).on("end", () => console.log(JSON.parse(b).target_directory))')
+source scripts/lib.sh
+check_wasm_bindgen e2e-ext
+target_dir=$(cargo_target_dir)
 mkdir -p "$target_dir"
 tmp=$(mktemp -d "$target_dir/e2e-ext.XXXXXX")
 trap 'command rm -rf "$tmp"' EXIT

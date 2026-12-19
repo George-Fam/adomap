@@ -5,19 +5,14 @@
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
+source scripts/lib.sh
 
-cargo_toml=$(awk '/^\[package\]/ { p = 1; next } /^\[/ { p = 0 } p && /^version *=/ { gsub(/"/, "", $3); print $3; exit }' src-tauri/Cargo.toml)
-cargo_lock=$(awk '/^name = "adomap"$/ { getline; gsub(/"/, "", $3); print $3; exit }' Cargo.lock)
+cargo_toml=$(crate_version src-tauri/Cargo.toml)
+cargo_lock=$(lock_version adomap)
 package_json=$(node -p "require('./package.json').version")
 lock_root=$(node -p "require('./package-lock.json').version")
 lock_pkg=$(node -p "require('./package-lock.json').packages[''].version")
 
-crate_version() {
-  awk '/^\[package\]/ { p = 1; next } /^\[/ { p = 0 } p && /^version *=/ { gsub(/"/, "", $3); print $3; exit }' "$1"
-}
-lock_version() {
-  awk -v n="$1" '$0 == "name = \"" n "\"" { getline; gsub(/"/, "", $3); print $3; exit }' Cargo.lock
-}
 core_toml=$(crate_version crates/adomap-core/Cargo.toml)
 wasm_toml=$(crate_version crates/adomap-wasm/Cargo.toml)
 core_lock=$(lock_version adomap-core)
