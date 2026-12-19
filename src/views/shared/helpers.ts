@@ -1,27 +1,11 @@
+import { chain, linksOf } from '../../domain/workspace';
+
 export type Edge = readonly [predecessor: number, successor: number];
 
 /** All cards reachable from `id` following edges forwards and backwards (itself included). */
 export function dependencyChain(id: number, edges: readonly Edge[]): Set<number> {
-  const out = new Set<number>([id]);
-  for (const dir of [0, 1] as const) {
-    const next = new Map<number, number[]>();
-    for (const e of edges) {
-      const from = dir === 0 ? e[0] : e[1];
-      const to = dir === 0 ? e[1] : e[0];
-      next.set(from, [...(next.get(from) ?? []), to]);
-    }
-    const stack = [id];
-    while (stack.length > 0) {
-      const cur = stack.pop() as number;
-      for (const n of next.get(cur) ?? []) {
-        if (!out.has(n)) {
-          out.add(n);
-          stack.push(n);
-        }
-      }
-    }
-  }
-  return out;
+  const c = chain(id, linksOf(edges));
+  return new Set([id, ...c.upstream, ...c.downstream]);
 }
 
 export interface Box {

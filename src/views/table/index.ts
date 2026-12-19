@@ -1,19 +1,14 @@
 import '../../styles/table.css';
 import { cardRows, isDone } from '../../domain/workspace';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
-import { nextSort, sortRows, waveLabel, type ColumnKey, type SortState, type TableRow } from './rows';
+import { nextSort, sortRows, type ColumnKey, type SortState, type TableRow } from './rows';
+import { h } from '../shared/dom';
+import { waveLabel } from '../shared/format';
 
 interface Column {
   key: ColumnKey;
   label: string;
   cls: string;
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
 }
 
 export function renderTable(container: HTMLElement, ctx: ViewContext, actions: ViewActions): ContentView {
@@ -46,21 +41,21 @@ export function renderTable(container: HTMLElement, ctx: ViewContext, actions: V
   if (hasWaves) columns.push({ key: 'wave', label: 'Wave', cls: 'col-wave' });
   columns.push({ key: 'waits', label: 'Waits on', cls: 'col-waits' });
 
-  const root = el('div', 'tbl-root');
-  const count = el('div', 'tbl-count');
+  const root = h('div', { class: 'tbl-root' });
+  const count = h('div', { class: 'tbl-count' });
   count.setAttribute('role', 'status');
-  const scroll = el('div', 'tbl-scroll');
-  const table = el('table', 'tbl');
-  const thead = el('thead');
-  const headRow = el('tr');
-  const tbody = el('tbody');
+  const scroll = h('div', { class: 'tbl-scroll' });
+  const table = h('table', { class: 'tbl' });
+  const thead = h('thead');
+  const headRow = h('tr');
+  const tbody = h('tbody');
 
   let sort: SortState | null = null;
   const ths = new Map<ColumnKey, HTMLTableCellElement>();
   for (const col of columns) {
-    const th = el('th', col.cls);
+    const th = h('th', { class: col.cls });
     th.scope = 'col';
-    const btn = el('button', 'tbl-sort', col.label);
+    const btn = h('button', { class: 'tbl-sort' }, col.label);
     btn.type = 'button';
     btn.addEventListener('click', () => {
       sort = nextSort(sort, col.key);
@@ -100,7 +95,7 @@ export function renderTable(container: HTMLElement, ctx: ViewContext, actions: V
 
   for (const r of rows) {
     const id = r.item.id;
-    const tr = el('tr', isDone(r.item) ? 'tbl-row done' : 'tbl-row');
+    const tr = h('tr', { class: isDone(r.item) ? 'tbl-row done' : 'tbl-row' });
     tr.tabIndex = 0;
     tr.setAttribute('aria-selected', 'false');
     tr.addEventListener('click', () => actions.select(id));
@@ -112,9 +107,9 @@ export function renderTable(container: HTMLElement, ctx: ViewContext, actions: V
       }
     });
     for (const col of columns) {
-      const td = el('td', col.cls);
+      const td = h('td', { class: col.cls });
       if (col.key === 'id') {
-        const link = el('button', 'tbl-id', String(id));
+        const link = h('button', { class: 'tbl-id' }, String(id));
         link.type = 'button';
         link.title = 'Open in browser';
         link.addEventListener('click', (e) => {

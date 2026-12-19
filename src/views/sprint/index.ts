@@ -15,6 +15,8 @@ import {
   type Bucket,
   type Summary,
 } from './model';
+import { h } from '../shared/dom';
+import { isoDay } from '../shared/format';
 
 const LABEL: Record<Bucket, string> = {
   done: 'Done',
@@ -24,13 +26,6 @@ const LABEL: Record<Bucket, string> = {
   notStarted: 'Not started',
   removed: 'Removed',
 };
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-}
 
 function fmt(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
@@ -62,21 +57,21 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
 
   let chosen: number | null = defaultSprint(model.columns, ctx.asOf, openIn());
 
-  const root = el('div', 'sprint-root');
+  const root = h('div', { class: 'sprint-root' });
   container.replaceChildren(root);
 
   const onItem = (id: number): void => actions.select(id);
 
   function itemRow(it: WorkItem, finish: string | null): HTMLElement {
-    const b = el('button', 'sprint-item');
+    const b = h('button', { class: 'sprint-item' });
     b.type = 'button';
     b.dataset.id = String(it.id);
     b.classList.toggle('selected', it.id === selected);
     const bucket = classify(it, finish, profile);
     b.dataset.bucket = bucket;
-    b.append(el('span', 'sprint-item-id', `#${it.id}`), el('span', 'sprint-item-title', it.title));
-    b.append(el('span', 'sprint-item-state', it.state));
-    if (usePoints && it.points !== null) b.append(el('span', 'sprint-item-pts', `${fmt(it.points)} pts`));
+    b.append(h('span', { class: 'sprint-item-id' }, `#${it.id}`), h('span', { class: 'sprint-item-title' }, it.title));
+    b.append(h('span', { class: 'sprint-item-state' }, it.state));
+    if (usePoints && it.points !== null) b.append(h('span', { class: 'sprint-item-pts' }, `${fmt(it.points)} pts`));
     b.addEventListener('click', () => onItem(it.id));
     return b;
   }
@@ -86,7 +81,7 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
       (n, k) => n + val(s[k]),
       0,
     );
-    const wrap = el('div', 'sprint-bar');
+    const wrap = h('div', { class: 'sprint-bar' });
     wrap.setAttribute('role', 'img');
     wrap.setAttribute(
       'aria-label',
@@ -97,7 +92,7 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
     for (const k of ['done', 'late', 'inProgress', 'blocked', 'notStarted'] as Bucket[]) {
       const v = val(s[k]);
       if (v <= 0 || total <= 0) continue;
-      const seg = el('span', `sprint-seg sprint-seg-${k}`);
+      const seg = h('span', { class: `sprint-seg sprint-seg-${k}` });
       seg.style.setProperty('--w', `${(v / total) * 100}%`);
       wrap.append(seg);
     }
@@ -107,7 +102,7 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
   function render(): void {
     root.replaceChildren();
     if (chosen === null) {
-      root.append(el('p', 'sprint-empty', 'No iterations in this project.'));
+      root.append(h('p', { class: 'sprint-empty' }, 'No iterations in this project.'));
       return;
     }
     const cur: number = chosen;
@@ -116,22 +111,22 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
     const finish = col.finish;
 
     // Header.
-    const head = el('div', 'sprint-head');
+    const head = h('div', { class: 'sprint-head' });
     const pos = sprints.indexOf(chosen);
-    const prev = el('button', 'sprint-nav', '‹');
+    const prev = h('button', { class: 'sprint-nav' }, '‹');
     prev.type = 'button';
     prev.title = 'Previous sprint';
     prev.setAttribute('aria-label', 'Previous sprint');
     prev.disabled = pos <= 0;
-    const next = el('button', 'sprint-nav', '›');
+    const next = h('button', { class: 'sprint-nav' }, '›');
     next.type = 'button';
     next.title = 'Next sprint';
     next.setAttribute('aria-label', 'Next sprint');
     next.disabled = pos < 0 || pos >= sprints.length - 1;
-    const sel = el('select', 'sprint-select');
+    const sel = h('select', { class: 'sprint-select' });
     sel.setAttribute('aria-label', 'Sprint');
     for (const i of sprints) {
-      const o = el('option', undefined, model.columns[i]?.name ?? '');
+      const o = h('option', {}, model.columns[i]?.name ?? '');
       o.value = String(i);
       o.selected = i === chosen;
       sel.append(o);
@@ -143,31 +138,31 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
     prev.addEventListener('click', () => go(sprints[pos - 1] ?? chosen ?? 0));
     next.addEventListener('click', () => go(sprints[pos + 1] ?? chosen ?? 0));
     sel.addEventListener('change', () => go(Number(sel.value)));
-    const range = [col.start, col.finish].map((d) => (d ? d.slice(0, 10) : '?')).join(' to ');
+    const range = [col.start, col.finish].map((d) => isoDay(d, '?')).join(' to ');
     const finished = isFinished(col, ctx.asOf);
     head.append(
       prev,
       sel,
       next,
-      el('span', 'sprint-range', col.start || col.finish ? range : 'no dates'),
-      el('span', 'sprint-status', finished ? 'finished' : ''),
+      h('span', { class: 'sprint-range' }, col.start || col.finish ? range : 'no dates'),
+      h('span', { class: 'sprint-status' }, finished ? 'finished' : ''),
     );
     root.append(head);
 
     const items = cardsIn(chosen);
     const sum = summarize(items, finish, profile);
     if (items.length === 0) {
-      root.append(el('p', 'sprint-empty', 'No cards in this sprint (with the current filters).'));
+      root.append(h('p', { class: 'sprint-empty' }, 'No cards in this sprint (with the current filters).'));
     }
 
     // Tiles.
     const com = committed(sum);
-    const tiles = el('div', 'sprint-tiles');
+    const tiles = h('div', { class: 'sprint-tiles' });
     const tile = (label: string, a: Amount, cls: string): void => {
-      const t = el('div', `sprint-tile ${cls}`);
-      t.append(el('div', 'sprint-tile-n', fmt(val(a))), el('div', 'sprint-tile-l', label));
+      const t = h('div', { class: `sprint-tile ${cls}` });
+      t.append(h('div', { class: 'sprint-tile-n' }, fmt(val(a))), h('div', { class: 'sprint-tile-l' }, label));
       const sub = usePoints ? `${a.count} items` : '';
-      if (sub) t.append(el('div', 'sprint-tile-sub', sub));
+      if (sub) t.append(h('div', { class: 'sprint-tile-sub' }, sub));
       tiles.append(t);
     };
     tile('Committed', com, 'sprint-tile-committed');
@@ -175,24 +170,24 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
     root.append(tiles);
 
     // Groups.
-    const gsec = el('section', 'sprint-section');
-    gsec.append(el('h3', undefined, 'By group'));
+    const gsec = h('section', { class: 'sprint-section' });
+    gsec.append(h('h3', {}, 'By group'));
     model.groups.forEach((g, gi) => {
       const gi_items = cardsIn(cur, gi);
       if (gi_items.length === 0) return;
       const gs = summarize(gi_items, finish, profile);
       const key = g.item?.id ?? null;
       const open = expanded.has(key);
-      const row = el('div', 'sprint-group');
-      const btn = el('button', 'sprint-group-head');
+      const row = h('div', { class: 'sprint-group' });
+      const btn = h('button', { class: 'sprint-group-head' });
       btn.type = 'button';
       btn.setAttribute('aria-expanded', String(open));
       const gc = committed(gs);
       btn.append(
-        el('span', 'sprint-caret', open ? '▾' : '▸'),
-        el('span', 'sprint-group-name', g.item ? `#${g.item.id} ${g.item.title}` : 'Ungrouped'),
+        h('span', { class: 'sprint-caret' }, open ? '▾' : '▸'),
+        h('span', { class: 'sprint-group-name' }, g.item ? `#${g.item.id} ${g.item.title}` : 'Ungrouped'),
         bar(gs),
-        el('span', 'sprint-group-n', `${fmt(val(gs.done) + val(gs.late))} / ${fmt(val(gc))} ${unit}`),
+        h('span', { class: 'sprint-group-n' }, `${fmt(val(gs.done) + val(gs.late))} / ${fmt(val(gc))} ${unit}`),
       );
       btn.addEventListener('click', () => {
         if (expanded.has(key)) expanded.delete(key);
@@ -201,7 +196,7 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
       });
       row.append(btn);
       if (open) {
-        const list = el('div', 'sprint-list');
+        const list = h('div', { class: 'sprint-list' });
         for (const it of gi_items) list.append(itemRow(it, finish));
         row.append(list);
       }
@@ -215,11 +210,11 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
         const b = classify(it, finish, profile);
         return b !== 'done' && b !== 'late' && b !== 'removed';
       });
-      const csec = el('section', 'sprint-section');
+      const csec = h('section', { class: 'sprint-section' });
       const total = carry.reduce((n, it) => n + (usePoints ? (it.points ?? 0) : 1), 0);
-      csec.append(el('h3', undefined, `Carried over (${carry.length} items, ${fmt(total)} ${unit})`));
-      if (carry.length === 0) csec.append(el('p', 'sprint-muted', 'Nothing left open.'));
-      const list = el('div', 'sprint-list');
+      csec.append(h('h3', {}, `Carried over (${carry.length} items, ${fmt(total)} ${unit})`));
+      if (carry.length === 0) csec.append(h('p', { class: 'sprint-muted' }, 'Nothing left open.'));
+      const list = h('div', { class: 'sprint-list' });
       for (const it of carry) list.append(itemRow(it, finish));
       csec.append(list);
       root.append(csec);
@@ -229,19 +224,23 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
     const perSprint = new Map<number, Summary>();
     for (const i of sprints) perSprint.set(i, summarize(cardsIn(i), model.columns[i]?.finish ?? null, profile));
     const vel = velocities(model.columns, perSprint, ctx.asOf, cur, usePoints);
-    const vsec = el('section', 'sprint-section sprint-velocity');
-    vsec.append(el('h3', undefined, 'Velocity'));
+    const vsec = h('section', { class: 'sprint-section sprint-velocity' });
+    vsec.append(h('h3', {}, 'Velocity'));
     if (vel.length === 0) {
-      vsec.append(el('p', 'sprint-muted', 'No finished sprints yet.'));
+      vsec.append(h('p', { class: 'sprint-muted' }, 'No finished sprints yet.'));
     } else {
       const max = Math.max(1, ...vel.map((v) => v.value));
-      const strip = el('div', 'sprint-vel');
+      const strip = h('div', { class: 'sprint-vel' });
       for (const v of vel) {
-        const c = el('div', 'sprint-vel-col');
+        const c = h('div', { class: 'sprint-vel-col' });
         c.title = `${v.name}: ${fmt(v.value)} ${unit} done`;
-        const b = el('span', 'sprint-vel-bar');
+        const b = h('span', { class: 'sprint-vel-bar' });
         b.style.setProperty('--h', `${(v.value / max) * 100}%`);
-        c.append(el('span', 'sprint-vel-v', fmt(v.value)), b, el('span', 'sprint-vel-name', v.name));
+        c.append(
+          h('span', { class: 'sprint-vel-v' }, fmt(v.value)),
+          b,
+          h('span', { class: 'sprint-vel-name' }, v.name),
+        );
         strip.append(c);
       }
       vsec.append(strip);
@@ -252,7 +251,7 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
       const c = model.columns[idx];
       if (!c) return;
       const planned = val(committed(perSprint.get(idx) ?? summarize([], null, profile)));
-      const line = el('p', 'sprint-plan');
+      const line = h('p', { class: 'sprint-plan' });
       if (avg === null) {
         line.textContent = `${label} ${c.name}: planned ${fmt(planned)} ${unit} (no finished sprints to compare)`;
       } else {

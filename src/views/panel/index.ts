@@ -3,43 +3,36 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { chain, isBlocked, isDone, isLate, isReady } from '../../domain/workspace';
 import type { ViewActions, ViewContext } from '../contract';
 import { hexColor } from '../shared/helpers';
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-}
+import { h } from '../shared/dom';
+import { isoDay, waveLabel } from '../shared/format';
 
 function button(cls: string, text: string, onClick: () => void): HTMLButtonElement {
-  const b = el('button', cls, text);
+  const b = h('button', { class: cls }, text);
   b.type = 'button';
   b.addEventListener('click', onClick);
   return b;
 }
 
 function row(dl: HTMLElement, label: string, value: Node | string): void {
-  const dd = el('dd');
+  const dd = h('dd');
   dd.append(value);
-  dl.append(el('dt', undefined, label), dd);
+  dl.append(h('dt', {}, label), dd);
 }
 
-const day = (iso: string): string => iso.slice(0, 10);
-
 function linkList(title: string, ids: number[], ctx: ViewContext, actions: ViewActions): HTMLElement {
-  const section = el('section', 'panel-links');
-  section.append(el('h3', undefined, title));
+  const section = h('section', { class: 'panel-links' });
+  section.append(h('h3', {}, title));
   if (ids.length === 0) {
-    section.append(el('p', 'panel-muted', 'None'));
+    section.append(h('p', { class: 'panel-muted' }, 'None'));
     return section;
   }
-  const ul = el('ul');
+  const ul = h('ul');
   for (const other of ids) {
     const it = ctx.byId.get(other);
-    const li = el('li');
-    if (it && isDone(it)) li.append(el('span', 'panel-done', '✓ '));
+    const li = h('li');
+    if (it && isDone(it)) li.append(h('span', { class: 'panel-done' }, '✓ '));
     li.append(button('panel-link', `#${other}`, () => actions.select(other)));
-    li.append(el('span', 'panel-link-title', it ? ` ${it.title}` : ''));
+    li.append(h('span', { class: 'panel-link-title' }, it ? ` ${it.title}` : ''));
     ul.append(li);
   }
   section.append(ul);
@@ -57,28 +50,28 @@ export function renderPanel(container: HTMLElement, ctx: ViewContext, id: number
   container.classList.add('panel');
   container.setAttribute('aria-label', 'Work item details');
 
-  const head = el('div', 'panel-head');
+  const head = h('div', { class: 'panel-head' });
   const idBtn = button('panel-id', `#${id}`, () => actions.openItem(id));
   idBtn.title = 'Open in browser';
   const close = button('panel-close', '×', () => actions.select(null));
   close.setAttribute('aria-label', 'Close details');
   head.append(idBtn, close);
-  container.append(head, el('h2', 'panel-title', item.title));
+  container.append(head, h('h2', { class: 'panel-title' }, item.title));
 
-  const dl = el('dl', 'panel-fields');
+  const dl = h('dl', { class: 'panel-fields' });
 
-  const typeCell = el('span', 'panel-type');
+  const typeCell = h('span', { class: 'panel-type' });
   const typeDef = ctx.profile.types.find((t) => t.name === item.item_type);
   const hex = typeDef ? hexColor(typeDef.color) : null;
   if (hex) {
-    const sw = el('span', 'panel-swatch');
+    const sw = h('span', { class: 'panel-swatch' });
     sw.style.setProperty('--swatch', hex);
     typeCell.append(sw);
   }
-  typeCell.append(el('span', undefined, item.item_type));
+  typeCell.append(h('span', {}, item.item_type));
   row(dl, 'Type', typeCell);
 
-  row(dl, 'State', el('span', `panel-state s-${item.state_category}`, item.state));
+  row(dl, 'State', h('span', { class: `panel-state s-${item.state_category}` }, item.state));
 
   if (item.parent !== null) {
     const parentId = item.parent;
@@ -107,17 +100,21 @@ export function renderPanel(container: HTMLElement, ctx: ViewContext, id: number
   if (item.external_owner) row(dl, 'External owner', item.external_owner);
   if (item.target) {
     const late = isLate(item, ctx.asOf);
-    row(dl, 'Target', late ? el('span', 'panel-overdue', `${day(item.target)} (overdue)`) : day(item.target));
+    row(
+      dl,
+      'Target',
+      late ? h('span', { class: 'panel-overdue' }, `${isoDay(item.target)} (overdue)`) : isoDay(item.target),
+    );
   }
-  if (item.changed) row(dl, 'Changed', day(item.changed));
-  if (item.state_changed) row(dl, 'State changed', day(item.state_changed));
-  if (item.closed) row(dl, 'Closed', day(item.closed));
+  if (item.changed) row(dl, 'Changed', isoDay(item.changed));
+  if (item.state_changed) row(dl, 'State changed', isoDay(item.state_changed));
+  if (item.closed) row(dl, 'Closed', isoDay(item.closed));
 
   const waves = ctx.model.waves;
   if (waves) {
     const w = waves.get(id);
     const inCycle = ctx.model.cycles.some((c) => c.includes(id));
-    row(dl, 'Wave', inCycle ? 'Cycle' : w !== undefined ? `W${w + 1}` : 'After cycle');
+    row(dl, 'Wave', waveLabel({ wave: inCycle ? null : (w ?? null), inCycle }));
   }
   if (item.tags.length > 0) row(dl, 'Tags', item.tags.join(', '));
 
@@ -133,5 +130,7 @@ export function renderPanel(container: HTMLElement, ctx: ViewContext, id: number
   container.append(linkList('Blocks', ctx.links.after.get(id) ?? [], ctx, actions));
 
   const c = chain(id, ctx.links);
-  container.append(el('p', 'panel-muted', `Full chain: ${c.upstream.size} upstream, ${c.downstream.size} downstream.`));
+  container.append(
+    h('p', { class: 'panel-muted' }, `Full chain: ${c.upstream.size} upstream, ${c.downstream.size} downstream.`),
+  );
 }

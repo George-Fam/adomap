@@ -2,7 +2,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, type MapColumn } from '../../domain/mapModel';
 import { columnEnd, currentIndex, isFinished, time } from '../../domain/sprints';
-import { isBlocked, isDependencyItem, isDone, isLate, tally } from '../../domain/workspace';
+import { descendantsIn, isBlocked, isDependencyItem, isDone, isLate, tally } from '../../domain/workspace';
 
 export interface RoadmapCard {
   /** First and last column of the work, or null when nothing is planned. */
@@ -18,31 +18,6 @@ export interface RoadmapCard {
   openDeps: number;
   /** Column holding the target and the 0..1 position inside it; null when there is no target. */
   target: { column: number; frac: number; late: boolean } | null;
-}
-
-export function childrenIndex(items: Iterable<WorkItem>): Map<number, WorkItem[]> {
-  const kids = new Map<number, WorkItem[]>();
-  for (const it of items) {
-    if (it.parent === null) continue;
-    const l = kids.get(it.parent);
-    if (l) l.push(it);
-    else kids.set(it.parent, [it]);
-  }
-  return kids;
-}
-
-function subtree(id: number, kids: Map<number, WorkItem[]>): WorkItem[] {
-  const out: WorkItem[] = [];
-  const seen = new Set<number>([id]);
-  const stack = [...(kids.get(id) ?? [])];
-  while (stack.length > 0) {
-    const it = stack.pop() as WorkItem;
-    if (seen.has(it.id)) continue;
-    seen.add(it.id);
-    out.push(it);
-    stack.push(...(kids.get(it.id) ?? []));
-  }
-  return out;
 }
 
 /** Column containing `iso` by dates and the position in it; null when no column has dates around it. */
@@ -66,7 +41,7 @@ export function computeCard(
   profile: Profile,
   asOf: string,
 ): RoadmapCard {
-  const below = subtree(card.id, kids);
+  const below = descendantsIn(card.id, kids);
   const work = below.length > 0 ? below : [card];
   const columnOf = columnIndex(columns);
 

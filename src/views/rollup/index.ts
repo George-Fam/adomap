@@ -1,9 +1,9 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { isDone, isLate } from '../../domain/workspace';
+import { childrenIndex, isDone, isLate } from '../../domain/workspace';
 import '../../styles/rollup.css';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import { h } from '../shared/dom';
-import { childrenMap, columnLookup, descendantsOf, forecast, summarize, type Summary } from './model';
+import { columnLookup, descendantsOf, forecast, summarize, type Summary } from './model';
 
 interface CardInfo {
   desc: WorkItem[];
@@ -13,7 +13,7 @@ interface CardInfo {
 
 export function renderRollup(container: HTMLElement, ctx: ViewContext, actions: ViewActions): ContentView {
   const { model, profile, asOf } = ctx;
-  const kids = childrenMap(ctx.byId.values());
+  const kids = childrenIndex(ctx.byId.values());
   const columnOf = columnLookup(model.columns);
   const unplannedIdx = model.columns.length - 1;
   const flat = model.groupLevel === model.cardLevel;

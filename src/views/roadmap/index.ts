@@ -1,29 +1,17 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapColumn } from '../../domain/mapModel';
-import { isDone } from '../../domain/workspace';
+import { childrenIndex, isDone } from '../../domain/workspace';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
-import { childrenIndex, columnTiming, computeCard, type RoadmapCard } from './model';
+import { columnTiming, computeCard, type RoadmapCard } from './model';
+import { h } from '../shared/dom';
+import { shortDate } from '../shared/format';
+import { dragToPan } from '../shared/pan';
 
 const BASE_COL = 150;
 const LABEL_W = 260;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-}
-
-function shortDate(iso: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? ''
-    : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
-}
 
 function place(e: HTMLElement, first: number, last: number): void {
   e.style.setProperty('grid-column', `${first + 2} / ${last + 3}`);
@@ -39,12 +27,12 @@ interface Row {
 export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions: ViewActions): ContentView {
   container.replaceChildren();
   const { model, profile, asOf } = ctx;
-  const root = el('div', 'rm-root');
+  const root = h('div', { class: 'rm-root' });
   container.append(root);
 
   const cardCount = model.groups.reduce((n, g) => n + g.cells.reduce((k, c) => k + c.length, 0), 0);
   if (cardCount === 0) {
-    root.append(el('p', 'rm-empty', 'No cards at these levels with the current profile.'));
+    root.append(h('p', { class: 'rm-empty' }, 'No cards at these levels with the current profile.'));
     return { setFilter: () => undefined, setSelected: () => undefined, destroy: () => undefined };
   }
 
@@ -58,15 +46,15 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
   let visible: (id: number) => boolean = () => true;
   let selectedId: number | null = null;
 
-  const bar = el('div', 'rm-toolbar');
-  const doneLabel = el('label', 'rm-check');
-  const doneBox = el('input');
+  const bar = h('div', { class: 'rm-toolbar' });
+  const doneLabel = h('label', { class: 'rm-check' });
+  const doneBox = h('input');
   doneBox.type = 'checkbox';
   doneLabel.append(doneBox, document.createTextNode(' Show done'));
-  const count = el('span', 'rm-count');
-  const zoomBox = el('div', 'rm-zoom');
+  const count = h('span', { class: 'rm-count' });
+  const zoomBox = h('div', { class: 'rm-zoom' });
   const mkBtn = (text: string, label: string): HTMLButtonElement => {
-    const b = el('button', 'rm-btn', text);
+    const b = h('button', { class: 'rm-btn' }, text);
     b.type = 'button';
     b.setAttribute('aria-label', label);
     return b;
@@ -77,11 +65,11 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
   zoomBox.append(out, fit, inn);
   bar.append(doneLabel, count, zoomBox);
 
-  const scroll = el('div', 'rm-scroll');
+  const scroll = h('div', { class: 'rm-scroll' });
   scroll.tabIndex = 0;
   scroll.setAttribute('aria-label', 'Roadmap');
   root.append(bar, scroll);
-  const grid = el('div', 'rm-grid');
+  const grid = h('div', { class: 'rm-grid' });
   scroll.append(grid);
   grid.style.setProperty('--rm-n', String(n));
   grid.style.setProperty('--rm-label', `${LABEL_W}px`);
@@ -95,15 +83,15 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
   applyWidth(BASE_COL);
 
   // Header row.
-  const head = el('div', 'rm-row rm-headrow');
-  head.append(el('div', 'rm-label rm-headcell', 'Feature'));
+  const head = h('div', { class: 'rm-row rm-headrow' });
+  head.append(h('div', { class: 'rm-label rm-headcell' }, 'Feature'));
   cols.forEach((c, i) => {
-    const h = el('div', `rm-headcell rm-${columnTiming(cols, i, asOf)}`);
-    h.append(el('div', 'rm-colname', c.name));
+    const cell = h('div', { class: `rm-headcell rm-${columnTiming(cols, i, asOf)}` });
+    cell.append(h('div', { class: 'rm-colname' }, c.name));
     const dates = [shortDate(c.start), shortDate(c.finish)].filter((s) => s !== '').join(' - ');
-    if (dates) h.append(el('div', 'rm-coldates', dates));
-    h.title = c.name + (dates ? ` (${dates})` : '');
-    head.append(h);
+    if (dates) cell.append(h('div', { class: 'rm-coldates' }, dates));
+    cell.title = c.name + (dates ? ` (${dates})` : '');
+    head.append(cell);
   });
   grid.append(head);
 
@@ -112,13 +100,13 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
   const groups: Array<{ el: HTMLElement; progress: HTMLElement; rows: Row[] }> = [];
 
   model.groups.forEach((g, gi) => {
-    const gh = el('div', 'rm-grouprow');
+    const gh = h('div', { class: 'rm-grouprow' });
     const title = g.item ? g.item.title : 'Ungrouped';
-    const gt = el('span', 'rm-grouptitle', title);
+    const gt = h('span', { class: 'rm-grouptitle' }, title);
     gt.title = title;
     gh.append(gt);
-    if (g.item) gh.append(el('span', 'rm-id', `#${g.item.id}`));
-    const progress = el('span', 'rm-groupprogress');
+    if (g.item) gh.append(h('span', { class: 'rm-id' }, `#${g.item.id}`));
+    const progress = h('span', { class: 'rm-groupprogress' });
     gh.append(progress);
     grid.append(gh);
     const mine: Row[] = [];
@@ -136,16 +124,16 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
   });
 
   function buildRow(card: WorkItem, d: RoadmapCard, group: number): Row {
-    const r = el('div', 'rm-row rm-card');
-    const label = el('div', 'rm-label');
-    const t = el('button', 'rm-title', card.title);
+    const r = h('div', { class: 'rm-row rm-card' });
+    const label = h('div', { class: 'rm-label' });
+    const t = h('button', { class: 'rm-title' }, card.title);
     t.type = 'button';
     t.title = card.title;
     t.addEventListener('click', () => actions.select(card.id));
     label.append(t);
     r.append(label);
     cols.forEach((_c, i) =>
-      r.append(el('div', `rm-cell rm-${columnTiming(cols, i, asOf)}${i === n - 1 ? ' rm-last' : ''}`)),
+      r.append(h('div', { class: `rm-cell rm-${columnTiming(cols, i, asOf)}${i === n - 1 ? ' rm-last' : ''}` })),
     );
 
     const pctText = `${Math.round(d.pct * 100)}%`;
@@ -154,35 +142,35 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
       (d.blocked > 0 ? `, ${d.blocked} blocked` : '') +
       (d.openDeps > 0 ? `, ${d.openDeps} open external dependencies` : '');
     if (d.span) {
-      const b = el('button', 'rm-bar');
+      const b = h('button', { class: 'rm-bar' });
       b.type = 'button';
       b.dataset['cat'] = card.state_category;
       b.style.setProperty('--rm-pct', `${(d.pct * 100).toFixed(1)}%`);
       place(b, d.span.first, d.span.last);
       b.title = summary;
       b.setAttribute('aria-label', summary);
-      b.append(el('span', 'rm-fill'));
-      const marks = el('span', 'rm-marks');
-      if (d.blocked > 0) marks.append(el('span', 'rm-mark rm-blocked', `⛔ ${d.blocked}`));
-      if (d.openDeps > 0) marks.append(el('span', 'rm-mark rm-dep', `⇄ ${d.openDeps}`));
-      marks.append(el('span', 'rm-pct', pctText));
+      b.append(h('span', { class: 'rm-fill' }));
+      const marks = h('span', { class: 'rm-marks' });
+      if (d.blocked > 0) marks.append(h('span', { class: 'rm-mark rm-blocked' }, `⛔ ${d.blocked}`));
+      if (d.openDeps > 0) marks.append(h('span', { class: 'rm-mark rm-dep' }, `⇄ ${d.openDeps}`));
+      marks.append(h('span', { class: 'rm-pct' }, pctText));
       b.append(marks);
       b.addEventListener('click', () => actions.select(card.id));
       r.append(b);
     }
     if (d.openUnplanned > 0) {
-      const h = el('button', 'rm-hatch');
-      h.type = 'button';
-      place(h, n - 1, n - 1);
+      const hatch = h('button', { class: 'rm-hatch' });
+      hatch.type = 'button';
+      place(hatch, n - 1, n - 1);
       const txt = `${d.openUnplanned} open item${d.openUnplanned === 1 ? '' : 's'} without an iteration`;
-      h.title = txt;
-      h.setAttribute('aria-label', `${card.title}: ${txt}`);
-      h.textContent = String(d.openUnplanned);
-      h.addEventListener('click', () => actions.select(card.id));
-      r.append(h);
+      hatch.title = txt;
+      hatch.setAttribute('aria-label', `${card.title}: ${txt}`);
+      hatch.textContent = String(d.openUnplanned);
+      hatch.addEventListener('click', () => actions.select(card.id));
+      r.append(hatch);
     }
     if (d.target) {
-      const tick = el('span', `rm-target${d.target.late ? ' rm-late' : ''}`);
+      const tick = h('span', { class: `rm-target${d.target.late ? ' rm-late' : ''}` });
       place(tick, d.target.column, d.target.column);
       tick.style.setProperty('--rm-at', `${(Math.min(1, Math.max(0, d.target.frac)) * 100).toFixed(1)}%`);
       tick.title = `Target ${shortDate(card.target)}${d.target.late ? ' (late)' : ''}`;
@@ -227,46 +215,17 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
   fit.addEventListener('click', () => applyWidth((scroll.clientWidth - LABEL_W - 2) / n));
 
   // Drag to pan, ctrl+wheel to zoom.
-  let drag: { x: number; y: number; left: number; top: number; id: number; moved: boolean } | null = null;
-  const onDown = (e: PointerEvent): void => {
-    if (e.button !== 0 || (e.target as Element).closest('button, input, label')) return;
-    drag = {
-      x: e.clientX,
-      y: e.clientY,
-      left: scroll.scrollLeft,
-      top: scroll.scrollTop,
-      id: e.pointerId,
-      moved: false,
-    };
-  };
-  const onMove = (e: PointerEvent): void => {
-    if (!drag || e.pointerId !== drag.id) return;
-    const dx = e.clientX - drag.x;
-    const dy = e.clientY - drag.y;
-    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
-    if (!drag.moved) {
-      drag.moved = true;
-      scroll.setPointerCapture(e.pointerId);
-      scroll.classList.add('rm-panning');
-    }
-    scroll.scrollLeft = drag.left - dx;
-    scroll.scrollTop = drag.top - dy;
-  };
-  const onUp = (e: PointerEvent): void => {
-    if (!drag || e.pointerId !== drag.id) return;
-    if (drag.moved && scroll.hasPointerCapture(e.pointerId)) scroll.releasePointerCapture(e.pointerId);
-    scroll.classList.remove('rm-panning');
-    drag = null;
-  };
+  const stopPan = dragToPan(scroll, scroll, {
+    activeClass: 'rm-panning',
+    ignore: 'button, input, label',
+    threshold: 4,
+    capture: 'move',
+  });
   const onWheel = (e: WheelEvent): void => {
     if (!e.ctrlKey) return;
     e.preventDefault();
     zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1);
   };
-  scroll.addEventListener('pointerdown', onDown);
-  scroll.addEventListener('pointermove', onMove);
-  scroll.addEventListener('pointerup', onUp);
-  scroll.addEventListener('pointercancel', onUp);
   scroll.addEventListener('wheel', onWheel, { passive: false });
 
   return {
@@ -283,10 +242,7 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
       if (!r.el.hidden) r.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     },
     destroy() {
-      scroll.removeEventListener('pointerdown', onDown);
-      scroll.removeEventListener('pointermove', onMove);
-      scroll.removeEventListener('pointerup', onUp);
-      scroll.removeEventListener('pointercancel', onUp);
+      stopPan();
       scroll.removeEventListener('wheel', onWheel);
     },
   };

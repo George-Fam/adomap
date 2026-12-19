@@ -63,9 +63,14 @@ export interface Links {
 }
 
 export function links(model: MapModel): Links {
+  return linksOf(model.edges);
+}
+
+/** `links` from bare `[predecessor, successor]` pairs. */
+export function linksOf(edges: ReadonlyArray<readonly [number, number]>): Links {
   const before = new Map<number, number[]>();
   const after = new Map<number, number[]>();
-  for (const [p, s] of model.edges) {
+  for (const [p, s] of edges) {
     after.set(p, [...(after.get(p) ?? []), s]);
     before.set(s, [...(before.get(s) ?? []), p]);
   }
@@ -176,10 +181,20 @@ export function isLate(it: WorkItem, asOf: string): boolean {
   return !Number.isNaN(t) && !Number.isNaN(now) && t < now;
 }
 
-/** Every descendant of `id` (children, grandchildren...), from the parent links. */
-export function descendants(id: number, items: readonly WorkItem[]): WorkItem[] {
+/** Direct children of each item, by parent id, in the order of `items`. */
+export function childrenIndex(items: Iterable<WorkItem>): Map<number, WorkItem[]> {
   const kids = new Map<number, WorkItem[]>();
-  for (const it of items) if (it.parent !== null) kids.set(it.parent, [...(kids.get(it.parent) ?? []), it]);
+  for (const it of items) {
+    if (it.parent === null) continue;
+    const list = kids.get(it.parent);
+    if (list) list.push(it);
+    else kids.set(it.parent, [it]);
+  }
+  return kids;
+}
+
+/** Every descendant of `id` (children, grandchildren...) from a children index. Tolerant of loops. */
+export function descendantsIn(id: number, kids: ReadonlyMap<number, WorkItem[]>): WorkItem[] {
   const out: WorkItem[] = [];
   const seen = new Set<number>([id]);
   const stack = [...(kids.get(id) ?? [])];
@@ -191,4 +206,9 @@ export function descendants(id: number, items: readonly WorkItem[]): WorkItem[] 
     stack.push(...(kids.get(it.id) ?? []));
   }
   return out;
+}
+
+/** Every descendant of `id` (children, grandchildren...), from the parent links. */
+export function descendants(id: number, items: readonly WorkItem[]): WorkItem[] {
+  return descendantsIn(id, childrenIndex(items));
 }
