@@ -256,6 +256,18 @@ fn desktop_settings() -> Result<(FileStore, Settings), AppError> {
 /// keyring key is the one the app would use: HTTPS, a personal access token, the default
 /// `api-version`.
 fn cli_connection(c: &CliConnection) -> Result<Connection, AppError> {
+    // The app's message would point to its "Allow plain HTTP" setting, which the command line
+    // does not have.
+    if c.server_url
+        .trim()
+        .to_ascii_lowercase()
+        .starts_with("http://")
+    {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "adomap-cli needs an https:// server address.",
+        ));
+    }
     Ok(Connection {
         server_url: validate_server_url(&c.server_url, false)?,
         collection: validate_segment(&c.collection, "collection")?,
@@ -447,22 +459,58 @@ async fn check_token(
     let transport = HttpTransport::new(&Target::collection(connection), auth.as_ref())?;
     match project {
         Some(p) => discovery::project_info(&transport, p).await.map(|_| ()),
-        None => transport
-            .get(&Scope::Collection, "projects", &[("$top", "1")])
-            .await
-            .map(|_| ()),
+        None => {
+            let body = transport
+                .get(&Scope::Collection, "projects", &[("$top", "1")])
+                .await?;
+            if is_project_list(&body) {
+                Ok(())
+            } else {
+                Err(AppError::new(
+                    ErrorCode::Server,
+                    "The server's answer is not a list of projects: check the server address and collection.",
+                ))
+            }
+        }
     }
 }
 
-/// `logout`: deletes the connection's token from the keyring (the app's entry for it too).
+/// Whether `body` is a project list as Azure DevOps answers it: `{"count": n, "value": [...]}`.
+fn is_project_list(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| {
+        v.get("count").is_some_and(serde_json::Value::is_u64)
+            && v.get("value").is_some_and(serde_json::Value::is_array)
+    })
+}
+
+/// `logout`: deletes the connection's token from the keyring (the app's entry for it too), and
+/// a token saved by adomap 0.3 that the app would still use for it
+/// (`Settings::legacy_keyring_account`, kept while the app's connection is this one). With
+/// `--server`, the app's settings are read (only) to find that entry.
 fn logout(a: &ConnectionArgs) -> Result<(), AppError> {
-    let connection = match &a.server {
-        Some(c) => cli_connection(c)?,
-        None => desktop_settings()?.1.connection,
+    let (connection, settings) = match &a.server {
+        Some(c) => (cli_connection(c)?, desktop_settings().ok().map(|(_, s)| s)),
+        None => {
+            let (_, s) = desktop_settings()?;
+            (s.connection.clone(), Some(s))
+        }
     };
+    let legacy = settings
+        .filter(|s| s.connection.token_key() == connection.token_key())
+        .and_then(|s| s.legacy_keyring_account);
     let place = redact(&connection.token_key());
-    KeyringSecretStore.delete(&connection.token_key())?;
-    eprintln!("adomap-cli: token deleted from the system keyring for {place}.");
+    let mut deleted = false;
+    for key in std::iter::once(connection.token_key()).chain(legacy) {
+        if KeyringSecretStore.get(&key)?.is_some() {
+            KeyringSecretStore.delete(&key)?;
+            deleted = true;
+        }
+    }
+    if deleted {
+        eprintln!("adomap-cli: token deleted from the system keyring for {place}.");
+    } else {
+        eprintln!("adomap-cli: no token was saved for {place}.");
+    }
     Ok(())
 }
 

@@ -30,17 +30,20 @@ It never changes the app's files, so it is safe while the app runs. It writes no
 It reads the keyring only, with two exceptions, both asked for by name:
 
 - `adomap-cli login` saves a token in the keyring.
-- `adomap-cli logout` deletes it.
+- `adomap-cli logout` deletes the connection's token, and a token of adomap 0.3 the app would still use for it.
 
 Without `--refresh` it reads only the app's files: no keyring, no request.
 
 ### The team's shared profile
 
-When no local profile resolves for the project, `snapshot --refresh` uses the profile the team shares in the web extension. The extension keeps its profiles in Azure DevOps extension data. The CLI reads them with three `GET` requests, after the project lookup:
+When no local profile resolves for the project, `snapshot --refresh` uses the profile the team shares in the web extension. The extension keeps its profiles in Azure DevOps extension data. The CLI reads them with `GET` requests, after the project lookup:
 
 - `adomap-settings/collection`: the collection default and the default of each process.
 - `adomap-projects/<project id>`: the profile pinned on the project, and its process.
 - `adomap-process-profiles`: the shared profiles.
+- Only for a project without a document in `adomap-projects`: `adomap-profiles/profile-<project id>`, where extension versions before 0.4 kept the project's profile. The hub moves it on the project's next load; until then the CLI uses it as the project's pinned profile (id `legacy-project-profile`), with its overlay, without moving it.
+
+A profile still in format 1 is upgraded as the extension does: its WIQL filter becomes the project's overlay.
 
 They are documents of the extension `GeorgeFam.ado-map`, at the collection scope, under `{collection}/_apis/ExtensionManagement/InstalledExtensions/...`. The project's profile is resolved as in the app and the extension: pinned, else its process's default, else the collection default. `profile_source` says which. A project tracked in the app keeps its own overlay. A local profile always wins over a shared one.
 
@@ -50,49 +53,12 @@ The token must be allowed to read extension data (scope **Extension data: read**
 
 ```text
 adomap-cli snapshot [--project <name or id>] [--refresh]
-adomap-cli snapshot --server <url> --collection <name> [--ca-file <pem>] --project <name or id>
+adomap-cli snapshot --server <url> --collection <name> [--ca-file <pem>] --project <name or id> [--team <name>]
 ```
 
 - `--project`: a project tracked in the app, by name (any case) or id. Default: the project the app shows.
 - `--refresh`: fetch fresh data and print it. Without it, the last data the app fetched for that project is printed.
-- `--server`, `--collection`, `--ca-file`: see [Without the desktop app](#without-the-desktop-app).
-
-## `adomap-cli login` and `logout`
-
-```text
-adomap-cli login [--server <url> --collection <name> [--ca-file <pem>]] [--project <name or id>]
-adomap-cli logout [--server <url> --collection <name>]
-```
-
-`login` reads a personal access token from stdin, checks it with one read-only request, and saves it in the system keyring. It saves nothing if the check fails.
-
-- The token comes from stdin only, never from an argument or an environment variable. Typed at a terminal, it is not echoed. Piped, the first line is read.
-- The check is the project lookup when a project is known (`--project`, else the project the app shows), else the first project of the collection.
-- The keyring entry is the one the app uses for that server and collection. A token saved with `login` is the app's token too, and the other way round.
-- Without `--server`, the app's connection is used. A connection that signs in with Windows needs no token: `login` refuses it.
-
-`logout` deletes that keyring entry. The app then has no token for that connection either.
-
-```sh
-# Linux, macOS: type the token (not echoed), or pipe it from a password manager.
-adomap-cli login --server https://tfs.example.com/tfs --collection DefaultCollection
-pass show adomap | adomap-cli login --server https://tfs.example.com/tfs --collection DefaultCollection
-```
-
-On Windows, typing the token is not supported yet: pipe it, for example `Get-Clipboard | adomap-cli login ...` in PowerShell.
-
-## Without the desktop app
-
-Give the connection on the command line each time: `--server` and `--collection`, and `--ca-file` for a server behind a private CA. The CLI then reads none of the app's files, and keeps no settings of its own: it writes no file at all.
-
-```sh
-adomap-cli login    --server https://tfs.example.com/tfs --collection DefaultCollection
-adomap-cli snapshot --server https://tfs.example.com/tfs --collection DefaultCollection --project Atlas
-```
-
-- The server must use HTTPS. Sign-in is by personal access token only.
-- `snapshot` needs `--project`, and always fetches fresh data (there is no cache). The profile and the overlay are the ones the team shares in the web extension ([The team's shared profile](#the-teams-shared-profile)). Without one, it fails with `no_profile`.
-- The project's default team is used.
+- `--server`, `--collection`, `--ca-file`, `--team`: see [Without the desktop app](#without-the-desktop-app).
 
 ### Output
 
@@ -124,7 +90,7 @@ One JSON object on stdout:
 One line on stderr, and exit code 1:
 
 ```text
-adomap-cli: error [no_token]: No access token saved for this server. Save one in the adomap app (Settings).
+adomap-cli: error [no_token]: No access token saved for this server. Save one in the adomap app (Settings), or run adomap-cli login.
 ```
 
 The word in brackets is the app's error code (`no_token`, `no_profile`, `not_found`, `auth`, `tls`, `network`, ...). A usage error exits with code 2 and prints the usage. No output ever holds a token, an `Authorization` header or a URL with credentials.
@@ -141,3 +107,43 @@ Common cases:
 | `no_profile` | Detect the process or load a preset in the app, or save a shared profile in the web extension's hub and run with `--refresh`. |
 | `no_token`, `auth` | Save a valid token in the app's settings, or run `adomap-cli login`. |
 | `forbidden` or `auth` from the shared profiles | Give the token the Extension data (read) scope. |
+| `not_found`: no team named ... | Use a team from the list in the message. |
+
+## `adomap-cli login` and `logout`
+
+```text
+adomap-cli login [--server <url> --collection <name> [--ca-file <pem>]] [--project <name or id>]
+adomap-cli logout [--server <url> --collection <name>]
+```
+
+`login` reads a personal access token from stdin, checks it with one read-only request, and saves it in the system keyring. It saves nothing if the check fails.
+
+- The token comes from stdin only, never from an argument or an environment variable. Typed at a terminal or a Windows console, it is not echoed. Piped, the first line is read.
+- Echo comes back after the prompt, also when it is interrupted (Ctrl-C) or the process is killed: on Linux and macOS a small `sh` watchdog restores the terminal, on Windows a console control handler restores the console. If the terminal still shows no typing, run `stty sane`.
+- The check is the project lookup when a project is known (`--project`, else the project the app shows), else the first project of the collection. An answer that is not a project list is refused (`server`).
+- The keyring entry is the one the app uses for that server and collection. A token saved with `login` is the app's token too, and the other way round.
+- Without `--server`, the app's connection is used. A connection that signs in with Windows needs no token: `login` refuses it.
+
+`logout` deletes that keyring entry. The app then has no token for that connection either. A token saved by adomap 0.3 that the app has not moved yet, and would still use for this connection, is deleted too. To find it with `--server`, `logout` reads the app's settings (only that). When there was no token, it says so and exits with 0.
+
+```sh
+# Linux, macOS: type the token (not echoed), or pipe it from a password manager.
+adomap-cli login --server https://tfs.example.com/tfs --collection DefaultCollection
+pass show adomap | adomap-cli login --server https://tfs.example.com/tfs --collection DefaultCollection
+```
+
+On Windows, type the token at the console (not echoed), or pipe it, for example `Get-Clipboard | adomap-cli login ...` in PowerShell.
+
+## Without the desktop app
+
+Give the connection on the command line each time: `--server` and `--collection`, and `--ca-file` for a server behind a private CA. The CLI then reads none of the app's files (except `logout`, above), and keeps no settings of its own: it writes no file at all.
+
+```sh
+adomap-cli login    --server https://tfs.example.com/tfs --collection DefaultCollection
+adomap-cli snapshot --server https://tfs.example.com/tfs --collection DefaultCollection --project Atlas
+```
+
+- The server must use HTTPS (an `http://` address is refused). Sign-in is by personal access token only.
+- `snapshot` needs `--project`, and always fetches fresh data (there is no cache). The profile and the overlay are the ones the team shares in the web extension ([The team's shared profile](#the-teams-shared-profile)). Without one, it fails with `no_profile`.
+- `--team <name>`: a team of the project, by name in any case, instead of its default team. An unknown team is an error (`not_found`) that lists the project's teams. It is printed as `project.team`. Today it changes nothing else in the snapshot: the levels come from the profile and the iterations from the project, as in the app's Refresh; the team matters for process detection, which the CLI does not run.
+- Without `--server`, the team saved in the app is used (`--team` is refused).

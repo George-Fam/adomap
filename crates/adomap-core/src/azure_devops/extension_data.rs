@@ -9,6 +9,12 @@
 //! - `SETTINGS_COLLECTION` / `SETTINGS_DOC_ID`: `default_profile_id` and `process_defaults`.
 //! - `PROJECTS_COLLECTION`: one document per project, its id the project GUID: `profile_id`
 //!   (the pin), `process_template_id` and `overlay`.
+//! - `LEGACY_COLLECTION` (before #83): one document per project, `profile-{GUID}`, holding its
+//!   profile and overlay. The hub moves it on the project's first load in the new layout; until
+//!   then the extension uses it as it is, and so does `read_shared` (read only, never moved).
+//!
+//! Profiles may still be in format 1: they are upgraded as the extension does (the WIQL filter
+//! of a format-1 profile becomes the project's overlay, `migrate::profile_from_v1`).
 //!
 //! The extension data API is a preview API: its `api-version` needs `-preview.1`
 //! (`data_api_version`). The caller builds a transport with that version.
@@ -17,6 +23,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::domain::error::{AppError, ErrorCode};
+use crate::domain::migrate::profile_from_v1;
 use crate::domain::profile::Profile;
 use crate::domain::settings::{encode_segment, is_valid_id, ProjectOverlay};
 
@@ -29,6 +36,10 @@ pub const PROFILES_COLLECTION: &str = "adomap-process-profiles";
 pub const PROJECTS_COLLECTION: &str = "adomap-projects";
 pub const SETTINGS_COLLECTION: &str = "adomap-settings";
 pub const SETTINGS_DOC_ID: &str = "collection";
+pub const LEGACY_COLLECTION: &str = "adomap-profiles";
+const LEGACY_PREFIX: &str = "profile-";
+/// Id given to a project's pre-#83 profile (which has none), pinned on it for this read.
+pub const LEGACY_PROFILE_ID: &str = "legacy-project-profile";
 
 /// What the extension shares for one project: the collection defaults, the project's
 /// document and every readable profile.
@@ -113,10 +124,9 @@ pub fn parse_defaults(doc: &Value) -> (Option<String>, BTreeMap<String, String>)
     (doc.get("default_profile_id").and_then(non_empty), defaults)
 }
 
-/// A project document, as the extension reads it (`projectOf`).
-pub fn parse_project(doc: &Value) -> SharedProject {
-    let overlay = doc
-        .get("overlay")
+/// An overlay, as the extension reads it (`overlayOf`).
+fn overlay_of(doc: &Value) -> ProjectOverlay {
+    doc.get("overlay")
         .filter(|o| o.is_object())
         .map(|o| ProjectOverlay {
             wiql_filter: string(&o["wiql_filter"]),
@@ -124,7 +134,30 @@ pub fn parse_project(doc: &Value) -> SharedProject {
             hidden_types: strings(&o["hidden_types"]),
             hidden_states: strings(&o["hidden_states"]),
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// A stored profile in the current format, as the extension upgrades it (`upgradeProfile`): a
+/// format-1 profile comes with the overlay holding its WIQL filter. `None` if it is no valid
+/// profile (`Profile::validate`, the id aside).
+pub fn upgrade_profile(v: &Value) -> Option<(Profile, Option<ProjectOverlay>)> {
+    let (profile, overlay) = if v.get("format").and_then(Value::as_u64) == Some(1) {
+        let (p, o) = profile_from_v1(v).ok()?;
+        (p, Some(o))
+    } else {
+        (serde_json::from_value::<Profile>(v.clone()).ok()?, None)
+    };
+    let check = Profile {
+        id: String::new(),
+        ..profile.clone()
+    };
+    check.validate().ok()?;
+    Some((profile, overlay))
+}
+
+/// A project document, as the extension reads it (`projectOf`).
+pub fn parse_project(doc: &Value) -> SharedProject {
+    let overlay = overlay_of(doc);
     SharedProject {
         profile_id: doc.get("profile_id").and_then(non_empty),
         process_template_id: doc
@@ -155,21 +188,21 @@ fn documents(body: &Value) -> &[Value] {
         .unwrap_or_default()
 }
 
-/// The profiles of the profile documents, each with its document id; a document that holds
-/// no valid current-format profile (`Profile::validate`) is a warning.
+/// The profiles of the profile documents, each with its document id, upgraded
+/// (`upgrade_profile`; a shared profile's own WIQL filter is dropped, as the extension does); a
+/// document that holds no valid profile is a warning.
 pub fn parse_profiles(body: &Value) -> (Vec<Profile>, Vec<String>) {
     let mut profiles = Vec::new();
     let mut warnings = Vec::new();
     for doc in documents(body) {
         let id = string(&doc["id"]);
         let profile = is_valid_id(&id)
-            .then(|| serde_json::from_value::<Profile>(doc["profile"].clone()).ok())
+            .then(|| upgrade_profile(&doc["profile"]))
             .flatten()
-            .map(|p| Profile {
+            .map(|(p, _)| Profile {
                 id: id.clone(),
                 ..p
-            })
-            .filter(|p| p.validate().is_ok());
+            });
         match profile {
             Some(p) => profiles.push(p),
             None => {
@@ -188,8 +221,21 @@ pub fn parse_profiles(body: &Value) -> (Vec<Profile>, Vec<String>) {
     (profiles, warnings)
 }
 
+/// The pre-#83 document of a project: its profile (id `LEGACY_PROFILE_ID`) and overlay.
+pub fn parse_legacy(doc: &Value) -> Option<(Profile, ProjectOverlay)> {
+    let (profile, v1_overlay) = upgrade_profile(&doc["profile"])?;
+    let profile = Profile {
+        id: LEGACY_PROFILE_ID.to_string(),
+        ..profile
+    };
+    Some((profile, v1_overlay.unwrap_or_else(|| overlay_of(doc))))
+}
+
 /// Reads the shared profiles, the collection defaults and the document of the project
 /// `project_id` (its GUID): three `GET`s. A missing document or collection counts as empty.
+/// A project without a document is read in the pre-#83 layout too (a fourth `GET`): its profile
+/// there, if any, is pinned on it for this read (as `LEGACY_PROFILE_ID`), with its overlay, as
+/// the extension uses it until the hub moves it.
 pub async fn read_shared<T: Transport>(
     transport: &T,
     project_id: &str,
@@ -214,11 +260,32 @@ pub async fn read_shared<T: Transport>(
     let profiles = get_optional(transport, &document_resource(PROFILES_COLLECTION, None)).await?;
     let (default_profile_id, process_defaults) =
         settings.as_ref().map(parse_defaults).unwrap_or_default();
-    let (profiles, warnings) = profiles.as_ref().map(parse_profiles).unwrap_or_default();
+    let (mut profiles, mut warnings) = profiles.as_ref().map(parse_profiles).unwrap_or_default();
+    let mut shared_project = project.as_ref().map(parse_project).unwrap_or_default();
+    if project.is_none() {
+        let legacy_id = format!("{LEGACY_PREFIX}{project_id}");
+        let legacy = get_optional(
+            transport,
+            &document_resource(LEGACY_COLLECTION, Some(&legacy_id)),
+        )
+        .await?;
+        match legacy.as_ref().map(parse_legacy) {
+            Some(Some((profile, overlay))) => {
+                profiles.retain(|p| p.id != LEGACY_PROFILE_ID);
+                profiles.push(profile);
+                shared_project.profile_id = Some(LEGACY_PROFILE_ID.to_string());
+                shared_project.overlay = overlay;
+            }
+            Some(None) => warnings.push(
+                "The old shared profile of this project could not be read and is ignored.".into(),
+            ),
+            None => {}
+        }
+    }
     Ok(SharedProfiles {
         default_profile_id,
         process_defaults,
-        project: project.as_ref().map(parse_project).unwrap_or_default(),
+        project: shared_project,
         profiles,
         warnings,
     })
@@ -357,5 +424,61 @@ mod tests {
         let err = read_shared(&denied, PROJECT).await.unwrap_err();
         assert_eq!(err.code, ErrorCode::Forbidden);
         assert!(read_shared(&fake(Vec::new()), "a/../b").await.is_err());
+    }
+
+    /// A format-1 profile as the extension stored it before format 2 (WIQL filter inside).
+    fn v1_profile() -> Value {
+        let mut p = serde_json::to_value(crate::presets::builtin().remove(0)).unwrap();
+        let o = p.as_object_mut().unwrap();
+        for k in ["id", "process_template_id"] {
+            o.remove(k);
+        }
+        o.insert("format".into(), json!(1));
+        o.insert("wiql_filter".into(), json!("[System.Tags] CONTAINS 'x'"));
+        p
+    }
+
+    #[tokio::test]
+    async fn format_1_profiles_and_the_pre_83_layout_are_read_as_the_extension_does() {
+        let legacy_id = format!("profile-{PROJECT}");
+        let t = fake(vec![
+            (
+                document_resource(PROFILES_COLLECTION, None),
+                Ok(json!([{ "id": "old-one", "profile": v1_profile() }])),
+            ),
+            (
+                document_resource(LEGACY_COLLECTION, Some(&legacy_id)),
+                Ok(
+                    json!({ "id": legacy_id, "profile": v1_profile(), "overlay": { "area_path": "ignored for format 1" } }),
+                ),
+            ),
+        ]);
+        let shared = read_shared(&t, PROJECT).await.unwrap();
+        let ids: Vec<&str> = shared.profiles.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["old-one", LEGACY_PROFILE_ID]);
+        assert!(shared.profiles.iter().all(|p| p.format == 2));
+        assert_eq!(
+            shared.project.profile_id.as_deref(),
+            Some(LEGACY_PROFILE_ID)
+        );
+        assert_eq!(
+            shared.project.overlay.wiql_filter,
+            "[System.Tags] CONTAINS 'x'"
+        );
+        assert_eq!(shared.project.overlay.area_path, "");
+        assert!(shared.warnings.is_empty());
+        // A format-2 legacy profile keeps the document's overlay; an unreadable one is a warning.
+        let (_, overlay) = parse_legacy(
+            &json!({ "profile": profile_doc("x")["profile"], "overlay": { "area_path": "A" } }),
+        )
+        .unwrap();
+        assert_eq!(overlay.area_path, "A");
+        let broken = fake(vec![(
+            document_resource(LEGACY_COLLECTION, Some(&legacy_id)),
+            Ok(json!({ "profile": { "format": 1 } })),
+        )]);
+        let shared = read_shared(&broken, PROJECT).await.unwrap();
+        assert_eq!(shared.project.profile_id, None);
+        assert_eq!(shared.warnings.len(), 1);
     }
 }

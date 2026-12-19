@@ -1015,8 +1015,8 @@ mod tests {
     #[test]
     fn allowlist_extension_data_is_get_only() {
         use crate::azure_devops::extension_data::{
-            data_api_version, document_resource, PROFILES_COLLECTION, PROJECTS_COLLECTION,
-            SETTINGS_COLLECTION, SETTINGS_DOC_ID,
+            data_api_version, document_resource, LEGACY_COLLECTION, PROFILES_COLLECTION,
+            PROJECTS_COLLECTION, SETTINGS_COLLECTION, SETTINGS_DOC_ID,
         };
         let r = roots();
         let ok = |m: &str, u: &Url| match check_allowed(m, u, &r) {
@@ -1029,11 +1029,12 @@ mod tests {
         let root = r.scope(&Scope::Collection).unwrap();
         let version = data_api_version("7.1");
         let project = "00000000-0000-4000-8000-000000000001";
-        // The three reads `extension_data::read_shared` makes, as built for the transport.
+        // The reads `extension_data::read_shared` makes, as built for the transport.
         for resource in [
             document_resource(SETTINGS_COLLECTION, Some(SETTINGS_DOC_ID)),
             document_resource(PROJECTS_COLLECTION, Some(project)),
             document_resource(PROFILES_COLLECTION, None),
+            document_resource(LEGACY_COLLECTION, Some(&format!("profile-{project}"))),
         ] {
             let u = with_api_version(&api_url(&root, &resource, &[]).unwrap(), &version);
             assert!(ok("GET", &u), "{u}");
