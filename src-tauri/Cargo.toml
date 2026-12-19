@@ -5,6 +5,8 @@ description = "Read-only map of the work items of a self-hosted Azure DevOps Ser
 license = "GPL-3.0-or-later"
 edition = "2021"
 rust-version = "1.88"
+# Two binaries: `cargo run` and `tauri dev` start the app.
+default-run = "adomap"
 
 [lib]
 name = "adomap_lib"
@@ -13,6 +15,12 @@ crate-type = ["rlib"]
 [[bin]]
 name = "adomap"
 path = "src/main.rs"
+
+# Console executable for scripts and the MCP package (docs/cli.md). Tauri bundles it next to
+# the app.
+[[bin]]
+name = "adomap-cli"
+path = "src/bin/adomap-cli/main.rs"
 
 [features]
 # Enabled by `tauri build`: the page is embedded instead of served by `tauri dev`.
@@ -37,6 +45,8 @@ base64 = "0.23"
 rustls = { version = "0.23", default-features = false }
 # Negotiate sign-in: hash of the server certificate for the TLS channel binding (RFC 5929).
 sha2 = "0.11"
+# adomap-cli: the app's data directory, resolved as Tauri's `app_data_dir` does (same crate).
+dirs = "7"
 
 # Negotiate sign-in on Linux: GSSAPI (Kerberos, the user's `kinit` cache). Its -sys crate runs
 # bindgen, so the build needs libclang and the krb5 headers (scripts/install-linux-deps.sh).

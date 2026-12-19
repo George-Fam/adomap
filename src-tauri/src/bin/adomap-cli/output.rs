@@ -1,0 +1,95 @@
+//! The JSON printed by `adomap-cli snapshot`, read by the MCP package (`adomap-mcp`).
+//!
+//! Fields use the serde shapes of the core types, the same as the page's generated TypeScript
+//! types (`src/api/generated/`: `Snapshot`, `Profile`, `ProjectOverlay`, `ProfileSource`), so
+//! the page's models (`buildMap(snapshot, profile)` and the view models) take them as they are.
+use serde::Serialize;
+
+use adomap_lib::domain::profile::Profile;
+use adomap_lib::domain::settings::{ProfileSource, ProjectOverlay};
+use adomap_lib::domain::work_item::Snapshot;
+
+/// Version of this JSON shape. Bumped on any change a reader must know about (a field removed,
+/// renamed or changing meaning); a new field does not bump it. Readers refuse a format they do
+/// not know.
+pub const FORMAT: u32 = 1;
+
+#[derive(Debug, Serialize)]
+pub struct SnapshotOutput<'a> {
+    pub format: u32,
+    /// Version of the adomap that wrote this.
+    pub app_version: &'static str,
+    pub project: ProjectRef<'a>,
+    /// The project's process profile: levels, types and states, links, fields, blocked states
+    /// and dependency types.
+    pub profile: &'a Profile,
+    pub profile_source: ProfileSource,
+    /// What only this project adds to the profile (WIQL filter, area path, hidden types and
+    /// states). Already applied to the query, so to `snapshot`.
+    pub overlay: &'a ProjectOverlay,
+    /// Unix seconds of the fetch `snapshot` comes from.
+    pub fetched_at: u64,
+    /// Whether this run fetched `snapshot` (`--refresh`); false: from the cache.
+    pub refreshed: bool,
+    pub snapshot: &'a Snapshot,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProjectRef<'a> {
+    /// The project's GUID, or a provisional `local-…` id while it is unknown: until the app
+    /// learns it, a `--refresh` learns it for its own run only.
+    pub id: &'a str,
+    pub name: &'a str,
+    /// The team detection reads; empty for the project's default team.
+    pub team: &'a str,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_shape() {
+        let profile: Profile = adomap_core::presets::builtin().remove(0);
+        let overlay = ProjectOverlay::default();
+        let snapshot = Snapshot::default();
+        let out = SnapshotOutput {
+            format: FORMAT,
+            app_version: "0.0.0",
+            project: ProjectRef {
+                id: "local-demo",
+                name: "Demo",
+                team: "",
+            },
+            profile: &profile,
+            profile_source: ProfileSource::Pinned,
+            overlay: &overlay,
+            fetched_at: 1,
+            refreshed: false,
+            snapshot: &snapshot,
+        };
+        let v = serde_json::to_value(&out).unwrap();
+        let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "app_version",
+                "fetched_at",
+                "format",
+                "overlay",
+                "profile",
+                "profile_source",
+                "project",
+                "refreshed",
+                "snapshot"
+            ]
+        );
+        assert_eq!(v["format"], 1);
+        assert_eq!(v["project"]["id"], "local-demo");
+        assert_eq!(v["profile_source"], "pinned");
+        assert!(v["snapshot"]["items"].is_array());
+        assert!(v["profile"]["levels"].is_array());
+        assert!(v["overlay"]["hidden_states"].is_array());
+    }
+}
