@@ -715,7 +715,7 @@ fn route(
             respond(StatusCode::OK, backlog_config(sc))
         }
         // UNVERIFIED: the routes without a team segment answering for the default team, and
-        // the response shapes (from Microsoft's REST reference; `timeFrame` and `url` left out).
+        // the response shapes (from the REST reference; `timeFrame` and `url` left out).
         (["work", "teamsettings", "iterations"], false) if prefix.len() >= 2 => {
             let (paths, _) = sc.team_settings(team);
             list(
@@ -1021,10 +1021,51 @@ impl AreaCondition {
     }
 }
 
-/// The area conditions of the query: one list per `AND` term naming `[System.AreaPath]`, an
-/// item passing a term when it matches any of the term's `OR`ed conditions. Only the shapes
-/// the app writes (`UNDER` and `=` with one literal) are read; a term with none of them is
-/// left out rather than matching nothing.
+/// Whether the `(` that starts `term` closes at its very end (outside string literals), so the
+/// parentheses wrap the whole term, unlike `(a) OR (b)`.
+fn wrapped(term: &str) -> bool {
+    if !term.starts_with('(') || !term.ends_with(')') {
+        return false;
+    }
+    let (mut depth, mut quoted) = (0i32, false);
+    for (i, b) in term.bytes().enumerate() {
+        match b {
+            b'\'' => quoted = !quoted,
+            b'(' if !quoted => depth += 1,
+            b')' if !quoted => {
+                depth -= 1;
+                if depth == 0 {
+                    return i == term.len() - 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// One `[System.AreaPath] UNDER 'x'` or `= 'x'` condition, if `c` is one.
+fn area_condition(c: &str, field: &str) -> Option<AreaCondition> {
+    let c = c.trim();
+    if !c.to_ascii_lowercase().starts_with(field) {
+        return None;
+    }
+    let rest = c[field.len()..].trim_start();
+    let (under, literal) = if rest.to_ascii_lowercase().starts_with("under ") {
+        (true, &rest[6..])
+    } else {
+        (false, rest.strip_prefix('=')?)
+    };
+    let literal = literal.trim().strip_prefix('\'')?.strip_suffix('\'')?;
+    Some(AreaCondition {
+        under,
+        path: literal.replace("''", "'"),
+    })
+}
+
+/// The area conditions of the query: one list per `AND` term whose `OR`ed conditions are all
+/// area conditions (the shapes the app writes: `[System.AreaPath] UNDER` or `=` one literal),
+/// an item passing a term when it matches any of them. Other terms are left out.
 fn area_filter(query: &str) -> Vec<Vec<AreaCondition>> {
     let field = format!("[{}]", AREA_PATH.to_ascii_lowercase());
     let Some(at) = query.to_ascii_lowercase().find(" where ") else {
@@ -1033,33 +1074,14 @@ fn area_filter(query: &str) -> Vec<Vec<AreaCondition>> {
     let mut out = Vec::new();
     for term in split_top(&query[at + 7..], " and ") {
         let mut term = term.trim();
-        while term.starts_with('(') && term.ends_with(')') {
+        while wrapped(term) {
             term = term[1..term.len() - 1].trim();
         }
-        if !term.to_ascii_lowercase().contains(&field) {
-            continue;
-        }
-        let any: Vec<AreaCondition> = split_top(term, " or ")
+        let any: Option<Vec<AreaCondition>> = split_top(term, " or ")
             .into_iter()
-            .filter_map(|c| {
-                let c = c.trim();
-                if !c.to_ascii_lowercase().starts_with(&field) {
-                    return None;
-                }
-                let rest = c[field.len()..].trim_start();
-                let (under, literal) = if rest.to_ascii_lowercase().starts_with("under ") {
-                    (true, &rest[6..])
-                } else {
-                    (false, rest.strip_prefix('=')?)
-                };
-                let literal = literal.trim().strip_prefix('\'')?.strip_suffix('\'')?;
-                Some(AreaCondition {
-                    under,
-                    path: literal.replace("''", "'"),
-                })
-            })
+            .map(|c| area_condition(c, &field))
             .collect();
-        if !any.is_empty() {
+        if let Some(any) = any.filter(|a| !a.is_empty()) {
             out.push(any);
         }
     }

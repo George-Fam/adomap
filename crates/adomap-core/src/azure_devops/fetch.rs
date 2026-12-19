@@ -50,12 +50,14 @@ pub async fn fetch_all<T: Transport>(
     let team = TeamScope::of(target);
     let mut warnings = Vec::new();
     let base = build_wiql(profile, overlay, None)?;
-    let base_len = base.as_ref().map_or(0, String::len);
+    let base_len = base.as_ref().map_or(0, |q| q.chars().count());
     if base_len > MAX_WIQL_CHARS {
         return Err(AppError::new(
             ErrorCode::InvalidInput,
-            "The query is longer than the server accepts (32K characters): shorten the \
-             project's WIQL filter in the profile editor.",
+            format!(
+                "The query is too long ({base_len} characters, limit {MAX_WIQL_CHARS}): shorten \
+                 the project's WIQL filter or hide types in the profile editor."
+            ),
         ));
     }
     // The overlay's area path replaces the team's areas: no need to read them.
@@ -75,7 +77,8 @@ pub async fn fetch_all<T: Transport>(
         add_ancestors(transport, target, profile, overlay, &mut wire_items).await?;
     }
     let (items, dependencies) = map_items(target, profile, overlay, &wire_items);
-    // Items are the point of a refresh: missing iterations degrade the columns, not the fetch.
+    // Items are the point of a refresh: the project's iterations, or a refused team settings
+    // call, degrade the columns, not the fetch. Network, TLS and allowlist errors still stop it.
     let iterations = match &team {
         None => project_iterations(transport, &mut warnings).await,
         Some(t) => match team_iterations(transport, &t.scope).await {
@@ -87,13 +90,14 @@ pub async fn fetch_all<T: Transport>(
                 ));
                 project_iterations(transport, &mut warnings).await
             }
-            Err(e) => {
+            Err(e) if falls_back(&e) => {
                 warnings.push(format!(
                     "The sprints of {} are unavailable ({}); showing the project's iterations.",
                     t.label, e.message
                 ));
                 project_iterations(transport, &mut warnings).await
             }
+            Err(e) => return Err(e),
         },
     };
     Ok(Snapshot {
@@ -149,7 +153,7 @@ fn falls_back(e: &AppError) -> bool {
     )
 }
 
-/// Microsoft documents a 32K-character limit on WIQL text; stay under it.
+/// The documented WIQL limit is 32K characters; stay under it (counted in characters).
 const MAX_WIQL_CHARS: usize = 32_000;
 /// More team field values than this are not sent as a filter (a query of hundreds of `OR`s
 /// is slow on the server even under the length limit).
@@ -190,7 +194,8 @@ async fn team_areas<T: Transport>(
         }
         Err(e) => return Err(e),
     };
-    if count > MAX_TEAM_AREAS || base_len + " AND ".len() + clause.len() > MAX_WIQL_CHARS {
+    if count > MAX_TEAM_AREAS || base_len + " AND ".len() + clause.chars().count() > MAX_WIQL_CHARS
+    {
         warnings.push(format!(
             "{} has too many area paths to filter by; showing the whole project's work items.",
             capitalized(&team.label)
@@ -1358,6 +1363,11 @@ mod tests {
         f.team_fields = Err(AppError::new(ErrorCode::Network, "unreachable"));
         let err = try_run(&f, &team_a(), &profile()).unwrap_err();
         assert_eq!(err.code, ErrorCode::Network);
+        // The same for the team's sprints.
+        let mut f = Fake::new(&[], |_| json!({ "value": [] }));
+        f.team_iterations = Err(AppError::new(ErrorCode::Tls, "untrusted"));
+        let err = try_run(&f, &team_a(), &profile()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Tls);
     }
 
     #[test]

@@ -105,7 +105,7 @@ PublicUrl=https://ado-test.example.com/
 EnableSshService=False
 ```
 
-Check from the host (`curl --cacert pki/test-ca.pem https://192.168.122.50/DefaultCollection/_apis/projects` -> `401`), then snapshot (`ado-installed`).
+Check from the host (`curl --cacert pki/test-ca.pem https://192.168.122.50/tfs/DefaultCollection/_apis/projects` -> `401`), then snapshot (`ado-installed`). The server answers under the `/tfs` virtual directory: `https://192.168.122.50/DefaultCollection` is a 404 (checked on 2026-12-19).
 
 ## 5. Create PATs & seed the scenario
 
@@ -126,21 +126,21 @@ Seed `tools/scenario/scenario.json` from the Linux host with PowerShell 7 (`Seed
 ```sh
 cat /etc/ssl/certs/ca-certificates.crt pki/test-ca.pem > pki/bundle.pem
 SSL_CERT_FILE=pki/bundle.pem pwsh -NoProfile -Command \
-  '$env:ADO_SEED_PAT = (Get-Content -Raw secrets/seed.pat).Trim(); ./Seed-Scenario.ps1 -ServerUrl https://192.168.122.50/DefaultCollection -ConfirmTestServer'
+  '$env:ADO_SEED_PAT = (Get-Content -Raw secrets/seed.pat).Trim(); ./Seed-Scenario.ps1 -ServerUrl https://192.168.122.50/tfs/DefaultCollection -ConfirmTestServer'
 ```
 
 To add the scenario's other projects, processes and teams to a server that is already seeded, run it again with `-SkipItems`: it creates only what is missing among processes, types, states, levels, fields, projects and teams, and leaves team settings, iterations, work items and the map file alone (the map guard does not apply). A run on a fully seeded server creates nothing.
 
 ```sh
 SSL_CERT_FILE=pki/bundle.pem pwsh -NoProfile -Command \
-  '$env:ADO_SEED_PAT = (Get-Content -Raw secrets/seed.pat).Trim(); ./Seed-Scenario.ps1 -ServerUrl https://192.168.122.50/DefaultCollection -ConfirmTestServer -SkipItems'
+  '$env:ADO_SEED_PAT = (Get-Content -Raw secrets/seed.pat).Trim(); ./Seed-Scenario.ps1 -ServerUrl https://192.168.122.50/tfs/DefaultCollection -ConfirmTestServer -SkipItems'
 ```
 
-A server seeded before the scenario had `areas` and `teams` (team-scoped fetch) needs them added: run it again with `-TeamSettingsOnly` from the folder holding `key-id-map.json`. It creates the missing areas and the team `Atlas Data`, sets each team's sprints and area paths (removing sprints the scenario does not list, such as the process's default iterations, from the team only), moves the mapped items to their area, and creates no work item. It is safe to re-run. A team created through REST has no backlog iteration, and until one is set the server answers its backlog configuration with HTTP 500 TF400497 (`InvalidTeamSettingsException`); the script therefore sets each team's backlog iteration (the project root) before anything else about that team. Not yet run to the end on a server: check the team settings writes (`PATCH teamsettings` `backlogIteration`, `PATCH teamfieldvalues`, `POST`/`DELETE teamsettings/iterations`).
+A server seeded before the scenario had `areas` and `teams` (team-scoped fetch) needs them added: run it again with `-TeamSettingsOnly` from the folder holding `key-id-map.json`. It creates the missing areas and the team `Atlas Data`, sets each team's sprints and area paths (removing sprints the scenario does not list, such as the process's default iterations, from the team only), moves the mapped items to their area, and creates no work item. It is safe to re-run. A team created through REST has no backlog iteration, and until one is set the server answers its backlog configuration with HTTP 500 TF400497 (`InvalidTeamSettingsException`); the script therefore sets each team's backlog iteration (the project root) before anything else about that team. Run to the end on the 25H2 server on 2026-12-19: it skipped what existed, set both teams' backlog iterations, area paths, backlogs and sprints, and moved 12 items to their area.
 
 ```sh
 SSL_CERT_FILE=pki/bundle.pem pwsh -NoProfile -Command \
-  '$env:ADO_SEED_PAT = (Get-Content -Raw secrets/seed.pat).Trim(); ./Seed-Scenario.ps1 -ServerUrl https://192.168.122.50/DefaultCollection -ConfirmTestServer -TeamSettingsOnly'
+  '$env:ADO_SEED_PAT = (Get-Content -Raw secrets/seed.pat).Trim(); ./Seed-Scenario.ps1 -ServerUrl https://192.168.122.50/tfs/DefaultCollection -ConfirmTestServer -TeamSettingsOnly'
 ```
 
 Grant `testuser` read access to the seeded project on the guest, then snapshot (`seeded`):
@@ -151,7 +151,7 @@ Grant `testuser` read access to the seeded project on the guest, then snapshot (
 
 ## 6. Verify the app & server behaviour
 
-- **App:** Connect to `https://192.168.122.50/`, collection `DefaultCollection`, project `Atlas`, CA file `pki/test-ca.pem`, and the `vso.work` PAT. Compare against the edge cases in [tools/scenario/README.md](../scenario/README.md).
+- **App:** Connect to `https://192.168.122.50/tfs`, collection `DefaultCollection`, project `Atlas`, CA file `pki/test-ca.pem`, and the `vso.work` PAT. Compare against the edge cases in [tools/scenario/README.md](../scenario/README.md).
 - **Server checks (read-only):** Verify `api-version` errors, auth errors, link types and preset parity:
 
 ```sh
