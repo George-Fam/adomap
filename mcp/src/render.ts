@@ -217,13 +217,26 @@ interface Legend {
   label: string;
   color: string;
   kind: string;
+  /** A legend in rows: the row it is in, and the row's name ("Overlays:") on its first entry. */
+  row: number;
+  group?: string;
 }
 
 function legendOf(host: Element, pal: ReadonlyMap<string, string>): Legend[] {
+  const rows = [...host.querySelectorAll('.chart-legend-row')];
   return [...host.querySelectorAll('.chart-legend li')].map((li) => {
     const sw = li.querySelector('.chart-swatch');
     const kind = /chart-swatch-(\w+)/.exec(sw?.getAttribute('class') ?? '')?.[1] ?? 'box';
-    return { label: (li.textContent ?? '').trim(), color: resolve(styleOf(sw as Element).get('--c') ?? '', pal), kind };
+    const rowEl = li.closest('.chart-legend-row');
+    const head = rowEl?.querySelector('.chart-legend-group');
+    const firstInRow = rowEl?.querySelector('li') === li;
+    return {
+      label: (li.textContent ?? '').trim(),
+      color: resolve(styleOf(sw as Element).get('--c') ?? '', pal),
+      kind,
+      row: rowEl ? rows.indexOf(rowEl) : 0,
+      ...(head && firstInRow ? { group: (head.textContent ?? '').trim() } : {}),
+    };
   });
 }
 
@@ -321,7 +334,19 @@ function compose(
     const size = 0.75 * REM;
     let x = PAD;
     y += 16;
+    let row = legend[0]?.row ?? 0;
     for (const l of legend) {
+      if (l.row !== row) {
+        row = l.row;
+        x = PAD;
+        y += 17;
+      }
+      if (l.group) {
+        parts.push(
+          `<text x="${x}" y="${y}" font-size="${size}" font-weight="700" fill="${muted}">${esc(l.group)}</text>`,
+        );
+        x += textWidth(l.group, size, true) + 8;
+      }
       const w = 18 + textWidth(l.label, size) + 16;
       if (x > PAD && x + w > width - PAD) {
         x = PAD;

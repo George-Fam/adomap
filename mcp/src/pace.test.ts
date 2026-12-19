@@ -10,6 +10,7 @@ import { criticalPath } from '../../src/domain/pace/criticalPath';
 import { cycleData } from '../../src/domain/pace/cycleTime';
 import { forecastFrom, forecastPlan } from '../../src/domain/pace/forecast';
 import { perDayFlow } from '../../src/domain/pace/perDay';
+import { scopeSentence, scopeSeries, scopeSums } from '../../src/domain/pace/scope';
 import { usualFrom, usualPlan, usualSentence } from '../../src/domain/pace/usual';
 import type { PaceInput } from '../../src/domain/pace/input';
 import { velocityData } from '../../src/domain/pace/velocity';
@@ -209,6 +210,26 @@ describe('pace tools give the numbers of the shared domain functions', () => {
       expect(out.per_day.map((d) => d.added ?? null)).toEqual(flow.map((d) => d.added));
       expect(out.per_day.map((d) => d.so_far ?? false)).toEqual(flow.map((d) => d.sofar));
       expect(flow.filter((d) => d.completed !== null).length).toBeGreaterThan(2);
+    }
+  });
+
+  it('get_sprint_burndown: scope per day', async () => {
+    for (const mode of ['all', 'working'] as const) {
+      const out = (await run('get_sprint_burndown', { days_mode: mode })) as {
+        scope: Array<{ total?: number; added?: number; removed?: number; reestimated?: number }>;
+        summary: string;
+      };
+      const i = input();
+      const plan = burndownPlan(i);
+      if ('note' in plan) throw new Error(plan.note);
+      const snaps = (await history(plan.request)).snapshots;
+      const days = burndownDays(i.calendar, plan.bounds, mode === 'working');
+      const scope = scopeSeries(plan, snaps, i.visible, burndownSeries(plan, snaps, profile, i.visible, days));
+      expect(out.scope.map((d) => d.total ?? null)).toEqual(scope.map((p) => p.total));
+      expect(out.scope.map((d) => [d.added, d.removed, d.reestimated])).toEqual(
+        scope.map((p) => (p.total === null ? [undefined, undefined, undefined] : Object.values(scopeSums(p)))),
+      );
+      expect(out.summary).toContain(must(scopeSentence(scope)));
     }
   });
 

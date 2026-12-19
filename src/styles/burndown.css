@@ -173,3 +173,19 @@
   fill: color-mix(in srgb, var(--fg) 6%, transparent);
   pointer-events: none;
 }
+/* Scope change (#104): the total scope's step line, its markers and their values. */
+.burndown-scope {
+  pointer-events: none;
+}
+.burndown-scope-mark {
+  stroke: var(--surface);
+  stroke-width: 1.5;
+  cursor: pointer;
+}
+.burndown-scope-mark:hover,
+.burndown-scope-mark:focus {
+  stroke: var(--fg);
+}
+.burndown-scope-value {
+  pointer-events: none;
+}

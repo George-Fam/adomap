@@ -10,6 +10,7 @@ import { cumulativeFlowSeries, flowTotal, flowWip } from '../../src/domain/pace/
 import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../../src/domain/pace/burndown';
 import { criticalPath } from '../../src/domain/pace/criticalPath';
 import { busiestDay, perDayFlow } from '../../src/domain/pace/perDay';
+import { scopeSentence, scopeSeries, scopeSums, type ScopeCard } from '../../src/domain/pace/scope';
 import { USUAL_TOLERANCE, usualFrom, usualPlan, usualSentence, type Usual } from '../../src/domain/pace/usual';
 import {
   agingLimit,
@@ -914,8 +915,10 @@ const getSprintBurndown: Tool = {
     'split into ready, in progress and blocked or waiting (blocked state, or an open predecessor), against the ideal ' +
     'line; non-working days of the team, and what each day completed, added or newly blocked; and the usual sprint: ' +
     'the median and range of the last finished sprints (up to 6) at the same share of the sprint elapsed, with a status ' +
-    'line (behind, ahead of or on the usual pace: within 10 percentage points of the median); and the story points ' +
-    'completed and added each day. ' +
+    'line (behind, ahead of or on the usual pace: within 10 percentage points of the median); the story points ' +
+    'completed and added each day; and the scope: the total points of the sprint (open and completed) at each point, ' +
+    'with the cards added, removed (moved out of the sprint or set to a removed state) and re-estimated since the ' +
+    'point before (a re-estimate counts by its difference, apart from added and removed). ' +
     `days_mode "working" leaves the non-working days out of the axis. ${PACE_NOTE}`,
   inputSchema: paceSchema({
     days_mode: z
@@ -950,6 +953,8 @@ const getSprintBurndown: Tool = {
     );
     const usual = usualFrom(input, sources, past, points, days.only);
     const flow = perDayFlow(points);
+    const scope = scopeSeries(plan, history.snapshots, input.visible, points);
+    const scopeLine = scopeSentence(scope);
     const busiest = busiestDay(flow);
     const addedTotal = flow.reduce((a, d) => a + (d.added ?? 0), 0);
     const ids = (list: readonly { id: number }[]): number[] => list.map((m) => m.id);
@@ -990,6 +995,28 @@ const getSprintBurndown: Tool = {
         };
       }),
       usual: usualOut(usual, points, start),
+      scope: scope.map((sp) => {
+        const p = points[sp.x];
+        const d = scopeSums(sp);
+        const cards = (list: readonly ScopeCard[]) =>
+          list.map((c) => ({ id: c.id, points: round1(c.points), ...(c.why ? { why: c.why } : {}) }));
+        return {
+          day: p?.day ? localDay(p.day.getTime()) : null,
+          label: p?.label ?? '',
+          ...(sp.total === null
+            ? { reached: false }
+            : {
+                total: round1(sp.total),
+                added: round1(d.added),
+                removed: round1(d.removed),
+                reestimated: round1(d.reestimated),
+                ...(sp.added.length > 0 ? { added_items: cards(sp.added) } : {}),
+                ...(sp.removed.length > 0 ? { removed_items: cards(sp.removed) } : {}),
+                ...(sp.reestimated.length > 0 ? { reestimated_items: cards(sp.reestimated) } : {}),
+              }),
+          ...(p?.sofar ? { so_far: true } : {}),
+        };
+      }),
       per_day: flow.map((d) => {
         const p = points[d.x];
         return {
@@ -1013,7 +1040,8 @@ const getSprintBurndown: Tool = {
         (last && last.x > 0
           ? ` Per day: ${busiest ? `most points completed on ${points[busiest.x]?.label ?? ''} (${round1(busiest.completed ?? 0)})` : 'no points completed yet'}` +
             `, ${round1(addedTotal)} pts added after the start.`
-          : ''),
+          : '') +
+        (scopeLine ? ` ${scopeLine}` : ''),
     };
   },
 };

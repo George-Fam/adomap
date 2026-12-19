@@ -42,7 +42,8 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.chart-legend {
+.chart-legend,
+.chart-legend-list {
   display: flex;
   flex-wrap: wrap;
   gap: 0.15rem 1rem;
@@ -54,6 +55,20 @@
 }
 .chart-legend[hidden] {
   display: none;
+}
+/* A legend in rows (items with a group): each row led by its name. */
+.chart-legend-rows {
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.chart-legend-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.chart-legend-group {
+  flex: none;
+  font-weight: 600;
 }
 .chart-legend li {
   display: inline-flex;
