@@ -252,3 +252,41 @@
     transition: filter 0.12s;
   }
 }
+/* A legend entry that shows or hides what it names: muted and hollow when off, filled when on. */
+.chart-legend-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.chart-legend-toggle:hover {
+  border-color: var(--muted);
+}
+.chart-legend-toggle .chart-swatch {
+  opacity: 0.45;
+}
+.chart-legend-toggle:not([aria-pressed='true'])
+  .chart-swatch:not(.chart-swatch-line):not(.chart-swatch-dashed):not(.chart-swatch-dotted) {
+  background: transparent;
+  border: 1.5px solid var(--c);
+  box-sizing: border-box;
+}
+.chart-legend-toggle[aria-pressed='true'],
+.chart-legend-toggle[aria-pressed='true']:hover {
+  border-color: var(--accent);
+  color: var(--fg);
+  font-weight: 600;
+}
+.chart-legend-toggle[aria-pressed='true'] .chart-swatch {
+  opacity: 1;
+}
+.chart-legend-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

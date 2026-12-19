@@ -148,8 +148,14 @@
 .burndown-usual-ahead .pace-verdict-label {
   background: var(--s-completed);
 }
+.burndown-usual-line .pace-verdict-label {
+  border: 1px solid transparent;
+}
+/* On the usual pace is neither good nor bad: a neutral pill, not a state colour. */
 .burndown-usual-on .pace-verdict-label {
-  background: var(--s-resolved);
+  background: var(--bg-alt);
+  border-color: var(--line);
+  color: var(--fg);
 }
 .burndown-usual-line.pace-note {
   margin: 0 0 0.6rem;
@@ -185,7 +191,4 @@
 .burndown-scope-mark:hover,
 .burndown-scope-mark:focus {
   stroke: var(--fg);
-}
-.burndown-scope-value {
-  pointer-events: none;
 }

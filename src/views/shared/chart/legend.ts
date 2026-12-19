@@ -11,6 +11,11 @@ export interface LegendItem {
    * row. When no item has one, the legend is a single row.
    */
   group?: string;
+  /**
+   * Makes the entry a button that shows or hides what it names: `on` is its state, `onToggle` runs when it
+   * is pressed. The button carries `data-key` when given, so a page that redraws can focus it again.
+   */
+  toggle?: { on: boolean; onToggle: () => void; key?: string };
 }
 
 function entries(items: readonly LegendItem[]): HTMLElement {
@@ -18,7 +23,19 @@ function entries(items: readonly LegendItem[]): HTMLElement {
   for (const it of items) {
     const sw = h('span', { class: `chart-swatch chart-swatch-${it.kind ?? 'box'}`, 'aria-hidden': 'true' });
     sw.style.setProperty('--c', it.color);
-    list.append(h('li', {}, sw, it.label));
+    if (!it.toggle) {
+      list.append(h('li', {}, sw, it.label));
+      continue;
+    }
+    const { on, onToggle, key } = it.toggle;
+    const button = h(
+      'button',
+      { type: 'button', class: 'chart-legend-toggle', 'aria-pressed': String(on), ...(key ? { 'data-key': key } : {}) },
+      sw,
+      it.label,
+    );
+    button.addEventListener('click', onToggle);
+    list.append(h('li', {}, button));
   }
   return list;
 }

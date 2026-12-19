@@ -404,6 +404,21 @@ describe('pace tools draw their charts as PNG images', () => {
     });
   }
 
+  it('the burndown image draws the overlays asked for, none by default', async () => {
+    const tool = must(TOOLS.find((t) => t.name === 'get_sprint_burndown'));
+    const height = async (overlays?: string[]): Promise<number> => {
+      const [img] = await toolImages(tool, doc, { image: true, width: 640, overlays }, { history });
+      return pngSize(Buffer.from(must(img).data, 'base64')).height;
+    };
+    const plain = await height();
+    expect(await height([])).toBe(plain);
+    // Each overlay drawn adds to the legend, and the per-day panel adds its own height.
+    const lines = await height(['usual', 'scope']);
+    expect(lines).toBeGreaterThan(plain);
+    expect(await height(['usual', 'scope', 'per_day'])).toBeGreaterThan(lines + 60);
+    await expect(height(['nothing'])).rejects.toThrow(/overlays/);
+  });
+
   it('without image, or for another tool, draws nothing; clamps the width', async () => {
     const tool = must(TOOLS.find((t) => t.name === 'get_velocity'));
     expect(await toolImages(tool, doc, {}, { history })).toEqual([]);

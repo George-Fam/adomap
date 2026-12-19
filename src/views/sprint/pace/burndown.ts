@@ -23,6 +23,7 @@ import {
   type ScopePoint,
 } from '../../../domain/pace/scope';
 import { usualFrom, usualPlan, usualSentence, type Usual } from '../../../domain/pace/usual';
+import type { LegendItem } from '../../shared/chart/legend';
 import { axisBottom, axisLeft } from '../../shared/chart/axes';
 import { mountChart, type ChartHandle, type Plot } from '../../shared/chart/frame';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
@@ -31,6 +32,7 @@ import { s } from '../../shared/chart/svg';
 import type { Tip } from '../../shared/chart/tooltip';
 import { h } from '../../shared/dom';
 import { daysControls, onWorkingOnlyChange, workingOnlyChoice } from './days';
+import { onOverlaysChange, overlaysChoice, toggleOverlay, type Overlay } from './overlays';
 import { paceInput, type PaceChart, type PaceChartView, type PaceContext } from './types';
 
 const READY = 'var(--s-proposed)';
@@ -74,6 +76,7 @@ export const burndown: PaceChart = {
     host.classList.add('burndown');
     let dead = false;
     let stop: (() => void) | null = null;
+    let stopOverlays: (() => void) | null = null;
     let chart: ChartHandle | null = null;
     let detail: HTMLElement | null = null;
     let state: HTMLElement | null = h(
@@ -94,7 +97,8 @@ export const burndown: PaceChart = {
     let snaps: readonly HistorySnapshot[] | null = null;
     const { calendar } = ctx.view;
 
-    const mount = (focus: boolean): void => {
+    /** Draws the chart; `focus` is the control to give the focus back to after the redraw. */
+    const mount = (focus: string | null): void => {
       if (!snaps) return;
       const table = host.querySelector('.chart-toggle[aria-controls]')?.getAttribute('aria-pressed') === 'true';
       chart?.destroy();
@@ -109,15 +113,16 @@ export const burndown: PaceChart = {
       const answers = past;
       const usual = (points: readonly Point[]): Usual | null =>
         answers ? usualFrom(input, sources, answers, points, only) : null;
-      chart = mountBurndown(host, ctx, plan, snaps, setDetail, { working, only, controls, usual });
+      const overlays = new Set<Overlay>(ctx.headless?.overlays ?? overlaysChoice());
+      chart = mountBurndown(host, ctx, plan, snaps, setDetail, { working, only, controls, usual, overlays });
       if (table) host.querySelector<HTMLButtonElement>('.chart-toggle[aria-controls]')?.click();
-      if (focus) host.querySelector<HTMLButtonElement>('.burndown-days')?.focus();
+      if (focus) host.querySelector<HTMLButtonElement>(focus)?.focus();
     };
 
     void Promise.all(sources.map((src) => ctx.history(src.plan.request))).then((res) => {
       if (dead) return;
       past = res.map((r) => (isAppError(r) ? null : r.snapshots));
-      mount(false);
+      mount(null);
     });
     void ctx.history(plan.request).then((res) => {
       if (dead) return;
@@ -133,15 +138,17 @@ export const burndown: PaceChart = {
         return;
       }
       snaps = res.snapshots;
-      mount(false);
+      mount(null);
       // The cumulative flow shares the choice.
-      stop = onWorkingOnlyChange((source) => mount(source !== null && host.contains(source)));
+      stop = onWorkingOnlyChange((source) => mount(source !== null && host.contains(source) ? '.burndown-days' : null));
+      stopOverlays = onOverlaysChange((o) => mount(`.chart-legend-toggle[data-key="${o}"]`));
     });
 
     return {
       destroy() {
         dead = true;
         stop?.();
+        stopOverlays?.();
         chart?.destroy();
         state?.remove();
         detail?.remove();
@@ -162,6 +169,8 @@ function mountBurndown(
     controls: readonly HTMLElement[];
     /** The usual sprint for these points; null while its history loads. */
     usual: (points: readonly Point[]) => Usual | null;
+    /** The overlays drawn: the usual sprint's line, the scope line and markers, the per-day bars. */
+    overlays: ReadonlySet<Overlay>;
   },
 ): ChartHandle {
   const fmt = formatNumber;
@@ -169,7 +178,13 @@ function mountBurndown(
   const usual = view.usual(points);
   const flow = perDayFlow(points);
   const flowAt = new Map(flow.map((d) => [d.x, d]));
-  const band = usual && !('note' in usual) ? usual : null;
+  const found = usual && !('note' in usual) ? usual : null;
+  const showUsual = view.overlays.has('usual');
+  const showScope = view.overlays.has('scope');
+  const showDays = view.overlays.has('per_day');
+  /** The usual sprint when it is drawn. */
+  const band = showUsual ? found : null;
+  const below = showDays ? GAP + BARS : 0;
   const last = points.length - 1;
   const offDays = view.working.filter((w) => !w).length;
   const shaded = !view.only && offDays > 0 && offDays < view.working.length;
@@ -185,12 +200,12 @@ function mountBurndown(
     start,
     ...reached.map(total),
     // A little room above the scope line, so it never runs along the top of the plot.
-    ...reached.map((p) => scopeTotal(p) * 1.06),
+    ...(showScope ? reached.map((p) => scopeTotal(p) * 1.06) : []),
     ...(band?.band.map((b) => start * b.median) ?? []),
   );
   /** The usual sprint at a point, in this sprint's points. */
   const usualAt = (p: Point): { median: number; low: number; high: number } | null => {
-    const b = band?.band[p.x];
+    const b = found?.band[p.x];
     // To a tenth, as the table shows numbers, so a share of 27.98 points reads 28.
     const r = (share: number): number => Math.round(start * share * 10) / 10;
     return b ? { median: r(b.median), low: r(b.low), high: r(b.high) } : null;
@@ -206,7 +221,7 @@ function mountBurndown(
       { label: 'Blocked or waiting', value: pts(p.remaining?.blocked ?? 0), color: BLOCKED },
       { label: 'Ideal', value: pts(ideal(p)) },
       ...usualRow(p),
-      { label: 'Scope', value: pts(scopeTotal(p)), color: SCOPE },
+      ...(showScope ? [{ label: 'Scope', value: pts(scopeTotal(p)), color: SCOPE }] : []),
     ],
   });
   /** A scope marker's tooltip: what changed the scope that day, card by card. */
@@ -354,22 +369,46 @@ function mountBurndown(
     );
   }
   if (line) host.append(line);
-  const n = band?.curves.length ?? 0;
+  const n = found?.curves.length ?? 0;
   const usualSummary = band
     ? ` A grey line shows our usual sprint: the median of the last ${n} finished sprints, each scaled to ` +
       `this sprint's ${view.only ? 'working days' : 'days'} and to the points at its start.${band.status ? ` ${usualSentence(band.status)}` : ''}`
     : '';
   const scopeLine = scopeSentence(scope);
-  const scopeSummary =
-    ' A step line shows the total scope of the sprint (open and completed points); a marker shows each day it changed: ' +
-    `cards added, removed (moved out or set to a removed state) or re-estimated.${scopeLine ? ` ${scopeLine}` : ''}`;
-  const barsSummary =
-    ' Under it, one bar per day shows the story points completed that day, upward, and the points of the cards ' +
-    'added to the sprint, downward.';
+  const scopeSummary = !showScope
+    ? ''
+    : ' A step line shows the total scope of the sprint (open and completed points); a marker shows each day it changed: ' +
+      `cards added, removed (moved out or set to a removed state) or re-estimated.${scopeLine ? ` ${scopeLine}` : ''}`;
+  const barsSummary = !showDays
+    ? ''
+    : ' Under it, one bar per day shows the story points completed that day, upward, and the points of the cards ' +
+      'added to the sprint, downward.';
+  const overlay = (key: Overlay): { on: boolean; onToggle: () => void; key: string } => ({
+    on: view.overlays.has(key),
+    onToggle: () => toggleOverlay(key),
+    key,
+  });
+  const overlayEntries = (): LegendItem[] => {
+    const entries: [Overlay, LegendItem][] = [
+      ...(found
+        ? [
+            [
+              'usual',
+              { label: `Usual sprint (median of last ${n})`, color: USUAL, kind: 'dotted', group: 'Overlays' },
+            ] as [Overlay, LegendItem],
+          ]
+        : []),
+      ['scope', { label: 'Scope', color: SCOPE, kind: 'line', group: 'Overlays' }],
+      ['per_day', { label: 'Per day', color: DONE, group: 'Overlays' }],
+    ];
+    return entries
+      .filter(([key]) => !ctx.headless || (key !== 'per_day' && view.overlays.has(key)))
+      .map(([key, item]) => (ctx.headless ? item : { ...item, toggle: overlay(key) }));
+  };
   const chart: ChartHandle = mountChart(host, {
     width: ctx.headless?.width,
     summary: `${summary}${usualSummary}${scopeSummary}${barsSummary}${running ? ` The last point is as of now, as ${view.only ? 'the next working day has not started' : 'today is not over'}.` : ''} Select a day to list what was completed, added, removed, re-estimated or became blocked or waiting.`,
-    height: 260 + GAP + BARS,
+    height: 260 + below,
     // In rows, so ten entries stay readable: the stack and the day marks, the lines over it, the bars under it.
     legend: [
       { label: 'Ready', color: READY },
@@ -377,13 +416,15 @@ function mountBurndown(
       { label: 'Blocked or waiting', color: BLOCKED },
       ...(shaded ? [{ label: 'Non-working day', color: OFF }] : []),
       ...(running ? [{ label: 'So far (dashed edge)', color: 'var(--muted)', kind: 'dashed' as const }] : []),
-      { label: 'Ideal', color: IDEAL, kind: 'dashed', group: 'Overlays' },
-      ...(band
-        ? [{ label: `Usual sprint (median of last ${n})`, color: USUAL, kind: 'dotted' as const, group: 'Overlays' }]
+      { label: 'Ideal', color: IDEAL, kind: 'dashed' },
+      // The overlays are buttons, off until asked for; an image has no buttons, only the ones drawn.
+      ...overlayEntries(),
+      ...(showDays
+        ? [
+            { label: 'Completed', color: DONE, group: 'Per day' },
+            { label: 'Added', color: ADDED, group: 'Per day' },
+          ]
         : []),
-      { label: 'Scope', color: SCOPE, kind: 'line', group: 'Overlays' },
-      { label: 'Completed', color: DONE, group: 'Per day' },
-      { label: 'Added', color: ADDED, group: 'Per day' },
     ],
     controls: view.controls,
     table: {
@@ -395,7 +436,7 @@ function mountBurndown(
         'Blocked or waiting',
         'Remaining',
         'Ideal',
-        ...(band ? ['Usual', 'Usual range'] : []),
+        ...(found ? ['Usual', 'Usual range'] : []),
         'Scope',
         'Scope change',
         'Completed',
@@ -426,7 +467,7 @@ function mountBurndown(
     },
     draw({ g, width, height: full, tooltip }) {
       // The burndown on top, the per-day bars under it; the time axis under both.
-      const height = full - GAP - BARS;
+      const height = full - below;
       const y = linearScale(peak, height);
       const x = scaleLinear().domain([0, last]).range([0, width]);
       const step = width / last;
@@ -435,7 +476,9 @@ function mountBurndown(
         for (const p of points) {
           if (!p.off) continue;
           g.append(s('rect', { class: 'burndown-off', x: x(p.x - 1), y: 0, width: step, height }));
-          g.append(s('rect', { class: 'burndown-off', x: x(p.x - 1), y: height + GAP, width: step, height: BARS }));
+          if (showDays) {
+            g.append(s('rect', { class: 'burndown-off', x: x(p.x - 1), y: height + GAP, width: step, height: BARS }));
+          }
         }
       }
       axisLeft(g, y, width, { unit: 'pts' });
@@ -504,7 +547,7 @@ function mountBurndown(
         { color: IDEAL, dashed: true, width: 1.25 },
       );
       // The total scope over the stack: flat through a day, a step at its end where it changed.
-      for (let i = 0; i + 1 < reached.length; i++) {
+      for (let i = 0; showScope && i + 1 < reached.length; i++) {
         const a = reached[i] as Point;
         const b = reached[i + 1] as Point;
         const ya = y(scopeTotal(a));
@@ -518,7 +561,7 @@ function mountBurndown(
           { color: SCOPE, width: 1.75, dashed: b.sofar },
         ).classList.add('burndown-scope');
       }
-      if (reached.length === 1 && first) {
+      if (showScope && reached.length === 1 && first) {
         // Only the start: a short tick, so the legend's "Scope" is on the chart.
         const y0 = y(scopeTotal(first));
         drawLine(
@@ -550,20 +593,10 @@ function mountBurndown(
       // A marker where the scope changed, over the columns, with what changed in its tooltip.
       for (const p of reached) {
         const sp = scopeOf(p);
-        if (!sp || p.x === 0 || !scopeChanged(sp)) continue;
+        if (!showScope || !sp || p.x === 0 || !scopeChanged(sp)) continue;
         const cx = x(p.x);
         const cy = y(scopeTotal(p));
         const d = scopeSums(sp);
-        const net = d.added - d.removed + d.reestimated;
-        if (step >= 22) {
-          g.append(
-            s(
-              'text',
-              { class: 'chart-value burndown-scope-value', x: cx + 6, y: cy - 6, 'text-anchor': 'start' },
-              signedPoints(net),
-            ),
-          );
-        }
         const r = 4.5;
         const mark = s('path', {
           class: 'burndown-scope-mark',
@@ -576,7 +609,7 @@ function mountBurndown(
           label: `${p.title}: scope ${scopeChangeText(d)}, ${fmt(sp.total ?? 0)} points in the sprint.${p.events !== null ? ' List what changed.' : ''}`,
         });
       }
-      drawDays(g, { x, step, width, top: height + GAP, tooltip });
+      if (showDays) drawDays(g, { x, step, width, top: height + GAP, tooltip });
     },
   });
   /** The per-day bars, `BARS` px tall from `top`: completed above the zero line, added below it. */

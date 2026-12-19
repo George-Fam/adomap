@@ -66,6 +66,7 @@ import {
   type Summary as SprintSummary,
 } from '../../src/domain/sprintReview';
 import { burndown } from '../../src/views/sprint/pace/burndown';
+import type { Overlay } from '../../src/views/sprint/pace/overlays';
 import { cumulativeFlow } from '../../src/views/sprint/pace/cumulative-flow';
 import { criticalPath as criticalPathChart } from '../../src/views/sprint/pace/critical-path';
 import { aging, cycleTime } from '../../src/views/sprint/pace/cycle-time';
@@ -101,7 +102,10 @@ export interface Tool {
   inputSchema: z.ZodObject;
   run(ctx: Context, args: Args, env: ToolEnv): unknown;
   /** Pace tools: the Pace panel's charts of the answer, drawn when `image` is true. */
-  charts?(ctx: Context, args: Args): { charts: PaceChart[]; input: PaceInput; workingOnly: boolean };
+  charts?(
+    ctx: Context,
+    args: Args,
+  ): { charts: PaceChart[]; input: PaceInput; workingOnly: boolean; overlays?: readonly Overlay[] };
 }
 
 const REFRESH_NOTE =
@@ -908,6 +912,17 @@ const sprintArg = optStr(
   'Sprint name or iteration path (any case). Default: the current sprint, else the last started.',
 );
 
+/** The burndown image's `overlays` argument. */
+const OVERLAYS: readonly string[] = ['usual', 'scope', 'per_day'];
+function overlaysArg(args: Args): Overlay[] {
+  const v = args['overlays'];
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || !v.every((o): o is Overlay => OVERLAYS.includes(String(o)))) {
+    throw new ToolError('overlays must be a list of usual, scope or per_day.');
+  }
+  return [...new Set(v)];
+}
+
 const getSprintBurndown: Tool = {
   name: 'get_sprint_burndown',
   description:
@@ -919,17 +934,25 @@ const getSprintBurndown: Tool = {
     'completed and added each day; and the scope: the total points of the sprint (open and completed) at each point, ' +
     'with the cards added, removed (moved out of the sprint or set to a removed state) and re-estimated since the ' +
     'point before (a re-estimate counts by its difference, apart from added and removed). ' +
-    `days_mode "working" leaves the non-working days out of the axis. ${PACE_NOTE}`,
+    'days_mode "working" leaves the non-working days out of the axis. The JSON is always complete. The image ' +
+    'draws the essentials (the three layers, the ideal line, non-working days) and, with `overlays`, any of: ' +
+    '"usual" (the usual sprint\'s line), "scope" (the scope line and its markers), "per_day" (the per-day bars). ' +
+    PACE_NOTE,
   inputSchema: paceSchema({
     days_mode: z
       .enum(['all', 'working'])
       .optional()
       .describe('"all" (default): every day; "working": the team\'s working days only.'),
+    overlays: z
+      .array(z.enum(['usual', 'scope', 'per_day']))
+      .optional()
+      .describe('What the image draws besides the essentials (default none, as in the app). The JSON is not affected.'),
   }),
   charts: (ctx, args) => ({
     charts: [burndown],
     input: paceArg(ctx, args),
     workingOnly: str(args, 'days_mode') === 'working',
+    overlays: overlaysArg(args),
   }),
   async run(ctx, args, env) {
     const mode = str(args, 'days_mode') ?? 'all';
@@ -1414,7 +1437,7 @@ export async function toolImages(tool: Tool, doc: SnapshotDoc, args: Args, env: 
   if (theme !== 'light' && theme !== 'dark') throw new ToolError('theme must be light or dark.');
   const width = int(args, 'width', WIDTH.default, 1, 100_000);
   const ctx = buildContext(doc, levelOptions(doc.profile, args));
-  const { charts, input, workingOnly } = tool.charts(ctx, args);
+  const { charts, input, workingOnly, overlays } = tool.charts(ctx, args);
   const sprint = input.model.columns[input.sprint]?.name ?? '';
   const pace: PaceContext = {
     view: { ...ctx, profile: input.profile, calendar: input.calendar },
@@ -1426,7 +1449,7 @@ export async function toolImages(tool: Tool, doc: SnapshotDoc, args: Args, env: 
     history: (req) => env.history(req).catch((e: unknown) => ({ code: 'unexpected', message: String(e) }) as const),
   };
   const subtitle = `${doc.project.name} · ${sprint} · as of ${ctx.asOf.slice(0, 10)}`;
-  const jobs = charts.map((chart) => ({ chart, ctx: pace, workingOnly, subtitle }));
+  const jobs = charts.map((chart) => ({ chart, ctx: pace, workingOnly, overlays, subtitle }));
   const pngs = await renderCharts(jobs, width, theme);
   return pngs.map((p) => ({ type: 'image', data: Buffer.from(p.data).toString('base64'), mimeType: 'image/png' }));
 }

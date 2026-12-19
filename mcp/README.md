@@ -42,8 +42,8 @@ Every tool takes an optional `project` (name or id, default: the project the app
 | `get_attention` | The attention rules (stale, carry-over, missing estimate...) |
 | `get_dependency_chain` | Upstream, downstream and parent lineage of an `id` |
 | `get_sprint_review` | Committed vs done per sprint, by group, velocity |
-| `get_sprint_burndown` | Open points per day by status, against the ideal line |
-| `get_cumulative_flow` | Points per state category per day, work in progress trend |
+| `get_sprint_burndown` | Open points per day by status, against the ideal line; `usual` (the usual sprint's band and status), `scope` (total and changes per point) and `per_day` (completed and added). `overlays` (`usual`, `scope`, `per_day`) picks what the image draws besides the essentials, none by default |
+| `get_cumulative_flow` | Points per state category per day (completed, resolved, in progress, not started), `total`, `work_in_progress` and its trend; `days_mode` as the burndown's |
 | `get_velocity` | Points done per finished sprint, running sprint, average of the last 3 |
 | `get_forecast` | Backlog burndown and the sprints by which it is 50% and 85% likely done |
 | `get_cycle_time` | Cycle time of finished items, 85th percentile, aging work in progress |

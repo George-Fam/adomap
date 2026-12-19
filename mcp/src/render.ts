@@ -12,6 +12,7 @@ import burndownCss from '../../src/styles/burndown.css?raw';
 import chartCss from '../../src/styles/chart.css?raw';
 import indexCss from '../../src/styles/index.css?raw';
 import sprintCss from '../../src/styles/sprint.css?raw';
+import type { Overlay } from '../../src/views/sprint/pace/overlays';
 import type { PaceChart, PaceContext } from '../../src/views/sprint/pace/types';
 
 export type Theme = 'light' | 'dark';
@@ -408,6 +409,8 @@ export interface ChartJob {
   ctx: PaceContext;
   /** The burndown's "Working days only". */
   workingOnly: boolean;
+  /** The burndown's overlays drawn (none by default, as in the app). */
+  overlays?: readonly Overlay[];
   /** Under the title: project and sprint. */
   subtitle: string;
 }
@@ -440,7 +443,7 @@ async function draw(jobs: readonly ChartJob[], width: number, theme: Theme): Pro
             pending.push(answer);
             return answer;
           },
-          headless: { width: plot, workingOnly: job.workingOnly },
+          headless: { width: plot, workingOnly: job.workingOnly, overlays: job.overlays },
         };
         const view = job.chart.render(host as unknown as HTMLElement, ctx);
         // Let the chart's `then` on its history answer run.
