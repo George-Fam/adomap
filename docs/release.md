@@ -72,8 +72,9 @@ flowchart LR
 5. `attest`: creates the build attestation for the 12 packages.
 6. `release`: only if everything before passed. Checks that exactly the 12 expected files are there, that no file name came from two artifacts, and that the `.vsix` has the SHA-256 `sign-extension` output. Then it writes `SHA256SUMS` for them, then creates tag `vX.Y.Z` on the bump commit and publishes the release with generated notes.
 7. `publish-marketplace`: only if `release` passed and the repository variable `MARKETPLACE_PUBLISH` is `true`. Uploads the released `.vsix` to the Marketplace (see [Marketplace](#marketplace)).
+8. `build-mcp` and `publish-npm`: the npm package `adomap-mcp` (see [npm](#npm)).
 
-Jobs that run dependency code (`check`, `build-windows`, `build-other`, `build-extension`) have a read-only token: they cannot push, attest or publish. The `build-windows` jobs can also request a GitHub OIDC token, which signing needs; Azure accepts it only from the `release` environment. `check`, `build-other` and `build-extension` hold no OIDC permission. `sign-extension` also holds an OIDC token for signing, in the `release` environment, but runs no npm or cargo code: only this repository's release scripts and the pinned signing CLI. Jobs that can push, attest or publish (`prepare`, `attest`, `release`, `publish-marketplace`) run no dependency code. Keep it that way when changing the workflow.
+Jobs that run dependency code (`check`, `build-windows`, `build-other`, `build-extension`, `build-mcp`) have a read-only token: they cannot push, attest or publish. The `build-windows` jobs can also request a GitHub OIDC token, which signing needs; Azure accepts it only from the `release` environment. `check`, `build-other`, `build-extension` and `build-mcp` hold no OIDC permission. `sign-extension` also holds an OIDC token for signing, in the `release` environment, but runs no npm or cargo code: only this repository's release scripts and the pinned signing CLI. Jobs that can push, attest or publish (`prepare`, `attest`, `release`, `publish-marketplace`, `publish-npm`) run no dependency code. Keep it that way when changing the workflow.
 
 The desktop build jobs cache compiled Rust dependencies between runs (GitHub drops a cache unused for 7 days). A cache written by a compromised dependency on `main` could carry over into later builds; if that is ever suspected, delete the repository's Actions caches before releasing. `build-extension` uses no cache. The signing tools are installed fresh every time and never come from a cache. A release takes about 15 to 20 minutes.
 
@@ -116,7 +117,7 @@ The bump commit is pushed with the workflow's own token, so it does not start th
 
 ## Version files
 
-The version lives in `src-tauri/Cargo.toml` (Tauri reads it from there), `crates/adomap-core/Cargo.toml`, `crates/adomap-wasm/Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, and for the web extension `extension/vss-extension.json`, `extension/package.json` and `extension/package-lock.json`. The bump commit changes only those version lines.
+The version lives in `src-tauri/Cargo.toml` (Tauri reads it from there), `crates/adomap-core/Cargo.toml`, `crates/adomap-wasm/Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, for the web extension `extension/vss-extension.json`, `extension/package.json` and `extension/package-lock.json`, and for the MCP package `mcp/package.json` and `mcp/package-lock.json`. The bump commit changes only those version lines.
 
 ```sh
 scripts/check-version.sh            # fails if they disagree; part of ci-checks
@@ -202,6 +203,20 @@ To turn it on: set the repository variable `MARKETPLACE_PUBLISH` to `true` after
 Why a separate environment: the policy matches the repository, `release.yml` and the environment, and which other claims it checks is not documented. Jobs in `release` that hold `id-token: write` include the signed `build-windows` jobs, which run dependency code. With the policy on `marketplace`, their tokens are refused. Only `publish-marketplace`, which runs only `curl` and `jq`, can publish. The same shape of risk remains for Azure signing in `build-windows`.
 
 Verified with v0.3.1: the token exchange, the update route and `Basic` for the exchanged credential.
+
+## npm
+
+The MCP server `adomap-mcp` ([mcp.md](mcp.md)) is published to npm with the app's version. `build-mcp` (dependency code, read-only token, no OIDC) runs `npm run --prefix mcp check`, sets `repository` in `mcp/package.json` to this repository (npm checks the provenance statement against it), packs `adomap-mcp-X.Y.Z.tgz` and uploads it as the `npm-package` artifact with its SHA-256. It also runs in a dry run. The tarball is not a release asset.
+
+`publish-npm` runs only if `release` passed and the repository variable `NPM_PUBLISH` is `true`, in the `npm` environment, with only `id-token: write`. No checkout, no `npm ci`: Node 24 and its npm (11.5.1 or later, checked), the tarball checked against the SHA-256 and its `package.json` against the name and version, then `npm publish --provenance --access public --ignore-scripts`. npm trusted publishing exchanges the job's OIDC token: no npm token or secret exists.
+
+To turn it on:
+
+1. npm: on the package's settings, add a trusted publisher: GitHub Actions, this repository, workflow `release.yml`, environment `npm`. If npm needs the package to exist first, publish the first version by hand from the `npm-package` artifact of a dry run (`npm publish adomap-mcp-X.Y.Z.tgz --access public`), then add the trusted publisher.
+2. GitHub, Settings -> Environments: create `npm`, "Selected branches and tags" -> `main`, yourself as required reviewer, no secrets.
+3. Set the repository variable `NPM_PUBLISH` to `true`.
+
+Not verified yet: the first trusted publish, and that npm accepts the OIDC token with this repository's immutable subject claim (see the Azure setup above).
 
 ## Verify a download
 

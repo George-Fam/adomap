@@ -5,7 +5,7 @@ run-name: ${{ inputs.dry_run && format('Dry run ({0})', github.ref_name) || form
 # The tag is created with the release, after all builds passed. See docs/release.md.
 #
 # Jobs that run dependency code (check, build-*) hold no write token.
-# Jobs that hold one (prepare, attest, release, publish-marketplace) run no dependency code.
+# Jobs that hold one (prepare, attest, release, publish-marketplace, publish-npm) run no dependency code.
 # build-windows and sign-extension may request an OIDC token, for signing: Azure trusts it only in the
 # `release` environment. sign-extension runs no npm or cargo code, only the pinned signing CLI.
 # build-other and build-extension hold no OIDC permission. The desktop build steps are in build.yml.
@@ -236,6 +236,54 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The npm package adomap-mcp (docs/mcp.md): checked, bundled and packed. Runs dependency code (npm, Vite):
+  # no OIDC permission, no write token. Not a release asset: publish-npm uploads it to npm.
+  build-mcp:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm ci --prefix mcp
+      - name: Version matches the release
+        run: scripts/check-version.sh "$VERSION"
+      - name: Lint, typecheck, test and bundle
+        run: npm run --prefix mcp check
+      - name: Pack
+        id: pack
+        run: |
+          # npm checks the provenance statement against `repository` in package.json: this repository.
+          (cd mcp && npm pkg set repository.type=git "repository.url=git+https://github.com/$GITHUB_REPOSITORY.git")
+          mkdir -p "$RUNNER_TEMP/npm"
+          (cd mcp && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/npm")
+          shopt -s nullglob
+          files=("$RUNNER_TEMP"/npm/*.tgz)
+          if [[ ${#files[@]} -ne 1 || "$(basename "${files[0]}")" != "adomap-mcp-$VERSION.tgz" ]]; then
+            echo "::error::Expected exactly adomap-mcp-$VERSION.tgz, found: ${files[*]:-none}."
+            exit 1
+          fi
+          mkdir -p npm-package
+          cp "${files[0]}" npm-package/
+          echo "sha256=$(sha256sum "npm-package/adomap-mcp-$VERSION.tgz" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: npm-package/adomap-mcp-${{ needs.prepare.outputs.version }}.tgz
+          if-no-files-found: error
+          retention-days: 7
+
   # Signs the .vsix built above. Checks out this repository's release scripts only, runs no npm or cargo code.
   # The sign CLI is Windows-only. Azure trusts the OIDC token only in the `release` environment,
   # which this job gets only when signing is on.
@@ -445,3 +493,49 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           MARKETPLACE_URL: https://marketplace.visualstudio.com
         run: scripts/release/publish-marketplace.sh
+
+  # Publishes adomap-mcp to npm with trusted publishing: a GitHub OIDC token, no npm token, and a provenance
+  # statement. npm trusts only release.yml in the `npm` environment, which no other job uses, so the jobs that run
+  # dependency code cannot publish. No checkout and no npm install: only the npm CLI that comes with Node, on the
+  # tarball build-mcp packed, checked against its SHA-256. Off until the repository variable NPM_PUBLISH is `true`.
+  publish-npm:
+    needs: [prepare, build-mcp, release]
+    if: ${{ !inputs.dry_run && vars.NPM_PUBLISH == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      # Node 24 ships npm 11, which trusted publishing needs (11.5.1 or later, checked below).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: npm-package
+      - name: Publish to npm
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          EXPECTED_SHA256: ${{ needs.build-mcp.outputs.sha256 }}
+        run: |
+          pkg="./npm-package/adomap-mcp-$VERSION.tgz"
+          actual=$(sha256sum "$pkg" | cut -d ' ' -f 1)
+          if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ || "$actual" != "$EXPECTED_SHA256" ]]; then
+            echo "::error::$pkg has SHA-256 $actual, expected '$EXPECTED_SHA256'."
+            exit 1
+          fi
+          # What npm publishes is the package.json inside the tarball: check it, not the file name.
+          meta=$(tar -xOzf "$pkg" package/package.json)
+          name=$(jq -r .name <<<"$meta")
+          version=$(jq -r .version <<<"$meta")
+          if [[ "$name" != "adomap-mcp" || "$version" != "$VERSION" ]]; then
+            echo "::error::The tarball holds $name@$version, expected adomap-mcp@$VERSION."
+            exit 1
+          fi
+          have=$(npm --version)
+          if [[ "$(printf '%s\n%s\n' 11.5.1 "$have" | sort -V | head -n 1)" != "11.5.1" ]]; then
+            echo "::error::npm $have is too old for trusted publishing (needs 11.5.1 or later)."
+            exit 1
+          fi
+          npm publish "$pkg" --provenance --access public --ignore-scripts
