@@ -8,7 +8,7 @@ import { workingDaysBetween } from '../calendar';
 import { calendarDays, columnEnd, columnStart, time } from '../sprints';
 import { recentAverage, velocities } from '../sprintReview';
 import { isDone, isInProgress, isLate } from '../workspace';
-import { medianCycleTime } from './cycleTime';
+import { cycleUnit, medianCycleTime } from './cycleTime';
 import type { PaceInput } from './input';
 import { formatNumber, plural } from './stats';
 import { sprintSummaries } from './velocity';
@@ -149,7 +149,7 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
   // With the team's working days, only those count, as the estimates are in days of work.
   const days = (from: number, to: number): number =>
     calendar ? workingDaysBetween(calendar, from, to) : calendarDays(from, to);
-  const day = calendar ? 'working day' : 'day';
+  const day = cycleUnit(calendar);
   const length = start !== null && end !== null ? days(start, end) : 0;
   const left =
     start !== null && end !== null && now !== null

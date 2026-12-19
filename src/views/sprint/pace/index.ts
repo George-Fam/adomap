@@ -8,7 +8,6 @@ import type { PaceChart, PaceChartView, PaceContext } from './types';
 import { burndown } from './burndown';
 import { criticalPath } from './critical-path';
 import { cumulativeFlow } from './cumulative-flow';
-import { cycleTime } from './cycle-time';
 import { forecast } from './forecast';
 import { velocity } from './velocity';
 
@@ -16,7 +15,7 @@ import { velocity } from './velocity';
  * The charts of the Pace panel, in display order. To add one: a file `pace/<name>.ts` exporting a
  * `PaceChart`, and one line here.
  */
-export const CHARTS: readonly PaceChart[] = [burndown, cumulativeFlow, velocity, forecast, cycleTime, criticalPath];
+export const CHARTS: readonly PaceChart[] = [burndown, cumulativeFlow, velocity, forecast, criticalPath];
 
 /** Whether the panel is open; kept for the session, across sprints and data updates. */
 let paceOpen = false;

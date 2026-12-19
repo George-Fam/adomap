@@ -22,11 +22,16 @@ import {
 import {
   CYCLE_PERCENT,
   CYCLE_WINDOW,
-  cycleData,
+  MIN_FINISHED,
+  OUTLIER_FACTOR,
+  TREND_TOLERANCE,
   cycleUnit,
-  medianCycleTime,
   missingFields,
+  timeToFinish,
+  timeToFinishSentence,
+  type FinishedItem,
 } from '../../src/domain/pace/cycleTime';
+import { plural } from '../../src/domain/pace/stats';
 import {
   forecastEnd,
   forecastFrom,
@@ -75,7 +80,7 @@ import { burndown } from '../../src/views/sprint/pace/burndown';
 import type { Overlay } from '../../src/views/sprint/pace/overlays';
 import { cumulativeFlow } from '../../src/views/sprint/pace/cumulative-flow';
 import { criticalPath as criticalPathChart } from '../../src/views/sprint/pace/critical-path';
-import { cycleTime } from '../../src/views/sprint/pace/cycle-time';
+import { cycleCard } from './cycle-card';
 import { forecast as forecastChart } from '../../src/views/sprint/pace/forecast';
 import type { PaceChart, PaceContext } from '../../src/views/sprint/pace/types';
 import { velocity } from '../../src/views/sprint/pace/velocity';
@@ -1299,11 +1304,14 @@ const getForecast: Tool = {
 const getCycleTime: Tool = {
   name: 'get_cycle_time',
   description:
-    `Cycle time as in the Pace panel: finished items of the last ${CYCLE_WINDOW} sprints with their cycle time ` +
-    `(activated to closed), its ${CYCLE_PERCENT}th percentile and median. In working days with a team calendar, ` +
-    `else in days. ${REFRESH_NOTE}`,
+    `Cycle time (time to finish): finished items of the last ${CYCLE_WINDOW} sprints with their cycle time ` +
+    `(activated to closed), its ${CYCLE_PERCENT}th percentile and median (with ${MIN_FINISHED} finished items or more); ` +
+    `the trend: the ${CYCLE_PERCENT}th percentile against the ${CYCLE_WINDOW} sprints before (about the same within ` +
+    `${TREND_TOLERANCE * 100}% or a day, else faster or slower); and the outliers: items over ${OUTLIER_FACTOR} times the ` +
+    `${CYCLE_PERCENT}th percentile. In working days with a team calendar, else in days. The critical path estimates with the median. The image is a summary card (the app has no cycle time view). ` +
+    REFRESH_NOTE,
   inputSchema: paceSchema({ limit: limitProp('items per list', 50) }),
-  charts: (ctx, args) => ({ charts: [cycleTime], input: paceArg(ctx, args), workingOnly: false }),
+  charts: (ctx, args) => ({ charts: [cycleCard], input: paceArg(ctx, args), workingOnly: false }),
   run(ctx, args) {
     const limit = int(args, 'limit', 50);
     const input = paceArg(ctx, args);
@@ -1313,34 +1321,56 @@ const getCycleTime: Tool = {
       const off = `Needs ${missing.join(' and ')} in the profile.`;
       return { unit, cycle_time: { off }, summary: off };
     }
-    const data = cycleData(input);
     const noClosed = missingFields(input.profile, true).length > 0;
-    const median = medianCycleTime(input);
+    if (noClosed) {
+      const off = 'Needs a closed date field in the profile.';
+      return {
+        unit,
+        window: { sprints: CYCLE_WINDOW },
+        percentile: CYCLE_PERCENT,
+        cycle_time: { off },
+        summary: off,
+      };
+    }
+    const t = timeToFinish(input);
     const finished = capped(
-      [...data.finished].sort((a, b) => b.closed - a.closed),
+      [...t.finished].sort((a, b) => b.closed - a.closed),
       limit,
     );
-    const p = data.p === null || noClosed ? null : round1(data.p);
+    const item = (f: FinishedItem): object => ({ ...brief(f.item), closed: localDay(f.closed), days: round1(f.days) });
+    const outliers = capped(t.outliers, limit);
     return {
       unit,
-      window: { from: data.from, to: data.to, sprints: CYCLE_WINDOW },
+      window: { from: t.from, to: t.to, sprints: CYCLE_WINDOW },
       percentile: CYCLE_PERCENT,
-      cycle_time: noClosed
-        ? { off: 'Needs a closed date field in the profile.' }
-        : {
-            count: data.finished.length,
-            percentile_days: p,
-            median_days: median && round1(median.days),
-            items: finished.items.map((f) => ({ ...brief(f.item), closed: localDay(f.closed), days: round1(f.days) })),
-            more: finished.more,
-            skipped_without_dates: data.skippedFinished,
-          },
-      summary: noClosed
-        ? 'Needs a closed date field in the profile.'
-        : `${data.finished.length} finished items from ${data.from} to ${data.to}` +
-          (p === null ? '' : `, ${CYCLE_PERCENT}th percentile ${p} ${unit}`) +
-          (median ? `, median ${round1(median.days)}` : '') +
-          '.',
+      cycle_time: {
+        count: t.finished.length,
+        min_count: MIN_FINISHED,
+        percentile_days: t.p === null ? null : round1(t.p),
+        median_days: t.median === null ? null : round1(t.median),
+        items: finished.items.map(item),
+        more: finished.more,
+        skipped_without_dates: t.skippedFinished,
+      },
+      trend: t.trend && {
+        direction: t.trend.direction,
+        before: {
+          from: t.trend.from,
+          to: t.trend.to,
+          sprints: t.trend.sprints,
+          percentile_days: round1(t.trend.before),
+        },
+        percentile_days: round1(t.trend.now),
+        rule: `about the same within ${TREND_TOLERANCE * 100}% of before or 1 day, whichever is more`,
+      },
+      outliers: {
+        rule: `over ${OUTLIER_FACTOR} times the ${CYCLE_PERCENT}th percentile`,
+        items: outliers.items.map(item),
+        more: outliers.more,
+      },
+      summary:
+        `${plural(t.finished.length, 'finished item')} from ${t.from} to ${t.to}. ` +
+        timeToFinishSentence(t, cycleUnit(input.calendar)),
     };
   },
 };

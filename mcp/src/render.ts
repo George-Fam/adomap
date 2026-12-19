@@ -188,19 +188,71 @@ function wrap(text: string, size: number, width: number): string[] {
   return lines;
 }
 
+/** A piece of a line: the summary card's large numbers, its item links and muted days. */
+interface Run {
+  text: string;
+  big?: boolean;
+  color?: string;
+}
+
 interface Paragraph {
   text: string;
   /** A verdict's label, drawn as a pill before the text. */
   pill?: { label: string; color: string; fg: string };
+  /** Drawn inside the summary card (`.pace-card`), from its runs. */
+  card?: boolean;
+  runs?: Run[];
+  muted?: boolean;
 }
 
-/** A chart's paragraphs (notes, the forecast's sentence, the critical path's verdict) before and after its plot. */
+/** The runs of a card line: large numbers (`.pace-big`), item names (`.pace-ttf-item`), muted text (`.pace-ttf-days`). */
+function runsOf(el: Element, pal: ReadonlyMap<string, string>): Run[] {
+  const out: Run[] = [];
+  for (const node of el.childNodes) {
+    const text = node.textContent ?? '';
+    if (node.nodeType !== 1) out.push({ text });
+    else {
+      const child = node as Element;
+      if (child.classList.contains('pace-big')) out.push({ text, big: true });
+      else if (child.classList.contains('pace-ttf-item')) out.push({ text, color: resolve('var(--accent)', pal) });
+      else if (child.classList.contains('pace-ttf-days')) out.push({ text, color: resolve('var(--muted)', pal) });
+      else out.push({ text });
+    }
+  }
+  return out;
+}
+
+/** The summary card's lines: its paragraphs, and each entry of its lists. */
+function cardLines(card: Element, pal: ReadonlyMap<string, string>): Paragraph[] {
+  const out: Paragraph[] = [];
+  for (const el of card.children) {
+    const lines = el.tagName === 'UL' ? [...el.querySelectorAll('li')] : el.tagName === 'P' ? [el] : [];
+    for (const line of lines) {
+      out.push({
+        text: (line.textContent ?? '').trim(),
+        card: true,
+        runs: runsOf(line, pal),
+        muted: line.classList.contains('sprint-muted'),
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * A chart's paragraphs (notes, the forecast's sentence, the critical path's verdict, the lines of a
+ * summary card) before and after its plot.
+ */
 function paragraphs(host: Element, pal: ReadonlyMap<string, string>): { before: Paragraph[]; after: Paragraph[] } {
   const before: Paragraph[] = [];
   const after: Paragraph[] = [];
   let seen = false;
   for (const el of host.children) {
     if (el.classList.contains('chart')) seen = true;
+    if (el.classList.contains('pace-card')) {
+      (seen ? after : before).push(...cardLines(el, pal));
+      continue;
+    }
     if (el.tagName !== 'P') continue;
     const label = el.querySelector('.pace-verdict-label');
     const para: Paragraph = { text: (el.textContent ?? '').trim() };
@@ -329,7 +381,83 @@ function compose(
     });
     y += 5;
   };
-  before.forEach(para);
+  // The summary card: a box around its lines, which are drawn from their runs (large numbers, links).
+  const CARD = 12;
+  let card: { at: number; top: number } | null = null;
+  const closeCard = (): void => {
+    if (!card) return;
+    y += 8;
+    parts.splice(
+      card.at,
+      0,
+      `<rect x="${PAD + 0.5}" y="${card.top + 0.5}" width="${inner - 1}" height="${y - card.top - 1}" rx="4" ` +
+        `fill="${resolve('var(--bg-alt)', pal)}" stroke="${resolve('var(--line)', pal)}"/>`,
+    );
+    card = null;
+  };
+  const cardLine = (p: Paragraph): void => {
+    if (!card) {
+      y += 10;
+      card = { at: parts.length, top: y };
+      y += 2;
+    }
+    const size = p.muted ? 11 : 12;
+    const big = 22;
+    const width = inner - 2 * CARD;
+    // Words with their run's look, wrapped greedily.
+    // The bundled font is cut down to Latin characters: no arrow ("9 → 6").
+    const words = (p.runs ?? [{ text: p.text }]).flatMap((r) =>
+      r.text
+        .replace(/→/g, 'to')
+        .split(/(\s+)/)
+        .filter((w) => w !== '')
+        .map((w) => ({ ...r, text: w })),
+    );
+    const lines: Run[][] = [[]];
+    let x = 0;
+    for (const w of words) {
+      const ww = textWidth(w.text, w.big ? big : size, w.big);
+      const line = lines[lines.length - 1] as Run[];
+      if (/^\s+$/.test(w.text)) {
+        if (line.length > 0) {
+          line.push(w);
+          x += ww;
+        }
+        continue;
+      }
+      if (line.length > 0 && x + ww > width) {
+        lines.push([w]);
+        x = ww;
+      } else {
+        line.push(w);
+        x += ww;
+      }
+    }
+    for (const line of lines) {
+      const tall = line.some((r) => r.big);
+      y += tall ? 28 : size + 5;
+      const spans = line
+        .map((r) => {
+          const fill = r.color ?? (p.muted ? muted : fg);
+          const look = r.big ? ` font-size="${big}" font-weight="700"` : '';
+          return `<tspan fill="${fill}"${look}>${esc(r.text)}</tspan>`;
+        })
+        .join('');
+      parts.push(`<text x="${PAD + CARD}" y="${y}" font-size="${size}" xml:space="preserve">${spans}</text>`);
+    }
+    y += 4;
+  };
+  const block = (list: readonly Paragraph[]): void => {
+    for (const p of list) {
+      if (p.card) cardLine(p);
+      else {
+        closeCard();
+        para(p);
+      }
+    }
+    closeCard();
+  };
+  block(before);
   const legend = legendOf(host, pal);
   if (legend.length > 0) {
     const size = 0.75 * REM;
@@ -367,7 +495,7 @@ function compose(
     parts.push(`<g transform="translate(${PAD + shift},${y})" style="${rootStyle}">${plot.innerHTML}</g>`);
     y += h;
   }
-  after.forEach(para);
+  block(after);
   const height = Math.ceil(y + PAD);
   const bg = resolve('var(--surface)', pal);
   const svg =

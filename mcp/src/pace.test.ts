@@ -7,7 +7,7 @@ import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../../src/domain/pace/burndown';
 import { cumulativeFlowSeries, flowTotal, flowWip } from '../../src/domain/pace/cumulativeFlow';
 import { criticalPath } from '../../src/domain/pace/criticalPath';
-import { cycleData } from '../../src/domain/pace/cycleTime';
+import { timeToFinish, timeToFinishSentence } from '../../src/domain/pace/cycleTime';
 import { forecastFrom, forecastPlan } from '../../src/domain/pace/forecast';
 import { perDayFlow } from '../../src/domain/pace/perDay';
 import { scopeSentence, scopeSeries, scopeSums } from '../../src/domain/pace/scope';
@@ -345,14 +345,26 @@ describe('pace tools give the numbers of the shared domain functions', () => {
   it('get_cycle_time', async () => {
     const out = (await run('get_cycle_time')) as {
       unit: string;
-      cycle_time: { count: number; percentile_days: number; items: Array<{ id: number; days: number }> };
+      cycle_time: {
+        count: number;
+        percentile_days: number;
+        median_days: number;
+        items: Array<{ id: number; days: number }>;
+      };
+      trend: object | null;
+      outliers: { items: Array<{ id: number; days: number }> };
+      summary: string;
     };
-    const data = cycleData(input());
+    const t = timeToFinish(input());
     expect(out.unit).toBe('working days');
-    expect(out.cycle_time.count).toBe(data.finished.length);
-    expect(out.cycle_time.percentile_days).toBe(data.p);
-    const byId = new Map(data.finished.map((f) => [f.item.id, f.days]));
+    expect(out.cycle_time.count).toBe(t.finished.length);
+    expect([out.cycle_time.percentile_days, out.cycle_time.median_days]).toEqual([t.p, t.median]);
+    const byId = new Map(t.finished.map((f) => [f.item.id, f.days]));
     for (const it of out.cycle_time.items) expect(it.days).toBe(byId.get(it.id));
+    // Five sprints of history: nothing before the window to compare with.
+    expect(out.trend).toBeNull();
+    expect(out.outliers.items.map((o) => o.id)).toEqual(t.outliers.map((f) => f.item.id));
+    expect(out.summary).toContain(timeToFinishSentence(t, 'working day'));
   });
 
   it('get_critical_path', async () => {
@@ -395,7 +407,8 @@ describe('pace tools draw their charts as PNG images', () => {
           expect(img.mimeType).toBe('image/png');
           const size = pngSize(Buffer.from(img.data, 'base64'));
           expect(size.width).toBe(640);
-          expect(size.height).toBeGreaterThan(200);
+          // The time to finish image is a small card, the others a chart.
+          expect(size.height).toBeGreaterThan(name === 'get_cycle_time' ? 90 : 200);
         }
       }
     });
