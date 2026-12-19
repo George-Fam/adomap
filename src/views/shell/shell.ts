@@ -5,6 +5,8 @@ import type { Theme } from '../../api/generated/Theme';
 import { activeProject } from '../../domain/settings';
 import type { AppState, Store } from '../../state/store';
 import { openProfile, type ProfileOptions, type SavedInfo } from '../profile/profileView';
+import { openProjects } from '../projects/projectsDialog';
+import { projectSwitcher } from '../projects/switcher';
 import { openSettings } from '../settings/settingsDialog';
 import { banner, button, h } from '../shared/dom';
 
@@ -86,6 +88,8 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
   const desktop = (options.mode ?? 'desktop') === 'desktop';
   const title = h('h1', {}, 'adomap');
   const project = h('span', { class: 'project' });
+  // Desktop: several projects are tracked, one is shown. The web extension stays on its own.
+  const switcher = desktop ? projectSwitcher(store) : null;
   const fetched = h('span', { class: 'muted fetched' });
   const refreshBtn = button('Refresh', () => void doRefresh(), 'primary');
   const header = h(
@@ -93,11 +97,17 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
     { class: 'bar' },
     title,
     project,
+    switcher?.el,
     fetched,
     h(
       'div',
       { class: 'bar-actions' },
       refreshBtn,
+      desktop &&
+        button('Projects', () => {
+          if (store.get().snapshot?.settings) openProjects(store, { onActiveChanged: () => void afterSwitch() });
+          else openSettings(store, { required: false });
+        }),
       button('Profile', () => openProfile(store, profileOptions(options))),
       button('Settings', () => openSettings(store, { required: false, connection: desktop })),
     ),
@@ -106,6 +116,12 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
   const empty = h('p', { class: 'empty muted' });
   const mapRoot = h('section', { id: 'map-root', 'aria-label': 'Work item map' });
   root.append(header, banners, empty, mapRoot);
+
+  /** After the Projects dialog made another project active: fetch it if it can be. */
+  async function afterSwitch(): Promise<void> {
+    const snap = store.get().snapshot;
+    if (snap?.profile && snap.has_token) await store.refresh();
+  }
 
   async function doRefresh(): Promise<void> {
     await store.refresh();
@@ -121,6 +137,9 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
   function render(st: AppState): void {
     const snap = st.snapshot;
     project.textContent = activeProject(snap?.settings)?.name ?? '';
+    switcher?.update(st);
+    // The switcher names the active project itself.
+    project.hidden = !!switcher && !switcher.el.hidden;
     fetched.textContent = snap?.fetched_at ? `Fetched ${new Date(snap.fetched_at * 1000).toLocaleString()}` : '';
     refreshBtn.disabled = st.busy || !snap?.settings;
     refreshBtn.textContent = st.busy ? 'Working…' : 'Refresh';
@@ -196,7 +215,8 @@ async function afterSettings(options: ShellOptions): Promise<void> {
 }
 
 /**
- * Refreshes in the background every `ms` while the page is open (read-only requests). Skips a
+ * Refreshes the active project in the background every `ms` while the page is open (read-only
+ * requests); the other tracked projects are fetched when they are switched to. Skips a
  * tick while busy, while a dialog is open, or before there are settings, a profile and a token.
  * Returns the function that stops it.
  */

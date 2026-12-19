@@ -3,9 +3,11 @@ import type { AppError } from '../api/generated/AppError';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Detection } from '../api/generated/Detection';
 import type { Profile } from '../api/generated/Profile';
+import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
 import type { SettingsForm } from '../api/generated/SettingsForm';
-import { needsLearning, withLearntProject } from '../domain/settings';
+import type { TeamInfo } from '../api/generated/TeamInfo';
+import { activeProject, needsLearning, withLearntProject } from '../domain/settings';
 
 export interface AppState {
   snapshot: AppSnapshot | null;
@@ -74,6 +76,21 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     }
   }
 
+  /**
+   * Fetches the active project. A result that arrives after another project became active
+   * (a switch while it ran) is dropped: it belongs to the other project.
+   */
+  async function refresh(): Promise<boolean> {
+    const learn = mayLearn();
+    const before = activeProject(state.snapshot?.settings)?.name;
+    const r = await run(() => client.refresh());
+    if (learn) await reload();
+    if (!r || !state.snapshot) return false;
+    if (activeProject(state.snapshot.settings)?.name !== before) return false;
+    set({ snapshot: { ...state.snapshot, data: r.data, fetched_at: r.fetched_at } });
+    return true;
+  }
+
   return {
     get: (): AppState => state,
     subscribe(l: Listener): () => void {
@@ -84,15 +101,37 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       set({ error: null });
     },
     load: () => snapshotAction(() => client.getState()),
-    async refresh(): Promise<boolean> {
-      const learn = mayLearn();
-      const r = await run(() => client.refresh());
-      if (learn) await reload();
-      if (!r || !state.snapshot) return false;
-      set({ snapshot: { ...state.snapshot, data: r.data, fetched_at: r.fetched_at } });
+    refresh,
+    saveSettings: (form: SettingsForm) => snapshotAction(() => client.saveSettings(form)),
+    /**
+     * Makes `id` the active project (desktop): the host saves it and answers with that project's
+     * cache, shown at once; then, with a profile and a token, a refresh fetches it.
+     */
+    async switchProject(id: string): Promise<boolean> {
+      const settings = state.snapshot?.settings;
+      if (!settings || state.busy || settings.active_project === id || !settings.projects.some((p) => p.id === id))
+        return false;
+      const ok = await snapshotAction(() =>
+        client.saveSettings({ settings: { ...settings, active_project: id }, token: '' }),
+      );
+      if (!ok) return false;
+      const snap = state.snapshot;
+      if (snap?.profile && snap.has_token) await refresh();
       return true;
     },
-    saveSettings: (form: SettingsForm) => snapshotAction(() => client.saveSettings(form)),
+    /** The projects of the collection, or undefined on failure (the error is in the state). */
+    listProjects: (): Promise<ProjectInfo[] | undefined> => run(() => client.listProjects()),
+    /**
+     * The teams of a project. Quiet (the busy flag and the state's error stay): several lists
+     * load at once and each failure belongs to its own project.
+     */
+    async listTeams(projectId: string): Promise<TeamInfo[] | AppError> {
+      try {
+        return await client.listTeams(projectId);
+      } catch (e) {
+        return toAppError(e);
+      }
+    },
     clearToken: () => snapshotAction(() => client.clearToken()),
     /** Saves a process profile and, when given, the active project's overlay. */
     saveProfile: (profile: Profile, overlay?: ProjectOverlay | null) =>

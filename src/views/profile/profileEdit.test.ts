@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseProfile } from './profileEdit';
+import type { Profile } from '../../api/generated/Profile';
+import { DEFAULT_AREA_PATH_FIELD, parseProfile, withAreaPathField } from './profileEdit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type P = Record<string, any>;
@@ -33,5 +34,20 @@ describe('parseProfile validation', () => {
     const o = valid();
     mut(o);
     expect(() => parseProfile(JSON.stringify(o))).toThrow(path);
+  });
+});
+
+describe('withAreaPathField', () => {
+  const { profile } = parseProfile(JSON.stringify(valid()));
+  const withField = (area_path: string | null): Profile => ({ ...profile, fields: { ...profile.fields, area_path } });
+
+  it('gives a profile without an area path field the default one when the project has an area path', () => {
+    expect(withAreaPathField(withField(null), 'Atlas\\Team').fields.area_path).toBe(DEFAULT_AREA_PATH_FIELD);
+  });
+  it('keeps the profile without an area path, or with its own field', () => {
+    const none = withField(null);
+    const own = withField('Custom.Area');
+    expect(withAreaPathField(none, ' ')).toBe(none);
+    expect(withAreaPathField(own, 'Atlas')).toBe(own);
   });
 });

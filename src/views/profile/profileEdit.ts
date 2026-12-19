@@ -89,6 +89,22 @@ export function setField(p: Profile, key: OptionalField, value: string): Profile
   return edited({ ...p, fields: { ...p.fields, [key]: value.trim() === '' ? null : value.trim() } });
 }
 
+/**
+ * The area path field a profile gets when a project scopes it by area path and it names none
+ * (a profile from 0.3 has none). Area Path is a system field of every process.
+ */
+export const DEFAULT_AREA_PATH_FIELD = 'System.AreaPath';
+
+/**
+ * The profile a project with area path `areaPath` needs: unchanged when the area path is empty or
+ * the profile names an area path field, else with `DEFAULT_AREA_PATH_FIELD`, so the fetch does not
+ * fail with "the profile names no area path field".
+ */
+export function withAreaPathField(p: Profile, areaPath: string): Profile {
+  if (areaPath.trim() === '' || p.fields.area_path) return p;
+  return setField(p, 'area_path', DEFAULT_AREA_PATH_FIELD);
+}
+
 export function setName(p: Profile, name: string): Profile {
   return edited({ ...p, name });
 }

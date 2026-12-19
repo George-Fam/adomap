@@ -235,3 +235,39 @@ details.group > .group h4 {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* Projects dialog and the toolbar's project switcher. */
+.projects-table .col-track {
+  width: 4rem;
+}
+.projects-table .col-team {
+  width: 16rem;
+}
+.projects-table select:disabled {
+  opacity: 0.5;
+}
+.projects-table td,
+.projects-table th {
+  vertical-align: top;
+}
+.projects-table td.c input[type='checkbox'] {
+  padding: 0;
+}
+.projects-table .profile-use {
+  overflow-wrap: anywhere;
+  font-size: 0.9em;
+}
+.badge {
+  display: inline-block;
+  padding: 0 0.35rem;
+  font-size: 0.75em;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  color: var(--accent);
+}
+.bar .switcher select {
+  font-weight: 600;
+}
+.shared-by {
+  margin: 0;
+  font-size: 0.9em;
+}
