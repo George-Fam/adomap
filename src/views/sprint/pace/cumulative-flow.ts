@@ -28,8 +28,8 @@ const LAYERS: Record<FlowCategory, { label: string; color: string }> = {
   in_progress: { label: 'In progress', color: 'var(--s-in_progress)' },
   proposed: { label: 'Not started', color: 'var(--s-proposed)' },
 };
-/** The shade of a non-working day; `.burndown-off` in burndown.css uses the same. */
-const OFF = 'color-mix(in srgb, var(--muted) 22%, transparent)';
+/** The shade of a non-working day, as `.burndown-off` (burndown.css) fills it. */
+const OFF = 'var(--off-day)';
 
 /**
  * Story points per state category and day over the sprint, stacked, "completed" at the bottom. The

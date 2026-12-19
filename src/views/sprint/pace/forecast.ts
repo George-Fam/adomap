@@ -26,7 +26,7 @@ import { paceInput, type PaceChart, type PaceChartView, type PaceContext } from 
 const MAX_MARKED = 16;
 
 const REMAINING = 'var(--accent)';
-const FORECAST = 'var(--s-resolved)';
+const FORECAST = 'var(--forecast)';
 const RULE = 'var(--muted)';
 
 function note(host: HTMLElement, text: string): PaceChartView {

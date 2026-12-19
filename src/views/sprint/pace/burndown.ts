@@ -52,8 +52,8 @@ const TIP_CARDS = 6;
 /** The per-day bars under the burndown: their height, and the gap above them (px). */
 const BARS = 72;
 const GAP = 22;
-/** The shade of a non-working day; `.burndown-off` in burndown.css uses the same. */
-const OFF = 'color-mix(in srgb, var(--muted) 22%, transparent)';
+/** The shade of a non-working day, as `.burndown-off` (burndown.css) fills it. */
+const OFF = 'var(--off-day)';
 
 /** A card title short enough for a tooltip row. */
 function clip(title: string): string {
