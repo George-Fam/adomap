@@ -32,7 +32,7 @@ npm run lint && npm run typecheck && npm run test:ui
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 npm run lint:unused   # knip (knip.json): unused files, exports and npm dependencies
 cargo machete         # unused Cargo dependencies
-npm run lint:dup      # jscpd (.jscpd.json): copy-paste report, does not fail yet
+npm run lint:dup      # jscpd (.jscpd.json): copy-paste gate, fails above the threshold
 ```
 
 `cargo machete` needs [cargo-machete](https://github.com/bnjbvr/cargo-machete): `cargo install cargo-machete`. CI installs the pinned release binary with `scripts/install-cargo-machete.sh DIR`.

@@ -25,6 +25,6 @@ cargo test --workspace
 # The web extension end to end (wasm bridge + client + fake host against adomap-mock), and its
 # page bundle. Needs the wasm-bindgen CLI (scripts/install-wasm-bindgen.sh in CI).
 scripts/e2e-ext.sh
-# Copy-paste report (.jscpd.json). Report only, never fails the run, until #79 is done.
-npm run --silent lint:dup || true
+# Copy-paste gate (.jscpd.json): fails when duplicated lines exceed its threshold (baseline 0.29%).
+npm run --silent lint:dup
 echo "ci-checks: all passed"
