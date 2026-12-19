@@ -45,6 +45,8 @@ base64 = "0.23"
 rustls = { version = "0.23", default-features = false }
 # Negotiate sign-in: hash of the server certificate for the TLS channel binding (RFC 5929).
 sha2 = "0.11"
+# adomap-cli: the app's data directory, resolved as Tauri's `app_data_dir` does (same crate).
+dirs = "7"
 
 # Negotiate sign-in on Linux: GSSAPI (Kerberos, the user's `kinit` cache). Its -sys crate runs
 # bindgen, so the build needs libclang and the krb5 headers (scripts/install-linux-deps.sh).

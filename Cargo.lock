@@ -15,6 +15,7 @@ dependencies = [
  "adomap-core",
  "adomap-mock",
  "base64 0.23.1",
+ "dirs",
  "keyring",
  "libgssapi",
  "rcgen",

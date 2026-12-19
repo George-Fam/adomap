@@ -99,10 +99,8 @@ fn storage(message: impl Into<String>) -> AppError {
     AppError::new(ErrorCode::Storage, message)
 }
 
-/// The app's data directory, as Tauri resolves `app_data_dir()` (`dirs::data_dir()` joined
-/// with the identifier; this app sets no directory override): `$XDG_DATA_HOME` or
-/// `~/.local/share` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` (the
-/// roaming application data folder) on Windows.
+/// The app's data directory, as Tauri resolves `app_data_dir()`: `dirs::data_dir()` joined
+/// with the identifier (this app sets no directory override).
 fn data_dir() -> Result<PathBuf, AppError> {
     let conf: serde_json::Value = serde_json::from_str(TAURI_CONF)
         .map_err(|_| storage("The app configuration is unreadable."))?;
@@ -110,30 +108,9 @@ fn data_dir() -> Result<PathBuf, AppError> {
         .get("identifier")
         .and_then(|v| v.as_str())
         .ok_or_else(|| storage("The app configuration has no identifier."))?;
-    let base = base_data_dir()
+    let base = dirs::data_dir()
         .ok_or_else(|| storage("Cannot find the user's application data directory."))?;
     Ok(base.join(identifier))
-}
-
-fn env_dir(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-}
-
-#[cfg(windows)]
-fn base_data_dir() -> Option<PathBuf> {
-    env_dir("APPDATA")
-}
-
-#[cfg(target_os = "macos")]
-fn base_data_dir() -> Option<PathBuf> {
-    env_dir("HOME").map(|h| h.join("Library/Application Support"))
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn base_data_dir() -> Option<PathBuf> {
-    env_dir("XDG_DATA_HOME").or_else(|| env_dir("HOME").map(|h| h.join(".local/share")))
 }
 
 /// The tracked project `wanted` names: by id (any case), else by name (any case, surrounding
