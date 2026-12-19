@@ -98,9 +98,15 @@ export function withTrackedProjects(
 ): Settings {
   const pick = (r: ProjectRow): ProjectPick =>
     picks.get(r.id) ?? { tracked: r.entry !== null, team: r.entry?.team ?? '' };
-  /** An entry whose GUID is unknown takes the server's, unless another entry has it, and its process. */
+  /**
+   * An entry matched by GUID takes the server's current name (a renamed project: its URLs are
+   * built from the name). An entry whose GUID is unknown takes the server's, unless another entry
+   * has it, and its process.
+   */
   const learnt = (entry: ProjectEntry, row: ProjectRow): ProjectEntry => {
-    if (!row.listed || !isProvisional(entry.id)) return entry;
+    if (!row.listed) return entry;
+    if (!isProvisional(entry.id))
+      return entry.id === row.guid && entry.name !== row.name ? { ...entry, name: row.name } : entry;
     const takeGuid = row.guid !== '' && !settings.projects.some((p) => p.id === row.guid);
     return {
       ...entry,

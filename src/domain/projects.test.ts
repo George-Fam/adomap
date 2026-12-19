@@ -61,13 +61,22 @@ describe('withTrackedProjects', () => {
   });
 
   it('keeps a renamed project on its GUID when a new project takes its old name', () => {
-    const renamed = { ...DEFAULT_SETTINGS, projects: [projectEntry('a', 'Foo')], active_project: 'a' };
+    const renamed = {
+      ...DEFAULT_SETTINGS,
+      projects: [projectEntry('a', 'Foo', { team: 'Blue', profile_id: 'p' })],
+      active_project: 'a',
+    };
     const rows = projectRows(renamed, [info('n', 'Foo'), info('a', 'Bar')]);
     expect(rows.map((r) => [r.id, r.name, r.entry?.id ?? null])).toEqual([
       ['n', 'Foo', null],
       ['a', 'Bar', 'a'],
     ]);
     const next = withTrackedProjects(renamed, rows, new Map([['n', { tracked: true, team: '' }]]));
-    expect(next.projects.map((p) => p.id)).toEqual(['a', 'n']);
+    expect(next.projects.map((p) => [p.id, p.name])).toEqual([
+      ['a', 'Bar'],
+      ['n', 'Foo'],
+    ]);
+    expect([next.projects[0]?.team, next.projects[0]?.profile_id]).toEqual(['Blue', 'p']);
+    expect(next.active_project).toBe('a');
   });
 });
