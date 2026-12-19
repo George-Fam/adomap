@@ -36,7 +36,8 @@ pub struct SnapshotOutput<'a> {
 
 #[derive(Debug, Serialize)]
 pub struct ProjectRef<'a> {
-    /// The project's GUID, or a provisional `local-…` id until the app learns it.
+    /// The project's GUID, or a provisional `local-…` id while it is unknown: until the app
+    /// learns it, a `--refresh` learns it for its own run only.
     pub id: &'a str,
     pub name: &'a str,
     /// The team detection reads; empty for the project's default team.

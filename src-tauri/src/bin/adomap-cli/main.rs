@@ -3,7 +3,8 @@
 //! A console executable (no `windows_subsystem` attribute, unlike the app's), so a parent
 //! process reads its stdout on Windows too. It composes the app's own adapters and use cases
 //! (`adomap_lib`): the same data directory, settings, profiles, cache, keyring entry, TLS and
-//! CA settings, Windows sign-in and read-only allowlist. It never shows a window.
+//! CA settings, Windows sign-in and read-only allowlist. It never shows a window, and never
+//! writes a local file: the app may be running (`store.rs`).
 //!
 //! Output: JSON on stdout (`output.rs`). Errors: one line on stderr, exit code 1 (2 for a usage
 //! error). No token, `Authorization` header or URL with credentials is ever printed.
@@ -16,23 +17,22 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use adomap_lib::domain::error::{AppError, ErrorCode};
-use adomap_lib::domain::settings::{ProjectEntry, Settings};
+use adomap_lib::domain::settings::{resolve_profile, ProjectEntry, Settings};
 use adomap_lib::infra::auth::DefaultAuthFactory;
 use adomap_lib::infra::azure_devops::request::redact;
 use adomap_lib::infra::azure_devops::AzureDevOpsSource;
 use adomap_lib::infra::file_store::FileStore;
 use adomap_lib::infra::presets::BuiltinPresets;
 use adomap_lib::infra::secret_store::KeyringSecretStore;
-use adomap_lib::infra::trace::{self, Tracer};
 use adomap_lib::services::app_service::AppService;
-use adomap_lib::services::ports::SettingsStore;
+use adomap_lib::services::ports::{CacheStore, ProfileStore, SettingsStore};
 
 use args::{Command, SnapshotArgs, USAGE};
 use output::{ProjectRef, SnapshotOutput, FORMAT};
 use store::SelectedProject;
 
-/// The app's use cases over its own adapters, the file store seen with the selected project
-/// active.
+/// The app's use cases over its own adapters, the files read only, with the selected project
+/// active (`SelectedProject`).
 type Cli = AppService<
     AzureDevOpsSource,
     DefaultAuthFactory,
@@ -100,7 +100,9 @@ fn storage(message: impl Into<String>) -> AppError {
 }
 
 /// The app's data directory, as Tauri resolves `app_data_dir()`: `dirs::data_dir()` joined
-/// with the identifier (this app sets no directory override).
+/// with the identifier of the base `tauri.conf.json`. It ignores `appDirectoriesOverride` and
+/// the platform configs (`tauri.<platform>.conf.json`), none of which is set today: setting one
+/// needs a change here.
 fn data_dir() -> Result<PathBuf, AppError> {
     let conf: serde_json::Value = serde_json::from_str(TAURI_CONF)
         .map_err(|_| storage("The app configuration is unreadable."))?;
@@ -114,20 +116,50 @@ fn data_dir() -> Result<PathBuf, AppError> {
 }
 
 /// The tracked project `wanted` names: by id (any case), else by name (any case, surrounding
-/// blanks aside, as the app compares names).
-fn find_project<'a>(settings: &'a Settings, wanted: &str) -> Option<&'a ProjectEntry> {
+/// blanks aside, as the app compares names). A name more than one entry has (e.g. a project
+/// known by its GUID and again by name only) is an error that lists their ids.
+fn find_project<'a>(settings: &'a Settings, wanted: &str) -> Result<&'a ProjectEntry, AppError> {
     let wanted = wanted.trim();
-    settings
+    if let Some(p) = settings
         .projects
         .iter()
         .find(|p| p.id.eq_ignore_ascii_case(wanted))
-        .or_else(|| {
-            let lower = wanted.to_lowercase();
-            settings
-                .projects
-                .iter()
-                .find(|p| p.name.trim().to_lowercase() == lower)
-        })
+    {
+        return Ok(p);
+    }
+    let lower = wanted.to_lowercase();
+    let named: Vec<&ProjectEntry> = settings
+        .projects
+        .iter()
+        .filter(|p| p.name.trim().to_lowercase() == lower)
+        .collect();
+    match named.as_slice() {
+        [one] => Ok(one),
+        [] => {
+            let names: Vec<&str> = settings.projects.iter().map(|p| p.name.as_str()).collect();
+            Err(AppError::new(
+                ErrorCode::NotFound,
+                format!(
+                    "No tracked project named or with id '{wanted}'. Tracked projects: {}.",
+                    if names.is_empty() {
+                        "none".to_string()
+                    } else {
+                        names.join(", ")
+                    }
+                ),
+            ))
+        }
+        many => {
+            let ids: Vec<&str> = many.iter().map(|p| p.id.as_str()).collect();
+            Err(AppError::new(
+                ErrorCode::InvalidInput,
+                format!(
+                    "More than one tracked project is named '{wanted}': give one of their ids: {}.",
+                    ids.join(", ")
+                ),
+            ))
+        }
+    }
 }
 
 /// Why there are no settings to read. The file (`SETTINGS` in `infra/file_store.rs`) exists but
@@ -151,74 +183,75 @@ fn no_settings(dir: &Path) -> AppError {
     )
 }
 
-/// `snapshot`: the selected project's cached data (refreshed first with `--refresh`) with its
-/// profile and overlay, as JSON.
+/// `snapshot`: the selected project's cached data, or with `--refresh` fresh data, with its
+/// profile and overlay, as JSON. Never writes a local file (`SelectedProject`); without
+/// `--refresh` nothing but the app's files is read (no keyring, no request).
 fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
     let dir = data_dir()?;
     let files = FileStore::new(dir.clone());
     let settings = SettingsStore::load(&files).ok_or_else(|| no_settings(&dir))?;
-    let selected =
-        match &a.project {
-            None => None,
-            Some(wanted) => {
-                let found =
-                    find_project(&settings, wanted).ok_or_else(|| {
-                        let names: Vec<&str> =
-                            settings.projects.iter().map(|p| p.name.as_str()).collect();
-                        AppError::new(
-                            ErrorCode::NotFound,
-                            format!(
-                        "No tracked project named or with id '{wanted}'. Tracked projects: {}.",
-                        if names.is_empty() { "none".to_string() } else { names.join(", ") }
-                    ),
-                        )
-                    })?;
-                Some(found.id.clone())
-            }
-        };
-
-    // Diagnose mode, as in the app: the saved setting, read each time a transport is built.
-    let saved = files.clone();
-    trace::install(Tracer::new(&dir, move || {
-        SettingsStore::load(&saved).is_some_and(|s| s.diagnose)
-    }));
-    let legacy = files.migrated_from_v1();
-    let service: Cli = AppService::new(
-        AzureDevOpsSource,
-        DefaultAuthFactory,
-        KeyringSecretStore,
-        SelectedProject::new(files, selected),
-        BuiltinPresets,
-    )
-    .with_migrated_projects(&legacy);
-
+    let selected = match &a.project {
+        None => None,
+        Some(wanted) => Some(find_project(&settings, wanted)?.id.clone()),
+    };
+    let store = SelectedProject::new(files.clone(), selected);
     if a.refresh {
+        let legacy = files.migrated_from_v1();
+        let service: Cli = AppService::new(
+            AzureDevOpsSource,
+            DefaultAuthFactory,
+            KeyringSecretStore,
+            store.clone(),
+            BuiltinPresets,
+        )
+        .with_migrated_projects(&legacy);
+        // What the refresh learns and fetches stays in `store`, in memory.
         tauri::async_runtime::block_on(service.refresh())?;
     }
-    let state = service.load_state();
-    let project = state
-        .settings
-        .as_ref()
-        .and_then(|s| s.active())
-        .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "No project is selected yet."))?;
-    let profile = state.profile.as_ref().ok_or_else(|| {
-        AppError::new(
-            ErrorCode::NoProfile,
-            format!(
-                "Project '{}' has no process profile yet: detect it or load a preset in the app.",
-                project.name
-            ),
-        )
+    render(&store, a.refresh)
+}
+
+/// The JSON for the active project of `store`, from its settings, profiles and cache, as the
+/// app's `load_state` resolves them (without its keyring check).
+fn render(store: &SelectedProject, refreshed: bool) -> Result<String, AppError> {
+    let settings = SettingsStore::load(store).ok_or_else(|| {
+        AppError::new(ErrorCode::InvalidInput, "Settings are not configured yet.")
     })?;
-    let (Some(data), Some(fetched_at)) = (&state.data, state.fetched_at) else {
-        return Err(AppError::new(
-            ErrorCode::NotFound,
-            format!(
-                "No cached data for project '{}' yet: run with --refresh, or refresh it in the app.",
-                project.name
-            ),
-        ));
-    };
+    let project = settings
+        .active()
+        .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "No project is selected yet."))?;
+    let profiles = ProfileStore::list(store);
+    let resolved = resolve_profile(&settings, project, |id| profiles.iter().any(|p| p.id == id));
+    let (profile, profile_source) = resolved
+        .and_then(|r| {
+            let profile = profiles.iter().find(|p| p.id == r.profile_id)?;
+            Some((profile, r.source))
+        })
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorCode::NoProfile,
+                format!(
+                    "Project '{}' has no process profile yet: detect it or load a preset in the app.",
+                    project.name
+                ),
+            )
+        })?;
+    // Only a cache of this server, collection and project name, as `load_state` checks.
+    let cache = CacheStore::load(store, &project.id)
+        .filter(|c| {
+            c.server_url == settings.connection.server_url
+                && c.collection == settings.connection.collection
+                && c.project == project.name
+        })
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorCode::NotFound,
+                format!(
+                    "No cached data for project '{}' yet: run with --refresh, or refresh it in the app.",
+                    project.name
+                ),
+            )
+        })?;
     let out = SnapshotOutput {
         format: FORMAT,
         app_version: env!("CARGO_PKG_VERSION"),
@@ -228,14 +261,11 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
             team: &project.team,
         },
         profile,
-        // Set whenever `profile` is.
-        profile_source: state.profile_source.ok_or_else(|| {
-            AppError::new(ErrorCode::Unexpected, "The profile source is unknown.")
-        })?,
+        profile_source,
         overlay: &project.overlay,
-        fetched_at,
-        refreshed: a.refresh,
-        snapshot: data,
+        fetched_at: cache.fetched_at,
+        refreshed,
+        snapshot: &cache.data,
     };
     serde_json::to_string(&out)
         .map_err(|e| AppError::new(ErrorCode::Unexpected, format!("Cannot write the JSON: {e}")))

@@ -1,7 +1,7 @@
-//! The app's file store, seen with another project active, so the use cases (which work on the
-//! active project) serve the project chosen with `--project` without changing which project the
-//! app shows.
-use std::sync::Mutex;
+//! A read-only view of the app's files for the CLI. A decorator in the composition root (this
+//! binary), not an infra adapter: it wraps `FileStore` and never writes a file.
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use adomap_lib::domain::cache::Cache;
 use adomap_lib::domain::error::AppError;
@@ -10,28 +10,48 @@ use adomap_lib::domain::settings::Settings;
 use adomap_lib::infra::file_store::FileStore;
 use adomap_lib::services::ports::{CacheStore, ProfileStore, SettingsStore};
 
-/// `FileStore` with `active_project` replaced, on load, by the selected project's id.
+/// `FileStore`, read only, with the selected project active.
 ///
-/// On save (a refresh may learn the project's GUID and process and save the settings), the
-/// `active_project` on disk is kept, unless it was the selected project, whose id may just have
-/// changed from provisional to the GUID; the selection follows that change. Profiles and caches
-/// pass through.
+/// - Settings are read from disk with `active_project` replaced by the selected project's id,
+///   so the use cases (which work on the active project) serve the project chosen with
+///   `--project`.
+/// - Every save, delete or clear (a refresh learns a project's GUID and process, and caches
+///   what it fetched) is kept in memory for this run only. Reads see those changes, so a run
+///   stays consistent with itself, and the app's files are never changed: the app may be
+///   running and holds its own view of them.
+///
+/// Clones share the same state.
+#[derive(Clone)]
 pub struct SelectedProject {
     files: FileStore,
+    state: Arc<Mutex<Memory>>,
+}
+
+#[derive(Default)]
+struct Memory {
     /// Id of the selected project; `None` keeps the app's active project.
-    selected: Mutex<Option<String>>,
+    selected: Option<String>,
+    /// The settings as last saved in this run.
+    settings: Option<Settings>,
+    /// Profiles saved (`Some`) or deleted (`None`) in this run, by id.
+    profiles: BTreeMap<String, Option<Profile>>,
+    /// Caches saved (`Some`) or cleared (`None`) in this run, by project id.
+    caches: BTreeMap<String, Option<Cache>>,
 }
 
 impl SelectedProject {
     pub fn new(files: FileStore, selected: Option<String>) -> Self {
         SelectedProject {
             files,
-            selected: Mutex::new(selected),
+            state: Arc::new(Mutex::new(Memory {
+                selected,
+                ..Memory::default()
+            })),
         }
     }
 
-    fn selected(&self) -> std::sync::MutexGuard<'_, Option<String>> {
-        self.selected
+    fn memory(&self) -> MutexGuard<'_, Memory> {
+        self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -39,8 +59,12 @@ impl SelectedProject {
 
 impl SettingsStore for SelectedProject {
     fn load(&self) -> Option<Settings> {
+        let memory = self.memory();
+        if let Some(settings) = &memory.settings {
+            return Some(settings.clone());
+        }
         let mut settings = SettingsStore::load(&self.files)?;
-        if let Some(id) = self.selected().as_ref() {
+        if let Some(id) = &memory.selected {
             // Even if the project is gone (removed in the app meanwhile): then no project is
             // active and the use case says so, instead of serving another project.
             settings.active_project = Some(id.clone());
@@ -49,45 +73,53 @@ impl SettingsStore for SelectedProject {
     }
 
     fn save(&self, settings: &Settings) -> Result<(), AppError> {
-        let mut selected = self.selected();
-        let Some(id) = selected.as_mut() else {
-            return SettingsStore::save(&self.files, settings);
-        };
-        let on_disk = SettingsStore::load(&self.files).and_then(|s| s.active_project);
-        let mut out = settings.clone();
-        if on_disk.as_ref() != Some(id) {
-            out.active_project = on_disk;
-        }
-        if let Some(new_id) = &settings.active_project {
-            id.clone_from(new_id);
-        }
-        SettingsStore::save(&self.files, &out)
+        self.memory().settings = Some(settings.clone());
+        Ok(())
     }
 }
 
 impl ProfileStore for SelectedProject {
     fn list(&self) -> Vec<Profile> {
-        ProfileStore::list(&self.files)
+        let memory = self.memory();
+        let mut list: Vec<Profile> = ProfileStore::list(&self.files)
+            .into_iter()
+            .filter(|p| !memory.profiles.contains_key(&p.id))
+            .collect();
+        list.extend(memory.profiles.values().flatten().cloned());
+        list
     }
     fn load(&self, id: &str) -> Option<Profile> {
-        ProfileStore::load(&self.files, id)
+        match self.memory().profiles.get(id) {
+            Some(p) => p.clone(),
+            None => ProfileStore::load(&self.files, id),
+        }
     }
     fn save(&self, profile: &Profile) -> Result<(), AppError> {
-        ProfileStore::save(&self.files, profile)
+        self.memory()
+            .profiles
+            .insert(profile.id.clone(), Some(profile.clone()));
+        Ok(())
     }
     fn delete(&self, id: &str) -> Result<(), AppError> {
-        ProfileStore::delete(&self.files, id)
+        self.memory().profiles.insert(id.to_string(), None);
+        Ok(())
     }
 }
 
 impl CacheStore for SelectedProject {
     fn load(&self, project_id: &str) -> Option<Cache> {
-        CacheStore::load(&self.files, project_id)
+        match self.memory().caches.get(project_id) {
+            Some(c) => c.clone(),
+            None => CacheStore::load(&self.files, project_id),
+        }
     }
     fn save(&self, project_id: &str, cache: &Cache) -> Result<(), AppError> {
-        CacheStore::save(&self.files, project_id, cache)
+        self.memory()
+            .caches
+            .insert(project_id.to_string(), Some(cache.clone()));
+        Ok(())
     }
     fn clear(&self, project_id: &str) {
-        CacheStore::clear(&self.files, project_id)
+        self.memory().caches.insert(project_id.to_string(), None);
     }
 }

@@ -21,7 +21,11 @@ The same files and credentials as the app, so set the app up first:
 - The settings, profiles and cache in the app's data directory (`io.github.adomap` under `$XDG_DATA_HOME` or `~/.local/share` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows).
 - The token from the system keyring, the CA file and the Windows sign-in, as set in the app's settings.
 
-It sends the same read-only requests as the app's Refresh, through the same allowlist. It never writes to the server. With `--refresh` it updates the app's cache, and it may save what the app learns about a project (its id and process), as a refresh in the app does. It does not change which project the app shows.
+With `--refresh` it sends the same read-only requests as the app's Refresh, through the same allowlist. It never writes to the server.
+
+It never changes the app's files either, so it is safe while the app runs. What a refresh fetches is printed, not cached: the app's cache changes only when the app refreshes. A project whose id and process the app has not learnt yet (one added but never refreshed in the app) is looked up again on each `--refresh`.
+
+Without `--refresh` it reads only the app's files: no keyring, no request.
 
 ## `adomap-cli snapshot`
 
@@ -30,7 +34,7 @@ adomap-cli snapshot [--project <name or id>] [--refresh]
 ```
 
 - `--project`: a project tracked in the app, by name (any case) or id. Default: the project the app shows.
-- `--refresh`: fetch fresh data first, then print it. Without it, the last data the app (or the CLI) fetched for that project is printed, with no request.
+- `--refresh`: fetch fresh data and print it. Without it, the last data the app fetched for that project is printed.
 
 ### Output
 
@@ -75,5 +79,6 @@ Common cases:
 | `storage`: the settings could not be read | Open the app once: it migrates settings from an older version. Damaged settings must be entered again in the app. |
 | `not_found`: no tracked project named ... | Use a name or id from the list in the message, or add the project in the app. |
 | `not_found`: no cached data | Run with `--refresh`, or refresh the project in the app. |
+| `invalid_input`: more than one tracked project is named ... | Use one of the ids in the message. |
 | `no_profile` | Detect the process or load a preset in the app. |
 | `no_token`, `auth` | Save a valid token in the app's settings. |

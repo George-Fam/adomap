@@ -7,11 +7,11 @@ usage: adomap-cli snapshot [--project <name or id>] [--refresh]
 
 Commands:
   snapshot   Print a project's data as JSON on stdout, from the adomap desktop app's
-             settings, profiles and cache. Read-only on the server.
+             settings, profiles and cache. Read-only: changes no file and no server data.
 
 Options:
   --project <name or id>   A tracked project (default: the project the app shows).
-  --refresh                Fetch fresh data first, as the app's Refresh does, and cache it.
+  --refresh                Fetch fresh data, as the app's Refresh does, without saving it.
   -h, --help               Show this help.
   -V, --version            Show the version.";
 
