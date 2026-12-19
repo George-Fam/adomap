@@ -494,12 +494,36 @@ async fn team_scoped_fetch_and_fallback() {
     let project_path = format!("/{}/{}", s(&sc["collection"]), s(&sc["project"]));
     let settings_of = |team: &str| format!("{project_path}/{team}/_apis/work/teamsettings/");
 
-    // No team: the whole project, no team request (as before teams).
+    // No team: the whole project, no team request (as before teams) but the default team's
+    // working days (`work/teamsettings` without a team segment), and no team days off.
     let all = fetch(default_team.clone()).await;
     check_snapshot(&all, &profile, true);
     assert!(team_requests(&format!("{project_path}/"))
         .iter()
         .all(|r| !r.contains("/work/teamsettings/")));
+    assert_eq!(
+        team_requests(&format!("{project_path}/_apis/work/teamsettings")),
+        vec![format!("{project_path}/_apis/work/teamsettings")]
+    );
+    let working = |team: &Value| -> Vec<String> {
+        team["workingDays"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| s(d).to_string())
+            .collect()
+    };
+    let calendar = all
+        .calendar
+        .as_ref()
+        .expect("the default team's working days");
+    let names: Vec<String> = calendar
+        .working_days
+        .iter()
+        .map(|d| d.name().to_string())
+        .collect();
+    assert_eq!(names, working(&sc["teams"][0]));
+    assert!(calendar.days_off.is_empty());
 
     // The default team by name: its areas cover every item, its sprints every iteration.
     let first = s(&sc["teams"][0]["name"]).to_string();
@@ -510,9 +534,24 @@ async fn team_scoped_fetch_and_fallback() {
     })
     .await;
     check_snapshot(&snap, &profile, true);
+    // Areas, sprints, and the team days off of each sprint with dates.
+    let dated = sc["iterations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| !i["start"].is_null())
+        .count();
+    let requests = team_requests(&settings_of(&first.replace(' ', "%20")));
+    assert_eq!(requests.len(), 2 + dated, "{requests:?}");
+    let calendar = snap.calendar.as_ref().expect("the team's calendar");
+    let off = &sc["teams"][0]["daysOff"][0];
+    assert_eq!(calendar.days_off.len(), 1);
     assert_eq!(
-        team_requests(&settings_of(&first.replace(' ', "%20"))).len(),
-        2
+        (
+            calendar.days_off[0].start.as_str(),
+            calendar.days_off[0].end.as_str()
+        ),
+        (s(&off["start"]), s(&off["end"]))
     );
 
     // Another team: its areas (and their items' parents) and its sprints only.
@@ -533,6 +572,8 @@ async fn team_scoped_fetch_and_fallback() {
     });
     assert!(outside.is_some(), "no parent outside the team's areas");
     assert!(snap.iterations.len() < all.iterations.len());
+    // The scenario gives this team no working days: no calendar, no days off read.
+    assert_eq!(snap.calendar, None);
     let encoded = name.replace(' ', "%20");
     assert_eq!(
         team_requests(&settings_of(&encoded)),
@@ -542,13 +583,15 @@ async fn team_scoped_fetch_and_fallback() {
         ]
     );
 
-    // A team the server does not know (404): the project scope, with a warning for each part.
+    // A team the server does not know (404): the project scope, with a warning for each part
+    // (areas, sprints, working days).
     let snap = fetch(Target {
         team: "No Such Team".into(),
         ..default_team.clone()
     })
     .await;
-    assert_eq!(snap.warnings.len(), 2, "warnings: {:?}", snap.warnings);
+    assert_eq!(snap.warnings.len(), 3, "warnings: {:?}", snap.warnings);
+    assert_eq!(snap.calendar, None);
     assert!(snap
         .warnings
         .iter()

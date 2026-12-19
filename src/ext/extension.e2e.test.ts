@@ -65,6 +65,7 @@ interface ScenarioTeam {
   name: string;
   iterations: string[];
   areas: { path: string; includeChildren: boolean }[];
+  workingDays?: string[];
 }
 interface Scenario {
   collection: string;
@@ -272,6 +273,8 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     const refreshed = await reloaded.refresh();
     expect(refreshed.data.items.length).toBeGreaterThan(0);
     checkSnapshot(refreshed.data, detection.profile);
+    // The whole project: the default team's working days, no team days off.
+    expect(refreshed.data.calendar).toEqual({ working_days: sc.teams[0]!.workingDays, days_off: [] });
     // The bridge scopes the fetch to a named team; the hub sends '' (the whole project).
     const withTeam = (team: string) =>
       JSON.stringify({ ...loaded.settings!, projects: loaded.settings!.projects.map((p) => ({ ...p, team })) });
@@ -283,9 +286,10 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     const scoped = await fetchFor(team.name);
     checkSnapshot(scoped, shared, team);
     expect(scoped.items.length).toBeLessThan(refreshed.data.items.length);
-    // A team the server does not know: the project scope, with a warning for areas and sprints.
+    // A team the server does not know: the project scope, with a warning for areas, sprints and working days.
     const unknown = await fetchFor('No Such Team');
-    checkSnapshot(unknown, shared, undefined, 2);
+    checkSnapshot(unknown, shared, undefined, 3);
+    expect(unknown.calendar).toBeNull();
     expect(JSON.stringify(refreshed)).not.toContain(TOKEN);
 
     // Another project on the same process opens the hub: it reuses the profile, detects nothing.

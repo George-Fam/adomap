@@ -27,6 +27,7 @@ const snap = (items: WorkItem[], dependencies: Snapshot['dependencies'] = []): S
     { path: 'P\\S1', name: 'S1', start: null, finish: null },
     { path: 'P\\S2', name: 'S2', start: null, finish: null },
   ],
+  calendar: null,
 });
 
 const items = [

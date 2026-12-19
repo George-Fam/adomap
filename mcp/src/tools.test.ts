@@ -39,6 +39,7 @@ const doc: SnapshotDoc = {
     ],
     iterations: [],
     warnings: [],
+    calendar: null,
   },
 };
 

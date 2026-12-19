@@ -10,8 +10,14 @@
   margin-bottom: 0.4rem;
   min-height: 1.5rem;
 }
-.chart-toggle {
+.chart-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
   margin-left: auto;
+}
+.chart-toggle {
   padding: 0.15rem 0.55rem;
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -23,6 +29,13 @@
 }
 .chart-toggle:hover {
   border-color: var(--muted);
+}
+.chart-toggle[aria-pressed='true'],
+.chart-toggle[aria-pressed='true']:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
 }
 .chart-toggle:focus-visible,
 .chart-svg [tabindex]:focus-visible {

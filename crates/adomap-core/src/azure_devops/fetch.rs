@@ -15,29 +15,51 @@
 //! team, a team without a backlog iteration), that part falls back to the project scope and
 //! `Snapshot.warnings` says so. A team without sprints also gets the project's iterations.
 //!
+//! Calendar (`Snapshot.calendar`): the team's working days (`work/teamsettings`) and the team
+//! days off of its sprints (`work/teamsettings/iterations/{id}/teamdaysoff`, at most
+//! `MAX_DAYS_OFF_SPRINTS` sprints around the current one). The whole project reads the working
+//! days of the project's default team (the same request without a team segment) and no days
+//! off: its columns are the project's iterations, not a team's sprints. Nothing is assumed: no
+//! working days from the server (refused, absent or unknown values) is no calendar, and every
+//! day counts. A refusal is a warning, like the other team settings.
+//!
 //! The batch asks for relations, so it cannot also list `fields` (see `wire::BatchRequest`):
 //! the server returns every field, and optional values are read only when the profile names
 //! their field. An absent or wrongly typed optional value becomes `None`, never an error.
 use std::collections::HashSet;
 
+use futures::stream::{self, StreamExt};
 use serde_json::Value;
 
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::profile::Profile;
 use crate::domain::settings::{ProjectOverlay, Target};
-use crate::domain::work_item::{Dependency, Iteration, Snapshot, StateCategory, WorkItem};
+use crate::domain::work_item::{
+    DayRange, Dependency, Iteration, Snapshot, StateCategory, TeamCalendar, Weekday, WorkItem,
+};
 use crate::presets;
 
 use super::transport::{Scope, Transport};
 use super::wiql::{self, decode, field as wiql_field, quote as wiql_quote};
 use super::wire::WorkItem as WireItem;
 use super::wire::{
-    BatchRequest, ClassificationNode, List, NodeAttributes, TeamFieldValues, TeamIteration,
+    BatchRequest, ClassificationNode, List, NodeAttributes, TeamDaysOff, TeamFieldValues,
+    TeamIteration, TeamSetting,
 };
 
 const ITERATION_DEPTH: &str = "10";
+const TEAM_SETTINGS: &str = "work/teamsettings";
 const TEAM_ITERATIONS: &str = "work/teamsettings/iterations";
 const TEAM_FIELD_VALUES: &str = "work/teamsettings/teamfieldvalues";
+/// Named in errors for every sprint's `work/teamsettings/iterations/{id}/teamdaysoff`.
+const TEAM_DAYS_OFF: &str = "work/teamsettings/iterations/teamdaysoff";
+/// Most sprints whose team days off are read on a refresh (one request each): about a year of
+/// two-week sprints, ending a few sprints after the current one.
+const MAX_DAYS_OFF_SPRINTS: usize = 26;
+/// Future sprints kept in that window after the current one.
+const DAYS_OFF_FUTURE: usize = 4;
+/// Team days off requests at once.
+const DAYS_OFF_CONCURRENCY: usize = 4;
 
 /// The items of `target`'s project that `profile`, the team and `overlay` select, their
 /// links, and the team's sprints (or the project's iterations).
@@ -71,10 +93,15 @@ pub async fn fetch_all<T: Transport>(
     let (items, dependencies) = map_items(target, profile, overlay, &wire_items);
     // Items are the point of a refresh: the project's iterations, or a refused team settings
     // call, degrade the columns, not the fetch. Network, TLS and allowlist errors still stop it.
+    let mut sprints = Vec::new();
     let iterations = match &team {
         None => project_iterations(transport, &mut warnings).await,
         Some(t) => match team_iterations(transport, &t.scope).await {
-            Ok(sprints) if !sprints.is_empty() => sprints,
+            Ok(found) if !found.is_empty() => {
+                let iterations = found.iter().map(|s| s.iteration.clone()).collect();
+                sprints = found;
+                iterations
+            }
             Ok(_) => {
                 warnings.push(format!(
                     "{} has no sprints selected; showing the project's iterations.",
@@ -92,12 +119,165 @@ pub async fn fetch_all<T: Transport>(
             Err(e) => return Err(e),
         },
     };
+    let calendar = team_calendar(transport, team.as_ref(), &sprints, &mut warnings).await?;
     Ok(Snapshot {
         items,
         dependencies,
         iterations,
         warnings,
+        calendar,
     })
+}
+
+/// The working days of `team` (`None`: the project's default team) and, for a named team, the
+/// team days off of `sprints`. `None` when the server names no known working day; a refusal
+/// (`falls_back`) is that too, with a warning. Network, TLS and allowlist errors are returned.
+async fn team_calendar<T: Transport>(
+    transport: &T,
+    team: Option<&TeamScope>,
+    sprints: &[TeamSprint],
+    warnings: &mut Vec<String>,
+) -> Result<Option<TeamCalendar>, AppError> {
+    let project = Scope::Project;
+    let (scope, label) = match team {
+        Some(t) => (&t.scope, t.label.as_str()),
+        None => (&project, "the project's default team"),
+    };
+    let read = async {
+        let bytes = transport.get(scope, TEAM_SETTINGS, &[]).await?;
+        decode::<TeamSetting>(&bytes, TEAM_SETTINGS)
+    };
+    let settings = match read.await {
+        Ok(s) => s,
+        Err(e) if falls_back(&e) => {
+            warnings.push(format!(
+                "The working days of {label} are unavailable ({}); every day counts as a working day.",
+                e.message
+            ));
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
+    let working_days = working_days(&settings.working_days);
+    if working_days.is_empty() {
+        return Ok(None);
+    }
+    let days_off = match team {
+        Some(t) => team_days_off(transport, t, sprints, warnings).await?,
+        None => Vec::new(),
+    };
+    Ok(Some(TeamCalendar {
+        working_days,
+        days_off,
+    }))
+}
+
+/// The known days of `values`, Sunday first, once each. A day is an English name in any case
+/// (`"monday"`, as documented) or a .NET `DayOfWeek` number (0 = Sunday); anything else is
+/// skipped.
+fn working_days(values: &[Value]) -> Vec<Weekday> {
+    let mut days: Vec<Weekday> = values.iter().filter_map(weekday).collect();
+    days.sort();
+    days.dedup();
+    days
+}
+
+fn weekday(v: &Value) -> Option<Weekday> {
+    if let Some(n) = v.as_u64() {
+        return usize::try_from(n)
+            .ok()
+            .and_then(|n| Weekday::ALL.get(n).copied());
+    }
+    let name = v.as_str()?.trim().to_ascii_lowercase();
+    Weekday::ALL.into_iter().find(|d| d.name() == name)
+}
+
+/// The team days off of the sprints `days_off_window` keeps, sorted, once each. A refusal of
+/// any of them is one warning; the days off read are kept. Network, TLS and allowlist errors
+/// are returned.
+async fn team_days_off<T: Transport>(
+    transport: &T,
+    team: &TeamScope,
+    sprints: &[TeamSprint],
+    warnings: &mut Vec<String>,
+) -> Result<Vec<DayRange>, AppError> {
+    let scope = &team.scope;
+    let answers: Vec<Result<TeamDaysOff, AppError>> = stream::iter(days_off_window(sprints))
+        .map(|id| async move {
+            // Owned, so the future is `Send` for any lifetime (a `&str` item is not).
+            let resource = format!("{TEAM_ITERATIONS}/{id}/teamdaysoff");
+            let bytes = transport.get(scope, &resource, &[]).await?;
+            decode::<TeamDaysOff>(&bytes, TEAM_DAYS_OFF)
+        })
+        .buffered(DAYS_OFF_CONCURRENCY)
+        .collect()
+        .await;
+    let mut out = Vec::new();
+    let mut refused = None;
+    for answer in answers {
+        match answer {
+            Ok(d) => out.extend(d.days_off.iter().filter_map(|r| {
+                let start = r.start.as_deref().and_then(date_part)?;
+                let end = r.end.as_deref().and_then(date_part).unwrap_or(start);
+                (start <= end).then(|| DayRange {
+                    start: start.to_string(),
+                    end: end.to_string(),
+                })
+            })),
+            Err(e) if falls_back(&e) => {
+                refused.get_or_insert(e);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    if let Some(e) = refused {
+        warnings.push(format!(
+            "The team days off of {} are unavailable ({}); only its working days of the week count.",
+            team.label, e.message
+        ));
+    }
+    out.sort_by(|a, b| (&a.start, &a.end).cmp(&(&b.start, &b.end)));
+    out.dedup();
+    Ok(out)
+}
+
+/// The ids of the sprints whose team days off are read: those with an id (a GUID: letters,
+/// digits and `-` only, so it is a safe path segment) and both dates, at most
+/// `MAX_DAYS_OFF_SPRINTS`, ending `DAYS_OFF_FUTURE` sprints after the current one (by
+/// `timeFrame`; else after the last past one; else the last ones).
+fn days_off_window(sprints: &[TeamSprint]) -> Vec<String> {
+    let dated: Vec<&TeamSprint> = sprints
+        .iter()
+        .filter(|s| s.iteration.start.is_some() && s.iteration.finish.is_some())
+        .filter(|s| {
+            s.id.as_deref().is_some_and(|id| {
+                !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            })
+        })
+        .collect();
+    let frame = |s: &TeamSprint, f: &str| {
+        s.time_frame
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case(f))
+    };
+    let anchor = dated
+        .iter()
+        .position(|s| frame(s, "current"))
+        .or_else(|| dated.iter().rposition(|s| frame(s, "past")));
+    let end = anchor.map_or(dated.len(), |a| (a + 1 + DAYS_OFF_FUTURE).min(dated.len()));
+    let start = end.saturating_sub(MAX_DAYS_OFF_SPRINTS);
+    dated[start..end]
+        .iter()
+        .filter_map(|s| s.id.clone())
+        .collect()
+}
+
+/// `YYYY-MM-DD` at the start of an ISO 8601 date, never converted to a time zone.
+fn date_part(iso: &str) -> Option<&str> {
+    let d = iso.get(..10)?;
+    let b = d.as_bytes();
+    let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
+    (digits(0..4) && b[4] == b'-' && digits(5..7) && b[7] == b'-' && digits(8..10)).then_some(d)
 }
 
 /// The project's iteration tree; none, with a warning, when it cannot be read.
@@ -243,11 +423,18 @@ fn team_area_clause(team: &TeamFieldValues, area_field: Option<&str>) -> Result<
     Ok(format!("({})", terms.join(" OR ")))
 }
 
+/// A sprint the team selected, with what its team days off need.
+struct TeamSprint {
+    iteration: Iteration,
+    id: Option<String>,
+    time_frame: Option<String>,
+}
+
 /// The team's sprints, in the server's order. An empty list is a team without sprints.
 async fn team_iterations<T: Transport>(
     transport: &T,
     scope: &Scope,
-) -> Result<Vec<Iteration>, AppError> {
+) -> Result<Vec<TeamSprint>, AppError> {
     let bytes = transport.get(scope, TEAM_ITERATIONS, &[]).await?;
     let list: List<TeamIteration> = decode(&bytes, TEAM_ITERATIONS)?;
     Ok(list
@@ -256,7 +443,12 @@ async fn team_iterations<T: Transport>(
         .map(|i| {
             // Item form expected; a node path (`\Atlas\Iteration\Sprint 1`) is converted.
             let path = item_path(&i.path).filter(|_| i.path.starts_with('\\'));
-            iteration(path.unwrap_or(i.path), i.name, i.attributes.as_ref())
+            let time_frame = i.attributes.as_ref().and_then(|a| a.time_frame.clone());
+            TeamSprint {
+                iteration: iteration(path.unwrap_or(i.path), i.name, i.attributes.as_ref()),
+                id: i.id,
+                time_frame,
+            }
         })
         .collect())
 }
@@ -700,6 +892,10 @@ mod tests {
         /// `work/teamsettings/iterations` and `teamfieldvalues`; refused (404) by default.
         team_iterations: Body,
         team_fields: Body,
+        /// `work/teamsettings`: no working days by default (no calendar, nothing more read).
+        team_settings: Body,
+        /// `teamdaysoff` by iteration id; none by default.
+        days_off: Box<dyn Fn(&str) -> Body + Send + Sync>,
         posts: Mutex<Vec<(PostEndpoint, Value)>>,
         gets: Mutex<Vec<GetCall>>,
     }
@@ -725,6 +921,8 @@ mod tests {
                         .into_bytes(),
                 team_iterations: not_found(),
                 team_fields: not_found(),
+                team_settings: body(json!({})),
+                days_off: Box::new(|_| body(json!({ "daysOff": [] }))),
                 posts: Mutex::new(vec![]),
                 gets: Mutex::new(vec![]),
             }
@@ -762,6 +960,12 @@ mod tests {
             match resource {
                 TEAM_ITERATIONS => self.team_iterations.clone(),
                 TEAM_FIELD_VALUES => self.team_fields.clone(),
+                TEAM_SETTINGS => self.team_settings.clone(),
+                r if r.starts_with("work/teamsettings/iterations/") => {
+                    let id = r.split('/').nth(3).unwrap();
+                    assert_eq!(r, format!("{TEAM_ITERATIONS}/{id}/teamdaysoff"));
+                    (self.days_off)(id)
+                }
                 _ => {
                     assert_eq!(*scope, Scope::Project);
                     Ok(self.iterations.clone())
@@ -1143,11 +1347,15 @@ mod tests {
             Some("2025-01-06T00:00:00Z")
         );
         assert_eq!(snap.iterations[2].start, None);
-        // The whole project (no team): the tree only, no team request.
+        // The whole project (no team): the tree, and the default team's working days.
         let gets = f.gets.lock().unwrap();
-        assert_eq!(gets.len(), 1);
+        assert_eq!(gets.len(), 2);
         assert_eq!(gets[0].1, "wit/classificationnodes/Iterations");
         assert_eq!(gets[0].2, vec![("$depth".to_string(), "10".to_string())]);
+        assert_eq!(
+            (&gets[1].0, gets[1].1.as_str()),
+            (&Scope::Project, TEAM_SETTINGS)
+        );
         // The WIQL returned no ids, so there is no batch call.
         assert_eq!(f.posts.lock().unwrap().len(), 1);
     }
@@ -1193,6 +1401,7 @@ mod tests {
             vec![
                 (team.clone(), TEAM_FIELD_VALUES.to_string()),
                 (team.clone(), TEAM_ITERATIONS.to_string()),
+                (team.clone(), TEAM_SETTINGS.to_string()),
             ]
         );
 
@@ -1207,7 +1416,13 @@ mod tests {
         assert!(f
             .wiql_text()
             .ends_with(r"IN ('Big', 'O''Neil') AND [F.Area] UNDER 'Atlas\Ops'"));
-        assert_eq!(f.get_targets(), vec![(team, TEAM_ITERATIONS.to_string())]);
+        assert_eq!(
+            f.get_targets(),
+            vec![
+                (team.clone(), TEAM_ITERATIONS.to_string()),
+                (team, TEAM_SETTINGS.to_string())
+            ]
+        );
     }
 
     #[test]
@@ -1338,11 +1553,12 @@ mod tests {
             f.get_targets(),
             vec![
                 (team.clone(), TEAM_FIELD_VALUES.to_string()),
-                (team, TEAM_ITERATIONS.to_string()),
+                (team.clone(), TEAM_ITERATIONS.to_string()),
                 (
                     Scope::Project,
                     "wit/classificationnodes/Iterations".to_string()
                 ),
+                (team, TEAM_SETTINGS.to_string()),
             ]
         );
 
@@ -1363,7 +1579,7 @@ mod tests {
                 "Team Team A has no sprints selected; showing the project's iterations."
             );
             assert!(f.wiql_text().ends_with("IN ('Big', 'O''Neil')"), "{fields}");
-            assert_eq!(f.get_targets().len(), 3);
+            assert_eq!(f.get_targets().len(), 4);
         }
 
         // A network failure is not a refusal: the fetch fails.
@@ -1376,6 +1592,143 @@ mod tests {
         f.team_iterations = Err(AppError::new(ErrorCode::Tls, "untrusted"));
         let err = try_run(&f, &team_a(), &profile()).unwrap_err();
         assert_eq!(err.code, ErrorCode::Tls);
+    }
+
+    #[test]
+    fn team_calendar_reads_working_days_and_days_off() {
+        let mut f = Fake::new(&[], |_| json!({ "value": [] }));
+        f.team_fields = body(json!({ "field": { "referenceName": "F.Area" },
+            "values": [{ "value": "Atlas", "includeChildren": true }] }));
+        let dates =
+            json!({ "startDate": "2026-04-13T00:00:00Z", "finishDate": "2026-04-24T00:00:00Z" });
+        f.team_iterations = body(json!({ "value": [
+            { "id": "a-1", "name": "S1", "path": "Atlas\\S1", "attributes": dates },
+            // No dates, or an id that is not a safe path segment: not asked.
+            { "id": "b-2", "name": "Later", "path": "Atlas\\Later" },
+            { "id": "../x", "name": "S2", "path": "Atlas\\S2", "attributes": dates },
+            { "id": "c-3", "name": "S3", "path": "Atlas\\S3", "attributes": dates },
+        ]}));
+        // Names in any case and .NET numbers; unknown values skipped; Sunday first.
+        f.team_settings =
+            body(json!({ "workingDays": ["friday", "Monday", 2, "noday", 9, "monday"] }));
+        f.days_off = Box::new(|id| match id {
+            "a-1" => body(json!({ "daysOff": [
+                { "start": "2026-04-17T00:00:00Z", "end": "2026-04-17T00:00:00Z" },
+                { "start": "not a date", "end": "2026-04-18T00:00:00Z" },
+            ]})),
+            _ => body(json!({ "daysOff": [
+                { "start": "2026-04-20T00:00:00Z" },
+                { "start": "2026-04-17T00:00:00Z", "end": "2026-04-17T00:00:00Z" },
+            ]})),
+        });
+        let snap = run_team(&f, &profile());
+        assert!(snap.warnings.is_empty(), "{:?}", snap.warnings);
+        let range = |a: &str, b: &str| DayRange {
+            start: a.into(),
+            end: b.into(),
+        };
+        assert_eq!(
+            snap.calendar,
+            Some(TeamCalendar {
+                working_days: vec![Weekday::Monday, Weekday::Tuesday, Weekday::Friday],
+                days_off: vec![
+                    range("2026-04-17", "2026-04-17"),
+                    range("2026-04-20", "2026-04-20")
+                ],
+            })
+        );
+        let team = Scope::Team("Team A".into());
+        let days_off = |id: &str| (team.clone(), format!("{TEAM_ITERATIONS}/{id}/teamdaysoff"));
+        assert_eq!(
+            f.get_targets()[2..],
+            [
+                (team.clone(), TEAM_SETTINGS.to_string()),
+                days_off("a-1"),
+                days_off("c-3")
+            ]
+        );
+
+        // A refused days off request: one warning, the working days and other days off kept.
+        f.days_off = Box::new(|id| match id {
+            "a-1" => not_found(),
+            _ => body(
+                json!({ "daysOff": [{ "start": "2026-04-20T00:00:00Z", "end": "2026-04-21T00:00:00Z" }] }),
+            ),
+        });
+        let snap = run_team(&f, &profile());
+        assert_eq!(snap.warnings.len(), 1, "{:?}", snap.warnings);
+        assert!(snap.warnings[0].contains("team days off of team Team A"));
+        let cal = snap.calendar.unwrap();
+        assert_eq!(cal.days_off, vec![range("2026-04-20", "2026-04-21")]);
+        // A network failure stops the fetch, as for the other team settings.
+        f.days_off = Box::new(|_| Err(AppError::new(ErrorCode::Network, "unreachable")));
+        assert_eq!(
+            try_run(&f, &team_a(), &profile()).unwrap_err().code,
+            ErrorCode::Network
+        );
+
+        // Refused working days: no calendar (every day counts), a warning, no days off read.
+        f.days_off = Box::new(|_| panic!("days off read without working days"));
+        f.team_settings = Err(AppError::new(ErrorCode::Forbidden, "Forbidden."));
+        let snap = run_team(&f, &profile());
+        assert_eq!(snap.calendar, None);
+        assert!(snap.warnings[0].contains("working days of team Team A"));
+        // None known, or none at all: no calendar, no warning.
+        for days in [
+            json!({ "workingDays": [] }),
+            json!({ "workingDays": ["holiday"] }),
+        ] {
+            f.team_settings = body(days);
+            let snap = run_team(&f, &profile());
+            assert_eq!((snap.calendar, snap.warnings.len()), (None, 0));
+        }
+
+        // The whole project: the default team's working days, no days off.
+        f.team_settings = body(json!({ "workingDays": ["saturday"] }));
+        let snap = run(&f, &profile());
+        assert_eq!(
+            snap.calendar,
+            Some(TeamCalendar {
+                working_days: vec![Weekday::Saturday],
+                days_off: vec![],
+            })
+        );
+    }
+
+    #[test]
+    fn days_off_window_ends_after_the_current_sprint() {
+        let sprint = |n: usize, frame: Option<&str>| TeamSprint {
+            iteration: iteration(
+                format!("A\\S{n}"),
+                format!("S{n}"),
+                Some(&NodeAttributes {
+                    start_date: Some("2026-01-01T00:00:00Z".into()),
+                    finish_date: Some("2026-01-02T00:00:00Z".into()),
+                    time_frame: None,
+                }),
+            ),
+            id: Some(format!("s{n}")),
+            time_frame: frame.map(String::from),
+        };
+        let frame = |n: usize, current: usize| match n.cmp(&current) {
+            std::cmp::Ordering::Less => "past",
+            std::cmp::Ordering::Equal => "current",
+            std::cmp::Ordering::Greater => "future",
+        };
+        let ids = |list: &[TeamSprint]| -> Vec<String> { days_off_window(list) };
+        let names = |r: std::ops::Range<usize>| r.map(|n| format!("s{n}")).collect::<Vec<_>>();
+        // 40 sprints, the current one is 30: 26 sprints ending 4 after it.
+        let all: Vec<TeamSprint> = (0..40).map(|n| sprint(n, Some(frame(n, 30)))).collect();
+        assert_eq!(ids(&all), names(9..35));
+        // Few sprints: all of them.
+        assert_eq!(ids(&all[..5]), names(0..5));
+        // No current sprint: after the last past one; no time frames: the last ones.
+        let past: Vec<TeamSprint> = (0..40)
+            .map(|n| sprint(n, Some(if n < 20 { "past" } else { "future" })))
+            .collect();
+        assert_eq!(ids(&past), names(0..24));
+        let bare: Vec<TeamSprint> = (0..40).map(|n| sprint(n, None)).collect();
+        assert_eq!(ids(&bare), names(14..40));
     }
 
     #[test]

@@ -153,6 +153,20 @@ struct TeamSettings {
     /// Iteration paths, in the order served.
     iterations: Vec<String>,
     areas: Vec<TeamArea>,
+    /// Day names served as `workingDays`. Absent: none served (the app then has no calendar).
+    #[serde(default, rename = "workingDays")]
+    working_days: Option<Vec<String>>,
+    /// Team days off, served by `teamdaysoff` for their iteration.
+    #[serde(default, rename = "daysOff")]
+    days_off: Vec<DayOff>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DayOff {
+    iteration: String,
+    /// `YYYY-MM-DD`, both ends included.
+    start: String,
+    end: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -381,6 +395,10 @@ fn shift_dates(sc: &mut Scenario, now: i64) {
     }
     for d in &mut sc.dependencies {
         shift(&mut d.added);
+    }
+    for d in sc.teams.iter_mut().flat_map(|t| &mut t.days_off) {
+        d.start = crate::util::shift_iso(&d.start, days);
+        d.end = crate::util::shift_iso(&d.end, days);
     }
 }
 
@@ -819,6 +837,34 @@ fn route(
                     })
                     .collect(),
             )
+        }
+        // UNVERIFIED like the routes above; only `workingDays` (and a few constant keys) served.
+        (["work", "teamsettings"], false) if prefix.len() >= 2 => {
+            let settings = sc.teams.iter().find(|t| t.name.eq_ignore_ascii_case(team));
+            let mut body = json!({ "bugsBehavior": "off", "defaultIterationMacro": "@currentIteration" });
+            if let Some(days) = settings.and_then(|t| t.working_days.as_ref()) {
+                body["workingDays"] = json!(days);
+            }
+            respond(StatusCode::OK, body)
+        }
+        (["work", "teamsettings", "iterations", id, "teamdaysoff"], false) if prefix.len() >= 2 => {
+            let (paths, _) = sc.team_settings(team);
+            let found = (0..sc.iterations.len())
+                .find(|n| synthetic_guid(3, 0, n + 1).eq_ignore_ascii_case(id))
+                .map(|n| sc.iterations[n].path.as_str())
+                .filter(|p| paths.contains(p));
+            let Some(path) = found else {
+                return not_found();
+            };
+            let days_off: Vec<Value> = sc
+                .teams
+                .iter()
+                .filter(|t| t.name.eq_ignore_ascii_case(team))
+                .flat_map(|t| &t.days_off)
+                .filter(|d| d.iteration == path)
+                .map(|d| json!({ "start": format!("{}T00:00:00Z", d.start), "end": format!("{}T00:00:00Z", d.end) }))
+                .collect();
+            respond(StatusCode::OK, json!({ "daysOff": days_off }))
         }
         (["work", "teamsettings", "teamfieldvalues"], false) if prefix.len() >= 2 => {
             let (_, areas) = sc.team_settings(team);

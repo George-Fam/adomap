@@ -1,5 +1,6 @@
 import type { Profile } from '../../../api/generated/Profile';
 import type { WorkItem } from '../../../api/generated/WorkItem';
+import { workingDaysBetween } from '../../../domain/calendar';
 import { calendarDays, currentIndex, isFinished, localDate, time } from '../../../domain/sprints';
 import { isInProgress } from '../../../domain/workspace';
 import { axisBottom, axisLeft } from '../../shared/chart/axes';
@@ -17,6 +18,9 @@ const WINDOW = 6;
 /** The percentile of the reference line. */
 const PERCENT = 85;
 const DAY = 86_400_000;
+
+/** The unit of the chart: working days with a team calendar, calendar days without. */
+const unitOf = (ctx: PaceContext): string => (ctx.view.calendar ? 'working day' : 'day');
 
 const DONE = 'var(--s-completed)';
 const ACTIVE = 'var(--s-in_progress)';
@@ -63,6 +67,10 @@ function windowOf(ctx: PaceContext): number[] {
 function collect(ctx: PaceContext): Data {
   const { model, asOf } = ctx.view;
   const win = windowOf(ctx);
+  const { calendar } = ctx.view;
+  // Working days with a team calendar, calendar days without.
+  const span = (from: number, to: number): number =>
+    calendar ? workingDaysBetween(calendar, from, to) : calendarDays(from, to);
   const seen = new Set<number>();
   const finished: Finished[] = [];
   let skippedFinished = 0;
@@ -74,7 +82,7 @@ function collect(ctx: PaceContext): Data {
         const a = time(it.activated);
         const c = time(it.closed);
         if (a === null || c === null || c < a) skippedFinished += 1;
-        else finished.push({ item: it, closed: c, days: calendarDays(a, c) });
+        else finished.push({ item: it, closed: c, days: span(a, c) });
       }
     }
   }
@@ -90,7 +98,7 @@ function collect(ctx: PaceContext): Data {
         counted.add(it.id);
         const a = time(it.activated);
         if (a === null || now === null) skippedAging += 1;
-        else aging.push({ item: it, days: Math.max(0, calendarDays(a, now)) });
+        else aging.push({ item: it, days: Math.max(0, span(a, now)) });
       }
     }
   }
@@ -103,7 +111,7 @@ function collect(ctx: PaceContext): Data {
 }
 
 /**
- * The median cycle time in days of the finished items the cycle time chart draws (same window,
+ * The median cycle time (in working days with a team calendar, else in calendar days) of the finished items the cycle time chart draws (same window,
  * same filters), and how many items it rests on; null when the profile lacks the date fields or
  * no finished item has usable dates.
  */
@@ -148,11 +156,11 @@ function day(iso: string | null): string {
   return d ? `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}` : '';
 }
 
-function days(n: number): string {
-  return `${formatNumber(n)} ${n === 1 ? 'day' : 'days'}`;
+function days(n: number, unit: string): string {
+  return `${formatNumber(n)} ${unit}${n === 1 ? '' : 's'}`;
 }
 
-const ref = (p: number): string => `${PERCENT}th percentile: ${days(p)}`;
+const ref = (p: number, unit: string): string => `${PERCENT}th percentile: ${days(p, unit)}`;
 
 /**
  * The top of the aging chart's axis in days, before rounding to nice ticks. With a percentile of
@@ -172,6 +180,7 @@ export const cycleTime: PaceChart = {
     if (missing.length > 0) return missingNote(host, 'Cycle time', missing);
     const data = collect(ctx);
     const { finished, p } = data;
+    const unit = unitOf(ctx);
     if (finished.length === 0) {
       return note(
         host,
@@ -183,7 +192,7 @@ export const cycleTime: PaceChart = {
       title: `#${d.item.id} ${d.item.title}`,
       rows: [
         { label: 'Closed', value: day(d.item.closed), color: DONE },
-        { label: 'Cycle time', value: days(d.days) },
+        { label: 'Cycle time', value: days(d.days, unit) },
         { label: 'Type', value: d.item.item_type },
       ],
     });
@@ -191,19 +200,19 @@ export const cycleTime: PaceChart = {
     const left = skipped(data.skippedFinished, 'finished items');
     return mountChart(host, {
       summary:
-        `Cycle time of ${finished.length} finished items from ${data.from} to ${data.to}: days from activated to closed, by closing date` +
-        (p === null ? '' : `, ${ref(p)}`) +
+        `Cycle time of ${finished.length} finished items from ${data.from} to ${data.to}: ${unit}s from activated to closed, by closing date` +
+        (p === null ? '' : `, ${ref(p, unit)}`) +
         '. Select a point to open the item.' +
         left,
       height: 260,
       legend: [
         { label: `Finished item (${finished.length})`, color: DONE },
-        ...(p === null ? [] : [{ label: ref(p), color: LINE, kind: 'dashed' as const }]),
+        ...(p === null ? [] : [{ label: ref(p, unit), color: LINE, kind: 'dashed' as const }]),
         ...(left ? [{ label: left.trim(), color: 'var(--muted)', kind: 'outline' as const }] : []),
       ],
       table: {
-        caption: 'Finished items: cycle time in days',
-        columns: ['Item', 'Title', 'Closed', 'Cycle time (days)'],
+        caption: `Finished items: cycle time in ${unit}s`,
+        columns: ['Item', 'Title', 'Closed', `Cycle time (${unit}s)`],
         rows: rows.map((d) => [`#${d.item.id}`, d.item.title, day(d.item.closed), formatNumber(d.days)]),
       },
       draw({ g, width, height, tooltip }) {
@@ -212,7 +221,7 @@ export const cycleTime: PaceChart = {
         const pad = Math.max(DAY, (last - first) * 0.03);
         const x = timeScale(new Date(first - pad), new Date(Math.max(last, first + DAY) + pad), width);
         const y = linearScale(Math.max(4, p ?? 0, ...finished.map((f) => f.days)), height);
-        axisLeft(g, y, width, { unit: 'days' });
+        axisLeft(g, y, width, { unit: `${unit}s` });
         axisBottom(g, x, height, { ticks: Math.max(2, Math.floor(width / 90)) });
         if (p !== null) drawRefLine(g, { y: y(p), width, color: LINE });
         const dots = drawDots(
@@ -227,7 +236,7 @@ export const cycleTime: PaceChart = {
           c.setAttribute('fill-opacity', '0.8');
           tooltip.bind(c, tip(d), {
             onActivate: () => ctx.actions.openItem(d.item.id),
-            label: `#${d.item.id} ${d.item.title}, closed ${day(d.item.closed)}, cycle time ${days(d.days)}. Open this item.`,
+            label: `#${d.item.id} ${d.item.title}, closed ${day(d.item.closed)}, cycle time ${days(d.days, unit)}. Open this item.`,
           });
         });
       },
@@ -251,6 +260,7 @@ export const aging: PaceChart = {
     if (missing.length > 0) return missingNote(host, 'Aging work in progress', missing);
     const data = collect(ctx);
     const { aging: items } = data;
+    const unit = unitOf(ctx);
     // The line is the percentile of finished items, so it needs the closed date field too.
     const limit = ctx.view.profile.fields.closed_date ? data.p : null;
     if (items.length === 0) {
@@ -265,9 +275,9 @@ export const aging: PaceChart = {
     const tip = (a: Aging): Tip => ({
       title: `#${a.item.id} ${a.item.title}`,
       rows: [
-        { label: 'In progress', value: days(a.days), color: over(a) ? OVER : ACTIVE },
+        { label: 'In progress', value: days(a.days, unit), color: over(a) ? OVER : ACTIVE },
         { label: 'State', value: a.item.state },
-        ...(limit === null ? [] : [{ label: `${PERCENT}th percentile`, value: days(limit) }]),
+        ...(limit === null ? [] : [{ label: `${PERCENT}th percentile`, value: days(limit, unit) }]),
       ],
     });
     const nOver = items.filter(over).length;
@@ -286,9 +296,9 @@ export const aging: PaceChart = {
     const left = skipped(data.skippedAging, 'items in progress');
     return mountChart(host, {
       summary:
-        `Age of ${items.length} items in progress, in days since activated, by state` +
-        (limit === null ? '' : `, against the ${ref(limit)} of finished items; ${nOver} above it`) +
-        (nBeyond === 0 ? '' : `; ${beyondText}, the oldest ${days(Math.max(...beyond.map((a) => a.days)))}`) +
+        `Age of ${items.length} items in progress, in ${unit}s since activated, by state` +
+        (limit === null ? '' : `, against the ${ref(limit, unit)} of finished items; ${nOver} above it`) +
+        (nBeyond === 0 ? '' : `; ${beyondText}, the oldest ${days(Math.max(...beyond.map((a) => a.days)), unit)}`) +
         '. Select a point to open the item.' +
         left,
       height: 260,
@@ -298,20 +308,20 @@ export const aging: PaceChart = {
           ? []
           : [
               { label: `Above the percentile (${nOver})`, color: OVER },
-              { label: ref(limit), color: LINE, kind: 'dashed' as const },
+              { label: ref(limit, unit), color: LINE, kind: 'dashed' as const },
             ]),
         ...(nBeyond === 0 ? [] : [{ label: beyondText, color: ACTIVE, kind: 'outline' as const }]),
         ...(left ? [{ label: left.trim(), color: 'var(--muted)', kind: 'outline' as const }] : []),
       ],
       table: {
-        caption: 'Items in progress: days since activated',
-        columns: ['Item', 'Title', 'State', 'Days since activated'],
+        caption: `Items in progress: ${unit}s since activated`,
+        columns: ['Item', 'Title', 'State', `${unit[0]?.toUpperCase()}${unit.slice(1)}s since activated`],
         rows: sorted.map((a) => [`#${a.item.id}`, a.item.title, a.item.state, formatNumber(a.days)]),
       },
       draw({ g, width, height, tooltip }) {
         const x = bandScale(states, width, 0.2);
         const y = scale(height);
-        axisLeft(g, y, width, { unit: 'days' });
+        axisLeft(g, y, width, { unit: `${unit}s` });
         axisBottom(g, x, height);
         if (limit !== null) drawRefLine(g, { y: y(limit), width, color: LINE });
         // Items of one state spread sideways in the band so that equal ages do not hide each other.
@@ -347,13 +357,14 @@ export const aging: PaceChart = {
           c.setAttribute('fill-opacity', '0.85');
           tooltip.bind(c, tip(a), {
             onActivate: () => ctx.actions.openItem(a.item.id),
-            label: `#${a.item.id} ${a.item.title}, ${a.item.state}, ${days(a.days)} in progress${over(a) ? ', above the percentile' : ''}${a.days > cap ? ', beyond the axis' : ''}. Open this item.`,
+            label: `#${a.item.id} ${a.item.title}, ${a.item.state}, ${days(a.days, unit)} in progress${over(a) ? ', above the percentile' : ''}${a.days > cap ? ', beyond the axis' : ''}. Open this item.`,
           });
         });
         for (const { x: gx, y: gy, ages } of overAxis.values()) {
           const lo = Math.min(...ages);
           const hi = Math.max(...ages);
-          const text = lo === hi ? `${formatNumber(hi)} d` : `${formatNumber(lo)}–${formatNumber(hi)} d`;
+          const short = ctx.view.calendar ? 'wd' : 'd';
+          const text = lo === hi ? `${formatNumber(hi)} ${short}` : `${formatNumber(lo)}–${formatNumber(hi)} ${short}`;
           g.append(s('text', { class: 'chart-value', x: gx + 9, y: gy, dy: '0.32em' }, text));
         }
       },
