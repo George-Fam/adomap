@@ -178,6 +178,12 @@ pub fn validate_profile(profile_json: String) -> Result<(), JsValue> {
     api::validate_profile(&profile_json).map_err(JsValue::from)
 }
 
+/// Checks a history request (`domain::history::plan`) without fetching; throws `AppError` JSON.
+#[wasm_bindgen]
+pub fn check_history_request(request_json: String) -> Result<(), JsValue> {
+    api::check_history_request(&request_json, now()).map_err(JsValue::from)
+}
+
 /// Detects the process of the active project of `settings_json` (a `Settings`). Resolves to
 /// `Detection` JSON (profile and notes); rejects with `AppError` JSON.
 #[wasm_bindgen(unchecked_return_type = "string")]

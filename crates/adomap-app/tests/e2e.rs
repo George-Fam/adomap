@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use adomap_app::domain::dto::SettingsForm;
 use adomap_app::domain::error::{AppError, ErrorCode};
+use adomap_app::domain::history::{HistoryItem, HistoryRequest, HistorySnapshot};
 use adomap_app::domain::profile::{DependencyLink, Detection, NoteSeverity, Profile};
 use adomap_app::domain::secret::Secret;
 use adomap_app::domain::settings::{
@@ -17,8 +18,8 @@ use adomap_app::infra::file_store::FileStore;
 use adomap_app::infra::presets::BuiltinPresets;
 use adomap_app::services::app_service::AppService;
 use adomap_app::services::ports::{
-    AuthFactory, Authenticator, PresetCatalog, ProcessSource, ProjectSource, SecretStore,
-    WorkItemSource,
+    AuthFactory, Authenticator, HistorySource, PresetCatalog, ProcessSource, ProjectSource,
+    SecretStore, WorkItemSource,
 };
 use adomap_mock::{MockServer, Options, SCENARIO};
 use serde_json::Value;
@@ -826,26 +827,35 @@ fn with_project(settings: Settings, name: &str) -> SettingsForm {
     }
 }
 
+type DesktopApp =
+    AppService<AzureDevOpsSource, DefaultAuthFactory, MemSecrets, FileStore, BuiltinPresets>;
+
+/// The desktop app's use cases on files in `dir`, with the scenario's project typed in by name
+/// (no GUID, no process yet) and the PAT saved.
+fn desktop_app(mock: &MockServer, dir: &std::path::Path) -> DesktopApp {
+    let app = AppService::new(
+        AzureDevOpsSource,
+        DefaultAuthFactory,
+        MemSecrets::default(),
+        FileStore::new(dir.to_path_buf()),
+        BuiltinPresets,
+    );
+    let first = Settings {
+        connection: settings(mock).connection,
+        ..Settings::default()
+    };
+    let mut form = with_project(first, s(&scenario()["project"]));
+    form.token = PAT.into();
+    app.save_settings(form).unwrap();
+    app
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn projects_on_one_process_share_its_profile() {
     let mock = mock(Options::default()).await;
     let sc = scenario();
     let dir = tempfile::tempdir().unwrap();
-    let app = AppService::new(
-        AzureDevOpsSource,
-        DefaultAuthFactory,
-        MemSecrets::default(),
-        FileStore::new(dir.path().to_path_buf()),
-        BuiltinPresets,
-    );
-    let target = settings(&mock);
-    let first = Settings {
-        connection: target.connection.clone(),
-        ..Settings::default()
-    };
-    let mut form = with_project(first, s(&sc["project"]));
-    form.token = PAT.into();
-    app.save_settings(form).unwrap();
+    let app = desktop_app(&mock, dir.path());
     let state = app.load_state();
     assert!(is_provisional_id(
         &state.settings.unwrap().active().unwrap().id
@@ -897,4 +907,196 @@ async fn projects_on_one_process_share_its_profile() {
         .requests()
         .iter()
         .all(|r| r.method != "PATCH" && r.method != "PUT" && r.method != "DELETE"));
+}
+
+/// The scenario item `key` in `snap.items`, if there.
+fn history_item<'a>(
+    snap: &'a HistorySnapshot,
+    ids: &BTreeMap<String, u32>,
+    key: &str,
+) -> Option<&'a HistoryItem> {
+    snap.items.iter().find(|i| i.id == ids[key])
+}
+
+/// Midnight UTC at the end of each of the 11 days of Sprint 8, as written (`fixed_dates`).
+fn sprint_8_days() -> Vec<String> {
+    (14..=24)
+        .map(|d| format!("2026-04-{d:02}T00:00:00Z"))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_history_follows_the_revisions() {
+    let mock = mock(Options::default()).await;
+    let settings = settings(&mock);
+    let auth = pat_auth(&settings, PAT);
+    let profile = detect(&settings, auth.as_ref()).await.profile;
+    let sc = scenario();
+    let ids = key_ids(&sc);
+    let overlay = ProjectOverlay::default();
+    let history = |request: HistoryRequest| {
+        let (settings, profile, overlay, auth) = (&settings, &profile, &overlay, auth.as_ref());
+        async move {
+            AzureDevOpsSource
+                .fetch_history(settings, profile, overlay, &request, auth)
+                .await
+                .unwrap_or_else(|e| panic!("history: {e}"))
+        }
+    };
+    let result = history(HistoryRequest {
+        instants: sprint_8_days(),
+        iteration: Some(r"Atlas\Sprint 8".into()),
+    })
+    .await;
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    assert!(result.future.is_empty());
+    let at = &result.snapshots;
+    assert_eq!(at.len(), 11);
+    assert!(at.iter().all(|s| s.past));
+    // Day `day` of the sprint (1-based), at its end.
+    let item = |day: usize, key: &str| history_item(&at[day - 1], &ids, key);
+    let points = |day: usize, key: &str| item(day, key).and_then(|i| i.points);
+    let state = |day: usize, key: &str| item(day, key).map(|i| i.state.as_str());
+    // Re-estimated 3 to 5 on day 2.
+    assert_eq!((points(1, "S32"), points(2, "S32")), (Some(3.0), Some(5.0)));
+    // S33 blocked on day 2 by the new S34, unblocked when S34 closed on day 4.
+    assert_eq!(state(1, "S33"), Some("Active"));
+    assert!(item(1, "S34").is_none(), "S34 does not exist on day 1");
+    let blocker = Dependency {
+        predecessor: ids["S34"],
+        successor: ids["S33"],
+    };
+    for day in 2..=3 {
+        assert_eq!(state(day, "S33"), Some("Blocked"), "day {day}");
+        assert_eq!(state(day, "S34"), Some("Blocked"), "day {day}");
+        assert!(at[day - 1].dependencies.contains(&blocker), "day {day}");
+    }
+    assert_eq!(
+        (state(4, "S33"), state(4, "S34")),
+        (Some("Active"), Some("Completed"))
+    );
+    assert_eq!(
+        item(4, "S34").unwrap().state_category,
+        StateCategory::Completed
+    );
+    // S36 added on day 3; S37 moved in on day 4; S41 moved out on day 2.
+    assert!(item(2, "S36").is_none());
+    assert_eq!(
+        (state(3, "S36"), points(3, "S36")),
+        (Some("New"), Some(2.0))
+    );
+    assert!(item(3, "S37").is_none());
+    assert_eq!(item(4, "S37").unwrap().iteration, r"Atlas\Sprint 8");
+    assert!(item(1, "S41").is_some());
+    assert!(item(2, "S41").is_none());
+    // S31 done on day 3; S33 done on 04-20 (day 8 ends on 04-21).
+    assert_eq!(
+        (state(2, "S31"), state(3, "S31")),
+        (Some("Active"), Some("Completed"))
+    );
+    assert_eq!(
+        (state(7, "S33"), state(8, "S33")),
+        (Some("Active"), Some("Completed"))
+    );
+    // Inside one sprint: no predecessor outside it. The parent link is read.
+    assert!(at.iter().all(|s| s.predecessors.is_empty()));
+    let parent = s(&sc["items"][ids["S31"] as usize - 1]["parent"]);
+    assert_eq!(item(1, "S31").unwrap().parent, Some(ids[parent]));
+
+    // Sprint 4: S10 waits on S17 and F6 on F5, both in Sprint 3: predecessors outside the
+    // sprint.
+    let result = history(HistoryRequest {
+        instants: vec!["2026-02-20T00:00:00Z".into()],
+        iteration: Some(r"Atlas\Sprint 4".into()),
+    })
+    .await;
+    let snap = &result.snapshots[0];
+    assert!(history_item(snap, &ids, "S10").is_some());
+    let mut outside: Vec<u32> = snap.predecessors.iter().map(|i| i.id).collect();
+    outside.sort_unstable();
+    assert_eq!(outside, vec![ids["F5"], ids["S17"]]);
+    assert!(snap.dependencies.contains(&Dependency {
+        predecessor: ids["S17"],
+        successor: ids["S10"],
+    }));
+
+    // A future instant is set apart, not asked for.
+    let before = mock.requests().len();
+    let result = history(HistoryRequest {
+        instants: vec!["2999-01-01T00:00:00.000Z".into()],
+        iteration: None,
+    })
+    .await;
+    assert_eq!(result.future, vec!["2999-01-01T00:00:00Z".to_string()]);
+    assert!(result.snapshots.is_empty());
+    assert_eq!(mock.requests().len(), before);
+    check_read_only(&mock);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn history_is_kept_with_the_project_cache() {
+    let mock = mock(Options::default()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let app = desktop_app(&mock, dir.path());
+    let detected = app.detect_profile().await.unwrap();
+    app.save_profile(detected.profile, None, None).unwrap();
+    app.refresh().await.unwrap();
+    let posts = || {
+        mock.requests()
+            .iter()
+            .filter(|r| r.method == "POST")
+            .count()
+    };
+
+    let mut instants = sprint_8_days();
+    let request = HistoryRequest {
+        instants: instants.clone(),
+        iteration: Some(r"Atlas\Sprint 8".into()),
+    };
+    let fetched = app.history(request.clone()).await.unwrap();
+    assert_eq!(fetched.snapshots.len(), 11);
+    // Past snapshots come from the cache, across a refresh too: no request.
+    let before = posts();
+    assert_eq!(app.history(request.clone()).await.unwrap(), fetched);
+    assert_eq!(posts(), before);
+    app.refresh().await.unwrap();
+    let refreshed = posts();
+    assert_eq!(app.history(request.clone()).await.unwrap(), fetched);
+    assert_eq!(posts(), refreshed);
+    // "Now" is never cached; the past ones still are. The order is the request's.
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let now = adomap_app::domain::history::instant_from_unix(secs);
+    instants.insert(0, now.clone());
+    let result = app
+        .history(HistoryRequest {
+            instants,
+            iteration: request.iteration.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(result.snapshots[0].instant, now);
+    assert!(!result.snapshots[0].past);
+    assert_eq!(result.snapshots[1..], fetched.snapshots[..]);
+    // One instant: one WIQL query and one batch.
+    assert_eq!(posts(), refreshed + 2);
+    // Another iteration filter is another cache key.
+    let other = HistoryRequest {
+        iteration: Some(r"Atlas\Sprint 7".into()),
+        ..request.clone()
+    };
+    assert_ne!(app.history(other).await.unwrap(), fetched);
+    // A changed overlay drops the project's cache, history included.
+    let overlay = ProjectOverlay {
+        wiql_filter: "[System.Title] <> ''".into(),
+        ..ProjectOverlay::default()
+    };
+    let profile = app.load_state().profile.unwrap();
+    app.save_profile(profile, Some(overlay), None).unwrap();
+    app.refresh().await.unwrap();
+    let before = posts();
+    app.history(request).await.unwrap();
+    assert!(posts() > before);
 }

@@ -24,6 +24,11 @@ export interface WasmBridge {
    * format version, at least one level). Returns nothing; throws a JSON string of `AppError`.
    */
   validate_profile(profile_json: string): void;
+  /**
+   * Checks a `HistoryRequest` (JSON) as `fetch_history` does (`domain::history::plan`), without
+   * fetching. Returns nothing; throws a JSON string of `AppError`.
+   */
+  check_history_request(request_json: string): void;
   /** `Detection` JSON (`{ profile, notes }`). */
   detect_profile(settings_json: string, get_token: GetToken): Promise<string>;
   /** `Snapshot` JSON. */

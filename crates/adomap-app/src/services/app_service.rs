@@ -8,7 +8,7 @@ use crate::domain::dto::{
     AppSnapshot, ProfileSummary, ProjectInfo, Refreshed, SettingsForm, TeamInfo,
 };
 use crate::domain::error::{AppError, ErrorCode};
-use crate::domain::history::{HistoryCache, HistoryRequest, HistoryResult};
+use crate::domain::history::{plan, HistoryRequest, HistoryResult};
 use crate::domain::profile::{new_profile_id, Detection, Profile};
 use crate::domain::profile_rules::{adopt_profiles, check_delete, fill_defaults, prepare_save};
 use crate::domain::secret::Secret;
@@ -440,6 +440,11 @@ where
             .fetch_all(&target, &profile, &project.overlay, auth.as_ref())
             .await?;
         let fetched_at = now();
+        // Past snapshots stay valid across refreshes of the same target.
+        let history = CacheStore::load(&self.files, &project.id)
+            .filter(|c| c.is_for(&target))
+            .map(|c| c.history)
+            .unwrap_or_default();
         CacheStore::save(
             &self.files,
             &project.id,
@@ -450,9 +455,7 @@ where
                 team: target.team.clone(),
                 fetched_at,
                 data: data.clone(),
-                // WORKER (history cache): keep the old cache's `history` when it `is_for` the
-                // same target; past snapshots stay valid across refreshes.
-                history: HistoryCache::default(),
+                history,
             },
         )?;
         Ok(Refreshed { data, fetched_at })
@@ -714,14 +717,66 @@ where
     /// `HistorySource::fetch_history` call, and the past ones among them are added to the
     /// cache (only if a cache for the target exists: history follows a refresh). The answer
     /// keeps the request's order (`domain::history::plan`).
-    ///
-    /// WORKER (history cache): fill in. Until then the request is refused as not implemented.
     pub async fn history(&self, request: HistoryRequest) -> Result<HistoryResult, AppError> {
-        let _ = request;
-        Err(AppError::new(
-            ErrorCode::NotImplemented,
-            "History is not available yet.",
-        ))
+        let planned = plan(&request, now())?;
+        let settings = self.settings()?;
+        let project = active(&settings)?;
+        let profiles = ProfileStore::list(&self.files);
+        let (profile, _) = resolve(&settings, project, &profiles).ok_or_else(|| {
+            AppError::new(
+                ErrorCode::NoProfile,
+                "No process profile yet: detect it or load a preset.",
+            )
+        })?;
+        let target = settings.target(project);
+        let iteration = request.iteration.clone();
+        let cached = CacheStore::load(&self.files, &project.id)
+            .filter(|c| c.is_for(&target))
+            .map(|c| c.history)
+            .unwrap_or_default();
+        let missing: Vec<String> = planned
+            .instants
+            .iter()
+            .filter(|i| cached.get(iteration.as_deref(), i).is_none())
+            .cloned()
+            .collect();
+        let mut fetched = HistoryResult::default();
+        if !missing.is_empty() {
+            let auth = self.authenticator(&settings)?;
+            let ask = HistoryRequest {
+                instants: missing,
+                iteration: iteration.clone(),
+            };
+            fetched = self
+                .source
+                .fetch_history(&target, &profile, &project.overlay, &ask, auth.as_ref())
+                .await?;
+            // Read again: a refresh may have rewritten the cache during the fetch.
+            let current = CacheStore::load(&self.files, &project.id).filter(|c| c.is_for(&target));
+            let past = fetched.snapshots.iter().filter(|s| s.past);
+            if let Some(mut cache) = current.filter(|_| past.clone().next().is_some()) {
+                for snapshot in past {
+                    cache.history.insert(iteration.clone(), snapshot.clone());
+                }
+                CacheStore::save(&self.files, &project.id, &cache)?;
+            }
+        }
+        let mut snapshots = Vec::with_capacity(planned.instants.len());
+        for instant in &planned.instants {
+            let found = fetched
+                .snapshots
+                .iter()
+                .find(|s| &s.instant == instant)
+                .or_else(|| cached.get(iteration.as_deref(), instant));
+            snapshots.extend(found.cloned());
+        }
+        let mut future = planned.future;
+        future.extend(fetched.future);
+        Ok(HistoryResult {
+            snapshots,
+            future,
+            warnings: fetched.warnings,
+        })
     }
 }
 

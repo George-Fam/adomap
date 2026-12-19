@@ -15,7 +15,7 @@ The Rust code is a Cargo workspace.
 | `crates/adomap-core/` | OS-free code shared by the desktop app and the web extension. Builds for native and `wasm32-unknown-unknown`. Holds `domain/`, the bundled presets, and `azure_devops/` (below). |
 | `crates/adomap-app/` | The native code without Tauri, shared by the desktop app and `adomap-cli`: `services/` and `infra/` (below). Never depends on `tauri`. |
 | `crates/adomap-cli/` | The `adomap-cli` console program ([cli.md](cli.md)): the app's use cases and adapters from `adomap-app`, without Tauri, GTK or WebKitGTK. The release bundles it next to the app. |
-| `crates/adomap-wasm/` | The web extension bridge: `adomap-core` over a same-origin browser `fetch` transport. Exports `list_presets`, `detect_profile`, `fetch_snapshot` and `validate_profile`. Built with `wasm-bindgen` (`--target web`). |
+| `crates/adomap-wasm/` | The web extension bridge: `adomap-core` over a same-origin browser `fetch` transport. Exports `list_presets`, `detect_profile`, `fetch_snapshot`, `fetch_history`, `check_history_request` and `validate_profile`. Built with `wasm-bindgen` (`--target web`). |
 | `src-tauri/` | The desktop app: the Tauri builder, the composition root (`lib.rs`) and the Tauri commands, over `adomap-app`. |
 
 ### Backend
@@ -82,6 +82,17 @@ Links: a dependency counts only when both items were fetched, parents fetched as
 The overlay's area path, and the choice of `UNDER` above, use the profile's area path field. A profile from 0.3 names none: the field then comes from the built-in preset the profile was loaded from, or else the first preset that names one. The saved profile is not changed.
 
 Changing a project's team drops its cache (`save_settings`), as changing its overlay or profile does.
+
+### History
+
+The pace charts read what the query matched at past instants (`history.rs`, the same in every host; types in `domain/history.rs`). The page asks for a list of UTC instants and, optionally, an iteration path (one sprint). No new endpoint: the same two `POST`s, inside the allowlist.
+
+- **Per instant:** the refresh's WIQL query (profile types, overlay, team areas), `AND [iteration field] UNDER '<path>'` when an iteration is given, with `ASOF '<instant>'`; then `workitemsbatch` by 200 with `asOf: <instant>` and relations; then the predecessors (dependency links) of those items that the query did not return, by id with the same `asOf`, as context (never counted). Up to 4 instants are fetched at once.
+- **Once per request:** the team's area paths, as they are now (team settings have no history). The parents outside the team's areas that a refresh adds are not fetched.
+- **Limits:** at most 60 instants per request (`MAX_INSTANTS`, provisional until measured on a real server). Instants later than now are not fetched: the answer lists them as `future`. The WIQL length limit and the fallbacks are the refresh's; predecessors the server refuses are a warning.
+- **Cache:** an instant at least an hour old (`PAST_MARGIN_SECS`) is past and never changes. The desktop keeps past snapshots in the project's cache (`cache/<project id>.json`, by iteration and instant), only while a cache for the same target exists; a refresh keeps them, and whatever drops the cache (profile, overlay, team, connection) drops them. Only the instants not held, and "now", are fetched. The web extension keeps them in memory for the page load, dropped when the profile, overlay or team changes.
+
+Requests per instant: 1 WIQL query, plus 1 batch per 200 items, plus 1 per 200 outside predecessors (none when there are none).
 
 ## Process discovery
 
