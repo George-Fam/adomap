@@ -5,6 +5,8 @@ description = "Read-only map of the work items of a self-hosted Azure DevOps Ser
 license = "GPL-3.0-or-later"
 edition = "2021"
 rust-version = "1.88"
+# Two binaries: `cargo run` and `tauri dev` start the app.
+default-run = "adomap"
 
 [lib]
 name = "adomap_lib"
@@ -13,6 +15,12 @@ crate-type = ["rlib"]
 [[bin]]
 name = "adomap"
 path = "src/main.rs"
+
+# Console executable for scripts and the MCP package (docs/cli.md). Tauri bundles it next to
+# the app.
+[[bin]]
+name = "adomap-cli"
+path = "src/bin/adomap-cli/main.rs"
 
 [features]
 # Enabled by `tauri build`: the page is embedded instead of served by `tauri dev`.
