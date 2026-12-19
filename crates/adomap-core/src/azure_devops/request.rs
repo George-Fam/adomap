@@ -10,19 +10,25 @@
 //! - Redirects: never followed, so a `3xx` cannot lead a request outside the allowlist. The
 //!   native transport uses `reqwest::redirect::Policy::none()`; a browser `fetch` transport
 //!   must set `redirect: "manual"` or `"error"`. `map_status` turns a `3xx` into an error.
-//! - `api-version`: `connection.api_version`, probing downward (7.1, 7.0, 6.0, 5.0) when the
-//!   server rejects it (`next_version`, `is_version_error`, `proves_version`).
-//! - Status mapping (`map_status`) and redaction (`redact`, `scrub_sent`): never let a token,
-//!   an `Authorization` value or a URL with credentials reach an error message.
+//! - `api-version`: `connection.api_version` (the default when empty), probing downward (7.1,
+//!   7.0, 6.0, 5.0) when the server rejects it, decided once per transport (`ApiVersion`,
+//!   `execute`). Each host gives only its authenticated send loop (`SendAuthenticated`), which
+//!   receives an `AllowedRequest` built by `execute`; `get`, `post`, the allowlist check and
+//!   the probe are here.
+//! - Status mapping (`map_status`) and redaction (`redact`, `scrub_sent`, `network_error`):
+//!   never let a token, an `Authorization` value or a URL with credentials reach an error message.
+use std::future::Future;
+use std::sync::Mutex;
+
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use url::Url;
 
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::secret::Secret;
-use crate::domain::settings::{validate_segment, validate_server_url, Target};
+use crate::domain::settings::{validate_segment, validate_server_url, Connection, Target};
 
-use super::transport::{PostEndpoint, Scope};
+use super::transport::{MaybeSend, MaybeSync, PostEndpoint, Scope};
 
 /// Known `api-version` values, highest first. The probe walks down this list.
 const API_VERSIONS: [&str; 4] = ["7.1", "7.0", "6.0", "5.0"];
@@ -39,18 +45,15 @@ pub struct Roots {
 impl Roots {
     pub fn from_target(target: &Target) -> Result<Self, AppError> {
         let server =
-            validate_server_url(&target.connection.server_url, target.connection.allow_http)
-                .map_err(|e| AppError::new(ErrorCode::InvalidInput, e.0))?;
-        let collection = validate_segment(&target.connection.collection, "collection")
-            .map_err(|e| AppError::new(ErrorCode::InvalidInput, e.0))?;
+            validate_server_url(&target.connection.server_url, target.connection.allow_http)?;
+        let collection = validate_segment(&target.connection.collection, "collection")?;
         let server = Url::parse(&server)
             .map_err(|_| AppError::new(ErrorCode::InvalidInput, "Invalid server address."))?;
         let collection = child_dir(&server, &collection)?;
         let project = if target.project.trim().is_empty() {
             None
         } else {
-            let project = validate_segment(&target.project, "project")
-                .map_err(|e| AppError::new(ErrorCode::InvalidInput, e.0))?;
+            let project = validate_segment(&target.project, "project")?;
             Some(child_dir(&collection, &project)?)
         };
         Ok(Roots {
@@ -76,8 +79,7 @@ impl Roots {
             Scope::Collection => Ok(self.collection.clone()),
             Scope::Project => Ok(self.project()?.clone()),
             Scope::Team(team) => {
-                let team = validate_segment(team, "team")
-                    .map_err(|e| AppError::new(ErrorCode::InvalidInput, e.0))?;
+                let team = validate_segment(team, "team")?;
                 child_dir(self.project()?, &team)
             }
         }
@@ -265,6 +267,188 @@ pub fn proves_version(status: u16) -> bool {
         203 | 401 | 407 | 408 | 429 => false,
         _ => is_success(status) || (400..500).contains(&status),
     }
+}
+
+/// The `api-version` of one transport: the configured one (`api_version_or_default`), until a
+/// response proves which one the server accepts (`execute`). Decided once.
+#[derive(Debug)]
+pub struct ApiVersion {
+    configured: String,
+    decided: Mutex<Option<String>>,
+}
+
+impl ApiVersion {
+    pub fn new(connection: &Connection) -> Self {
+        ApiVersion {
+            configured: connection.api_version_or_default(),
+            decided: Mutex::new(None),
+        }
+    }
+
+    /// The version the server accepted, once known.
+    pub fn decided(&self) -> Option<String> {
+        self.decided
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    fn decide(&self, version: &str) {
+        let mut guard = self.decided.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.is_none() {
+            *guard = Some(version.to_string());
+        }
+    }
+}
+
+/// The host side of a transport: its roots, its `api-version` state, and one authenticated
+/// request. The send loops of the hosts differ (handshake rounds and tracing on the desktop, a
+/// fresh host token and one retry in the browser), so each host keeps its own.
+pub trait SendAuthenticated: MaybeSend + MaybeSync {
+    fn roots(&self) -> &Roots;
+
+    fn api_version(&self) -> &ApiVersion;
+
+    /// Sends `request` (`api-version` included) with `body`, answering auth challenges.
+    /// `execute` builds the `AllowedRequest` (`AllowedRequest::new` runs the allowlist), so no
+    /// host can send an unchecked request.
+    /// Returns the status and body of the first non-401 response. Every credential sent (and
+    /// every token received) is added to `sent`, so `execute` can remove it from the error.
+    fn send_authenticated(
+        &self,
+        request: &AllowedRequest,
+        body: Option<&[u8]>,
+        sent: &mut Vec<Secret>,
+    ) -> impl Future<Output = Result<(u16, Vec<u8>), AppError>> + MaybeSend;
+
+    /// Called when the allowlist refuses `method` `url` (`api-version` included), before
+    /// anything is sent. `err` is the `Blocked` error `execute` returns. Default: nothing.
+    fn refused(&self, method: &str, url: &Url, err: &AppError, sent: &[Secret]) {
+        let _ = (method, url, err, sent);
+    }
+}
+
+/// `Transport::get` of every host.
+pub async fn get<S: SendAuthenticated>(
+    host: &S,
+    scope: &Scope,
+    resource: &str,
+    query: &[(&str, &str)],
+) -> Result<Vec<u8>, AppError> {
+    let root = host.roots().scope(scope)?;
+    let url = api_url(&root, resource, query)?;
+    execute(host, "GET", url, None).await
+}
+
+/// `Transport::post` of every host.
+pub async fn post<S: SendAuthenticated>(
+    host: &S,
+    endpoint: PostEndpoint,
+    body: &serde_json::Value,
+) -> Result<Vec<u8>, AppError> {
+    let mut url = host.roots().collection().clone();
+    url.set_path(&host.roots().post_path(endpoint)?);
+    let body = serde_json::to_vec(body)
+        .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not encode the request."))?;
+    execute(host, "POST", url, Some(&body)).await
+}
+
+/// Sends with the `api-version` probe. `url` has no `api-version` yet. Each URL goes through
+/// `AllowedRequest::new` before the host sees it; a refusal is `ErrorCode::Blocked`. Every
+/// credential sent is removed from the error, should the server echo it back.
+pub async fn execute<S: SendAuthenticated>(
+    host: &S,
+    method: &str,
+    url: Url,
+    body: Option<&[u8]>,
+) -> Result<Vec<u8>, AppError> {
+    let mut sent = Vec::new();
+    execute_probing(host, method, url, body, &mut sent)
+        .await
+        .map_err(|e| scrub_sent(e, &sent))
+}
+
+async fn execute_probing<S: SendAuthenticated>(
+    host: &S,
+    method: &str,
+    url: Url,
+    body: Option<&[u8]>,
+    sent: &mut Vec<Secret>,
+) -> Result<Vec<u8>, AppError> {
+    let versions = host.api_version();
+    let decided = versions.decided();
+    let probing = decided.is_none();
+    let mut version = decided.unwrap_or_else(|| versions.configured.clone());
+    loop {
+        let full = with_api_version(&url, &version);
+        let allowed = match AllowedRequest::new(method, full.clone(), host.roots()) {
+            Ok(allowed) => allowed,
+            Err(err) => {
+                host.refused(method, &full, &err, sent);
+                return Err(err);
+            }
+        };
+        let (status, bytes) = host.send_authenticated(&allowed, body, sent).await?;
+        if is_version_error(status, &bytes) {
+            if probing {
+                if let Some(lower) = next_version(&version) {
+                    version = lower.to_string();
+                    continue;
+                }
+            }
+            return Err(AppError::new(
+                ErrorCode::Unexpected,
+                format!("The server does not accept REST API version {version} or any lower known version."),
+            ));
+        }
+        if probing && proves_version(status) {
+            versions.decide(&version);
+        }
+        return map_status(status, bytes);
+    }
+}
+
+/// How a send failed before any response, for `network_error`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkFailure {
+    /// No answer in time.
+    Timeout,
+    /// No connection to the server.
+    Connect,
+    /// The request could not be handed to the network.
+    Send,
+    /// The connection broke (while sending or reading the answer).
+    Broken,
+}
+
+/// The error of a failed send, with `detail` (raw text of the cause, e.g. the innermost
+/// error) redacted and shortened by `short_detail`. A timeout carries no detail.
+pub fn network_error(failure: NetworkFailure, detail: &str) -> AppError {
+    let message = match failure {
+        NetworkFailure::Timeout => {
+            return AppError::new(ErrorCode::Network, "The server did not answer in time.")
+        }
+        NetworkFailure::Connect => "Could not connect to the server.",
+        NetworkFailure::Send => "Could not send the request.",
+        NetworkFailure::Broken => "The connection to the server failed.",
+    };
+    AppError::new(ErrorCode::Network, with_detail(message, detail))
+}
+
+/// `message (detail)`, with `detail` redacted and shortened; `message` alone when the detail
+/// is empty.
+pub fn with_detail(message: &str, detail: &str) -> String {
+    let detail = short_detail(detail);
+    if detail.is_empty() {
+        message.to_string()
+    } else {
+        format!("{message} ({detail})")
+    }
+}
+
+/// `text` redacted and cut to 200 characters, for an error message.
+pub fn short_detail(text: &str) -> String {
+    redact(text).chars().take(200).collect()
 }
 
 /// Removes credentials from text that may end up in an error message: the rest of the line

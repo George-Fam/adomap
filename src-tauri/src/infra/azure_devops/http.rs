@@ -9,14 +9,16 @@
 //!   Negotiate/NTLM over HTTP/2), and every leg of a handshake on one connection: a dedicated
 //!   client per handshake that keeps at most one idle connection, each 401 body drained. The
 //!   server's leaf certificate (`TlsInfo`) goes to the exchange for the TLS channel binding.
-//! - `api-version`: `connection.api_version`, probing downward (7.1, 7.0, 6.0, 5.0) when the
-//!   server rejects it. Decided once per transport.
+//! - `api-version`: `connection.api_version` (the default when empty), probing downward (7.1,
+//!   7.0, 6.0, 5.0) when the server rejects it. Decided once per transport: `request::execute` (core), shared with the
+//!   web extension. Only the send loop (`SendAuthenticated`) is this module's.
 //! - Read-only allowlist: only an `AllowedRequest` (from `adomap_core::azure_devops::request`)
-//!   is sent; building one runs `check_allowed`. Redirects are not followed.
+//!   is sent; `request::execute` builds it, which runs `check_allowed`, and traces a refusal
+//!   through `SendAuthenticated::refused`. Redirects are not followed.
 //! - Never log a token, an `Authorization` header or a URL with credentials.
 //! - Diagnose mode: when `trace::active()` gives a tracer, every response (each auth round,
 //!   each `api-version` probe) and every failed send is written to it, redacted there.
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::header::{HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
@@ -30,8 +32,8 @@ use crate::infra::trace::{self, DataFields, Exchange, Tracer};
 use crate::services::ports::Authenticator;
 
 use super::request::{
-    api_url, is_version_error, map_status, next_version, proves_version, redact, scrub_sent,
-    with_api_version, AllowedRequest, Roots,
+    self, network_error, short_detail, with_detail, AllowedRequest, ApiVersion, NetworkFailure,
+    Roots, SendAuthenticated,
 };
 use super::transport::{PostEndpoint, Scope, Transport};
 
@@ -42,16 +44,15 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Upper bound for the CA bundle file. A large corporate bundle is a few hundred KiB.
 const MAX_CA_FILE_BYTES: u64 = 1024 * 1024;
 
-/// Short, redacted detail from the innermost error causes.
-fn error_detail(err: &(dyn std::error::Error + 'static)) -> String {
-    let mut parts = Vec::new();
+/// The innermost error cause, as raw text (`request::network_error` redacts it).
+fn innermost_cause(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut last = None;
     let mut current = err.source();
     while let Some(e) = current {
-        parts.push(e.to_string());
+        last = Some(e.to_string());
         current = e.source();
     }
-    let detail = redact(parts.last().map(String::as_str).unwrap_or(""));
-    detail.chars().take(200).collect()
+    last.unwrap_or_default()
 }
 
 /// The `rustls::Error` in the cause chain of `err`, if any. TLS errors reach reqwest wrapped
@@ -115,28 +116,18 @@ fn map_reqwest_error(err: reqwest::Error) -> AppError {
             ),
         );
     }
-    let detail = error_detail(&err);
-    let with_detail = |msg: &str| {
-        if detail.is_empty() {
-            msg.to_string()
-        } else {
-            format!("{msg} ({detail})")
-        }
-    };
+    let detail = innermost_cause(&err);
     if err.is_timeout() {
-        AppError::new(ErrorCode::Network, "The server did not answer in time.")
+        network_error(NetworkFailure::Timeout, &detail)
     } else if err.is_builder() {
-        AppError::new(ErrorCode::Unexpected, with_detail("Invalid request."))
+        AppError::new(
+            ErrorCode::Unexpected,
+            with_detail("Invalid request.", &detail),
+        )
     } else if err.is_connect() {
-        AppError::new(
-            ErrorCode::Network,
-            with_detail("Could not connect to the server."),
-        )
+        network_error(NetworkFailure::Connect, &detail)
     } else {
-        AppError::new(
-            ErrorCode::Network,
-            with_detail("The connection to the server failed."),
-        )
+        network_error(NetworkFailure::Broken, &detail)
     }
 }
 
@@ -212,7 +203,7 @@ impl ClientConfig {
                 ErrorCode::Tls,
                 format!(
                     "Could not set up secure connections: {}",
-                    error_detail(&e.without_url())
+                    short_detail(&innermost_cause(&e.without_url()))
                 ),
             )
         })
@@ -257,9 +248,7 @@ pub struct HttpTransport<'a> {
     config: ClientConfig,
     roots: Roots,
     host: String,
-    configured_version: String,
-    /// `api-version` the server accepted, once known.
-    decided_version: Mutex<Option<String>>,
+    version: ApiVersion,
     auth: &'a dyn Authenticator,
     /// Diagnose mode, if on when the transport was built.
     trace: Option<Arc<Tracer>>,
@@ -312,8 +301,7 @@ impl<'a> HttpTransport<'a> {
             config,
             roots,
             host,
-            configured_version: connection.api_version.trim().to_string(),
-            decided_version: Mutex::new(None),
+            version: ApiVersion::new(connection),
             auth,
             trace: trace::active(),
             trace_fields: DataFields::default(),
@@ -332,69 +320,21 @@ impl<'a> HttpTransport<'a> {
         self.trace = Some(tracer);
         self
     }
+}
 
-    fn decided(&self) -> Option<String> {
-        self.decided_version
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+impl SendAuthenticated for HttpTransport<'_> {
+    fn roots(&self) -> &Roots {
+        &self.roots
     }
 
-    fn decide(&self, version: &str) {
-        let mut guard = self
-            .decided_version
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        if guard.is_none() {
-            *guard = Some(version.to_string());
-        }
+    fn api_version(&self) -> &ApiVersion {
+        &self.version
     }
 
-    /// Sends with the `api-version` probe. `url` has no `api-version` yet. Every credential
-    /// sent is removed from the error, should the server echo it back.
-    async fn execute(
-        &self,
-        method: Method,
-        url: Url,
-        body: Option<Vec<u8>>,
-    ) -> Result<Vec<u8>, AppError> {
-        let mut sent = Vec::new();
-        self.execute_probing(method, url, body, &mut sent)
-            .await
-            .map_err(|e| scrub_sent(e, &sent))
-    }
-
-    async fn execute_probing(
-        &self,
-        method: Method,
-        url: Url,
-        body: Option<Vec<u8>>,
-        sent: &mut Vec<Secret>,
-    ) -> Result<Vec<u8>, AppError> {
-        let decided = self.decided();
-        let probing = decided.is_none();
-        let mut version = decided.unwrap_or_else(|| self.configured_version.clone());
-        loop {
-            let full = with_api_version(&url, &version);
-            let (status, bytes) = self
-                .send_authenticated(method.clone(), full, body.clone(), sent)
-                .await?;
-            if is_version_error(status.as_u16(), &bytes) {
-                if probing {
-                    if let Some(lower) = next_version(&version) {
-                        version = lower.to_string();
-                        continue;
-                    }
-                }
-                return Err(AppError::new(
-                    ErrorCode::Unexpected,
-                    format!("The server does not accept REST API version {version} or any lower known version."),
-                ));
-            }
-            if probing && proves_version(status.as_u16()) {
-                self.decide(&version);
-            }
-            return map_status(status.as_u16(), bytes);
+    /// A refused request is traced as it was asked for (nothing was sent).
+    fn refused(&self, method: &str, url: &Url, err: &AppError, sent: &[Secret]) {
+        if let Some(t) = &self.trace {
+            t.record_error(method, url, 0, err, sent);
         }
     }
 
@@ -403,22 +343,11 @@ impl<'a> HttpTransport<'a> {
     /// added to `sent`, so none of them can reach an error message.
     async fn send_authenticated(
         &self,
-        method: Method,
-        url: Url,
-        body: Option<Vec<u8>>,
+        allowed: &AllowedRequest,
+        body: Option<&[u8]>,
         sent: &mut Vec<Secret>,
-    ) -> Result<(StatusCode, Vec<u8>), AppError> {
-        // From here on, only what the allowlist admitted is sent, on every leg. A refused
-        // request is traced as it was asked for (nothing was sent).
-        let allowed = match AllowedRequest::new(method.as_str(), url.clone(), &self.roots) {
-            Ok(allowed) => allowed,
-            Err(err) => {
-                if let Some(t) = &self.trace {
-                    t.record_error(method.as_str(), &url, 0, &err, sent);
-                }
-                return Err(err);
-            }
-        };
+    ) -> Result<(u16, Vec<u8>), AppError> {
+        // Only what the allowlist admitted is sent, on every leg.
         // A failure before any response: written to the trace as an error line.
         let failed = |round: usize, err: AppError, sent: &[Secret]| {
             if let Some(t) = &self.trace {
@@ -462,10 +391,10 @@ impl<'a> HttpTransport<'a> {
                     sent.push(secret.clone());
                 }
             }
-            if let Some(body) = &body {
+            if let Some(body) = body {
                 request = request
                     .header(CONTENT_TYPE, "application/json")
-                    .body(body.clone());
+                    .body(body.to_vec());
             }
             let response = request
                 .send()
@@ -535,7 +464,7 @@ impl<'a> HttpTransport<'a> {
                     }
                 };
                 traced(Some(&bytes[..]), None, sent);
-                return Ok((status, bytes.to_vec()));
+                return Ok((status.as_u16(), bytes.to_vec()));
             }
             // Read the body so the connection can be reused (connection-bound schemes).
             let body = response.bytes().await.unwrap_or_default();
@@ -576,9 +505,7 @@ impl Transport for HttpTransport<'_> {
         resource: &str,
         query: &[(&str, &str)],
     ) -> Result<Vec<u8>, AppError> {
-        let root = self.roots.scope(scope)?;
-        let url = api_url(&root, resource, query)?;
-        self.execute(Method::GET, url, None).await
+        request::get(self, scope, resource, query).await
     }
 
     async fn post(
@@ -586,11 +513,7 @@ impl Transport for HttpTransport<'_> {
         endpoint: PostEndpoint,
         body: &serde_json::Value,
     ) -> Result<Vec<u8>, AppError> {
-        let mut url = self.roots.collection().clone();
-        url.set_path(&self.roots.post_path(endpoint)?);
-        let body = serde_json::to_vec(body)
-            .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not encode the request."))?;
-        self.execute(Method::POST, url, Some(body)).await
+        request::post(self, endpoint, body).await
     }
 }
 
@@ -605,55 +528,72 @@ mod tests {
 
     /// The project `Atlas` on `connection`.
     fn atlas(connection: Connection) -> Target {
-        Target {
-            connection,
-            project: "Atlas".into(),
-            team: String::new(),
-        }
+        Target::new(connection, "Atlas")
+    }
+
+    /// The project `Atlas` of `DefaultCollection` on the local server at `port`.
+    fn local(scheme: &str, port: u16) -> Target {
+        atlas(Connection {
+            server_url: format!("{scheme}://127.0.0.1:{port}"),
+            collection: "DefaultCollection".into(),
+            allow_http: scheme == "http",
+            ..Connection::default()
+        })
+    }
+
+    /// A local server for `connections` connections, one request each, answered with the
+    /// status line and JSON body `answer` gives for the request's text. Returns its port and,
+    /// once done, the first line of each request.
+    async fn canned_server(
+        connections: usize,
+        answer: impl Fn(&str) -> (&'static str, String) + Send + 'static,
+    ) -> (u16, tokio::task::JoinHandle<Vec<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let mut seen = Vec::new();
+            for _ in 0..connections {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 8192];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).to_string();
+                let (status, body) = answer(&request);
+                let response = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                // A TLS client hangs up on this answer.
+                let _ = socket.write_all(response.as_bytes()).await;
+                seen.push(request.lines().next().unwrap_or_default().to_string());
+            }
+            seen
+        });
+        (port, server)
     }
 
     /// Plain-HTTP local server with canned answers: probe once, remember the version after a
     /// 404 (not only after a 2xx), send the PAT header.
     #[tokio::test]
     async fn probe_is_decided_once_and_pat_header_is_sent() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let server = tokio::spawn(async move {
-            let mut seen = Vec::new();
-            for _ in 0..3 {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let mut buf = vec![0u8; 8192];
-                let n = socket.read(&mut buf).await.unwrap();
-                let request = String::from_utf8_lossy(&buf[..n]).to_string();
-                let line = request.lines().next().unwrap().to_string();
-                assert!(request.contains("authorization: Basic OmFiYw=="), "{line}");
-                let (status, body) = if line.contains("api-version=7.1") {
-                    (
-                        "400 Bad Request",
-                        r#"{"typeKey":"VssVersionOutOfRangeException"}"#,
-                    )
-                } else if line.starts_with("GET") {
-                    ("404 Not Found", "{}")
-                } else {
-                    ("200 OK", "{}")
-                };
-                let response = format!(
-                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                socket.write_all(response.as_bytes()).await.unwrap();
-                seen.push(line);
-            }
-            seen
-        });
-        let settings = atlas(Connection {
-            server_url: format!("http://127.0.0.1:{port}"),
-            collection: "DefaultCollection".into(),
-            allow_http: true,
-            ..Connection::default()
-        });
-        let auth = PatAuthenticator::new(&Secret::new("abc")).unwrap();
+        let (port, server) = canned_server(3, |request| {
+            let line = request.lines().next().unwrap();
+            assert!(request.contains("authorization: Basic OmFiYw=="), "{line}");
+            let (status, body) = if line.contains("api-version=7.1") {
+                (
+                    "400 Bad Request",
+                    r#"{"typeKey":"VssVersionOutOfRangeException"}"#,
+                )
+            } else if line.starts_with("GET") {
+                ("404 Not Found", "{}")
+            } else {
+                ("200 OK", "{}")
+            };
+            (status, body.to_string())
+        })
+        .await;
+        let settings = local("http", port);
+        let auth = PatAuthenticator::new(Some(&Secret::new("abc"))).unwrap();
         let transport = HttpTransport::new(&settings, &auth).unwrap();
         let err = transport
             .get(&Scope::Project, "wit/fields", &[])
@@ -679,31 +619,17 @@ mod tests {
     /// message: none of them reaches the error.
     #[tokio::test]
     async fn token_echoed_by_the_server_is_removed() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         const TOKEN: &str = "synthetic0token0value";
         let header = STANDARD.encode(format!(":{TOKEN}"));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
         let echoed = header.clone();
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = vec![0u8; 8192];
-            let _ = socket.read(&mut buf).await.unwrap();
+        let (port, server) = canned_server(1, move |_| {
             let body =
                 format!(r#"{{"message":"PAT {TOKEN} rejected; raw {echoed}; pair :{TOKEN}"}}"#);
-            let response = format!(
-                "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
-        });
-        let settings = atlas(Connection {
-            server_url: format!("http://127.0.0.1:{port}"),
-            collection: "DefaultCollection".into(),
-            allow_http: true,
-            ..Connection::default()
-        });
-        let auth = PatAuthenticator::new(&Secret::new(TOKEN)).unwrap();
+            ("400 Bad Request", body)
+        })
+        .await;
+        let settings = local("http", port);
+        let auth = PatAuthenticator::new(Some(&Secret::new(TOKEN))).unwrap();
         let transport = HttpTransport::new(&settings, &auth).unwrap();
         let message = transport
             .get(&Scope::Project, "wit/fields", &[])
@@ -787,23 +713,9 @@ mod tests {
     /// A plain-HTTP answer on an `https` address surfaces as a typed TLS error from reqwest.
     #[tokio::test]
     async fn non_tls_answer_maps_to_tls_error() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = vec![0u8; 4096];
-            let _ = socket.read(&mut buf).await;
-            let _ = socket
-                .write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\n\r\n")
-                .await;
-        });
-        let settings = atlas(Connection {
-            server_url: format!("https://127.0.0.1:{port}"),
-            collection: "DefaultCollection".into(),
-            ..Connection::default()
-        });
-        let auth = PatAuthenticator::new(&Secret::new("abc")).unwrap();
+        let (port, server) = canned_server(1, |_| ("400 Bad Request", String::new())).await;
+        let settings = local("https", port);
+        let auth = PatAuthenticator::new(Some(&Secret::new("abc"))).unwrap();
         let transport = HttpTransport::new(&settings, &auth).unwrap();
         let err = transport
             .get(&Scope::Project, "wit/fields", &[])
@@ -857,20 +769,17 @@ mod tests {
         )
         .await;
         let scenario: serde_json::Value = serde_json::from_str(SCENARIO).unwrap();
-        let target = Target {
-            connection: Connection {
-                server_url: mock.base_url.clone(),
-                collection: scenario["collection"].as_str().unwrap().into(),
-                api_version: "7.2".into(),
-                allow_http: true,
-                ..Connection::default()
-            },
-            project: scenario["project"].as_str().unwrap().into(),
-            team: String::new(),
+        let connection = Connection {
+            server_url: mock.base_url.clone(),
+            collection: scenario["collection"].as_str().unwrap().into(),
+            api_version: "7.2".into(),
+            allow_http: true,
+            ..Connection::default()
         };
+        let target = Target::new(connection, scenario["project"].as_str().unwrap());
         let dir = tempfile::tempdir().unwrap();
         let tracer = Arc::new(Tracer::new(dir.path(), || true));
-        let auth = PatAuthenticator::new(&Secret::new(TOKEN)).unwrap();
+        let auth = PatAuthenticator::new(Some(&Secret::new(TOKEN))).unwrap();
         let transport = HttpTransport::new(&target, &auth)
             .unwrap()
             .with_trace(tracer.clone());
@@ -892,7 +801,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let wrong = PatAuthenticator::new(&Secret::new("synthetic-wrong-pat")).unwrap();
+        let wrong = PatAuthenticator::new(Some(&Secret::new("synthetic-wrong-pat"))).unwrap();
         let err = HttpTransport::new(&target, &wrong)
             .unwrap()
             .with_trace(tracer.clone())
@@ -1142,7 +1051,7 @@ mod tests {
             );
             assert!(stub.legs().is_empty());
             assert!(seen().is_empty());
-            let pat = PatAuthenticator::new(&Secret::new("abc")).unwrap();
+            let pat = PatAuthenticator::new(Some(&Secret::new("abc"))).unwrap();
             let settings = Target {
                 connection: Connection {
                     auth: AuthKind::Pat,

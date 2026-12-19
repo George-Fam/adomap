@@ -8,7 +8,7 @@
 //! Origin check (`page_origin`): in a page or worker the server must be `location.origin`.
 //! Only where there is no `location` and `process.versions.node` is set (Node, for tests) is
 //! there no page origin to compare with; any other case fails closed.
-use adomap_core::azure_devops::request::{redact, AllowedRequest};
+use adomap_core::azure_devops::request::{network_error, AllowedRequest, NetworkFailure};
 use adomap_core::domain::error::{AppError, ErrorCode};
 use adomap_core::domain::secret::Secret;
 use js_sys::{Function, Promise, Reflect, Uint8Array};
@@ -31,26 +31,25 @@ struct BrowserBackend {
     get_token: Function,
 }
 
-fn network(message: &str, err: &JsValue) -> AppError {
-    let detail = err
-        .dyn_ref::<js_sys::Error>()
-        .map(|e| {
-            redact(&String::from(e.message()))
-                .chars()
-                .take(200)
-                .collect::<String>()
-        })
-        .unwrap_or_default();
-    if detail.is_empty() {
-        AppError::new(ErrorCode::Network, message)
-    } else {
-        AppError::new(ErrorCode::Network, format!("{message} ({detail})"))
-    }
+/// The message of `err`, raw (`network_error` redacts it), if it is an `Error`.
+fn js_detail(err: &JsValue) -> String {
+    err.dyn_ref::<js_sys::Error>()
+        .map(|e| String::from(e.message()))
+        .unwrap_or_default()
 }
 
 fn is_timeout(err: &JsValue) -> bool {
     err.dyn_ref::<js_sys::Error>()
         .is_some_and(|e| e.name() == "TimeoutError" || e.name() == "AbortError")
+}
+
+/// A timeout when `err` is the abort of `AbortSignal.timeout`, `failure` otherwise.
+fn network(failure: NetworkFailure, err: &JsValue) -> AppError {
+    if is_timeout(err) {
+        network_error(NetworkFailure::Timeout, "")
+    } else {
+        network_error(failure, &js_detail(err))
+    }
 }
 
 #[wasm_bindgen]
@@ -145,27 +144,15 @@ impl Backend for BrowserBackend {
         }
         let response = JsFuture::from(
             global_fetch(request.url().as_str(), &init)
-                .map_err(|e| network("Could not send the request.", &e))?,
+                .map_err(|e| network_error(NetworkFailure::Send, &js_detail(&e)))?,
         )
         .await
-        .map_err(|e| {
-            if is_timeout(&e) {
-                AppError::new(ErrorCode::Network, "The server did not answer in time.")
-            } else {
-                network("Could not connect to the server.", &e)
-            }
-        })?;
+        .map_err(|e| network(NetworkFailure::Connect, &e))?;
         let response: Response = response
             .dyn_into()
             .map_err(|_| AppError::new(ErrorCode::Unexpected, "Unexpected fetch result."))?;
         let status = response.status();
-        let read_failed = |e: JsValue| {
-            if is_timeout(&e) {
-                AppError::new(ErrorCode::Network, "The server did not answer in time.")
-            } else {
-                network("The connection to the server failed.", &e)
-            }
-        };
+        let read_failed = |e: JsValue| network(NetworkFailure::Broken, &e);
         let buffer = JsFuture::from(response.array_buffer().map_err(read_failed)?)
             .await
             .map_err(read_failed)?;

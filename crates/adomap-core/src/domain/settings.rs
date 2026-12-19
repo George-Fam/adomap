@@ -8,6 +8,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::error::{AppError, ErrorCode};
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ValidationError(pub String);
 
@@ -18,6 +20,12 @@ impl fmt::Display for ValidationError {
 }
 
 impl std::error::Error for ValidationError {}
+
+impl From<ValidationError> for AppError {
+    fn from(e: ValidationError) -> Self {
+        AppError::new(ErrorCode::InvalidInput, e.0)
+    }
+}
 
 fn invalid<T>(message: &str) -> Result<T, ValidationError> {
     Err(ValidationError(message.to_string()))
@@ -94,6 +102,15 @@ impl Default for Connection {
 }
 
 impl Connection {
+    /// `api_version` trimmed, or the default when it is empty: an empty version would switch
+    /// off the downward probe.
+    pub fn api_version_or_default(&self) -> String {
+        match self.api_version.trim() {
+            "" => default_api_version(),
+            v => v.to_string(),
+        }
+    }
+
     /// Keyring account of this connection's token: the collection URL,
     /// `{server_url}/{percent-encoded collection}`. One token per server and collection.
     pub fn token_key(&self) -> String {
@@ -253,13 +270,18 @@ pub struct Target {
 }
 
 impl Target {
-    /// The collection only, no project.
-    pub fn collection(connection: &Connection) -> Self {
+    /// `project` on `connection`, with its default team.
+    pub fn new(connection: Connection, project: impl Into<String>) -> Self {
         Target {
-            connection: connection.clone(),
-            project: String::new(),
+            connection,
+            project: project.into(),
             team: String::new(),
         }
+    }
+
+    /// The collection only, no project.
+    pub fn collection(connection: &Connection) -> Self {
+        Target::new(connection.clone(), "")
     }
 
     /// Browser URL of a work item. Collection and project are percent-encoded.
@@ -296,11 +318,7 @@ impl Settings {
         let c = &mut self.connection;
         c.server_url = validate_server_url(&c.server_url, c.allow_http)?;
         c.collection = validate_segment(&c.collection, "collection")?;
-        // An empty version would switch off the downward probe: use the default instead.
-        c.api_version = match c.api_version.trim() {
-            "" => default_api_version(),
-            v => v.to_string(),
-        };
+        c.api_version = c.api_version_or_default();
         c.ca_cert_path = c.ca_cert_path.trim().to_string();
         let mut seen = BTreeSet::new();
         for p in &mut self.projects {

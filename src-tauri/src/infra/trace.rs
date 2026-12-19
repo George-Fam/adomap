@@ -41,7 +41,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use adomap_core::azure_devops::request::{redact, scrub_sent};
 use reqwest::header::HeaderMap;
@@ -824,10 +824,7 @@ impl Tracer {
     /// `data_dir`: the app data directory. `enabled`: whether diagnose mode is on, asked
     /// each time a transport is built.
     pub fn new(data_dir: &Path, enabled: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-        let started = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let started = crate::services::unix_now();
         Tracer {
             dir: data_dir.join(DIR),
             file_name: format!("trace-{started:012}-{}.log", std::process::id()),

@@ -57,14 +57,18 @@ pub struct WorkItemRef {
 }
 
 /// `POST {project}/_apis/wit/workitemsbatch`. At most 200 IDs. `$expand` and `fields` must not
-/// be combined (server error, unverified), so `fields` is left out and all fields come back.
+/// be combined (server error, unverified): set one of them, and with `$expand` all fields come
+/// back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchRequest {
     pub ids: Vec<u32>,
     /// `"Relations"` to get parent and dependency links.
-    #[serde(rename = "$expand")]
-    pub expand: String,
+    #[serde(rename = "$expand", skip_serializing_if = "Option::is_none")]
+    pub expand: Option<String>,
+    /// Only these fields (reference names).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<String>>,
     /// `"Omit"`: skip deleted or forbidden IDs instead of failing the whole batch.
     pub error_policy: String,
 }

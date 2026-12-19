@@ -5,7 +5,7 @@
 use adomap_core::azure_devops::{discovery, fetch};
 use adomap_core::domain::error::{AppError, ErrorCode};
 use adomap_core::domain::profile::Profile;
-use adomap_core::domain::settings::{Connection, ProjectOverlay, Settings, Target};
+use adomap_core::domain::settings::{ProjectOverlay, Settings, Target};
 use adomap_core::presets;
 use serde::de::DeserializeOwned;
 
@@ -54,9 +54,7 @@ fn collection(json: &str) -> Result<Target, AppError> {
 /// The core `Settings`, with an empty `api_version` set to the default.
 fn parse_settings(json: &str) -> Result<Settings, AppError> {
     let mut settings: Settings = parse(json, "The settings are not valid")?;
-    if settings.connection.api_version.trim().is_empty() {
-        settings.connection.api_version = Connection::default().api_version;
-    }
+    settings.connection.api_version = settings.connection.api_version_or_default();
     Ok(settings)
 }
 
