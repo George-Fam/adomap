@@ -16,7 +16,7 @@ import {
   type Summary,
 } from './model';
 import { h } from '../shared/dom';
-import { isoDay } from '../shared/format';
+import { isoDay, plural } from '../shared/format';
 
 const LABEL: Record<Bucket, string> = {
   done: 'Done',
@@ -152,7 +152,17 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
     const items = cardsIn(chosen);
     const sum = summarize(items, finish, profile);
     if (items.length === 0) {
-      root.append(h('p', { class: 'sprint-empty' }, 'No cards in this sprint (with the current filters).'));
+      const planned = sprints.some((i) => model.groups.some((g) => (g.cells[i]?.length ?? 0) > 0));
+      const level = profile.levels[model.cardLevel]?.name;
+      root.append(
+        h(
+          'p',
+          { class: 'sprint-empty' },
+          planned
+            ? 'No cards in this sprint (with the current filters).'
+            : `No ${level ?? 'cards at this level'} are planned in any sprint. Sprints usually hold a lower level: pick one in Cards.`,
+        ),
+      );
     }
 
     // Tiles.
@@ -161,7 +171,7 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
     const tile = (label: string, a: Amount, cls: string): void => {
       const t = h('div', { class: `sprint-tile ${cls}` });
       t.append(h('div', { class: 'sprint-tile-n' }, fmt(val(a))), h('div', { class: 'sprint-tile-l' }, label));
-      const sub = usePoints ? `${a.count} items` : '';
+      const sub = usePoints ? plural(a.count, 'item') : '';
       if (sub) t.append(h('div', { class: 'sprint-tile-sub' }, sub));
       tiles.append(t);
     };
@@ -212,7 +222,7 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
       });
       const csec = h('section', { class: 'sprint-section' });
       const total = carry.reduce((n, it) => n + (usePoints ? (it.points ?? 0) : 1), 0);
-      csec.append(h('h3', {}, `Carried over (${carry.length} items, ${fmt(total)} ${unit})`));
+      csec.append(h('h3', {}, `Carried over (${plural(carry.length, 'item')}, ${fmt(total)} ${unit})`));
       if (carry.length === 0) csec.append(h('p', { class: 'sprint-muted' }, 'Nothing left open.'));
       const list = h('div', { class: 'sprint-list' });
       for (const it of carry) list.append(itemRow(it, finish));
@@ -253,18 +263,18 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
       const planned = val(committed(perSprint.get(idx) ?? summarize([], null, profile)));
       const line = h('p', { class: 'sprint-plan' });
       if (avg === null) {
-        line.textContent = `${label} ${c.name}: planned ${fmt(planned)} ${unit} (no finished sprints to compare)`;
+        line.textContent = `${label}${c.name}: planned ${fmt(planned)} ${unit} (no finished sprints to compare)`;
       } else {
         const over = planned > avg * 1.1;
-        line.textContent = `${label} ${c.name}: planned ${fmt(planned)} ${unit} vs avg ${fmt(avg)} ${unit} done (last ${Math.min(3, before.length)})`;
+        line.textContent = `${label}${c.name}: planned ${fmt(planned)} ${unit} vs avg ${fmt(avg)} ${unit} done (last ${Math.min(3, before.length)})`;
         line.classList.toggle('sprint-plan-over', over);
         if (over) line.textContent += ' - above recent pace';
       }
       vsec.append(line);
     };
-    compare(cur, finished ? 'Sprint' : 'Sprint');
+    compare(cur, '');
     const nextIdx = sprints[sprints.indexOf(cur) + 1];
-    if (nextIdx !== undefined) compare(nextIdx, 'Next:');
+    if (nextIdx !== undefined) compare(nextIdx, 'Next: ');
     root.append(vsec);
   }
 
