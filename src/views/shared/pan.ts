@@ -10,9 +10,9 @@ export interface PanOptions {
   capture: 'down' | 'move';
 }
 
-/** Returns a function that removes the listeners. */
+/** The content follows the pointer from where the press began. Returns a function that removes the listeners. */
 export function dragToPan(target: HTMLElement, scroller: HTMLElement, opts: PanOptions): () => void {
-  let drag: { id: number; x: number; y: number; moved: boolean } | null = null;
+  let drag: { id: number; x: number; y: number; left: number; top: number; moved: boolean } | null = null;
   const capture = (id: number): void => {
     try {
       target.setPointerCapture(id);
@@ -22,7 +22,14 @@ export function dragToPan(target: HTMLElement, scroller: HTMLElement, opts: PanO
   };
   const onDown = (e: PointerEvent): void => {
     if (e.button !== 0 || !(e.target instanceof Element) || e.target.closest(opts.ignore)) return;
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    drag = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      left: scroller.scrollLeft,
+      top: scroller.scrollTop,
+      moved: false,
+    };
     if (opts.capture === 'down') capture(e.pointerId);
   };
   const onMove = (e: PointerEvent): void => {
@@ -35,10 +42,8 @@ export function dragToPan(target: HTMLElement, scroller: HTMLElement, opts: PanO
       if (opts.capture === 'move') capture(e.pointerId);
       target.classList.add(opts.activeClass);
     }
-    scroller.scrollLeft -= dx;
-    scroller.scrollTop -= dy;
-    drag.x = e.clientX;
-    drag.y = e.clientY;
+    scroller.scrollLeft = drag.left - dx;
+    scroller.scrollTop = drag.top - dy;
   };
   const onUp = (e: PointerEvent): void => {
     if (!drag || e.pointerId !== drag.id) return;
