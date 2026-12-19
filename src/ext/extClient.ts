@@ -127,7 +127,6 @@ export function settingsFromHost(
     default_profile_id: view?.defaults.default_profile_id ?? null,
     theme,
     diagnose: false,
-    legacy_keyring_account: null,
   };
 }
 
