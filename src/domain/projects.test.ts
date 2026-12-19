@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectInfo } from '../api/generated/ProjectInfo';
-import { projectRows, untrackedProjects, withTrackedProjects, type ProjectPick } from './projects';
+import { projectRows, teamOptions, untrackedProjects, withTrackedProjects, type ProjectPick } from './projects';
 import { DEFAULT_SETTINGS, projectEntry } from './settings';
 
 const info = (id: string, name: string): ProjectInfo => ({
@@ -78,5 +78,25 @@ describe('withTrackedProjects', () => {
     ]);
     expect([next.projects[0]?.team, next.projects[0]?.profile_id]).toEqual(['Blue', 'p']);
     expect(next.active_project).toBe('a');
+  });
+});
+
+describe('teamOptions', () => {
+  const teams = [
+    { id: '2', name: 'Platform', is_default: false },
+    { id: '1', name: 'Atlas Team', is_default: true },
+  ];
+  it('lists the whole project, then the teams by name, the default one marked and stored by name', () => {
+    expect(teamOptions(teams, 'Atlas Team')).toEqual([
+      ['', 'Whole project'],
+      ['Atlas Team', 'Atlas Team (default)'],
+      ['Platform', 'Platform'],
+    ]);
+  });
+  it('keeps a saved team the list does not name', () => {
+    expect(teamOptions([], 'Gone')).toEqual([
+      ['', 'Whole project'],
+      ['Gone', 'Gone'],
+    ]);
   });
 });

@@ -2,56 +2,67 @@ import type { Settings } from '../../api/generated/Settings';
 import type { AppState, Store } from '../../state/store';
 import { h } from '../shared/dom';
 
-export interface Switcher {
-  /** The toolbar control: a labelled project picker. */
+/** A toolbar picker: the control, and how it shows the store's state. */
+export interface Picker {
   el: HTMLElement;
-  /** Shows the tracked projects of `state`. Hidden with fewer than two. */
   update(state: AppState): void;
 }
 
 /**
- * The project switcher of the toolbar (desktop). Picking a project shows its cache at once,
- * then refreshes it (`Store.switchProject`). A pick while the store is busy (a refresh) is
- * refused and the active project shown again.
+ * A labelled toolbar select whose pick runs `apply` (a save, then a refresh). While it runs, the
+ * picked value stays shown and another pick is ignored; then `current()` is shown (the picked
+ * value, or the old one after a refusal or failure). Not disabled while the store is busy, so the
+ * focus stays on it: `aria-disabled` says so, and `apply` refuses a pick while busy.
  */
-export function projectSwitcher(store: Store): Switcher {
-  const pick = h('select', { class: 'project-switcher', 'aria-label': 'Project' });
-  const el = h('span', { class: 'switcher' }, pick);
-  let shown: Settings['projects'] | null = null;
-  /** The project whose switch is in flight: shown until the switch ends. */
+export function pendingSelect(
+  label: string,
+  apply: (value: string) => Promise<unknown>,
+  current: () => string,
+): { pick: HTMLSelectElement; show(state: AppState): void } {
+  const pick = h('select', { 'aria-label': label });
   let pending: string | null = null;
-  const active = (): string => store.get().snapshot?.settings?.active_project ?? '';
-
   pick.addEventListener('change', () => {
-    // One switch at a time: a pick during a switch keeps the project being switched to.
     if (pending !== null) {
       pick.value = pending;
       return;
     }
-    const id = pick.value;
-    pending = id;
-    void store.switchProject(id).then(() => {
+    const value = pick.value;
+    pending = value;
+    void apply(value).then(() => {
       pending = null;
-      // Done: the active project (the picked one, or the old one after a refusal or failure).
-      pick.value = active();
+      pick.value = current();
     });
   });
+  return {
+    pick,
+    show(state: AppState): void {
+      pick.value = pending ?? current();
+      pick.setAttribute('aria-disabled', String(state.busy));
+    },
+  };
+}
+
+/**
+ * The project switcher of the toolbar (desktop). Picking a project shows its cache at once,
+ * then refreshes it (`Store.switchProject`). Hidden with fewer than two tracked projects.
+ */
+export function projectSwitcher(store: Store): Picker {
+  const active = (): string => store.get().snapshot?.settings?.active_project ?? '';
+  const { pick, show } = pendingSelect('Project', (id) => store.switchProject(id), active);
+  pick.classList.add('project-switcher');
+  const el = h('span', { class: 'switcher' }, pick);
+  let shown: Settings['projects'] | null = null;
 
   return {
     el,
     update(state: AppState): void {
-      const settings = state.snapshot?.settings;
-      const projects = settings?.projects ?? [];
+      const projects = state.snapshot?.settings?.projects ?? [];
       el.hidden = projects.length < 2;
-      const changed = projects !== shown;
-      if (changed) {
+      if (projects !== shown) {
         shown = projects;
         pick.replaceChildren(...projects.map((p) => h('option', { value: p.id }, p.name)));
       }
-      // While a switch runs, the picked project stays shown.
-      pick.value = pending ?? settings?.active_project ?? '';
-      // Not disabled while busy, so the focus stays on it: a pick while busy is refused.
-      pick.setAttribute('aria-disabled', String(state.busy));
+      show(state);
     },
   };
 }

@@ -1,6 +1,7 @@
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { ProjectEntry } from '../api/generated/ProjectEntry';
 import type { ProjectInfo } from '../api/generated/ProjectInfo';
+import type { TeamInfo } from '../api/generated/TeamInfo';
 import type { Settings } from '../api/generated/Settings';
 import { resolveProfile } from './profileRules';
 import { projectEntry } from './settings';
@@ -79,7 +80,7 @@ export function projectRows(settings: Settings, server: ProjectInfo[] | null): P
   return rows;
 }
 
-/** What the page picked for a row: tracked or not, and its team ('' for the default team). */
+/** What the page picked for a row: tracked or not, and its team ('' for the whole project). */
 export interface ProjectPick {
   tracked: boolean;
   team: string;
@@ -185,4 +186,17 @@ export function profileUseText(use: ProfileUse | null): string {
 /** The names of the tracked projects among `ids`, in the order of the settings. */
 export function projectNames(settings: Settings | null | undefined, ids: readonly string[]): string[] {
   return (settings?.projects ?? []).filter((p) => ids.includes(p.id)).map((p) => p.name);
+}
+
+/**
+ * The scope choices of a project, as `[team, label]`: the whole project (`''`) first, then its
+ * teams by name, the default team marked, each stored by its name. A saved team the list does not
+ * name (renamed, or the list is not loaded) stays as a choice.
+ */
+export function teamOptions(teams: readonly TeamInfo[], saved: string): Array<[string, string]> {
+  const opts: Array<[string, string]> = [['', 'Whole project']];
+  for (const t of [...teams].sort((a, b) => a.name.localeCompare(b.name)))
+    opts.push([t.name, t.is_default ? `${t.name} (default)` : t.name]);
+  if (saved && !opts.some(([v]) => v === saved)) opts.push([saved, saved]);
+  return opts;
 }

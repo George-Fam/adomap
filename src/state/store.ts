@@ -5,6 +5,7 @@ import type { Detection } from '../api/generated/Detection';
 import type { Profile } from '../api/generated/Profile';
 import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
+import type { Settings } from '../api/generated/Settings';
 import type { SettingsForm } from '../api/generated/SettingsForm';
 import type { TeamInfo } from '../api/generated/TeamInfo';
 import { activeProject, needsLearning, withLearntProject } from '../domain/settings';
@@ -94,6 +95,15 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     return true;
   }
 
+  /** Saves `settings` (the host answers with the active project's cache), then fetches it if it can. */
+  async function saveThenRefresh(settings: Settings): Promise<boolean> {
+    const ok = await snapshotAction(() => client.saveSettings({ settings, token: '' }));
+    if (!ok) return false;
+    const snap = state.snapshot;
+    if (snap?.profile && snap.has_token) await refresh();
+    return true;
+  }
+
   return {
     get: (): AppState => state,
     subscribe(l: Listener): () => void {
@@ -114,13 +124,18 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       const settings = state.snapshot?.settings;
       if (!settings || state.busy || settings.active_project === id || !settings.projects.some((p) => p.id === id))
         return false;
-      const ok = await snapshotAction(() =>
-        client.saveSettings({ settings: { ...settings, active_project: id }, token: '' }),
-      );
-      if (!ok) return false;
-      const snap = state.snapshot;
-      if (snap?.profile && snap.has_token) await refresh();
-      return true;
+      return saveThenRefresh({ ...settings, active_project: id });
+    },
+    /**
+     * Sets the active project's scope (desktop): `team` by name, or `''` for the whole project.
+     * Saved with the settings, then refreshed, as a project switch.
+     */
+    async switchTeam(team: string): Promise<boolean> {
+      const settings = state.snapshot?.settings;
+      const project = activeProject(settings);
+      if (!settings || !project || state.busy || project.team === team) return false;
+      const projects = settings.projects.map((p) => (p === project ? { ...p, team } : p));
+      return saveThenRefresh({ ...settings, projects });
     },
     /**
      * The projects of the collection, or the failure. Quiet (the busy flag and the state's error

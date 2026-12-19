@@ -5,6 +5,7 @@ import {
   profileUse,
   profileUseText,
   projectRows,
+  teamOptions,
   untrackedProjects,
   withTrackedProjects,
   type ProjectPick,
@@ -59,20 +60,11 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
     });
   }
 
-  /** The team picker of a row: the default team first, then the others by name. */
+  /** The team picker of a row: the whole project first, then the teams by name (`teamOptions`). */
   function teamPicker(r: ProjectRow, p: ProjectPick): HTMLElement {
     const list = r.guid ? teams.get(r.guid) : undefined;
-    const known = Array.isArray(list) ? list : [];
-    const def = known.find((t) => t.is_default);
-    const opts: Array<[string, string]> = [['', def ? `Default team (${def.name})` : 'Default team']];
-    for (const t of [...known].sort((a, b) => a.name.localeCompare(b.name)))
-      if (!t.is_default) opts.push([t.name, t.name]);
-    // The default team saved by name is the default option, not a second one.
-    const team = def && p.team === def.name ? '' : p.team;
-    // A saved team the list does not name (or not yet) stays selectable.
-    if (team && !opts.some(([v]) => v === team)) opts.push([team, team]);
-    const pick = select(opts, team);
-    pick.setAttribute('aria-label', `Team of ${r.name}`);
+    const pick = select(teamOptions(Array.isArray(list) ? list : [], p.team), p.team);
+    pick.setAttribute('aria-label', `Scope of ${r.name}`);
     pick.disabled = !p.tracked;
     // The full name, should the column cut it.
     pick.title = pick.selectedOptions[0]?.text ?? '';
@@ -156,7 +148,7 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
       h(
         'p',
         { class: 'hint' },
-        'Tick the projects of the collection to track. The team decides which backlog levels detection reads. Each project uses the profile pinned on it, else the profile of its process, else the collection default.',
+        'Tick the projects of the collection to track. Whole project shows all its work items; a team shows only its area paths and sprints. Each project uses the profile pinned on it, else the profile of its process, else the collection default.',
       ),
     );
     const err = store.get().error ?? loadError;
@@ -176,7 +168,7 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
               {},
               h('th', { scope: 'col', class: 'c' }, 'Track'),
               h('th', { scope: 'col' }, 'Project'),
-              h('th', { scope: 'col' }, 'Team'),
+              h('th', { scope: 'col' }, 'Scope'),
               h('th', { scope: 'col' }, 'Profile'),
             ),
           ),
