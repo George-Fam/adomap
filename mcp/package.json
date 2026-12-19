@@ -1,6 +1,6 @@
 {
   "name": "adomap-mcp",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Read-only MCP server for adomap: project, wave, blocker and sprint queries over the adomap desktop app's data",
   "license": "GPL-3.0-or-later",
   "type": "module",
