@@ -18,7 +18,9 @@ id: string,
  */
 name: string, 
 /**
- * Team whose backlog configuration detection reads. Empty: the project's default team.
+ * Team whose area paths and sprints a refresh fetches, and whose backlog configuration
+ * detection reads. Empty: a refresh fetches the whole project, and detection reads the
+ * project's default team.
  */
 team: string, 
 /**

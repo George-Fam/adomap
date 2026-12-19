@@ -51,6 +51,7 @@ interface ScenarioItem {
   state: string;
   parent: string | null;
   iteration: string;
+  area?: string;
   tags: string[];
   points: number | null;
   priority: number | null;
@@ -60,12 +61,18 @@ interface ScenarioBacklog {
   rank: number;
   types: string[];
 }
+interface ScenarioTeam {
+  name: string;
+  iterations: string[];
+  areas: { path: string; includeChildren: boolean }[];
+}
 interface Scenario {
   collection: string;
   project: string;
   process: { backlogs: { portfolio: ScenarioBacklog[]; requirement: ScenarioBacklog; task: ScenarioBacklog } };
   iterations: { path: string; start: string | null; finish: string | null }[];
   items: ScenarioItem[];
+  teams: ScenarioTeam[];
   dependencies: { predecessor: string; successor: string }[];
 }
 const sc = JSON.parse(scenarioText) as Scenario;
@@ -88,12 +95,35 @@ function expectedLevels(): string[][] {
   return [...portfolio, b.requirement, b.task].map((l) => l.types);
 }
 
-function checkSnapshot(snap: Snapshot, profile: Profile): void {
-  expect(snap.warnings).toEqual([]);
+/** Whether the item is in one of the team's areas (`includeChildren`: the paths under it too). */
+function inTeamAreas(team: ScenarioTeam, it: ScenarioItem): boolean {
+  const area = it.area ?? sc.project;
+  return team.areas.some((a) => area === a.path || (a.includeChildren && area.startsWith(`${a.path}\\`)));
+}
+
+/** Keys a team's fetch selects: the items in its areas, then their parents (context) up the profile's levels. */
+function teamKeys(team: ScenarioTeam, profile: Profile): Set<string> {
+  const onLevel = (key: string) =>
+    profile.levels.some((l) => l.types.includes(sc.items.find((i) => i.key === key)!.type));
+  const keys = new Set(sc.items.filter((it) => inTeamAreas(team, it)).map((it) => it.key));
+  for (;;) {
+    const parents = sc.items
+      .filter((it) => keys.has(it.key) && it.parent !== null && !keys.has(it.parent) && onLevel(it.parent))
+      .map((it) => it.parent!);
+    if (parents.length === 0) return keys;
+    parents.forEach((k) => keys.add(k));
+  }
+}
+
+/** The scenario's items, iterations and links (with `team`, its items and their parents, and its sprints), and `warnings` warnings. */
+function checkSnapshot(snap: Snapshot, profile: Profile, team?: ScenarioTeam, warnings = 0): void {
+  expect(snap.warnings, snap.warnings.join('; ')).toHaveLength(warnings);
+  const selected = team ? teamKeys(team, profile) : null;
   const visible = (it: ScenarioItem) =>
     profile.levels.some((l) => l.types.includes(it.type)) &&
     !profile.hidden_types.includes(it.type) &&
-    !profile.hidden_states.includes(it.state);
+    !profile.hidden_states.includes(it.state) &&
+    (!selected || selected.has(it.key));
   const expected = sc.items.map((it, i) => ({ id: i + 1, it })).filter(({ it }) => visible(it));
   expect(snap.items.map((w) => w.id).sort((a, b) => a - b)).toEqual(expected.map((e) => e.id));
   for (const { id, it } of expected) {
@@ -125,13 +155,19 @@ function checkSnapshot(snap: Snapshot, profile: Profile): void {
     });
     expect(w?.url.endsWith(`/_workitems/edit/${id}`), w?.url).toBe(true);
   }
+  const iterations = team ? team.iterations.map((p) => sc.iterations.find((i) => i.path === p)!) : sc.iterations;
   expect(snap.iterations.map((i) => [i.path, i.start, i.finish])).toEqual(
-    sc.iterations.map((i) => [i.path, i.start, i.finish]),
+    iterations.map((i) => [i.path, i.start, i.finish]),
   );
+  const fetched = new Set(expected.map((e) => e.id));
   const pairs = (ds: { predecessor: number; successor: number }[]) =>
     ds.map((d) => `${d.predecessor}>${d.successor}`).sort();
   expect(pairs(snap.dependencies)).toEqual(
-    pairs(sc.dependencies.map((d) => ({ predecessor: idOf.get(d.predecessor)!, successor: idOf.get(d.successor)! }))),
+    pairs(
+      sc.dependencies
+        .map((d) => ({ predecessor: idOf.get(d.predecessor)!, successor: idOf.get(d.successor)! }))
+        .filter((d) => fetched.has(d.predecessor) && fetched.has(d.successor)),
+    ),
   );
 }
 
@@ -236,6 +272,20 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     const refreshed = await reloaded.refresh();
     expect(refreshed.data.items.length).toBeGreaterThan(0);
     checkSnapshot(refreshed.data, detection.profile);
+    // The bridge scopes the fetch to a named team; the hub sends '' (the whole project).
+    const withTeam = (team: string) =>
+      JSON.stringify({ ...loaded.settings!, projects: loaded.settings!.projects.map((p) => ({ ...p, team })) });
+    const fetchFor = async (team: string) =>
+      JSON.parse(
+        await bridge.fetch_snapshot(withTeam(team), JSON.stringify(shared), () => fake.sdk.getAccessToken()),
+      ) as Snapshot;
+    const team = sc.teams[1]!;
+    const scoped = await fetchFor(team.name);
+    checkSnapshot(scoped, shared, team);
+    expect(scoped.items.length).toBeLessThan(refreshed.data.items.length);
+    // A team the server does not know: the project scope, with a warning for areas and sprints.
+    const unknown = await fetchFor('No Such Team');
+    checkSnapshot(unknown, shared, undefined, 2);
     expect(JSON.stringify(refreshed)).not.toContain(TOKEN);
 
     // Another project on the same process opens the hub: it reuses the profile, detects nothing.

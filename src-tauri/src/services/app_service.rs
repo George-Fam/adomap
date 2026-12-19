@@ -275,11 +275,7 @@ where
         let active = settings.as_ref().and_then(|s| s.active().map(|p| (s, p)));
         let resolved = active.and_then(|(s, p)| resolve(s, p, &profiles));
         let cache = active.and_then(|(s, p)| {
-            CacheStore::load(&self.files, &p.id).filter(|c| {
-                c.server_url == s.connection.server_url
-                    && c.collection == s.connection.collection
-                    && c.project == p.name
-            })
+            CacheStore::load(&self.files, &p.id).filter(|c| c.is_for(&s.target(p)))
         });
         let summaries = profiles
             .iter()
@@ -437,14 +433,10 @@ where
         let settings = self.learn_active(settings, auth.as_ref(), false).await;
         let project = active(&settings)?;
         let (profile, _) = resolve(&settings, project, &profiles).ok_or_else(no_profile)?;
+        let target = settings.target(project);
         let data = self
             .source
-            .fetch_all(
-                &settings.target(project),
-                &profile,
-                &project.overlay,
-                auth.as_ref(),
-            )
+            .fetch_all(&target, &profile, &project.overlay, auth.as_ref())
             .await?;
         let fetched_at = now();
         CacheStore::save(
@@ -454,6 +446,7 @@ where
                 server_url: settings.connection.server_url.clone(),
                 collection: settings.connection.collection.clone(),
                 project: project.name.clone(),
+                team: target.team.clone(),
                 fetched_at,
                 data: data.clone(),
             },
@@ -669,7 +662,12 @@ where
                 .flat_map(|o| o.projects.iter().map(move |p| (o, p)))
             {
                 let kept = settings.projects.iter().find(|n| n.id == p.id);
-                if kept.is_none_or(|n| n.overlay != p.overlay || uses(&settings, n) != uses(o, p)) {
+                // A cache was fetched for one overlay, team and profile.
+                if kept.is_none_or(|n| {
+                    n.overlay != p.overlay
+                        || n.team.trim() != p.team.trim()
+                        || uses(&settings, n) != uses(o, p)
+                }) {
                     CacheStore::clear(&self.files, &p.id);
                 }
             }
@@ -962,6 +960,12 @@ mod tests {
             app.item_url(7).unwrap(),
             "https://tfs.example.com/tfs/DefaultCollection/Demo/_workitems/edit/7"
         );
+        // The cache was fetched for the whole project: another team drops it.
+        let mut settings = app.load_state().settings.unwrap();
+        settings.projects[0].team = "Team A".into();
+        let token = String::new();
+        let snap = app.save_settings(SettingsForm { settings, token }).unwrap();
+        assert!(snap.data.is_none());
     }
 
     #[tokio::test]

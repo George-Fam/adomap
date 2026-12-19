@@ -708,9 +708,14 @@ pub fn map_status(status: u16, body: Vec<u8>) -> Result<Vec<u8>, AppError> {
             ErrorCode::Unexpected,
             format!("The server answered with a redirect (HTTP {code}), which is not followed. Check the server address."),
         )),
+        // The body's message (redacted) says why, e.g. TF400497 for a team without a backlog
+        // iteration.
         500..=599 => Err(AppError::new(
             ErrorCode::Server,
-            format!("The server failed to answer (HTTP {code})."),
+            match server_message(&body) {
+                Some(m) => format!("The server failed to answer (HTTP {code}): {m}"),
+                None => format!("The server failed to answer (HTTP {code})."),
+            },
         )),
         _ => {
             let message = server_message(&body);
@@ -924,6 +929,18 @@ mod tests {
             assert!(ok("GET", &format!("{base}/_apis/{res}")), "{res}");
             assert!(!ok("POST", &format!("{base}/_apis/{res}")), "{res}");
             assert!(!ok("PATCH", &format!("{base}/_apis/{res}")), "{res}");
+        }
+        // Team settings (`fetch`, a named team; the route without a team segment is a GET too).
+        for res in [
+            "My%20Project/Team%20A/_apis/work/teamsettings/iterations",
+            "My%20Project/Team%20A/_apis/work/teamsettings/teamfieldvalues",
+            "My%20Project/_apis/work/teamsettings/iterations?api-version=7.1",
+            "My%20Project/_apis/work/teamsettings/teamfieldvalues",
+        ] {
+            assert!(ok("GET", &format!("{base}/{res}")), "{res}");
+            for m in ["POST", "PATCH", "DELETE"] {
+                assert!(!ok(m, &format!("{base}/{res}")), "{m} {res}");
+            }
         }
         assert!(ok("GET", &format!("{base}/My%20Project/_apis/wit/fields")));
         assert!(ok("OPTIONS", &format!("{base}/_apis/")));
@@ -1142,6 +1159,15 @@ mod tests {
         assert_eq!(code(302), Some(ErrorCode::Unexpected));
         assert_eq!(code(500), Some(ErrorCode::Server));
         assert_eq!(code(400), Some(ErrorCode::Unexpected));
+        // A 5xx keeps the body's message, redacted, so a cause such as TF400497 is visible.
+        let e = map_status(
+            500,
+            br#"{"message":"TF400497: invalid. Authorization: Basic OmFiYw=="}"#.to_vec(),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Server);
+        assert!(e.message.contains("(HTTP 500): TF400497"), "{}", e.message);
+        assert!(!e.message.contains("OmFiYw"), "{}", e.message);
     }
 
     #[test]

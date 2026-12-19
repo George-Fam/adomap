@@ -229,7 +229,8 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
         None => None,
         Some(wanted) => Some(find_project(&settings, wanted)?.id.clone()),
     };
-    let store = SelectedProject::new(files.clone(), selected);
+    // `--team` (only with `--refresh`) replaces the saved team for this run.
+    let store = SelectedProject::new(files.clone(), selected).with_team(a.team.clone());
     if a.refresh {
         let legacy = files.migrated_from_v1();
         let service: Cli = AppService::new(
@@ -378,7 +379,8 @@ fn detached_snapshot(
         let lookup = shared::lookup(&connection, Some(token.clone()), query).await?;
         let shared = shared::read(&connection, Some(token.clone()), &lookup, extension).await?;
         let info = lookup.info;
-        let team = match team {
+        // No team (or `--team ""`): the whole project.
+        let team = match team.map(str::trim).filter(|t| !t.is_empty()) {
             Some(t) => shared::find_team(&connection, Some(token), &info.id, t).await?,
             None => String::new(),
         };
@@ -579,13 +581,9 @@ fn render(store: &SelectedProject, refreshed: bool) -> Result<String, AppError> 
                 ),
             )
         })?;
-    // Only a cache of this server, collection and project name, as `load_state` checks.
+    // Only a cache of this server, collection, project name and team, as `load_state` checks.
     let cache = CacheStore::load(store, &project.id)
-        .filter(|c| {
-            c.server_url == settings.connection.server_url
-                && c.collection == settings.connection.collection
-                && c.project == project.name
-        })
+        .filter(|c| c.is_for(&settings.target(project)))
         .ok_or_else(|| {
             AppError::new(
                 ErrorCode::NotFound,

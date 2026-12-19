@@ -51,21 +51,22 @@ They are documents of the extension `GeorgeFam.ado-map` (another with `--extensi
 
 - **Work Items (Read)**: the work items, queries and iterations, and the project lookup (on Azure DevOps Server 25H2 the lookup works with this scope alone, as in the app; see the README).
 - **Extension Data (Read)**: the web extension's shared profiles.
-- `--team` lists the project's teams, which Microsoft's scope list puts under **Project and Team (Read)**. Not checked with a token without it: if `--team` fails with `auth`, add that scope.
+- With `--server`, `--team <name>` lists the project's teams, which Microsoft's scope list puts under **Project and Team (Read)**. Not checked with a token without it: if `--team` fails with `auth`, add that scope.
 
 If nothing is shared under that id, `snapshot` fails with `no_profile`. An extension that is not installed under that id makes Azure DevOps Server 25H2 answer 500: `snapshot` then fails with `server` and says the extension is likely not installed under that id. In both cases, an extension installed under another id (a test build) is given with `--extension`.
 
 ## `adomap-cli snapshot`
 
 ```text
-adomap-cli snapshot [--project <name or id>] [--refresh] [--extension <publisher>.<id>]
+adomap-cli snapshot [--project <name or id>] [--refresh [--team <name>]] [--extension <publisher>.<id>]
 adomap-cli snapshot --server <url> --collection <name> [--ca-file <pem>] --project <name or id> [--team <name>] [--extension <publisher>.<id>]
 ```
 
 - `--project`: a project tracked in the app, by name (any case) or id. Default: the project the app shows.
 - `--refresh`: fetch fresh data and print it. Without it, the last data the app fetched for that project is printed.
+- `--team`: the scope of this run. Absent: the saved scope (the team saved in the app; with `--server`, the whole project). `--team ""`: the whole project. A name: that team's area paths and sprints, with the parents of its items shown as context. It is printed as `project.team`. Without `--server` it needs `--refresh`, because the app's cached data is of its saved team; a team the server does not know then gives warnings and the whole project.
 - `--extension`: the web extension whose shared profiles are read ([The team's shared profile](#the-teams-shared-profile)). Default: `GeorgeFam.ado-map`.
-- `--server`, `--collection`, `--ca-file`, `--team`: see [Without the desktop app](#without-the-desktop-app).
+- `--server`, `--collection`, `--ca-file`: see [Without the desktop app](#without-the-desktop-app).
 
 ### Output
 
@@ -153,5 +154,4 @@ adomap-cli snapshot --server https://tfs.example.com/tfs --collection DefaultCol
 
 - The server must use HTTPS (an `http://` address is refused). Sign-in is by personal access token only.
 - `snapshot` needs `--project`, and always fetches fresh data (there is no cache). The profile and the overlay are the ones the team shares in the web extension ([The team's shared profile](#the-teams-shared-profile)). Without one, it fails with `no_profile`.
-- `--team <name>`: a team of the project, by name in any case, instead of its default team. An unknown team is an error (`not_found`) that lists the project's teams. It is printed as `project.team`. Today it changes nothing else in the snapshot: the levels come from the profile and the iterations from the project, as in the app's Refresh; the team matters for process detection, which the CLI does not run.
-- Without `--server`, the team saved in the app is used (`--team` is refused).
+- `--team <name>`: a team of the project, by name in any case (see [`--team`](#adomap-cli-snapshot)). With `--server` an unknown team is an error (`not_found`) that lists the project's teams. Absent or `""`: the whole project.

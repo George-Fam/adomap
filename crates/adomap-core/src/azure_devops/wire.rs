@@ -244,6 +244,45 @@ pub struct NodeAttributes {
     pub finish_date: Option<String>,
 }
 
+/// One entry of `GET {project}/{team}/_apis/work/teamsettings/iterations` (a `List`): a sprint
+/// the team selected (read for a named team only).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TeamIteration {
+    pub name: String,
+    /// Item form, e.g. `Atlas\Sprint 1` (no structure segment, unlike classification nodes).
+    pub path: String,
+    /// `startDate`, `finishDate` (and `timeFrame`, ignored); dates may be null.
+    #[serde(default)]
+    pub attributes: Option<NodeAttributes>,
+}
+
+/// `GET {project}/{team}/_apis/work/teamsettings/teamfieldvalues`. Not a `List`. The team
+/// field is usually `System.AreaPath`; each value selects that path, and with
+/// `includeChildren` the paths under it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamFieldValues {
+    #[serde(default)]
+    pub field: Option<FieldRef>,
+    #[serde(default)]
+    pub values: Vec<TeamFieldValue>,
+}
+
+/// A `{ "referenceName": ... }` field reference.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldRef {
+    pub reference_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamFieldValue {
+    pub value: String,
+    #[serde(default)]
+    pub include_children: bool,
+}
+
 /// `GET {project}/_apis/wit/fields`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]

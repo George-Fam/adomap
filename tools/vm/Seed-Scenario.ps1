@@ -4,7 +4,9 @@
 
 .DESCRIPTION
   WRITES to the server: creates inherited processes, projects (the scenario's one and
-  its optional otherProjects, with their extra teams), iterations and work items. Use it only on a throw-away test server (see README.md).
+  its optional otherProjects, with their extra teams), the project's other teams, iterations,
+  areas, team settings (sprints and area paths) and work items. Use it only on a throw-away
+  test server (see README.md).
   It also refuses to run when the key -> id map file (-MapPath) already exists,
   because a re-run would create every work item again; pass -Force to run anyway
   (the map is then overwritten) or revert the VM snapshot instead.
@@ -12,6 +14,9 @@
   each created if missing, and skips team backlog settings, iterations, work items and
   the map file. Use it to add the scenario's other projects to a seeded server; the map
   guard does not apply.
+  -TeamSettingsOnly is for a server seeded before the scenario had areas and teams: it
+  creates what is missing up to the team settings, sets them, moves the items of the map
+  file to their area, and creates no work item. It needs the map file.
   It refuses to run unless -ServerUrl is given and -ConfirmTestServer is set.
   The PAT is read from the environment variable named by -PatEnvVar (default
   ADO_SEED_PAT). It is never printed or written to disk.
@@ -39,6 +44,7 @@ param(
   [string] $ApiVersion = '7.1',
   [switch] $SkipAssignee,
   [switch] $SkipItems,
+  [switch] $TeamSettingsOnly,
   [switch] $Force
 )
 
@@ -55,7 +61,10 @@ if ([string]::IsNullOrWhiteSpace($pat)) {
   throw "Environment variable $PatEnvVar is empty. Set it to a PAT for the test server."
 }
 if (-not (Test-Path $ScenarioPath)) { throw "Scenario file not found: $ScenarioPath" }
-if ((Test-Path $MapPath) -and -not $Force -and -not $SkipItems) {
+if ($TeamSettingsOnly -and -not (Test-Path $MapPath)) {
+  throw "-TeamSettingsOnly needs the map file $MapPath of the earlier seed."
+}
+if ((Test-Path $MapPath) -and -not $Force -and -not $SkipItems -and -not $TeamSettingsOnly) {
   throw "Map file $MapPath exists: this scenario was probably seeded already. Revert the VM snapshot, or pass -Force to create all work items again."
 }
 
@@ -277,21 +286,20 @@ foreach ($other in @($s.otherProjects | Where-Object { $_ })) {
     [void](Invoke-Ado POST "$base/_apis/projects/$otherEnc/teams" @{ name = $tn; description = 'Synthetic test team' })
   }
 }
+# The scenario project's other teams (optional `teams`), created if missing.
+$pjEnc = [uri]::EscapeDataString($s.project)
+$pjTeams = (Invoke-Ado GET "$base/_apis/projects/$pjEnc/teams?`$top=500").value
+$otherTeams = @($s.teams | Where-Object { $_ -and $_.name -ne $s.team })
+foreach ($t in $otherTeams) {
+  if ($pjTeams | Where-Object { $_.name -eq $t.name }) { Write-Host "Team exists: $($t.name)"; continue }
+  Write-Host "Creating team $($t.name) in $($s.project)"
+  [void](Invoke-Ado POST "$base/_apis/projects/$pjEnc/teams" @{ name = $t.name; description = 'Synthetic test team' })
+}
 if ($SkipItems) {
-  Write-Host 'SkipItems: no team backlog settings, iterations or work items; map file not written.'
+  Write-Host 'SkipItems: no team settings, iterations, areas or work items; map file not written.'
   return
 }
-$pjBase = "$base/$([uri]::EscapeDataString($s.project))"
-
-# Team backlogs: a new team shows only Features and Stories (Epics and a new custom portfolio
-# level start hidden), and the app leaves hidden levels out. Show every level, as in the scenario.
-$teamBase = "$pjBase/$([uri]::EscapeDataString($s.team))"
-$cfg = Invoke-Ado GET "$teamBase/_apis/work/backlogconfiguration"
-$vis = @{}
-foreach ($pb in $cfg.portfolioBacklogs) { $vis[$pb.id] = $true }
-$vis[$cfg.requirementBacklog.id] = $true
-Write-Host "Showing team backlogs: $(($cfg.portfolioBacklogs | ForEach-Object { $_.name }) -join ', ')"
-[void](Invoke-Ado PATCH "$teamBase/_apis/work/teamsettings" @{ backlogVisibilities = $vis })
+$pjBase = "$base/$pjEnc"
 
 # Iterations (direct children of the project root).
 foreach ($it in $s.iterations) {
@@ -308,6 +316,78 @@ foreach ($it in $s.iterations) {
   }
 }
 
+# Areas (optional `areas`, parents before children), created if missing.
+foreach ($a in @($s.areas | Where-Object { $_ })) {
+  $parts = $a -split '\\'
+  $parent = ''
+  if ($parts.Count -gt 2) {
+    $parent = '/' + (($parts[1..($parts.Count - 2)] | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/')
+  }
+  try { [void](Invoke-Ado POST "$pjBase/_apis/wit/classificationnodes/areas$parent" @{ name = $parts[-1] }) }
+  catch {
+    if ($_.Exception.Message -match 'already exists|VS402371') { Write-Host "Area exists: $a" }
+    else { throw }
+  }
+}
+
+# Team settings, per team (the default one and the other teams of `teams`), in this order:
+# 1. Backlog iteration: the project root. A team created through REST has none, and until it
+#    is set the server answers its backlog configuration with HTTP 500 TF400497
+#    (InvalidTeamSettingsException). Sprints must also sit under it.
+# 2. Area paths (team field values), when the scenario lists the team in `teams`.
+# 3. Backlogs: a new team shows only Features and Stories (Epics and a new custom portfolio
+#    level start hidden), and the app leaves hidden levels out. Show every level.
+# 4. Sprints, when the scenario lists the team in `teams`. Sprints a team has that the
+#    scenario does not list (e.g. the process's default iterations) are removed from the team,
+#    not from the project.
+# Every step sets a value or skips what exists, so a re-run changes nothing.
+$tree = Invoke-Ado GET "$pjBase/_apis/wit/classificationnodes/iterations?`$depth=1"
+$iterationIds = @{}
+foreach ($c in @($tree.children | Where-Object { $_ })) { $iterationIds["$($s.project)\$($c.name)"] = $c.identifier }
+foreach ($tn in @($s.team) + @($otherTeams | ForEach-Object { $_.name })) {
+  $tb = "$pjBase/$([uri]::EscapeDataString($tn))/_apis/work/teamsettings"
+  [void](Invoke-Ado PATCH $tb @{ backlogIteration = $tree.identifier })
+  $t = @($s.teams | Where-Object { $_ -and $_.name -eq $tn })[0]
+  if ($t) {
+    $values = @($t.areas | ForEach-Object { @{ value = $_.path; includeChildren = [bool]$_.includeChildren } })
+    [void](Invoke-Ado PATCH "$tb/teamfieldvalues" @{ defaultValue = $t.areas[0].path; values = $values })
+  }
+  $cfg = Invoke-Ado GET "$pjBase/$([uri]::EscapeDataString($tn))/_apis/work/backlogconfiguration"
+  $vis = @{}
+  foreach ($pb in $cfg.portfolioBacklogs) { $vis[$pb.id] = $true }
+  $vis[$cfg.requirementBacklog.id] = $true
+  Write-Host "$($tn): showing team backlogs $(($cfg.portfolioBacklogs | ForEach-Object { $_.name }) -join ', ')"
+  [void](Invoke-Ado PATCH $tb @{ backlogVisibilities = $vis })
+  if (-not $t) { continue }
+  $have = @((Invoke-Ado GET "$tb/iterations").value | Where-Object { $_ })
+  foreach ($h in $have) {
+    if ($t.iterations -notcontains $h.path) {
+      Write-Host "$($t.name): removing sprint $($h.path) from the team"
+      [void](Invoke-Ado DELETE "$tb/iterations/$($h.id)")
+    }
+  }
+  foreach ($p in $t.iterations) {
+    if ($have | Where-Object { $_.path -eq $p }) { continue }
+    if (-not $iterationIds.ContainsKey($p)) { throw "$($t.name): iteration $p not found." }
+    [void](Invoke-Ado POST "$tb/iterations" @{ id = $iterationIds[$p] })
+  }
+  Write-Host "$($t.name): sprints $($t.iterations -join ', '); areas $(($t.areas | ForEach-Object { $_.path }) -join ', ')"
+}
+
+# -TeamSettingsOnly: a server seeded before areas and teams. Move the mapped items to their
+# area, then stop; nothing is created twice.
+if ($TeamSettingsOnly) {
+  $known = Get-Content $MapPath -Raw | ConvertFrom-Json
+  foreach ($i in @($s.items | Where-Object { $_.area })) {
+    $id = $known.($i.key)
+    if (-not $id) { Write-Warning "$($i.key): not in $MapPath; area not set."; continue }
+    $ops = @(, @{ op = 'add'; path = '/fields/System.AreaPath'; value = $i.area })
+    [void](Invoke-Ado PATCH "$base/_apis/wit/workitems/$($id)?bypassRules=true" $ops 'application/json-patch+json')
+    Write-Host "$($i.key) ($id): area $($i.area)"
+  }
+  return
+}
+
 # Work items, pass 1: create without links. bypassRules lets us set State directly.
 $map = [ordered]@{}
 foreach ($i in $s.items) {
@@ -316,6 +396,7 @@ foreach ($i in $s.items) {
     @{ op = 'add'; path = '/fields/System.State'; value = $i.state },
     @{ op = 'add'; path = '/fields/System.IterationPath'; value = $i.iteration }
   )
+  if ($i.area) { $ops += @{ op = 'add'; path = '/fields/System.AreaPath'; value = $i.area } }
   if ($i.tags -and $i.tags.Count) { $ops += @{ op = 'add'; path = '/fields/System.Tags'; value = ($i.tags -join '; ') } }
   if ($null -ne $i.points) { $ops += @{ op = 'add'; path = '/fields/Microsoft.VSTS.Scheduling.StoryPoints'; value = $i.points } }
   if ($null -ne $i.priority) { $ops += @{ op = 'add'; path = '/fields/Microsoft.VSTS.Common.Priority'; value = $i.priority } }
