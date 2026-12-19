@@ -49,6 +49,7 @@ dependencies = [
  "dirs",
  "serde",
  "serde_json",
+ "tauri-winres",
  "tokio",
  "windows 0.101.0",
 ]
