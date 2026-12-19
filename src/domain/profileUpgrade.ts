@@ -1,6 +1,7 @@
+// Profiles as written by any version, read field by field.
 import type { Profile } from '../api/generated/Profile';
 
-/** Profiles as written by any version, read field by field. */
+/** Whether `v` is a string. */
 export const isStr = (v: unknown): v is string => typeof v === 'string';
 /** `v` if it is a string, else ''. */
 export const str = (v: unknown): string => (isStr(v) ? v : '');

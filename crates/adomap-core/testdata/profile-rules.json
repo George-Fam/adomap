@@ -179,6 +179,15 @@
       "expected": null
     },
     {
+      "name": "a process template id is used trimmed and in lower case",
+      "rule": "fill_defaults",
+      "defaults": { "default_profile_id": "other", "process_defaults": {} },
+      "profile_id": "mine",
+      "template": "  T1-ABC ",
+      "saved": ["mine", "other"],
+      "expected": { "default_profile_id": "other", "process_defaults": { "t1-abc": "mine" } }
+    },
+    {
       "name": "a pinned profile of no process takes its project's and becomes its default",
       "rule": "adopt",
       "defaults": { "default_profile_id": "a", "process_defaults": {} },

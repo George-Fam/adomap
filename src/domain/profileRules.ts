@@ -91,8 +91,10 @@ export function fillDefaults(
   const named = (id: string | null | undefined) => id != null && exists(id);
   const next = { default_profile_id: d.default_profile_id, process_defaults: { ...d.process_defaults } };
   let changed = false;
-  if (template && !named(next.process_defaults[template])) {
-    next.process_defaults[template] = profileId;
+  // Process template ids are compared trimmed and in lower case, as projects store them.
+  const key = template.trim().toLowerCase();
+  if (key && !named(next.process_defaults[key])) {
+    next.process_defaults[key] = profileId;
     changed = true;
   }
   if (!named(next.default_profile_id)) {

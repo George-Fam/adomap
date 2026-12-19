@@ -440,6 +440,8 @@ pub fn network_error(failure: NetworkFailure, detail: &str) -> AppError {
 /// when the detail is empty.
 pub fn with_detail(message: &str, detail: &str) -> String {
     let detail = short_detail(detail);
+    // A detail that is itself a sentence would end in ".)." otherwise.
+    let detail = detail.strip_suffix('.').unwrap_or(&detail).trim_end();
     if detail.is_empty() {
         return message.to_string();
     }

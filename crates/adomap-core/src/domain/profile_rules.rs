@@ -40,15 +40,17 @@ pub fn fill_defaults(
     exists: impl Fn(&str) -> bool,
 ) -> bool {
     let mut changed = false;
+    // Process template ids are compared trimmed and in lower case, as projects store them.
+    let template = template.trim().to_lowercase();
     if !template.is_empty()
         && !settings
             .process_defaults
-            .get(template)
+            .get(&template)
             .is_some_and(|id| exists(id))
     {
         settings
             .process_defaults
-            .insert(template.to_string(), profile_id.to_string());
+            .insert(template, profile_id.to_string());
         changed = true;
     }
     if !settings.default_profile_id.as_deref().is_some_and(&exists) {
