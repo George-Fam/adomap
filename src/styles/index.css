@@ -75,7 +75,11 @@
     --wv-behind: #e0a040;
   }
 }
+:root[data-theme='light'] {
+  color-scheme: light;
+}
 :root[data-theme='dark'] {
+  color-scheme: dark;
   --bg: #1a1a1c;
   --bg-alt: #242427;
   --fg: #ececee;
