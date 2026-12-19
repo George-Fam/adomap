@@ -150,7 +150,8 @@ pub fn with_api_version(url: &Url, version: &str) -> Url {
 ///
 /// - Same scheme, host and port as the server; no credentials or fragment in the URL.
 /// - No encoded separator or dot, raw `\` or dot segment in the path.
-/// - `GET` and `OPTIONS`: anything under `{server}/{collection}/`.
+/// - `GET` and `OPTIONS`: anything under `{server}/{collection}/`. This covers `adomap-cli`'s
+///   read of the web extension's shared profiles in extension data (`extension_data`).
 /// - `POST`: only the WIQL and `workitemsbatch` endpoints of the project.
 /// - Anything else is refused.
 ///
@@ -1009,6 +1010,62 @@ mod tests {
             &no_project
         )
         .is_err());
+    }
+
+    #[test]
+    fn allowlist_extension_data_is_get_only() {
+        use crate::azure_devops::extension_data::{
+            data_api_version, document_resource, ExtensionId, LEGACY_COLLECTION,
+            PROFILES_COLLECTION, PROJECTS_COLLECTION, SETTINGS_COLLECTION, SETTINGS_DOC_ID,
+        };
+        let r = roots();
+        let ok = |m: &str, u: &Url| match check_allowed(m, u, &r) {
+            Ok(()) => true,
+            Err(e) => {
+                assert_eq!(e.code, ErrorCode::Blocked, "{u}");
+                false
+            }
+        };
+        let root = r.scope(&Scope::Collection).unwrap();
+        let version = data_api_version("7.1");
+        let project = "00000000-0000-4000-8000-000000000001";
+        // The reads `extension_data::read_shared` makes, as built for the transport.
+        for resource in [
+            document_resource(
+                &ExtensionId::default(),
+                SETTINGS_COLLECTION,
+                Some(SETTINGS_DOC_ID),
+            ),
+            document_resource(&ExtensionId::default(), PROJECTS_COLLECTION, Some(project)),
+            document_resource(&ExtensionId::default(), PROFILES_COLLECTION, None),
+            document_resource(
+                &ExtensionId::default(),
+                LEGACY_COLLECTION,
+                Some(&format!("profile-{project}")),
+            ),
+        ] {
+            let u = with_api_version(&api_url(&root, &resource, &[]).unwrap(), &version);
+            assert!(ok("GET", &u), "{u}");
+            // A write to the same document or collection is refused.
+            for m in ["POST", "PUT", "PATCH", "DELETE"] {
+                assert!(!ok(m, &u), "{m} {u}");
+            }
+            // Only under this server and collection.
+            for other in [
+                "https://other.example.com/tfs/Default%20Collection/",
+                "https://tfs.example.com/tfs/Other/",
+                "http://tfs.example.com/tfs/Default%20Collection/",
+            ] {
+                let u = api_url(&url(other), &resource, &[]).unwrap();
+                assert!(!ok("GET", &u), "{u}");
+            }
+        }
+        // An id that would step out of the collection's documents is refused.
+        let escape = url(&format!(
+            "{root}_apis/{}/..%2F..%2Fadomap-settings",
+            document_resource(&ExtensionId::default(), PROJECTS_COLLECTION, None)
+        ));
+        assert!(!ok("GET", &escape), "{escape}");
     }
 
     #[test]
