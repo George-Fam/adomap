@@ -13,7 +13,6 @@ import { busiestDay, perDayFlow } from '../../src/domain/pace/perDay';
 import { scopeSentence, scopeSeries, scopeSums, type ScopeCard } from '../../src/domain/pace/scope';
 import { USUAL_TOLERANCE, usualFrom, usualPlan, usualSentence, type Usual } from '../../src/domain/pace/usual';
 import {
-  agingLimit,
   CYCLE_PERCENT,
   CYCLE_WINDOW,
   cycleData,
@@ -69,7 +68,7 @@ import { burndown } from '../../src/views/sprint/pace/burndown';
 import type { Overlay } from '../../src/views/sprint/pace/overlays';
 import { cumulativeFlow } from '../../src/views/sprint/pace/cumulative-flow';
 import { criticalPath as criticalPathChart } from '../../src/views/sprint/pace/critical-path';
-import { aging, cycleTime } from '../../src/views/sprint/pace/cycle-time';
+import { cycleTime } from '../../src/views/sprint/pace/cycle-time';
 import { forecast as forecastChart } from '../../src/views/sprint/pace/forecast';
 import type { PaceChart, PaceContext } from '../../src/views/sprint/pace/types';
 import { velocity } from '../../src/views/sprint/pace/velocity';
@@ -1286,12 +1285,11 @@ const getForecast: Tool = {
 const getCycleTime: Tool = {
   name: 'get_cycle_time',
   description:
-    `Cycle time and aging work in progress as in the Pace panel: finished items of the last ${CYCLE_WINDOW} sprints ` +
-    `with their cycle time (activated to closed), its ${CYCLE_PERCENT}th percentile and median, and the items in ` +
-    'progress with their age, flagged when above that percentile. In working days with a team calendar, else in ' +
-    `days. ${REFRESH_NOTE}`,
+    `Cycle time as in the Pace panel: finished items of the last ${CYCLE_WINDOW} sprints with their cycle time ` +
+    `(activated to closed), its ${CYCLE_PERCENT}th percentile and median. In working days with a team calendar, ` +
+    `else in days. ${REFRESH_NOTE}`,
   inputSchema: paceSchema({ limit: limitProp('items per list', 50) }),
-  charts: (ctx, args) => ({ charts: [cycleTime, aging], input: paceArg(ctx, args), workingOnly: false }),
+  charts: (ctx, args) => ({ charts: [cycleTime], input: paceArg(ctx, args), workingOnly: false }),
   run(ctx, args) {
     const limit = int(args, 'limit', 50);
     const input = paceArg(ctx, args);
@@ -1299,19 +1297,13 @@ const getCycleTime: Tool = {
     const missing = missingFields(input.profile, false);
     if (missing.length > 0) {
       const off = `Needs ${missing.join(' and ')} in the profile.`;
-      return { unit, cycle_time: { off }, aging: { off }, summary: off };
+      return { unit, cycle_time: { off }, summary: off };
     }
     const data = cycleData(input);
     const noClosed = missingFields(input.profile, true).length > 0;
-    const limitDays = agingLimit(input.profile, data);
     const median = medianCycleTime(input);
-    const over = data.aging.filter((a) => limitDays !== null && a.days > limitDays);
     const finished = capped(
       [...data.finished].sort((a, b) => b.closed - a.closed),
-      limit,
-    );
-    const aging = capped(
-      [...data.aging].sort((a, b) => b.days - a.days),
       limit,
     );
     const p = data.p === null || noClosed ? null : round1(data.p);
@@ -1329,23 +1321,12 @@ const getCycleTime: Tool = {
             more: finished.more,
             skipped_without_dates: data.skippedFinished,
           },
-      aging: {
-        count: data.aging.length,
-        above_percentile: over.length,
-        items: aging.items.map((a) => ({
-          ...brief(a.item),
-          days: round1(a.days),
-          ...(limitDays !== null && a.days > limitDays ? { above_percentile: true } : {}),
-        })),
-        more: aging.more,
-        skipped_without_dates: data.skippedAging,
-      },
-      summary:
-        (noClosed ? '' : `${data.finished.length} finished items from ${data.from} to ${data.to}`) +
-        (p === null ? '' : `, ${CYCLE_PERCENT}th percentile ${p} ${unit}`) +
-        (median && !noClosed ? `, median ${round1(median.days)}` : '') +
-        `${noClosed ? '' : '; '}${data.aging.length} in progress` +
-        (limitDays === null ? '.' : `, ${over.length} above the percentile.`),
+      summary: noClosed
+        ? 'Needs a closed date field in the profile.'
+        : `${data.finished.length} finished items from ${data.from} to ${data.to}` +
+          (p === null ? '' : `, ${CYCLE_PERCENT}th percentile ${p} ${unit}`) +
+          (median ? `, median ${round1(median.days)}` : '') +
+          '.',
     };
   },
 };

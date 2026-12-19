@@ -345,7 +345,6 @@ describe('pace tools give the numbers of the shared domain functions', () => {
     const out = (await run('get_cycle_time')) as {
       unit: string;
       cycle_time: { count: number; percentile_days: number; items: Array<{ id: number; days: number }> };
-      aging: { items: Array<{ id: number; days: number; above_percentile?: true }> };
     };
     const data = cycleData(input());
     expect(out.unit).toBe('working days');
@@ -353,9 +352,6 @@ describe('pace tools give the numbers of the shared domain functions', () => {
     expect(out.cycle_time.percentile_days).toBe(data.p);
     const byId = new Map(data.finished.map((f) => [f.item.id, f.days]));
     for (const it of out.cycle_time.items) expect(it.days).toBe(byId.get(it.id));
-    expect(out.aging.items.map((a) => [a.id, a.days, a.above_percentile ?? false])).toEqual(
-      [...data.aging].sort((a, b) => b.days - a.days).map((a) => [a.item.id, a.days, a.days > must(data.p)]),
-    );
   });
 
   it('get_critical_path', async () => {
@@ -385,7 +381,7 @@ describe('pace tools draw their charts as PNG images', () => {
     get_cumulative_flow: 1,
     get_velocity: 1,
     get_forecast: 1,
-    get_cycle_time: 2,
+    get_cycle_time: 1,
     get_critical_path: 1,
   };
   for (const [name, count] of Object.entries(charts)) {

@@ -121,7 +121,7 @@ The pace tools also take:
 
 | Argument | Meaning |
 |---|---|
-| `image` | Also return the chart as a PNG image (an MCP `image` content item, after the JSON). Default false. `get_cycle_time` returns two: cycle time, and aging work in progress. |
+| `image` | Also return the chart as a PNG image (an MCP `image` content item, after the JSON). Default false. |
 | `theme` | `light` (default) or `dark`: the app's two palettes. |
 | `width` | Width of the image in px, default 900, clamped to 480 to 1600. The height follows the chart. |
 
@@ -140,7 +140,7 @@ The image is the Pace panel's own chart, drawn by the same code with the same da
 | `get_cumulative_flow` | `sprint`, `days_mode` (`all`, `working`) | Per day, as the burndown's days: points completed, resolved, in progress and not started (removed items left out), `total`, `work_in_progress` (in progress plus resolved), `non_working` / `non_working_after`, `so_far`, `reached: false`; the summary gives the work in progress trend and its peak |
 | `get_velocity` | `sprint`, `last` (default 8) | Points (or items) done in each of the last finished sprints, the running sprint so far, the average of the last 3 finished before `sprint` |
 | `get_forecast` | `sprint` | Remaining points of the whole backlog at each of the last 8 sprint starts and now, the velocities drawn from, `runs` and `seed`, `done_50` and `done_85` (sprint, last day, whether extrapolated), the median and 15% to 85% range after each forecast sprint |
-| `get_cycle_time` | `sprint`, `limit` | `unit` (`days`, or `working days` with a team calendar), finished items of the last 6 sprints with their cycle time, the 85th percentile and median; items in progress with their age, `above_percentile` flags |
+| `get_cycle_time` | `sprint`, `limit` | `unit` (`days`, or `working days` with a team calendar), finished items of the last 6 sprints with their cycle time, the 85th percentile and median |
 | `get_critical_path` | `sprint` | The longest open dependency chain of the sprint (most points) with each item's estimate, the estimate's basis (median cycle time, else pace), days left, `verdict` (`on-track`, `at-risk`, `late`) and its reason |
 | `search_items` | `query`, `type`, `state`, `open_only`, `limit` | Items whose title holds `query` or whose id matches |
 | `get_item` | `id` (required) | The item's fields, parent, children, links, card, wave, readiness |

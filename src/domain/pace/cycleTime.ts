@@ -1,6 +1,6 @@
 /**
- * The cycle time and aging work in progress charts' numbers (Pace panel): finished items of the
- * last sprints with their cycle time, the items in progress with their age, and the percentile.
+ * The cycle time chart's numbers (Pace panel): finished items of the last sprints with their
+ * cycle time, and the percentile.
  */
 import type { Profile } from '../../api/generated/Profile';
 import type { TeamCalendar } from '../../api/generated/TeamCalendar';
@@ -8,7 +8,6 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { workingDaysBetween } from '../calendar';
 import { calendarDays, currentIndex, isFinished, time } from '../sprints';
 import { sprintIndices } from '../sprintReview';
-import { isInProgress } from '../workspace';
 import type { PaceInput } from './input';
 import { percentile } from './stats';
 
@@ -26,17 +25,10 @@ export interface FinishedItem {
   days: number;
 }
 
-export interface AgingItem {
-  item: WorkItem;
-  days: number;
-}
-
 export interface CycleData {
   finished: FinishedItem[];
-  aging: AgingItem[];
   /** Items without a usable activated or closed date, left out. */
   skippedFinished: number;
-  skippedAging: number;
   /** The names of the first and last sprint of the window. */
   from: string;
   to: string;
@@ -57,9 +49,9 @@ function windowOf(input: PaceInput): number[] {
   return past.slice(-CYCLE_WINDOW);
 }
 
-/** Finished items of the window with their cycle time, every item in progress with its age. */
+/** Finished items of the window with their cycle time. */
 export function cycleData(input: PaceInput): CycleData {
-  const { model, asOf, calendar } = input;
+  const { model, calendar } = input;
   const win = windowOf(input);
   // Working days with a team calendar, calendar days without.
   const span = (from: number, to: number): number =>
@@ -79,28 +71,12 @@ export function cycleData(input: PaceInput): CycleData {
       }
     }
   }
-  // Work in progress is today's: every visible card in an in-progress state, in any sprint.
-  const aging: AgingItem[] = [];
-  let skippedAging = 0;
-  const now = time(asOf);
-  const counted = new Set<number>();
-  for (const g of model.groups) {
-    for (const cell of g.cells) {
-      for (const it of cell) {
-        if (!isInProgress(it) || !input.visible(it.id) || counted.has(it.id)) continue;
-        counted.add(it.id);
-        const a = time(it.activated);
-        if (a === null || now === null) skippedAging += 1;
-        else aging.push({ item: it, days: Math.max(0, span(a, now)) });
-      }
-    }
-  }
   const p = percentile(
     finished.map((f) => f.days),
     CYCLE_PERCENT,
   );
   const name = (i: number | undefined): string => (i === undefined ? '' : (model.columns[i]?.name ?? ''));
-  return { finished, aging, skippedFinished, skippedAging, from: name(win[0]), to: name(win[win.length - 1]), p };
+  return { finished, skippedFinished, from: name(win[0]), to: name(win[win.length - 1]), p };
 }
 
 /** The date fields the profile lacks, as phrases; empty when it has what is needed. */
@@ -124,17 +100,4 @@ export function medianCycleTime(input: PaceInput): { days: number; n: number } |
     50,
   );
   return days === null ? null : { days, n: finished.length };
-}
-
-/** The aging chart's line: the percentile of finished items, which needs the closed date field. */
-export function agingLimit(profile: Profile, data: CycleData): number | null {
-  return profile.fields.closed_date ? data.p : null;
-}
-
-/** The states of the items in the order the profile's types list them; unknown ones last. */
-export function stateOrder(profile: Profile, items: readonly AgingItem[]): string[] {
-  const rank = new Map<string, number>();
-  for (const t of profile.types) for (const s of t.states) if (!rank.has(s.name)) rank.set(s.name, rank.size);
-  const names = [...new Set(items.map((a) => a.item.state))];
-  return names.sort((a, b) => (rank.get(a) ?? 1e6) - (rank.get(b) ?? 1e6));
 }

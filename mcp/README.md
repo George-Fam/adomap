@@ -46,7 +46,7 @@ Every tool takes an optional `project` (name or id, default: the project the app
 | `get_cumulative_flow` | Points per state category per day (completed, resolved, in progress, not started), `total`, `work_in_progress` and its trend; `days_mode` as the burndown's |
 | `get_velocity` | Points done per finished sprint, running sprint, average of the last 3 |
 | `get_forecast` | Backlog burndown and the sprints by which it is 50% and 85% likely done |
-| `get_cycle_time` | Cycle time of finished items, 85th percentile, aging work in progress |
+| `get_cycle_time` | Cycle time of finished items, 85th percentile and median |
 | `get_critical_path` | Longest open dependency chain of a sprint against the days left |
 
 The pace tools (`get_sprint_burndown` to `get_critical_path`) also return the app's chart as a PNG image with `image: true` (`theme`: `light` or `dark`, `width` in px).
