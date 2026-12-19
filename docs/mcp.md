@@ -8,15 +8,65 @@ It is the npm package `adomap-mcp`. The source is in `mcp/`. The analysis is the
 
 - Node.js 20 or later.
 - The adomap desktop app, set up with a project: connection, token, profile. The package reads its data through `adomap-cli` ([cli.md](cli.md)), which ships with the app.
-- The package version that matches the app. `adomap-cli` prints a format number; a package that does not know it refuses with an error naming the version to use.
+- A package version that knows the app's snapshot format. The latest does for the current app; `adomap-cli` prints a format number, and a package that does not know it refuses with an error naming the version to use.
 
 ## Setup
 
-In the MCP client's configuration, pinned to the version of the installed app (here 0.4.0):
+Add the server to your MCP client under the name `adomap`. The examples run the latest package. If your app is older, the server stops with an error naming the package version to use: then write `adomap-mcp@<version>` instead.
+
+### Claude Code
+
+```sh
+claude mcp add --transport stdio --scope user adomap -- npx -y adomap-mcp
+```
+
+`--scope user` makes it available in every project. `local` (the default) keeps it to the current project, for you only; `project` shares it through the project's `.mcp.json`.
+
+### Codex
+
+```sh
+codex mcp add adomap -- npx -y adomap-mcp
+```
+
+Or in `~/.codex/config.toml` (`.codex/config.toml` for one trusted project):
+
+```toml
+[mcp_servers.adomap]
+command = "npx"
+args = ["-y", "adomap-mcp"]
+```
+
+### VS Code (GitHub Copilot)
+
+From a Bash shell, into the user profile:
+
+```sh
+code --add-mcp '{"name":"adomap","type":"stdio","command":"npx","args":["-y","adomap-mcp"]}'
+```
+
+Or for one workspace, in `.vscode/mcp.json`:
 
 ```json
-{ "command": "npx", "args": ["-y", "adomap-mcp@0.4.0"] }
+{ "servers": { "adomap": { "type": "stdio", "command": "npx", "args": ["-y", "adomap-mcp"] } } }
 ```
+
+### Cursor
+
+In `~/.cursor/mcp.json` (every project) or `.cursor/mcp.json` (one project):
+
+```json
+{ "mcpServers": { "adomap": { "type": "stdio", "command": "npx", "args": ["-y", "adomap-mcp"] } } }
+```
+
+### With add-mcp
+
+[add-mcp](https://github.com/neondatabase/add-mcp) is a third-party tool from Neon, not part of adomap. It writes the entry into the configuration of each client named with `-a`: for the current project, or for the user with `-g`.
+
+```sh
+npx add-mcp adomap-mcp -n adomap -a claude-code -a codex -a vscode -a cursor -g
+```
+
+### Where adomap-cli is
 
 The package finds `adomap-cli` in this order:
 
@@ -25,6 +75,15 @@ The package finds `adomap-cli` in this order:
 3. Where the installers put it: `%LOCALAPPDATA%\adomap\adomap-cli.exe` (Windows, per-user install), `/Applications/adomap.app/Contents/MacOS/adomap-cli` (macOS), `/usr/bin/adomap-cli` (Linux `.deb` and `.rpm`).
 
 The AppImage and the Windows portable zip are not found on their own: set `ADOMAP_BIN`. The AppImage keeps `adomap-cli` inside the image, so it cannot be used.
+
+To set `ADOMAP_BIN` (here `/opt/adomap/adomap-cli`; on Windows, the full path of `adomap-cli.exe`, with each `\` doubled in JSON and TOML):
+
+| Client | How |
+|---|---|
+| Claude Code | `claude mcp add --env ADOMAP_BIN=/opt/adomap/adomap-cli --transport stdio --scope user adomap -- npx -y adomap-mcp` (keep an option between `--env` and the name) |
+| Codex | `codex mcp add adomap --env ADOMAP_BIN=/opt/adomap/adomap-cli -- npx -y adomap-mcp`, or in `config.toml` a `[mcp_servers.adomap.env]` table with `ADOMAP_BIN = "/opt/adomap/adomap-cli"` |
+| VS Code, Cursor | `"env": { "ADOMAP_BIN": "/opt/adomap/adomap-cli" }` in the server's entry |
+| add-mcp | `--env ADOMAP_BIN=/opt/adomap/adomap-cli` |
 
 ## Data
 
@@ -119,5 +178,6 @@ The package's version is the app's: `scripts/check-version.sh` checks `mcp/packa
 
 ## Not verified
 
+- The client setup above: written from each client's documentation, not run in each client.
 - macOS and Windows: the default locations above, and Node starting `adomap-cli.exe` from a per-user install. Tested on Linux only.
 - A real Azure DevOps Server: tested against the mock server only.

@@ -44,6 +44,10 @@ Two routes work for a server behind an internal CA:
 
 When the app does not work with a server, turn on **Diagnose mode** in **Settings**, or start the app with `--diagnose`. The app then writes a redacted trace of every request and response. See [docs/diagnose.md](docs/diagnose.md).
 
+## AI assistants (MCP)
+
+`adomap-mcp` lets an AI assistant (Claude Code, Codex, VS Code, Cursor and others) read adomap's views of a project, read-only. To add it to your client, see [docs/mcp.md](docs/mcp.md#setup).
+
 ## Goals
 
 - Works with any self-hosted Azure DevOps Server, including custom processes (custom work item types and states).
