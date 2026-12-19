@@ -170,7 +170,7 @@ const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** About how wide `text` is in Noto Sans at `size` px (its average Latin advance), for layout only. */
-const textWidth = (text: string, size: number, bold = false): number => text.length * size * (bold ? 0.6 : 0.55);
+const textWidth = (text: string, size: number, bold = false): number => text.length * size * (bold ? 0.57 : 0.55);
 
 /** `text` broken into lines of at most `width` px. */
 function wrap(text: string, size: number, width: number): string[] {
@@ -228,8 +228,8 @@ function legendOf(host: Element, pal: ReadonlyMap<string, string>): Legend[] {
 }
 
 function swatch(l: Legend, x: number, y: number): string {
-  if (l.kind === 'line' || l.kind === 'dashed') {
-    const dash = l.kind === 'dashed' ? ' stroke-dasharray="4 3"' : '';
+  if (l.kind === 'line' || l.kind === 'dashed' || l.kind === 'dotted') {
+    const dash = l.kind === 'dashed' ? ' stroke-dasharray="4 3"' : l.kind === 'dotted' ? ' stroke-dasharray="2 2"' : '';
     return `<line x1="${x}" x2="${x + 15}" y1="${y}" y2="${y}" stroke="${l.color}" stroke-width="2"${dash}/>`;
   }
   if (l.kind === 'outline') {

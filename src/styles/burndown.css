@@ -133,3 +133,25 @@
 .burndown-open:hover {
   color: var(--accent);
 }
+/* The usual sprint (#100): a thin grey median line, dotted against the dashed ideal and the solid layer edges, and its label. */
+.burndown .burndown-usual-median {
+  stroke-dasharray: 1.5 3;
+  stroke-linecap: round;
+}
+.burndown-usual-label {
+  fill: var(--muted);
+  pointer-events: none;
+}
+.burndown-usual-behind .pace-verdict-label {
+  background: var(--behind);
+}
+.burndown-usual-ahead .pace-verdict-label {
+  background: var(--s-completed);
+}
+.burndown-usual-on .pace-verdict-label {
+  background: var(--s-resolved);
+}
+.burndown-usual-line.pace-note {
+  margin: 0 0 0.6rem;
+  font-size: 0.8125rem;
+}

@@ -8,6 +8,7 @@ import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../..
 import { criticalPath } from '../../src/domain/pace/criticalPath';
 import { cycleData } from '../../src/domain/pace/cycleTime';
 import { forecastFrom, forecastPlan } from '../../src/domain/pace/forecast';
+import { usualFrom, usualPlan, usualSentence } from '../../src/domain/pace/usual';
 import type { PaceInput } from '../../src/domain/pace/input';
 import { velocityData } from '../../src/domain/pace/velocity';
 import { workItem } from '../../src/testing/workItem';
@@ -190,6 +191,42 @@ describe('pace tools give the numbers of the shared domain functions', () => {
     expect(out.days.map((d) => d.ideal)).toEqual(points.map((p) => round1(start * p.ideal)));
     expect(out.days.map((d) => d.so_far ?? false)).toEqual(points.map((p) => p.sofar));
     expect(start).toBe(18);
+  });
+
+  it('get_sprint_burndown: the usual sprint', async () => {
+    for (const mode of ['all', 'working'] as const) {
+      const out = (await run('get_sprint_burndown', { days_mode: mode })) as {
+        usual: {
+          sprints: Array<{ sprint: string }>;
+          days: Array<{ elapsed_pct: number; left_pct: { median: number; low: number; high: number } }>;
+          status: { pace: string; line: string; tolerance_pct: number };
+        };
+        summary: string;
+      };
+      const i = input();
+      const plan = burndownPlan(i);
+      if ('note' in plan) throw new Error(plan.note);
+      const days = burndownDays(i.calendar, plan.bounds, mode === 'working');
+      const points = burndownSeries(plan, (await history(plan.request)).snapshots, profile, i.visible, days);
+      const sources = usualPlan(i);
+      const past = await Promise.all(sources.map(async (s) => (await history(s.plan.request)).snapshots));
+      const usual = usualFrom(i, sources, past, points, days.only);
+      if ('note' in usual) throw new Error(usual.note);
+      expect(out.usual.sprints.map((s) => s.sprint)).toEqual(['Sprint 1', 'Sprint 2', 'Sprint 3', 'Sprint 4']);
+      expect(out.usual.days.map((d) => d.elapsed_pct)).toEqual(usual.band.map((b) => round1(b.f * 100)));
+      expect(out.usual.days.map((d) => d.left_pct)).toEqual(
+        usual.band.map((b) => ({
+          median: round1(b.median * 100),
+          low: round1(b.low * 100),
+          high: round1(b.high * 100),
+        })),
+      );
+      const status = must(usual.status);
+      expect(out.usual.status.pace).toBe(status.pace);
+      expect(out.usual.status.tolerance_pct).toBe(10);
+      expect(out.usual.status.line).toBe(usualSentence(status));
+      expect(out.summary).toContain(usualSentence(status));
+    }
   });
 
   it('get_velocity', async () => {

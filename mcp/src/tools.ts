@@ -8,6 +8,7 @@ import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { visibleLevels, type MapColumn, type MapOptions } from '../../src/domain/mapModel';
 import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../../src/domain/pace/burndown';
 import { criticalPath } from '../../src/domain/pace/criticalPath';
+import { USUAL_TOLERANCE, usualFrom, usualPlan, usualSentence, type Usual } from '../../src/domain/pace/usual';
 import {
   agingLimit,
   CYCLE_PERCENT,
@@ -908,7 +909,9 @@ const getSprintBurndown: Tool = {
   description:
     'Sprint burndown as in the Pace panel: open story points at the start of the sprint and at the end of each day, ' +
     'split into ready, in progress and blocked or waiting (blocked state, or an open predecessor), against the ideal ' +
-    'line; non-working days of the team, and what each day completed, added or newly blocked. ' +
+    'line; non-working days of the team, and what each day completed, added or newly blocked; and the usual sprint: ' +
+    'the median and range of the last finished sprints (up to 6) at the same share of the sprint elapsed, with a status ' +
+    'line (behind, ahead of or on the usual pace: within 10 percentage points of the median). ' +
     `days_mode "working" leaves the non-working days out of the axis. ${PACE_NOTE}`,
   inputSchema: paceSchema({
     days_mode: z
@@ -931,6 +934,17 @@ const getSprintBurndown: Tool = {
     const days = burndownDays(input.calendar, plan.bounds, mode === 'working');
     const points = burndownSeries(plan, history.snapshots, input.profile, input.visible, days);
     const start = points[0] ? burndownTotal(points[0]) : 0;
+    // The usual sprint: each finished sprint's own burndown request, as the chart sends them.
+    const sources = usualPlan(input);
+    const past = await Promise.all(
+      sources.map((src) =>
+        env.history(src.plan.request).then(
+          (r) => r.snapshots,
+          () => null,
+        ),
+      ),
+    );
+    const usual = usualFrom(input, sources, past, points, days.only);
     const ids = (list: readonly { id: number }[]): number[] => list.map((m) => m.id);
     const reached = points.filter((p) => p.remaining !== null);
     const last = reached.at(-1);
@@ -968,14 +982,56 @@ const getSprintBurndown: Tool = {
           ...(ev && ev.blocked.length > 0 ? { became_blocked_or_waiting: ids(ev.blocked) } : {}),
         };
       }),
+      usual: usualOut(usual, points, start),
       warnings: history.warnings,
-      summary: last
-        ? `${sprint}: ${round1(burndownTotal(last))} of ${round1(start)} pts left at ${last.label === 'Start' ? 'the start' : `the end of ${last.label}${last.sofar ? ', so far' : ''}`} ` +
-          `(ideal ${round1(start * last.ideal)}), ${round1(blocked)} blocked or waiting; ${reached.length - 1} of ${points.length - 1} ${days.only ? 'working ' : ''}days reached.`
-        : `${sprint}: no history for this sprint yet.`,
+      summary:
+        (last
+          ? `${sprint}: ${round1(burndownTotal(last))} of ${round1(start)} pts left at ${last.label === 'Start' ? 'the start' : `the end of ${last.label}${last.sofar ? ', so far' : ''}`} ` +
+            `(ideal ${round1(start * last.ideal)}), ${round1(blocked)} blocked or waiting; ${reached.length - 1} of ${points.length - 1} ${days.only ? 'working ' : ''}days reached.`
+          : `${sprint}: no history for this sprint yet.`) +
+        ('note' in usual ? ` ${usual.note}` : usual.status ? ` ${usualSentence(usual.status)}` : ''),
     };
   },
 };
+
+/** The usual sprint of `get_sprint_burndown`: per point of the sprint, the band in shares and in its points. */
+function usualOut(
+  usual: Usual,
+  points: readonly { x: number; label: string; day: Date | null }[],
+  start: number,
+): object {
+  if ('note' in usual) return { note: usual.note };
+  const pct = (share: number): number => round1(share * 100);
+  return {
+    sprints: usual.curves.map((c) => ({ sprint: c.name, start_points: round1(c.start) })),
+    band: 'median and range (min to max) of the sprints, at the same share of the sprint elapsed',
+    days: points.map((p) => {
+      const b = usual.band[p.x];
+      return {
+        day: p.day ? localDay(p.day.getTime()) : null,
+        label: p.label,
+        elapsed_pct: pct(b?.f ?? 0),
+        left_pct: { median: pct(b?.median ?? 0), low: pct(b?.low ?? 0), high: pct(b?.high ?? 0) },
+        points: {
+          median: round1(start * (b?.median ?? 0)),
+          low: round1(start * (b?.low ?? 0)),
+          high: round1(start * (b?.high ?? 0)),
+        },
+      };
+    }),
+    status: usual.status
+      ? {
+          pace: usual.status.pace,
+          day: usual.status.day,
+          usual_left_pct: pct(usual.status.usual),
+          now_left_pct: pct(usual.status.now),
+          tolerance_pct: pct(USUAL_TOLERANCE),
+          rule: `on the usual pace within ${pct(USUAL_TOLERANCE)} percentage points of the median left, else behind or ahead`,
+          line: usualSentence(usual.status),
+        }
+      : null,
+  };
+}
 
 const getVelocity: Tool = {
   name: 'get_velocity',

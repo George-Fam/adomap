@@ -11,6 +11,7 @@ import {
   type BurndownMini as Mini,
   type BurndownPoint as Point,
 } from '../../../domain/pace/burndown';
+import { usualFrom, usualPlan, usualSentence, type Usual } from '../../../domain/pace/usual';
 import { axisBottom, axisLeft } from '../../shared/chart/axes';
 import { mountChart, type ChartHandle } from '../../shared/chart/frame';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
@@ -24,6 +25,8 @@ const READY = 'var(--s-proposed)';
 const PROGRESS = 'var(--s-in_progress)';
 const BLOCKED = 'var(--crit)';
 const IDEAL = 'var(--fg)';
+/** The usual sprint's median line, labelled "usual" at its right end; `.burndown-usual*` in burndown.css. */
+const USUAL = 'var(--muted)';
 /** The shade of a non-working day; `.burndown-off` in burndown.css uses the same. */
 const OFF = 'color-mix(in srgb, var(--muted) 22%, transparent)';
 
@@ -41,7 +44,8 @@ export const burndown: PaceChart = {
   title: 'Sprint burndown',
   wide: true,
   render(host, ctx) {
-    const plan = burndownPlan(paceInput(ctx));
+    const input = paceInput(ctx);
+    const plan = burndownPlan(input);
     if ('note' in plan) return note(host, plan.note);
     host.classList.add('burndown');
     let dead = false;
@@ -58,7 +62,57 @@ export const burndown: PaceChart = {
       detail = el;
       if (el) host.append(el);
     };
+    // The usual sprint's finished sprints, asked for at once with the sprint's own history (each one
+    // the request its own burndown sends, so shared and cached), drawn when they are in.
+    const sources = usualPlan(input);
+    let past: (readonly HistorySnapshot[] | null)[] | null = null;
+    let snaps: readonly HistorySnapshot[] | null = null;
+    const { calendar } = ctx.view;
 
+    const mount = (focus: boolean): void => {
+      if (!snaps) return;
+      const table = host.querySelector('.chart-toggle[aria-controls]')?.getAttribute('aria-pressed') === 'true';
+      chart?.destroy();
+      setDetail(null);
+      // The switch only when it changes something: some days are working days, some are not.
+      const { working, switchable, only } = burndownDays(
+        calendar,
+        plan.bounds,
+        ctx.headless?.workingOnly ?? workingOnly,
+      );
+      const controls: HTMLElement[] = [];
+      if (!calendar) {
+        controls.push(h('span', { class: 'sprint-muted burndown-calendar' }, 'No team working days: every day counts'));
+      } else if (switchable) {
+        const toggle = h(
+          'button',
+          {
+            type: 'button',
+            class: 'chart-toggle burndown-days',
+            'aria-pressed': String(only),
+            title: only ? 'Show every day of the sprint' : 'Take the non-working days out of the axis',
+          },
+          'Working days only',
+        );
+        toggle.addEventListener('click', () => {
+          workingOnly = !workingOnly;
+          mount(true);
+        });
+        controls.push(toggle);
+      }
+      const answers = past;
+      const usual = (points: readonly Point[]): Usual | null =>
+        answers ? usualFrom(input, sources, answers, points, only) : null;
+      chart = mountBurndown(host, ctx, plan, snaps, setDetail, { working, only, controls, usual });
+      if (table) host.querySelector<HTMLButtonElement>('.chart-toggle[aria-controls]')?.click();
+      if (focus) host.querySelector<HTMLButtonElement>('.burndown-days')?.focus();
+    };
+
+    void Promise.all(sources.map((src) => ctx.history(src.plan.request))).then((res) => {
+      if (dead) return;
+      past = res.map((r) => (isAppError(r) ? null : r.snapshots));
+      mount(false);
+    });
     void ctx.history(plan.request).then((res) => {
       if (dead) return;
       state?.remove();
@@ -72,43 +126,7 @@ export const burndown: PaceChart = {
         host.append(state);
         return;
       }
-      const { calendar } = ctx.view;
-      const mount = (focus: boolean): void => {
-        const table = host.querySelector('.chart-toggle[aria-controls]')?.getAttribute('aria-pressed') === 'true';
-        chart?.destroy();
-        setDetail(null);
-        // The switch only when it changes something: some days are working days, some are not.
-        const { working, switchable, only } = burndownDays(
-          calendar,
-          plan.bounds,
-          ctx.headless?.workingOnly ?? workingOnly,
-        );
-        const controls: HTMLElement[] = [];
-        if (!calendar) {
-          controls.push(
-            h('span', { class: 'sprint-muted burndown-calendar' }, 'No team working days: every day counts'),
-          );
-        } else if (switchable) {
-          const toggle = h(
-            'button',
-            {
-              type: 'button',
-              class: 'chart-toggle burndown-days',
-              'aria-pressed': String(only),
-              title: only ? 'Show every day of the sprint' : 'Take the non-working days out of the axis',
-            },
-            'Working days only',
-          );
-          toggle.addEventListener('click', () => {
-            workingOnly = !workingOnly;
-            mount(true);
-          });
-          controls.push(toggle);
-        }
-        chart = mountBurndown(host, ctx, plan, res.snapshots, setDetail, { working, only, controls });
-        if (table) host.querySelector<HTMLButtonElement>('.chart-toggle[aria-controls]')?.click();
-        if (focus) host.querySelector<HTMLButtonElement>('.burndown-days')?.focus();
-      };
+      snaps = res.snapshots;
       mount(false);
     });
 
@@ -129,10 +147,18 @@ function mountBurndown(
   plan: { bounds: readonly Date[]; nowMs: number; nowInstant: string },
   snaps: readonly HistorySnapshot[],
   setDetail: (el: HTMLElement | null) => void,
-  view: { working: readonly boolean[]; only: boolean; controls: readonly HTMLElement[] },
+  view: {
+    working: readonly boolean[];
+    only: boolean;
+    controls: readonly HTMLElement[];
+    /** The usual sprint for these points; null while its history loads. */
+    usual: (points: readonly Point[]) => Usual | null;
+  },
 ): ChartHandle {
   const fmt = formatNumber;
   const points = burndownSeries(plan, snaps, ctx.view.profile, ctx.visible, view);
+  const usual = view.usual(points);
+  const band = usual && !('note' in usual) ? usual : null;
   const last = points.length - 1;
   const offDays = view.working.filter((w) => !w).length;
   const shaded = !view.only && offDays > 0 && offDays < view.working.length;
@@ -140,7 +166,14 @@ function mountBurndown(
   const first = points[0];
   const start = first ? total(first) : 0;
   const ideal = (p: Point): number => start * p.ideal;
-  const peak = Math.max(1, start, ...reached.map(total));
+  const peak = Math.max(1, start, ...reached.map(total), ...(band?.band.map((b) => start * b.median) ?? []));
+  /** The usual sprint at a point, in this sprint's points. */
+  const usualAt = (p: Point): { median: number; low: number; high: number } | null => {
+    const b = band?.band[p.x];
+    // To a tenth, as the table shows numbers, so a share of 27.98 points reads 28.
+    const r = (share: number): number => Math.round(start * share * 10) / 10;
+    return b ? { median: r(b.median), low: r(b.low), high: r(b.high) } : null;
+  };
   let picked: number | null = null;
 
   const pts = (n: number): string => `${fmt(n)} pts`;
@@ -151,8 +184,18 @@ function mountBurndown(
       { label: 'In progress', value: pts(p.remaining?.progress ?? 0), color: PROGRESS },
       { label: 'Blocked or waiting', value: pts(p.remaining?.blocked ?? 0), color: BLOCKED },
       { label: 'Ideal', value: pts(ideal(p)) },
+      ...usualRow(p),
     ],
   });
+  function usualRow(p: Point): Tip['rows'] {
+    const u = usualAt(p);
+    return u
+      ? [
+          { label: 'Usual sprint', value: pts(u.median), color: USUAL },
+          { label: 'Usual range', value: `${fmt(u.low)}–${fmt(u.high)} pts` },
+        ]
+      : [];
+  }
   const rowLabel = (p: Point): string => {
     const base = p.off ? `${p.label} (non-working)` : p.folded > 0 ? `${p.label} (+${p.folded} non-working)` : p.label;
     return p.sofar ? `${base} (so far)` : base;
@@ -229,24 +272,60 @@ function mountBurndown(
       'one counts at the end of the working day before it, where the next working day starts.'
     : `Story points remaining in the sprint at its start and at the end of each of its ${last} days, ${split}, ` +
       `against the ideal line down to zero${shaded ? ', which goes down on working days only; non-working days are shaded' : ''}.`;
+  // The status line above the chart: how this sprint compares with the usual one, or why there is none.
+  let line: HTMLElement | null = null;
+  if (usual === null) {
+    line = h(
+      'p',
+      { class: 'sprint-muted pace-note burndown-usual-line' },
+      'Loading the last sprints for the usual pace…',
+    );
+  } else if ('note' in usual) {
+    line = h('p', { class: 'sprint-muted pace-note burndown-usual-line' }, usual.note);
+  } else if (usual.status) {
+    const st = usual.status;
+    line = h(
+      'p',
+      { class: `pace-verdict burndown-usual-line burndown-usual-${st.pace}` },
+      h('strong', { class: 'pace-verdict-label' }, st.label),
+      ` ${st.rest}.`,
+    );
+  }
+  if (line) host.append(line);
+  const n = band?.curves.length ?? 0;
+  const usualSummary = band
+    ? ` A grey line shows our usual sprint: the median of the last ${n} finished sprints, each scaled to ` +
+      `this sprint's ${view.only ? 'working days' : 'days'} and to the points at its start.${band.status ? ` ${usualSentence(band.status)}` : ''}`
+    : '';
   const chart: ChartHandle = mountChart(host, {
     width: ctx.headless?.width,
-    summary: `${summary}${running ? ` The last point is as of now, as ${view.only ? 'the next working day has not started' : 'today is not over'}.` : ''} Select a day to list what was completed, added or became blocked or waiting.`,
+    summary: `${summary}${usualSummary}${running ? ` The last point is as of now, as ${view.only ? 'the next working day has not started' : 'today is not over'}.` : ''} Select a day to list what was completed, added or became blocked or waiting.`,
     height: 260,
     legend: [
       { label: 'Ready', color: READY },
       { label: 'In progress', color: PROGRESS },
       { label: 'Blocked or waiting', color: BLOCKED },
       { label: 'Ideal', color: IDEAL, kind: 'dashed' },
+      ...(band ? [{ label: `Usual sprint (median of last ${n})`, color: USUAL, kind: 'dotted' as const }] : []),
       ...(shaded ? [{ label: 'Non-working day', color: OFF }] : []),
       ...(running ? [{ label: 'So far (dashed edge)', color: 'var(--muted)', kind: 'dashed' as const }] : []),
     ],
     controls: view.controls,
     table: {
       caption: view.only ? 'Story points remaining per working day' : 'Story points remaining per day',
-      columns: ['Day', 'Ready', 'In progress', 'Blocked or waiting', 'Remaining', 'Ideal'],
-      rows: points.map((p) =>
-        p.remaining
+      columns: [
+        'Day',
+        'Ready',
+        'In progress',
+        'Blocked or waiting',
+        'Remaining',
+        'Ideal',
+        ...(band ? ['Usual', 'Usual range'] : []),
+      ],
+      rows: points.map((p) => {
+        const u = usualAt(p);
+        const usualCells = u ? [fmt(u.median), `${fmt(u.low)}–${fmt(u.high)}`] : [];
+        return p.remaining
           ? [
               rowLabel(p),
               fmt(p.remaining.ready),
@@ -254,9 +333,10 @@ function mountBurndown(
               fmt(p.remaining.blocked),
               fmt(total(p)),
               fmt(ideal(p)),
+              ...usualCells,
             ]
-          : [rowLabel(p), '–', '–', '–', '–', fmt(ideal(p))],
-      ),
+          : [rowLabel(p), '–', '–', '–', '–', fmt(ideal(p)), ...usualCells];
+      }),
     },
     draw({ g, width, height, tooltip }) {
       const y = linearScale(peak, height);
@@ -284,6 +364,29 @@ function mountBurndown(
         { color: BLOCKED, values: reached.map((p) => p.remaining?.blocked ?? 0) },
       ];
       drawStackedArea(g, xs, series, y);
+      // The usual sprint's median over the layers, under their own edges, "usual" at its right end.
+      if (band) {
+        drawLine(
+          g,
+          points.map((p) => ({ x: x(p.x), y: y(usualAt(p)?.median ?? 0) })),
+          { color: USUAL, width: 2 },
+        ).classList.add('burndown-usual-median');
+        const end = points.at(-1);
+        if (end) {
+          g.append(
+            s(
+              'text',
+              {
+                class: 'chart-value burndown-usual-label',
+                x: width - 2,
+                y: y(usualAt(end)?.median ?? 0) - 6,
+                'text-anchor': 'end',
+              },
+              'usual',
+            ),
+          );
+        }
+      }
       // The top edge of each layer, so the layers read in both themes.
       let acc = reached.map(() => 0);
       for (const k of series) {
@@ -323,5 +426,11 @@ function mountBurndown(
       }
     },
   });
-  return chart;
+  return {
+    redraw: () => chart.redraw(),
+    destroy() {
+      line?.remove();
+      chart.destroy();
+    },
+  };
 }
