@@ -41,6 +41,8 @@ export interface PaceChart {
   id: string;
   /** Shown as the region's heading. */
   title: string;
+  /** Takes the panel's full width when it shows two columns (charts with a time axis or long rows). */
+  wide?: boolean;
   /** Draws into `container` (empty, owned by the chart until `destroy`). May load history first. */
   render(container: HTMLElement, ctx: PaceContext): PaceChartView;
 }

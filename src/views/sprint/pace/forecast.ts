@@ -159,7 +159,7 @@ function render(host: HTMLElement, ctx: PaceContext, d: Drawn): ChartHandle {
   };
   const extrapolated = future.slice(0, horizon).find((f) => f.extrapolated);
 
-  // The one-line answer, above the chart.
+  // The one-line answer, under the chart (beside velocity, the two plots stay aligned).
   let sentence: string;
   const scope = d.filtered ? ' with the current filters' : '';
   if (left <= 0) {
@@ -175,8 +175,6 @@ function render(host: HTMLElement, ctx: PaceContext, d: Drawn): ChartHandle {
   }
   const line = h('p', { class: 'pace-forecast-line' }, sentence);
   const notes = d.warnings.map((w) => h('p', { class: 'sprint-muted pace-note' }, w));
-  host.append(line, ...notes);
-
   const tipOf = (p: Drawn['points'][number], i: number): Tip => {
     const prev = points[i - 1];
     const rows: Tip['rows'][number][] = [{ label: 'Remaining', value: `${fmt(p.remaining)} pts`, color: REMAINING }];
@@ -323,6 +321,7 @@ function render(host: HTMLElement, ctx: PaceContext, d: Drawn): ChartHandle {
       });
     },
   });
+  host.append(line, ...notes);
   return {
     redraw: chart.redraw,
     destroy() {
