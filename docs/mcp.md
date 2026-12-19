@@ -1,0 +1,119 @@
+# adomap-mcp
+
+`adomap-mcp` is a read-only [Model Context Protocol](https://modelcontextprotocol.io) server on stdio. An AI assistant can use it to ask for adomap's computed views of a project: summary, rollup, dependency waves, blockers, attention rules, dependency chains, sprint review, search. Answers are compact JSON: ids, titles, types, states and the computed facts, never the raw work item payload.
+
+It is the npm package `adomap-mcp`. The source is in `mcp/`. The analysis is the page's own TypeScript, bundled as it is: `src/domain/` (`mapModel.ts`, `workspace.ts`, `sprints.ts`) and the view models (`views/rollup/model.ts`, `views/waves/schedule.ts`, `views/blockers/model.ts`, `views/attention/model.ts`, `views/sprint/model.ts`). The answers match the desktop app's views for the same data and levels.
+
+## Requirements
+
+- Node.js 20 or later.
+- The adomap desktop app, set up with a project: connection, token, profile. The package reads its data through `adomap-cli` ([cli.md](cli.md)), which ships with the app.
+- The package version that matches the app. `adomap-cli` prints a format number; a package that does not know it refuses with an error naming the version to use.
+
+## Setup
+
+In the MCP client's configuration, pinned to the version of the installed app (here 0.4.0):
+
+```json
+{ "command": "npx", "args": ["-y", "adomap-mcp@0.4.0"] }
+```
+
+The package finds `adomap-cli` in this order:
+
+1. `ADOMAP_BIN`: the full path of `adomap-cli`. If it is set but is not a file, the tool fails; nothing else is tried.
+2. `PATH`.
+3. Where the installers put it: `%LOCALAPPDATA%\adomap\adomap-cli.exe` (Windows, per-user install), `/Applications/adomap.app/Contents/MacOS/adomap-cli` (macOS), `/usr/bin/adomap-cli` (Linux `.deb` and `.rpm`).
+
+The AppImage and the Windows portable zip are not found on their own: set `ADOMAP_BIN`. The AppImage keeps `adomap-cli` inside the image, so it cannot be used.
+
+## Data
+
+Every tool call runs `adomap-cli snapshot`. Without `refresh`, that prints the data the app fetched last (its cache): no request, no keyring access. With `refresh: true`, `adomap-cli` fetches fresh data from the server with the app's settings, token and TLS settings, through the same read-only allowlist.
+
+`adomap-cli` never writes the app's cache. So:
+
+- A project the app has never refreshed has no cached data: call with `refresh: true`, or refresh it in the app.
+- After `refresh: true`, the server keeps that snapshot in memory for the project (as named in `project`) and answers later calls with it while the app's cache is older. It is never written to disk and is gone when the client stops the server.
+
+Each answer starts with `project`, `fetched_at` (when the data was fetched), `refreshed` (whether this call fetched it), `as_of` (the reference date for "late", "stale" and "current sprint": the newest change in the data, as in the app) and `levels` (the group and card levels used).
+
+## Tools
+
+Every tool takes these optional arguments:
+
+| Argument | Meaning |
+|---|---|
+| `project` | Project name (any case) or id, as tracked in the app. Default: the project the app shows. |
+| `refresh` | Fetch fresh data instead of reading the app's cache. |
+| `card_level` | Level name of the cards, e.g. `Stories`. Dependencies, waves, readiness and sprints are computed between cards. Default: the second visible level of the profile, as the app shows first. |
+| `group_level` | Level name of the groups. Default: the first visible level; with `card_level` alone, the visible level above it. |
+
+The app remembers the levels picked in its toolbar; the package does not see that choice, so pass `card_level` to match it.
+
+Lists are capped by `limit` (default per tool); counts and `more` always cover everything.
+
+| Tool | Arguments | Answers |
+|---|---|---|
+| `get_project_summary` | | Profile, levels with progress, cards (done, in progress, points, ready), blocked, late, card links and cycles, current sprint, forecast, fetch warnings |
+| `get_rollup` | `id`, `include_done`, `limit` | Per group: done/total, points, blocked, open external dependencies, late, sprint span, forecast. With `id`: that item and each direct child |
+| `get_waves` | `cap_unit` (`none`, `cards`, `points`), `cap_limit`, `include_done`, `include_unlinked`, `max_waves`, `limit` | Open cards per wave (wave 1 can start now), ready cards, cycles, cards behind a cycle; with a limit, `ready_in_wave` for cards it deferred |
+| `get_blockers` | `limit` | Blocked items with age, reason and how much open work they hold up; open external dependencies with the cards waiting on them; open cards waiting on open predecessors |
+| `get_attention` | `stale_days` (default 14), `rules`, `limit` | Each attention rule with its hits, or `off` when the profile lacks the data |
+| `get_dependency_chain` | `id` (required), `limit` | Lineage (parents up to the top), item-level links, the card it rolls up to, wave, direct and transitive predecessors and successors |
+| `get_sprint_review` | `sprint` (name or path), `limit` | Committed, done, done late, in progress, blocked, not started, removed (count and points), per group, the items, velocity of finished sprints, planned against the recent average |
+| `search_items` | `query`, `type`, `state`, `open_only`, `limit` | Items whose title holds `query` or whose id matches |
+| `get_item` | `id` (required) | The item's fields, parent, children, links, card, wave, readiness |
+
+Example (`get_blockers` with `card_level: "Stories"`, `limit: 1`, synthetic data, shortened):
+
+```json
+{
+  "project": { "id": "00000000-0000-4000-8000-000000000001", "name": "Atlas" },
+  "fetched_at": "2026-12-19T03:43:51.000Z", "refreshed": false, "as_of": "2026-02-25T10:00:00.000Z",
+  "levels": { "group": "Features", "card": "Stories" },
+  "summary": "4 blocked · 2 open external dependencies · oldest 22 days",
+  "blocked": { "items": [{ "id": 31, "title": "Handle bounced confirmation emails", "type": "User Story",
+    "state": "Blocked", "age_days": 22, "reason": "Mail relay change request pending",
+    "parent": "Email confirmation", "holds_up": 0 }], "more": 3 },
+  "external_dependencies": { "open": [{ "id": 33, "title": "Warehouse service account", "waiting": [{ "id": 24 }],
+    "affects": 2 }], "more_open": 1, "closed": 1 },
+  "waiting_on_predecessors": { "items": [{ "id": 22, "open_predecessors": [{ "id": 21 }] }], "more": 1 }
+}
+```
+
+## Errors
+
+A failed call returns an MCP tool error with one message:
+
+| Message | What to do |
+|---|---|
+| `adomap-cli not found (looked in ...)` | Install the desktop app, or set `ADOMAP_BIN`. |
+| `ADOMAP_BIN is "...", which is not a file` | Fix or unset `ADOMAP_BIN`. |
+| `adomap-cli: <message> [<code>].` | The error `adomap-cli` reported, with its code ([cli.md](cli.md#errors)). For no cached data, it adds: call again with `refresh: true`. |
+| `adomap-cli printed snapshot format N ...` | The app and the package are different versions. Use the package version it names. |
+| `adomap-cli refused its arguments` | Same cause: an app too old or too new for this package. |
+| `No sprint named ...`, `no level named ...`, `Work item N is not in the data ...` | The message lists the valid names. |
+
+## Security
+
+- Read-only. The only program the server starts is `adomap-cli snapshot`, with `--project` and `--refresh`. It writes no file and opens no network connection itself. Every tool is marked `readOnlyHint`.
+- No credential reaches Node. The token, the keyring, TLS and Windows sign-in stay in `adomap-cli`, which never prints a token, an `Authorization` header or a URL with credentials, on stdout or stderr. The server passes on `adomap-cli`'s one-line error.
+- stdout carries only the MCP protocol. The server writes to stderr only for an unexpected internal error.
+
+## Building and testing
+
+The package has its own `package.json` and lock file in `mcp/`; Vite, Vitest, TypeScript, ESLint and Prettier come from the repository root.
+
+```sh
+npm ci && npm ci --prefix mcp
+npm run --prefix mcp check    # lint, typecheck, tests, then the bundle in mcp/dist/
+```
+
+`mcp/dist/adomap-mcp.js` is one ES module with no runtime dependencies (the MCP SDK is bundled), next to `LICENSE` and `THIRD_PARTY_LICENSES.txt`, the licences of the bundled packages. To try it against the mock server, point `ADOMAP_BIN` at a built `adomap-cli` (`cargo build -p adomap --bin adomap-cli`) set up as in [cli.md](cli.md), and run `node mcp/dist/adomap-mcp.js` from an MCP client.
+
+The package's version is the app's: `scripts/check-version.sh` checks `mcp/package.json` and `mcp/package-lock.json`, `scripts/bump-version.sh` sets them. The release workflow publishes it to npm ([release.md](release.md#npm)).
+
+## Not verified
+
+- macOS and Windows: the default locations above, and Node starting `adomap-cli.exe` from a per-user install. Tested on Linux only.
+- A real Azure DevOps Server: tested against the mock server only.
