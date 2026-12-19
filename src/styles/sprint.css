@@ -208,3 +208,40 @@
   stroke: var(--fg);
   stroke-width: 2px;
 }
+.pace-verdict {
+  margin: 0 0 0.6rem;
+  font-size: 0.8125rem;
+}
+.pace-verdict-label {
+  margin-right: 0.15rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  color: var(--accent-fg);
+}
+.pace-verdict-on-track .pace-verdict-label {
+  background: var(--s-completed);
+}
+.pace-verdict-at-risk .pace-verdict-label {
+  background: var(--behind);
+}
+.pace-verdict-late .pace-verdict-label {
+  background: var(--crit);
+}
+.chart-capacity {
+  fill-opacity: 0.22;
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 3;
+}
+.chart-day-mark {
+  stroke: var(--s-completed);
+  stroke-opacity: 0.55;
+}
+.chart-bar-label {
+  fill: var(--fg);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+.chart-bar-label-on {
+  fill: var(--accent-fg);
+}
