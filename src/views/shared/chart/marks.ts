@@ -57,13 +57,14 @@ export function drawLine(
 }
 
 /**
- * The area between `y0` and `y1` over `xs`, filled with `color` at low opacity.
+ * The area between `y0` and `y1` over `xs`, filled with `color` at low opacity (or `opacity`): an
+ * area down to the axis, or a band (a forecast range) between two edges.
  * @public
  */
 export function drawArea(
   g: SVGElement,
   points: readonly { x: number; y0: number; y1: number }[],
-  o: { color: string; curve?: Curve },
+  o: { color: string; curve?: Curve; opacity?: number },
 ): SVGPathElement {
   const d = area<{ x: number; y0: number; y1: number }>()
     .x((p) => p.x)
@@ -71,6 +72,7 @@ export function drawArea(
     .y1((p) => p.y1)
     .curve(CURVES[o.curve ?? 'linear'])(points as { x: number; y0: number; y1: number }[]);
   const path = s('path', { class: 'chart-area', d: d ?? '', fill: o.color });
+  if (o.opacity !== undefined) path.style.fillOpacity = String(o.opacity);
   g.append(path);
   return path;
 }
@@ -139,4 +141,45 @@ export function drawRefLine(
   }
   g.append(ref);
   return ref;
+}
+
+/**
+ * A vertical rule (now, a forecast outcome) at pixel `x`, the plot's `height` tall, with its label
+ * above the plot when `label` is given; `anchor` aligns the label (default `middle`).
+ * @public
+ */
+export function drawVRule(
+  g: SVGElement,
+  o: {
+    x: number;
+    height: number;
+    color: string;
+    label?: string;
+    dashed?: boolean;
+    anchor?: 'start' | 'middle' | 'end';
+  },
+): SVGGElement {
+  const rule = s(
+    'g',
+    { class: 'chart-ref' },
+    s('line', {
+      class: o.dashed === false ? 'chart-ref-line' : 'chart-ref-line chart-dashed',
+      x1: o.x,
+      x2: o.x,
+      y1: 0,
+      y2: o.height,
+      stroke: o.color,
+    }),
+  );
+  if (o.label) {
+    rule.append(
+      s(
+        'text',
+        { class: 'chart-ref-label', x: o.x, y: -6, 'text-anchor': o.anchor ?? 'middle', fill: o.color },
+        o.label,
+      ),
+    );
+  }
+  g.append(rule);
+  return rule;
 }
