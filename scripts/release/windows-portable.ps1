@@ -4,9 +4,9 @@
 $ErrorActionPreference = 'Stop'
 
 $exe = "target/$env:TARGET/release/adomap.exe"
-# Tauri signs every other binary of the crate in place before it packs them, so this is the signed
-# file the installer holds too.
-$cli = "target/$env:TARGET/release/adomap-cli.exe"
+# Built from its own crate by build-cli.sh and signed in place by build.yml before `tauri bundle`, so this is
+# the signed file the installer holds too (bundled through externalBin, src-tauri/tauri.adomap-cli.conf.json).
+$cli = "src-tauri/binaries/adomap-cli-$env:TARGET.exe"
 if ($env:WINDOWS_SIGN -eq 'true') {
   foreach ($f in @($exe, $cli, "release-assets/adomap-windows-$env:ARCH-setup.exe")) {
     $status = (Get-AuthenticodeSignature $f).Status

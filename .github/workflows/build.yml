@@ -74,17 +74,27 @@ jobs:
             Write-Output '::warning::AZURE_SIGNING_ACCOUNT is not set. The Windows packages are not signed.'
           }
 
+      # adomap-cli is its own crate, without Tauri: built here, staged in src-tauri/binaries/, and bundled next to
+      # the app by every `tauri` command below through CLI_CONFIG (externalBin). Before any Azure session.
+      - name: Build adomap-cli
+        shell: bash
+        env:
+          RUST_TARGETS: ${{ inputs.rust_targets }}
+        run: |
+          scripts/release/build-cli.sh "$TARGET" "$RUST_TARGETS"
+          echo "CLI_CONFIG=src-tauri/tauri.adomap-cli.conf.json" >> "$GITHUB_ENV"
+
       # Windows compiles first with no Azure session, then logs in, bundles and signs, and logs out.
       - name: Build
         if: ${{ inputs.os != 'windows' }}
         env:
           # The binary is already stripped by the release profile; linuxdeploy's strip fails on new toolchains.
           NO_STRIP: 'true'
-        run: npm run tauri build -- --target "$TARGET" --bundles "$BUNDLES"
+        run: npm run tauri build -- --target "$TARGET" --bundles "$BUNDLES" --config "$CLI_CONFIG"
       - name: Compile (Windows)
         if: ${{ inputs.os == 'windows' }}
         shell: bash
-        run: npm run tauri build -- --target "$TARGET" --no-bundle
+        run: npm run tauri build -- --target "$TARGET" --no-bundle --config "$CLI_CONFIG"
 
       - name: Windows signing setup
         if: ${{ env.WINDOWS_SIGN == 'true' }}
@@ -107,8 +117,13 @@ jobs:
         if: ${{ inputs.os == 'windows' }}
         shell: bash
         run: |
-          args=(--target "$TARGET" --bundles "$BUNDLES")
-          if [[ -n "${SIGN_CONFIG:-}" ]]; then args+=(--config "$SIGN_CONFIG"); fi
+          args=(--target "$TARGET" --bundles "$BUNDLES" --config "$CLI_CONFIG")
+          if [[ -n "${SIGN_CONFIG:-}" ]]; then
+            args+=(--config "$SIGN_CONFIG")
+            # adomap-cli is not a binary of the app's crate any more: signed here, in place, before the installer
+            # packs it. windows-portable.ps1 checks it and puts the same file in the portable zip.
+            pwsh -NoProfile -File scripts/release/windows-sign-file.ps1 "src-tauri/binaries/adomap-cli-$TARGET.exe"
+          fi
           npm run tauri bundle -- "${args[@]}"
           # Tauri signs the executable it packs, then puts the unsigned one back.
           # The portable zip ships that file, so it is signed here (from pwsh: Git Bash rewrites /fd-style arguments).
