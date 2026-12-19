@@ -130,6 +130,7 @@ fn check_detection(d: &Detection) {
         p.fields.state_change_date,
         field_ref(&sc, "State Change Date")
     );
+    assert_eq!(p.fields.activated_date, field_ref(&sc, "Activated Date"));
     assert_eq!(p.fields.closed_date, field_ref(&sc, "Closed Date"));
     assert_eq!(p.fields.target_date, field_ref(&sc, "Target Date"));
     assert_eq!(p.fields.backlog_rank, field_ref(&sc, "Stack Rank"));

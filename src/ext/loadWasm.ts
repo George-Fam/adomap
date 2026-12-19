@@ -3,6 +3,7 @@ import init, {
   detect_profile,
   fetch_history,
   fetch_snapshot,
+  fill_profile_fields,
   list_presets,
   list_projects,
   list_teams,
@@ -31,5 +32,6 @@ export async function loadBridge(): Promise<WasmBridge> {
     fetch_history,
     list_projects,
     list_teams,
+    fill_profile_fields,
   };
 }

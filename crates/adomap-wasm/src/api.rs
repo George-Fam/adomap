@@ -1,11 +1,15 @@
 //! The entry points behind the `wasm-bindgen` exports, independent of the browser: JSON in,
 //! JSON out, errors as the JSON of an `AppError`. Each calls the same core function as the
 //! desktop app (`discovery::detect`, `discovery::list_projects`, `discovery::list_teams`,
-//! `fetch::fetch_all`, `history::fetch_history`, `presets::builtin`).
+//! `fetch::fetch_all`, `history::fetch_history`, `presets::builtin`, `profile_rules`).
 use adomap_core::azure_devops::{discovery, fetch, history};
+use std::collections::BTreeSet;
+
+use adomap_core::domain::dto::ProfileFill;
 use adomap_core::domain::error::{AppError, ErrorCode};
 use adomap_core::domain::history::{plan, HistoryRequest};
 use adomap_core::domain::profile::Profile;
+use adomap_core::domain::profile_rules::{fill_new_fields, filled_notice, needs_new_fields};
 use adomap_core::domain::settings::{ProjectOverlay, Settings, Target};
 use adomap_core::presets;
 use serde::de::DeserializeOwned;
@@ -110,6 +114,48 @@ pub async fn fetch_snapshot<B: Backend>(
         let profile: Profile = parse(profile_json, "The profile is not valid")?;
         let transport = FetchTransport::new(&target, backend, page)?;
         to_json(&fetch::fetch_all(&transport, &target, &profile, &overlay).await?)
+    }
+    .await
+    .map_err(|e| error_json(&e))
+}
+
+/// Fills the new optional fields `profile_json` has unset (`profile_rules::fill_new_fields`), as
+/// the desktop does on load; returns the `ProfileFill` JSON. `fields_json`: the project's field
+/// references the extension kept for this process (a JSON array), or `null` to read them (one
+/// `GET wit/fields`). Nothing is read while no new field is unset.
+pub async fn fill_profile_fields<B: Backend>(
+    settings_json: &str,
+    profile_json: &str,
+    fields_json: &str,
+    backend: B,
+    page: PageOrigin<'_>,
+) -> Result<String, String> {
+    async {
+        let (target, _) = active_project(settings_json)?;
+        let mut profile: Profile = parse(profile_json, "The profile is not valid")?;
+        let known: Option<BTreeSet<String>> = parse(fields_json, "The field list is not valid")?;
+        let presets = presets::builtin();
+        if !needs_new_fields(&profile, &presets) {
+            return to_json(&ProfileFill {
+                profile: None,
+                notice: None,
+                fields: None,
+            });
+        }
+        let names = match known {
+            Some(names) => names,
+            None => {
+                let transport = FetchTransport::new(&target, backend, page)?;
+                discovery::field_names(&transport).await?
+            }
+        };
+        let filled = fill_new_fields(&mut profile, &presets, &names);
+        let set = !filled.is_empty();
+        to_json(&ProfileFill {
+            profile: set.then_some(profile),
+            notice: set.then(|| filled_notice(&filled)),
+            fields: Some(names.into_iter().collect()),
+        })
     }
     .await
     .map_err(|e| error_json(&e))
