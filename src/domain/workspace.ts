@@ -154,8 +154,12 @@ export function isDependencyItem(it: WorkItem, profile: Profile): boolean {
   return profile.dependency_types.includes(it.item_type);
 }
 
-/** Newest `changed` date in the items, else now. ISO 8601. */
-export function asOfDate(items: readonly WorkItem[], now: Date = new Date()): string {
+/**
+ * The "as of" moment of the date rules, ISO 8601: the fetch time (unix seconds) when known,
+ * else the newest `changed` date in the items, else now.
+ */
+export function asOfDate(items: readonly WorkItem[], fetchedAt: number | null = null, now: Date = new Date()): string {
+  if (fetchedAt !== null && Number.isFinite(fetchedAt)) return new Date(fetchedAt * 1000).toISOString();
   let best: number | null = null;
   for (const it of items) {
     const t = it.changed ? Date.parse(it.changed) : NaN;
