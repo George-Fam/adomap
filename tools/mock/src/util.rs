@@ -118,8 +118,8 @@ fn iso_days(s: &str) -> Option<i64> {
     ))
 }
 
-/// Seconds since the epoch of `YYYY-MM-DDTHH:MM:SS...` (the time part is read as UTC, a zone or
-/// fraction after it is ignored); a bare date counts as midnight.
+/// Seconds since the epoch of `YYYY-MM-DDTHH:MM:SS...` (the time part is read as UTC: a fraction
+/// or zone after it is ignored, so scenario dates must be written in UTC); a bare date counts as midnight.
 pub fn iso_secs(s: &str) -> Option<i64> {
     let days = iso_days(s)?;
     let t = s.get(11..19).unwrap_or("00:00:00");

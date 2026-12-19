@@ -37,7 +37,7 @@ A call waits at most 120 seconds for a cached read and 300 seconds with `refresh
 - A project the app has never refreshed has no cached data: call with `refresh: true`, or refresh it in the app.
 - After `refresh: true`, the server keeps that snapshot in memory for the project (as named in `project`) and answers later calls with it while the app's cache is older. It is never written to disk and is gone when the client stops the server.
 
-Each answer starts with `project`, `fetched_at` (when the data was fetched), `refreshed` (whether this call fetched it), `as_of` (the reference date for "late", "stale" and "current sprint": the newest change in the data, as in the app) and `levels` (the group and card levels used).
+Each answer starts with `project`, `fetched_at` (when the data was fetched), `refreshed` (whether this call fetched it), `as_of` (the reference date for "late", "stale" and "current sprint": the fetch time, or the newest change in the data if that is later, as in the app) and `levels` (the group and card levels used).
 
 ## Tools
 

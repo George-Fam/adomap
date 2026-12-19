@@ -41,7 +41,7 @@ pub struct Options {
     /// so a test driving the binary can check the requests like `MockServer::requests`.
     pub print_requests: bool,
     /// Serve the scenario's dates as written. When unset, every date the mock serves is shifted
-    /// by one whole number of days so that the scenario's newest `changedDate` falls on today
+    /// by one whole number of days so that the scenario's newest `changedDate` falls within the last 24 hours
     /// (see `shift_dates`). `Options::default()` sets it, so tests see the file's literal dates;
     /// the binary clears it unless given `--fixed-dates`.
     pub fixed_dates: bool,
