@@ -2,7 +2,7 @@
 
 `adomap-cli` prints the desktop app's data as JSON. It is for scripts and for the MCP package (`adomap-mcp`), which reads its output. It is a console program: it never opens a window.
 
-It also works without the desktop app, for teams that use only the web extension: see [Without the desktop app](#without-the-desktop-app).
+With `history` it prints the history the Pace panel's charts read. It also works without the desktop app, for teams that use only the web extension: see [Without the desktop app](#without-the-desktop-app).
 
 It ships with the desktop app:
 
@@ -42,7 +42,7 @@ The same files and credentials as the app, so set the app up first:
 - The settings, profiles and cache in the app's data directory (`io.github.adomap` under `$XDG_DATA_HOME` or `~/.local/share` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows).
 - The token from the system keyring, the CA file and the Windows sign-in, as set in the app's settings.
 
-With `--refresh` it sends the same read-only requests as the app's Refresh, through the same allowlist. It never writes to the server.
+With `--refresh` it sends the same read-only requests as the app's Refresh, through the same allowlist; `history` sends those of the app's pace charts. It never writes to the server.
 
 It never changes the app's files, so it is safe while the app runs. It writes nothing else to disk either: no settings, cache or trace of its own. A token saved by adomap 0.3 is read where it is; only the app moves it to its current place. What a refresh fetches is printed, not cached: the app's cache changes only when the app refreshes. A project whose id and process the app has not learnt yet (one added but never refreshed in the app) is looked up again on each `--refresh`.
 
@@ -51,7 +51,7 @@ It reads the keyring only, with two exceptions, both asked for by name:
 - `adomap-cli login` saves a token in the keyring.
 - `adomap-cli logout` deletes the connection's token, and a token of adomap 0.3 the app would still use for it.
 
-Without `--refresh` it reads only the app's files: no keyring, no request.
+`snapshot` without `--refresh` reads only the app's files: no keyring, no request. `history` reads the keyring and asks the server for what the app's cache lacks.
 
 ### The team's shared profile
 
@@ -136,6 +136,35 @@ Common cases:
 | `forbidden` or `auth` from the shared profiles | Give the token the Extension Data (Read) scope. |
 | `server`: the web extension is likely not installed under that id | Check that the extension is installed in the collection, or give its id with `--extension`. |
 | `not_found`: no team named ... | Use a team from the list in the message. |
+
+## `adomap-cli history`
+
+```text
+adomap-cli history --instants <t1,t2,...> [--iteration <path>] [--project <name or id>] [--extension <publisher>.<id>]
+```
+
+The work items of a tracked project as they were at past instants: the data of the Pace panel's charts, through the app's own history use case. The MCP package's pace tools call it.
+
+- `--instants`: UTC instants, `YYYY-MM-DDTHH:MM:SSZ` (fractional seconds are dropped), comma-separated, at most 60. Instants later than now are not fetched: they are listed in `future`.
+- `--iteration`: only the items in this iteration path or below it at each instant (one sprint). Absent: every item of the project's query (the whole backlog).
+- `--project`, `--extension`: as for `snapshot`. The app's settings are needed: there is no `--server` form.
+
+Past instants the app has cached for that project come from its cache. The others are fetched with the app's settings, token and TLS settings, through the same read-only allowlist: "now" always is, so `history` reads the keyring and needs the server. What it fetches is printed, not cached. When no local profile resolves for the project, the team's shared profile is used, as for `snapshot --refresh`.
+
+Output, one JSON object on stdout (`snapshots` shortened):
+
+```json
+{
+  "format": 1,
+  "app_version": "0.4.0",
+  "project": { "id": "00000000-0000-4000-8000-000000000001", "name": "Atlas", "team": "" },
+  "snapshots": [{ "instant": "2026-02-02T00:00:00Z", "past": true, "items": [], "predecessors": [], "dependencies": [] }],
+  "future": [],
+  "warnings": []
+}
+```
+
+`snapshots`, `future` and `warnings` have the shape of the generated TypeScript type `HistoryResult` (`src/api/generated/`). `format` is the same version number as `snapshot`'s. Errors are as for `snapshot`.
 
 ## `adomap-cli login` and `logout`
 

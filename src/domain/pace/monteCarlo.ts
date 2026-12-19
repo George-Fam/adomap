@@ -2,8 +2,8 @@
  * The forecast of the full burndown (#98), pure: a Monte Carlo simulation over past sprint
  * velocities, and the future sprints it lands in. No DOM; unit-tested in `monteCarlo.test.ts`.
  */
-import type { MapColumn } from '../../../domain/mapModel';
-import { columnEnd, columnStart, currentIndex, time } from '../../../domain/sprints';
+import type { MapColumn } from '../mapModel';
+import { columnEnd, columnStart, currentIndex, time } from '../sprints';
 
 const DAY = 86_400_000;
 

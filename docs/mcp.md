@@ -1,8 +1,8 @@
 # adomap-mcp
 
-`adomap-mcp` is a read-only [Model Context Protocol](https://modelcontextprotocol.io) server on stdio. An AI assistant can use it to ask for adomap's computed views of a project: summary, rollup, dependency waves, blockers, attention rules, dependency chains, sprint review, search. Answers are compact JSON: ids, titles, types, states and the computed facts, never the raw work item payload.
+`adomap-mcp` is a read-only [Model Context Protocol](https://modelcontextprotocol.io) server on stdio. An AI assistant can use it to ask for adomap's computed views of a project: summary, rollup, dependency waves, blockers, attention rules, dependency chains, sprint review, the pace charts (burndown, velocity, forecast, cycle time, critical path), search. Answers are compact JSON: ids, titles, types, states and the computed facts, never the raw work item payload.
 
-It is the npm package `adomap-mcp`. The source is in `mcp/`. The analysis is the page's own TypeScript, bundled as it is: `src/domain/` (`mapModel.ts`, `workspace.ts`, `sprints.ts`) and the view models (`views/rollup/model.ts`, `views/waves/schedule.ts`, `views/blockers/model.ts`, `views/attention/model.ts`, `views/sprint/model.ts`). The answers match the desktop app's views for the same data and levels.
+It is the npm package `adomap-mcp`. The source is in `mcp/`. The analysis is the page's own TypeScript, bundled as it is: `src/domain/` (`mapModel.ts`, `workspace.ts`, `sprints.ts`, `sprintReview.ts`, and `pace/`, the calculations of the Pace panel's charts) and the view models (`views/rollup/model.ts`, `views/waves/schedule.ts`, `views/blockers/model.ts`, `views/attention/model.ts`). The answers match the desktop app's views for the same data and levels.
 
 ## Requirements
 
@@ -96,6 +96,8 @@ A call waits at most 120 seconds for a cached read and 300 seconds with `refresh
 - A project the app has never refreshed has no cached data: call with `refresh: true`, or refresh it in the app.
 - After `refresh: true`, the server keeps that snapshot in memory for the project (as named in `project`) and answers later calls with it while the app's cache is older. It is never written to disk and is gone when the client stops the server.
 
+The pace tools that need history (`get_sprint_burndown`, `get_forecast`) also run `adomap-cli history` for the project of that snapshot (by its id), with the instants the app's chart asks for. Past instants the app has cached come from its cache; the others, always "now", are fetched from the server (read-only), so these tools need the token and the server even without `refresh`. A call waits at most 300 seconds for it. The history is not kept between calls.
+
 Each answer starts with `project`, `fetched_at` (when the data was fetched), `refreshed` (whether this call fetched it), `as_of` (the reference date for "late", "stale" and "current sprint": the fetch time, or the newest change in the data if that is later, as in the app) and `levels` (the group and card levels used).
 
 ## Tools
@@ -113,6 +115,8 @@ The app remembers the levels picked in its toolbar; the package does not see tha
 
 Lists are capped by `limit` (default per tool); counts and `more` always cover everything.
 
+The pace tools compute what the Sprint view's Pace panel draws, with the same code (`src/domain/pace/`) and no filter: every card counts. `sprint` is a name or iteration path (default: the current sprint, else the last started). Each pace tool answers with a one-line `summary` in plain English; when its chart would show a note instead (no points field, no dates, too few finished sprints), the answer has that `note` and no numbers.
+
 | Tool | Arguments | Answers |
 |---|---|---|
 | `get_project_summary` | | Profile, levels with progress, cards (done, in progress, points, ready), blocked, late, card links and cycles, current sprint, forecast, fetch warnings |
@@ -122,6 +126,11 @@ Lists are capped by `limit` (default per tool); counts and `more` always cover e
 | `get_attention` | `stale_days` (default 14), `rules`, `limit` | Each attention rule with its hits, or `off` when the profile lacks the data |
 | `get_dependency_chain` | `id` (required), `limit` | Lineage (parents up to the top), item-level links, the card it rolls up to, wave, direct and transitive predecessors and successors |
 | `get_sprint_review` | `sprint` (name or path), `limit` | Committed, done, done late, in progress, blocked, not started, removed (count and points), per group, the items, velocity of finished sprints, planned against the recent average |
+| `get_sprint_burndown` | `sprint`, `days_mode` (`all`, `working`) | Per day: ready, in progress and blocked-or-waiting points, remaining, the ideal line, `non_working` days (or, with `working`, `non_working_after` folded into the day before), `so_far` for the working day still running, `reached: false` for days to come, the ids completed, added or newly blocked or waiting |
+| `get_velocity` | `sprint`, `last` (default 8) | Points (or items) done in each of the last finished sprints, the running sprint so far, the average of the last 3 finished before `sprint` |
+| `get_forecast` | `sprint` | Remaining points of the whole backlog at each of the last 8 sprint starts and now, the velocities drawn from, `runs` and `seed`, `done_50` and `done_85` (sprint, last day, whether extrapolated), the median and 15% to 85% range after each forecast sprint |
+| `get_cycle_time` | `sprint`, `limit` | `unit` (`days`, or `working days` with a team calendar), finished items of the last 6 sprints with their cycle time, the 85th percentile and median; items in progress with their age, `above_percentile` flags |
+| `get_critical_path` | `sprint` | The longest open dependency chain of the sprint (most points) with each item's estimate, the estimate's basis (median cycle time, else pace), days left, `verdict` (`on-track`, `at-risk`, `late`) and its reason |
 | `search_items` | `query`, `type`, `state`, `open_only`, `limit` | Items whose title holds `query` or whose id matches |
 | `get_item` | `id` (required) | The item's fields, parent, children, links, card, wave, readiness |
 
@@ -152,14 +161,14 @@ A failed call returns an MCP tool error with one message:
 | `ADOMAP_BIN is "...", which is not a file` | Fix or unset `ADOMAP_BIN`. |
 | `adomap-cli: <message> [<code>].` | The error `adomap-cli` reported, with its code ([cli.md](cli.md#errors)). For no cached data, it adds: call again with `refresh: true`. |
 | `adomap-cli printed snapshot format N ...` | The app and the package are different versions. Use the package version it names. |
-| `adomap-cli refused its arguments` | Same cause: an app too old or too new for this package. |
+| `adomap-cli refused its arguments` | Same cause: an app too old or too new for this package (for the pace tools: an app without `adomap-cli history`). |
 | `adomap-cli did not finish within N s` | With `refresh: true`: refresh the project in the app, then call without `refresh`. |
 | `No sprint named ...`, `no level named ...`, `Work item N is not in the data ...` | The message lists the valid names. |
 | `Input validation error: ...` | An argument of the wrong type or range, a missing `id`, or an unknown argument. Checked before `adomap-cli` runs. |
 
 ## Security
 
-- Read-only. The only program the server starts is `adomap-cli snapshot`, with `--project=<name>` (one argument, so a name starting with `-` works) and `--refresh`. It writes no file and opens no network connection itself. Every tool is marked `readOnlyHint`.
+- Read-only. The only program the server starts is `adomap-cli`: `snapshot`, with `--project=<name>` (one argument, so a name starting with `-` works) and `--refresh`; and for the pace tools `history`, with `--project=<id>`, `--instants=<instants>` and `--iteration=<path>`. It writes no file and opens no network connection itself. Every tool is marked `readOnlyHint`.
 - No credential reaches Node. The token, the keyring, TLS and Windows sign-in stay in `adomap-cli`, which never prints a token, an `Authorization` header or a URL with credentials, on stdout or stderr. The server passes on `adomap-cli`'s one-line error.
 - stdout carries only the MCP protocol. The server writes to stderr only for an unexpected internal error.
 

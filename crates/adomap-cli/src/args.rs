@@ -4,6 +4,8 @@ use std::ffi::OsString;
 pub const USAGE: &str = "\
 usage: adomap-cli snapshot [--project <name or id>] [--refresh] [--team <name>]
                            [--extension <publisher>.<id>] [<connection>]
+       adomap-cli history --instants <t1,t2,...> [--iteration <path>] [--project <name or id>]
+                          [--extension <publisher>.<id>]
        adomap-cli login [--project <name or id>] [<connection>]
        adomap-cli logout [<connection>]
        adomap-cli --help | --version
@@ -11,6 +13,10 @@ usage: adomap-cli snapshot [--project <name or id>] [--refresh] [--team <name>]
 Commands:
   snapshot   Print a project's data as JSON on stdout, from the adomap desktop app's
              settings, profiles and cache. Read-only: changes no file and no server data.
+  history    Print a project's work items as they were at past instants (the pace charts'
+             history), as JSON on stdout. Past instants the app cached are read from its
+             cache; the others are fetched with the app's settings and token (read-only),
+             not cached.
   login      Read a personal access token from stdin, check it with one read-only
              request, and save it in the system keyring (the only thing adomap-cli writes).
              Token scopes: Work Items (Read); also Extension Data (Read) to use the
@@ -23,6 +29,9 @@ Options:
   --team <name>            With --refresh: that team's area paths and sprints, parents shown
                            as context; --team \"\" for the whole project. Absent: the team saved
                            in the app (with --server: the whole project).
+  --instants <t1,t2,...>   history: UTC instants, YYYY-MM-DDTHH:MM:SSZ, comma-separated (at most 60).
+  --iteration <path>       history: only items in this iteration path or below it (one sprint).
+                           Absent: every item of the project's query (the whole backlog).
   --extension <pub>.<id>   The web extension whose shared profiles are read when no local
                            profile applies (default: GeorgeFam.ado-map).
   -h, --help               Show this help.
@@ -37,6 +46,7 @@ Connection, without the desktop app (the app's settings are then not read):
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Snapshot(SnapshotArgs),
+    History(HistoryArgs),
     Login(LoginArgs),
     Logout(ConnectionArgs),
     Help,
@@ -71,6 +81,19 @@ pub struct SnapshotArgs {
     pub extension: Option<String>,
 }
 
+/// `history`: the app's history request (`HistoryRequest`) for a tracked project.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HistoryArgs {
+    /// Name or id of a tracked project; `None` for the active one.
+    pub project: Option<String>,
+    /// The instants as given, in order; checked by the service (`history::plan`).
+    pub instants: Vec<String>,
+    /// Iteration path; `None` for the whole backlog.
+    pub iteration: Option<String>,
+    /// `publisher.id` of the web extension, `None` for the published one.
+    pub extension: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LoginArgs {
     /// Project the token is checked on; `None`: the app's active project, else the collection.
@@ -87,6 +110,8 @@ struct Values {
     ca_file: Option<String>,
     team: Option<String>,
     extension: Option<String>,
+    instants: Option<String>,
+    iteration: Option<String>,
     refresh: bool,
 }
 
@@ -134,6 +159,8 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             "--team",
             "--extension",
         ],
+        // Desktop settings only: the history of a project tracked in the app.
+        Some("history") => &["--project", "--instants", "--iteration", "--extension"],
         Some("login") => &["--project", "--server", "--collection", "--ca-file"],
         // The same connection options as the other commands; `--ca-file` is not needed.
         Some("logout") => &["--server", "--collection", "--ca-file"],
@@ -178,6 +205,8 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             "--collection" => &mut v.collection,
             "--team" => &mut v.team,
             "--extension" => &mut v.extension,
+            "--instants" => &mut v.instants,
+            "--iteration" => &mut v.iteration,
             _ => &mut v.ca_file,
         };
         if slot.is_some() {
@@ -212,6 +241,25 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                 refresh: v.refresh,
                 connection,
                 team: v.team,
+                extension: v.extension,
+            })
+        }
+        Some("history") => {
+            let instants: Vec<String> = v
+                .instants
+                .ok_or("history needs --instants")?
+                .split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+                .collect();
+            if instants.is_empty() {
+                return Err("--instants needs a value".into());
+            }
+            Command::History(HistoryArgs {
+                project: v.project,
+                instants,
+                iteration: v.iteration,
                 extension: v.extension,
             })
         }
@@ -298,6 +346,38 @@ mod tests {
                 ),
             }))
         );
+    }
+
+    #[test]
+    fn parses_history() {
+        assert_eq!(
+            p(&[
+                "history",
+                "--instants",
+                "2026-01-05T00:00:00Z, 2026-01-06T00:00:00Z",
+                "--iteration=Atlas\\Sprint 1",
+                "--project=-x"
+            ]),
+            Ok(Command::History(HistoryArgs {
+                project: Some("-x".into()),
+                instants: vec!["2026-01-05T00:00:00Z".into(), "2026-01-06T00:00:00Z".into()],
+                iteration: Some("Atlas\\Sprint 1".into()),
+                extension: None,
+            }))
+        );
+        assert!(p(&["history"]).is_err());
+        assert!(p(&["history", "--instants", ","]).is_err());
+        assert!(p(&["history", "--instants=2026-01-05T00:00:00Z", "--iteration="]).is_err());
+        assert!(p(&["history", "--instants=2026-01-05T00:00:00Z", "--refresh"]).is_err());
+        assert!(p(&[
+            "history",
+            "--instants=2026-01-05T00:00:00Z",
+            "--server",
+            "https://x.example.com",
+            "--collection",
+            "C"
+        ])
+        .is_err());
     }
 
     #[test]

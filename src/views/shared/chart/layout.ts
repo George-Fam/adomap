@@ -5,6 +5,8 @@
 import { scaleBand, scaleLinear, scaleTime, type ScaleBand, type ScaleLinear, type ScaleTime } from 'd3-scale';
 import { timeDay } from 'd3-time';
 
+export { formatNumber } from '../../../domain/pace/stats';
+
 /**
  * Series colours, as CSS values from the app's palette, so both themes follow. Meaning first: pass
  * `var(--s-completed)` and friends when a series is a state; these are for series with none.
@@ -51,21 +53,6 @@ export function dayTicks(start: Date, end: Date, max: number): Date[] {
   const days = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000));
   const step = Math.max(1, Math.ceil((days + 1) / Math.max(1, max)));
   return timeDay.every(step)?.range(start, new Date(end.getTime() + 1)) ?? [];
-}
-
-export function formatNumber(n: number): string {
-  return Number.isInteger(n) ? String(n) : n.toFixed(1);
-}
-
-/**
- * The `p`-th percentile (0-100) of `values` by the nearest-rank method: the smallest value that
- * at least `p` percent of the values do not exceed. Null for no values.
- */
-export function percentile(values: readonly number[], p: number): number | null {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const rank = Math.min(sorted.length, Math.max(1, Math.ceil((p / 100) * sorted.length)));
-  return sorted[rank - 1] ?? null;
 }
 
 export interface BarRow {

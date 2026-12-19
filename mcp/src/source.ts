@@ -1,3 +1,5 @@
+import type { HistoryRequest } from '../../src/api/generated/HistoryRequest';
+import type { HistoryResult } from '../../src/api/generated/HistoryResult';
 import type { SnapshotDoc, SnapshotRequest } from './cli';
 import { ToolError } from './cli';
 
@@ -48,5 +50,40 @@ export function rememberRefreshes(load: Loader): Loader {
       if (mine) return asKept(mine);
       throw e;
     }
+  };
+}
+
+/** `adomap-cli history` for a project (its id). */
+export type HistoryLoader = (project: string, req: HistoryRequest) => Promise<HistoryResult>;
+
+/**
+ * The history of one project for one tool call: each request runs adomap-cli once, however many
+ * times the tool and its chart ask for it (as the Sprint view's `sharedHistory`). The project is
+ * named by its id; when the app does not track that id (a GUID only a `refresh: true` learnt, while
+ * the app still has the project's provisional id), by its name.
+ */
+export function historyOf(
+  load: HistoryLoader,
+  project: SnapshotDoc['project'],
+): (req: HistoryRequest) => Promise<HistoryResult> {
+  const answers = new Map<string, Promise<HistoryResult>>();
+  const byIdOrName = async (req: HistoryRequest): Promise<HistoryResult> => {
+    try {
+      return await load(project.id, req);
+    } catch (e) {
+      const untracked =
+        e instanceof ToolError && e.message.includes('[not_found]') && /no tracked project/i.test(e.message);
+      if (!untracked || project.name === project.id) throw e;
+      return load(project.name, req);
+    }
+  };
+  return (req) => {
+    const key = JSON.stringify([req.iteration, req.instants]);
+    let answer = answers.get(key);
+    if (!answer) {
+      answer = byIdOrName(req);
+      answers.set(key, answer);
+    }
+    return answer;
   };
 }

@@ -11,6 +11,9 @@
 //! `--collection`) each time: the CLI keeps no settings file of its own. A project no local
 //! profile resolves uses the team's shared profile from the web extension (`shared.rs`).
 //!
+//! `history` runs the app's history use case (`AppService::history`, the pace charts' data) on
+//! the same read-only stores: past instants from the app's cache, the others fetched.
+//!
 //! Output: JSON on stdout (`output.rs`). Errors: one line on stderr, exit code 1 (2 for a usage
 //! error). No token, `Authorization` header or URL with credentials is ever printed.
 mod args;
@@ -24,6 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use adomap_app::domain::error::{AppError, ErrorCode};
+use adomap_app::domain::history::HistoryRequest;
 use adomap_app::domain::profile::Profile;
 use adomap_app::domain::secret::Secret;
 use adomap_app::domain::settings::{
@@ -45,8 +49,8 @@ use adomap_app::services::ports::{
 };
 
 use adomap_core::azure_devops::extension_data::{ExtensionId, SharedProfiles};
-use args::{CliConnection, Command, ConnectionArgs, LoginArgs, SnapshotArgs, USAGE};
-use output::{ProjectRef, SnapshotOutput, FORMAT};
+use args::{CliConnection, Command, ConnectionArgs, HistoryArgs, LoginArgs, SnapshotArgs, USAGE};
+use output::{HistoryOutput, ProjectRef, SnapshotOutput, FORMAT};
 use store::{ReadOnlySecrets, SelectedProject};
 
 /// The app's use cases over its own adapters, the keyring read only (`ReadOnlySecrets`) and the
@@ -77,6 +81,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::Snapshot(a)) => done(snapshot(&a).and_then(|json| print_out(&json))),
+        Ok(Command::History(a)) => done(history(&a).and_then(|json| print_out(&json))),
         Ok(Command::Login(a)) => done(login(&a)),
         Ok(Command::Logout(a)) => done(logout(&a)),
     }
@@ -258,6 +263,58 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
         })?;
     }
     render(&store, a.refresh)
+}
+
+/// `history`: the app's history use case for the selected project, over the same read-only
+/// stores as `snapshot --refresh`: past instants the app cached come from its cache, the others
+/// are fetched (read-only allowlist) and kept in memory only. As for a refresh, a project no
+/// local profile resolves uses the team's shared profile.
+fn history(a: &HistoryArgs) -> Result<String, AppError> {
+    let extension = match &a.extension {
+        Some(text) => ExtensionId::parse(text)?,
+        None => ExtensionId::default(),
+    };
+    let (files, settings) = desktop_settings()?;
+    let selected = match &a.project {
+        None => None,
+        Some(wanted) => Some(find_project(&settings, wanted)?.id.clone()),
+    };
+    let store = SelectedProject::new(files.clone(), selected);
+    let legacy = files.migrated_from_v1();
+    let service: Cli = AppService::new(
+        AzureDevOpsSource,
+        DefaultAuthFactory,
+        ReadOnlySecrets::new(KeyringSecretStore),
+        store.clone(),
+        BuiltinPresets,
+    )
+    .with_migrated_projects(&legacy);
+    let request = HistoryRequest {
+        instants: a.instants.clone(),
+        iteration: a.iteration.clone(),
+    };
+    let result = block_on(async {
+        shared_fallback(&store, &extension).await?;
+        service.history(request).await
+    })?;
+    let settings = SettingsStore::load(&store).ok_or_else(|| {
+        AppError::new(ErrorCode::InvalidInput, "Settings are not configured yet.")
+    })?;
+    let project = settings
+        .active()
+        .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "No project is selected yet."))?;
+    let out = HistoryOutput {
+        format: FORMAT,
+        app_version: env!("CARGO_PKG_VERSION"),
+        project: ProjectRef {
+            id: &project.id,
+            name: &project.name,
+            team: &project.team,
+        },
+        result: &result,
+    };
+    serde_json::to_string(&out)
+        .map_err(|e| AppError::new(ErrorCode::Unexpected, format!("Cannot write the JSON: {e}")))
 }
 
 /// The app's file store and its settings.

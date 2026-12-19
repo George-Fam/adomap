@@ -1,4 +1,4 @@
-import { currentIndex } from '../../../domain/sprints';
+import { velocityData, type VelocityEntry as Entry } from '../../../domain/pace/velocity';
 import { h } from '../../shared/dom';
 import { axisBottom, axisLeft } from '../../shared/chart/axes';
 import { mountChart } from '../../shared/chart/frame';
@@ -6,49 +6,10 @@ import { bandScale, barsLayout, formatNumber, linearScale } from '../../shared/c
 import { drawBars, drawRefLine } from '../../shared/chart/marks';
 import { s } from '../../shared/chart/svg';
 import type { Tip } from '../../shared/chart/tooltip';
-import { recentAverage, sprintIndices, summarize, velocities, type Summary } from '../model';
-import type { PaceChart, PaceContext } from './types';
-
-/** How many finished sprints the chart shows at most. */
-const LAST = 8;
+import { paceInput, type PaceChart } from './types';
 
 const DONE = 'var(--s-completed)';
 const AVERAGE = 'var(--accent)';
-
-interface Entry {
-  index: number;
-  name: string;
-  value: number;
-  running: boolean;
-}
-
-interface Data {
-  entries: Entry[];
-  /** Mean of the last 3 sprints finished before the selected one, as the Sprint view's plan line computes it. */
-  average: { value: number; n: number } | null;
-}
-
-/** The finished sprints (last `LAST`) and the running one, in column order, from the Sprint view's own model. */
-function entries(ctx: PaceContext): Data {
-  const { model, profile, asOf } = ctx.view;
-  const perSprint = new Map<number, Summary>();
-  for (const i of sprintIndices(model.columns)) {
-    const items = model.groups.flatMap((g) => g.cells[i] ?? []).filter((it) => ctx.visible(it.id));
-    perSprint.set(i, summarize(items, model.columns[i]?.finish ?? null, profile));
-  }
-  const all = velocities(model.columns, perSprint, asOf, ctx.sprint, ctx.usePoints);
-  const before = all.filter((v) => v.index < ctx.sprint).map((v) => v.value);
-  const value = recentAverage(before);
-  const average = value === null ? null : { value, n: Math.min(3, before.length) };
-  const done = all.slice(-LAST).map((v): Entry => ({ ...v, running: false }));
-  const now = currentIndex(model.columns, asOf);
-  const col = model.columns[now];
-  if (col?.path != null && !done.some((d) => d.index === now)) {
-    const d = perSprint.get(now)?.done;
-    done.push({ index: now, name: col.name, value: d ? (ctx.usePoints ? d.points : d.count) : 0, running: true });
-  }
-  return { entries: done, average };
-}
 
 function note(host: HTMLElement, text: string): { destroy(): void } {
   const p = h('p', { class: 'sprint-muted pace-note' }, text);
@@ -61,7 +22,7 @@ export const velocity: PaceChart = {
   title: 'Velocity',
   render(host, ctx) {
     if (!ctx.usePoints) return note(host, 'Velocity needs story points; this profile has no points field.');
-    const { entries: data, average: avg } = entries(ctx);
+    const { entries: data, average: avg } = velocityData(paceInput(ctx));
     const finished = data.filter((d) => !d.running);
     if (data.length === 0) return note(host, 'No finished sprints yet.');
     const fmt = formatNumber;

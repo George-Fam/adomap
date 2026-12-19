@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { MapColumn } from '../../../domain/mapModel';
+import type { MapColumn } from '../mapModel';
 import { futureSprints, simulate } from './monteCarlo';
 
 describe('simulate', () => {
