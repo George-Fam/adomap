@@ -1,9 +1,18 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { workItem } from '../../testing/workItem';
 import type { MapColumn } from '../../domain/mapModel';
-import { currentColumn, runRules, ruleDoneLate, ruleMismatch, ruleNext, ruleStale, type AttentionInput } from './model';
+import {
+  currentColumn,
+  runRules,
+  ruleDoneLate,
+  ruleLateTarget,
+  ruleMismatch,
+  ruleNext,
+  ruleStale,
+  type AttentionInput,
+} from './model';
 
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');
@@ -97,5 +106,34 @@ describe('attention rules', () => {
       input([item(1)], { columns: [{ path: null, name: 'Unplanned', start: null, finish: null }] }),
     );
     expect(noDates.find((r) => r.key === 'carryOver')?.off).not.toBeNull();
+  });
+});
+
+describe('late target in the user zone', () => {
+  const late = (target: string, asOf: string): string[] =>
+    ruleLateTarget(input([item(1, { target })], { asOf })).map((h) => h.detail);
+  const local = (y: number, mo: number, d: number, h: number, mi: number): string =>
+    new Date(y, mo - 1, d, h, mi).toISOString();
+
+  afterEach(() => vi.stubEnv('TZ', 'UTC'));
+
+  it.each(['America/Los_Angeles', 'Asia/Tokyo'])('flags a target only once its day is over in %s', (tz) => {
+    vi.stubEnv('TZ', tz);
+    const target = '2026-01-15T00:00:00Z';
+    expect(late(target, local(2026, 1, 15, 23, 30))).toEqual([]);
+    expect(late(target, local(2026, 1, 16, 0, 30))).toEqual(['target passed 1 day ago']);
+  });
+
+  it('reads a target set as local midnight in Europe/Paris', () => {
+    vi.stubEnv('TZ', 'Europe/Paris');
+    const target = '2026-01-14T23:00:00Z';
+    expect(late(target, local(2026, 1, 15, 23, 30))).toEqual([]);
+    expect(late(target, local(2026, 1, 16, 0, 30))).toEqual(['target passed 1 day ago']);
+  });
+
+  it('counts whole calendar days across DST changes', () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    expect(late('2026-03-07T00:00:00Z', local(2026, 3, 9, 0, 30))).toEqual(['target passed 2 days ago']);
+    expect(late('2026-10-31T00:00:00Z', local(2026, 11, 1, 23, 30))).toEqual(['target passed 1 day ago']);
   });
 });

@@ -14,18 +14,43 @@ export function hasDates(c: MapColumn): boolean {
   return c.path !== null && columnStart(c) !== null && columnEnd(c) !== null;
 }
 
-const DATE_PART = /^(\d{4})-(\d{2})-(\d{2})/;
+/** Exactly midnight UTC, or a bare date: how iteration dates arrive, and how a date is meant. */
+const UTC_MIDNIGHT = /^(\d{4})-(\d{2})-(\d{2})(?:T00:00:00(?:\.0+)?(?:Z|\+00:00))?$/;
+
+/** A calendar date; `m` is 1-12. */
+export interface CalendarDate {
+  y: number;
+  m: number;
+  d: number;
+}
 
 /**
- * Local midnight that starts the date part of `iso`, plus `days`. The date is taken as written
- * (`2026-01-15T00:00:00Z` is 15 January, never converted), then read as a day in the user's own
- * time zone. Without a date part, the instant itself plus `days` days. Null when absent or invalid.
+ * The calendar date of `iso`. At exactly midnight UTC (or a bare date) the date part as written:
+ * `2026-01-15T00:00:00Z` is 15 January, never converted. Any other instant (a target date a user
+ * set as their local midnight, say `2026-01-14T23:00:00Z` for 15 January in UTC+1) is the date in
+ * the user's own time zone. Null when absent or invalid.
  */
-function localDay(iso: string | null | undefined, days: number): number | null {
+export function localDate(iso: string | null | undefined): CalendarDate | null {
   const t = time(iso);
   if (t === null) return null;
-  const m = DATE_PART.exec(iso as string);
-  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days).getTime() : t + days * DAY;
+  const m = UTC_MIDNIGHT.exec(iso as string);
+  if (m) return { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) };
+  const d = new Date(t);
+  return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() };
+}
+
+/** Local midnight that starts the calendar date of `iso` (see `localDate`), plus `days`. */
+function localDay(iso: string | null | undefined, days: number): number | null {
+  const c = localDate(iso);
+  return c === null ? null : new Date(c.y, c.m - 1, c.d + days).getTime();
+}
+
+/** Whole calendar days from the local date of `from` to the local date of `to`, across DST changes. */
+export function calendarDays(from: number, to: number): number {
+  const a = new Date(from);
+  const b = new Date(to);
+  const utc = (d: Date): number => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  return Math.round((utc(b) - utc(a)) / DAY);
 }
 
 /** Start of the local day of a date such as a target date, or null when absent or invalid. */

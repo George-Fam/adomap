@@ -20,18 +20,31 @@ export interface RoadmapCard {
   target: { column: number; frac: number; late: boolean } | null;
 }
 
-/** Column containing `iso` by dates and the position in it; null when no column has dates around it. */
+/**
+ * Column holding the target date and the 0..1 position in it. Before the first dated column: its
+ * start. After the last: its end. In a gap: the nearer edge. Null when no column has dates.
+ */
 export function targetPlace(iso: string, columns: readonly MapColumn[]): { column: number; frac: number } | null {
   const t = localDayStart(iso);
   if (t === null) return null;
-  for (let i = 0; i < columns.length; i++) {
-    const c = columns[i];
-    const s = c ? columnStart(c) : null;
-    const end = c ? columnEnd(c) : null;
-    if (s === null || end === null) continue;
-    if (t >= s && t < end) return { column: i, frac: end > s ? (t - s) / (end - s) : 0 };
+  const dated: { i: number; s: number; end: number }[] = [];
+  columns.forEach((c, i) => {
+    const s = columnStart(c);
+    const end = columnEnd(c);
+    if (s !== null && end !== null) dated.push({ i, s, end });
+  });
+  dated.sort((a, b) => a.s - b.s);
+  const first = dated[0];
+  const last = dated[dated.length - 1];
+  if (!first || !last) return null;
+  if (t < first.s) return { column: first.i, frac: 0 };
+  let prev = first;
+  for (const c of dated) {
+    if (t >= c.s && t < c.end) return { column: c.i, frac: c.end > c.s ? (t - c.s) / (c.end - c.s) : 0 };
+    if (t >= c.end) prev = c;
+    else if (t < c.s) return t - prev.end <= c.s - t ? { column: prev.i, frac: 1 } : { column: c.i, frac: 0 };
   }
-  return null;
+  return { column: last.i, frac: 1 };
 }
 
 export function computeCard(
@@ -79,7 +92,7 @@ export function computeCard(
     const place = targetPlace(card.target, columns);
     target = place
       ? { ...place, late }
-      : Number.isNaN(Date.parse(card.target))
+      : localDayStart(card.target) === null
         ? null
         : { column: columns.length - 1, frac: 1, late };
   }

@@ -45,12 +45,19 @@ describe('roadmap model', () => {
     expect(r.openDeps).toBe(1);
     expect(r.pct).toBeCloseTo(0.75);
   });
-  it('places the target by dates and falls back to the end', () => {
+  it('places the target by dates and clamps outside the sprints', () => {
     expect(targetPlace('2026-01-20T00:00:00Z', cols)?.column).toBe(1);
-    expect(targetPlace('2027-01-01T00:00:00Z', cols)).toBeNull();
+    expect(targetPlace('2027-01-01T00:00:00Z', cols)).toEqual({ column: 1, frac: 1 });
+    expect(targetPlace('2025-06-01T00:00:00Z', cols)).toEqual({ column: 0, frac: 0 });
     const card = item(1, { target: '2027-01-01T00:00:00Z' });
     const r = computeCard(card, childrenIndex([card]), cols, profile, '2026-01-10T00:00:00Z');
-    expect(r.target).toEqual({ column: 2, frac: 1, late: false });
+    expect(r.target).toEqual({ column: 1, frac: 1, late: false });
+    const gap: MapColumn[] = [
+      { path: 'P\\S1', name: 'S1', start: '2026-01-01T00:00:00Z', finish: '2026-01-10T00:00:00Z' },
+      { path: 'P\\S2', name: 'S2', start: '2026-02-01T00:00:00Z', finish: '2026-02-10T00:00:00Z' },
+    ];
+    expect(targetPlace('2026-01-15T00:00:00Z', gap)).toEqual({ column: 0, frac: 1 });
+    expect(targetPlace('2026-01-28T00:00:00Z', gap)).toEqual({ column: 1, frac: 0 });
   });
   it('classifies columns', () => {
     expect(columnTiming(cols, 0, '2026-01-20T00:00:00Z')).toBe('past');

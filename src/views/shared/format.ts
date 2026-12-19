@@ -1,17 +1,23 @@
 /** Text formatting shared by the views. */
+import { localDate } from '../../domain/sprints';
 
-/** "12 Mar" for the date part of `iso` as written, or '' when `iso` is missing or invalid. */
+/** "12 Mar" for the calendar date of `iso` (see `localDate`), or '' when `iso` is missing or invalid. */
 export function shortDate(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  const d = m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) : new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const c = localDate(iso);
+  if (c === null) return '';
+  return new Date(Date.UTC(c.y, c.m - 1, c.d)).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
 }
 
-/** The date part (`YYYY-MM-DD`) of an ISO 8601 string, or `fallback` when it is missing. */
+/** The calendar date (`YYYY-MM-DD`, see `localDate`) of an ISO 8601 string, or `fallback` when it is missing. */
 export function isoDay(iso: string | null | undefined, fallback = ''): string {
-  return iso ? iso.slice(0, 10) : fallback;
+  const c = localDate(iso);
+  if (c === null) return iso ? iso.slice(0, 10) : fallback;
+  const p = (n: number, w: number): string => String(n).padStart(w, '0');
+  return `${p(c.y, 4)}-${p(c.m, 2)}-${p(c.d, 2)}`;
 }
 
 /** "1 card", "2 cards". */

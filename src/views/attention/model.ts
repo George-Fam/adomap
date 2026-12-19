@@ -1,8 +1,18 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, type MapColumn } from '../../domain/mapModel';
-import { columnEnd, columnStart, hasDates, currentIndex, isFinished, localDayEnd, time } from '../../domain/sprints';
+import {
+  calendarDays,
+  columnEnd,
+  columnStart,
+  hasDates,
+  currentIndex,
+  isFinished,
+  localDayEnd,
+  time,
+} from '../../domain/sprints';
 import { daysSince, descendants, isBlocked, isDone, isInProgress, isLate } from '../../domain/workspace';
+import { plural } from '../shared/format';
 
 /** What the rules need, free of the DOM and of the map model. */
 export interface AttentionInput {
@@ -111,8 +121,8 @@ export function ruleDoneLate(inp: AttentionInput): Hit[] {
     const closed = time(it.closed);
     const end = col ? columnEnd(col) : null;
     if (col && closed !== null && end !== null && closed >= end) {
-      const days = Math.max(1, Math.ceil((closed - end) / 86_400_000));
-      out.push({ id: it.id, detail: `closed ${days} day${days === 1 ? '' : 's'} after ${col.name}`, card: false });
+      const days = calendarDays(end - 1, closed);
+      out.push({ id: it.id, detail: `closed ${plural(days, 'day')} after ${col.name}`, card: false });
     }
   }
   return out;
@@ -162,9 +172,9 @@ export function ruleLateTarget(inp: AttentionInput): Hit[] {
   for (const it of inp.items) {
     const end = localDayEnd(it.target);
     if (end === null || !isLate(it, inp.asOf)) continue;
-    // Whole local days since the target day ended: 1 on the day after the target.
-    const d = Math.floor((Date.parse(inp.asOf) - end) / 86_400_000) + 1;
-    out.push({ id: it.id, detail: `target passed ${d} days ago`, card: false });
+    // Whole calendar days since the target day: 1 on the day after it.
+    const d = calendarDays(end - 1, Date.parse(inp.asOf));
+    out.push({ id: it.id, detail: `target passed ${plural(d, 'day')} ago`, card: false });
   }
   return out;
 }
