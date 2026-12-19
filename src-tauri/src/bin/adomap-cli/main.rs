@@ -4,7 +4,7 @@
 //! process reads its stdout on Windows too. It composes the app's own adapters and use cases
 //! (`adomap_lib`): the same data directory, settings, profiles, cache, keyring entry, TLS and
 //! CA settings, Windows sign-in and read-only allowlist. It never shows a window, and never
-//! writes a local file: the app may be running (`store.rs`).
+//! writes a local file or the keyring: the app may be running (`store.rs`).
 //!
 //! Output: JSON on stdout (`output.rs`). Errors: one line on stderr, exit code 1 (2 for a usage
 //! error). No token, `Authorization` header or URL with credentials is ever printed.
@@ -29,14 +29,14 @@ use adomap_lib::services::ports::{CacheStore, ProfileStore, SettingsStore};
 
 use args::{Command, SnapshotArgs, USAGE};
 use output::{ProjectRef, SnapshotOutput, FORMAT};
-use store::SelectedProject;
+use store::{ReadOnlySecrets, SelectedProject};
 
-/// The app's use cases over its own adapters, the files read only, with the selected project
-/// active (`SelectedProject`).
+/// The app's use cases over its own adapters, the keyring read only (`ReadOnlySecrets`) and the
+/// files read only, with the selected project active (`SelectedProject`).
 type Cli = AppService<
     AzureDevOpsSource,
     DefaultAuthFactory,
-    KeyringSecretStore,
+    ReadOnlySecrets<KeyringSecretStore>,
     SelectedProject,
     BuiltinPresets,
 >;
@@ -184,8 +184,9 @@ fn no_settings(dir: &Path) -> AppError {
 }
 
 /// `snapshot`: the selected project's cached data, or with `--refresh` fresh data, with its
-/// profile and overlay, as JSON. Never writes a local file (`SelectedProject`); without
-/// `--refresh` nothing but the app's files is read (no keyring, no request).
+/// profile and overlay, as JSON. Never writes a local file (`SelectedProject`) or the keyring
+/// (`ReadOnlySecrets`); without `--refresh` nothing but the app's files is read (no keyring,
+/// no request).
 fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
     let dir = data_dir()?;
     let files = FileStore::new(dir.clone());
@@ -200,7 +201,7 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
         let service: Cli = AppService::new(
             AzureDevOpsSource,
             DefaultAuthFactory,
-            KeyringSecretStore,
+            ReadOnlySecrets::new(KeyringSecretStore),
             store.clone(),
             BuiltinPresets,
         )

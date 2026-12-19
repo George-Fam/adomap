@@ -1,14 +1,16 @@
-//! A read-only view of the app's files for the CLI. A decorator in the composition root (this
-//! binary), not an infra adapter: it wraps `FileStore` and never writes a file.
+//! Read-only views of the app's files and of the keyring for the CLI. Decorators in the
+//! composition root (this binary), not infra adapters: they wrap `FileStore` and the keyring
+//! and never write to either.
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use adomap_lib::domain::cache::Cache;
 use adomap_lib::domain::error::AppError;
 use adomap_lib::domain::profile::Profile;
+use adomap_lib::domain::secret::Secret;
 use adomap_lib::domain::settings::Settings;
 use adomap_lib::infra::file_store::FileStore;
-use adomap_lib::services::ports::{CacheStore, ProfileStore, SettingsStore};
+use adomap_lib::services::ports::{CacheStore, ProfileStore, SecretStore, SettingsStore};
 
 /// `FileStore`, read only, with the selected project active.
 ///
@@ -121,5 +123,50 @@ impl CacheStore for SelectedProject {
     }
     fn clear(&self, project_id: &str) {
         self.memory().caches.insert(project_id.to_string(), None);
+    }
+}
+
+/// The keyring, read only: a decorator in the composition root, like `SelectedProject`.
+///
+/// `get` reads the entry asked for, so the service's fallback to a token saved by 0.3 (under
+/// `Settings::legacy_keyring_account`) works. A `set` or `delete` (the service moves such a
+/// token to the connection's key when a request needs it) is kept in memory for this run only:
+/// the keyring, which the app also reads, stays as it was.
+pub struct ReadOnlySecrets<K> {
+    keyring: K,
+    /// Entries set (`Some`) or deleted (`None`) in this run, by key.
+    changed: Mutex<BTreeMap<String, Option<Secret>>>,
+}
+
+impl<K: SecretStore> ReadOnlySecrets<K> {
+    pub fn new(keyring: K) -> Self {
+        ReadOnlySecrets {
+            keyring,
+            changed: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    fn changed(&self) -> MutexGuard<'_, BTreeMap<String, Option<Secret>>> {
+        self.changed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl<K: SecretStore> SecretStore for ReadOnlySecrets<K> {
+    fn get(&self, key: &str) -> Result<Option<Secret>, AppError> {
+        if let Some(entry) = self.changed().get(key) {
+            return Ok(entry.clone());
+        }
+        self.keyring.get(key)
+    }
+    fn set(&self, key: &str, token: &str) -> Result<(), AppError> {
+        self.changed()
+            .insert(key.to_string(), Some(Secret::new(token)));
+        Ok(())
+    }
+    fn delete(&self, key: &str) -> Result<(), AppError> {
+        self.changed().insert(key.to_string(), None);
+        Ok(())
     }
 }

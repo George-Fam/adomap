@@ -23,7 +23,7 @@ The same files and credentials as the app, so set the app up first:
 
 With `--refresh` it sends the same read-only requests as the app's Refresh, through the same allowlist. It never writes to the server.
 
-It never changes the app's files either, so it is safe while the app runs. What a refresh fetches is printed, not cached: the app's cache changes only when the app refreshes. A project whose id and process the app has not learnt yet (one added but never refreshed in the app) is looked up again on each `--refresh`.
+It never changes the app's files or the keyring either, so it is safe while the app runs. A token saved by adomap 0.3 is read where it is; only the app moves it to its current place. What a refresh fetches is printed, not cached: the app's cache changes only when the app refreshes. A project whose id and process the app has not learnt yet (one added but never refreshed in the app) is looked up again on each `--refresh`.
 
 Without `--refresh` it reads only the app's files: no keyring, no request.
 
