@@ -6,12 +6,13 @@ It ships with the desktop app:
 
 | Package | Where |
 |---|---|
-| Windows installer | Next to `adomap.exe` in the install folder, e.g. `C:\Program Files\adomap\adomap-cli.exe`. Not on `PATH`. |
+| Windows installer | Next to `adomap.exe` in the install folder, by default `%LOCALAPPDATA%\adomap\adomap-cli.exe` (per-user install). Not on `PATH`. |
+| Windows portable zip | Next to `adomap.exe`. |
 | `.deb`, `.rpm` | `/usr/bin/adomap-cli` |
 | AppImage | Inside the image only. Not reachable from outside it. |
 | macOS `.dmg` | `adomap.app/Contents/MacOS/adomap-cli` |
 
-The Windows portable zip does not include it.
+Signed Windows builds sign `adomap-cli.exe` too.
 
 ## What it reads
 
