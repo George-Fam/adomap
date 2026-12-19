@@ -813,7 +813,10 @@ mod tests {
         }
     }
     fn profile() -> Profile {
-        let mut p = adomap_core::presets::builtin().remove(0);
+        let mut p = adomap_core::presets::builtin()
+            .into_iter()
+            .find(|p| matches!(&p.origin, ProfileOrigin::Preset { id } if id == "agile"))
+            .expect("the Agile preset");
         p.id = String::new();
         p.name = "Test".into();
         p.origin = ProfileOrigin::Preset { id: "test".into() };
