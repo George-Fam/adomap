@@ -5,9 +5,9 @@
 //! the page's models (`buildMap(snapshot, profile)` and the view models) take them as they are.
 use serde::Serialize;
 
-use adomap_lib::domain::profile::Profile;
-use adomap_lib::domain::settings::{ProfileSource, ProjectOverlay};
-use adomap_lib::domain::work_item::Snapshot;
+use adomap_app::domain::profile::Profile;
+use adomap_app::domain::settings::{ProfileSource, ProjectOverlay};
+use adomap_app::domain::work_item::Snapshot;
 
 /// Version of this JSON shape. Bumped on any change a reader must know about (a field removed,
 /// renamed or changing meaning); a new field does not bump it. Readers refuse a format they do

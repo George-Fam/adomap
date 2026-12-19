@@ -11,8 +11,8 @@
 //! The token is held as a `Secret` and never put in an error message.
 use std::io::{BufRead, IsTerminal, Read};
 
-use adomap_lib::domain::error::{AppError, ErrorCode};
-use adomap_lib::domain::secret::Secret;
+use adomap_app::domain::error::{AppError, ErrorCode};
+use adomap_app::domain::secret::Secret;
 
 /// Longest line read. Azure DevOps tokens are well under it.
 const MAX_LEN: usize = 1024;

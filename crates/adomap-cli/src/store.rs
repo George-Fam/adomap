@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use adomap_lib::domain::cache::Cache;
-use adomap_lib::domain::error::AppError;
-use adomap_lib::domain::profile::Profile;
-use adomap_lib::domain::secret::Secret;
-use adomap_lib::domain::settings::Settings;
-use adomap_lib::infra::file_store::FileStore;
-use adomap_lib::services::ports::{CacheStore, ProfileStore, SecretStore, SettingsStore};
+use adomap_app::domain::cache::Cache;
+use adomap_app::domain::error::AppError;
+use adomap_app::domain::profile::Profile;
+use adomap_app::domain::secret::Secret;
+use adomap_app::domain::settings::Settings;
+use adomap_app::infra::file_store::FileStore;
+use adomap_app::services::ports::{CacheStore, ProfileStore, SecretStore, SettingsStore};
 
 /// `FileStore`, read only, with the selected project active.
 ///
