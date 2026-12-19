@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { HistoryRequest } from '../api/generated/HistoryRequest';
+import { EMPTY_OVERLAY } from '../domain/settings';
 import { createStore } from '../state/store';
 import type { WasmBridge } from './bridge';
 import { createExtClient, THEME_KEY } from './extClient';
@@ -338,5 +340,79 @@ describe('extClient token handling', () => {
       expect(text).not.toContain(TOKEN);
     }
     expect(JSON.stringify(errors)).toContain('<redacted>');
+  });
+});
+
+describe('extClient history', () => {
+  it('keeps past snapshots for the page and asks only for the others, until the scope changes', async () => {
+    const asked: string[][] = [];
+    const { client } = setup(
+      {},
+      {
+        // Instants before 2030 are past here; fractional seconds are dropped, as the core does.
+        async fetch_history(_s: string, _p: string, request_json: string) {
+          const { instants } = JSON.parse(request_json) as HistoryRequest;
+          asked.push(instants);
+          const snapshots = instants.map((i) => ({
+            instant: i.replace(/\.\d+Z$/, 'Z'),
+            past: i < '2030',
+            items: [],
+            predecessors: [],
+            dependencies: [],
+          }));
+          return JSON.stringify({ snapshots, future: [], warnings: [] });
+        },
+      },
+    );
+    await client.getState();
+    await client.saveProfile(profile('Mine'));
+    const request: HistoryRequest = {
+      instants: ['2031-01-01T00:00:00Z', '2026-04-14T00:00:00.000Z', '2026-04-14T00:00:00Z'],
+      iteration: 'Atlas\\Sprint 8',
+    };
+    const first = await client.history(request);
+    expect(first.snapshots.map((s) => s.instant)).toEqual(['2031-01-01T00:00:00Z', '2026-04-14T00:00:00Z']);
+    expect(await client.history(request)).toEqual(first);
+    expect(asked).toEqual([request.instants, ['2031-01-01T00:00:00Z']]);
+    // Another iteration is another key.
+    await client.history({ ...request, iteration: null });
+    expect(asked[2]).toEqual(request.instants);
+    // A changed overlay drops them.
+    await client.saveProfile(profile('Mine'), { ...EMPTY_OVERLAY, wiql_filter: '[x] = 1' });
+    await client.history(request);
+    expect(asked[3]).toEqual(request.instants);
+  });
+
+  it('checks every request with the core rule, also when the cache holds all of it', async () => {
+    const refused = JSON.stringify({ code: 'invalid_input', message: 'Too many history instants (at most 60).' });
+    let fail = false;
+    let fetches = 0;
+    const { client } = setup(
+      {},
+      {
+        check_history_request: () => {
+          if (fail) throw refused;
+        },
+        async fetch_history(_s: string, _p: string, request_json: string) {
+          fetches += 1;
+          const { instants } = JSON.parse(request_json) as HistoryRequest;
+          const snapshots = instants.map((instant) => ({
+            instant,
+            past: true,
+            items: [],
+            predecessors: [],
+            dependencies: [],
+          }));
+          return JSON.stringify({ snapshots, future: [], warnings: [] });
+        },
+      },
+    );
+    await client.getState();
+    await client.saveProfile(profile('Mine'));
+    const request: HistoryRequest = { instants: ['2026-04-14T00:00:00Z'], iteration: null };
+    await client.history(request);
+    fail = true;
+    await expect(client.history(request)).rejects.toEqual(JSON.parse(refused));
+    expect(fetches).toBe(1);
   });
 });

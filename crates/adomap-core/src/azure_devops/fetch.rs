@@ -51,15 +51,7 @@ pub async fn fetch_all<T: Transport>(
     let mut warnings = Vec::new();
     let base = build_wiql(profile, overlay, None)?;
     let base_len = base.as_ref().map_or(0, |q| q.chars().count());
-    if base_len > MAX_WIQL_CHARS {
-        return Err(AppError::new(
-            ErrorCode::InvalidInput,
-            format!(
-                "The query is too long ({base_len} characters, limit {MAX_WIQL_CHARS}): shorten \
-                 the project's WIQL filter or hide types in the profile editor."
-            ),
-        ));
-    }
+    check_query_len(base_len)?;
     // The overlay's area path replaces the team's areas: no need to read them.
     let areas = match &team {
         Some(t) if overlay.area_path.trim().is_empty() => {
@@ -120,14 +112,14 @@ async fn project_iterations<T: Transport>(
 }
 
 /// A named team: where its settings are read, and how the warnings name it.
-struct TeamScope {
-    scope: Scope,
-    label: String,
+pub(crate) struct TeamScope {
+    pub(crate) scope: Scope,
+    pub(crate) label: String,
 }
 
 impl TeamScope {
     /// `None` for an empty team: the whole project.
-    fn of(target: &Target) -> Option<Self> {
+    pub(crate) fn of(target: &Target) -> Option<Self> {
         match target.team.trim() {
             "" => None,
             t => Some(TeamScope {
@@ -141,7 +133,7 @@ impl TeamScope {
 /// Team settings errors worth falling back from: the server answered, but would not or could
 /// not serve them (401, 403, 404, another refusal, a body that does not fit, a 5xx). Network,
 /// TLS and allowlist errors stop the fetch: the WIQL query would fail the same way.
-fn falls_back(e: &AppError) -> bool {
+pub(crate) fn falls_back(e: &AppError) -> bool {
     matches!(
         e.code,
         ErrorCode::Auth
@@ -154,7 +146,21 @@ fn falls_back(e: &AppError) -> bool {
 }
 
 /// Microsoft documents a 32K-character limit on WIQL text; stay under it (counted in characters).
-const MAX_WIQL_CHARS: usize = 32_000;
+pub(crate) const MAX_WIQL_CHARS: usize = 32_000;
+
+/// Refuses a query of `len` characters over `MAX_WIQL_CHARS`, naming what the user can shorten.
+pub(crate) fn check_query_len(len: usize) -> Result<(), AppError> {
+    if len > MAX_WIQL_CHARS {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            format!(
+                "The query is too long ({len} characters, limit {MAX_WIQL_CHARS}): shorten \
+                 the project's WIQL filter or hide types in the profile editor."
+            ),
+        ));
+    }
+    Ok(())
+}
 /// More team field values than this are not sent as a filter (a query of hundreds of `OR`s
 /// is slow on the server even under the length limit).
 const MAX_TEAM_AREAS: usize = 500;
@@ -170,7 +176,7 @@ fn capitalized(s: &str) -> String {
 /// when they cannot be read, or when there are too many to filter by: more than
 /// `MAX_TEAM_AREAS` values, or a condition that would take the query (`base_len` long
 /// without it) past `MAX_WIQL_CHARS`. Network, TLS and allowlist errors are returned.
-async fn team_areas<T: Transport>(
+pub(crate) async fn team_areas<T: Transport>(
     transport: &T,
     team: &TeamScope,
     profile: &Profile,
@@ -318,7 +324,7 @@ fn area_field(profile: &Profile) -> Option<String> {
 }
 
 /// Hidden in the profile or in the project overlay.
-fn hidden_type(profile: &Profile, overlay: &ProjectOverlay, t: &str) -> bool {
+pub(crate) fn hidden_type(profile: &Profile, overlay: &ProjectOverlay, t: &str) -> bool {
     let has = |list: &[String]| list.iter().any(|h| h == t);
     has(&profile.hidden_types) || has(&overlay.hidden_types)
 }
@@ -326,7 +332,7 @@ fn hidden_type(profile: &Profile, overlay: &ProjectOverlay, t: &str) -> bool {
 /// `Ok(None)` when the profile has no visible type (nothing to query). `team_areas`: the
 /// team's area condition (`team_area_clause`). The overlay's area path, when set, replaces
 /// it: the two are never ANDed.
-fn build_wiql(
+pub(crate) fn build_wiql(
     profile: &Profile,
     overlay: &ProjectOverlay,
     team_areas: Option<&str>,
@@ -406,7 +412,7 @@ fn query_too_large(e: AppError) -> AppError {
 }
 
 /// The ids `query` (from `build_wiql`) returns; none without a query.
-async fn query_ids<T: Transport>(
+pub(crate) async fn query_ids<T: Transport>(
     transport: &T,
     query: Option<String>,
 ) -> Result<Vec<u32>, AppError> {
@@ -439,7 +445,7 @@ async fn fetch_batches<T: Transport>(
     .await
 }
 
-fn str_field(item: &WireItem, name: &str) -> Option<String> {
+pub(crate) fn str_field(item: &WireItem, name: &str) -> Option<String> {
     item.fields.get(name)?.as_str().map(str::to_string)
 }
 
@@ -491,7 +497,7 @@ fn tags(item: &WireItem, name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn target_id(url: &str) -> Option<u32> {
+pub(crate) fn target_id(url: &str) -> Option<u32> {
     url.trim_end_matches('/').rsplit('/').next()?.parse().ok()
 }
 
@@ -542,7 +548,7 @@ async fn add_ancestors<T: Transport>(
     Ok(())
 }
 
-fn map_items(
+pub(crate) fn map_items(
     target: &Target,
     profile: &Profile,
     overlay: &ProjectOverlay,

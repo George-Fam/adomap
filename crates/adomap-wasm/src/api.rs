@@ -4,7 +4,7 @@
 //! `fetch::fetch_all`, `history::fetch_history`, `presets::builtin`).
 use adomap_core::azure_devops::{discovery, fetch, history};
 use adomap_core::domain::error::{AppError, ErrorCode};
-use adomap_core::domain::history::HistoryRequest;
+use adomap_core::domain::history::{plan, HistoryRequest};
 use adomap_core::domain::profile::Profile;
 use adomap_core::domain::settings::{ProjectOverlay, Settings, Target};
 use adomap_core::presets;
@@ -69,6 +69,15 @@ pub fn list_presets() -> String {
 pub fn validate_profile(profile_json: &str) -> Result<(), String> {
     parse::<Profile>(profile_json, "The profile is not valid")
         .and_then(|p| p.validate())
+        .map_err(|e| error_json(&e))
+}
+
+/// Checks a history request as `fetch_history` does (`domain::history::plan`: at most
+/// `MAX_INSTANTS`, every instant well formed), without fetching: the extension's client calls it
+/// when its cache answers the whole request. The error is the `AppError` JSON. `now`: Unix seconds.
+pub fn check_history_request(request_json: &str, now: u64) -> Result<(), String> {
+    parse::<HistoryRequest>(request_json, "The history request is not valid")
+        .and_then(|r| plan(&r, now).map(|_| ()))
         .map_err(|e| error_json(&e))
 }
 
@@ -201,6 +210,20 @@ mod tests {
     fn presets_round_trip() {
         let presets: Vec<Profile> = serde_json::from_str(&list_presets()).unwrap();
         assert_eq!(presets, presets::builtin());
+    }
+
+    #[test]
+    fn check_history_request_applies_the_core_plan() {
+        let ok =
+            r#"{"instants":["2026-04-14T00:00:00Z","2026-04-14T00:00:00.500Z"],"iteration":null}"#;
+        assert!(check_history_request(ok, 0).is_ok());
+        let bad = r#"{"instants":["yesterday"],"iteration":null}"#;
+        let err = error(&check_history_request(bad, 0).unwrap_err());
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        let many = vec!["2026-04-14T00:00:00Z"; adomap_core::domain::history::MAX_INSTANTS + 1];
+        let many = serde_json::json!({ "instants": many, "iteration": null }).to_string();
+        let err = error(&check_history_request(&many, 0).unwrap_err());
+        assert_eq!(err.code, ErrorCode::InvalidInput);
     }
 
     #[test]

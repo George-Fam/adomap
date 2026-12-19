@@ -4,6 +4,7 @@ import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Detection } from '../api/generated/Detection';
 import type { HistoryRequest } from '../api/generated/HistoryRequest';
 import type { HistoryResult } from '../api/generated/HistoryResult';
+import type { HistorySnapshot } from '../api/generated/HistorySnapshot';
 import type { Profile } from '../api/generated/Profile';
 import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
@@ -132,6 +133,15 @@ export function settingsFromHost(
   };
 }
 
+/**
+ * A history instant as the core keys it (`canonical_instant`): fractional seconds dropped. Any
+ * other text is kept as it is, for the bridge to refuse.
+ */
+function canonicalInstant(instant: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z$/.exec(instant);
+  return m ? `${m[1]}Z` : instant;
+}
+
 function defaultStorage(): ThemeStorage | null {
   try {
     return globalThis.localStorage ?? null;
@@ -148,7 +158,8 @@ function defaultProtocol(): string {
  * The extension host's `Client`: the wasm bridge for Azure DevOps requests, the SDK for the
  * context, the token, profile storage and the work item dialog.
  *
- * - No snapshot cache: the last fetch is kept in memory for this page only (#57 may add one).
+ * - No snapshot cache: the last fetch, and the past history snapshots, are kept in memory for
+ *   this page only (#57 may add one).
  * - The token is asked for on each use (`sdk.getAccessToken()`) and handed to the bridge or the
  *   extension data service; it is never stored, returned or logged. Error messages from the
  *   bridge, the SDK and extension data are redacted.
@@ -186,6 +197,13 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
    * so a change is what differs from them, not from what the store learnt since.
    */
   let shownDefaults: CollectionDefaults = { default_profile_id: null, process_defaults: {} };
+  /**
+   * Past history snapshots for this page load (#57 may keep them longer), by `[iteration,
+   * instant]`, drawn with `historyScope` (connection, project entry and profile): another scope
+   * drops them.
+   */
+  const pastHistory = new Map<string, HistorySnapshot>();
+  let historyScope = '';
 
   function readTheme(): Theme {
     try {
@@ -299,16 +317,50 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       return { data: snap, fetched_at: fetchedAt };
     },
 
-    // WORKER (history, extension): keep the snapshots marked `past` in memory for this page load,
-    // keyed by (request.iteration, instant), ask the bridge only for the others, drop them when
-    // the profile, overlay or team changes, and answer in request order. Until then: no cache.
+    // As the desktop (`AppService::history`): past snapshots are kept, keyed by the request's
+    // iteration and the instant, and only the other instants go to the bridge. The bridge checks
+    // and splits the instants (`domain::history::plan`); an instant it never saw is not cached.
     async history(request: HistoryRequest): Promise<HistoryResult> {
       const stored = profiles.current();
       if (!stored) throw appError('no_profile', 'No process profile yet.');
-      const s = JSON.stringify(settings());
+      const current = settings();
+      const s = JSON.stringify(current);
       const p = JSON.stringify(stored.profile);
-      const r = JSON.stringify(request);
-      return bridgeCall(() => bridge.fetch_history(s, p, r, getToken), isHistoryResult, 'history');
+      // The profile, the overlay and the team (the active entry) the snapshots were drawn with.
+      const scope = JSON.stringify([current.connection, current.projects, p]);
+      if (scope !== historyScope) {
+        historyScope = scope;
+        pastHistory.clear();
+      }
+      // The core's check (`plan`) runs for every request, also when the cache holds all of it.
+      try {
+        bridge.check_history_request(JSON.stringify(request));
+      } catch (e) {
+        throw bridgeError(e);
+      }
+      const key = (instant: string) => JSON.stringify([request.iteration ?? null, canonicalInstant(instant)]);
+      const missing = request.instants.filter((i) => !pastHistory.has(key(i)));
+      let fetched: HistoryResult = { snapshots: [], future: [], warnings: [] };
+      if (missing.length) {
+        const r = JSON.stringify({ ...request, instants: missing });
+        fetched = await bridgeCall(() => bridge.fetch_history(s, p, r, getToken), isHistoryResult, 'history');
+        // Kept only if the scope did not change during the fetch.
+        if (historyScope === scope) {
+          for (const snap of fetched.snapshots) if (snap.past) pastHistory.set(key(snap.instant), snap);
+        }
+      }
+      const byInstant = new Map(fetched.snapshots.map((snap) => [key(snap.instant), snap]));
+      const snapshots: HistorySnapshot[] = [];
+      const seen = new Set<string>();
+      for (const instant of request.instants) {
+        const k = key(instant);
+        const snap = byInstant.get(k) ?? pastHistory.get(k);
+        if (snap && !seen.has(k)) {
+          seen.add(k);
+          snapshots.push(snap);
+        }
+      }
+      return { snapshots, future: fetched.future, warnings: fetched.warnings };
     },
 
     async saveSettings(form: SettingsForm) {

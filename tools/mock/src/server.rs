@@ -37,6 +37,19 @@ struct Scenario {
     items: Vec<Item>,
     #[serde(default)]
     dependencies: Vec<Dependency>,
+    /// The edit history, in date order (see "History" in tools/scenario/README.md). Optional.
+    #[serde(default)]
+    revisions: Vec<Revision>,
+}
+
+/// One revision: the values it set (`state`, `points`, `iteration`, `parent`, `blockedReason`,
+/// `assignee`; `null` clears one).
+#[derive(Debug, Deserialize)]
+struct Revision {
+    item: String,
+    date: String,
+    #[serde(flatten)]
+    values: Map<String, Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -206,6 +219,8 @@ struct Item {
     changed_date: Option<String>,
     #[serde(default, rename = "stateChangeDate")]
     state_change_date: Option<String>,
+    #[serde(default, rename = "activatedDate")]
+    activated_date: Option<String>,
     #[serde(default, rename = "closedDate")]
     closed_date: Option<String>,
     #[serde(default, rename = "targetDate")]
@@ -218,9 +233,13 @@ struct Item {
 struct Dependency {
     predecessor: String,
     successor: String,
+    /// When the link was made; absent: as soon as both items exist.
+    #[serde(default)]
+    added: Option<String>,
 }
 
 const AREA_PATH: &str = "System.AreaPath";
+const ITERATION_PATH: &str = "System.IterationPath";
 const STORY_POINTS: &str = "Microsoft.VSTS.Scheduling.StoryPoints";
 const PRIORITY: &str = "Microsoft.VSTS.Common.Priority";
 // Where the scenario's optional item values are stored (see tools/scenario/README.md).
@@ -228,6 +247,7 @@ const BLOCKED_REASON: &str = "Custom.BlockingReason";
 const EXTERNAL_OWNER: &str = "Custom.ExternalOwner";
 const CHANGED_DATE: &str = "System.ChangedDate";
 const STATE_CHANGE_DATE: &str = "Microsoft.VSTS.Common.StateChangeDate";
+const ACTIVATED_DATE: &str = "Microsoft.VSTS.Common.ActivatedDate";
 const CLOSED_DATE: &str = "Microsoft.VSTS.Common.ClosedDate";
 const TARGET_DATE: &str = "Microsoft.VSTS.Scheduling.TargetDate";
 const STACK_RANK: &str = "Microsoft.VSTS.Common.StackRank";
@@ -243,8 +263,13 @@ struct Shared {
     tls: bool,
     /// Item ID (index + 1) of the parent, per item index.
     parents: Vec<Option<u32>>,
-    /// (predecessor id, successor id); empty with `without_dependencies`.
-    deps: Vec<(u32, u32)>,
+    /// (predecessor id, successor id, `added` in Unix seconds); empty with
+    /// `without_dependencies`.
+    deps: Vec<(u32, u32, Option<i64>)>,
+    /// Item ID by scenario key.
+    ids: BTreeMap<String, u32>,
+    /// Per item index: indices into `sc.revisions`, in date order.
+    revisions: Vec<Vec<usize>>,
     /// Every project of the collection, the scenario's first.
     projects: Vec<MockProject>,
     log: Arc<Mutex<Vec<Recorded>>>,
@@ -340,6 +365,7 @@ fn shift_dates(sc: &mut Scenario, now: i64) {
         for d in [
             &mut it.changed_date,
             &mut it.state_change_date,
+            &mut it.activated_date,
             &mut it.closed_date,
             &mut it.target_date,
         ] {
@@ -350,6 +376,12 @@ fn shift_dates(sc: &mut Scenario, now: i64) {
         shift(&mut it.start);
         shift(&mut it.finish);
     }
+    for r in &mut sc.revisions {
+        r.date = crate::util::shift_iso(&r.date, days);
+    }
+    for d in &mut sc.dependencies {
+        shift(&mut d.added);
+    }
 }
 
 pub async fn start(scenario: &str, options: Options, port: u16) -> MockServer {
@@ -357,11 +389,11 @@ pub async fn start(scenario: &str, options: Options, port: u16) -> MockServer {
     if !options.fixed_dates {
         shift_dates(&mut sc, now_secs());
     }
-    let ids: BTreeMap<&str, u32> = sc
+    let ids: BTreeMap<String, u32> = sc
         .items
         .iter()
         .enumerate()
-        .map(|(i, it)| (it.key.as_str(), i as u32 + 1))
+        .map(|(i, it)| (it.key.clone(), i as u32 + 1))
         .collect();
     let parents = sc
         .items
@@ -373,9 +405,19 @@ pub async fn start(scenario: &str, options: Options, port: u16) -> MockServer {
     } else {
         sc.dependencies
             .iter()
-            .map(|d| (ids[d.predecessor.as_str()], ids[d.successor.as_str()]))
+            .map(|d| {
+                let added = d.added.as_deref().and_then(crate::util::iso_secs);
+                (ids[&d.predecessor], ids[&d.successor], added)
+            })
             .collect()
     };
+    let mut revisions = vec![Vec::new(); sc.items.len()];
+    for (n, r) in sc.revisions.iter().enumerate() {
+        revisions[ids[&r.item] as usize - 1].push(n);
+    }
+    for list in &mut revisions {
+        list.sort_by_key(|n| crate::util::iso_secs(&sc.revisions[*n].date));
+    }
     let log = Arc::new(Mutex::new(Vec::new()));
     let use_tls = options.tls;
     let projects = projects(&sc);
@@ -385,6 +427,8 @@ pub async fn start(scenario: &str, options: Options, port: u16) -> MockServer {
         tls: use_tls,
         parents,
         deps,
+        ids,
+        revisions,
         projects,
         log: log.clone(),
     });
@@ -862,6 +906,128 @@ impl Shared {
             p.name.eq_ignore_ascii_case(name_or_id) || p.id.eq_ignore_ascii_case(name_or_id)
         })
     }
+
+    /// The category of `state` for the item type `kind`, if the process knows the pair.
+    fn category(&self, kind: &str, state: &str) -> Option<&str> {
+        let t = self.sc.process.types.iter().find(|t| t.name == kind)?;
+        let s = t.states.iter().find(|s| s.name == state)?;
+        Some(s.category.as_str())
+    }
+
+    /// The values of item `idx` at `at` (Unix seconds; `None`: now, the item as written), as
+    /// "History" in tools/scenario/README.md says. `None` before its first revision: the item
+    /// does not exist yet. An item without revisions has its values throughout.
+    fn item_at(&self, idx: usize, at: Option<i64>) -> Option<ItemValues> {
+        let it = &self.sc.items[idx];
+        let mut v = ItemValues {
+            state: it.state.clone(),
+            points: it.points,
+            iteration: it.iteration.clone(),
+            parent: self.parents[idx],
+            blocked_reason: it.blocked_reason.clone(),
+            assignee: it.assignee.clone(),
+            changed_date: it.changed_date.clone(),
+            state_change_date: it.state_change_date.clone(),
+            activated_date: it.activated_date.clone(),
+            closed_date: it.closed_date.clone(),
+        };
+        let revisions = &self.revisions[idx];
+        let Some(at) = at.filter(|_| !revisions.is_empty()) else {
+            return Some(v);
+        };
+        let past = revisions
+            .iter()
+            .map(|n| &self.sc.revisions[*n])
+            .take_while(|r| crate::util::iso_secs(&r.date).is_some_and(|d| d <= at));
+        let (mut seen, mut state_before) = (false, None::<String>);
+        v.state_change_date = None;
+        v.activated_date = None;
+        v.closed_date = None;
+        for r in past {
+            seen = true;
+            let text = |x: &Value| x.as_str().map(str::to_string);
+            for (key, x) in &r.values {
+                match key.as_str() {
+                    "state" => v.state = text(x).unwrap_or_default(),
+                    "points" => v.points = x.as_f64(),
+                    "iteration" => v.iteration = text(x).unwrap_or_default(),
+                    "parent" => v.parent = x.as_str().and_then(|k| self.ids.get(k).copied()),
+                    "blockedReason" => v.blocked_reason = text(x),
+                    "assignee" => v.assignee = text(x),
+                    _ => {}
+                }
+            }
+            v.changed_date = Some(r.date.clone());
+            if r.values.contains_key("state") && state_before.as_deref() != Some(&v.state) {
+                v.state_change_date = Some(r.date.clone());
+                match self.category(&it.kind, &v.state) {
+                    Some("InProgress" | "Resolved") if v.activated_date.is_none() => {
+                        v.activated_date = Some(r.date.clone());
+                    }
+                    Some("Completed") => v.closed_date = Some(r.date.clone()),
+                    _ => {}
+                }
+                state_before = Some(v.state.clone());
+            }
+        }
+        if self.category(&it.kind, &v.state) != Some("Completed") {
+            v.closed_date = None;
+        }
+        seen.then_some(v)
+    }
+
+    /// The dependency links (predecessor, successor) at `at` (`None`: now): from their `added`
+    /// date, or as soon as both items exist.
+    fn deps_at(&self, at: Option<i64>) -> Vec<(u32, u32)> {
+        let exists = |id: u32| self.item_at(id as usize - 1, at).is_some();
+        self.deps
+            .iter()
+            .filter(|(p, s, added)| {
+                at.is_none_or(|t| added.is_none_or(|a| a <= t) && exists(*p) && exists(*s))
+            })
+            .map(|(p, s, _)| (*p, *s))
+            .collect()
+    }
+}
+
+/// An item's values at one instant (`Shared::item_at`).
+struct ItemValues {
+    state: String,
+    points: Option<f64>,
+    iteration: String,
+    parent: Option<u32>,
+    blocked_reason: Option<String>,
+    assignee: Option<String>,
+    changed_date: Option<String>,
+    state_change_date: Option<String>,
+    activated_date: Option<String>,
+    closed_date: Option<String>,
+}
+
+/// The instant of an `ASOF '<instant>'` clause (WIQL) or an `asOf` body field, as Unix seconds.
+/// UNVERIFIED: the server's answer to an unreadable instant (here a 400).
+fn as_of_secs(text: &str) -> Result<i64, Box<Response<Body>>> {
+    crate::util::iso_secs(text).ok_or_else(|| {
+        Box::new(error(
+            StatusCode::BAD_REQUEST,
+            "BadRequest",
+            "The ASOF date is not a valid date.",
+        ))
+    })
+}
+
+/// `query` without its trailing `ASOF '<instant>'`, and the instant, if it has one.
+fn split_as_of(query: &str) -> (&str, Option<&str>) {
+    let lower = query.to_ascii_lowercase();
+    let literal = lower
+        .rfind(" asof '")
+        .map(|at| (at, query[at + 7..].trim_end()));
+    match literal {
+        Some((at, l)) if l.ends_with('\'') && !l[..l.len() - 1].contains('\'') => {
+            (&query[..at], Some(&l[..l.len() - 1]))
+        }
+        _ => (query, None),
+    }
 }
 
 /// `GET {collection}/_apis/projects/{p}/{rest}`.
@@ -1051,7 +1217,7 @@ fn split_top<'a>(s: &'a str, sep: &str) -> Vec<&'a str> {
     out
 }
 
-/// One `[System.AreaPath] UNDER 'x'` or `= 'x'` condition.
+/// One `[System.AreaPath] UNDER 'x'` or `= 'x'` condition (or the same on the iteration path).
 struct AreaCondition {
     under: bool,
     path: String,
@@ -1106,11 +1272,12 @@ fn area_condition(c: &str, field: &str) -> Option<AreaCondition> {
     })
 }
 
-/// The area conditions of the query: one list per `AND` term whose `OR`ed conditions are all
-/// area conditions (the shapes the app writes: `[System.AreaPath] UNDER` or `=` one literal),
-/// an item passing a term when it matches any of them. Other terms are left out.
-fn area_filter(query: &str) -> Vec<Vec<AreaCondition>> {
-    let field = format!("[{}]", AREA_PATH.to_ascii_lowercase());
+/// The conditions of the query on the tree path field `path_field` (`System.AreaPath` or
+/// `System.IterationPath`): one list per `AND` term whose `OR`ed conditions are all such
+/// conditions (the shapes the app writes: `[field] UNDER` or `=` one literal), an item passing a
+/// term when it matches any of them. Other terms are left out.
+fn path_filter(query: &str, path_field: &str) -> Vec<Vec<AreaCondition>> {
+    let field = format!("[{}]", path_field.to_ascii_lowercase());
     let Some(at) = query.to_ascii_lowercase().find(" where ") else {
         return Vec::new();
     };
@@ -1132,20 +1299,31 @@ fn area_filter(query: &str) -> Vec<Vec<AreaCondition>> {
 }
 
 fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
-    let Some(query) = serde_json::from_slice::<Value>(body)
+    let Some(text) = serde_json::from_slice::<Value>(body)
         .ok()
         .and_then(|v| v.get("query").and_then(Value::as_str).map(str::to_string))
     else {
         return error(StatusCode::BAD_REQUEST, "BadRequest", "Missing query.");
     };
-    let filter = type_filter(&query);
-    let areas = area_filter(&query);
+    // `ASOF`: the items and values of that instant (README "History").
+    let (query, as_of) = split_as_of(&text);
+    let at = match as_of.map(as_of_secs).transpose() {
+        Ok(at) => at,
+        Err(res) => return *res,
+    };
+    let filter = type_filter(query);
+    let areas = path_filter(query, AREA_PATH);
+    let iterations = path_filter(query, ITERATION_PATH);
+    let passes = |conds: &[Vec<AreaCondition>], value: &str| {
+        conds.iter().all(|any| any.iter().any(|c| c.matches(value)))
+    };
     let in_set = |idx: usize| {
         let it = &sh.sc.items[idx];
-        filter.as_ref().is_none_or(|f| f.contains(&it.kind))
-            && areas
-                .iter()
-                .all(|any| any.iter().any(|c| c.matches(sh.sc.area_of(it))))
+        sh.item_at(idx, at).is_some_and(|v| {
+            filter.as_ref().is_none_or(|f| f.contains(&it.kind))
+                && passes(&areas, sh.sc.area_of(it))
+                && passes(&iterations, &v.iteration)
+        })
     };
     let selected: Vec<usize> = (0..sh.sc.items.len()).filter(|i| in_set(*i)).collect();
     let id = |i: usize| i as u32 + 1;
@@ -1178,7 +1356,7 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
     if dep {
         let reverse = named(DEP_REV) && !named(DEP_FWD);
         let mut roots = BTreeSet::new();
-        for (pred, succ) in &sh.deps {
+        for (pred, succ) in &sh.deps_at(at) {
             if ids.contains(pred) && ids.contains(succ) {
                 // A root row for each source before its first link, as on the 25H2 VM.
                 let source = if reverse { succ } else { pred };
@@ -1196,13 +1374,14 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
     if hierarchy {
         let reverse = named(HIERARCHY_REV) && !named(HIERARCHY_FWD);
         // Root rows (no source, no rel) come first, as the server returns them.
+        let parent = |i: usize| sh.item_at(i, at).and_then(|v| v.parent);
         for i in &selected {
-            if !sh.parents[*i].is_some_and(|p| ids.contains(&p)) {
+            if !parent(*i).is_some_and(|p| ids.contains(&p)) {
                 rels.push(json!({ "rel": null, "source": null, "target": { "id": id(*i) } }));
             }
         }
         for i in &selected {
-            if let Some(p) = sh.parents[*i].filter(|p| ids.contains(p)) {
+            if let Some(p) = parent(*i).filter(|p| ids.contains(p)) {
                 let c = id(*i);
                 rels.push(if reverse {
                     json!({ "rel": HIERARCHY_REV, "source": { "id": c }, "target": { "id": p } })
@@ -1246,6 +1425,17 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
             .filter_map(|v| v.as_str().map(str::to_ascii_lowercase))
             .collect()
     });
+    // `asOf`: the values and links of that instant; an item that did not exist yet is omitted.
+    let at = match req
+        .get("asOf")
+        .and_then(Value::as_str)
+        .map(as_of_secs)
+        .transpose()
+    {
+        Ok(at) => at,
+        Err(res) => return *res,
+    };
+    let deps = sh.deps_at(at);
     let scheme = if sh.tls { "https" } else { "http" };
     let url_of = |id: u32| {
         format!(
@@ -1265,18 +1455,21 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
         let id = id as u32;
         let idx = id as usize - 1;
         let it = &sh.sc.items[idx];
+        let Some(v) = sh.item_at(idx, at) else {
+            continue;
+        };
         let mut f = Map::new();
         f.insert("System.Id".into(), json!(id));
         f.insert("System.TeamProject".into(), json!(sh.sc.project));
         f.insert("System.Title".into(), json!(it.title));
         f.insert("System.WorkItemType".into(), json!(it.kind));
-        f.insert("System.State".into(), json!(it.state));
-        f.insert("System.IterationPath".into(), json!(it.iteration));
+        f.insert("System.State".into(), json!(v.state));
+        f.insert(ITERATION_PATH.into(), json!(v.iteration));
         f.insert(AREA_PATH.into(), json!(sh.sc.area_of(it)));
         if !it.tags.is_empty() {
             f.insert("System.Tags".into(), json!(it.tags.join("; ")));
         }
-        if let Some(a) = &it.assignee {
+        if let Some(a) = &v.assignee {
             // The scenario's people have no account on the server. As on the 25H2 VM, such an
             // identity has only the display name and a null id (no `uniqueName`).
             f.insert(
@@ -1287,16 +1480,17 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
         if let Some(p) = it.priority {
             f.insert(PRIORITY.into(), json!(p));
         }
-        if let Some(p) = it.points {
+        if let Some(p) = v.points {
             f.insert(STORY_POINTS.into(), json!(p));
         }
         // Absent values are left out, as the server leaves out empty fields.
         for (name, value) in [
-            (BLOCKED_REASON, &it.blocked_reason),
+            (BLOCKED_REASON, &v.blocked_reason),
             (EXTERNAL_OWNER, &it.external_owner),
-            (CHANGED_DATE, &it.changed_date),
-            (STATE_CHANGE_DATE, &it.state_change_date),
-            (CLOSED_DATE, &it.closed_date),
+            (CHANGED_DATE, &v.changed_date),
+            (STATE_CHANGE_DATE, &v.state_change_date),
+            (ACTIVATED_DATE, &v.activated_date),
+            (CLOSED_DATE, &v.closed_date),
             (TARGET_DATE, &it.target_date),
         ] {
             if let Some(v) = value {
@@ -1313,10 +1507,10 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
         if relations {
             let mut rels = Vec::new();
             let rel = |kind: &str, target: u32| json!({ "rel": kind, "url": url_of(target), "attributes": { "name": kind } });
-            if let Some(p) = sh.parents[idx] {
+            if let Some(p) = v.parent {
                 rels.push(rel(HIERARCHY_REV, p));
             }
-            for (pred, succ) in &sh.deps {
+            for (pred, succ) in &deps {
                 if *pred == id {
                     rels.push(rel(DEP_FWD, *succ));
                 }

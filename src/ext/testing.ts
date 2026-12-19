@@ -202,6 +202,7 @@ export function fakeBridge() {
     validate_profile(profile_json: string) {
       seen.validated.push(profile_json);
     },
+    check_history_request() {},
     async detect_profile(settings_json: string, get_token: GetToken) {
       seen.settings.push(settings_json);
       seen.tokens.push(await get_token());
