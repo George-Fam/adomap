@@ -983,9 +983,10 @@ fn type_filter(query: &str) -> Option<BTreeSet<String>> {
     )
 }
 
-/// `s` split on `sep` (lowercase, any case in `s`) outside string literals and parentheses.
+/// `s` split on `sep` (lowercase ASCII, any case in `s`) outside string literals and
+/// parentheses. Bytes are compared, so a non-ASCII character never splits.
 fn split_top<'a>(s: &'a str, sep: &str) -> Vec<&'a str> {
-    let lower = s.to_ascii_lowercase();
+    let lower = s.to_ascii_lowercase().into_bytes();
     let (mut out, mut start, mut depth, mut quoted) = (Vec::new(), 0, 0i32, false);
     let mut i = 0;
     while i < s.len() {
@@ -993,7 +994,7 @@ fn split_top<'a>(s: &'a str, sep: &str) -> Vec<&'a str> {
             b'\'' => quoted = !quoted,
             b'(' if !quoted => depth += 1,
             b')' if !quoted => depth -= 1,
-            _ if !quoted && depth == 0 && lower[i..].starts_with(sep) => {
+            _ if !quoted && depth == 0 && lower[i..].starts_with(sep.as_bytes()) => {
                 out.push(&s[start..i]);
                 i += sep.len();
                 start = i;
@@ -1022,7 +1023,8 @@ impl AreaCondition {
 
 /// The area conditions of the query: one list per `AND` term naming `[System.AreaPath]`, an
 /// item passing a term when it matches any of the term's `OR`ed conditions. Only the shapes
-/// the app writes (`UNDER` and `=` with one literal) are read.
+/// the app writes (`UNDER` and `=` with one literal) are read; a term with none of them is
+/// left out rather than matching nothing.
 fn area_filter(query: &str) -> Vec<Vec<AreaCondition>> {
     let field = format!("[{}]", AREA_PATH.to_ascii_lowercase());
     let Some(at) = query.to_ascii_lowercase().find(" where ") else {
@@ -1040,7 +1042,11 @@ fn area_filter(query: &str) -> Vec<Vec<AreaCondition>> {
         let any: Vec<AreaCondition> = split_top(term, " or ")
             .into_iter()
             .filter_map(|c| {
-                let rest = c.trim().get(field.len()..)?.trim_start();
+                let c = c.trim();
+                if !c.to_ascii_lowercase().starts_with(&field) {
+                    return None;
+                }
+                let rest = c[field.len()..].trim_start();
                 let (under, literal) = if rest.to_ascii_lowercase().starts_with("under ") {
                     (true, &rest[6..])
                 } else {
@@ -1053,7 +1059,9 @@ fn area_filter(query: &str) -> Vec<Vec<AreaCondition>> {
                 })
             })
             .collect();
-        out.push(any);
+        if !any.is_empty() {
+            out.push(any);
+        }
     }
     out
 }
