@@ -57,10 +57,15 @@ export function withProjectName(settings: Settings, name: string): Settings {
 /** Prefix of a provisional project id (`is_provisional_id` in the core): the GUID is unknown. */
 const PROVISIONAL_PREFIX = 'local-';
 
+/** Whether a project id is provisional: the project is known by name only, its GUID is unknown. */
+export function isProvisional(id: string): boolean {
+  return id.startsWith(PROVISIONAL_PREFIX);
+}
+
 /** Whether the active project's GUID or process template id is still unknown. */
 export function needsLearning(settings: Settings | null | undefined): boolean {
   const p = activeProject(settings);
-  return !!p && (p.id.startsWith(PROVISIONAL_PREFIX) || p.process_template_id === '');
+  return !!p && (isProvisional(p.id) || p.process_template_id === '');
 }
 
 /**
@@ -75,8 +80,7 @@ export function withLearntProject(settings: Settings, projects: ProjectInfo[]): 
   const info = projects.find((p) => p.name.toLowerCase() === current.name.toLowerCase());
   if (!info) return null;
   const guid = info.id.toLowerCase();
-  const takeGuid =
-    current.id.startsWith(PROVISIONAL_PREFIX) && guid !== '' && !settings.projects.some((p) => p.id === guid);
+  const takeGuid = isProvisional(current.id) && guid !== '' && !settings.projects.some((p) => p.id === guid);
   const template = current.process_template_id || info.process_template_id.toLowerCase();
   if (!takeGuid && template === current.process_template_id) return null;
   const id = takeGuid ? guid : current.id;

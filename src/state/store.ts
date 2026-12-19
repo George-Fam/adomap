@@ -3,9 +3,12 @@ import type { AppError } from '../api/generated/AppError';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Detection } from '../api/generated/Detection';
 import type { Profile } from '../api/generated/Profile';
+import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
+import type { Settings } from '../api/generated/Settings';
 import type { SettingsForm } from '../api/generated/SettingsForm';
-import { needsLearning, withLearntProject } from '../domain/settings';
+import type { TeamInfo } from '../api/generated/TeamInfo';
+import { activeProject, needsLearning, withLearntProject } from '../domain/settings';
 
 export interface AppState {
   snapshot: AppSnapshot | null;
@@ -74,6 +77,42 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     }
   }
 
+  /**
+   * Fetches the active project. A result that arrives after another project became active
+   * (a switch while it ran) is dropped: it belongs to the other project.
+   */
+  async function refresh(): Promise<boolean> {
+    const learn = mayLearn();
+    const before = activeProject(state.snapshot?.settings);
+    const r = await run(() => client.refresh());
+    if (learn) await reload();
+    if (!r || !state.snapshot) return false;
+    const now = activeProject(state.snapshot.settings);
+    // Compared by id. A refresh that learnt the project's GUID changed its id, not its name.
+    const same = now?.id === before?.id || (learn && !!now && now.name === before?.name);
+    if (!same) return false;
+    set({ snapshot: { ...state.snapshot, data: r.data, fetched_at: r.fetched_at } });
+    return true;
+  }
+
+  /** The result of `fn`, or its failure as an `AppError`. Quiet: the busy flag and the state's error stay. */
+  async function quiet<T>(fn: () => Promise<T>): Promise<T | AppError> {
+    try {
+      return await fn();
+    } catch (e) {
+      return toAppError(e);
+    }
+  }
+
+  /** Saves `settings` (the host answers with the active project's cache), then fetches it if it can. */
+  async function saveThenRefresh(settings: Settings): Promise<boolean> {
+    const ok = await snapshotAction(() => client.saveSettings({ settings, token: '' }));
+    if (!ok) return false;
+    const snap = state.snapshot;
+    if (snap?.profile && snap.has_token) await refresh();
+    return true;
+  }
+
   return {
     get: (): AppState => state,
     subscribe(l: Listener): () => void {
@@ -84,15 +123,39 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       set({ error: null });
     },
     load: () => snapshotAction(() => client.getState()),
-    async refresh(): Promise<boolean> {
-      const learn = mayLearn();
-      const r = await run(() => client.refresh());
-      if (learn) await reload();
-      if (!r || !state.snapshot) return false;
-      set({ snapshot: { ...state.snapshot, data: r.data, fetched_at: r.fetched_at } });
-      return true;
-    },
+    refresh,
     saveSettings: (form: SettingsForm) => snapshotAction(() => client.saveSettings(form)),
+    /**
+     * Makes `id` the active project (desktop): the host saves it and answers with that project's
+     * cache, shown at once; then, with a profile and a token, a refresh fetches it.
+     */
+    async switchProject(id: string): Promise<boolean> {
+      const settings = state.snapshot?.settings;
+      if (!settings || state.busy || settings.active_project === id || !settings.projects.some((p) => p.id === id))
+        return false;
+      return saveThenRefresh({ ...settings, active_project: id });
+    },
+    /**
+     * Sets the active project's scope: `team` by name, or `''` for the whole project. Saved with
+     * the settings (the web extension keeps it in this browser), then refreshed, as a project switch.
+     */
+    async switchTeam(team: string): Promise<boolean> {
+      const settings = state.snapshot?.settings;
+      const project = activeProject(settings);
+      if (!settings || !project || state.busy || project.team === team) return false;
+      const projects = settings.projects.map((p) => (p === project ? { ...p, team } : p));
+      return saveThenRefresh({ ...settings, projects });
+    },
+    /**
+     * The projects of the collection, or the failure. Quiet (the busy flag and the state's error
+     * stay): the Projects dialog shows the failure itself, and it must not outlive the dialog.
+     */
+    listProjects: (): Promise<ProjectInfo[] | AppError> => quiet(() => client.listProjects()),
+    /**
+     * The teams of a project. Quiet (the busy flag and the state's error stay): several lists
+     * load at once and each failure belongs to its own project.
+     */
+    listTeams: (projectId: string): Promise<TeamInfo[] | AppError> => quiet(() => client.listTeams(projectId)),
     clearToken: () => snapshotAction(() => client.clearToken()),
     /** Saves a process profile and, when given, the active project's overlay. */
     saveProfile: (profile: Profile, overlay?: ProjectOverlay | null) =>
@@ -141,6 +204,8 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       return ok;
     },
     listPresets: (): Promise<Profile[] | undefined> => run(() => client.listPresets()),
+    /** The presets, or the failure. Quiet (the busy flag and the state's error stay). */
+    presets: (): Promise<Profile[] | AppError> => quiet(() => client.listPresets()),
     async openItem(id: number): Promise<void> {
       await run(() => client.openItem(id));
     },

@@ -1,3 +1,4 @@
+import type { AppError } from '../../api/generated/AppError';
 import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { Profile } from '../../api/generated/Profile';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
@@ -11,6 +12,7 @@ import {
   withCollectionDefault,
   withProcessDefault,
 } from '../../domain/settings';
+import { projectNames } from '../../domain/projects';
 import type { Store } from '../../state/store';
 import { banner, button, field, h, select, uid } from '../shared/dom';
 import * as edit from './profileEdit';
@@ -46,7 +48,7 @@ export function savedLine(info: SavedInfo | null | undefined): string | null {
 /** Opens the profile dialog: guide when there is no profile, editor otherwise. */
 export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   let draft: Profile | null = opts.guide ? null : (store.get().snapshot?.profile ?? null);
-  /** The active project's overlay: the WIQL filter is edited here, saved with the profile. */
+  /** The active project's overlay: the area path and WIQL filter are edited here, saved with the profile. */
   let overlay: ProjectOverlay = activeProject(store.get().snapshot?.settings)?.overlay ?? EMPTY_OVERLAY;
   let notes: DetectionNote[] = [];
   let presets: Profile[] | null = null;
@@ -517,6 +519,80 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     );
   }
 
+  /**
+   * The presets, for the area path field of a profile without one: loaded once, quietly, one load
+   * at a time; a failed load is tried again next time.
+   */
+  let presetLoad: Promise<Profile[] | AppError> | null = null;
+  function presetsForFields(): Promise<Profile[] | AppError> {
+    presetLoad ??= store.presets().then((p) => {
+      if (!Array.isArray(p)) presetLoad = null;
+      return p;
+    });
+    return presetLoad;
+  }
+
+  /**
+   * Gives a draft without an area path field, for a project with an area path, the field the
+   * presets name (`presetAreaPathField`), with a notice; or says to set it when no preset names
+   * one, or that the presets could not be read.
+   */
+  async function fillAreaPathField(): Promise<void> {
+    const presets = await presetsForFields();
+    if (!draft || !edit.needsAreaPathField(draft, overlay.area_path)) return;
+    if (!Array.isArray(presets)) {
+      message = {
+        kind: 'error',
+        text: `This project has an area path, but the profile names no area path field, and the presets could not be read (${presets.message}). Set it under Fields.`,
+      };
+      return;
+    }
+    const field = edit.presetAreaPathField(draft, presets);
+    if (!field) {
+      message = {
+        kind: 'error',
+        text: 'This project has an area path, but the profile names no area path field. Set it under Fields.',
+      };
+      return;
+    }
+    apply(edit.setField(draft, 'area_path', field));
+    message = {
+      kind: 'info',
+      text:
+        `The profile named no area path field: it now uses ${field} (see Fields). Save to keep it.` +
+        (users() > 1
+          ? ' The profile is shared: on Save, choose to change it for all its projects or to fork a copy for this one.'
+          : ''),
+    };
+  }
+
+  /** The active project's area path. A profile without an area path field takes the presets' one. */
+  function areaSection(): HTMLElement {
+    const area = textInput(
+      'Area path',
+      overlay.area_path,
+      (v) => {
+        overlay = { ...overlay, area_path: v };
+        message = null;
+      },
+      'Project\\Team',
+    );
+    area.addEventListener('change', () => {
+      if (edit.needsAreaPathField(P(), overlay.area_path)) void fillAreaPathField().then(renderKeepingFocus);
+    });
+    return h(
+      'section',
+      { class: 'group' },
+      h('h3', {}, 'Area path'),
+      h(
+        'p',
+        { class: 'hint' },
+        'Only items under this area path, for this project only. Empty for all. Uses the area path field above.',
+      ),
+      area,
+    );
+  }
+
   function filterSection(): HTMLElement {
     const filter = h('textarea', { rows: '3', spellcheck: 'false', 'aria-label': 'WIQL filter' });
     filter.value = overlay.wiql_filter;
@@ -599,6 +675,14 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     return [del, confirm];
   }
 
+  /** "2 projects: Atlas, Borealis", or "0 projects". */
+  function usedBy(settings: Settings | null | undefined, ids: string[]): string {
+    const names = projectNames(settings, ids);
+    const count = ids.length === 1 ? '1 project' : `${ids.length} projects`;
+    if (names.length === 0) return count;
+    return names.length === ids.length ? `${count}: ${names.join(', ')}` : nameList(names, ids.length);
+  }
+
   /** Every saved profile, the projects using it, and which one is the collection default. */
   function profilesSection(): HTMLElement | null {
     const snap = store.get().snapshot;
@@ -620,7 +704,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
         'tr',
         {},
         h('th', { scope: 'row' }, p.name),
-        h('td', {}, n === 1 ? '1 project' : `${n} projects`),
+        h('td', {}, usedBy(snap.settings, p.projects)),
         h('td', {}, h('div', { class: 'row' }, isDefault ? h('strong', {}, 'Collection default') : make, ...del)),
       );
     });
@@ -652,9 +736,10 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       statesSection(p),
       fold(
         'advanced',
-        'Advanced: link names, field names, WIQL filter',
+        'Advanced: link names, field names, area path, WIQL filter',
         linksSection(p),
         fieldsSection(p),
+        areaSection(),
         filterSection(),
       ),
       fold('io', 'Export and import JSON', ioSection()),
@@ -668,6 +753,14 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   function saveDraft(fork: boolean): void {
     // Busy: a save is already on its way (e.g. a double click).
     if (!draft || store.get().busy) return;
+    // An area path needs an area path field: a profile without one (from 0.3) takes the presets'
+    // one, or the user is told to set it. Nothing is saved now: the notice says what changed (and
+    // for how many projects), and a second Save keeps it.
+    if (edit.needsAreaPathField(draft, overlay.area_path)) {
+      askShared = false;
+      void fillAreaPathField().then(renderKeepingFocus);
+      return;
+    }
     const snap = store.get().snapshot;
     const current = snap?.profile ?? null;
     const project = activeProject(snap?.settings);
@@ -690,11 +783,55 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     });
   }
 
+  /**
+   * "Atlas, Borealis and Cygnus", or "Atlas and 2 others" when only some of the `total` projects
+   * have a known name (the web extension counts projects it has no settings entry for).
+   */
+  function nameList(names: string[], total: number): string {
+    const unnamed = total - names.length;
+    const parts = unnamed > 0 ? [...names, `${unnamed} other${unnamed === 1 ? '' : 's'}`] : names;
+    if (names.length === 0) return `${total} other project${total === 1 ? '' : 's'}`;
+    return parts.length === 1 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+  }
+
+  /** "Borealis and Cygnus": the other projects using the saved profile, or null for none. */
+  function sharedWith(): string | null {
+    const snap = store.get().snapshot;
+    if (!snap?.profile) return null;
+    const self = activeProject(snap.settings)?.id;
+    const ids = projectsUsing(snap, snap.profile.id).filter((id) => id !== self);
+    return ids.length === 0 ? null : nameList(projectNames(snap.settings, ids), ids.length);
+  }
+
+  /** The notice about the project's profile, naming the other projects that share it. */
+  function noticeText(notice: ReturnType<typeof profileNotice>): string | null {
+    const others = sharedWith();
+    const name = store.get().snapshot?.profile?.name ?? '';
+    if (!others) return notice?.text ?? null;
+    if (notice?.kind === 'shared') return `Uses profile "${name}", shared with ${others}.`;
+    return notice ? `${notice.text} Shared with ${others}.` : `Shared with ${others}.`;
+  }
+
   /** Users of the project's profile, this project included. */
   const users = (): number => {
     const snap = store.get().snapshot;
     return snap?.profile ? projectsUsing(snap, snap.profile.id).length : 0;
   };
+
+  /**
+   * Re-renders after an async step (the presets loaded), keeping the focus on the control with
+   * the same label (or text) if it is still there, as the user may have moved on meanwhile.
+   */
+  function renderKeepingFocus(): void {
+    const el = document.activeElement;
+    const key =
+      el instanceof HTMLElement && body.contains(el) ? (el.getAttribute('aria-label') ?? el.textContent) : null;
+    render();
+    if (key === null) return;
+    [...body.querySelectorAll<HTMLElement>('button, input, select, textarea, summary')]
+      .find((c) => (c.getAttribute('aria-label') ?? c.textContent) === key)
+      ?.focus();
+  }
 
   function render(): void {
     const kids: Array<Node | null> = [
@@ -703,7 +840,8 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     const saved = savedLine(opts.savedInfo?.());
     if (saved) kids.push(h('p', { class: 'muted saved-by' }, saved));
     const notice = profileNotice(store.get().snapshot);
-    if (notice) kids.push(banner(notice.kind === 'unknown_process' ? 'warning' : 'info', notice.text));
+    const text = noticeText(notice);
+    if (text) kids.push(banner(notice?.kind === 'unknown_process' ? 'warning' : 'info', text));
     if (notice?.kind === 'unknown_process' && draft) {
       kids.push(
         h(

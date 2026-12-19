@@ -33,12 +33,17 @@ import {
   type IWorkItemFormNavigationService,
 } from './sdk';
 
-/** Local key of the theme choice: the only setting the extension user picks. Never a token. */
+/** Local key of the theme choice. Never a token. */
 export const THEME_KEY = 'adomap.ext.theme';
+/**
+ * Local key prefix of a project's scope, then the project id: the team the user picked, by name,
+ * for this browser only (never written to the server). Absent or empty: the whole project.
+ */
+export const TEAM_KEY_PREFIX = 'adomap.ext.team.';
 /** Both navigation services are looked up at once, so a click waits at most this long. */
 const NAV_SERVICE_TIMEOUT_MS = 5_000;
 
-type ThemeStorage = Pick<Storage, 'getItem' | 'setItem'>;
+type ThemeStorage = Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem'>>;
 
 export interface ExtClientDeps {
   sdk: ExtSdk;
@@ -70,7 +75,8 @@ const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
 
 /**
  * `Settings` from the host context: one project, the host's, active, with its pin, process and
- * overlay, and the collection defaults, from `view` (extension data). The location service gives the collection URL
+ * overlay, and the collection defaults, from `view` (extension data), and `team`, the scope this
+ * user picked ('' for the whole project). The location service gives the collection URL
  * (`https://<server>[/<vdir>]/<Collection>/`): its last path segment is the collection, the
  * rest is the server root. Plain HTTP is allowed only when both the page and the collection URL
  * are plain HTTP, i.e. the host itself is served that way.
@@ -80,6 +86,7 @@ export function settingsFromHost(
   theme: Theme,
   pageProtocol: string,
   view?: Pick<ProfileView, 'project' | 'defaults'>,
+  team = '',
 ): Settings {
   let url: URL;
   try {
@@ -109,6 +116,7 @@ export function settingsFromHost(
     },
     projects: [
       projectEntry(host.projectId, host.projectName, {
+        team,
         profile_id: view?.project.profile_id ?? null,
         process_template_id: view?.project.process_template_id ?? '',
         overlay: view?.project.overlay ?? EMPTY_OVERLAY,
@@ -164,6 +172,8 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   const getToken: GetToken = () => sdk.getAccessToken();
 
   let theme: Theme = readTheme();
+  const teamKey = `${TEAM_KEY_PREFIX}${host.projectId}`;
+  let team: string = readTeam();
   let data: Snapshot | null = null;
   let fetchedAt: number | null = null;
   /** Why the last profile load failed; null after a good load. */
@@ -183,6 +193,26 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     }
   }
 
+  function readTeam(): string {
+    try {
+      return storage?.getItem(teamKey)?.trim() ?? '';
+    } catch {
+      return '';
+    }
+  }
+
+  /** Keeps the user's scope for the host project in this browser. Empty: the whole project. */
+  function writeTeam(next: string): void {
+    team = next;
+    try {
+      if (next) storage?.setItem(teamKey, next);
+      else if (storage?.removeItem) storage.removeItem(teamKey);
+      else storage?.setItem(teamKey, '');
+    } catch {
+      /* storage unavailable: the choice holds for this session */
+    }
+  }
+
   /** The host project's process from the collection's project list (`listProjects`). */
   async function processFromList(): Promise<string> {
     const id = host.projectId.toLowerCase();
@@ -191,14 +221,14 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   }
 
   function settings(): Settings {
-    return settingsFromHost(host, theme, pageProtocol, profiles.view());
+    return settingsFromHost(host, theme, pageProtocol, profiles.view(), team);
   }
 
   function snapshot(): AppSnapshot {
     const view = profiles.view();
     shownDefaults = { ...view.defaults, process_defaults: { ...view.defaults.process_defaults } };
     return {
-      settings: settingsFromHost(host, theme, pageProtocol, view),
+      settings: settingsFromHost(host, theme, pageProtocol, view, team),
       // The host issues a token on demand while the page is open.
       has_token: true,
       profile: view.stored?.profile ?? null,
@@ -267,9 +297,11 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     },
 
     async saveSettings(form: SettingsForm) {
-      // The connection comes from the host: only the theme is kept. The shell still sends the
-      // connection fields (and an empty token); they are ignored.
+      // The connection comes from the host: only the theme and the host project's scope are
+      // kept, in this browser. The shell still sends the connection fields (and an empty
+      // token); they are ignored.
       if (!THEMES.includes(form.settings.theme)) throw appError('invalid_input', 'Unknown theme.');
+      const picked = form.settings.projects.find((p) => p.id === host.projectId)?.team.trim() ?? team;
       theme = form.settings.theme;
       try {
         storage?.setItem(THEME_KEY, theme);
@@ -279,6 +311,13 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       // The collection default and process defaults (profile dialog), shared in extension data.
       const { default_profile_id, process_defaults } = form.settings;
       await profiles.saveDefaults({ default_profile_id, process_defaults: { ...process_defaults } }, shownDefaults);
+      // Only once the shared save went through, so a failed save changes nothing of the scope.
+      if (picked !== team) {
+        writeTeam(picked);
+        // The last fetch was for the other scope.
+        data = null;
+        fetchedAt = null;
+      }
       return snapshot();
     },
 

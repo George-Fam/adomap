@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseProfile } from './profileEdit';
+import type { Profile } from '../../api/generated/Profile';
+import { needsAreaPathField, parseProfile, presetAreaPathField } from './profileEdit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type P = Record<string, any>;
@@ -33,5 +34,30 @@ describe('parseProfile validation', () => {
     const o = valid();
     mut(o);
     expect(() => parseProfile(JSON.stringify(o))).toThrow(path);
+  });
+});
+
+describe('area path field', () => {
+  const { profile } = parseProfile(JSON.stringify(valid()));
+  const withField = (area_path: string | null, origin: Profile['origin'] = { kind: 'edited' }): Profile => ({
+    ...profile,
+    origin,
+    fields: { ...profile.fields, area_path },
+  });
+
+  it('is needed only with an area path and no field', () => {
+    expect(needsAreaPathField(withField(null), 'Atlas\\Team')).toBe(true);
+    expect(needsAreaPathField(withField(null), ' ')).toBe(false);
+    expect(needsAreaPathField(withField('F.Area'), 'Atlas')).toBe(false);
+  });
+  it('comes from the preset the profile came from, else from the first preset naming one', () => {
+    const presets = [
+      withField(null, { kind: 'preset', id: 'p0' }),
+      withField('F.First', { kind: 'preset', id: 'p1' }),
+      withField('F.Own', { kind: 'preset', id: 'p2' }),
+    ];
+    expect(presetAreaPathField(withField(null, { kind: 'preset', id: 'p2' }), presets)).toBe('F.Own');
+    expect(presetAreaPathField(withField(null), presets)).toBe('F.First');
+    expect(presetAreaPathField(withField(null), presets.slice(0, 1))).toBeNull();
   });
 });

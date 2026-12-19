@@ -89,6 +89,25 @@ export function setField(p: Profile, key: OptionalField, value: string): Profile
   return edited({ ...p, fields: { ...p.fields, [key]: value.trim() === '' ? null : value.trim() } });
 }
 
+/**
+ * The area path field a profile without one (a profile from 0.3) can take, from the presets (data):
+ * the field of the preset the profile came from, else of the first preset that names one. Null
+ * when no preset names one.
+ */
+export function presetAreaPathField(p: Profile, presets: readonly Profile[]): string | null {
+  const origin = p.origin.kind === 'preset' ? p.origin.id : null;
+  const own = presets.find((x) => x.origin.kind === 'preset' && x.origin.id === origin)?.fields.area_path;
+  return own || presets.find((x) => x.fields.area_path)?.fields.area_path || null;
+}
+
+/**
+ * Whether a project with area path `areaPath` needs an area path field the profile does not name
+ * (else the fetch fails with "the profile names no area path field").
+ */
+export function needsAreaPathField(p: Profile, areaPath: string): boolean {
+  return areaPath.trim() !== '' && !p.fields.area_path;
+}
+
 export function setName(p: Profile, name: string): Profile {
   return edited({ ...p, name });
 }
