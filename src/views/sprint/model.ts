@@ -1,6 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapColumn } from '../../domain/mapModel';
+import { columnEnd, hasDates, isFinished, time } from '../../domain/sprints';
 import { isBlocked, isInProgress } from '../../domain/workspace';
 
 export type Bucket = 'done' | 'late' | 'blocked' | 'inProgress' | 'notStarted' | 'removed';
@@ -18,20 +19,13 @@ export function emptySummary(): Summary {
   return s;
 }
 
-function time(iso: string | null): number | null {
-  if (!iso) return null;
-  const t = Date.parse(iso);
-  return Number.isNaN(t) ? null : t;
-}
-
 /** Which bucket an item of a sprint falls in. Done is on time when closed by the sprint's finish (or dates are unknown). */
 export function classify(it: WorkItem, finish: string | null, profile: Profile): Bucket {
   if (it.state_category === 'removed') return 'removed';
   if (it.state_category === 'completed') {
     const closed = time(it.closed);
-    const end = time(finish);
-    // A finish date is a day: allow the whole day.
-    return closed !== null && end !== null && closed > end + 86_400_000 - 1 ? 'late' : 'done';
+    const end = columnEnd({ finish });
+    return closed !== null && end !== null && closed >= end ? 'late' : 'done';
   }
   if (isBlocked(it, profile)) return 'blocked';
   if (isInProgress(it)) return 'inProgress';
@@ -69,17 +63,6 @@ export function sprintIndices(columns: readonly MapColumn[]): number[] {
   return out;
 }
 
-export function hasDates(columns: readonly MapColumn[]): boolean {
-  return columns.some((c) => c.path !== null && time(c.start) !== null && time(c.finish) !== null);
-}
-
-/** True once the sprint's finish day is over. Unknown finish: not finished. */
-export function isFinished(c: MapColumn, asOf: string): boolean {
-  const f = time(c.finish);
-  const now = time(asOf);
-  return f !== null && now !== null && now >= f + 86_400_000;
-}
-
 /**
  * Default sprint: the one running at `asOf`; else the last one started; with no dates, the first
  * with open work. `open[i]` says whether column i has open (not done) cards.
@@ -88,13 +71,13 @@ export function defaultSprint(columns: readonly MapColumn[], asOf: string, open:
   const idx = sprintIndices(columns);
   if (idx.length === 0) return null;
   const now = time(asOf);
-  if (hasDates(columns) && now !== null) {
+  if (columns.some(hasDates) && now !== null) {
     let lastStarted: number | null = null;
     for (const i of idx) {
       const s = time(columns[i]?.start ?? null);
-      const f = time(columns[i]?.finish ?? null);
+      const e = columnEnd(columns[i] ?? { finish: null });
       if (s === null) continue;
-      if (s <= now && (f === null || now < f + 86_400_000)) return i;
+      if (s <= now && (e === null || now < e)) return i;
       if (s <= now) lastStarted = i;
     }
     if (lastStarted !== null) return lastStarted;
@@ -119,7 +102,7 @@ export function velocities(
   chosen: number,
   usePoints: boolean,
 ): Velocity[] {
-  const dated = hasDates(columns);
+  const dated = columns.some(hasDates);
   const out: Velocity[] = [];
   for (const i of sprintIndices(columns)) {
     const c = columns[i];

@@ -1,4 +1,5 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { isFinished } from '../../domain/sprints';
 import '../../styles/sprint.css';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import {
@@ -6,7 +7,6 @@ import {
   classify,
   committed,
   defaultSprint,
-  isFinished,
   recentAverage,
   sprintIndices,
   summarize,

@@ -26,6 +26,14 @@ describe('sprint model', () => {
     expect(s.removed.count).toBe(1);
   });
 
+  it('treats the finish date as a whole day', () => {
+    const fin = '2026-01-15T00:00:00Z';
+    const onLastDay = item({ state_category: 'completed', closed: '2026-01-15T16:00:00Z' });
+    const nextDay = item({ state_category: 'completed', closed: '2026-01-16T09:00:00Z' });
+    expect(classify(onLastDay, fin, profile)).toBe('done');
+    expect(classify(nextDay, fin, profile)).toBe('late');
+  });
+
   it('picks the default sprint', () => {
     const cols = [
       col('S1', '2026-05-01T00:00:00Z', '2026-05-14T00:00:00Z'),

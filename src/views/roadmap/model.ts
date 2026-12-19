@@ -1,7 +1,8 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import type { MapColumn } from '../../domain/mapModel';
-import { isBlocked, isDependencyItem, isDone } from '../../domain/workspace';
+import { columnIndex, type MapColumn } from '../../domain/mapModel';
+import { columnEnd, currentIndex, isFinished, time } from '../../domain/sprints';
+import { isBlocked, isDependencyItem, isDone, isLate, tally } from '../../domain/workspace';
 
 export interface RoadmapCard {
   /** First and last column of the work, or null when nothing is planned. */
@@ -50,11 +51,9 @@ export function targetPlace(iso: string, columns: readonly MapColumn[]): { colum
   if (Number.isNaN(t)) return null;
   for (let i = 0; i < columns.length; i++) {
     const c = columns[i];
-    const s = c?.start ? Date.parse(c.start) : NaN;
-    const f = c?.finish ? Date.parse(c.finish) : NaN;
-    if (Number.isNaN(s) || Number.isNaN(f)) continue;
-    // Finish dates are usually the start of the last day: count that day as inside.
-    const end = f + 86_400_000;
+    const s = c ? time(c.start) : null;
+    const end = c ? columnEnd(c) : null;
+    if (s === null || end === null) continue;
     if (t >= s && t < end) return { column: i, frac: end > s ? (t - s) / (end - s) : 0 };
   }
   return null;
@@ -69,18 +68,11 @@ export function computeCard(
 ): RoadmapCard {
   const below = subtree(card.id, kids);
   const work = below.length > 0 ? below : [card];
-  const columnOf = new Map<string, number>();
-  columns.forEach((c, i) => {
-    if (c.path !== null && !columnOf.has(c.path)) columnOf.set(c.path, i);
-  });
+  const columnOf = columnIndex(columns);
 
   let first = Infinity;
   let last = -Infinity;
   let openUnplanned = 0;
-  let count = 0;
-  let done = 0;
-  let points = 0;
-  let donePoints = 0;
   let blocked = 0;
   let openDeps = 0;
   for (const it of [card, ...below]) {
@@ -90,13 +82,6 @@ export function computeCard(
   }
   for (const it of work) {
     if (it.state_category === 'removed') continue;
-    const pts = it.points ?? 0;
-    count += 1;
-    points += pts;
-    if (it.state_category === 'completed') {
-      done += 1;
-      donePoints += pts;
-    }
     const col = columnOf.get(it.iteration);
     if (col === undefined) {
       if (!isDone(it)) openUnplanned += 1;
@@ -115,7 +100,7 @@ export function computeCard(
 
   let target: RoadmapCard['target'] = null;
   if (card.target) {
-    const late = Date.parse(card.target) < Date.parse(asOf) && !isDone(card);
+    const late = isLate(card, asOf);
     const place = targetPlace(card.target, columns);
     target = place
       ? { ...place, late }
@@ -124,6 +109,7 @@ export function computeCard(
         : { column: columns.length - 1, frac: 1, late };
   }
 
+  const { count, done, points, donePoints } = tally(work);
   const pct = points > 0 ? donePoints / points : count > 0 ? done / count : 0;
   return {
     span: first === Infinity ? null : { first, last },
@@ -139,12 +125,8 @@ export function computeCard(
   };
 }
 
-/** Current sprint: start <= asOf < finish. Past: finish < asOf. */
-export function columnTiming(c: MapColumn, asOf: string): 'past' | 'current' | 'future' {
-  const s = c.start ? Date.parse(c.start) : NaN;
-  const f = c.finish ? Date.parse(c.finish) : NaN;
-  const now = Date.parse(asOf);
-  if (Number.isNaN(f) || Number.isNaN(now)) return 'future';
-  if (!Number.isNaN(s) && s <= now && now < f) return 'current';
-  return f <= now ? 'past' : 'future';
+/** Current sprint: see currentIndex. Past: that day is over. */
+export function columnTiming(columns: readonly MapColumn[], i: number, asOf: string): 'past' | 'current' | 'future' {
+  if (currentIndex(columns, asOf) === i) return 'current';
+  return isFinished(columns[i] as MapColumn, asOf) ? 'past' : 'future';
 }
