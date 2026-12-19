@@ -13,6 +13,8 @@ Commands:
              settings, profiles and cache. Read-only: changes no file and no server data.
   login      Read a personal access token from stdin, check it with one read-only
              request, and save it in the system keyring (the only thing adomap-cli writes).
+             Token scopes: Work Items (Read); also Extension Data (Read) to use the
+             profiles the web extension shares (always needed with --server).
   logout     Delete the token of the connection from the system keyring.
 
 Options:
@@ -26,7 +28,7 @@ Options:
 Connection, without the desktop app (the app's settings are then not read):
   --server <url>           The server, e.g. https://tfs.example.com/tfs.
   --collection <name>      The collection, e.g. DefaultCollection.
-  --ca-file <path>         A PEM file with the private CA of the server (not for logout).
+  --ca-file <path>         A PEM file with the private CA of the server (logout ignores it).
   --team <name>            snapshot: the team to use instead of the project's default team.
   With --server, snapshot needs --project and always fetches fresh data. Without it, the
   team saved in the app is used.";
@@ -131,7 +133,8 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             "--extension",
         ],
         Some("login") => &["--project", "--server", "--collection", "--ca-file"],
-        Some("logout") => &["--server", "--collection"],
+        // The same connection options as the other commands; `--ca-file` is not needed.
+        Some("logout") => &["--server", "--collection", "--ca-file"],
         Some(other) => return Err(format!("unknown command {}", shown(other))),
     };
     let mut v = Values::default();
@@ -364,6 +367,16 @@ mod tests {
         assert!(p(&["login", "--pat=x"]).is_err());
         assert!(p(&["logout", "--project", "A"]).is_err());
         assert!(p(&["logout", "--ca-file", "/tmp/ca.pem"]).is_err());
+        assert!(p(&[
+            "logout",
+            "--server",
+            "https://x.example.com",
+            "--collection",
+            "C",
+            "--ca-file",
+            "/tmp/ca.pem"
+        ])
+        .is_ok());
         assert!(p(&["snapshot", "--team", "T"]).is_err());
         assert!(p(&["login", "--team", "T"]).is_err());
         assert!(p(&["login", "--extension", "a.b"]).is_err());

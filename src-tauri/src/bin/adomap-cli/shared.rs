@@ -53,6 +53,16 @@ pub async fn read(
     extension_data::read_shared(&reader, extension, &lookup.info.id)
         .await
         .map_err(|e| {
+            // Azure DevOps Server 25H2 answers the data of an extension not installed under
+            // that id with 500 (the message is `map_status`'s, so stable).
+            if e.code == ErrorCode::Server && e.message.contains("(HTTP 500)") {
+                return AppError::new(
+                    ErrorCode::Server,
+                    format!(
+                        "The server could not read the data of the web extension {extension} (HTTP 500): it is likely not installed under that id in this collection. If it is installed under another id (a test build), give it with --extension <publisher>.<id>."
+                    ),
+                );
+            }
             let hint = match e.code {
                 ErrorCode::Auth | ErrorCode::Forbidden if connection.auth == AuthKind::Pat => {
                     " The token may lack the Extension data (read) scope."

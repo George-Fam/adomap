@@ -47,9 +47,13 @@ A profile still in format 1 is upgraded as the extension does: its WIQL filter b
 
 They are documents of the extension `GeorgeFam.ado-map` (another with `--extension <publisher>.<id>`, e.g. a test build packaged under another publisher), at the collection scope, under `{collection}/_apis/ExtensionManagement/InstalledExtensions/...`. The project's profile is resolved as in the app and the extension: pinned, else its process's default, else the collection default. `profile_source` says which. A project tracked in the app keeps its own overlay. A local profile always wins over a shared one.
 
-The token must be allowed to read extension data (scope **Extension data: read**), besides **Work items: read** and **Project and team: read**.
+**Token scopes.** For this, the token needs the scope **Extension Data (Read)** in addition to **Work Items (Read)**. In CLI-only use (`--server`) the shared profile is always read, so a token for the CLI needs both. Without it, the server answers 401 and the error says the scope may be missing.
 
-If nothing is shared under that id, `snapshot` fails with `no_profile`. A missing collection or document reads as "nothing shared", so an extension installed under another id looks the same: give its id with `--extension`.
+- **Work Items (Read)**: the work items, queries and iterations, and the project lookup (on Azure DevOps Server 25H2 the lookup works with this scope alone, as in the app; see the README).
+- **Extension Data (Read)**: the web extension's shared profiles.
+- `--team` lists the project's teams, which Microsoft's scope list puts under **Project and Team (Read)**. Not checked with a token without it: if `--team` fails with `auth`, add that scope.
+
+If nothing is shared under that id, `snapshot` fails with `no_profile`. An extension that is not installed under that id makes Azure DevOps Server 25H2 answer 500: `snapshot` then fails with `server` and says the extension is likely not installed under that id. In both cases, an extension installed under another id (a test build) is given with `--extension`.
 
 ## `adomap-cli snapshot`
 
@@ -109,14 +113,15 @@ Common cases:
 | `invalid_input`: more than one tracked project is named ... | Use one of the ids in the message. |
 | `no_profile` | Detect the process or load a preset in the app, or save a shared profile in the web extension's hub and run with `--refresh`. |
 | `no_token`, `auth` | Save a valid token in the app's settings, or run `adomap-cli login`. |
-| `forbidden` or `auth` from the shared profiles | Give the token the Extension data (read) scope. |
+| `forbidden` or `auth` from the shared profiles | Give the token the Extension Data (Read) scope. |
+| `server`: the web extension is likely not installed under that id | Check that the extension is installed in the collection, or give its id with `--extension`. |
 | `not_found`: no team named ... | Use a team from the list in the message. |
 
 ## `adomap-cli login` and `logout`
 
 ```text
 adomap-cli login [--server <url> --collection <name> [--ca-file <pem>]] [--project <name or id>]
-adomap-cli logout [--server <url> --collection <name>]
+adomap-cli logout [--server <url> --collection <name> [--ca-file <pem>]]
 ```
 
 `login` reads a personal access token from stdin, checks it with one read-only request, and saves it in the system keyring. It saves nothing if the check fails.

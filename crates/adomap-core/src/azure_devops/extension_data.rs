@@ -131,10 +131,11 @@ pub fn document_resource(extension: &ExtensionId, collection: &str, id: Option<&
 }
 
 /// The body, or `None` when the server says there is no such document or collection (404).
-/// Azure DevOps Server answers a missing collection with 404 and the typeKey
-/// `DocumentCollectionDoesNotExistException` (seen on the test server), a missing document
-/// likewise with `DocumentDoesNotExistException`: both are a 404 here. The transport keeps no
-/// typeKey, so the same typeKey with another status would be an error.
+/// Seen on Azure DevOps Server 25H2: a missing collection of an installed extension is 404 with
+/// the typeKey `DocumentCollectionDoesNotExistException` (a missing document likewise, with
+/// `DocumentDoesNotExistException`), so empty here. An extension that is not installed under
+/// that id is 500: an error here, which the caller explains. The transport keeps no typeKey, so
+/// the same typeKey with another status would be an error too.
 async fn get_optional<T: Transport>(
     transport: &T,
     resource: &str,
