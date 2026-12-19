@@ -1,42 +1,60 @@
 //! The team's shared profile from the web extension, for a project no local profile resolves:
 //! the extension keeps its profiles in Azure DevOps extension data (`extension_data`). Read
 //! with `GET`s only, through the app's transport and so its allowlist, TLS and CA settings.
-use adomap_core::azure_devops::extension_data::{self, SharedProfiles};
+use adomap_core::azure_devops::extension_data::{self, ExtensionId, SharedProfiles};
 use adomap_lib::domain::dto::ProjectInfo;
 use adomap_lib::domain::error::{AppError, ErrorCode};
 use adomap_lib::domain::secret::Secret;
-use adomap_lib::domain::settings::{validate_segment, Connection, ProjectEntry, Settings, Target};
+use adomap_lib::domain::settings::{
+    validate_segment, AuthKind, Connection, ProjectEntry, Settings, Target,
+};
 use adomap_lib::infra::auth::DefaultAuthFactory;
 use adomap_lib::infra::azure_devops::discovery;
 use adomap_lib::infra::azure_devops::http::HttpTransport;
 use adomap_lib::infra::azure_devops::request::SendAuthenticated;
 use adomap_lib::services::ports::AuthFactory;
 
-/// Looks the project `query` (name or GUID) up, then reads the extension's shared profiles
-/// for it. The lookup settles the `api-version`, which the extension data reads take with
-/// `-preview.1`. `token`: the PAT, `None` for Windows sign-in.
-pub async fn lookup_and_read(
+/// What the project lookup learnt: the project, and the `api-version` the server accepted,
+/// which the extension data reads take with `-preview.1`.
+pub struct Lookup {
+    pub info: ProjectInfo,
+    version: String,
+}
+
+/// Looks the project `query` (name or GUID) up. `token`: the PAT, `None` for Windows sign-in.
+pub async fn lookup(
     connection: &Connection,
     token: Option<Secret>,
     query: &str,
-) -> Result<(ProjectInfo, SharedProfiles), AppError> {
+) -> Result<Lookup, AppError> {
     let auth = DefaultAuthFactory.authenticator(connection, token)?;
-    let lookup = HttpTransport::new(&Target::collection(connection), auth.as_ref())?;
-    let info = discovery::project_info(&lookup, query).await?;
-    let version = lookup
+    let transport = HttpTransport::new(&Target::collection(connection), auth.as_ref())?;
+    let info = discovery::project_info(&transport, query).await?;
+    let version = transport
         .api_version()
         .decided()
         .unwrap_or_else(|| connection.api_version_or_default());
+    Ok(Lookup { info, version })
+}
+
+/// Reads what the web extension `extension` shares for the project `lookup` found.
+pub async fn read(
+    connection: &Connection,
+    token: Option<Secret>,
+    lookup: &Lookup,
+    extension: &ExtensionId,
+) -> Result<SharedProfiles, AppError> {
+    let auth = DefaultAuthFactory.authenticator(connection, token)?;
     let data = Connection {
-        api_version: extension_data::data_api_version(&version),
+        api_version: extension_data::data_api_version(&lookup.version),
         ..connection.clone()
     };
     let reader = HttpTransport::new(&Target::collection(&data), auth.as_ref())?;
-    let shared = extension_data::read_shared(&reader, &info.id)
+    extension_data::read_shared(&reader, extension, &lookup.info.id)
         .await
         .map_err(|e| {
             let hint = match e.code {
-                ErrorCode::Auth | ErrorCode::Forbidden => {
+                ErrorCode::Auth | ErrorCode::Forbidden if connection.auth == AuthKind::Pat => {
                     " The token may lack the Extension data (read) scope."
                 }
                 _ => "",
@@ -48,8 +66,7 @@ pub async fn lookup_and_read(
                     e.message
                 ),
             )
-        })?;
-    Ok((info, shared))
+        })
 }
 
 /// The team `wanted` of the project `project_id`, by name in any case (surrounding blanks

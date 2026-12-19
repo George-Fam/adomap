@@ -36,7 +36,7 @@ Without `--refresh` it reads only the app's files: no keyring, no request.
 
 ### The team's shared profile
 
-When no local profile resolves for the project, `snapshot --refresh` uses the profile the team shares in the web extension. The extension keeps its profiles in Azure DevOps extension data. The CLI reads them with `GET` requests, after the project lookup:
+When no local profile resolves for the project, `snapshot --refresh` uses the profile the team shares in the web extension. The extension keeps its profiles in Azure DevOps extension data. The project is looked up first; if a local profile resolves once its process is known, that one is used and extension data is not read. Otherwise the CLI reads it with `GET` requests:
 
 - `adomap-settings/collection`: the collection default and the default of each process.
 - `adomap-projects/<project id>`: the profile pinned on the project, and its process.
@@ -45,19 +45,22 @@ When no local profile resolves for the project, `snapshot --refresh` uses the pr
 
 A profile still in format 1 is upgraded as the extension does: its WIQL filter becomes the project's overlay.
 
-They are documents of the extension `GeorgeFam.ado-map`, at the collection scope, under `{collection}/_apis/ExtensionManagement/InstalledExtensions/...`. The project's profile is resolved as in the app and the extension: pinned, else its process's default, else the collection default. `profile_source` says which. A project tracked in the app keeps its own overlay. A local profile always wins over a shared one.
+They are documents of the extension `GeorgeFam.ado-map` (another with `--extension <publisher>.<id>`, e.g. a test build packaged under another publisher), at the collection scope, under `{collection}/_apis/ExtensionManagement/InstalledExtensions/...`. The project's profile is resolved as in the app and the extension: pinned, else its process's default, else the collection default. `profile_source` says which. A project tracked in the app keeps its own overlay. A local profile always wins over a shared one.
 
 The token must be allowed to read extension data (scope **Extension data: read**), besides **Work items: read** and **Project and team: read**.
+
+If nothing is shared under that id, `snapshot` fails with `no_profile`. A missing collection or document reads as "nothing shared", so an extension installed under another id looks the same: give its id with `--extension`.
 
 ## `adomap-cli snapshot`
 
 ```text
-adomap-cli snapshot [--project <name or id>] [--refresh]
-adomap-cli snapshot --server <url> --collection <name> [--ca-file <pem>] --project <name or id> [--team <name>]
+adomap-cli snapshot [--project <name or id>] [--refresh] [--extension <publisher>.<id>]
+adomap-cli snapshot --server <url> --collection <name> [--ca-file <pem>] --project <name or id> [--team <name>] [--extension <publisher>.<id>]
 ```
 
 - `--project`: a project tracked in the app, by name (any case) or id. Default: the project the app shows.
 - `--refresh`: fetch fresh data and print it. Without it, the last data the app fetched for that project is printed.
+- `--extension`: the web extension whose shared profiles are read ([The team's shared profile](#the-teams-shared-profile)). Default: `GeorgeFam.ado-map`.
 - `--server`, `--collection`, `--ca-file`, `--team`: see [Without the desktop app](#without-the-desktop-app).
 
 ### Output
@@ -121,10 +124,10 @@ adomap-cli logout [--server <url> --collection <name>]
 - The token comes from stdin only, never from an argument or an environment variable. Typed at a terminal or a Windows console, it is not echoed. Piped, the first line is read.
 - Echo comes back after the prompt, also when it is interrupted (Ctrl-C) or the process is killed: on Linux and macOS a small `sh` watchdog restores the terminal, on Windows a console control handler restores the console. If the terminal still shows no typing, run `stty sane`.
 - The check is the project lookup when a project is known (`--project`, else the project the app shows), else the first project of the collection. An answer that is not a project list is refused (`server`).
-- The keyring entry is the one the app uses for that server and collection. A token saved with `login` is the app's token too, and the other way round.
+- The keyring entry is the one the app uses for that server and collection. A token saved with `login` is the app's token too, and the other way round. With `--server`, a collection spelt in another case than in the app's settings (same server) takes the app's spelling, so the entry is the same; `logout --server` does the same.
 - Without `--server`, the app's connection is used. A connection that signs in with Windows needs no token: `login` refuses it.
 
-`logout` deletes that keyring entry. The app then has no token for that connection either. A token saved by adomap 0.3 that the app has not moved yet, and would still use for this connection, is deleted too. To find it with `--server`, `logout` reads the app's settings (only that). When there was no token, it says so and exits with 0.
+`logout` deletes that keyring entry. The app then has no token for that connection either. A token saved by adomap 0.3 that the app has not moved yet, and would still use for this connection, is deleted too. To find it with `--server`, `logout` reads the app's settings (only that). If those settings exist but cannot be read, it warns that such a token may remain. When there was no token, it says so and exits with 0.
 
 ```sh
 # Linux, macOS: type the token (not echoed), or pipe it from a password manager.

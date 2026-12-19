@@ -1015,8 +1015,8 @@ mod tests {
     #[test]
     fn allowlist_extension_data_is_get_only() {
         use crate::azure_devops::extension_data::{
-            data_api_version, document_resource, LEGACY_COLLECTION, PROFILES_COLLECTION,
-            PROJECTS_COLLECTION, SETTINGS_COLLECTION, SETTINGS_DOC_ID,
+            data_api_version, document_resource, ExtensionId, LEGACY_COLLECTION,
+            PROFILES_COLLECTION, PROJECTS_COLLECTION, SETTINGS_COLLECTION, SETTINGS_DOC_ID,
         };
         let r = roots();
         let ok = |m: &str, u: &Url| match check_allowed(m, u, &r) {
@@ -1031,10 +1031,18 @@ mod tests {
         let project = "00000000-0000-4000-8000-000000000001";
         // The reads `extension_data::read_shared` makes, as built for the transport.
         for resource in [
-            document_resource(SETTINGS_COLLECTION, Some(SETTINGS_DOC_ID)),
-            document_resource(PROJECTS_COLLECTION, Some(project)),
-            document_resource(PROFILES_COLLECTION, None),
-            document_resource(LEGACY_COLLECTION, Some(&format!("profile-{project}"))),
+            document_resource(
+                &ExtensionId::default(),
+                SETTINGS_COLLECTION,
+                Some(SETTINGS_DOC_ID),
+            ),
+            document_resource(&ExtensionId::default(), PROJECTS_COLLECTION, Some(project)),
+            document_resource(&ExtensionId::default(), PROFILES_COLLECTION, None),
+            document_resource(
+                &ExtensionId::default(),
+                LEGACY_COLLECTION,
+                Some(&format!("profile-{project}")),
+            ),
         ] {
             let u = with_api_version(&api_url(&root, &resource, &[]).unwrap(), &version);
             assert!(ok("GET", &u), "{u}");
@@ -1055,7 +1063,7 @@ mod tests {
         // An id that would step out of the collection's documents is refused.
         let escape = url(&format!(
             "{root}_apis/{}/..%2F..%2Fadomap-settings",
-            document_resource(PROJECTS_COLLECTION, None)
+            document_resource(&ExtensionId::default(), PROJECTS_COLLECTION, None)
         ));
         assert!(!ok("GET", &escape), "{escape}");
     }

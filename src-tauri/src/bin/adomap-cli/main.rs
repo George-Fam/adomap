@@ -44,6 +44,7 @@ use adomap_lib::services::ports::{
     AuthFactory, CacheStore, ProfileStore, SecretStore, SettingsStore,
 };
 
+use adomap_core::azure_devops::extension_data::{ExtensionId, SharedProfiles};
 use args::{CliConnection, Command, ConnectionArgs, LoginArgs, SnapshotArgs, USAGE};
 use output::{ProjectRef, SnapshotOutput, FORMAT};
 use store::{ReadOnlySecrets, SelectedProject};
@@ -216,8 +217,12 @@ fn no_settings(dir: &Path) -> AppError {
 /// (`ReadOnlySecrets`); without `--refresh` nothing but the app's files is read (no keyring,
 /// no request).
 fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
+    let extension = match &a.extension {
+        Some(text) => ExtensionId::parse(text)?,
+        None => ExtensionId::default(),
+    };
     if let (Some(c), Some(project)) = (&a.connection.server, &a.project) {
-        return detached_snapshot(c, project, a.team.as_deref());
+        return detached_snapshot(c, project, a.team.as_deref(), &extension);
     }
     let (files, settings) = desktop_settings()?;
     let selected = match &a.project {
@@ -237,7 +242,7 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
         .with_migrated_projects(&legacy);
         // What the refresh learns and fetches stays in `store`, in memory.
         tauri::async_runtime::block_on(async {
-            shared_fallback(&store).await?;
+            shared_fallback(&store, &extension).await?;
             service.refresh().await
         })?;
     }
@@ -299,11 +304,11 @@ fn desktop_token(settings: &Settings) -> Result<Option<Secret>, AppError> {
     }
 }
 
-fn no_shared_profile(project: &str) -> AppError {
+fn no_shared_profile(project: &str, extension: &ExtensionId) -> AppError {
     AppError::new(
         ErrorCode::NoProfile,
         format!(
-            "Project '{project}' has no process profile: none here, and none shared by the adomap web extension for it. Open the adomap hub in that project and save a profile, or detect one in the app."
+            "Project '{project}' has no process profile: none here, and none shared for it by the web extension {extension}. Open the adomap hub in that project and save a profile, or detect one in the app. If the extension is installed under another id (a test build), give it with --extension <publisher>.<id>."
         ),
     )
 }
@@ -315,8 +320,10 @@ fn resolves(settings: &Settings, project: &ProjectEntry, profiles: &[Profile]) -
 
 /// Before a refresh: when no local profile resolves for the active project, even once its
 /// process is known, the team's shared profile from the web extension is used for this run
-/// (`SelectedProject::use_shared`). The project keeps its local overlay.
-async fn shared_fallback(store: &SelectedProject) -> Result<(), AppError> {
+/// (`SelectedProject::use_shared`). The project keeps its local overlay. The project is looked
+/// up first: extension data is read only when the learnt process still resolves no local
+/// profile, so a token without the extension data scope does not break such a refresh.
+async fn shared_fallback(store: &SelectedProject, extension: &ExtensionId) -> Result<(), AppError> {
     let Some(mut settings) = SettingsStore::load(store) else {
         return Ok(());
     };
@@ -333,20 +340,21 @@ async fn shared_fallback(store: &SelectedProject) -> Result<(), AppError> {
     } else {
         &project.id
     };
-    let (info, shared) = shared::lookup_and_read(&settings.connection, token, query).await?;
+    let lookup = shared::lookup(&settings.connection, token.clone(), query).await?;
     if let Some(p) = settings.projects.iter_mut().find(|p| p.id == project.id) {
-        shared::learn_process(p, &info, &shared);
+        shared::learn_process(p, &lookup.info, &SharedProfiles::default());
         let learnt = p.clone();
         if resolves(&settings, &learnt, &local) {
             return SettingsStore::save(store, &settings);
         }
     }
-    shared::apply(&mut settings, &project.id, &info, &shared, false);
+    let shared = shared::read(&settings.connection, token, &lookup, extension).await?;
+    shared::apply(&mut settings, &project.id, &lookup.info, &shared, false);
     let resolved = settings
         .active()
         .is_some_and(|p| resolves(&settings, p, &shared.profiles));
     if !resolved {
-        return Err(no_shared_profile(&project.name));
+        return Err(no_shared_profile(&project.name, extension));
     }
     shared.warnings.iter().for_each(|w| warn(w));
     store.use_shared(settings, shared.profiles);
@@ -360,14 +368,16 @@ fn detached_snapshot(
     c: &CliConnection,
     query: &str,
     team: Option<&str>,
+    extension: &ExtensionId,
 ) -> Result<String, AppError> {
     let connection = cli_connection(c)?;
     let token = KeyringSecretStore
         .get(&connection.token_key())?
         .ok_or_else(no_token)?;
     tauri::async_runtime::block_on(async {
-        let (info, shared) =
-            shared::lookup_and_read(&connection, Some(token.clone()), query).await?;
+        let lookup = shared::lookup(&connection, Some(token.clone()), query).await?;
+        let shared = shared::read(&connection, Some(token.clone()), &lookup, extension).await?;
+        let info = lookup.info;
         let team = match team {
             Some(t) => shared::find_team(&connection, Some(token), &info.id, t).await?,
             None => String::new(),
@@ -391,7 +401,7 @@ fn detached_snapshot(
             .active()
             .is_some_and(|p| resolves(&settings, p, &shared.profiles));
         if !resolved {
-            return Err(no_shared_profile(&info.name));
+            return Err(no_shared_profile(&info.name, extension));
         }
         shared.warnings.iter().for_each(|w| warn(w));
         let store = SelectedProject::detached(settings.clone());
@@ -413,7 +423,13 @@ fn detached_snapshot(
 /// saves it in the keyring under the connection's key, as the app does. No file is written.
 fn login(a: &LoginArgs) -> Result<(), AppError> {
     let (connection, project) = match &a.connection.server {
-        Some(c) => (cli_connection(c)?, a.project.clone()),
+        Some(c) => {
+            let app = desktop_settings().ok().map(|(_, s)| s);
+            (
+                app_spelling(cli_connection(c)?, app.as_ref()),
+                a.project.clone(),
+            )
+        }
         None => {
             let (_, settings) = desktop_settings()?;
             if settings.connection.auth == AuthKind::Windows {
@@ -447,6 +463,19 @@ fn login(a: &LoginArgs) -> Result<(), AppError> {
         .map_err(scrub)?;
     eprintln!("adomap-cli: token checked and saved in the system keyring for {place}.");
     Ok(())
+}
+
+/// `connection` with the collection spelt as in the app's settings, when they are for the same
+/// server and the same collection in another case: the keyring key is then the app's.
+fn app_spelling(mut connection: Connection, app: Option<&Settings>) -> Connection {
+    if let Some(s) = app {
+        if s.connection.server_url == connection.server_url
+            && s.connection.collection.to_lowercase() == connection.collection.to_lowercase()
+        {
+            connection.collection = s.connection.collection.clone();
+        }
+    }
+    connection
 }
 
 /// One read-only request with `token`.
@@ -489,7 +518,18 @@ fn is_project_list(body: &[u8]) -> bool {
 /// `--server`, the app's settings are read (only) to find that entry.
 fn logout(a: &ConnectionArgs) -> Result<(), AppError> {
     let (connection, settings) = match &a.server {
-        Some(c) => (cli_connection(c)?, desktop_settings().ok().map(|(_, s)| s)),
+        Some(c) => {
+            let app = match desktop_settings() {
+                Ok((_, s)) => Some(s),
+                Err(e) => {
+                    if e.code == ErrorCode::Storage {
+                        warn("The adomap settings could not be read: a token adomap 0.3 saved for this connection may remain in the keyring. Open the app once, then run logout again.");
+                    }
+                    None
+                }
+            };
+            (app_spelling(cli_connection(c)?, app.as_ref()), app)
+        }
         None => {
             let (_, s) = desktop_settings()?;
             (s.connection.clone(), Some(s))

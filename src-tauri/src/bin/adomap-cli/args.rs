@@ -2,7 +2,8 @@
 use std::ffi::OsString;
 
 pub const USAGE: &str = "\
-usage: adomap-cli snapshot [--project <name or id>] [--refresh] [<connection> [--team <name>]]
+usage: adomap-cli snapshot [--project <name or id>] [--refresh] [--extension <publisher>.<id>]
+                           [<connection> [--team <name>]]
        adomap-cli login [--project <name or id>] [<connection>]
        adomap-cli logout [<connection>]
        adomap-cli --help | --version
@@ -17,6 +18,8 @@ Commands:
 Options:
   --project <name or id>   A tracked project (default: the project the app shows).
   --refresh                Fetch fresh data, as the app's Refresh does, without saving it.
+  --extension <pub>.<id>   The web extension whose shared profiles are read when no local
+                           profile applies (default: GeorgeFam.ado-map).
   -h, --help               Show this help.
   -V, --version            Show the version.
 
@@ -60,6 +63,8 @@ pub struct SnapshotArgs {
     pub connection: ConnectionArgs,
     /// With `--server`: the team, `None` for the project's default team.
     pub team: Option<String>,
+    /// `publisher.id` of the web extension, `None` for the published one.
+    pub extension: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -77,6 +82,7 @@ struct Values {
     collection: Option<String>,
     ca_file: Option<String>,
     team: Option<String>,
+    extension: Option<String>,
     refresh: bool,
 }
 
@@ -122,6 +128,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             "--collection",
             "--ca-file",
             "--team",
+            "--extension",
         ],
         Some("login") => &["--project", "--server", "--collection", "--ca-file"],
         Some("logout") => &["--server", "--collection"],
@@ -164,6 +171,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             "--server" => &mut v.server,
             "--collection" => &mut v.collection,
             "--team" => &mut v.team,
+            "--extension" => &mut v.extension,
             _ => &mut v.ca_file,
         };
         if slot.is_some() {
@@ -198,6 +206,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                 refresh: v.refresh,
                 connection,
                 team: v.team,
+                extension: v.extension,
             })
         }
         Some("login") => Command::Login(LoginArgs {
@@ -237,6 +246,7 @@ mod tests {
             refresh: true,
             connection: ConnectionArgs::default(),
             team: None,
+            extension: None,
         });
         assert_eq!(
             p(&["snapshot", "--project", "Demo Project", "--refresh"]),
@@ -266,12 +276,15 @@ mod tests {
                 "/tmp/ca.pem",
                 "--project",
                 "Atlas",
-                "--team=Atlas Team"
+                "--team=Atlas Team",
+                "--extension",
+                "Test.ado-map"
             ]),
             Ok(Command::Snapshot(SnapshotArgs {
                 project: Some("Atlas".into()),
                 refresh: false,
                 team: Some("Atlas Team".into()),
+                extension: Some("Test.ado-map".into()),
                 connection: cli(
                     "https://tfs.example.com/tfs",
                     "Default Collection",
@@ -353,6 +366,7 @@ mod tests {
         assert!(p(&["logout", "--ca-file", "/tmp/ca.pem"]).is_err());
         assert!(p(&["snapshot", "--team", "T"]).is_err());
         assert!(p(&["login", "--team", "T"]).is_err());
+        assert!(p(&["login", "--extension", "a.b"]).is_err());
         // A token pasted in the wrong place is not repeated.
         let pat = "a".repeat(52);
         for args in [

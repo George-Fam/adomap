@@ -91,10 +91,16 @@ fn read_hidden(stdin: &std::io::Stdin) -> Result<String, AppError> {
     // A watchdog that puts the terminal back when this process ends in any way, a Ctrl-C or a
     // kill included (no Drop runs then): it waits for its stdin, a pipe from this process, to
     // close. It ignores the terminal's signals, and `SIGTTOU` so that `stty` works once the
-    // shell has taken the terminal back. It gets the saved settings, never the token.
+    // shell has taken the terminal back. It restores only while echo is still off, so it does
+    // not undo what the shell (e.g. readline) set meanwhile. It gets the saved settings, never
+    // the token.
     let watchdog = Command::new("sh")
         .arg("-c")
-        .arg(r#"trap '' INT TERM HUP QUIT TSTP TTOU; read -r _; stty "$1" </dev/tty 2>/dev/null"#)
+        .arg(concat!(
+            "trap '' INT TERM HUP QUIT TSTP TTOU; read -r _; ",
+            "if stty -a </dev/tty 2>/dev/null | tr ' ;' '\\n\\n' | grep -qx -- -echo; ",
+            "then stty \"$1\" </dev/tty 2>/dev/null; fi"
+        ))
         .arg("sh")
         .arg(&saved)
         .stdin(Stdio::piped())

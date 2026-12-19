@@ -2,7 +2,8 @@
 //! data (`src/ext/profileStore.ts` writes them), so a host without local profiles can use the
 //! team's. Only `GET`s, through the `Transport` and so through `request::check_allowed`.
 //!
-//! Layout, at the default (collection) scope of the extension `PUBLISHER.EXTENSION`:
+//! Layout, at the default (collection) scope of the extension (`ExtensionId`, by default
+//! `DEFAULT_PUBLISHER.DEFAULT_EXTENSION`; a test build may be packaged under another publisher):
 //!
 //! - `PROFILES_COLLECTION`: one document per profile, its id the profile id, the profile under
 //!   `profile`.
@@ -29,9 +30,9 @@ use crate::domain::settings::{encode_segment, is_valid_id, ProjectOverlay};
 
 use super::transport::{Scope, Transport};
 
-/// Publisher and extension id of the web extension (`extension/vss-extension.json`).
-pub const PUBLISHER: &str = "GeorgeFam";
-pub const EXTENSION: &str = "ado-map";
+/// Publisher and extension id of the published web extension (`extension/vss-extension.json`).
+pub const DEFAULT_PUBLISHER: &str = "GeorgeFam";
+pub const DEFAULT_EXTENSION: &str = "ado-map";
 pub const PROFILES_COLLECTION: &str = "adomap-process-profiles";
 pub const PROJECTS_COLLECTION: &str = "adomap-projects";
 pub const SETTINGS_COLLECTION: &str = "adomap-settings";
@@ -65,6 +66,50 @@ pub struct SharedProject {
     pub overlay: ProjectOverlay,
 }
 
+/// The extension whose data is read: `publisher.id`, each segment 1 to 64 ASCII letters,
+/// digits, `-` or `_`, so it is one path segment as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionId {
+    publisher: String,
+    id: String,
+}
+
+impl Default for ExtensionId {
+    fn default() -> Self {
+        ExtensionId {
+            publisher: DEFAULT_PUBLISHER.into(),
+            id: DEFAULT_EXTENSION.into(),
+        }
+    }
+}
+
+impl ExtensionId {
+    /// `publisher.id`, as the extension's context names it (e.g. `GeorgeFam.ado-map`).
+    pub fn parse(text: &str) -> Result<Self, AppError> {
+        let segment = |s: &str| {
+            (1..=64).contains(&s.len())
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        };
+        match text.trim().split_once('.') {
+            Some((publisher, id)) if segment(publisher) && segment(id) => Ok(ExtensionId {
+                publisher: publisher.into(),
+                id: id.into(),
+            }),
+            _ => Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "The extension must be given as <publisher>.<id>, e.g. GeorgeFam.ado-map.",
+            )),
+        }
+    }
+}
+
+impl std::fmt::Display for ExtensionId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.publisher, self.id)
+    }
+}
+
 /// `{version}-preview.1` for the numeric part of `version` (`7.1` or `7.1-preview.2` give
 /// `7.1-preview.1`).
 pub fn data_api_version(version: &str) -> String {
@@ -73,9 +118,10 @@ pub fn data_api_version(version: &str) -> String {
 }
 
 /// The resource (under the collection's `_apis/`) of a collection's documents, or of one.
-pub fn document_resource(collection: &str, id: Option<&str>) -> String {
+pub fn document_resource(extension: &ExtensionId, collection: &str, id: Option<&str>) -> String {
     let mut out = format!(
-        "ExtensionManagement/InstalledExtensions/{PUBLISHER}/{EXTENSION}/Data/Scopes/Default/Current/Collections/{collection}/Documents"
+        "ExtensionManagement/InstalledExtensions/{}/{}/Data/Scopes/Default/Current/Collections/{collection}/Documents",
+        extension.publisher, extension.id
     );
     if let Some(id) = id {
         out.push('/');
@@ -85,6 +131,10 @@ pub fn document_resource(collection: &str, id: Option<&str>) -> String {
 }
 
 /// The body, or `None` when the server says there is no such document or collection (404).
+/// Azure DevOps Server answers a missing collection with 404 and the typeKey
+/// `DocumentCollectionDoesNotExistException` (seen on the test server), a missing document
+/// likewise with `DocumentDoesNotExistException`: both are a 404 here. The transport keeps no
+/// typeKey, so the same typeKey with another status would be an error.
 async fn get_optional<T: Transport>(
     transport: &T,
     resource: &str,
@@ -238,6 +288,7 @@ pub fn parse_legacy(doc: &Value) -> Option<(Profile, ProjectOverlay)> {
 /// the extension uses it until the hub moves it.
 pub async fn read_shared<T: Transport>(
     transport: &T,
+    extension: &ExtensionId,
     project_id: &str,
 ) -> Result<SharedProfiles, AppError> {
     let project_id = project_id.trim().to_ascii_lowercase();
@@ -249,15 +300,19 @@ pub async fn read_shared<T: Transport>(
     }
     let settings = get_optional(
         transport,
-        &document_resource(SETTINGS_COLLECTION, Some(SETTINGS_DOC_ID)),
+        &document_resource(extension, SETTINGS_COLLECTION, Some(SETTINGS_DOC_ID)),
     )
     .await?;
     let project = get_optional(
         transport,
-        &document_resource(PROJECTS_COLLECTION, Some(&project_id)),
+        &document_resource(extension, PROJECTS_COLLECTION, Some(&project_id)),
     )
     .await?;
-    let profiles = get_optional(transport, &document_resource(PROFILES_COLLECTION, None)).await?;
+    let profiles = get_optional(
+        transport,
+        &document_resource(extension, PROFILES_COLLECTION, None),
+    )
+    .await?;
     let (default_profile_id, process_defaults) =
         settings.as_ref().map(parse_defaults).unwrap_or_default();
     let (mut profiles, mut warnings) = profiles.as_ref().map(parse_profiles).unwrap_or_default();
@@ -266,7 +321,7 @@ pub async fn read_shared<T: Transport>(
         let legacy_id = format!("{LEGACY_PREFIX}{project_id}");
         let legacy = get_optional(
             transport,
-            &document_resource(LEGACY_COLLECTION, Some(&legacy_id)),
+            &document_resource(extension, LEGACY_COLLECTION, Some(&legacy_id)),
         )
         .await?;
         match legacy.as_ref().map(parse_legacy) {
@@ -333,6 +388,10 @@ mod tests {
         }
     }
 
+    fn ext() -> ExtensionId {
+        ExtensionId::default()
+    }
+
     fn fake(docs: Vec<(String, Result<Value, ErrorCode>)>) -> Fake {
         Fake {
             docs: docs.into_iter().collect(),
@@ -349,25 +408,35 @@ mod tests {
     #[test]
     fn routes_and_api_version() {
         assert_eq!(
-            document_resource(PROJECTS_COLLECTION, Some(PROJECT)),
+            document_resource(&ext(), PROJECTS_COLLECTION, Some(PROJECT)),
             format!("ExtensionManagement/InstalledExtensions/GeorgeFam/ado-map/Data/Scopes/Default/Current/Collections/adomap-projects/Documents/{PROJECT}")
         );
-        assert!(document_resource(PROFILES_COLLECTION, None)
+        assert!(document_resource(&ext(), PROFILES_COLLECTION, None)
             .ends_with("/Collections/adomap-process-profiles/Documents"));
         assert_eq!(data_api_version("7.1"), "7.1-preview.1");
         assert_eq!(data_api_version(" 7.0-preview.2 "), "7.0-preview.1");
         // Same extension as the manifest.
         let manifest: Value =
             serde_json::from_str(include_str!("../../../../extension/vss-extension.json")).unwrap();
-        assert_eq!(manifest["publisher"], PUBLISHER);
-        assert_eq!(manifest["id"], EXTENSION);
+        assert_eq!(manifest["publisher"], DEFAULT_PUBLISHER);
+        assert_eq!(manifest["id"], DEFAULT_EXTENSION);
+        // Another publisher (a test build), checked as one path segment each.
+        let other = ExtensionId::parse(" Test_Pub.ado-map ").unwrap();
+        assert_eq!(other.to_string(), "Test_Pub.ado-map");
+        assert!(document_resource(&other, SETTINGS_COLLECTION, None)
+            .starts_with("ExtensionManagement/InstalledExtensions/Test_Pub/ado-map/Data/"));
+        for bad in [
+            "", "ado-map", ".x", "x.", "a.b.c", "a/b.c", "a.b%2F", "a b.c", "a.ü",
+        ] {
+            assert!(ExtensionId::parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[tokio::test]
     async fn reads_the_shared_documents_of_a_project() {
         let t = fake(vec![
             (
-                document_resource(SETTINGS_COLLECTION, Some(SETTINGS_DOC_ID)),
+                document_resource(&ext(), SETTINGS_COLLECTION, Some(SETTINGS_DOC_ID)),
                 Ok(json!({
                     "id": "collection",
                     "default_profile_id": "team-default",
@@ -375,7 +444,7 @@ mod tests {
                 })),
             ),
             (
-                document_resource(PROJECTS_COLLECTION, Some(PROJECT)),
+                document_resource(&ext(), PROJECTS_COLLECTION, Some(PROJECT)),
                 Ok(json!({
                     "id": PROJECT, "name": "Atlas", "profile_id": "pinned-one",
                     "process_template_id": AGILE.to_uppercase(),
@@ -383,13 +452,15 @@ mod tests {
                 })),
             ),
             (
-                document_resource(PROFILES_COLLECTION, None),
+                document_resource(&ext(), PROFILES_COLLECTION, None),
                 Ok(
                     json!({ "count": 3, "value": [profile_doc("agile-team"), profile_doc("Bad Id"), { "id": "broken", "profile": { "format": 1 } }] }),
                 ),
             ),
         ]);
-        let shared = read_shared(&t, &PROJECT.to_uppercase()).await.unwrap();
+        let shared = read_shared(&t, &ext(), &PROJECT.to_uppercase())
+            .await
+            .unwrap();
         assert_eq!(shared.default_profile_id.as_deref(), Some("team-default"));
         assert_eq!(
             shared.process_defaults,
@@ -415,15 +486,19 @@ mod tests {
 
     #[tokio::test]
     async fn missing_documents_are_empty_and_other_failures_are_errors() {
-        let shared = read_shared(&fake(Vec::new()), PROJECT).await.unwrap();
+        let shared = read_shared(&fake(Vec::new()), &ext(), PROJECT)
+            .await
+            .unwrap();
         assert_eq!(shared, SharedProfiles::default());
         let denied = fake(vec![(
-            document_resource(SETTINGS_COLLECTION, Some(SETTINGS_DOC_ID)),
+            document_resource(&ext(), SETTINGS_COLLECTION, Some(SETTINGS_DOC_ID)),
             Err(ErrorCode::Forbidden),
         )]);
-        let err = read_shared(&denied, PROJECT).await.unwrap_err();
+        let err = read_shared(&denied, &ext(), PROJECT).await.unwrap_err();
         assert_eq!(err.code, ErrorCode::Forbidden);
-        assert!(read_shared(&fake(Vec::new()), "a/../b").await.is_err());
+        assert!(read_shared(&fake(Vec::new()), &ext(), "a/../b")
+            .await
+            .is_err());
     }
 
     /// A format-1 profile as the extension stored it before format 2 (WIQL filter inside).
@@ -443,17 +518,17 @@ mod tests {
         let legacy_id = format!("profile-{PROJECT}");
         let t = fake(vec![
             (
-                document_resource(PROFILES_COLLECTION, None),
+                document_resource(&ext(), PROFILES_COLLECTION, None),
                 Ok(json!([{ "id": "old-one", "profile": v1_profile() }])),
             ),
             (
-                document_resource(LEGACY_COLLECTION, Some(&legacy_id)),
+                document_resource(&ext(), LEGACY_COLLECTION, Some(&legacy_id)),
                 Ok(
                     json!({ "id": legacy_id, "profile": v1_profile(), "overlay": { "area_path": "ignored for format 1" } }),
                 ),
             ),
         ]);
-        let shared = read_shared(&t, PROJECT).await.unwrap();
+        let shared = read_shared(&t, &ext(), PROJECT).await.unwrap();
         let ids: Vec<&str> = shared.profiles.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, ["old-one", LEGACY_PROFILE_ID]);
         assert!(shared.profiles.iter().all(|p| p.format == 2));
@@ -474,10 +549,10 @@ mod tests {
         .unwrap();
         assert_eq!(overlay.area_path, "A");
         let broken = fake(vec![(
-            document_resource(LEGACY_COLLECTION, Some(&legacy_id)),
+            document_resource(&ext(), LEGACY_COLLECTION, Some(&legacy_id)),
             Ok(json!({ "profile": { "format": 1 } })),
         )]);
-        let shared = read_shared(&broken, PROJECT).await.unwrap();
+        let shared = read_shared(&broken, &ext(), PROJECT).await.unwrap();
         assert_eq!(shared.project.profile_id, None);
         assert_eq!(shared.warnings.len(), 1);
     }
