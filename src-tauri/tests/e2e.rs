@@ -217,6 +217,34 @@ fn in_team_areas(sc: &Value, team: &Value, it: &Value) -> bool {
     })
 }
 
+/// Keys of the scenario items a team's fetch selects: those in its areas, then their parents
+/// up the hierarchy (fetched as context), as long as their type is on a level of `profile`.
+fn team_keys(sc: &Value, team: &Value, profile: &Profile) -> std::collections::BTreeSet<String> {
+    let items = sc["items"].as_array().unwrap();
+    let mut keys: std::collections::BTreeSet<String> = items
+        .iter()
+        .filter(|it| in_team_areas(sc, team, it))
+        .map(|it| s(&it["key"]).to_string())
+        .collect();
+    loop {
+        let parents: Vec<String> = items
+            .iter()
+            .filter(|it| keys.contains(s(&it["key"])))
+            .filter_map(|it| it["parent"].as_str())
+            .filter(|p| !keys.contains(*p))
+            .filter(|p| {
+                let parent = items.iter().find(|it| it["key"] == *p).unwrap();
+                profile.level_of(s(&parent["type"])).is_some()
+            })
+            .map(str::to_string)
+            .collect();
+        if parents.is_empty() {
+            return keys;
+        }
+        keys.extend(parents);
+    }
+}
+
 /// The scenario team with this name.
 fn scenario_team(sc: &Value, name: &str) -> Value {
     sc["teams"]
@@ -229,7 +257,8 @@ fn scenario_team(sc: &Value, name: &str) -> Value {
 }
 
 /// The snapshot holds the scenario's items, iterations and dependencies, or with `team` only
-/// the items in its areas, and its sprints as the iterations. Warnings are not checked here.
+/// the items in its areas and their parents (`team_keys`), its sprints as the iterations, and
+/// the links between those items. Warnings are not checked here.
 fn check_snapshot_of(
     snap: &adomap_lib::domain::work_item::Snapshot,
     profile: &Profile,
@@ -238,6 +267,7 @@ fn check_snapshot_of(
 ) {
     let sc = scenario();
     let ids = key_ids(&sc);
+    let selected = team.map(|t| team_keys(&sc, t, profile));
 
     let visible =
         |t: &str| profile.level_of(t).is_some() && !profile.hidden_types.iter().any(|h| h == t);
@@ -249,7 +279,7 @@ fn check_snapshot_of(
         .filter(|(_, it)| {
             visible(s(&it["type"]))
                 && !profile.hidden_states.iter().any(|h| h == s(&it["state"]))
-                && team.is_none_or(|t| in_team_areas(&sc, t, it))
+                && selected.as_ref().is_none_or(|k| k.contains(s(&it["key"])))
         })
         .map(|(i, it)| (i as u32 + 1, it))
         .collect();
@@ -463,15 +493,28 @@ async fn team_scoped_fetch_and_fallback() {
     let project_path = format!("/{}/{}", s(&sc["collection"]), s(&sc["project"]));
     let settings_of = |team: &str| format!("{project_path}/{team}/_apis/work/teamsettings/");
 
-    // The default team: the project route, every item and iteration (as before teams).
+    // No team: the whole project, no team request (as before teams).
     let all = fetch(default_team.clone()).await;
     check_snapshot(&all, &profile, true);
+    assert!(team_requests(&format!("{project_path}/"))
+        .iter()
+        .all(|r| !r.contains("/work/teamsettings/")));
+
+    // The default team by name: its areas cover every item, its sprints every iteration.
+    let first = s(&sc["teams"][0]["name"]).to_string();
+    assert_eq!(first, s(&sc["team"]));
+    let snap = fetch(Target {
+        team: first.clone(),
+        ..default_team.clone()
+    })
+    .await;
+    check_snapshot(&snap, &profile, true);
     assert_eq!(
-        team_requests(&format!("{project_path}/_apis/work/teamsettings/")).len(),
+        team_requests(&settings_of(&first.replace(' ', "%20"))).len(),
         2
     );
 
-    // Another team: its areas and its sprints only.
+    // Another team: its areas (and their items' parents) and its sprints only.
     let name = s(&sc["teams"][1]["name"]).to_string();
     let team = scenario_team(&sc, &name);
     let snap = fetch(Target {
@@ -482,6 +525,12 @@ async fn team_scoped_fetch_and_fallback() {
     assert!(snap.warnings.is_empty(), "warnings: {:?}", snap.warnings);
     check_snapshot_of(&snap, &profile, true, Some(&team));
     assert!(!snap.items.is_empty() && snap.items.len() < all.items.len());
+    // A parent outside the team's areas came as context.
+    let keys = key_ids(&sc);
+    let outside = sc["items"].as_array().unwrap().iter().find(|it| {
+        snap.items.iter().any(|w| w.id == keys[s(&it["key"])]) && !in_team_areas(&sc, &team, it)
+    });
+    assert!(outside.is_some(), "no parent outside the team's areas");
     assert!(snap.iterations.len() < all.iterations.len());
     let encoded = name.replace(' ', "%20");
     assert_eq!(

@@ -35,7 +35,7 @@ The optional item keys (`blockedReason` to `rank`, `area`), the optional backlog
   - `Atlas\Later` has no dates.
   - `Atlas` and `Borealis` share `Synthetic Agile`; `Cygnus` is on `Synthetic Basic`. `Borealis` has a second, non-default team.
   - Items at portfolio levels sit in the root iteration.
-  - `Atlas Data` is a second team of `Atlas`: sprints `Sprint 3` and `Sprint 4` only, and areas `Atlas\Data` with its children plus `Atlas\Reporting` without them. So `I2` (in `Atlas\Reporting`) is in it, `F7` (in `Atlas\Reporting\Dashboards`) is not, and `S14` (in `Sprint 2`) is outside its sprints. The default team covers every item.
+  - `Atlas Data` is a second team of `Atlas`: sprints `Sprint 3` and `Sprint 4` only, and areas `Atlas\Data\Warehouse` with its children plus `Atlas\Reporting` without them. So `I2` (in `Atlas\Reporting`) is in it, `F7` (in `Atlas\Reporting\Dashboards`) is not, `E3` (in `Atlas\Data`) is only a parent of its items (fetched as context), and `S14` (in `Sprint 2`) is outside its sprints. `Atlas Team`, the default team, covers every item and sprint. An empty team in the app is the whole project, so both teams are tested by name.
   - `F4`, `S7`, `S8` and `S15` are `Blocked`, with a `blockedReason`.
   - `S7` (open), `S16` (completed) and `S17` (open) are External Dependencies with an `externalOwner` and a parent.
   - `S2` and `S14` were completed after their sprint ended (carry-over); the other completed items close inside their sprint.

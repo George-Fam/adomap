@@ -929,7 +929,7 @@ mod tests {
             assert!(!ok("POST", &format!("{base}/_apis/{res}")), "{res}");
             assert!(!ok("PATCH", &format!("{base}/_apis/{res}")), "{res}");
         }
-        // Team settings (`fetch`): a team's, or the default team's without a team segment.
+        // Team settings (`fetch`, a named team; the route without a team segment is a GET too).
         for res in [
             "My%20Project/Team%20A/_apis/work/teamsettings/iterations",
             "My%20Project/Team%20A/_apis/work/teamsettings/teamfieldvalues",

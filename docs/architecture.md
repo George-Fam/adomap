@@ -58,15 +58,28 @@ A failure before the shell is up shows a redacted error in the page. The bridge 
 
 ## Fetching
 
-`refresh` (`fetch.rs`, the same in every host) reads one project as one team sees it. The team is the project's `team` setting; when it is empty, the project's default team.
+`refresh` (`fetch.rs`, the same in every host) reads one project. The project's `team` setting decides the scope:
 
-1. The team's area paths: `GET {project}/{team}/_apis/work/teamsettings/teamfieldvalues`. Each value becomes `[field] UNDER 'path'` (with sub-areas) or `[field] = 'path'` (without), joined with `OR`. The field comes from the server, usually `System.AreaPath`. `UNDER` is used only when that field is the profile's area path field (see below); a team on another field gets `=` for every value. A team with more than 500 values, or one that would make the query longer than the 32K-character WIQL limit, is not filtered by area, and the snapshot carries a warning.
-2. A WIQL query: the profile's types, `AND` the team's area condition, `AND` the project overlay's area path and WIQL filter. Then `workitemsbatch` by 200.
-3. The team's sprints, as the columns: `GET {project}/{team}/_apis/work/teamsettings/iterations`, in the server's order. An item in another iteration goes to the Unplanned column.
+- **Empty: the whole project.** A WIQL query on the profile's types, `AND` the project overlay's area path and WIQL filter, then `workitemsbatch` by 200, then the project's iteration tree (`wit/classificationnodes/Iterations`) as the columns. No team request is sent. The web extension always fetches this way.
+- **A named team: what that team's boards show.** The default team too, when it is chosen by name.
+  1. The team's area paths: `GET {project}/{team}/_apis/work/teamsettings/teamfieldvalues`. Each value becomes `[field] UNDER 'path'` (with sub-areas) or `[field] = 'path'` (without), joined with `OR`. The field comes from the server, usually `System.AreaPath`. `UNDER` is used only when that field is the profile's area path field (see below); a team on another field gets `=` for every value.
+  2. The WIQL query, with the team's area condition in place of the overlay's area path. When the overlay sets an area path, it **replaces** the team's areas (the more specific choice): they are not read, and the two are never combined. The overlay's WIQL filter always applies.
+  3. The parents of the fetched items that sit outside the team's areas, by id through `workitemsbatch`, then theirs, up the profile's levels: context, as Azure DevOps boards show parents. Only parents in the same project, of a type on a level and not hidden, are kept.
+  4. The team's sprints as the columns: `GET {project}/{team}/_apis/work/teamsettings/iterations`, in the server's order. An item in another iteration goes to the Unplanned column.
 
-For the default team, both team settings requests omit the team segment. If the server refuses or does not know a team settings request (401, 403, 404, an older server), that part falls back to the project: every area, and the project's iteration tree (`wit/classificationnodes/Iterations`). The snapshot then carries a warning, and the refresh still succeeds.
+Fallbacks for a named team, each with a warning in the snapshot (the refresh still succeeds):
+
+- A team settings request refused or unknown (401, 403, 404, an older server, a 5xx such as TF400497 for a team without a backlog iteration): that part uses the project scope, every area or the project's iteration tree.
+- A team with no sprints selected: the project's iteration tree.
+- A team with more than 500 area values, or whose condition would take the query past the 32K-character WIQL limit: no area condition.
+
+A query that is already too long without any team condition is refused before it is sent, naming the overlay's WIQL filter.
+
+Links: a dependency counts only when both items were fetched, parents fetched as context included. Links to items outside the fetched set are dropped, as before teams.
 
 The overlay's area path, and the choice of `UNDER` above, use the profile's area path field. A profile from 0.3 names none: the field then comes from the built-in preset the profile was loaded from, or else the first preset that names one. The saved profile is not changed.
+
+Changing a project's team drops its cache (`save_settings`), as changing its overlay or profile does.
 
 ## Process discovery
 

@@ -150,8 +150,9 @@ pub struct ProjectEntry {
     pub id: String,
     /// Display name, also the project's URL segment.
     pub name: String,
-    /// Team whose backlog configuration detection reads, and whose area paths and sprints a
-    /// refresh fetches. Empty: the project's default team.
+    /// Team whose area paths and sprints a refresh fetches, and whose backlog configuration
+    /// detection reads. Empty: a refresh fetches the whole project, and detection reads the
+    /// project's default team.
     #[serde(default)]
     pub team: String,
     /// Process profile pinned on this project. `None`: see `resolve_profile`.
@@ -266,12 +267,12 @@ pub struct Target {
     pub connection: Connection,
     /// Project name (URL segment). Empty: the collection only, e.g. to list its projects.
     pub project: String,
-    /// Team name. Empty: the project's default team.
+    /// Team name, trimmed. Empty: the whole project (detection reads the default team).
     pub team: String,
 }
 
 impl Target {
-    /// `project` on `connection`, with its default team.
+    /// `project` on `connection`, no team: the whole project.
     pub fn new(connection: Connection, project: impl Into<String>) -> Self {
         Target {
             connection,
@@ -307,7 +308,8 @@ impl Settings {
         Target {
             connection: self.connection.clone(),
             project: project.name.clone(),
-            team: project.team.clone(),
+            // Trimmed once here, so detection and fetch name the same team.
+            team: project.team.trim().to_string(),
         }
     }
 

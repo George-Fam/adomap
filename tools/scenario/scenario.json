@@ -188,7 +188,7 @@
     {
       "name": "Atlas Data",
       "iterations": ["Atlas\\Sprint 3", "Atlas\\Sprint 4"],
-      "areas": [{ "path": "Atlas\\Data", "includeChildren": true }, { "path": "Atlas\\Reporting", "includeChildren": false }]
+      "areas": [{ "path": "Atlas\\Data\\Warehouse", "includeChildren": true }, { "path": "Atlas\\Reporting", "includeChildren": false }]
     }
   ],
   "items": [

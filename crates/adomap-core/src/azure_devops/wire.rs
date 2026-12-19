@@ -245,8 +245,7 @@ pub struct NodeAttributes {
 }
 
 /// One entry of `GET {project}/{team}/_apis/work/teamsettings/iterations` (a `List`): a sprint
-/// the team selected. Without the team segment the server is expected to answer for the
-/// project's default team (UNVERIFIED on Server 25H2).
+/// the team selected (read for a named team only).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct TeamIteration {
     pub name: String,

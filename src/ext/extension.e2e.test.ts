@@ -101,14 +101,29 @@ function inTeamAreas(team: ScenarioTeam, it: ScenarioItem): boolean {
   return team.areas.some((a) => area === a.path || (a.includeChildren && area.startsWith(`${a.path}\\`)));
 }
 
-/** The scenario's items, iterations and links (with `team`, its areas and sprints only), and `warnings` warnings. */
+/** Keys a team's fetch selects: the items in its areas, then their parents (context) up the profile's levels. */
+function teamKeys(team: ScenarioTeam, profile: Profile): Set<string> {
+  const onLevel = (key: string) =>
+    profile.levels.some((l) => l.types.includes(sc.items.find((i) => i.key === key)!.type));
+  const keys = new Set(sc.items.filter((it) => inTeamAreas(team, it)).map((it) => it.key));
+  for (;;) {
+    const parents = sc.items
+      .filter((it) => keys.has(it.key) && it.parent !== null && !keys.has(it.parent) && onLevel(it.parent))
+      .map((it) => it.parent!);
+    if (parents.length === 0) return keys;
+    parents.forEach((k) => keys.add(k));
+  }
+}
+
+/** The scenario's items, iterations and links (with `team`, its items and their parents, and its sprints), and `warnings` warnings. */
 function checkSnapshot(snap: Snapshot, profile: Profile, team?: ScenarioTeam, warnings = 0): void {
   expect(snap.warnings, snap.warnings.join('; ')).toHaveLength(warnings);
+  const selected = team ? teamKeys(team, profile) : null;
   const visible = (it: ScenarioItem) =>
     profile.levels.some((l) => l.types.includes(it.type)) &&
     !profile.hidden_types.includes(it.type) &&
     !profile.hidden_states.includes(it.state) &&
-    (!team || inTeamAreas(team, it));
+    (!selected || selected.has(it.key));
   const expected = sc.items.map((it, i) => ({ id: i + 1, it })).filter(({ it }) => visible(it));
   expect(snap.items.map((w) => w.id).sort((a, b) => a - b)).toEqual(expected.map((e) => e.id));
   for (const { id, it } of expected) {
@@ -257,7 +272,7 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     const refreshed = await reloaded.refresh();
     expect(refreshed.data.items.length).toBeGreaterThan(0);
     checkSnapshot(refreshed.data, detection.profile);
-    // The bridge scopes the fetch to the project's team (the hub sends the default team: '').
+    // The bridge scopes the fetch to a named team; the hub sends '' (the whole project).
     const withTeam = (team: string) =>
       JSON.stringify({ ...loaded.settings!, projects: loaded.settings!.projects.map((p) => ({ ...p, team })) });
     const fetchFor = async (team: string) =>
