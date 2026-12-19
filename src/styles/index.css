@@ -22,6 +22,8 @@
   --s-resolved: #8a5cc2;
   --s-completed: #2e8540;
   --s-removed: #9a9aa2;
+  /* Sprint 'not started': the same grey as removed today, kept separate on purpose. */
+  --todo: #9a9aa2;
   --wv-surface: #ffffff;
   --wv-head: #f1f1f4;
   --wv-band: #f6f6f8;
@@ -62,6 +64,8 @@
     --s-resolved: #b48ce6;
     --s-completed: #5cb872;
     --s-removed: #75757c;
+  --todo: #75757c;
+    --todo: #75757c;
     --wv-surface: #26262a;
     --wv-head: #2c2c31;
     --wv-band: #1d1d20;

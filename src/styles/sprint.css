@@ -52,7 +52,7 @@
   border-left-color: var(--crit);
 }
 .sprint-tile-notStarted {
-  border-left-color: var(--s-removed);
+  border-left-color: var(--todo);
 }
 .sprint-section {
   margin-bottom: 1.25rem;
@@ -110,7 +110,7 @@
   background: var(--crit);
 }
 .sprint-seg-notStarted {
-  background: var(--s-removed);
+  background: var(--todo);
 }
 .sprint-list {
   display: flex;
@@ -123,7 +123,7 @@
   align-items: baseline;
   padding: 0.2rem 0.4rem;
   border: 0;
-  border-left: 3px solid var(--s-removed);
+  border-left: 3px solid var(--todo);
   background: none;
   color: inherit;
   font: inherit;
