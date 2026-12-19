@@ -26,6 +26,11 @@ on:
         description: Build the packages only. No bump, push, signing, release or Marketplace upload.
         type: boolean
         default: false
+      marketplace_vsix:
+        description: Which .vsix publish-marketplace uploads (signed needs a signing account)
+        type: choice
+        options: [unsigned, signed]
+        default: unsigned
 
 concurrency:
   group: release-${{ inputs.dry_run && github.run_id || 'main' }}
@@ -418,7 +423,7 @@ jobs:
   # Off until the repository variable MARKETPLACE_PUBLISH is `true`.
   # Updates the extension only: the first version is uploaded by hand (docs/release.md).
   publish-marketplace:
-    needs: [prepare, build-extension, attest, release]
+    needs: [prepare, build-extension, sign-extension, attest, release]
     if: ${{ !inputs.dry_run && vars.MARKETPLACE_PUBLISH == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -433,15 +438,20 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
           sparse-checkout: scripts/release
-      # The unsigned .vsix: the Marketplace refuses the signed one ("Invalid Signature").
+      # The unsigned .vsix by default. `marketplace_vsix: signed` uploads the signed one (#82).
+      - name: Signed upload needs a signed package
+        if: ${{ inputs.marketplace_vsix == 'signed' && vars.AZURE_SIGNING_ACCOUNT == '' }}
+        run: |
+          echo "::error::marketplace_vsix is signed, but AZURE_SIGNING_ACCOUNT is not set: the .vsix is not signed."
+          exit 1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: extension-unsigned
+          name: ${{ inputs.marketplace_vsix == 'signed' && 'assets-extension' || 'extension-unsigned' }}
           path: marketplace
       - name: Upload to the Marketplace
         env:
           VSIX: marketplace/adomap-extension.vsix
-          EXPECTED_SHA256: ${{ needs.build-extension.outputs.sha256 }}
+          EXPECTED_SHA256: ${{ inputs.marketplace_vsix == 'signed' && needs.sign-extension.outputs.sha256 || needs.build-extension.outputs.sha256 }}
           VERSION: ${{ needs.prepare.outputs.version }}
           MARKETPLACE_URL: https://marketplace.visualstudio.com
         run: scripts/release/publish-marketplace.sh
