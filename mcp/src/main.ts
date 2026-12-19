@@ -25,7 +25,9 @@ const fail = (text: string): CallToolResult => ({ content: [{ type: 'text', text
 
 async function call(tool: Tool, args: Record<string, unknown>): Promise<CallToolResult> {
   try {
-    const doc = await load(sourceArgs(args));
+    const source = sourceArgs(args);
+    tool.precheck?.(args);
+    const doc = await load(source);
     return { content: [{ type: 'text', text: JSON.stringify(runTool(tool, doc, args)) }] };
   } catch (e) {
     if (e instanceof ToolError) return fail(e.message);

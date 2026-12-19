@@ -46,6 +46,8 @@ type Args = Record<string, unknown>;
 export interface Tool {
   name: string;
   description: string;
+  /** Checks of the arguments that need no data, run before adomap-cli. Throws a ToolError. */
+  precheck?(args: Args): void;
   /** Arguments, a strict zod object: the SDK validates them and lists them as JSON Schema. */
   inputSchema: z.ZodObject;
   run(ctx: Context, args: Args): unknown;
@@ -74,15 +76,18 @@ const common = {
   group_level: z
     .string()
     .optional()
-    .describe('Level name of the groups (rows of the map). Default: the first visible level of the profile.'),
+    .describe(
+      'Level name of the groups (rows of the map). Default: the first visible level of the profile; with card_level ' +
+        'alone, the visible level above it. Must not be below the card level.',
+    ),
 };
 
 /** `card_level` and `group_level` (level names, any case) as indices into the profile's levels. */
 function levelOptions(profile: Profile, args: Args): MapOptions {
   const find = (key: string): number | undefined => {
-    const name = str(args, key)?.trim().toLowerCase();
+    const name = str(args, key)?.trim();
     if (!name) return undefined;
-    const i = profile.levels.findIndex((l) => l.name.toLowerCase() === name);
+    const i = profile.levels.findIndex((l) => l.name.toLowerCase() === name.toLowerCase());
     if (i < 0) {
       throw new ToolError(`${key}: no level named "${name}". Levels: ${profile.levels.map((l) => l.name).join(', ')}.`);
     }
@@ -169,6 +174,21 @@ export function sourceArgs(args: Args): { project?: string; refresh: boolean } {
 }
 
 const round1 = (n: number): number => Math.round(n * 10) / 10;
+
+/** Open, with no open direct predecessor. A done card has nothing left to start. */
+function isReadyCard(ctx: Context, card: number): boolean {
+  const it = ctx.byId.get(card);
+  return it !== undefined && !isDone(it) && ctx.ready.has(card);
+}
+
+/** get_waves' limit: unit and amount; cap_limit is needed with a unit. */
+function capArgs(args: Args): { unit: WaveCapUnit; capLimit: number } {
+  const unit = (str(args, 'cap_unit') ?? 'none') as WaveCapUnit;
+  if (!['none', 'cards', 'points'].includes(unit)) throw new ToolError('cap_unit must be none, cards or points.');
+  const capLimit = unit === 'none' ? 0 : num(args, 'cap_limit', NaN, Number.MIN_VALUE, 1e9);
+  if (unit !== 'none' && Number.isNaN(capLimit)) throw new ToolError('cap_limit is needed with cap_unit.');
+  return { unit, capLimit };
+}
 
 function forecastOut(f: Forecast | null): object | null {
   return (
@@ -329,13 +349,10 @@ const getWaves: Tool = {
     max_waves: limitProp('waves', 20),
     limit: limitProp('cards per wave', 50),
   }),
+  precheck: (args) => void capArgs(args),
   run(ctx, args) {
-    const unit = (str(args, 'cap_unit') ?? 'none') as WaveCapUnit;
-    if (!['none', 'cards', 'points'].includes(unit)) throw new ToolError('cap_unit must be none, cards or points.');
-    const capLimit = unit === 'none' ? 0 : num(args, 'cap_limit', NaN, Number.MIN_VALUE, 1e9);
-    if (unit !== 'none' && Number.isNaN(capLimit)) throw new ToolError('cap_limit is needed with cap_unit.');
+    const { unit, capLimit } = capArgs(args);
     const includeDone = bool(args, 'include_done', false);
-    const includeUnlinked = bool(args, 'include_unlinked', false);
     const maxWaves = int(args, 'max_waves', 20);
     const limit = int(args, 'limit', 50);
     const { waves, edges, cycles } = ctx.model;
@@ -345,6 +362,8 @@ const getWaves: Tool = {
         note: 'No dependency links between cards in this data. The profile decides which link types count as dependencies.',
       };
     }
+    // As the Waves view: with no link between two cards, every card is unlinked and shown.
+    const includeUnlinked = bool(args, 'include_unlinked', edges.length === 0);
     const cards = ctx.rows.map((r) => r.item);
     const items = new Map(cards.map((c) => [c.id, c]));
     const linked = linkedIds(edges);
@@ -388,6 +407,13 @@ const getWaves: Tool = {
       ready: capped(ready, limit).items.map(brief),
       ready_count: ready.length,
       unlinked_open: cards.filter((c) => !linked.has(c.id) && !isDone(c)).length,
+      ...(edges.length === 0
+        ? {
+            note:
+              'No dependency links between cards at these levels: every card is in wave 1. The links in this data ' +
+              'join items that roll up to no card or to the same card; try another card_level.',
+          }
+        : {}),
       cycles: cycles.map((ids) => ids.map((id) => ref(ctx, id))),
       behind_cycle: behind.map((c) => c.id),
       ...(unit !== 'none'
@@ -578,7 +604,7 @@ const getDependencyChain: Tool = {
       card: card === it.id ? 'self' : ref(ctx, card),
       wave: wave === undefined ? null : wave + 1,
       on_cycle: ctx.model.cycles.some((cy) => cy.includes(card)),
-      ready: ctx.ready.has(card),
+      ready: isReadyCard(ctx, card),
       direct_predecessors: (ctx.links.before.get(card) ?? []).map((id) => ref(ctx, id)),
       direct_successors: (ctx.links.after.get(card) ?? []).map((id) => ref(ctx, id)),
       upstream: out(c.upstream),
@@ -604,7 +630,8 @@ const getSprintReview: Tool = {
     const sprints = sprintIndices(columns);
     const cardsIn = (col: number, gi?: number): WorkItem[] =>
       groups.flatMap((g, i) => (gi === undefined || gi === i ? (g.cells[col] ?? []) : []));
-    const want = str(args, 'sprint')?.trim().toLowerCase();
+    const asked = str(args, 'sprint')?.trim();
+    const want = asked?.toLowerCase();
     let chosen: number | null;
     if (want) {
       chosen =
@@ -612,7 +639,7 @@ const getSprintReview: Tool = {
         null;
       if (chosen === null) {
         const names = sprints.map((i) => columns[i]?.name).join(', ');
-        throw new ToolError(`No sprint named "${want}". Sprints: ${names || 'none'}.`);
+        throw new ToolError(`No sprint named "${asked}". Sprints: ${names || 'none'}.`);
       }
     } else {
       const open = columns.map((_, i) => cardsIn(i).some((it) => !isDone(it)));
@@ -751,7 +778,7 @@ const getItem: Tool = {
       successors: deps.filter((d) => d.predecessor === it.id).map((d) => ref(ctx, d.successor)),
       card: card === null ? null : card === it.id ? 'self' : ref(ctx, card),
       wave: wave === undefined ? null : wave + 1,
-      ready: card !== null && ctx.ready.has(card),
+      ready: card !== null && isReadyCard(ctx, card),
     };
   },
 };

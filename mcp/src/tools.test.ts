@@ -59,6 +59,27 @@ describe('tools on a synthetic snapshot', () => {
     expect(out.ready).toEqual([{ id: 3, title: 't3', type: 'Story', state: 'Blocked' }]);
   });
 
+  it('get_waves: with links that join no two cards, every open card is in wave 1 and ready', () => {
+    const tool = TOOLS.find((t) => t.name === 'get_waves');
+    if (!tool) throw new Error('get_waves');
+    // The feature (a group, not a card) before a story: no card-to-card edge is left.
+    const groupLink = { ...doc, snapshot: { ...doc.snapshot, dependencies: [{ predecessor: 1, successor: 4 }] } };
+    const out = runTool(tool, groupLink, {}) as Record<string, unknown>;
+    expect(out.waves).toEqual([
+      {
+        wave: 1,
+        open: 2,
+        items: [
+          { id: 3, title: 't3', type: 'Story', state: 'Blocked' },
+          { id: 4, title: 't4', type: 'Story', state: 'New', points: 3 },
+        ],
+        more: 0,
+      },
+    ]);
+    expect(out.ready_count).toBe(2);
+    expect(out.note).toMatch(/No dependency links between cards/);
+  });
+
   it('get_blockers: what a blocked card holds up, and who waits on an open predecessor', () => {
     const out = run('get_blockers') as {
       blocked: { items: Array<{ id: number; holds_up: number; parent: string | null }> };

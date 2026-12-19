@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Plugin } from 'vite';
+import { normalizePath, type Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 
 // One Node ES module, dist/adomap-mcp.js: the MCP layer (src/), the page's models it imports
@@ -9,7 +9,8 @@ import { defineConfig } from 'vitest/config';
 // with no runtime dependencies. `npm run build` in mcp/; Vite and Vitest come from the repository root.
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8')) as { version: string };
-const NM = `${sep}node_modules${sep}`;
+// Module ids use `/` on every platform once normalised, Windows included.
+const NM = '/node_modules/';
 
 /**
  * dist/LICENSE (the repository's) and dist/THIRD_PARTY_LICENSES.txt: the licence of every npm
@@ -23,11 +24,12 @@ function licenses(): Plugin {
       const roots = new Set<string>();
       for (const chunk of Object.values(bundle)) {
         if (chunk.type !== 'chunk') continue;
-        for (const id of chunk.moduleIds) {
+        for (const raw of chunk.moduleIds) {
+          const id = normalizePath(raw);
           const at = id.lastIndexOf(NM);
           if (at < 0) continue;
-          const rest = id.slice(at + NM.length).split(sep);
-          const name = rest[0]?.startsWith('@') ? `${rest[0]}${sep}${rest[1]}` : rest[0];
+          const rest = id.slice(at + NM.length).split('/');
+          const name = rest[0]?.startsWith('@') ? `${rest[0]}/${rest[1]}` : rest[0];
           if (name) roots.add(id.slice(0, at + NM.length) + name);
         }
       }

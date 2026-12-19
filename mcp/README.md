@@ -27,7 +27,7 @@ A package of another version may not read what that app's `adomap-cli` prints; i
 | macOS | `/Applications/adomap.app/Contents/MacOS/adomap-cli` |
 | Linux (`.deb`, `.rpm`) | `/usr/bin/adomap-cli` |
 
-The AppImage keeps `adomap-cli` inside the image: use a `.deb` or `.rpm`, or set `ADOMAP_BIN`.
+The AppImage is not supported: it keeps `adomap-cli` inside the image. Use a `.deb` or `.rpm`. Set `ADOMAP_BIN` for the Windows portable zip or a custom location.
 
 ## Tools
 
