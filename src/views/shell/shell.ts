@@ -157,6 +157,7 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
       banners.append(banner('error', extra ? `${st.error.message} ${extra}` : st.error.message));
     }
     for (const w of [...(snap?.warnings ?? []), ...(snap?.data?.warnings ?? [])]) banners.append(banner('warning', w));
+    if (st.notice) banners.append(banner('info', st.notice));
 
     if (snap?.settings && snap.settings.theme !== lastTheme) {
       lastTheme = snap.settings.theme;

@@ -1,5 +1,5 @@
 //! Use cases. Depends only on the ports, never on a concrete adapter.
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,11 +10,14 @@ use crate::domain::dto::{
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::history::{plan, HistoryRequest, HistoryResult};
 use crate::domain::profile::{new_profile_id, Detection, Profile};
-use crate::domain::profile_rules::{adopt_profiles, check_delete, fill_defaults, prepare_save};
+use crate::domain::profile_rules::{
+    adopt_profiles, check_delete, fill_defaults, fill_new_fields, filled_notice, needs_new_fields,
+    prepare_save,
+};
 use crate::domain::secret::Secret;
 use crate::domain::settings::{
     is_provisional_id, is_valid_id, resolve_profile, AuthKind, ProfileSource, ProjectEntry,
-    ProjectOverlay, Settings,
+    ProjectOverlay, Settings, Target,
 };
 use crate::services::ports::{
     AuthFactory, Authenticator, CacheStore, HistorySource, PresetCatalog, ProcessSource,
@@ -41,6 +44,9 @@ pub struct AppService<S, A, K, F, Q> {
     /// launch (`with_migrated_projects`): only such a project, once its process is learnt,
     /// makes a collection default with no process that process's default (`adopt_profiles`).
     migrated: Mutex<HashSet<String>>,
+    /// The field list of each process (`field_key`) read this session by `fill_profile`, so it
+    /// is asked once. Memory only.
+    field_lists: Mutex<HashMap<String, BTreeSet<String>>>,
     /// Shown to the page in every `AppSnapshot` (`with_warnings`).
     warnings: Vec<String>,
 }
@@ -145,6 +151,7 @@ where
             write_lock: Mutex::new(()),
             failed_lookups: Mutex::new(HashSet::new()),
             migrated: Mutex::new(HashSet::new()),
+            field_lists: Mutex::new(HashMap::new()),
             warnings: Vec::new(),
         }
     }
@@ -201,6 +208,12 @@ where
 
     fn failed_lookups(&self) -> MutexGuard<'_, HashSet<String>> {
         self.failed_lookups
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn field_lists(&self) -> MutexGuard<'_, HashMap<String, BTreeSet<String>>> {
+        self.field_lists
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -435,6 +448,9 @@ where
         let project = active(&settings)?;
         let (profile, _) = resolve(&settings, project, &profiles).ok_or_else(no_profile)?;
         let target = settings.target(project);
+        let (profile, notice) = self
+            .fill_profile(&settings, project, &target, profile, auth.as_ref())
+            .await;
         let data = self
             .source
             .fetch_all(&target, &profile, &project.overlay, auth.as_ref())
@@ -458,7 +474,57 @@ where
                 history,
             },
         )?;
-        Ok(Refreshed { data, fetched_at })
+        Ok(Refreshed {
+            data,
+            fetched_at,
+            profile: notice.is_some().then_some(profile),
+            notice,
+        })
+    }
+
+    /// Fills the new optional fields `profile` (saved) has unset from the server's field list
+    /// (`profile_rules::fill_new_fields`) and saves it. The list is asked only while such a field
+    /// is unset, once per process and session (`field_lists`). A set field is never changed; one
+    /// the server lacks stays unset. Best effort: if the request or the save fails, the profile
+    /// stays as it is. Returns the profile to fetch with, and what to tell the user.
+    async fn fill_profile(
+        &self,
+        settings: &Settings,
+        project: &ProjectEntry,
+        target: &Target,
+        profile: Profile,
+        auth: &dyn Authenticator,
+    ) -> (Profile, Option<String>) {
+        let presets = self.presets.presets();
+        if profile.id.is_empty() || !needs_new_fields(&profile, &presets) {
+            return (profile, None);
+        }
+        let process = match project.process_template_id.as_str() {
+            "" => &project.id,
+            t => t,
+        };
+        let key = lookup_key(settings, process);
+        let known = self.field_lists().get(&key).cloned();
+        let names = match known {
+            Some(names) => names,
+            None => match self.source.field_names(target, auth).await {
+                Ok(names) => {
+                    self.field_lists().insert(key, names.clone());
+                    names
+                }
+                Err(_) => return (profile, None),
+            },
+        };
+        // Applied to the profile as saved now: the page may have saved it during the request.
+        let _guard = self.lock_writes();
+        let Some(mut fresh) = ProfileStore::load(&self.files, &profile.id) else {
+            return (profile, None);
+        };
+        let filled = fill_new_fields(&mut fresh, &presets, &names);
+        if filled.is_empty() || ProfileStore::save(&self.files, &fresh).is_err() {
+            return (profile, None);
+        }
+        (fresh, Some(filled_notice(&filled)))
     }
 
     /// Learns the active project's GUID and process now, while either is unknown (after a
@@ -793,11 +859,14 @@ mod tests {
     use crate::services::ports::AuthExchange;
 
     /// Counts the project lookups (`project_info`). `down`: they fail as if the server could
-    /// not be reached.
+    /// not be reached. `field_reads` counts the field lists; `no_activated`: they lack the
+    /// activated date.
     #[derive(Default)]
     struct FakeSource {
         lookups: std::sync::atomic::AtomicUsize,
         down: std::sync::atomic::AtomicBool,
+        field_reads: std::sync::atomic::AtomicUsize,
+        no_activated: std::sync::atomic::AtomicBool,
     }
     impl WorkItemSource for FakeSource {
         async fn fetch_all(
@@ -821,6 +890,19 @@ mod tests {
                 profile: presets[0].clone(),
                 notes: vec![],
             })
+        }
+        async fn field_names(
+            &self,
+            _: &Target,
+            _: &dyn Authenticator,
+        ) -> Result<BTreeSet<String>, AppError> {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.field_reads.fetch_add(1, SeqCst);
+            let mut names = BTreeSet::from(["System.Title".to_string()]);
+            if !self.no_activated.load(SeqCst) {
+                names.insert(ACTIVATED.to_string());
+            }
+            Ok(names)
         }
     }
     impl ProjectSource for FakeSource {
@@ -894,6 +976,8 @@ mod tests {
             Ok(Box::new(NoAuth))
         }
     }
+    const ACTIVATED: &str = "Microsoft.VSTS.Common.ActivatedDate";
+
     fn profile() -> Profile {
         let mut p = adomap_core::presets::builtin()
             .into_iter()
@@ -1101,6 +1185,68 @@ mod tests {
         let project = snap.settings.unwrap().active().unwrap().clone();
         assert_eq!((project.overlay, project.profile_id), (overlay, None));
         assert!(snap.data.is_none(), "the cache is dropped");
+    }
+
+    /// A saved profile without the activated date (from before 0.5), used by the active project.
+    fn old_profile_saved(app: &TestApp<'_>) -> String {
+        app.save_settings(form("secret")).unwrap();
+        let mut p = profile();
+        p.fields.activated_date = None;
+        app.save_profile(p, None, None).unwrap().profile.unwrap().id
+    }
+
+    #[tokio::test]
+    async fn refresh_fills_a_new_field_the_server_has_and_saves_the_profile() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mem = Mem::default();
+        let app = app(&mem);
+        let id = old_profile_saved(&app);
+        let r = app.refresh().await.unwrap();
+        assert_eq!(
+            r.notice.as_deref(),
+            Some("Profile updated: Activated date set from the server.")
+        );
+        let filled = r.profile.unwrap();
+        assert_eq!(filled.fields.activated_date.as_deref(), Some(ACTIVATED));
+        assert_eq!(mem.profiles.borrow()[&id], filled, "saved");
+        // Told once; nothing is unset any more, so the list is not asked again.
+        let r = app.refresh().await.unwrap();
+        assert!(r.notice.is_none() && r.profile.is_none());
+        assert_eq!(app.source.field_reads.load(SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn refresh_leaves_a_new_field_unset_when_the_server_lacks_it_and_asks_once() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.source.no_activated.store(true, SeqCst);
+        let id = old_profile_saved(&app);
+        let before = mem.profiles.borrow()[&id].clone();
+        for _ in 0..2 {
+            let r = app.refresh().await.unwrap();
+            assert!(r.notice.is_none() && r.profile.is_none());
+        }
+        assert_eq!(mem.profiles.borrow()[&id], before);
+        assert_eq!(app.source.field_reads.load(SeqCst), 1, "once per process");
+    }
+
+    #[tokio::test]
+    async fn refresh_never_changes_a_field_the_user_set() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(form("secret")).unwrap();
+        let mut p = profile();
+        p.fields.activated_date = Some("Custom.Started".into());
+        let id = app.save_profile(p, None, None).unwrap().profile.unwrap().id;
+        let r = app.refresh().await.unwrap();
+        assert!(r.notice.is_none() && r.profile.is_none());
+        assert_eq!(
+            mem.profiles.borrow()[&id].fields.activated_date.as_deref(),
+            Some("Custom.Started")
+        );
+        assert_eq!(app.source.field_reads.load(SeqCst), 0, "no request");
     }
 
     /// Projects `a` and `b` on process `t1`, `c` on process `t2`; `a` is active.

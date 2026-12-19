@@ -5,8 +5,10 @@
 //! `exists` tells which profile ids name a saved profile, as in `resolve_profile`. A host may
 //! count an id it cannot check as saved (the extension after re-reading a document others may
 //! have changed), so a default that names it is not overwritten.
+use std::collections::BTreeSet;
+
 use super::error::{AppError, ErrorCode};
-use super::profile::Profile;
+use super::profile::{FieldMap, Profile};
 use super::settings::{resolve_profile, ProjectEntry, Settings};
 
 /// Why a profile is not deleted (`check_delete`).
@@ -135,6 +137,75 @@ pub fn check_delete(
         return Err(AppError::new(ErrorCode::InvalidInput, IN_USE));
     }
     Ok(())
+}
+
+/// An optional field added to `FieldMap` after profiles were first saved: a saved profile has it
+/// unset until it is filled from the server (`fill_new_fields`). `label` names it to the user.
+pub struct NewField {
+    pub label: &'static str,
+    pub field: fn(&mut FieldMap) -> &mut Option<String>,
+}
+
+/// The new optional fields. Add one here when it is added to `FieldMap` and the presets name it,
+/// so saved profiles take it as they took `activated_date` (0.5).
+pub const NEW_FIELDS: &[NewField] = &[NewField {
+    label: "Activated date",
+    field: |f| &mut f.activated_date,
+}];
+
+/// Each new field `profile` has unset, with the reference names the presets give it (preset
+/// order, no repeats). Fields no preset names are left out.
+fn unset_new_fields(
+    profile: &Profile,
+    presets: &[Profile],
+) -> Vec<(&'static NewField, Vec<String>)> {
+    let get = |n: &NewField, f: &FieldMap| (n.field)(&mut f.clone()).clone();
+    NEW_FIELDS
+        .iter()
+        .filter(|n| get(n, &profile.fields).is_none())
+        .map(|n| {
+            let mut names: Vec<String> = Vec::new();
+            for r in presets.iter().filter_map(|p| get(n, &p.fields)) {
+                if !names.contains(&r) {
+                    names.push(r);
+                }
+            }
+            (n, names)
+        })
+        .filter(|(_, names)| !names.is_empty())
+        .collect()
+}
+
+/// Whether filling `profile` needs the server's field list: a new field is unset and a preset
+/// names it. Otherwise a host sends no request.
+pub fn needs_new_fields(profile: &Profile, presets: &[Profile]) -> bool {
+    !unset_new_fields(profile, presets).is_empty()
+}
+
+/// Sets each new field `profile` has unset to the first reference name the presets give it that
+/// `server` lists (the project's field list, `GET wit/fields`). A field already set is never
+/// changed; one the server lacks stays unset. Returns the labels of the fields set.
+pub fn fill_new_fields(
+    profile: &mut Profile,
+    presets: &[Profile],
+    server: &BTreeSet<String>,
+) -> Vec<&'static str> {
+    let mut filled = Vec::new();
+    for (n, names) in unset_new_fields(profile, presets) {
+        if let Some(r) = names.into_iter().find(|r| server.contains(r)) {
+            *(n.field)(&mut profile.fields) = Some(r);
+            filled.push(n.label);
+        }
+    }
+    filled
+}
+
+/// What the page tells the user once after `fill_new_fields` set the fields `labels`.
+pub fn filled_notice(labels: &[&str]) -> String {
+    format!(
+        "Profile updated: {} set from the server.",
+        labels.join(", ")
+    )
 }
 
 #[cfg(test)]
@@ -281,5 +352,53 @@ mod tests {
         for case in &cases {
             assert_eq!(run(case), case.expected, "{}", case.name);
         }
+    }
+
+    /// A saved profile from before 0.5: no activated date.
+    fn old_profile() -> Profile {
+        let mut p = crate::presets::builtin().remove(0);
+        p.fields.activated_date = None;
+        p
+    }
+
+    const ACTIVATED: &str = "Microsoft.VSTS.Common.ActivatedDate";
+
+    #[test]
+    fn a_new_field_is_filled_when_the_server_has_it() {
+        let presets = crate::presets::builtin();
+        let mut p = old_profile();
+        assert!(needs_new_fields(&p, &presets));
+        let server = BTreeSet::from([ACTIVATED.to_string()]);
+        assert_eq!(
+            fill_new_fields(&mut p, &presets, &server),
+            ["Activated date"]
+        );
+        assert_eq!(p.fields.activated_date.as_deref(), Some(ACTIVATED));
+        assert!(!needs_new_fields(&p, &presets));
+        assert_eq!(
+            filled_notice(&["Activated date"]),
+            "Profile updated: Activated date set from the server."
+        );
+    }
+
+    #[test]
+    fn a_new_field_stays_unset_when_the_server_lacks_it() {
+        let presets = crate::presets::builtin();
+        let mut p = old_profile();
+        let before = p.clone();
+        let server = BTreeSet::from(["System.Title".to_string()]);
+        assert!(fill_new_fields(&mut p, &presets, &server).is_empty());
+        assert_eq!(p, before);
+    }
+
+    #[test]
+    fn a_field_the_user_set_is_never_changed() {
+        let presets = crate::presets::builtin();
+        let mut p = old_profile();
+        p.fields.activated_date = Some("Custom.Started".into());
+        assert!(!needs_new_fields(&p, &presets));
+        let server = BTreeSet::from([ACTIVATED.to_string(), "Custom.Started".to_string()]);
+        assert!(fill_new_fields(&mut p, &presets, &server).is_empty());
+        assert_eq!(p.fields.activated_date.as_deref(), Some("Custom.Started"));
     }
 }

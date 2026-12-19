@@ -1,4 +1,5 @@
 //! What the use cases need from the outside world, as traits (fakes replace them in tests).
+use std::collections::BTreeSet;
 use std::future::Future;
 
 use crate::domain::cache::Cache;
@@ -51,6 +52,15 @@ pub trait ProcessSource {
         auth: &dyn Authenticator,
         presets: &[Profile],
     ) -> impl Future<Output = Result<Detection, AppError>> + Send;
+
+    /// The reference names of `target`'s project fields: one `GET wit/fields`. Asked on load
+    /// only while a saved profile has a new optional field unset
+    /// (`profile_rules::needs_new_fields`).
+    fn field_names(
+        &self,
+        target: &Target,
+        auth: &dyn Authenticator,
+    ) -> impl Future<Output = Result<BTreeSet<String>, AppError>> + Send;
 }
 
 /// The projects of a collection.

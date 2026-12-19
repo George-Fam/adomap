@@ -152,6 +152,9 @@ body {
 .banner.warning {
   border-left-color: var(--warn);
 }
+.banner.info {
+  color: var(--muted);
+}
 .empty {
   margin: 1rem 0.75rem;
 }

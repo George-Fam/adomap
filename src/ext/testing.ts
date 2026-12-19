@@ -230,6 +230,10 @@ export function fakeBridge() {
       seen.tokens.push(await get_token());
       return '[]';
     },
+    // Fills nothing: the rule itself is tested in Rust (`profile_rules::fill_new_fields`).
+    async fill_profile_fields() {
+      return JSON.stringify({ profile: null, notice: null, fields: null });
+    },
   };
   return { bridge, seen };
 }

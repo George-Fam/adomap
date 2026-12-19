@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HistoryRequest } from '../api/generated/HistoryRequest';
+import type { Profile } from '../api/generated/Profile';
 import { EMPTY_OVERLAY } from '../domain/settings';
 import { createStore } from '../state/store';
 import type { WasmBridge } from './bridge';
@@ -234,6 +235,109 @@ describe('extClient shared defaults and profiles', () => {
       `${PROFILES_COLLECTION}/legacy`,
     ]);
     expect([a.profile?.id, b.profile?.id]).toEqual(['legacy', 'legacy']);
+  });
+});
+
+describe('extClient new profile fields', () => {
+  const ACTIVATED = 'Microsoft.VSTS.Common.ActivatedDate';
+  const NOTICE = 'Profile updated: Activated date set from the server.';
+  const SHARED_KEY = `${PROFILES_COLLECTION}/shared`;
+  const activatedOf = (doc: unknown) => (doc as { profile: Profile }).profile.fields.activated_date;
+
+  /** A profile shared by a version before 0.5 (no activated date at all), the collection default. */
+  function seedOld(data: ReturnType<typeof setup>['data']) {
+    const fields: Partial<Profile['fields']> = { ...profile().fields };
+    delete fields.activated_date;
+    const old = { ...profile('Shared'), id: 'shared', fields };
+    data.docs.set(SHARED_KEY, { id: 'shared', format: 2, profile: old, __etag: 1 });
+    data.docs.set(`${SETTINGS_COLLECTION}/${SETTINGS_DOC_ID}`, {
+      id: SETTINGS_DOC_ID,
+      format: 1,
+      default_profile_id: 'shared',
+      process_defaults: {},
+      __etag: 1,
+    });
+  }
+
+  /**
+   * The core rule in brief (`profile_rules::fill_new_fields`, tested in Rust): an unset activated
+   * date takes the presets' name when the project's fields (`server`) list it. `reads` counts the
+   * field lists read from the server.
+   */
+  function filling(server: string[]) {
+    const calls = { reads: 0 };
+    const override: Partial<WasmBridge> = {
+      async fill_profile_fields(_s, profileJson, fieldsJson) {
+        const p = JSON.parse(profileJson) as Profile;
+        if (p.fields.activated_date !== null) return JSON.stringify({ profile: null, notice: null, fields: null });
+        let fields = JSON.parse(fieldsJson) as string[] | null;
+        if (!fields) {
+          calls.reads++;
+          fields = server;
+        }
+        const set = fields.includes(ACTIVATED);
+        const filled = { ...p, fields: { ...p.fields, activated_date: ACTIVATED } };
+        return JSON.stringify({ profile: set ? filled : null, notice: set ? NOTICE : null, fields });
+      },
+    };
+    return { calls, override };
+  }
+
+  it('fills a new field of a profile shared by an older version, saves its document and tells the user once', async () => {
+    const { calls, override } = filling(['System.Title', ACTIVATED]);
+    const { client, data, seen } = setup({}, override);
+    seedOld(data);
+    const store = createStore(client);
+    await store.load();
+    expect(store.get().snapshot!.profile!.fields.activated_date).toBeNull();
+
+    expect(await store.refresh()).toBe(true);
+    expect(activatedOf(data.docs.get(SHARED_KEY))).toBe(ACTIVATED);
+    expect(data.docs.get(SHARED_KEY)!.__etag).toBe(2);
+    expect(store.get().notice).toBe(NOTICE);
+    expect(store.get().snapshot!.profile!.fields.activated_date).toBe(ACTIVATED);
+    // The fetch already used the filled profile.
+    expect(activatedOf({ profile: JSON.parse(seen.profiles.at(-1)!) })).toBe(ACTIVATED);
+
+    expect(await store.refresh()).toBe(true);
+    expect(store.get().notice).toBeNull();
+    expect(data.docs.get(SHARED_KEY)!.__etag).toBe(2);
+    expect(calls.reads).toBe(1);
+  });
+
+  it('leaves the field unset when the server lacks it, and reads the field list once', async () => {
+    const { calls, override } = filling(['System.Title']);
+    const { client, data } = setup({}, override);
+    seedOld(data);
+    const store = createStore(client);
+    await store.load();
+    await store.refresh();
+    await store.refresh();
+    expect(activatedOf(data.docs.get(SHARED_KEY))).toBeUndefined();
+    expect(data.docs.get(SHARED_KEY)!.__etag).toBe(1);
+    expect(store.get().notice).toBeNull();
+    // The second refresh gave the bridge the list kept for the process.
+    expect(calls.reads).toBe(1);
+    expect(store.get().snapshot!.profile!.fields.activated_date).toBeNull();
+  });
+
+  it('never overwrites a newer save by someone else', async () => {
+    const { override } = filling([ACTIVATED]);
+    const { client, data } = setup({}, override);
+    seedOld(data);
+    const store = createStore(client);
+    await store.load();
+    const theirs = {
+      ...profile('Theirs'),
+      id: 'shared',
+      fields: { ...profile().fields, activated_date: 'Custom.Started' },
+    };
+    data.docs.set(SHARED_KEY, { id: 'shared', format: 2, profile: theirs, saved_by: 'Other User', __etag: 5 });
+
+    expect(await store.refresh()).toBe(true);
+    expect(activatedOf(data.docs.get(SHARED_KEY))).toBe('Custom.Started');
+    expect(data.docs.get(SHARED_KEY)!.__etag).toBe(5);
+    expect(store.get().notice).toBeNull();
   });
 });
 

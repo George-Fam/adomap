@@ -47,6 +47,27 @@ pub struct Refreshed {
     pub data: Snapshot,
     #[ts(type = "number")]
     pub fetched_at: u64,
+    /// The active project's profile as saved now, when this refresh changed it: new optional
+    /// fields filled from the server (`profile_rules::fill_new_fields`). `None` otherwise.
+    #[serde(default)]
+    pub profile: Option<Profile>,
+    /// Told to the user once, e.g. "Profile updated: Activated date set from the server."
+    #[serde(default)]
+    pub notice: Option<String>,
+}
+
+/// The web extension bridge's `fill_profile_fields` answer: the shared profile with its new
+/// optional fields filled from the server (`profile_rules::fill_new_fields`), for the extension
+/// to save.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ProfileFill {
+    /// The profile with the fields set; `None` when none was set.
+    pub profile: Option<Profile>,
+    /// What to tell the user (`profile_rules::filled_notice`); `None` when none was set.
+    pub notice: Option<String>,
+    /// The project's field references, when they were read or given: the extension keeps them
+    /// per process so it asks once. `None` when no field needed them (no request).
+    pub fields: Option<Vec<String>>,
 }
 
 /// What the settings dialog submits: the whole settings, normalised by the host

@@ -224,6 +224,30 @@ pub async fn fetch_snapshot(
     .map_err(JsValue::from)
 }
 
+/// Fills the new optional fields of `profile_json` (a `Profile`) from the field list of the active
+/// project of `settings_json`: `fields_json` (a JSON array kept for the process), or `null` to
+/// read it (one `GET`, only while a new field is unset). Resolves to `ProfileFill` JSON; rejects
+/// with `AppError` JSON.
+#[wasm_bindgen(unchecked_return_type = "string")]
+pub async fn fill_profile_fields(
+    settings_json: String,
+    profile_json: String,
+    fields_json: String,
+    #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
+) -> Result<JsValue, JsValue> {
+    let origin = page_origin()?;
+    api::fill_profile_fields(
+        &settings_json,
+        &profile_json,
+        &fields_json,
+        BrowserBackend { get_token },
+        page(&origin),
+    )
+    .await
+    .map(JsValue::from)
+    .map_err(JsValue::from)
+}
+
 /// History snapshots of the active project of `settings_json` (a `Settings`; its overlay
 /// applies) with `profile_json` (a `Profile`), for `request_json` (a `HistoryRequest`).
 /// Resolves to `HistoryResult` JSON; rejects with `AppError` JSON.

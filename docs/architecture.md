@@ -15,7 +15,7 @@ The Rust code is a Cargo workspace.
 | `crates/adomap-core/` | OS-free code shared by the desktop app and the web extension. Builds for native and `wasm32-unknown-unknown`. Holds `domain/`, the bundled presets, and `azure_devops/` (below). |
 | `crates/adomap-app/` | The native code without Tauri, shared by the desktop app and `adomap-cli`: `services/` and `infra/` (below). Never depends on `tauri`. |
 | `crates/adomap-cli/` | The `adomap-cli` console program ([cli.md](cli.md)): the app's use cases and adapters from `adomap-app`, without Tauri, GTK or WebKitGTK. The release bundles it next to the app. |
-| `crates/adomap-wasm/` | The web extension bridge: `adomap-core` over a same-origin browser `fetch` transport. Exports `list_presets`, `detect_profile`, `fetch_snapshot`, `fetch_history`, `check_history_request` and `validate_profile`. Built with `wasm-bindgen` (`--target web`). |
+| `crates/adomap-wasm/` | The web extension bridge: `adomap-core` over a same-origin browser `fetch` transport. Exports `list_presets`, `detect_profile`, `fetch_snapshot`, `fetch_history`, `fill_profile_fields`, `check_history_request` and `validate_profile`. Built with `wasm-bindgen` (`--target web`). |
 | `src-tauri/` | The desktop app: the Tauri builder, the composition root (`lib.rs`) and the Tauri commands, over `adomap-app`. |
 
 ### Backend
@@ -108,7 +108,7 @@ Requests per instant: 1 WIQL query, plus 1 batch per 200 items, plus 1 per 200 o
 
 ## Process discovery
 
-Work item types, states, fields and links are never hard-coded. Discovery runs on demand (`detect_profile`) and walks a fallback chain; `refresh` always uses the saved profile and never re-detects.
+Work item types, states, fields and links are never hard-coded. Discovery runs on demand (`detect_profile`) and walks a fallback chain; `refresh` always uses the saved profile and never re-detects. The one change a refresh makes to a saved profile is to fill new optional fields (below).
 
 ```mermaid
 %%{init: {
@@ -153,3 +153,14 @@ flowchart LR
   style Chain fill:#FAFAFA,stroke:#CBD5E1,stroke-width:1.5px,stroke-dasharray:4 3,color:#334155
   style Out fill:#F0FDF4,stroke:#86EFAC,stroke-width:1.5px,color:#065F46
 ```
+
+### New optional fields
+
+A profile saved before a release that added an optional field has that field unset (`activated_date`, added in 0.5, for cycle time and the age of work in progress). Each such field is listed in `NEW_FIELDS` (`domain/profile_rules.rs`), and the presets name its reference name. On a refresh, before the fetch, the desktop (`AppService::fill_profile`) and the web extension (`fill_profile_fields` in the bridge) fill it:
+
+- Only while a new field is unset and a preset names it. Then the project's field list is read: one `GET wit/fields`, the request detection uses, once per process for the session (desktop) or the page load (extension).
+- The field takes the first reference name the presets give it that the server lists. A field already set is never changed. A field the server lacks stays unset, and nothing is saved.
+- The filled profile is saved where it lives: the desktop's profile file, or the extension's own shared profile document (the allowed settings write; a newer save by someone else is not overwritten). The fetch uses it at once, and the page shows a short note once: "Profile updated: Activated date set from the server."
+- Best effort: if the request or the save fails, the profile stays as it was and the refresh goes on. A profile from 0.3 still in use by the extension (not moved to the shared profiles) is left for the user to save.
+
+Detection fills the same fields from the same preset names when the server lists them.

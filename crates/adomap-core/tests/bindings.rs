@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use adomap_core::domain::dto::{AppSnapshot, ProjectInfo, Refreshed, SettingsForm, TeamInfo};
+use adomap_core::domain::dto::{
+    AppSnapshot, ProfileFill, ProjectInfo, Refreshed, SettingsForm, TeamInfo,
+};
 use adomap_core::domain::error::AppError;
 use adomap_core::domain::history::{HistoryRequest, HistoryResult};
 use adomap_core::domain::profile::{Detection, Profile};
@@ -16,6 +18,7 @@ fn generate_into(dir: &Path) {
     let cfg = Config::from_env().with_out_dir(dir);
     AppSnapshot::export_all(&cfg).unwrap();
     Refreshed::export_all(&cfg).unwrap();
+    ProfileFill::export_all(&cfg).unwrap();
     SettingsForm::export_all(&cfg).unwrap();
     ProjectInfo::export_all(&cfg).unwrap();
     TeamInfo::export_all(&cfg).unwrap();

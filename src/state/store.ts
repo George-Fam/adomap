@@ -16,6 +16,8 @@ export interface AppState {
   snapshot: AppSnapshot | null;
   busy: boolean;
   error: AppError | null;
+  /** What the last refresh did on its own, told once (e.g. a profile field filled from the server). */
+  notice: string | null;
 }
 
 type Listener = (state: AppState) => void;
@@ -33,7 +35,7 @@ export interface StoreOptions {
  * web extension). Actions never throw: failures land in `state.error`.
  */
 export function createStore(client: Client, options: StoreOptions = {}) {
-  let state: AppState = { snapshot: null, busy: false, error: null };
+  let state: AppState = { snapshot: null, busy: false, error: null, notice: null };
   const listeners = new Set<Listener>();
 
   function set(patch: Partial<AppState>): void {
@@ -93,7 +95,9 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     // Compared by id. A refresh that learnt the project's GUID changed its id, not its name.
     const same = now?.id === before?.id || (learn && !!now && now.name === before?.name);
     if (!same) return false;
-    set({ snapshot: { ...state.snapshot, data: r.data, fetched_at: r.fetched_at } });
+    // A profile the refresh filled and saved replaces the shown one.
+    const profile = r.profile ?? state.snapshot.profile;
+    set({ snapshot: { ...state.snapshot, data: r.data, fetched_at: r.fetched_at, profile }, notice: r.notice ?? null });
     return true;
   }
 
