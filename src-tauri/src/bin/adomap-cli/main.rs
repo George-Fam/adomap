@@ -12,7 +12,7 @@ mod output;
 mod store;
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use adomap_lib::domain::error::{AppError, ErrorCode};
@@ -45,7 +45,7 @@ type Cli = AppService<
 const TAURI_CONF: &str = include_str!("../../../tauri.conf.json");
 
 fn main() -> ExitCode {
-    match args::parse(std::env::args().skip(1)) {
+    match args::parse(std::env::args_os().skip(1)) {
         Err(message) => {
             eprintln!("adomap-cli: {message}\n\n{USAGE}");
             ExitCode::from(2)
@@ -130,20 +130,33 @@ fn find_project<'a>(settings: &'a Settings, wanted: &str) -> Option<&'a ProjectE
         })
 }
 
+/// Why there are no settings to read. The file (`SETTINGS` in `infra/file_store.rs`) exists but
+/// did not load: unreadable, not valid JSON, or still in the 0.3 format, which only the app
+/// migrates. Its content is never shown.
+fn no_settings(dir: &Path) -> AppError {
+    let file = dir.join("settings.json");
+    if file.exists() {
+        let message = format!(
+            "The adomap settings in {} could not be read (unreadable, damaged, or from an older version). Open the adomap app once: it migrates settings from an older version; damaged ones must be entered again there.",
+            file.display()
+        );
+        return AppError::new(ErrorCode::Storage, message);
+    }
+    AppError::new(
+        ErrorCode::InvalidInput,
+        format!(
+            "No adomap settings in {}. Open the adomap app once and choose a project.",
+            dir.display()
+        ),
+    )
+}
+
 /// `snapshot`: the selected project's cached data (refreshed first with `--refresh`) with its
 /// profile and overlay, as JSON.
 fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
     let dir = data_dir()?;
     let files = FileStore::new(dir.clone());
-    let settings = SettingsStore::load(&files).ok_or_else(|| {
-        AppError::new(
-            ErrorCode::InvalidInput,
-            format!(
-                "No adomap settings in {}. Open the adomap app once and choose a project.",
-                dir.display()
-            ),
-        )
-    })?;
+    let settings = SettingsStore::load(&files).ok_or_else(|| no_settings(&dir))?;
     let selected =
         match &a.project {
             None => None,

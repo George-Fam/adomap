@@ -1,4 +1,5 @@
 //! Command line parsing, by hand: a few flags do not need a parser crate.
+use std::ffi::OsString;
 
 pub const USAGE: &str = "\
 usage: adomap-cli snapshot [--project <name or id>] [--refresh]
@@ -29,15 +30,29 @@ pub struct SnapshotArgs {
 }
 
 /// Parses the arguments after the program name. `Err` is a message for stderr, shown with the
-/// usage.
-pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String> {
+/// usage. An argument that is not valid Unicode is a usage error.
+pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, String> {
+    let args = args
+        .into_iter()
+        .map(|a| {
+            a.into_string()
+                .map_err(|_| "arguments must be valid Unicode".to_string())
+        })
+        .collect::<Result<Vec<String>, String>>()?;
     let mut args = args.into_iter();
-    match args.next().as_deref() {
+    let first = args.next();
+    let command = match first.as_deref() {
         None => return Err("missing command".into()),
-        Some("-h" | "--help" | "help") => return Ok(Command::Help),
-        Some("-V" | "--version") => return Ok(Command::Version),
-        Some("snapshot") => {}
+        Some("-h" | "--help" | "help") => Command::Help,
+        Some("-V" | "--version") => Command::Version,
+        Some("snapshot") => Command::Snapshot(SnapshotArgs::default()),
         Some(other) => return Err(format!("unknown command '{other}'")),
+    };
+    if !matches!(command, Command::Snapshot(_)) {
+        return match args.next() {
+            None => Ok(command),
+            Some(extra) => Err(format!("unexpected argument '{extra}'")),
+        };
     }
     let mut out = SnapshotArgs::default();
     while let Some(arg) = args.next() {
@@ -47,8 +62,11 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String>
                 out.refresh = true;
                 continue;
             }
+            // A value starting with `-` is an option forgotten after `--project` (e.g.
+            // `--project --refresh`); a project name that starts with `-` takes `--project=`.
             "--project" => args
                 .next()
+                .filter(|v| !v.starts_with('-'))
                 .ok_or_else(|| "--project needs a value".to_string())?,
             a if a.starts_with("--project=") => a["--project=".len()..].to_string(),
             other => return Err(format!("unknown option '{other}'")),
@@ -70,7 +88,7 @@ mod tests {
     use super::*;
 
     fn p(args: &[&str]) -> Result<Command, String> {
-        parse(args.iter().map(|s| s.to_string()))
+        parse(args.iter().map(OsString::from))
     }
 
     #[test]
@@ -94,6 +112,13 @@ mod tests {
         assert_eq!(p(&["--help"]), Ok(Command::Help));
         assert_eq!(p(&["snapshot", "-h"]), Ok(Command::Help));
         assert_eq!(p(&["-V"]), Ok(Command::Version));
+        assert_eq!(
+            p(&["snapshot", "--project=-x"]),
+            Ok(Command::Snapshot(SnapshotArgs {
+                project: Some("-x".into()),
+                refresh: false,
+            }))
+        );
     }
 
     #[test]
@@ -104,5 +129,14 @@ mod tests {
         assert!(p(&["snapshot", "--project", "  "]).is_err());
         assert!(p(&["snapshot", "--project=a", "--project", "b"]).is_err());
         assert!(p(&["snapshot", "--frobnicate"]).is_err());
+        assert!(p(&["snapshot", "--project", "--refresh"]).is_err());
+        assert!(p(&["--help", "extra"]).is_err());
+        assert!(p(&["--version", "extra"]).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let bad = OsString::from_vec(vec![0x66, 0xff]);
+            assert!(parse([OsString::from("snapshot"), OsString::from("--project"), bad]).is_err());
+        }
     }
 }

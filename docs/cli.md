@@ -72,6 +72,7 @@ Common cases:
 | Error | What to do |
 |---|---|
 | `invalid_input`: no adomap settings | Open the app once and choose a project. |
+| `storage`: the settings could not be read | Open the app once: it migrates settings from an older version. Damaged settings must be entered again in the app. |
 | `not_found`: no tracked project named ... | Use a name or id from the list in the message, or add the project in the app. |
 | `not_found`: no cached data | Run with `--refresh`, or refresh the project in the app. |
 | `no_profile` | Detect the process or load a preset in the app. |
