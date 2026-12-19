@@ -1,0 +1,127 @@
+/* Sprint burndown (views/sprint/pace/burndown.ts). */
+.burndown .chart-area {
+  fill-opacity: 0.5;
+}
+.burndown-edge {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.burndown-hit {
+  fill: transparent;
+  cursor: pointer;
+}
+.burndown-hit:hover,
+.burndown-hit:focus {
+  fill: color-mix(in srgb, var(--fg) 5%, transparent);
+  filter: none;
+}
+.burndown-pick {
+  stroke: var(--muted);
+  stroke-width: 1;
+  pointer-events: none;
+}
+.burndown-state {
+  margin: 0;
+  padding: 1.5rem 0;
+  text-align: center;
+  font-size: 0.8125rem;
+}
+.burndown-day {
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-alt);
+  font-size: 0.8125rem;
+}
+.burndown-day-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.4rem;
+  font-weight: 600;
+}
+.burndown-day-close {
+  margin-left: auto;
+  padding: 0 0.4rem;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.burndown-day-close:hover {
+  color: var(--fg);
+}
+.burndown-day-group {
+  margin: 0.4rem 0 0;
+}
+.burndown-day-group h5 {
+  margin: 0 0 0.15rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.burndown-day-list {
+  display: grid;
+  gap: 0.1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.burndown-day-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.burndown-card {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.1rem 0.25rem;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.burndown-card:hover {
+  background: var(--head);
+}
+.burndown-card:focus-visible,
+.burndown-open:focus-visible,
+.burndown-day-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.burndown-card-id,
+.burndown-card-pts {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.burndown-card-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.burndown-open {
+  flex: none;
+  padding: 0 0.3rem;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.burndown-open:hover {
+  color: var(--accent);
+}
