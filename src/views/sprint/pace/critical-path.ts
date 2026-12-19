@@ -172,13 +172,18 @@ export const criticalPath: PaceChart = {
               `${isLateItem ? ', past its target date' : ''}. Open this item.`,
           });
           // The id and as much of the title as fits (about 6.5 px a character).
-          const room = Math.floor((w - 10) / 6.5);
+          // A label never runs through the line of the days left: it is cut short before it.
+          const text = `#${it.id} ${it.title}`;
+          const from = x(sum) + 6;
+          const wall = x(capacity) - 4;
+          let room = Math.floor((w - 10) / 6.5);
+          if (from < wall && from + Math.min(room, text.length) * 6.5 > wall) room = Math.floor((wall - from) / 6.5);
           if (room >= 3) {
             g.append(
               s(
                 'text',
-                { class: 'chart-bar-label chart-bar-label-on', x: x(sum) + 6, y: chainY + rowH / 2, dy: '0.32em' },
-                truncate(`#${it.id} ${it.title}`, room),
+                { class: 'chart-bar-label chart-bar-label-on', x: from, y: chainY + rowH / 2, dy: '0.32em' },
+                truncate(text, room),
               ),
             );
           }

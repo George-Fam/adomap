@@ -11,7 +11,14 @@ import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../..
 import { criticalPath } from '../../src/domain/pace/criticalPath';
 import { busiestDay, perDayFlow } from '../../src/domain/pace/perDay';
 import { scopeSentence, scopeSeries, scopeSums, type ScopeCard } from '../../src/domain/pace/scope';
-import { USUAL_TOLERANCE, usualFrom, usualPlan, usualSentence, type Usual } from '../../src/domain/pace/usual';
+import {
+  USUAL_TOLERANCE,
+  sprintStart,
+  usualFrom,
+  usualPlan,
+  usualSentence,
+  type Usual,
+} from '../../src/domain/pace/usual';
 import {
   CYCLE_PERCENT,
   CYCLE_WINDOW,
@@ -973,7 +980,14 @@ const getSprintBurndown: Tool = {
         ),
       ),
     );
-    const usual = usualFrom(input, sources, past, points, days.only);
+    const usual = usualFrom(
+      input,
+      sources,
+      past,
+      points,
+      days.only,
+      sprintStart(plan, history.snapshots, input.profile, input.visible),
+    );
     const flow = perDayFlow(points);
     const scope = scopeSeries(plan, history.snapshots, input.visible, points);
     const scopeLine = scopeSentence(scope);
@@ -1016,7 +1030,7 @@ const getSprintBurndown: Tool = {
           ...(ev && ev.blocked.length > 0 ? { became_blocked_or_waiting: ids(ev.blocked) } : {}),
         };
       }),
-      usual: usualOut(usual, points, start),
+      usual: usualOut(usual, points, 'note' in usual ? start : usual.start),
       scope: scope.map((sp) => {
         const p = points[sp.x];
         const d = scopeSums(sp);

@@ -4,6 +4,7 @@
  * a band (median and range) on the selected sprint's axis, and how the selected sprint compares. No DOM.
  */
 import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
+import type { Profile } from '../../api/generated/Profile';
 import { sprintIndices } from '../sprintReview';
 import { isFinished } from '../sprints';
 import {
@@ -48,6 +49,21 @@ export function usualPlan(input: PaceInput): UsualSource[] {
   return out.slice(-USUAL_SPRINTS);
 }
 
+/**
+ * The open points at the start of a sprint (its first boundary), whatever the days mode: the base
+ * of every "% left", so that "All days" and "Working days only" give one verdict. 0 without a snapshot.
+ */
+export function sprintStart(
+  plan: { bounds: readonly Date[]; nowMs: number; nowInstant: string },
+  snaps: readonly HistorySnapshot[],
+  profile: Profile,
+  visible: (id: number) => boolean,
+): number {
+  const all = { working: plan.bounds.map(() => true), only: false };
+  const first = burndownSeries(plan, snaps, profile, visible, all)[0];
+  return first ? burndownTotal(first) : 0;
+}
+
 /** One finished sprint's burndown in shares: `f` of the sprint elapsed, `share` of its start points left. */
 export interface UsualCurve {
   index: number;
@@ -58,17 +74,19 @@ export interface UsualCurve {
 }
 
 /**
- * A finished sprint's burndown points as shares, or null when it has no history to compare with:
- * a point not reached (missing snapshot) or no open points at its start.
+ * A finished sprint's burndown points as shares of the points at its start (`start`, default the
+ * first point's), or null when it has no history to compare with: a point not reached (missing
+ * snapshot) or no open points at its start.
  */
 export function usualCurve(
   source: { index: number; name: string },
   points: readonly BurndownPoint[],
+  start: number | null = null,
 ): UsualCurve | null {
   const first = points[0];
   const last = points.length - 1;
   if (!first || last < 1 || points.some((p) => p.remaining === null)) return null;
-  const start = burndownTotal(first);
+  start ??= burndownTotal(first);
   if (start <= 0) return null;
   return {
     index: source.index,
@@ -158,9 +176,10 @@ export function usualStatus(
   points: readonly BurndownPoint[],
   band: readonly UsualBandPoint[],
   only: boolean,
+  start: number | null = null,
 ): UsualStatus | null {
   const first = points[0];
-  const start = first ? burndownTotal(first) : 0;
+  start ??= first ? burndownTotal(first) : 0;
   if (!first || first.remaining === null || start <= 0) return null;
   const at = points.filter((p) => p.remaining !== null && p.x > 0).at(-1);
   const b = at ? band[at.x] : undefined;
@@ -189,11 +208,15 @@ export type Usual =
       /** One per point of the selected sprint's burndown (`band[p.x]`). */
       band: UsualBandPoint[];
       status: UsualStatus | null;
+      /** The selected sprint's open points at its start: what the shares are of. */
+      start: number;
     };
 
 /**
  * The usual sprint for the selected sprint's `points` (drawn with `only`: working days only), from
- * each source's history answer (null: it failed). The finished sprints are read in the same days
+ * each source's history answer (null: it failed). `start` is the selected sprint's open points at
+ * its start (`sprintStart`), the base of its share left in either days mode, as each finished
+ * sprint's own start is of its curve. The finished sprints are read in the same days
  * mode: with "working days only", the share elapsed is over working days.
  */
 export function usualFrom(
@@ -202,13 +225,15 @@ export function usualFrom(
   answers: readonly (readonly HistorySnapshot[] | null)[],
   points: readonly BurndownPoint[],
   only: boolean,
+  start: number,
 ): Usual {
   const curves: UsualCurve[] = [];
   sources.forEach((src, k) => {
     const snaps = answers[k];
     if (!snaps) return;
     const days = burndownDays(input.calendar, src.plan.bounds, only);
-    const curve = usualCurve(src, burndownSeries(src.plan, snaps, input.profile, input.visible, days));
+    const series = burndownSeries(src.plan, snaps, input.profile, input.visible, days);
+    const curve = usualCurve(src, series, sprintStart(src.plan, snaps, input.profile, input.visible));
     if (curve) curves.push(curve);
   });
   if (curves.length < USUAL_MIN) {
@@ -222,5 +247,5 @@ export function usualFrom(
     curves,
     points.map((p) => p.x / last),
   );
-  return { curves, band, status: usualStatus(points, band, only) };
+  return { curves, band, status: usualStatus(points, band, only, start), start };
 }
