@@ -109,7 +109,8 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
       refreshBtn,
       desktop &&
         button('Projects', () => {
-          if (store.get().snapshot?.settings) openProjects(store, { onActiveChanged: () => void afterSwitch() });
+          if (store.get().snapshot?.settings)
+            openProjects(store, { onActiveChanged: () => void afterSwitch(), onSaved: () => scope.forgetTeams() });
           else openSettings(store, { required: false });
         }),
       button('Profile', () => openProfile(store, profileOptions(options))),

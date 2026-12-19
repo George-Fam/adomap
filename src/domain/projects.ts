@@ -94,6 +94,23 @@ export function withTrackedProjects(
   rows: ProjectRow[],
   picks: ReadonlyMap<string, ProjectPick>,
 ): Settings {
+  return planTracking(settings, rows, picks).next;
+}
+
+/** `withTrackedProjects`, and what became of each kept entry. */
+export interface TrackingPlan {
+  next: Settings;
+  /** Old id to new id of every entry `next` keeps (a provisional one may have taken its GUID). */
+  keptIds: ReadonlyMap<string, string>;
+}
+
+/** The settings with the projects picked (see `withTrackedProjects`), and the ids of the kept entries. */
+export function planTracking(
+  settings: Settings,
+  rows: ProjectRow[],
+  picks: ReadonlyMap<string, ProjectPick>,
+): TrackingPlan {
+  const keptIds = new Map<string, string>();
   const pick = (r: ProjectRow): ProjectPick =>
     picks.get(r.id) ?? { tracked: r.entry !== null, team: r.entry?.team ?? '' };
   /**
@@ -122,6 +139,7 @@ export function withTrackedProjects(
     const row = rows.find((r) => r.entry === entry);
     if (!row) {
       kept.push(entry);
+      keptIds.set(entry.id, entry.id);
       continue;
     }
     const p = pick(row);
@@ -130,20 +148,19 @@ export function withTrackedProjects(
     // The active entry may have taken its GUID: `active_project` follows.
     if (entry.id === settings.active_project) activeId = next.id;
     kept.push(next);
+    keptIds.set(entry.id, next.id);
   }
   const added = rows
     .filter((r) => r.entry === null && pick(r).tracked)
     .map((r) => projectEntry(r.guid, r.name, { team: pick(r).team, process_template_id: r.processTemplateId }));
   const projects = [...kept, ...added];
   const active = projects.some((p) => p.id === activeId) ? activeId : (projects[0]?.id ?? null);
-  return { ...settings, projects, active_project: active };
+  return { next: { ...settings, projects, active_project: active }, keptIds };
 }
 
-/** The tracked projects `next` drops. An entry that took its GUID (same name) is kept, not dropped. */
-export function untrackedProjects(settings: Settings, next: Settings): ProjectEntry[] {
-  return settings.projects.filter(
-    (p) => !next.projects.some((n) => n.id === p.id || (isProvisional(p.id) && sameName(n.name, p.name))),
-  );
+/** The tracked projects a plan drops: every entry it does not keep (as itself or under its learnt GUID). */
+export function untrackedProjects(settings: Settings, plan: TrackingPlan): ProjectEntry[] {
+  return settings.projects.filter((p) => !plan.keptIds.has(p.id));
 }
 
 /** Which profile a project uses, and how many other tracked projects use it too. */

@@ -560,7 +560,9 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       kind: 'info',
       text:
         `The profile named no area path field: it now uses ${field} (see Fields). Save to keep it.` +
-        (users() > 1 ? ` The profile is shared: this applies to all ${users()} projects using it.` : ''),
+        (users() > 1
+          ? ' The profile is shared: on Save, choose to change it for all its projects or to fork a copy for this one.'
+          : ''),
     };
   }
 
@@ -576,7 +578,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       'Project\\Team',
     );
     area.addEventListener('change', () => {
-      if (edit.needsAreaPathField(P(), overlay.area_path)) void fillAreaPathField().then(render);
+      if (edit.needsAreaPathField(P(), overlay.area_path)) void fillAreaPathField().then(renderKeepingFocus);
     });
     return h(
       'section',
@@ -756,7 +758,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     // for how many projects), and a second Save keeps it.
     if (edit.needsAreaPathField(draft, overlay.area_path)) {
       askShared = false;
-      void fillAreaPathField().then(render);
+      void fillAreaPathField().then(renderKeepingFocus);
       return;
     }
     const snap = store.get().snapshot;
@@ -815,6 +817,21 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     const snap = store.get().snapshot;
     return snap?.profile ? projectsUsing(snap, snap.profile.id).length : 0;
   };
+
+  /**
+   * Re-renders after an async step (the presets loaded), keeping the focus on the control with
+   * the same label (or text) if it is still there, as the user may have moved on meanwhile.
+   */
+  function renderKeepingFocus(): void {
+    const el = document.activeElement;
+    const key =
+      el instanceof HTMLElement && body.contains(el) ? (el.getAttribute('aria-label') ?? el.textContent) : null;
+    render();
+    if (key === null) return;
+    [...body.querySelectorAll<HTMLElement>('button, input, select, textarea, summary')]
+      .find((c) => (c.getAttribute('aria-label') ?? c.textContent) === key)
+      ?.focus();
+  }
 
   function render(): void {
     const kids: Array<Node | null> = [

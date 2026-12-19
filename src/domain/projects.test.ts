@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectInfo } from '../api/generated/ProjectInfo';
-import { projectRows, teamOptions, untrackedProjects, withTrackedProjects, type ProjectPick } from './projects';
+import {
+  planTracking,
+  projectRows,
+  teamOptions,
+  untrackedProjects,
+  withTrackedProjects,
+  type ProjectPick,
+} from './projects';
 import { DEFAULT_SETTINGS, projectEntry } from './settings';
 
 const info = (id: string, name: string): ProjectInfo => ({
@@ -39,25 +46,38 @@ describe('withTrackedProjects', () => {
       ['local-beta', { tracked: false, team: '' }],
       ['c', { tracked: true, team: '' }],
     ]);
-    const next = withTrackedProjects(settings, rows, picks);
+    const plan = planTracking(settings, rows, picks);
+    const next = plan.next;
     expect(next.projects.map((p) => [p.id, p.team, p.profile_id, p.process_template_id])).toEqual([
       ['a', 'Blue', 'p', 't1'],
       ['local-gone', '', null, ''],
       ['c', '', null, 't1'],
     ]);
     expect(next.active_project).toBe('a');
-    expect(untrackedProjects(settings, next).map((p) => p.name)).toEqual(['Beta']);
+    expect(untrackedProjects(settings, plan).map((p) => p.name)).toEqual(['Beta']);
   });
 
   it('without picks, only gives a provisional entry the GUID and process of its server project', () => {
-    const next = withTrackedProjects(settings, projectRows(settings, server), new Map());
+    const plan = planTracking(settings, projectRows(settings, server), new Map());
+    const next = plan.next;
     expect(next.projects.map((p) => [p.id, p.process_template_id])).toEqual([
       ['a', 't1'],
       ['b', 't1'],
       ['local-gone', ''],
     ]);
     expect(next.active_project).toBe('b');
-    expect(untrackedProjects(settings, next)).toEqual([]);
+    expect(untrackedProjects(settings, plan)).toEqual([]);
+  });
+
+  it('lists an untracked provisional entry as dropped even if a kept entry has its name', () => {
+    const two = {
+      ...DEFAULT_SETTINGS,
+      projects: [projectEntry('a', 'Foo'), projectEntry('local-foo', 'Foo')],
+      active_project: 'a',
+    };
+    const rows = projectRows(two, [info('a', 'Foo')]);
+    const plan = planTracking(two, rows, new Map([['local-foo', { tracked: false, team: '' }]]));
+    expect(untrackedProjects(two, plan).map((p) => p.id)).toEqual(['local-foo']);
   });
 
   it('keeps a renamed project on its GUID when a new project takes its old name', () => {

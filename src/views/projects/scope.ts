@@ -18,7 +18,7 @@ type Teams = 'loading' | TeamInfo[] | 'failed';
  * (`list_teams`). Until the list is known, or if it failed, it offers the whole project and the
  * saved team; a failed list is asked again quietly a minute later.
  */
-export function scopeSwitch(store: Store): Picker {
+export function scopeSwitch(store: Store): Picker & { forgetTeams(): void } {
   const teams = new Map<string, Teams>();
   const current = (): string => activeProject(store.get().snapshot?.settings)?.team ?? '';
   const { pick, show } = pendingSelect('Scope', (team) => store.switchTeam(team), current);
@@ -38,7 +38,16 @@ export function scopeSwitch(store: Store): Picker {
     });
   }
 
+  /** The connection the team lists were read from: other server or collection, other lists. */
+  let connection = '';
+
   function update(state: AppState): void {
+    const conn = state.snapshot?.settings?.connection;
+    const connKey = JSON.stringify([conn?.server_url, conn?.collection]);
+    if (connKey !== connection) {
+      connection = connKey;
+      teams.clear();
+    }
     const project = activeProject(state.snapshot?.settings);
     // A project whose GUID is unknown has no team list yet.
     const id = project && !isProvisional(project.id) ? project.id : null;
@@ -56,5 +65,13 @@ export function scopeSwitch(store: Store): Picker {
     show(state);
   }
 
-  return { el, update };
+  return {
+    el,
+    update,
+    /** Reads the team lists again on the next update (after the Projects dialog saved). */
+    forgetTeams(): void {
+      teams.clear();
+      update(store.get());
+    },
+  };
 }

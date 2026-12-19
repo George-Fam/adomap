@@ -1,4 +1,5 @@
 import type { AppError } from '../../api/generated/AppError';
+import type { ProjectEntry } from '../../api/generated/ProjectEntry';
 import type { ProjectInfo } from '../../api/generated/ProjectInfo';
 import type { TeamInfo } from '../../api/generated/TeamInfo';
 import {
@@ -6,8 +7,9 @@ import {
   profileUseText,
   projectRows,
   teamOptions,
+  planTracking,
   untrackedProjects,
-  withTrackedProjects,
+  type TrackingPlan,
   type ProjectPick,
   type ProjectRow,
 } from '../../domain/projects';
@@ -17,6 +19,8 @@ import { banner, button, h, select } from '../shared/dom';
 export interface ProjectsOptions {
   /** After a save that changed the active project (its cache is shown, not fetched yet). */
   onActiveChanged?: () => void;
+  /** After every successful save (the tracked projects or their scopes may have changed). */
+  onSaved?: () => void;
 }
 
 /** A project's team list: loading, loaded, or the failure. */
@@ -83,7 +87,7 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
     return cell;
   }
 
-  function row(r: ProjectRow, next: ReturnType<typeof withTrackedProjects>): HTMLElement {
+  function row(r: ProjectRow, next: TrackingPlan['next']): HTMLElement {
     const p = pickOf(r);
     const track = h('input', { type: 'checkbox', 'aria-label': `Track ${r.name}` });
     track.checked = p.tracked;
@@ -107,26 +111,29 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
   function save(): void {
     const s = settings();
     if (!s || store.get().busy) return;
-    const next = withTrackedProjects(s, rows(), picks);
-    const dropped = untrackedProjects(s, next);
-    if (dropped.length > 0 && !confirming) {
+    const plan = planTracking(s, rows(), picks);
+    if (untrackedProjects(s, plan).length > 0 && !confirming) {
       confirming = true;
       render();
       return;
     }
-    const before = s.active_project;
-    const beforeTeam = s.projects.find((p) => p.id === before)?.team;
-    void store.saveSettings({ settings: next, token: '' }).then((ok) => {
+    const shown = (e: ProjectEntry | undefined): string =>
+      JSON.stringify(e && [e.id, e.team, e.process_template_id, e.profile_id]);
+    const before = shown(s.projects.find((p) => p.id === s.active_project));
+    const hadData = !!store.get().snapshot?.data;
+    void store.saveSettings({ settings: plan.next, token: '' }).then((ok) => {
       if (!ok) {
         confirming = false;
         render();
         return;
       }
       dlg.close();
-      // Another active project, or another scope of it: what is shown was fetched for the old one.
-      const after = store.get().snapshot?.settings;
-      const team = after?.projects.find((p) => p.id === after.active_project)?.team;
-      if (after?.active_project !== before || team !== beforeTeam) opts.onActiveChanged?.();
+      opts.onSaved?.();
+      // The active entry changed (another project, its GUID, scope, process or pin), or the host
+      // dropped its cache (e.g. a learnt process resolves another profile): fetch it again.
+      const snap = store.get().snapshot;
+      const after = shown(snap?.settings?.projects.find((p) => p.id === snap.settings?.active_project));
+      if (after !== before || (hadData && !snap?.data)) opts.onActiveChanged?.();
     });
   }
 
@@ -146,7 +153,8 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
   function draw(): void {
     const s = settings();
     const all = rows();
-    const next = s ? withTrackedProjects(s, all, picks) : null;
+    const plan = s ? planTracking(s, all, picks) : null;
+    const next = plan?.next ?? null;
     const kids: Array<Node | null> = [h('h2', { id: 'projects-title' }, 'Projects')];
     kids.push(
       h(
@@ -180,7 +188,7 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
         ),
       );
     }
-    const dropped = s && next ? untrackedProjects(s, next) : [];
+    const dropped = s && plan ? untrackedProjects(s, plan) : [];
     const none = !next || next.projects.length === 0;
     if (none) kids.push(h('p', { class: 'hint warn' }, 'Track at least one project.'));
     const saveBtn = button(
@@ -193,9 +201,10 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
     if (confirming && dropped.length > 0) {
       const names = dropped.map((d) => d.name).join(', ');
       // The active project is untracked: say which one is shown instead.
+      // Compared by entry: an active entry that only learnt its GUID stays the active one.
       const nextActive =
-        s && next && next.active_project !== s.active_project
-          ? next.projects.find((e) => e.id === next.active_project)
+        s?.active_project && plan && !plan.keptIds.has(s.active_project)
+          ? plan.next.projects.find((e) => e.id === plan.next.active_project)
           : undefined;
       const then = nextActive ? ` ${nextActive.name} becomes the active project.` : '';
       kids.push(

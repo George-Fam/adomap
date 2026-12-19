@@ -270,3 +270,8 @@ details.group > .group h4 {
 .bar .switcher select {
   font-weight: 600;
 }
+/* Busy: a pick is refused. Not `disabled`, so the focus stays on the control. */
+.bar .switcher select[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: progress;
+}
