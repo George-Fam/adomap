@@ -104,6 +104,13 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
     return wrap;
   }
 
+  /** The Sprint view's selection path: the picker, the arrows and the pace charts all end here. */
+  function go(i: number): void {
+    if (i === chosen || !sprints.includes(i)) return;
+    chosen = i;
+    render();
+  }
+
   function render(): void {
     pace?.destroy();
     pace = null;
@@ -138,10 +145,6 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
       o.selected = i === chosen;
       sel.append(o);
     }
-    const go = (i: number): void => {
-      chosen = i;
-      render();
-    };
     prev.addEventListener('click', () => go(sprints[pos - 1] ?? chosen ?? 0));
     next.addEventListener('click', () => go(sprints[pos + 1] ?? chosen ?? 0));
     sel.addEventListener('change', () => go(Number(sel.value)));
@@ -187,7 +190,7 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
     root.append(tiles);
 
     // Pace charts.
-    pace = renderPace(root, { view: ctx, sprint: cur, usePoints, visible, actions, history });
+    pace = renderPace(root, { view: ctx, sprint: cur, usePoints, visible, selectSprint: go, actions, history });
 
     // Groups.
     const gsec = h('section', { class: 'sprint-section' });
@@ -244,27 +247,8 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
     const perSprint = new Map<number, Summary>();
     for (const i of sprints) perSprint.set(i, summarize(cardsIn(i), model.columns[i]?.finish ?? null, profile));
     const vel = velocities(model.columns, perSprint, ctx.asOf, cur, usePoints);
-    const vsec = h('section', { class: 'sprint-section sprint-velocity' });
-    vsec.append(h('h3', {}, 'Velocity'));
-    if (vel.length === 0) {
-      vsec.append(h('p', { class: 'sprint-muted' }, 'No finished sprints yet.'));
-    } else {
-      const max = Math.max(1, ...vel.map((v) => v.value));
-      const strip = h('div', { class: 'sprint-vel' });
-      for (const v of vel) {
-        const c = h('div', { class: 'sprint-vel-col' });
-        c.title = `${v.name}: ${fmt(v.value)} ${unit} done`;
-        const b = h('span', { class: 'sprint-vel-bar' });
-        b.style.setProperty('--h', `${(v.value / max) * 100}%`);
-        c.append(
-          h('span', { class: 'sprint-vel-v' }, fmt(v.value)),
-          b,
-          h('span', { class: 'sprint-vel-name' }, v.name),
-        );
-        strip.append(c);
-      }
-      vsec.append(strip);
-    }
+    const vsec = h('section', { class: 'sprint-section' });
+    vsec.append(h('h3', {}, 'Plan'));
     const before = vel.filter((v) => v.index < cur).map((v) => v.value);
     const avg = recentAverage(before);
     const compare = (idx: number, label: string): void => {

@@ -1,0 +1,121 @@
+import '../../../styles/chart.css';
+import { h, uid } from '../dom';
+import { legend, type LegendItem } from './legend';
+import { s } from './svg';
+import { dataTable, type TableData } from './table';
+import { createTooltip, type Tooltip } from './tooltip';
+
+export interface Margin {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+/** What `draw` gets: the plot group (origin at the plot's top-left) and its size in px. */
+export interface Plot {
+  g: SVGGElement;
+  width: number;
+  height: number;
+  tooltip: Tooltip;
+}
+
+export interface ChartOptions {
+  /** A one-sentence summary of what the chart shows, for screen readers. */
+  summary: string;
+  /** Outer height in px. Default 240. */
+  height?: number;
+  margin?: Partial<Margin>;
+  legend?: readonly LegendItem[];
+  /** The same numbers as a table; adds the "Show table" toggle. */
+  table?: TableData;
+  /** Draws the marks into `plot.g`. Runs again, on an emptied group, whenever the width changes. */
+  draw(plot: Plot): void;
+}
+
+export interface ChartHandle {
+  /** Draw again, for example after the data changed. */
+  redraw(): void;
+  destroy(): void;
+}
+
+const MARGIN: Margin = { top: 22, right: 12, bottom: 30, left: 36 };
+
+/**
+ * Mounts a chart in `host`: legend, "Show table" toggle, an SVG that follows the width of its
+ * container (ResizeObserver) and the table fallback. The SVG is a labelled group whose marks are
+ * focusable; colours come from CSS variables, so a theme change needs no redraw.
+ */
+export function mountChart(host: HTMLElement, opts: ChartOptions): ChartHandle {
+  const margin = { ...MARGIN, ...opts.margin };
+  const height = opts.height ?? 240;
+  const svg = s('svg', {
+    class: 'chart-svg',
+    role: 'group',
+    'aria-roledescription': 'chart',
+    'aria-label': opts.summary,
+  });
+  const stage = h('div', { class: 'chart-stage' }, svg);
+  const tooltip = createTooltip(stage);
+  const bar = h('div', { class: 'chart-bar-top' });
+  const key = opts.legend && opts.legend.length > 0 ? legend(opts.legend) : null;
+  if (key) bar.append(key);
+  const root = h('div', { class: 'chart' }, bar, stage);
+
+  let toggle: HTMLButtonElement | null = null;
+  if (opts.table) {
+    const table = dataTable(opts.table);
+    const wrap = h('div', { class: 'chart-table-wrap', id: uid('chart-table'), hidden: true }, table);
+    toggle = h(
+      'button',
+      { type: 'button', class: 'chart-toggle', 'aria-pressed': 'false', 'aria-controls': wrap.id },
+      'Show table',
+    );
+    toggle.addEventListener('click', () => {
+      const on = wrap.hidden;
+      wrap.hidden = !on;
+      stage.hidden = on;
+      if (key) key.hidden = on; // The legend only describes the chart.
+      toggle?.setAttribute('aria-pressed', String(on));
+      if (toggle) toggle.textContent = on ? 'Show chart' : 'Show table';
+      if (!on) paint();
+    });
+    bar.append(toggle);
+    root.append(wrap);
+  }
+  host.append(root);
+
+  let width = 0;
+  function paint(): void {
+    const w = stage.clientWidth;
+    if (w <= 0) return;
+    width = w;
+    tooltip.hide();
+    svg.replaceChildren();
+    svg.setAttribute('viewBox', `0 0 ${w} ${height}`);
+    svg.setAttribute('width', String(w));
+    svg.setAttribute('height', String(height));
+    const g = s('g', { transform: `translate(${margin.left},${margin.top})` });
+    svg.append(g);
+    opts.draw({
+      g,
+      width: Math.max(10, w - margin.left - margin.right),
+      height: Math.max(10, height - margin.top - margin.bottom),
+      tooltip,
+    });
+  }
+
+  const observer = new ResizeObserver(() => {
+    if (stage.clientWidth !== width) paint();
+  });
+  observer.observe(stage);
+  paint();
+
+  return {
+    redraw: paint,
+    destroy() {
+      observer.disconnect();
+      root.remove();
+    },
+  };
+}

@@ -5,12 +5,13 @@ import { isAppError } from '../../../api/client';
 import { chartRegion } from '../../shared/chart';
 import { h } from '../../shared/dom';
 import type { PaceChart, PaceChartView, PaceContext } from './types';
+import { velocity } from './velocity';
 
 /**
  * The charts of the Pace panel, in display order. To add one: a file `pace/<name>.ts` exporting a
  * `PaceChart`, and one line here.
  */
-export const CHARTS: readonly PaceChart[] = [];
+export const CHARTS: readonly PaceChart[] = [velocity];
 
 /** Whether the panel is open; kept for the session, across sprints and data updates. */
 let paceOpen = false;
