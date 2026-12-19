@@ -20,6 +20,7 @@ case "${1:-}" in
   *) echo "usage: scripts/build-vsix.sh [--no-pack | --wasm-only]" >&2; exit 2 ;;
 esac
 
+# shellcheck source=scripts/lib.sh
 source scripts/lib.sh
 check_wasm_bindgen build-vsix
 target_dir=$(cargo_target_dir)

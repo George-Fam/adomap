@@ -5,6 +5,7 @@
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/lib.sh
 source scripts/lib.sh
 
 cargo_toml=$(crate_version src-tauri/Cargo.toml)

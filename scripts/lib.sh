@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Helpers shared by the scripts. Source it after `cd` to the repository root; do not run it.
 
 # The version of the package table in a Cargo.toml: crate_version PATH
@@ -19,9 +20,9 @@ check_wasm_bindgen() {
     echo "$who: wasm-bindgen CLI not found. Install the exact version: cargo install wasm-bindgen-cli --version $want --locked" >&2
     return 1
   fi
-  have=$(wasm-bindgen --version | awk '{print $2}')
+  have=$(wasm-bindgen --version 2>/dev/null | awk '{print $2}' || true)
   if [[ "$have" != "$want" ]]; then
-    echo "$who: wasm-bindgen CLI is $have, Cargo.lock needs $want. Install it: cargo install wasm-bindgen-cli --version $want --locked --force" >&2
+    echo "$who: wasm-bindgen CLI is ${have:-unknown}, Cargo.lock needs $want. Install it: cargo install wasm-bindgen-cli --version $want --locked --force" >&2
     return 1
   fi
 }

@@ -8,6 +8,7 @@ set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
 
+# shellcheck source=scripts/lib.sh
 source scripts/lib.sh
 check_wasm_bindgen e2e-ext
 target_dir=$(cargo_target_dir)
