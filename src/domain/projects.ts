@@ -28,20 +28,32 @@ export interface ProjectRow {
 
 const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
+/** Prefix of a provisional project id: the GUID is unknown (`is_provisional_id` in the core). */
+const isProvisional = (id: string): boolean => id.startsWith('local-');
+
 /**
  * The rows of the Projects page: every project of the server list (null while unknown or after a
- * failed lookup), matched to its tracked entry by id or name (any case), then the tracked
- * projects the list does not name, in the order of the settings.
+ * failed lookup), matched to its tracked entry, then the tracked projects the list does not name,
+ * in the order of the settings. Every server project is matched by GUID first; only an entry whose
+ * GUID is still unknown (provisional id) is matched by name (any case), as `withLearntProject`
+ * does. So a renamed project keeps its entry even if a new project takes its old name.
  */
 export function projectRows(settings: Settings, server: ProjectInfo[] | null): ProjectRow[] {
   const used = new Set<ProjectEntry>();
-  const rows: ProjectRow[] = (server ?? []).map((info) => {
+  const list = server ?? [];
+  const byId = list.map((info) => {
     const guid = info.id.toLowerCase();
-    const entry =
-      settings.projects.find((p) => !used.has(p) && p.id === guid) ??
-      settings.projects.find((p) => !used.has(p) && sameName(p.name, info.name)) ??
-      null;
+    const entry = settings.projects.find((p) => p.id === guid) ?? null;
     if (entry) used.add(entry);
+    return entry;
+  });
+  const rows: ProjectRow[] = list.map((info, i) => {
+    const guid = info.id.toLowerCase();
+    let entry = byId[i] ?? null;
+    if (!entry) {
+      entry = settings.projects.find((p) => !used.has(p) && isProvisional(p.id) && sameName(p.name, info.name)) ?? null;
+      if (entry) used.add(entry);
+    }
     return {
       id: entry?.id ?? guid,
       name: info.name,
@@ -57,7 +69,7 @@ export function projectRows(settings: Settings, server: ProjectInfo[] | null): P
     rows.push({
       id: entry.id,
       name: entry.name,
-      guid: entry.id.startsWith('local-') ? '' : entry.id,
+      guid: isProvisional(entry.id) ? '' : entry.id,
       processName: '',
       processTemplateId: entry.process_template_id,
       entry,
@@ -86,7 +98,18 @@ export function withTrackedProjects(
 ): Settings {
   const pick = (r: ProjectRow): ProjectPick =>
     picks.get(r.id) ?? { tracked: r.entry !== null, team: r.entry?.team ?? '' };
+  /** An entry whose GUID is unknown takes the server's, unless another entry has it, and its process. */
+  const learnt = (entry: ProjectEntry, row: ProjectRow): ProjectEntry => {
+    if (!row.listed || !isProvisional(entry.id)) return entry;
+    const takeGuid = row.guid !== '' && !settings.projects.some((p) => p.id === row.guid);
+    return {
+      ...entry,
+      id: takeGuid ? row.guid : entry.id,
+      process_template_id: entry.process_template_id || row.processTemplateId,
+    };
+  };
   const kept: ProjectEntry[] = [];
+  let activeId = settings.active_project;
   for (const entry of settings.projects) {
     const row = rows.find((r) => r.entry === entry);
     if (!row) {
@@ -94,21 +117,25 @@ export function withTrackedProjects(
       continue;
     }
     const p = pick(row);
-    if (p.tracked) kept.push(p.team === entry.team ? entry : { ...entry, team: p.team });
+    if (!p.tracked) continue;
+    const next = learnt(p.team === entry.team ? entry : { ...entry, team: p.team }, row);
+    // The active entry may have taken its GUID: `active_project` follows.
+    if (entry.id === settings.active_project) activeId = next.id;
+    kept.push(next);
   }
   const added = rows
     .filter((r) => r.entry === null && pick(r).tracked)
     .map((r) => projectEntry(r.guid, r.name, { team: pick(r).team, process_template_id: r.processTemplateId }));
   const projects = [...kept, ...added];
-  const active = projects.some((p) => p.id === settings.active_project)
-    ? settings.active_project
-    : (projects[0]?.id ?? null);
+  const active = projects.some((p) => p.id === activeId) ? activeId : (projects[0]?.id ?? null);
   return { ...settings, projects, active_project: active };
 }
 
-/** The tracked projects `next` drops. */
+/** The tracked projects `next` drops. An entry that took its GUID (same name) is kept, not dropped. */
 export function untrackedProjects(settings: Settings, next: Settings): ProjectEntry[] {
-  return settings.projects.filter((p) => !next.projects.some((n) => n.id === p.id));
+  return settings.projects.filter(
+    (p) => !next.projects.some((n) => n.id === p.id || (isProvisional(p.id) && sameName(n.name, p.name))),
+  );
 }
 
 /** Which profile a project uses, and how many other tracked projects use it too. */

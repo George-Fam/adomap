@@ -49,8 +49,25 @@ describe('withTrackedProjects', () => {
     expect(untrackedProjects(settings, next).map((p) => p.name)).toEqual(['Beta']);
   });
 
-  it('changes nothing without picks', () => {
+  it('without picks, only gives a provisional entry the GUID and process of its server project', () => {
     const next = withTrackedProjects(settings, projectRows(settings, server), new Map());
-    expect(next).toEqual(settings);
+    expect(next.projects.map((p) => [p.id, p.process_template_id])).toEqual([
+      ['a', ''],
+      ['b', 't1'],
+      ['local-gone', ''],
+    ]);
+    expect(next.active_project).toBe('b');
+    expect(untrackedProjects(settings, next)).toEqual([]);
+  });
+
+  it('keeps a renamed project on its GUID when a new project takes its old name', () => {
+    const renamed = { ...DEFAULT_SETTINGS, projects: [projectEntry('a', 'Foo')], active_project: 'a' };
+    const rows = projectRows(renamed, [info('n', 'Foo'), info('a', 'Bar')]);
+    expect(rows.map((r) => [r.id, r.name, r.entry?.id ?? null])).toEqual([
+      ['n', 'Foo', null],
+      ['a', 'Bar', 'a'],
+    ]);
+    const next = withTrackedProjects(renamed, rows, new Map([['n', { tracked: true, team: '' }]]));
+    expect(next.projects.map((p) => p.id)).toEqual(['a', 'n']);
   });
 });
