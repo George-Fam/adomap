@@ -1,11 +1,13 @@
 use serde::{Deserialize, Serialize};
 
+use super::history::HistoryCache;
 use super::settings::Target;
 use super::work_item::Snapshot;
 
 /// Last valid data of one project (the desktop keeps `cache/<project id>.json`), with the
 /// server, collection, project name and team it came from, so a settings change invalidates
-/// it. Not exported to the page. `team` was added in 0.4 with a default, so older files read.
+/// it. Not exported to the page. `team` was added in 0.4 and `history` in 0.5, both with a
+/// default, so older files read.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Cache {
     pub server_url: String,
@@ -17,6 +19,10 @@ pub struct Cache {
     pub team: String,
     pub fetched_at: u64,
     pub data: Snapshot,
+    /// Past history snapshots of the same target, profile and overlay (`HistoryCache`): a
+    /// refresh keeps them, a dropped cache drops them.
+    #[serde(default)]
+    pub history: HistoryCache,
 }
 
 impl Cache {

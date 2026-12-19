@@ -19,6 +19,7 @@ export function workItem(id: number, over: Partial<WorkItem> = {}): WorkItem {
     external_owner: null,
     changed: null,
     state_changed: null,
+    activated: null,
     closed: null,
     target: null,
     rank: null,

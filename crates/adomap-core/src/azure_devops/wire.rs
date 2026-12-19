@@ -71,6 +71,10 @@ pub struct BatchRequest {
     pub fields: Option<Vec<String>>,
     /// `"Omit"`: skip deleted or forbidden IDs instead of failing the whole batch.
     pub error_policy: String,
+    /// The field values (and, with `$expand`, the relations) at this UTC instant, ISO 8601
+    /// (history, `domain::history`). Absent: now. Verified as a Reader on Server 25H2 (#95).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub as_of: Option<String>,
 }
 
 /// One item of the batch response (`List<WorkItem>`). Field values are keyed by reference name.

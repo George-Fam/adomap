@@ -7,6 +7,7 @@ use std::path::Path;
 
 use adomap_core::domain::dto::{AppSnapshot, ProjectInfo, Refreshed, SettingsForm, TeamInfo};
 use adomap_core::domain::error::AppError;
+use adomap_core::domain::history::{HistoryRequest, HistoryResult};
 use adomap_core::domain::profile::{Detection, Profile};
 use ts_rs::{Config, TS};
 
@@ -21,6 +22,8 @@ fn generate_into(dir: &Path) {
     AppError::export_all(&cfg).unwrap();
     Profile::export_all(&cfg).unwrap();
     Detection::export_all(&cfg).unwrap();
+    HistoryRequest::export_all(&cfg).unwrap();
+    HistoryResult::export_all(&cfg).unwrap();
 }
 
 fn read_all(dir: &Path) -> BTreeMap<String, String> {

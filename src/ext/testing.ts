@@ -44,6 +44,7 @@ export function profile(name = 'Synthetic'): Profile {
       external_owner: null,
       changed_date: null,
       state_change_date: null,
+      activated_date: null,
       closed_date: null,
       target_date: null,
       backlog_rank: null,
@@ -211,6 +212,12 @@ export function fakeBridge() {
       seen.profiles.push(profile_json);
       seen.tokens.push(await get_token());
       return JSON.stringify(SNAPSHOT);
+    },
+    async fetch_history(settings_json: string, profile_json: string, _request_json: string, get_token: GetToken) {
+      seen.settings.push(settings_json);
+      seen.profiles.push(profile_json);
+      seen.tokens.push(await get_token());
+      return JSON.stringify({ snapshots: [], future: [], warnings: [] });
     },
     async list_projects(settings_json: string, get_token: GetToken) {
       seen.settings.push(settings_json);

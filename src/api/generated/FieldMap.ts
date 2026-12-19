@@ -22,6 +22,11 @@ changed_date: string | null,
  */
 state_change_date: string | null, 
 /**
+ * Date the item was activated (moved to an in-progress state), for cycle time and the
+ * age of work in progress. Added in 0.5; older profiles read without it.
+ */
+activated_date: string | null, 
+/**
  * Date the item was closed (moved to a completed state).
  */
 closed_date: string | null, 

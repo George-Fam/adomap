@@ -11,6 +11,12 @@ declare module 'adomap-wasm-pkg/adomap_wasm.js' {
     profile_json: string,
     get_token: () => Promise<string>,
   ): Promise<string>;
+  export function fetch_history(
+    settings_json: string,
+    profile_json: string,
+    request_json: string,
+    get_token: () => Promise<string>,
+  ): Promise<string>;
   export function list_projects(settings_json: string, get_token: () => Promise<string>): Promise<string>;
   export function list_teams(
     settings_json: string,

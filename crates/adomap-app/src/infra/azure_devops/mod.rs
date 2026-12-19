@@ -7,14 +7,17 @@
 //!   then `workitemsbatch` in chunks of 200) and `discovery` (process discovery into a `Profile`, the projects and teams of a collection).
 pub mod http;
 
-pub use adomap_core::azure_devops::{discovery, fetch, request, transport, wire};
+pub use adomap_core::azure_devops::{discovery, fetch, history, request, transport, wire};
 
 use crate::domain::dto::{ProjectInfo, TeamInfo};
 use crate::domain::error::AppError;
+use crate::domain::history::{HistoryRequest, HistoryResult};
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::settings::{Connection, ProjectOverlay, Target};
 use crate::domain::work_item::Snapshot;
-use crate::services::ports::{Authenticator, ProcessSource, ProjectSource, WorkItemSource};
+use crate::services::ports::{
+    Authenticator, HistorySource, ProcessSource, ProjectSource, WorkItemSource,
+};
 use crate::services::unix_now;
 
 use self::http::HttpTransport;
@@ -32,6 +35,20 @@ impl WorkItemSource for AzureDevOpsSource {
     ) -> Result<Snapshot, AppError> {
         let transport = HttpTransport::new(target, auth)?.with_profile(profile);
         fetch::fetch_all(&transport, target, profile, overlay).await
+    }
+}
+
+impl HistorySource for AzureDevOpsSource {
+    async fn fetch_history(
+        &self,
+        target: &Target,
+        profile: &Profile,
+        overlay: &ProjectOverlay,
+        request: &HistoryRequest,
+        auth: &dyn Authenticator,
+    ) -> Result<HistoryResult, AppError> {
+        let transport = HttpTransport::new(target, auth)?.with_profile(profile);
+        history::fetch_history(&transport, target, profile, overlay, request, unix_now()).await
     }
 }
 

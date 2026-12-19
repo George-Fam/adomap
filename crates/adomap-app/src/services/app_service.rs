@@ -8,6 +8,7 @@ use crate::domain::dto::{
     AppSnapshot, ProfileSummary, ProjectInfo, Refreshed, SettingsForm, TeamInfo,
 };
 use crate::domain::error::{AppError, ErrorCode};
+use crate::domain::history::{HistoryCache, HistoryRequest, HistoryResult};
 use crate::domain::profile::{new_profile_id, Detection, Profile};
 use crate::domain::profile_rules::{adopt_profiles, check_delete, fill_defaults, prepare_save};
 use crate::domain::secret::Secret;
@@ -16,8 +17,8 @@ use crate::domain::settings::{
     ProjectOverlay, Settings,
 };
 use crate::services::ports::{
-    AuthFactory, Authenticator, CacheStore, PresetCatalog, ProcessSource, ProfileStore,
-    ProjectSource, SecretStore, SettingsStore, WorkItemSource,
+    AuthFactory, Authenticator, CacheStore, HistorySource, PresetCatalog, ProcessSource,
+    ProfileStore, ProjectSource, SecretStore, SettingsStore, WorkItemSource,
 };
 
 /// `S`: server (items, process, projects). `A`: authenticators. `K`: keyring.
@@ -449,6 +450,9 @@ where
                 team: target.team.clone(),
                 fetched_at,
                 data: data.clone(),
+                // WORKER (history cache): keep the old cache's `history` when it `is_for` the
+                // same target; past snapshots stay valid across refreshes.
+                history: HistoryCache::default(),
             },
         )?;
         Ok(Refreshed { data, fetched_at })
@@ -693,6 +697,31 @@ where
     pub fn item_url(&self, id: u32) -> Result<String, AppError> {
         let settings = self.settings()?;
         Ok(settings.target(active(&settings)?).item_url(id))
+    }
+}
+
+impl<S, A, K, F, Q> AppService<S, A, K, F, Q>
+where
+    S: WorkItemSource + ProcessSource + ProjectSource + HistorySource,
+    A: AuthFactory,
+    K: SecretStore,
+    F: SettingsStore + ProfileStore + CacheStore,
+    Q: PresetCatalog,
+{
+    /// History snapshots of the active project (pace charts), with its profile, overlay and
+    /// team, as `refresh` fetches. Past instants come from the project's cache
+    /// (`Cache::history`) when it holds them; the others are fetched in one
+    /// `HistorySource::fetch_history` call, and the past ones among them are added to the
+    /// cache (only if a cache for the target exists: history follows a refresh). The answer
+    /// keeps the request's order (`domain::history::plan`).
+    ///
+    /// WORKER (history cache): fill in. Until then the request is refused as not implemented.
+    pub async fn history(&self, request: HistoryRequest) -> Result<HistoryResult, AppError> {
+        let _ = request;
+        Err(AppError::new(
+            ErrorCode::NotImplemented,
+            "History is not available yet.",
+        ))
     }
 }
 

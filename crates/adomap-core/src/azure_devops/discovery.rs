@@ -717,6 +717,7 @@ async fn sample_parent_pairs<T: Transport>(
         expand: None,
         fields: Some(vec![fields.item_type.clone()]),
         error_policy: "Omit".into(),
+        as_of: None,
     })
     .await?;
     let mut type_of: BTreeMap<u32, String> = BTreeMap::new();
@@ -985,6 +986,7 @@ fn field_map(
     f.priority = pick(|f| f.priority.as_ref());
     f.changed_date = pick(|f| f.changed_date.as_ref());
     f.state_change_date = pick(|f| f.state_change_date.as_ref());
+    f.activated_date = pick(|f| f.activated_date.as_ref());
     f.closed_date = pick(|f| f.closed_date.as_ref());
     f.target_date = pick(|f| f.target_date.as_ref());
     f.backlog_rank = match order.filter(|o| server.is_some_and(|s| s.contains(o))) {
@@ -1003,6 +1005,7 @@ fn field_map(
         let unset: Vec<&str> = [
             ("changed date", &f.changed_date),
             ("state change date", &f.state_change_date),
+            ("activated date", &f.activated_date),
             ("closed date", &f.closed_date),
             ("target date", &f.target_date),
             ("rank", &f.backlog_rank),
@@ -1619,6 +1622,7 @@ mod tests {
         assert_eq!(p.fields.changed_date.as_deref(), Some("Ex.Changed"));
         assert_eq!(p.fields.closed_date.as_deref(), Some("Ex.Closed"));
         assert_eq!(p.fields.state_change_date, None);
+        assert_eq!(p.fields.activated_date, None);
         assert_eq!(p.fields.target_date, None);
         assert_eq!(p.fields.backlog_rank.as_deref(), Some("Ex.Rank"));
         assert_eq!(p.fields.blocked_reason, None);
@@ -1627,7 +1631,7 @@ mod tests {
         assert!(has_note(
             &d,
             NoteSeverity::Info,
-            "No known field on the server for: state change date, target date;"
+            "No known field on the server for: state change date, activated date, target date;"
         ));
         assert!(has_note(
             &d,

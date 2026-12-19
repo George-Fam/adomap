@@ -1,6 +1,7 @@
 import { appError, errorText, isAppError } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import type { Detection } from '../api/generated/Detection';
+import type { HistoryResult } from '../api/generated/HistoryResult';
 import type { Profile } from '../api/generated/Profile';
 import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { Snapshot } from '../api/generated/Snapshot';
@@ -27,6 +28,13 @@ export interface WasmBridge {
   detect_profile(settings_json: string, get_token: GetToken): Promise<string>;
   /** `Snapshot` JSON. */
   fetch_snapshot(settings_json: string, profile_json: string, get_token: GetToken): Promise<string>;
+  /** `HistoryResult` JSON for `request_json` (a `HistoryRequest`). No cache in the bridge. */
+  fetch_history(
+    settings_json: string,
+    profile_json: string,
+    request_json: string,
+    get_token: GetToken,
+  ): Promise<string>;
   /** `ProjectInfo[]` JSON: the projects of the collection of `settings_json`. */
   list_projects(settings_json: string, get_token: GetToken): Promise<string>;
   /** `TeamInfo[]` JSON: the teams of project `project_id` (its id). */
@@ -102,6 +110,8 @@ export function sharedProfile(v: unknown): Profile | null {
       states: t.states.map((s) => ({ ...s, color: s.color ?? '' })),
     })),
     links: { ...v.links, dependencies: v.links.dependencies ?? [] },
+    // Added in 0.5: a profile shared by an older version has none.
+    fields: { ...v.fields, activated_date: v.fields.activated_date ?? null },
     process_template_id: v.process_template_id ?? '',
     hidden_types: v.hidden_types ?? [],
     hidden_states: v.hidden_states ?? [],
@@ -116,6 +126,17 @@ export function isDetection(v: unknown): v is Detection {
 
 export function isSnapshot(v: unknown): v is Snapshot {
   return isObj(v) && arrays(v, ['items', 'dependencies', 'iterations', 'warnings']);
+}
+
+/** Minimal shape check of a `HistoryResult`: its lists, and each snapshot's. */
+export function isHistoryResult(v: unknown): v is HistoryResult {
+  return (
+    isObj(v) &&
+    arrays(v, ['snapshots', 'future', 'warnings']) &&
+    (v.snapshots as unknown[]).every(
+      (s) => isObj(s) && typeof s.instant === 'string' && arrays(s, ['items', 'predecessors', 'dependencies']),
+    )
+  );
 }
 
 export function isProfileList(v: unknown): v is Profile[] {

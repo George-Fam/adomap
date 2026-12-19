@@ -464,6 +464,7 @@ mod tests {
             team: String::new(),
             fetched_at: 42,
             data: Snapshot::default(),
+            history: Default::default(),
         };
         CacheStore::save(&store, "p", &c).unwrap();
         assert_eq!(CacheStore::load(&store, "p"), Some(c.clone()));

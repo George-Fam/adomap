@@ -104,6 +104,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::refresh,
+            commands::history,
             commands::save_settings,
             commands::learn_project,
             commands::detect_profile,

@@ -1,3 +1,6 @@
+import type { AppError } from '../../api/generated/AppError';
+import type { HistoryRequest } from '../../api/generated/HistoryRequest';
+import type { HistoryResult } from '../../api/generated/HistoryResult';
 import type { Profile } from '../../api/generated/Profile';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
@@ -40,7 +43,14 @@ export interface Workspace {
   update(snapshot: Snapshot, profile: Profile, fetchedAt: number | null): void;
 }
 
-export function mountWorkspace(container: HTMLElement, openItem: (id: number) => void): Workspace {
+/** What the workspace asks of the host's store. */
+export interface WorkspaceHost {
+  openItem(id: number): unknown;
+  /** History snapshots, or the failure; never rejects. */
+  history(request: HistoryRequest): Promise<HistoryResult | AppError>;
+}
+
+export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Workspace {
   const prefs = loadViewPrefs();
   let view: ViewMode = prefs.view;
   const collapsed = new Set<number | null>(prefs.collapsed);
@@ -95,7 +105,8 @@ export function mountWorkspace(container: HTMLElement, openItem: (id: number) =>
 
   const actions: ViewActions = {
     select: (id) => select(id),
-    openItem,
+    openItem: (id) => void store.openItem(id),
+    loadHistory: (request) => store.history(request),
     toggleGroup: (key) => {
       if (collapsed.has(key)) collapsed.delete(key);
       else collapsed.add(key);

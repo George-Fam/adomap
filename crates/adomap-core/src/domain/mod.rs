@@ -1,6 +1,7 @@
 pub mod cache;
 pub mod dto;
 pub mod error;
+pub mod history;
 pub mod infer;
 pub mod migrate;
 pub mod profile;

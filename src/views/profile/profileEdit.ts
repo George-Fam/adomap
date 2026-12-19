@@ -67,6 +67,7 @@ export type OptionalField =
   | 'external_owner'
   | 'changed_date'
   | 'state_change_date'
+  | 'activated_date'
   | 'closed_date'
   | 'target_date'
   | 'backlog_rank'
@@ -79,6 +80,7 @@ export const OPTIONAL_FIELDS: readonly OptionalField[] = [
   'external_owner',
   'changed_date',
   'state_change_date',
+  'activated_date',
   'closed_date',
   'target_date',
   'backlog_rank',

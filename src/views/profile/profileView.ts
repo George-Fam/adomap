@@ -493,6 +493,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     ['external_owner', 'External owner', 'Custom.ExternalOwner'],
     ['changed_date', 'Changed date', 'System.ChangedDate'],
     ['state_change_date', 'State change date', 'Microsoft.VSTS.Common.StateChangeDate'],
+    ['activated_date', 'Activated date', 'Microsoft.VSTS.Common.ActivatedDate'],
     ['closed_date', 'Closed date', 'Microsoft.VSTS.Common.ClosedDate'],
     ['target_date', 'Target date', 'Microsoft.VSTS.Scheduling.TargetDate'],
     ['backlog_rank', 'Backlog rank', 'Microsoft.VSTS.Common.StackRank'],
