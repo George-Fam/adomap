@@ -20,6 +20,12 @@ dirs = "7"
 # The runtime the requests run on, as Tauri's `async_runtime` (a multi-threaded tokio runtime).
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
+# build.rs: the icon and version info of adomap-cli.exe (tauri-build embeds them in the app's).
+# Not target-specific: build.rs runs on the host, so a Windows-only build dependency would be
+# missing when cross-compiling to Windows.
+[build-dependencies]
+tauri-winres = "0.3"
+
 # login: console echo off while the token is typed.
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Console"] }
