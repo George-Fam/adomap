@@ -41,8 +41,12 @@ case "$os" in
     ;;
   macos)
     one "$bundle/dmg/*.dmg" "adomap-macos-$arch.dmg"
-    holds_cli adomap.app adomap.app/Contents/MacOS/adomap-cli \
-      "$(cd "$bundle/macos" && find adomap.app/Contents/MacOS -type f)"
+    # Tauri deletes adomap.app once the dmg is built: look inside the dmg.
+    mnt=$(mktemp -d)
+    hdiutil attach -readonly -nobrowse -mountpoint "$mnt" "release-assets/adomap-macos-$arch.dmg" >/dev/null
+    files=$(cd "$mnt" && find adomap.app/Contents/MacOS -type f) || true
+    hdiutil detach "$mnt" >/dev/null
+    holds_cli "adomap-macos-$arch.dmg" adomap.app/Contents/MacOS/adomap-cli "$files"
     ;;
   *)
     echo "usage: scripts/release/collect.sh windows|linux|macos <arch> <target-triple>" >&2
