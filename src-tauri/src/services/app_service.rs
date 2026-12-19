@@ -817,6 +817,8 @@ mod tests {
         p.id = String::new();
         p.name = "Test".into();
         p.origin = ProfileOrigin::Preset { id: "test".into() };
+        // Tests rely on a profile of no process; do not inherit one from the preset.
+        p.process_template_id = String::new();
         p
     }
     struct Presets;

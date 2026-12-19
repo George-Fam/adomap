@@ -25,6 +25,8 @@ cargo test --workspace
 # The web extension end to end (wasm bridge + client + fake host against adomap-mock), and its
 # page bundle. Needs the wasm-bindgen CLI (scripts/install-wasm-bindgen.sh in CI).
 scripts/e2e-ext.sh
-# Copy-paste gate (.jscpd.json): fails when duplicated lines exceed its threshold (baseline 0.29%).
+# Copy-paste gate (.jscpd.json): fails when the total share of duplicated lines exceeds its threshold
+# (0.29% when the gate was added in #79). Only the total is gated, not each language. Locally it also
+# scans untracked files that are not gitignored, so it can be stricter than CI.
 npm run --silent lint:dup
 echo "ci-checks: all passed"
