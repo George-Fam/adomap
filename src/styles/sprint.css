@@ -17,10 +17,16 @@
 .sprint-empty {
   color: var(--muted);
 }
+/* Tiles share the row in equal columns, each 8rem to 220 px wide: the row is at most as wide as
+   `--tiles` tiles of 220 px (set by the view), so on a very wide window they stop growing instead of
+   stretching across it; on a narrow one they wrap, every tile the width of the others. Not an
+   auto-fill grid with a 220 px maximum: it counts its columns at that maximum, so it would wrap a
+   tile while the row still had room for all of them at a smaller width. */
 .sprint-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
   gap: 0.5rem;
+  max-width: calc(var(--tiles, 7) * 220px + (var(--tiles, 7) - 1) * 0.5rem);
   margin-bottom: 1rem;
 }
 .sprint-tile {
@@ -259,4 +265,14 @@
 }
 .chart-bar-label-on {
   fill: var(--accent-fg);
+}
+/* The points charts' switch to the level that has the story points. */
+.pace-switch {
+  margin-top: 0.4rem;
+}
+.pace-points {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg-alt);
 }

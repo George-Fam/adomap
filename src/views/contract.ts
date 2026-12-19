@@ -37,6 +37,8 @@ export interface ViewActions {
   select(id: number | null): void;
   /** Open the item in the system browser (server page). */
   openItem(id: number): void;
+  /** Set Cards to another level (an index into `profile.levels`), as the toolbar's Cards choice does. */
+  setCardLevel(level: number): void;
   /** Collapse or expand a map row. `null` is the "Ungrouped" row. */
   toggleGroup(groupId: number | null): void;
   /**

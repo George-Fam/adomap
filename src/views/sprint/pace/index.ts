@@ -4,6 +4,7 @@ import type { HistoryResult } from '../../../api/generated/HistoryResult';
 import { isAppError } from '../../../api/client';
 import { chartRegion } from '../../shared/chart';
 import { h } from '../../shared/dom';
+import { pointsBanner } from './points-note';
 import type { PaceChart, PaceChartView, PaceContext } from './types';
 import { burndown } from './burndown';
 import { criticalPath } from './critical-path';
@@ -59,7 +60,11 @@ export function renderPace(container: HTMLElement, ctx: PaceContext, charts = CH
       body.append(h('p', { class: 'pace-empty sprint-muted' }, 'No pace charts yet.'));
       return;
     }
+    // With the points on another level: the note once, and only the charts that do not count points.
+    const banner = pointsBanner(ctx);
+    if (banner) body.append(banner);
     for (const chart of charts) {
+      if (banner && chart.points) continue;
       const { region, host } = chartRegion(`pace-${chart.id}`, chart.title);
       if (chart.wide) region.classList.add('pace-wide');
       body.append(region);

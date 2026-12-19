@@ -6,6 +6,7 @@ import { bandScale, barsLayout, formatNumber, linearScale } from '../../shared/c
 import { drawBars, drawRefLine } from '../../shared/chart/marks';
 import { s } from '../../shared/chart/svg';
 import type { Tip } from '../../shared/chart/tooltip';
+import { pointsElsewhere } from './points-note';
 import { paceInput, type PaceChart } from './types';
 
 const DONE = 'var(--s-completed)';
@@ -20,8 +21,11 @@ function note(host: HTMLElement, text: string): { destroy(): void } {
 export const velocity: PaceChart = {
   id: 'velocity',
   title: 'Velocity',
+  points: true,
   render(host, ctx) {
     if (!ctx.usePoints) return note(host, 'Velocity needs story points; this profile has no points field.');
+    const off = pointsElsewhere(host, ctx);
+    if (off) return off;
     const { entries: data, average: avg } = velocityData(paceInput(ctx));
     const finished = data.filter((d) => !d.running);
     if (data.length === 0) return note(host, 'No finished sprints yet.');

@@ -32,6 +32,8 @@ import type { Tip } from '../../shared/chart/tooltip';
 import { h } from '../../shared/dom';
 import { daysControls, drawDayAxis, onWorkingOnlyChange, workingOnlyChoice } from './days';
 import { onOverlaysChange, overlaysChoice, toggleOverlay, type Overlay } from './overlays';
+import { countsIn } from '../../../domain/pace/input';
+import { pointsElsewhere } from './points-note';
 import { paceInput, type PaceChart, type PaceChartView, type PaceContext } from './types';
 
 const READY = 'var(--s-proposed)';
@@ -68,10 +70,13 @@ export const burndown: PaceChart = {
   id: 'sprint-burndown',
   title: 'Sprint burndown',
   wide: true,
+  points: true,
   render(host, ctx) {
     const input = paceInput(ctx);
     const plan = burndownPlan(input);
     if ('note' in plan) return note(host, plan.note);
+    const off = pointsElsewhere(host, ctx);
+    if (off) return off;
     host.classList.add('burndown');
     let dead = false;
     let stop: (() => void) | null = null;
@@ -110,7 +115,7 @@ export const burndown: PaceChart = {
       );
       const controls = daysControls(calendar, switchable, only);
       const answers = past;
-      const base = sprintStart(plan, snaps, input.profile, input.visible);
+      const base = sprintStart(plan, snaps, input.profile, countsIn(input));
       const usual = (points: readonly Point[]): Usual | null =>
         answers ? usualFrom(input, sources, answers, points, only, base) : null;
       const overlays = new Set<Overlay>(ctx.headless?.overlays ?? overlaysChoice());
@@ -174,7 +179,8 @@ function mountBurndown(
   },
 ): ChartHandle {
   const fmt = formatNumber;
-  const points = burndownSeries(plan, snaps, ctx.view.profile, ctx.visible, view);
+  const counts = countsIn(paceInput(ctx));
+  const points = burndownSeries(plan, snaps, ctx.view.profile, counts, view);
   const usual = view.usual(points);
   const flow = perDayFlow(points);
   const flowAt = new Map(flow.map((d) => [d.x, d]));
@@ -192,7 +198,7 @@ function mountBurndown(
   const first = points[0];
   const start = first ? total(first) : 0;
   const ideal = (p: Point): number => start * p.ideal;
-  const scope = scopeSeries(plan, snaps, ctx.visible, points);
+  const scope = scopeSeries(plan, snaps, counts, points);
   const scopeOf = (p: Point): ScopePoint | undefined => scope[p.x];
   const scopeTotal = (p: Point): number => scopeOf(p)?.total ?? 0;
   const peak = Math.max(

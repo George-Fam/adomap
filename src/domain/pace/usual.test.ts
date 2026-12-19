@@ -114,7 +114,14 @@ describe('usualStatus', () => {
 });
 
 describe('usualPlan and usualFrom', () => {
-  const profile = { blocked_states: [], levels: [], fields: { points: 'Points' } } as unknown as Profile;
+  const profile = {
+    blocked_states: [],
+    levels: [
+      { name: 'Features', types: ['Feature'] },
+      { name: 'Stories', types: ['Story'] },
+    ],
+    fields: { points: 'Points' },
+  } as unknown as Profile;
   const DAY = 86_400_000;
   // Sprint k: two weeks from Monday 5 Jan 2026, Monday to Friday of the second week included.
   const start = (k: number): number => Date.parse('2026-01-05T00:00:00Z') + (k - 1) * 14 * DAY;

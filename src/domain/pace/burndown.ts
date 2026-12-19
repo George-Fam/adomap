@@ -13,6 +13,9 @@ import { isBlocked, isDone, isInProgress } from '../workspace';
 import type { PaceInput } from './input';
 import { plural } from './stats';
 
+/** Which history items a chart counts: `countsIn` of the pace input, or any test predicate. */
+export type Counts = (it: Pick<HistoryItem, 'id' | 'item_type'>) => boolean;
+
 /** The history request takes at most 60 instants: the start of the sprint and the end of each day. */
 const MAX_DAYS = 59;
 
@@ -94,7 +97,7 @@ function dayBoundaries(start: number | null, end: number | null): Date[] | null 
 function classify(
   snap: HistorySnapshot,
   profile: Profile,
-  visible: (id: number) => boolean,
+  counts: Counts,
 ): { sum: Record<BurndownStatus, number>; status: Map<number, BurndownStatus | 'done'> } {
   const all = new Map<number, HistoryItem>();
   for (const it of [...snap.predecessors, ...snap.items]) all.set(it.id, it);
@@ -106,7 +109,7 @@ function classify(
   const sum: Record<BurndownStatus, number> = { ready: 0, progress: 0, blocked: 0 };
   const status = new Map<number, BurndownStatus | 'done'>();
   for (const it of snap.items) {
-    if (it.state_category === 'removed' || !visible(it.id)) continue;
+    if (it.state_category === 'removed' || !counts(it)) continue;
     if (it.state_category === 'completed') {
       status.set(it.id, 'done');
       continue;
@@ -119,14 +122,9 @@ function classify(
   return { sum, status };
 }
 
-function changes(
-  prev: HistorySnapshot,
-  now: HistorySnapshot,
-  profile: Profile,
-  visible: (id: number) => boolean,
-): BurndownEvents {
-  const before = classify(prev, profile, visible).status;
-  const after = classify(now, profile, visible).status;
+function changes(prev: HistorySnapshot, now: HistorySnapshot, profile: Profile, counts: Counts): BurndownEvents {
+  const before = classify(prev, profile, counts).status;
+  const after = classify(now, profile, counts).status;
   const byId = new Map(now.items.map((i) => [i.id, i]));
   const mini = (id: number): BurndownMini => {
     const it = byId.get(id);
@@ -267,13 +265,14 @@ export function burndownPoints(
 
 /**
  * The burndown's points from the history answer: open points by status at each point, and what
- * changed since the one before. `only`: working days only (see `burndownDays`).
+ * changed since the one before. `counts`: the items counted (`countsIn`); `only`: working days only
+ * (see `burndownDays`).
  */
 export function burndownSeries(
   plan: { bounds: readonly Date[]; nowMs: number; nowInstant: string },
   snaps: readonly HistorySnapshot[],
   profile: Profile,
-  visible: (id: number) => boolean,
+  counts: Counts,
   days: { working: readonly boolean[]; only: boolean },
 ): BurndownPoint[] {
   const { bounds } = plan;
@@ -289,12 +288,12 @@ export function burndownSeries(
     plan.nowMs,
     (b, sofar) => {
       const snap = sofar ? bySnap.get(plan.nowInstant) : snapAt(b);
-      return snap ? classify(snap, profile, visible).sum : null;
+      return snap ? classify(snap, profile, counts).sum : null;
     },
     (from, to, sofar) => {
       const prev = snapAt(from);
       const now = sofar ? bySnap.get(plan.nowInstant) : snapAt(to);
-      return prev && now ? changes(prev, now, profile, visible) : null;
+      return prev && now ? changes(prev, now, profile, counts) : null;
     },
   );
 }

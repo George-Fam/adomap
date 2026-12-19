@@ -17,6 +17,8 @@ import { drawLine, drawStackedArea, type Point as XY } from '../../shared/chart/
 import { s } from '../../shared/chart/svg';
 import { h } from '../../shared/dom';
 import { daysControls, drawDayAxis, onWorkingOnlyChange, workingOnlyChoice } from './days';
+import { countsIn } from '../../../domain/pace/input';
+import { pointsElsewhere } from './points-note';
 import { paceInput, type PaceChart, type PaceContext } from './types';
 
 /** What each category is called, and its colour (the state colours the rest of the app uses). */
@@ -38,6 +40,7 @@ export const cumulativeFlow: PaceChart = {
   id: 'cumulative-flow',
   title: 'Cumulative flow',
   wide: true,
+  points: true,
   render(host, ctx) {
     const plan = burndownPlan(paceInput(ctx));
     if ('note' in plan) {
@@ -45,6 +48,8 @@ export const cumulativeFlow: PaceChart = {
       host.append(p);
       return { destroy: () => p.remove() };
     }
+    const off = pointsElsewhere(host, ctx);
+    if (off) return off;
     host.classList.add('burndown');
     let dead = false;
     let stop: (() => void) | null = null;
@@ -106,7 +111,7 @@ function mountFlow(
   view: { working: readonly boolean[]; only: boolean; controls: readonly HTMLElement[] },
 ): ChartHandle {
   const fmt = formatNumber;
-  const points = cumulativeFlowSeries(plan, snaps, ctx.visible, view);
+  const points = cumulativeFlowSeries(plan, snaps, countsIn(paceInput(ctx)), view);
   const last = points.length - 1;
   const offDays = view.working.filter((w) => !w).length;
   const shaded = !view.only && offDays > 0 && offDays < view.working.length;

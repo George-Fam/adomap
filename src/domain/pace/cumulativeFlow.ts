@@ -4,7 +4,7 @@
  */
 import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
 import type { StateCategory } from '../../api/generated/StateCategory';
-import { burndownPoints, canonical, type BurndownPoint } from './burndown';
+import { burndownPoints, canonical, type BurndownPoint, type Counts } from './burndown';
 
 /** The categories a flow chart stacks, bottom (finished) to top (not started). Removed cards count nowhere. */
 export const FLOW_CATEGORIES = ['completed', 'resolved', 'in_progress', 'proposed'] as const;
@@ -20,12 +20,12 @@ export interface FlowPoint extends Omit<BurndownPoint, 'remaining' | 'events' | 
   flow: Flow | null;
 }
 
-/** Points per category of a snapshot's cards that `visible` shows; removed cards are left out. */
-export function flowOf(snap: HistorySnapshot, visible: (id: number) => boolean): Flow {
+/** Points per category of a snapshot's cards that `counts` keeps; removed cards are left out. */
+export function flowOf(snap: HistorySnapshot, counts: Counts): Flow {
   const out: Flow = { completed: 0, resolved: 0, in_progress: 0, proposed: 0 };
   for (const it of snap.items) {
     const c: StateCategory = it.state_category;
-    if (c === 'removed' || !visible(it.id)) continue;
+    if (c === 'removed' || !counts(it)) continue;
     out[c] += it.points ?? 0;
   }
   return out;
@@ -38,7 +38,7 @@ export function flowOf(snap: HistorySnapshot, visible: (id: number) => boolean):
 export function cumulativeFlowSeries(
   plan: { bounds: readonly Date[]; nowMs: number; nowInstant: string },
   snaps: readonly HistorySnapshot[],
-  visible: (id: number) => boolean,
+  counts: Counts,
   days: { working: readonly boolean[]; only: boolean },
 ): FlowPoint[] {
   const bySnap = new Map(snaps.map((x) => [x.instant, x]));
@@ -53,7 +53,7 @@ export function cumulativeFlowSeries(
   return axis.map(({ remaining: _r, events: _e, ideal: _i, ...p }) => {
     const at = plan.bounds[p.boundary];
     const snap = p.sofar ? bySnap.get(plan.nowInstant) : at ? bySnap.get(canonical(at)) : undefined;
-    return { ...p, flow: snap ? flowOf(snap, visible) : null };
+    return { ...p, flow: snap ? flowOf(snap, counts) : null };
   });
 }
 

@@ -13,9 +13,10 @@ import {
   burndownSeries,
   burndownTotal,
   type BurndownPlan,
+  type Counts,
   type BurndownPoint,
 } from './burndown';
-import type { PaceInput } from './input';
+import { countsIn, type PaceInput } from './input';
 
 /** How many finished sprints the usual sprint is made of, at most. */
 export const USUAL_SPRINTS = 6;
@@ -57,10 +58,10 @@ export function sprintStart(
   plan: { bounds: readonly Date[]; nowMs: number; nowInstant: string },
   snaps: readonly HistorySnapshot[],
   profile: Profile,
-  visible: (id: number) => boolean,
+  counts: Counts,
 ): number {
   const all = { working: plan.bounds.map(() => true), only: false };
-  const first = burndownSeries(plan, snaps, profile, visible, all)[0];
+  const first = burndownSeries(plan, snaps, profile, counts, all)[0];
   return first ? burndownTotal(first) : 0;
 }
 
@@ -232,8 +233,9 @@ export function usualFrom(
     const snaps = answers[k];
     if (!snaps) return;
     const days = burndownDays(input.calendar, src.plan.bounds, only);
-    const series = burndownSeries(src.plan, snaps, input.profile, input.visible, days);
-    const curve = usualCurve(src, series, sprintStart(src.plan, snaps, input.profile, input.visible));
+    const counts = countsIn(input);
+    const series = burndownSeries(src.plan, snaps, input.profile, counts, days);
+    const curve = usualCurve(src, series, sprintStart(src.plan, snaps, input.profile, counts));
     if (curve) curves.push(curve);
   });
   if (curves.length < USUAL_MIN) {

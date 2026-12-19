@@ -46,13 +46,55 @@ export function timeScale(start: Date, end: Date, width: number): ScaleTime<numb
 }
 
 /**
+ * Local midnights from the first at or after `start` to `end`, every `step` days. Counted in calendar
+ * days from the first one (not by day of the month, as d3's `timeDay.every` does), so the spacing
+ * holds across a month's end. Never two on a day; `start` itself when no midnight falls in the range.
+ */
+function midnights(start: Date, end: Date, step: number): Date[] {
+  const first = timeDay.ceil(start);
+  const out: Date[] = [];
+  for (let d = first; d.getTime() <= end.getTime(); d = timeDay.offset(d, step)) out.push(d);
+  return out.length > 0 || end.getTime() < start.getTime() ? out : [start];
+}
+
+/**
  * Day ticks over `[start, end]`: every day, or every n-th day so there are at most `max`.
  * @public
  */
 export function dayTicks(start: Date, end: Date, max: number): Date[] {
   const days = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000));
   const step = Math.max(1, Math.ceil((days + 1) / Math.max(1, max)));
-  return timeDay.every(step)?.range(start, new Date(end.getTime() + 1)) ?? [];
+  return midnights(start, end, step);
+}
+
+/** The steps a time axis' ticks may take, in days; past the last, multiples of it. */
+const DAY_STEPS = [1, 2, 3, 7, 14, 28];
+
+/**
+ * Ticks of a time axis over `[start, end]`, `width` px: local midnights, at most one per day, a
+ * step of 1, 2, 3, 7, 14 or 28 days (then multiples of 28) so that labels `labelWidth` px wide
+ * (with their gap) do not touch.
+ */
+export function timeTicks(start: Date, end: Date, width: number, labelWidth: number): Date[] {
+  const days = (end.getTime() - start.getTime()) / 86_400_000;
+  const need = days > 0 && width > 0 ? labelWidth / (width / days) : 1;
+  const last = DAY_STEPS[DAY_STEPS.length - 1] as number;
+  const step = DAY_STEPS.find((d) => d >= need) ?? Math.ceil(need / last) * last;
+  return midnights(start, end, step);
+}
+
+/**
+ * Which of the labels centred at `xs` (ascending) to show, so none overlaps the one shown before it:
+ * `widths[i]` px wide, at least `gap` px apart.
+ */
+export function thinLabels(xs: readonly number[], widths: readonly number[], gap = 6): boolean[] {
+  let edge = -Infinity;
+  return xs.map((x, i) => {
+    const half = (widths[i] ?? 0) / 2;
+    if (x - half < edge + gap) return false;
+    edge = x + half;
+    return true;
+  });
 }
 
 export interface BarRow {

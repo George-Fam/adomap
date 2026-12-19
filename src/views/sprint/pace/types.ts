@@ -20,6 +20,12 @@ export interface PaceContext {
   /** Select a card or open it on the server. */
   actions: Pick<ViewActions, 'select' | 'openItem'>;
   /**
+   * Set the workspace's Cards to another level (an index into `view.profile.levels`), as its Cards
+   * choice does: the panel offers it when the card level has no story points. Absent without a
+   * workspace (the MCP server's images): the note only.
+   */
+  setCardLevel?(level: number): void;
+  /**
    * History snapshots of the active project (`Client.history`), or the failure; never rejects.
    * Answers to the same request are shared for the life of the Sprint view (until the next data
    * update), so charts may ask for what they need without coordinating.
@@ -56,6 +62,11 @@ export interface PaceChart {
   title: string;
   /** Takes the panel's full width when it shows two columns (charts with a time axis or long rows). */
   wide?: boolean;
+  /**
+   * Counts story points: the panel leaves it out when the card level has none and another level has
+   * (it says so once, above the charts).
+   */
+  points?: boolean;
   /** Draws into `container` (empty, owned by the chart until `destroy`). May load history first. */
   render(container: HTMLElement, ctx: PaceContext): PaceChartView;
 }

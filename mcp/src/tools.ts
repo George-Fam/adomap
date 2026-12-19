@@ -42,7 +42,8 @@ import {
   lastDay,
   SEED,
 } from '../../src/domain/pace/forecast';
-import type { PaceInput } from '../../src/domain/pace/input';
+import { countsIn, type PaceInput } from '../../src/domain/pace/input';
+import { pointsLevel } from '../../src/domain/pace/points';
 import { velocityData, VELOCITY_SPRINTS } from '../../src/domain/pace/velocity';
 import { currentIndex, isFinished } from '../../src/domain/sprints';
 import {
@@ -887,6 +888,16 @@ function paceOf(ctx: Context, sprint: number): PaceInput {
   };
 }
 
+/**
+ * The Pace panel's note when the card level has no story points and another level has: the points
+ * tools answer it instead of zeros, naming the `card_level` to ask with. Null otherwise.
+ */
+function pointsOff(ctx: Context): string | null {
+  const at = pointsLevel(ctx.doc.profile, ctx.model, ctx.byId.values());
+  if (at.kind === 'here') return null;
+  return `${at.note} Ask with card_level "${ctx.doc.profile.levels[at.level]?.name ?? ''}".`;
+}
+
 /** The sprint asked for (or the default), as the pace input; a ToolError without iterations. */
 function paceArg(ctx: Context, args: Args): PaceInput {
   const sprint = pickSprint(ctx, args);
@@ -971,9 +982,12 @@ const getSprintBurndown: Tool = {
     const input = paceArg(ctx, args);
     const plan = burndownPlan(input);
     if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
+    const off = pointsOff(ctx);
+    if (off) return { sprint: sprintOf(input), note: off, summary: off };
     const history = await env.history(plan.request);
     const days = burndownDays(input.calendar, plan.bounds, mode === 'working');
-    const points = burndownSeries(plan, history.snapshots, input.profile, input.visible, days);
+    const counts = countsIn(input);
+    const points = burndownSeries(plan, history.snapshots, input.profile, counts, days);
     const start = points[0] ? burndownTotal(points[0]) : 0;
     // The usual sprint: each finished sprint's own burndown request, as the chart sends them.
     const sources = usualPlan(input);
@@ -991,10 +1005,10 @@ const getSprintBurndown: Tool = {
       past,
       points,
       days.only,
-      sprintStart(plan, history.snapshots, input.profile, input.visible),
+      sprintStart(plan, history.snapshots, input.profile, counts),
     );
     const flow = perDayFlow(points);
-    const scope = scopeSeries(plan, history.snapshots, input.visible, points);
+    const scope = scopeSeries(plan, history.snapshots, counts, points);
     const scopeLine = scopeSentence(scope);
     const busiest = busiestDay(flow);
     const addedTotal = flow.reduce((a, d) => a + (d.added ?? 0), 0);
@@ -1150,9 +1164,11 @@ const getCumulativeFlow: Tool = {
     const input = paceArg(ctx, args);
     const plan = burndownPlan(input);
     if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
+    const off = pointsOff(ctx);
+    if (off) return { sprint: sprintOf(input), note: off, summary: off };
     const history = await env.history(plan.request);
     const days = burndownDays(input.calendar, plan.bounds, mode === 'working');
-    const points = cumulativeFlowSeries(plan, history.snapshots, input.visible, days);
+    const points = cumulativeFlowSeries(plan, history.snapshots, countsIn(input), days);
     const reached = points.filter((p) => p.flow !== null);
     const first = reached[0]?.flow;
     const last = reached.at(-1);
@@ -1224,6 +1240,8 @@ const getVelocity: Tool = {
   run(ctx, args) {
     const last = int(args, 'last', VELOCITY_SPRINTS, 1, 50);
     const input = paceArg(ctx, args);
+    const off = input.usePoints ? pointsOff(ctx) : null;
+    if (off) return { selected_sprint: input.model.columns[input.sprint]?.name ?? null, note: off, summary: off };
     const { entries, average } = velocityData(input, last);
     const unit = input.usePoints ? 'points' : 'items';
     const running = entries.find((e) => e.running);
@@ -1255,6 +1273,8 @@ const getForecast: Tool = {
     const plan = forecastPlan(input);
     const why = forecastPrecheck(input, plan);
     if (why) return { note: why, summary: why };
+    const off = pointsOff(ctx);
+    if (off) return { note: off, summary: off };
     const history = await env.history({ instants: plan.boundaries.map((b) => b.instant), iteration: null });
     const d = forecastFrom(input, plan, history);
     if ('note' in d) return { note: d.note, summary: d.note };

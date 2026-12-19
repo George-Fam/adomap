@@ -111,7 +111,7 @@ Every tool takes these optional arguments:
 | `card_level` | Level name of the cards, e.g. `Stories`. Dependencies, waves, readiness and sprints are computed between cards. Default: the second visible level of the profile, as the app shows first. |
 | `group_level` | Level name of the groups. Default: the first visible level; with `card_level` alone, the visible level above it. A level below the card level is refused. |
 
-The app remembers the levels picked in its toolbar; the package does not see that choice, so pass `card_level` to match it.
+The app remembers the levels picked in its toolbar; the package does not see that choice, so pass `card_level` to match it. The pace tools count the card level, as the Pace panel does: when its items have no story points and another level's do, the points tools (`get_sprint_burndown`, `get_cumulative_flow`, `get_velocity`, `get_forecast`) answer a `note` naming the level to pass instead.
 
 Lists are capped by `limit` (default per tool); counts and `more` always cover everything.
 
