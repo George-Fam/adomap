@@ -4,30 +4,47 @@
 //! process reads its stdout on Windows too. It composes the app's own adapters and use cases
 //! (`adomap_lib`): the same data directory, settings, profiles, cache, keyring entry, TLS and
 //! CA settings, Windows sign-in and read-only allowlist. It never shows a window, and never
-//! writes a local file or the keyring: the app may be running (`store.rs`).
+//! writes a local file: the app may be running (`store.rs`). The keyring is read only too,
+//! except for `login` and `logout`, which save and delete the connection's token there.
+//!
+//! Without the desktop app, a connection is given on the command line (`--server`,
+//! `--collection`) each time: the CLI keeps no settings file of its own. A project no local
+//! profile resolves uses the team's shared profile from the web extension (`shared.rs`).
 //!
 //! Output: JSON on stdout (`output.rs`). Errors: one line on stderr, exit code 1 (2 for a usage
 //! error). No token, `Authorization` header or URL with credentials is ever printed.
 mod args;
 mod output;
+mod shared;
 mod store;
+mod token_input;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use adomap_lib::domain::error::{AppError, ErrorCode};
-use adomap_lib::domain::settings::{resolve_profile, ProjectEntry, Settings};
+use adomap_lib::domain::profile::Profile;
+use adomap_lib::domain::secret::Secret;
+use adomap_lib::domain::settings::{
+    is_provisional_id, resolve_profile, validate_segment, validate_server_url, AuthKind,
+    Connection, ProjectEntry, ProjectOverlay, Settings, Target,
+};
 use adomap_lib::infra::auth::DefaultAuthFactory;
+use adomap_lib::infra::azure_devops::discovery;
+use adomap_lib::infra::azure_devops::http::HttpTransport;
 use adomap_lib::infra::azure_devops::request::redact;
+use adomap_lib::infra::azure_devops::transport::{Scope, Transport};
 use adomap_lib::infra::azure_devops::AzureDevOpsSource;
 use adomap_lib::infra::file_store::FileStore;
 use adomap_lib::infra::presets::BuiltinPresets;
 use adomap_lib::infra::secret_store::KeyringSecretStore;
 use adomap_lib::services::app_service::AppService;
-use adomap_lib::services::ports::{CacheStore, ProfileStore, SettingsStore};
+use adomap_lib::services::ports::{
+    AuthFactory, CacheStore, ProfileStore, SecretStore, SettingsStore,
+};
 
-use args::{Command, SnapshotArgs, USAGE};
+use args::{CliConnection, Command, ConnectionArgs, LoginArgs, SnapshotArgs, USAGE};
 use output::{ProjectRef, SnapshotOutput, FORMAT};
 use store::{ReadOnlySecrets, SelectedProject};
 
@@ -58,14 +75,25 @@ fn main() -> ExitCode {
             println!("adomap-cli {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Ok(Command::Snapshot(a)) => match snapshot(&a).and_then(|json| print_out(&json)) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                print_error(&e);
-                ExitCode::FAILURE
-            }
-        },
+        Ok(Command::Snapshot(a)) => done(snapshot(&a).and_then(|json| print_out(&json))),
+        Ok(Command::Login(a)) => done(login(&a)),
+        Ok(Command::Logout(a)) => done(logout(&a)),
     }
+}
+
+fn done(result: Result<(), AppError>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            print_error(&e);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// A warning on stderr, redacted.
+fn warn(message: &str) {
+    eprintln!("adomap-cli: warning: {}", redact(message));
 }
 
 /// One line on stderr: the error code (`ErrorCode`, snake case) and the message, redacted once
@@ -76,7 +104,7 @@ fn print_error(e: &AppError) {
         .and_then(|v| v.as_str().map(str::to_string))
         .unwrap_or_else(|| "unexpected".into());
     let hint = match e.code {
-        ErrorCode::NoToken => " Save one in the adomap app (Settings).",
+        ErrorCode::NoToken => " Save one in the adomap app (Settings), or run adomap-cli login.",
         _ => "",
     };
     eprintln!("adomap-cli: error [{code}]: {}{hint}", redact(&e.message));
@@ -177,7 +205,7 @@ fn no_settings(dir: &Path) -> AppError {
     AppError::new(
         ErrorCode::InvalidInput,
         format!(
-            "No adomap settings in {}. Open the adomap app once and choose a project.",
+            "No adomap settings in {}. Open the adomap app once and choose a project, or give --server and --collection.",
             dir.display()
         ),
     )
@@ -188,9 +216,10 @@ fn no_settings(dir: &Path) -> AppError {
 /// (`ReadOnlySecrets`); without `--refresh` nothing but the app's files is read (no keyring,
 /// no request).
 fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
-    let dir = data_dir()?;
-    let files = FileStore::new(dir.clone());
-    let settings = SettingsStore::load(&files).ok_or_else(|| no_settings(&dir))?;
+    if let (Some(c), Some(project)) = (&a.connection.server, &a.project) {
+        return detached_snapshot(c, project);
+    }
+    let (files, settings) = desktop_settings()?;
     let selected = match &a.project {
         None => None,
         Some(wanted) => Some(find_project(&settings, wanted)?.id.clone()),
@@ -207,9 +236,224 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
         )
         .with_migrated_projects(&legacy);
         // What the refresh learns and fetches stays in `store`, in memory.
-        tauri::async_runtime::block_on(service.refresh())?;
+        tauri::async_runtime::block_on(async {
+            shared_fallback(&store).await?;
+            service.refresh().await
+        })?;
     }
     render(&store, a.refresh)
+}
+
+/// The app's file store and its settings.
+fn desktop_settings() -> Result<(FileStore, Settings), AppError> {
+    let dir = data_dir()?;
+    let files = FileStore::new(dir.clone());
+    let settings = SettingsStore::load(&files).ok_or_else(|| no_settings(&dir))?;
+    Ok((files, settings))
+}
+
+/// The connection given on the command line, checked as the app checks its settings, so the
+/// keyring key is the one the app would use: HTTPS, a personal access token, the default
+/// `api-version`.
+fn cli_connection(c: &CliConnection) -> Result<Connection, AppError> {
+    Ok(Connection {
+        server_url: validate_server_url(&c.server_url, false)?,
+        collection: validate_segment(&c.collection, "collection")?,
+        auth: AuthKind::Pat,
+        ca_cert_path: c.ca_file.trim().to_string(),
+        ..Connection::default()
+    })
+}
+
+fn no_token() -> AppError {
+    AppError::new(ErrorCode::NoToken, "No access token saved for this server.")
+}
+
+/// The PAT of the app's connection, read only: under its key, else (not moved yet) under the
+/// key of adomap 0.3. `None` for Windows sign-in.
+fn desktop_token(settings: &Settings) -> Result<Option<Secret>, AppError> {
+    if settings.connection.auth == AuthKind::Windows {
+        return Ok(None);
+    }
+    if let Some(token) = KeyringSecretStore.get(&settings.connection.token_key())? {
+        return Ok(Some(token));
+    }
+    match settings.legacy_keyring_account.as_deref() {
+        Some(legacy) => KeyringSecretStore
+            .get(legacy)?
+            .map(Some)
+            .ok_or_else(no_token),
+        None => Err(no_token()),
+    }
+}
+
+fn no_shared_profile(project: &str) -> AppError {
+    AppError::new(
+        ErrorCode::NoProfile,
+        format!(
+            "Project '{project}' has no process profile: none here, and none shared by the adomap web extension for it. Open the adomap hub in that project and save a profile, or detect one in the app."
+        ),
+    )
+}
+
+/// Whether `project` resolves among `profiles`.
+fn resolves(settings: &Settings, project: &ProjectEntry, profiles: &[Profile]) -> bool {
+    resolve_profile(settings, project, |id| profiles.iter().any(|p| p.id == id)).is_some()
+}
+
+/// Before a refresh: when no local profile resolves for the active project, even once its
+/// process is known, the team's shared profile from the web extension is used for this run
+/// (`SelectedProject::use_shared`). The project keeps its local overlay.
+async fn shared_fallback(store: &SelectedProject) -> Result<(), AppError> {
+    let Some(mut settings) = SettingsStore::load(store) else {
+        return Ok(());
+    };
+    let Some(project) = settings.active().cloned() else {
+        return Ok(());
+    };
+    let local = ProfileStore::list(store);
+    if resolves(&settings, &project, &local) {
+        return Ok(());
+    }
+    let token = desktop_token(&settings)?;
+    let query = if is_provisional_id(&project.id) {
+        &project.name
+    } else {
+        &project.id
+    };
+    let (info, shared) = shared::lookup_and_read(&settings.connection, token, query).await?;
+    if let Some(p) = settings.projects.iter_mut().find(|p| p.id == project.id) {
+        shared::learn_process(p, &info, &shared);
+        let learnt = p.clone();
+        if resolves(&settings, &learnt, &local) {
+            return SettingsStore::save(store, &settings);
+        }
+    }
+    shared::apply(&mut settings, &project.id, &info, &shared, false);
+    let resolved = settings
+        .active()
+        .is_some_and(|p| resolves(&settings, p, &shared.profiles));
+    if !resolved {
+        return Err(no_shared_profile(&project.name));
+    }
+    shared.warnings.iter().for_each(|w| warn(w));
+    store.use_shared(settings, shared.profiles);
+    Ok(())
+}
+
+/// `snapshot --server ... --project ...`: no app file is read. The project is looked up, its
+/// profile and overlay are the team's shared ones, and its data is fetched (there is no cache).
+fn detached_snapshot(c: &CliConnection, query: &str) -> Result<String, AppError> {
+    let connection = cli_connection(c)?;
+    let token = KeyringSecretStore
+        .get(&connection.token_key())?
+        .ok_or_else(no_token)?;
+    tauri::async_runtime::block_on(async {
+        let (info, shared) = shared::lookup_and_read(&connection, Some(token), query).await?;
+        let entry = ProjectEntry {
+            id: info.id.clone(),
+            name: info.name.clone(),
+            team: String::new(),
+            profile_id: None,
+            process_template_id: String::new(),
+            overlay: ProjectOverlay::default(),
+        };
+        let mut settings = Settings {
+            connection,
+            projects: vec![entry],
+            active_project: Some(info.id.clone()),
+            ..Settings::default()
+        };
+        shared::apply(&mut settings, &info.id, &info, &shared, true);
+        let resolved = settings
+            .active()
+            .is_some_and(|p| resolves(&settings, p, &shared.profiles));
+        if !resolved {
+            return Err(no_shared_profile(&info.name));
+        }
+        shared.warnings.iter().for_each(|w| warn(w));
+        let store = SelectedProject::detached(settings.clone());
+        store.use_shared(settings, shared.profiles);
+        let service: Cli = AppService::new(
+            AzureDevOpsSource,
+            DefaultAuthFactory,
+            ReadOnlySecrets::new(KeyringSecretStore),
+            store.clone(),
+            BuiltinPresets,
+        );
+        service.refresh().await?;
+        render(&store, true)
+    })
+}
+
+/// `login`: reads the token from stdin, checks it with one read-only request (the project
+/// lookup when a project is known, else the first project of the collection), and only then
+/// saves it in the keyring under the connection's key, as the app does. No file is written.
+fn login(a: &LoginArgs) -> Result<(), AppError> {
+    let (connection, project) = match &a.connection.server {
+        Some(c) => (cli_connection(c)?, a.project.clone()),
+        None => {
+            let (_, settings) = desktop_settings()?;
+            if settings.connection.auth == AuthKind::Windows {
+                return Err(AppError::new(
+                    ErrorCode::InvalidInput,
+                    "The app signs in to this server with Windows: it needs no token.",
+                ));
+            }
+            // A tracked project by name or id (its name while its id is provisional).
+            let project = match &a.project {
+                Some(wanted) => Some(match find_project(&settings, wanted) {
+                    Ok(p) if is_provisional_id(&p.id) => p.name.clone(),
+                    Ok(p) => p.id.clone(),
+                    Err(_) => wanted.clone(),
+                }),
+                None => settings.active().map(|p| p.name.clone()),
+            };
+            (settings.connection, project)
+        }
+    };
+    let place = redact(&connection.token_key());
+    let token = token_input::read_token(&format!("Personal access token for {place}: "))?;
+    let scrub = |mut e: AppError| {
+        e.message = e.message.replace(token.expose(), "<redacted>");
+        e
+    };
+    tauri::async_runtime::block_on(check_token(&connection, &token, project.as_deref()))
+        .map_err(scrub)?;
+    KeyringSecretStore
+        .set(&connection.token_key(), token.expose())
+        .map_err(scrub)?;
+    eprintln!("adomap-cli: token checked and saved in the system keyring for {place}.");
+    Ok(())
+}
+
+/// One read-only request with `token`.
+async fn check_token(
+    connection: &Connection,
+    token: &Secret,
+    project: Option<&str>,
+) -> Result<(), AppError> {
+    let auth = DefaultAuthFactory.authenticator(connection, Some(token.clone()))?;
+    let transport = HttpTransport::new(&Target::collection(connection), auth.as_ref())?;
+    match project {
+        Some(p) => discovery::project_info(&transport, p).await.map(|_| ()),
+        None => transport
+            .get(&Scope::Collection, "projects", &[("$top", "1")])
+            .await
+            .map(|_| ()),
+    }
+}
+
+/// `logout`: deletes the connection's token from the keyring (the app's entry for it too).
+fn logout(a: &ConnectionArgs) -> Result<(), AppError> {
+    let connection = match &a.server {
+        Some(c) => cli_connection(c)?,
+        None => desktop_settings()?.1.connection,
+    };
+    let place = redact(&connection.token_key());
+    KeyringSecretStore.delete(&connection.token_key())?;
+    eprintln!("adomap-cli: token deleted from the system keyring for {place}.");
+    Ok(())
 }
 
 /// The JSON for the active project of `store`, from its settings, profiles and cache, as the
@@ -232,7 +476,7 @@ fn render(store: &SelectedProject, refreshed: bool) -> Result<String, AppError> 
             AppError::new(
                 ErrorCode::NoProfile,
                 format!(
-                    "Project '{}' has no process profile yet: detect it or load a preset in the app.",
+                    "Project '{}' has no process profile yet: detect it or load a preset in the app, or run with --refresh to use the profile the team shares in the adomap web extension.",
                     project.name
                 ),
             )

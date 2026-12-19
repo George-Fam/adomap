@@ -22,10 +22,15 @@ use adomap_lib::services::ports::{CacheStore, ProfileStore, SecretStore, Setting
 ///   stays consistent with itself, and the app's files are never changed: the app may be
 ///   running and holds its own view of them.
 ///
+/// - Without files (`detached`, a connection given on the command line), nothing is read from
+///   disk: the settings are the ones given, and profiles and caches only what this run keeps.
+/// - With the team's shared profiles (`use_shared`), the app's profile files are hidden, so
+///   the project resolves among the shared ones only.
+///
 /// Clones share the same state.
 #[derive(Clone)]
 pub struct SelectedProject {
-    files: FileStore,
+    files: Option<FileStore>,
     state: Arc<Mutex<Memory>>,
 }
 
@@ -39,17 +44,47 @@ struct Memory {
     profiles: BTreeMap<String, Option<Profile>>,
     /// Caches saved (`Some`) or cleared (`None`) in this run, by project id.
     caches: BTreeMap<String, Option<Cache>>,
+    /// Whether the profile files are hidden (`use_shared`).
+    hide_profile_files: bool,
 }
 
 impl SelectedProject {
     pub fn new(files: FileStore, selected: Option<String>) -> Self {
         SelectedProject {
-            files,
+            files: Some(files),
             state: Arc::new(Mutex::new(Memory {
                 selected,
                 ..Memory::default()
             })),
         }
+    }
+
+    /// No files: `settings` (with their active project) and nothing else.
+    pub fn detached(settings: Settings) -> Self {
+        SelectedProject {
+            files: None,
+            state: Arc::new(Mutex::new(Memory {
+                settings: Some(settings),
+                ..Memory::default()
+            })),
+        }
+    }
+
+    /// The team's shared profiles in place of the profile files, and `settings` (their pins
+    /// and defaults the shared ones), for this run.
+    pub fn use_shared(&self, settings: Settings, profiles: Vec<Profile>) {
+        let mut memory = self.memory();
+        memory.settings = Some(settings);
+        memory.hide_profile_files = true;
+        memory.profiles = profiles
+            .into_iter()
+            .map(|p| (p.id.clone(), Some(p)))
+            .collect();
+    }
+
+    /// The profile files, unless hidden.
+    fn profile_files(&self, memory: &Memory) -> Option<&FileStore> {
+        self.files.as_ref().filter(|_| !memory.hide_profile_files)
     }
 
     fn memory(&self) -> MutexGuard<'_, Memory> {
@@ -65,7 +100,7 @@ impl SettingsStore for SelectedProject {
         if let Some(settings) = &memory.settings {
             return Some(settings.clone());
         }
-        let mut settings = SettingsStore::load(&self.files)?;
+        let mut settings = SettingsStore::load(self.files.as_ref()?)?;
         if let Some(id) = &memory.selected {
             // Even if the project is gone (removed in the app meanwhile): then no project is
             // active and the use case says so, instead of serving another project.
@@ -83,7 +118,10 @@ impl SettingsStore for SelectedProject {
 impl ProfileStore for SelectedProject {
     fn list(&self) -> Vec<Profile> {
         let memory = self.memory();
-        let mut list: Vec<Profile> = ProfileStore::list(&self.files)
+        let mut list: Vec<Profile> = self
+            .profile_files(&memory)
+            .map(ProfileStore::list)
+            .unwrap_or_default()
             .into_iter()
             .filter(|p| !memory.profiles.contains_key(&p.id))
             .collect();
@@ -91,9 +129,12 @@ impl ProfileStore for SelectedProject {
         list
     }
     fn load(&self, id: &str) -> Option<Profile> {
-        match self.memory().profiles.get(id) {
+        let memory = self.memory();
+        match memory.profiles.get(id) {
             Some(p) => p.clone(),
-            None => ProfileStore::load(&self.files, id),
+            None => self
+                .profile_files(&memory)
+                .and_then(|f| ProfileStore::load(f, id)),
         }
     }
     fn save(&self, profile: &Profile) -> Result<(), AppError> {
@@ -112,7 +153,10 @@ impl CacheStore for SelectedProject {
     fn load(&self, project_id: &str) -> Option<Cache> {
         match self.memory().caches.get(project_id) {
             Some(c) => c.clone(),
-            None => CacheStore::load(&self.files, project_id),
+            None => self
+                .files
+                .as_ref()
+                .and_then(|f| CacheStore::load(f, project_id)),
         }
     }
     fn save(&self, project_id: &str, cache: &Cache) -> Result<(), AppError> {

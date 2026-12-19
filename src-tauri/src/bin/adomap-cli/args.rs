@@ -2,24 +2,52 @@
 use std::ffi::OsString;
 
 pub const USAGE: &str = "\
-usage: adomap-cli snapshot [--project <name or id>] [--refresh]
+usage: adomap-cli snapshot [--project <name or id>] [--refresh] [<connection>]
+       adomap-cli login [--project <name or id>] [<connection>]
+       adomap-cli logout [<connection>]
        adomap-cli --help | --version
 
 Commands:
   snapshot   Print a project's data as JSON on stdout, from the adomap desktop app's
              settings, profiles and cache. Read-only: changes no file and no server data.
+  login      Read a personal access token from stdin, check it with one read-only
+             request, and save it in the system keyring (the only thing adomap-cli writes).
+  logout     Delete the token of the connection from the system keyring.
 
 Options:
   --project <name or id>   A tracked project (default: the project the app shows).
   --refresh                Fetch fresh data, as the app's Refresh does, without saving it.
   -h, --help               Show this help.
-  -V, --version            Show the version.";
+  -V, --version            Show the version.
+
+Connection, without the desktop app (the app's settings are then not read):
+  --server <url>           The server, e.g. https://tfs.example.com/tfs.
+  --collection <name>      The collection, e.g. DefaultCollection.
+  --ca-file <path>         A PEM file with the private CA of the server (not for logout).
+  With --server, snapshot needs --project and always fetches fresh data.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Snapshot(SnapshotArgs),
+    Login(LoginArgs),
+    Logout(ConnectionArgs),
     Help,
     Version,
+}
+
+/// A connection given on the command line. `None` when `--server` is not given: the desktop
+/// app's settings are used.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConnectionArgs {
+    pub server: Option<CliConnection>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CliConnection {
+    pub server_url: String,
+    pub collection: String,
+    /// Empty for none.
+    pub ca_file: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -27,6 +55,34 @@ pub struct SnapshotArgs {
     /// Name or id of a tracked project; `None` for the active one.
     pub project: Option<String>,
     pub refresh: bool,
+    pub connection: ConnectionArgs,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoginArgs {
+    /// Project the token is checked on; `None`: the app's active project, else the collection.
+    pub project: Option<String>,
+    pub connection: ConnectionArgs,
+}
+
+/// The value options a command takes.
+#[derive(Default)]
+struct Values {
+    project: Option<String>,
+    server: Option<String>,
+    collection: Option<String>,
+    ca_file: Option<String>,
+    refresh: bool,
+}
+
+/// An argument for an error message: quoted if it is short and plain (an option name, a
+/// command), else not shown, as it may be a token pasted in the wrong place.
+fn shown(arg: &str) -> String {
+    if arg.len() <= 24 && arg.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        format!("'{arg}'")
+    } else {
+        "(not shown)".to_string()
+    }
 }
 
 /// Parses the arguments after the program name. `Err` is a message for stderr, shown with the
@@ -41,46 +97,102 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
         .collect::<Result<Vec<String>, String>>()?;
     let mut args = args.into_iter();
     let first = args.next();
-    let command = match first.as_deref() {
+    // Options each command takes (besides --help).
+    let allowed: &[&str] = match first.as_deref() {
         None => return Err("missing command".into()),
-        Some("-h" | "--help" | "help") => Command::Help,
-        Some("-V" | "--version") => Command::Version,
-        Some("snapshot") => Command::Snapshot(SnapshotArgs::default()),
-        Some(other) => return Err(format!("unknown command '{other}'")),
-    };
-    if !matches!(command, Command::Snapshot(_)) {
-        return match args.next() {
-            None => Ok(command),
-            Some(extra) => Err(format!("unexpected argument '{extra}'")),
-        };
-    }
-    let mut out = SnapshotArgs::default();
-    while let Some(arg) = args.next() {
-        let value = match arg.as_str() {
-            "-h" | "--help" => return Ok(Command::Help),
-            "--refresh" => {
-                out.refresh = true;
-                continue;
+        Some("-h" | "--help" | "help") | Some("-V" | "--version") => {
+            if let Some(extra) = args.next() {
+                return Err(format!("unexpected argument {}", shown(&extra)));
             }
-            // A value starting with `-` is an option forgotten after `--project` (e.g.
-            // `--project --refresh`); a project name that starts with `-` takes `--project=`.
-            "--project" => args
+            return Ok(if matches!(first.as_deref(), Some("-V" | "--version")) {
+                Command::Version
+            } else {
+                Command::Help
+            });
+        }
+        Some("snapshot") => &[
+            "--project",
+            "--refresh",
+            "--server",
+            "--collection",
+            "--ca-file",
+        ],
+        Some("login") => &["--project", "--server", "--collection", "--ca-file"],
+        Some("logout") => &["--server", "--collection"],
+        Some(other) => return Err(format!("unknown command {}", shown(other))),
+    };
+    let mut v = Values::default();
+    while let Some(arg) = args.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok(Command::Help);
+        }
+        let (name, inline) = match arg.split_once('=') {
+            Some((n, value)) if n.starts_with("--") => (n.to_string(), Some(value.to_string())),
+            _ => (arg.clone(), None),
+        };
+        if !allowed.contains(&name.as_str()) {
+            return Err(format!("unknown option {}", shown(&name)));
+        }
+        if name == "--refresh" {
+            if inline.is_some() {
+                return Err("--refresh takes no value".into());
+            }
+            v.refresh = true;
+            continue;
+        }
+        // A value starting with `-` is an option forgotten after the name (e.g.
+        // `--project --refresh`); a value that starts with `-` takes `--name=value`.
+        let value = match inline {
+            Some(value) => value,
+            None => args
                 .next()
                 .filter(|v| !v.starts_with('-'))
-                .ok_or_else(|| "--project needs a value".to_string())?,
-            a if a.starts_with("--project=") => a["--project=".len()..].to_string(),
-            other => return Err(format!("unknown option '{other}'")),
+                .ok_or_else(|| format!("{name} needs a value"))?,
         };
         let value = value.trim();
         if value.is_empty() {
-            return Err("--project needs a value".into());
+            return Err(format!("{name} needs a value"));
         }
-        if out.project.is_some() {
-            return Err("--project given twice".into());
+        let slot = match name.as_str() {
+            "--project" => &mut v.project,
+            "--server" => &mut v.server,
+            "--collection" => &mut v.collection,
+            _ => &mut v.ca_file,
+        };
+        if slot.is_some() {
+            return Err(format!("{name} given twice"));
         }
-        out.project = Some(value.to_string());
+        *slot = Some(value.to_string());
     }
-    Ok(Command::Snapshot(out))
+    let connection = match (v.server, v.collection) {
+        (Some(server_url), Some(collection)) => ConnectionArgs {
+            server: Some(CliConnection {
+                server_url,
+                collection,
+                ca_file: v.ca_file.unwrap_or_default(),
+            }),
+        },
+        (None, None) if v.ca_file.is_none() => ConnectionArgs::default(),
+        (Some(_), None) => return Err("--server needs --collection".into()),
+        _ => return Err("--collection and --ca-file need --server".into()),
+    };
+    Ok(match first.as_deref() {
+        Some("snapshot") => {
+            if connection.server.is_some() && v.project.is_none() {
+                return Err("with --server, snapshot needs --project".into());
+            }
+            Command::Snapshot(SnapshotArgs {
+                project: v.project,
+                refresh: v.refresh,
+                connection,
+            })
+        }
+        Some("login") => Command::Login(LoginArgs {
+            project: v.project,
+            connection,
+        }),
+        _ => Command::Logout(connection),
+    })
 }
 
 #[cfg(test)]
@@ -89,6 +201,16 @@ mod tests {
 
     fn p(args: &[&str]) -> Result<Command, String> {
         parse(args.iter().map(OsString::from))
+    }
+
+    fn cli(server: &str, collection: &str, ca: &str) -> ConnectionArgs {
+        ConnectionArgs {
+            server: Some(CliConnection {
+                server_url: server.into(),
+                collection: collection.into(),
+                ca_file: ca.into(),
+            }),
+        }
     }
 
     #[test]
@@ -100,6 +222,7 @@ mod tests {
         let both = Command::Snapshot(SnapshotArgs {
             project: Some("Demo Project".into()),
             refresh: true,
+            connection: ConnectionArgs::default(),
         });
         assert_eq!(
             p(&["snapshot", "--project", "Demo Project", "--refresh"]),
@@ -116,22 +239,115 @@ mod tests {
             p(&["snapshot", "--project=-x"]),
             Ok(Command::Snapshot(SnapshotArgs {
                 project: Some("-x".into()),
-                refresh: false,
+                ..SnapshotArgs::default()
             }))
+        );
+        assert_eq!(
+            p(&[
+                "snapshot",
+                "--server",
+                "https://tfs.example.com/tfs",
+                "--collection=Default Collection",
+                "--ca-file",
+                "/tmp/ca.pem",
+                "--project",
+                "Atlas"
+            ]),
+            Ok(Command::Snapshot(SnapshotArgs {
+                project: Some("Atlas".into()),
+                refresh: false,
+                connection: cli(
+                    "https://tfs.example.com/tfs",
+                    "Default Collection",
+                    "/tmp/ca.pem"
+                ),
+            }))
+        );
+    }
+
+    #[test]
+    fn parses_login_and_logout() {
+        assert_eq!(p(&["login"]), Ok(Command::Login(LoginArgs::default())));
+        assert_eq!(
+            p(&[
+                "login",
+                "--server=https://tfs.example.com",
+                "--collection",
+                "C",
+                "--project",
+                "Atlas"
+            ]),
+            Ok(Command::Login(LoginArgs {
+                project: Some("Atlas".into()),
+                connection: cli("https://tfs.example.com", "C", ""),
+            }))
+        );
+        assert_eq!(
+            p(&["logout"]),
+            Ok(Command::Logout(ConnectionArgs::default()))
+        );
+        assert_eq!(
+            p(&[
+                "logout",
+                "--server",
+                "https://tfs.example.com",
+                "--collection",
+                "C"
+            ]),
+            Ok(Command::Logout(cli("https://tfs.example.com", "C", "")))
         );
     }
 
     #[test]
     fn rejects_bad_arguments() {
         assert!(p(&[]).is_err());
-        assert!(p(&["login"]).is_err());
+        assert!(p(&["frobnicate"]).is_err());
         assert!(p(&["snapshot", "--project"]).is_err());
         assert!(p(&["snapshot", "--project", "  "]).is_err());
         assert!(p(&["snapshot", "--project=a", "--project", "b"]).is_err());
         assert!(p(&["snapshot", "--frobnicate"]).is_err());
         assert!(p(&["snapshot", "--project", "--refresh"]).is_err());
+        assert!(p(&["snapshot", "--refresh=yes"]).is_err());
         assert!(p(&["--help", "extra"]).is_err());
         assert!(p(&["--version", "extra"]).is_err());
+        // A connection needs both server and collection; snapshot with one needs a project.
+        assert!(p(&[
+            "snapshot",
+            "--server",
+            "https://x.example.com",
+            "--project",
+            "A"
+        ])
+        .is_err());
+        assert!(p(&["login", "--collection", "C"]).is_err());
+        assert!(p(&["login", "--ca-file", "/tmp/ca.pem"]).is_err());
+        assert!(p(&[
+            "snapshot",
+            "--server",
+            "https://x.example.com",
+            "--collection",
+            "C"
+        ])
+        .is_err());
+        // Options a command does not take. No token on the command line, ever.
+        assert!(p(&["login", "--refresh"]).is_err());
+        assert!(p(&["login", "--token", "x"]).is_err());
+        assert!(p(&["login", "--pat=x"]).is_err());
+        assert!(p(&["logout", "--project", "A"]).is_err());
+        assert!(p(&["logout", "--ca-file", "/tmp/ca.pem"]).is_err());
+        // A token pasted in the wrong place is not repeated.
+        let pat = "a".repeat(52);
+        for args in [
+            vec!["login", pat.as_str()],
+            vec!["login", "--token", pat.as_str()],
+            vec![pat.as_str()],
+            vec!["--help", pat.as_str()],
+        ] {
+            assert!(!p(&args).unwrap_err().contains(&pat), "{args:?}");
+        }
+        assert!(!p(&["login", "--token=secret"])
+            .unwrap_err()
+            .contains("secret"));
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStringExt;
