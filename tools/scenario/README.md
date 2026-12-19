@@ -6,7 +6,7 @@ It describes an inherited process ("Synthetic Agile", parent Agile) shaped like 
 
 ## Format (version 1)
 
-The optional item keys (`blockedReason` to `rank`, `area`), the optional backlog `default`, and `otherProjects`, `otherProcesses`, `process.id`, `areas` and `teams` were added without a format bump: they are optional, and readers that do not know them ignore them.
+The optional item keys (`blockedReason` to `rank`, `area`, `activatedDate`), the optional backlog `default`, and `otherProjects`, `otherProcesses`, `process.id`, `areas`, `teams`, `revisions` and `dependencies[].added` were added without a format bump: they are optional, and readers that do not know them ignore them.
 
 | Key | Meaning |
 |---|---|
@@ -21,8 +21,29 @@ The optional item keys (`blockedReason` to `rank`, `area`), the optional backlog
 | `iterations[]` | `path` (backslash-separated, project root first), `start`, `finish` (ISO 8601 or `null`). The project root iteration exists implicitly. |
 | `areas[]` | Area paths below the project root (backslash-separated, project root first), parents before children. The project root area exists implicitly. |
 | `teams[]` | Team settings of the project's teams, the default team (`team`) first: `name`, `iterations[]` (the sprints the team selected, as iteration paths, in the order the server lists them), `areas[]` (the team's area paths: `path`, `includeChildren`). Teams other than `team` are created. Without `teams`, the default team has every iteration and the project root area with its children. |
-| `items[]` | `key` (scenario-local), `type`, `title`, `state`, `parent` (a key or `null`), `iteration` (a path), `tags[]`, `points`, `priority`, `assignee` (display name or `null`). Optional: `area` (an area path; absent: the project root). Optional, absent for none: `blockedReason` (text), `externalOwner` (text), `changedDate`, `stateChangeDate`, `closedDate`, `targetDate` (ISO 8601), `rank` (number). |
-| `dependencies[]` | `predecessor` and `successor` keys. Stored on the server as `Dependency-Forward` on the predecessor. |
+| `items[]` | `key` (scenario-local), `type`, `title`, `state`, `parent` (a key or `null`), `iteration` (a path), `tags[]`, `points`, `priority`, `assignee` (display name or `null`). Optional: `area` (an area path; absent: the project root). Optional, absent for none: `blockedReason` (text), `externalOwner` (text), `changedDate`, `stateChangeDate`, `activatedDate`, `closedDate`, `targetDate` (ISO 8601), `rank` (number). The values are the item's now (the last revision's). |
+| `dependencies[]` | `predecessor` and `successor` keys. Stored on the server as `Dependency-Forward` on the predecessor. Optional `added` (ISO 8601): when the link was made; absent: since both items exist. |
+| `revisions[]` | The edit history, one entry per revision, in date order (then by item): `item` (a key), `date` (ISO 8601), and the values that revision set, among `state`, `points`, `iteration`, `parent`, `blockedReason` and `assignee` (`null` clears a value). See "History" below. |
+
+## History
+
+`revisions` lets a server answer as of a past instant (WIQL `ASOF`, `workitemsbatch` `asOf`), for the pace charts. The values of an item at instant `t`:
+
+- Before its first revision (its creation), the item does not exist: an `ASOF` query does not match it and `asOf` omits it.
+- Otherwise: its first revision's values, then each later revision up to `t` applied in order. A key a later revision sets is named in the first revision too (with its initial value); a key no revision names keeps the item's value throughout.
+- Dates follow the revisions: `System.ChangedDate` is the last revision's date up to `t` (the item's `changedDate` may be later: edits the charts do not read); `stateChangeDate` the last revision up to `t` that changed `state`; `activatedDate` the first move into an `InProgress` or `Resolved` category state; `closedDate` the last move into a `Completed` one, empty while the item is not completed at `t`.
+- A dependency link exists from its `added` date, or as soon as both items exist.
+- Applying every revision gives the item's values in `items` (same `state`, `points`, `iteration`, `parent`, `blockedReason`, `assignee`, and `stateChangeDate`). Keep them in step when editing.
+
+The mock shifts revision and `added` dates with the other dates. The VM seed creates items as they are now: a real server stamps revisions with the time they are made, so the VM has no past revisions unless the seed replays them over days.
+
+What the history holds (Sprint 8 is current: it holds the newest change, `S33` on 04-20):
+
+- Sprints 1 to 7 are finished, with these points closed inside the sprint: 4, 2, 5, 10, 11, 8, 12 (velocity and forecast).
+- Sprint 8, day by day: `S31` done on day 3; `S32` re-estimated 3 to 5 on day 2; `S33` blocked on day 2 by the new external dependency `S34` (state `Blocked` and an open predecessor), unblocked when `S34` closed on day 4, done on 04-20; `S36` created on day 3 (added mid-sprint); `S37` moved in from `Atlas\Later` on day 4; `S41` moved out to `Atlas\Later` on day 2; `S35` and `S39` ready, `S40` new.
+- Critical path: `S38` (in progress) -> `S39` -> `S40`, all open in Sprint 8.
+- Other changes: `S25` created mid-sprint in Sprint 5; `S26` re-estimated 8 to 5 in Sprint 6; `S28` moved from Sprint 6 to Sprint 7 at the end of Sprint 6 (carried over), done in Sprint 7.
+- Cycle time: every item that went through an in-progress state has an `activatedDate`; 24 items have both an activated and a closed date.
 
 ## Rules
 
@@ -39,9 +60,10 @@ The optional item keys (`blockedReason` to `rank`, `area`), the optional backlog
   - `F4`, `S7`, `S8` and `S15` are `Blocked`, with a `blockedReason`.
   - `S7` (open), `S16` (completed) and `S17` (open) are External Dependencies with an `externalOwner` and a parent.
   - `S2` and `S14` were completed after their sprint ended (carry-over); the other completed items close inside their sprint.
+  - Sprints 5 to 8 and their items (`F9`, `F10`, `S20` to `S41`) carry the history above; `S41` sits in `Atlas\Later` now.
   - `S3`, `S9` and `T2` are in progress with a `changedDate` weeks older than the newest one in the file (stale: the mock shifts the dates so that the newest change is recent, see below).
   - `F2` (still `Active`) and `S7` (open) have a `targetDate` in the past (late). The other open targets are in 2030, so they stay in the future for years.
   - The file's dates are fixed, but the mock shifts every date it serves (item dates, sprint start and finish) by one whole number of days at startup, so that the newest `changedDate` falls within the last 24 hours: the stale items stay stale relative to the data, and the sprint that holds that date is current. `adomap-mock --fixed-dates` (or `Options::fixed_dates`, the library default) serves the dates as written. The VM seed does not shift them. Write the dates in UTC (ending in `Z`): the shift reads them as UTC.
-- Field values use the reference names in `process.fields`. The mock and the seed script map `points` to Story Points, `priority` to Priority, `blockedReason` to `Custom.BlockingReason`, `externalOwner` to `Custom.ExternalOwner`, `changedDate` to `System.ChangedDate`, `stateChangeDate` to `Microsoft.VSTS.Common.StateChangeDate`, `closedDate` to `Microsoft.VSTS.Common.ClosedDate`, `targetDate` to `Microsoft.VSTS.Scheduling.TargetDate` and `rank` to `Microsoft.VSTS.Common.StackRank` (the backlog order field the mock reports).
+- Field values use the reference names in `process.fields`. `activatedDate` maps to `Microsoft.VSTS.Common.ActivatedDate`. The mock and the seed script map `points` to Story Points, `priority` to Priority, `blockedReason` to `Custom.BlockingReason`, `externalOwner` to `Custom.ExternalOwner`, `changedDate` to `System.ChangedDate`, `stateChangeDate` to `Microsoft.VSTS.Common.StateChangeDate`, `closedDate` to `Microsoft.VSTS.Common.ClosedDate`, `targetDate` to `Microsoft.VSTS.Scheduling.TargetDate` and `rank` to `Microsoft.VSTS.Common.StackRank` (the backlog order field the mock reports).
 - Blocked states and dependency types are not detected by the app: to see them in the app, tick `Blocked` and `External Dependency` and set the two custom field names in the profile editor.
 - Change the format only through the `architect`, and bump `format`.
