@@ -1,0 +1,183 @@
+{
+  "about": "Redaction cases shared by the Rust `redact` (crates/adomap-core/src/azure_devops/request.rs) and the extension's `redact` (src/ext/safety.ts). Both must turn each input into exactly the expected output. There are no intended differences. The extension also cuts its result to 300 characters (code points); every case here is shorter. Known limits, left on purpose: double-encoded text (`a%2520Bearer%2520x`); URL user information with an unencoded blank (`https://u:p q@h`); a scheme, `Authorization` or `pat` right after a letter or digit is a longer word (`xbasic x`, `compat=x`), and so is `xAuthorization` without a separator after it (`xAuthorization x`).",
+  "cases": [
+    { "input": "Authorization: Basic OmFiYw==\nnext", "expected": "Authorization: <redacted>\nnext" },
+    { "input": "header authorization=Negotiate YIIabc", "expected": "header Authorization: <redacted>" },
+    {
+      "note": "Any text after the word: the rest of the line goes.",
+      "input": "  \"System.Description\": \"Authorization flow for the app\",\n  \"x\": 1",
+      "expected": "  \"System.Description\": \"Authorization: <redacted>\n  \"x\": 1"
+    },
+    { "input": "Invalid Authorization header value s3cret", "expected": "Invalid Authorization: <redacted>" },
+    { "input": "Authorization header: s3cret", "expected": "Authorization: <redacted>" },
+    { "input": "Authorization -> s3cret\nnext", "expected": "Authorization: <redacted>\nnext" },
+    { "input": "authorization_header=s3cret", "expected": "Authorization: <redacted>" },
+    { "input": "{\\\"Authorization\\\":\\\"s3cret\\\"}", "expected": "{\\\"Authorization: <redacted>" },
+    { "input": "h=Authorization%3A%20Basic%20czNjcmV0", "expected": "h=Authorization: <redacted>" },
+    {
+      "input": "a?h=Basic%20czNjcmV0&x=1 b%20Bearer%20czNjcmV0 c",
+      "expected": "a?h=Basic%20<redacted>&x=1 b%20Bearer%20<redacted> c"
+    },
+    { "input": "{\"authorization\": \"OmFiYw==\"}", "expected": "{\"Authorization: <redacted>" },
+    { "input": "sent Basic OmFiYw== to it", "expected": "sent Basic <redacted> to it" },
+    { "input": "Bearer eyJhbGciOiJIUzI1NiJ9.x.y", "expected": "Bearer <redacted>" },
+    { "input": "NTLM TlRMTVNTUAABAAAAB4IIog==", "expected": "NTLM <redacted>" },
+    {
+      "input": "https://user:secret@tfs.example.com/tfs?a",
+      "expected": "https://<redacted>@tfs.example.com/tfs?a"
+    },
+    { "input": "basic abc", "expected": "basic <redacted>" },
+    { "input": "BASIC abc def", "expected": "BASIC <redacted> def" },
+    { "input": "Negotiate  yiiabc", "expected": "Negotiate  <redacted>" },
+    { "input": "ntlm TlRM+/=!x,y\tz", "expected": "ntlm <redacted>\tz" },
+    { "input": "bearer a.b.c\"}", "expected": "bearer <redacted>\"}" },
+    { "input": "Basic", "expected": "Basic" },
+    { "input": "the Basic process", "expected": "the Basic <redacted>" },
+    { "input": "?token=abc%3D&x=1", "expected": "?token=<redacted>&x=1" },
+    { "input": "access_token=abc def", "expected": "access_token=<redacted> def" },
+    { "input": "PAT=xyz#f", "expected": "PAT=<redacted>#f" },
+    { "input": "a&Password=p@ss:w0rd!", "expected": "a&Password=<redacted>" },
+    { "input": "xpat=1 compat=2", "expected": "xpat=1 compat=2" },
+    {
+      "input": "no secrets here: https://tfs.example.com/x",
+      "expected": "no secrets here: https://tfs.example.com/x"
+    },
+    {
+      "note": "Extension: a bridge failure carrying a header.",
+      "input": "401 for Authorization: Bearer s3cret",
+      "expected": "401 for Authorization: <redacted>"
+    },
+    {
+      "note": "Extension: an AppError JSON string from the bridge.",
+      "input": "{\"code\":\"auth\",\"message\":\"failed with Basic s3cret\"}",
+      "expected": "{\"code\":\"auth\",\"message\":\"failed with Basic <redacted>\"}"
+    },
+    {
+      "note": "Extension: a host fetch error with credentials in the URL and the query.",
+      "input": "Failed to fetch https://me:s3cret@tfs.example.com/tfs/_apis/x?access_token=s3cret&a=1 (TypeError)",
+      "expected": "Failed to fetch https://<redacted>@tfs.example.com/tfs/_apis/x?access_token=<redacted>&a=1 (TypeError)"
+    },
+    {
+      "note": "Extension: an SDK handshake error with several URLs.",
+      "input": "Handshake failed: http://a@h1/x and https://h2/y?pat=s3cret#f",
+      "expected": "Handshake failed: http://<redacted>@h1/x and https://h2/y?pat=<redacted>#f"
+    },
+    {
+      "note": "Extension: a server error that names a missing permission keeps its text.",
+      "input": "TF400813: The user is not authorized to access this resource.",
+      "expected": "TF400813: The user is not authorized to access this resource."
+    },
+    {
+      "note": "Extension: a WWW-Authenticate challenge.",
+      "input": "WWW-Authenticate: Negotiate, NTLM Tl\r\nnext",
+      "expected": "WWW-Authenticate: Negotiate, NTLM <redacted>\r\nnext"
+    },
+    {
+      "note": "Extension: non-ASCII text around a credential.",
+      "input": "Échec : Bearer s3cret — réessayez",
+      "expected": "Échec : Bearer <redacted> — réessayez"
+    },
+    {
+      "note": "Review: userinfo of a URL right after another URL, in JSON.",
+      "input": "{\"a\":\"https://h1.example\",\"b\":\"https://u:S3CR3T@h2.example/x\"}",
+      "expected": "{\"a\":\"https://h1.example\",\"b\":\"https://<redacted>@h2.example/x\"}"
+    },
+    {
+      "note": "Review: userinfo of a URL right after another URL and a comma.",
+      "input": "https://h1.example,https://u:S3CR3T@h2.example/x",
+      "expected": "https://h1.example,https://<redacted>@h2.example/x"
+    },
+    {
+      "note": "A comma is valid in user information.",
+      "input": "https://u:a,S3CR3T@h.example/x",
+      "expected": "https://<redacted>@h.example/x"
+    },
+    {
+      "note": "Review: quoted credentials after a scheme.",
+      "input": "Bearer \"S3CR3T\" next",
+      "expected": "Bearer \"<redacted>\" next"
+    },
+    { "input": "Basic 'S3CR3T'", "expected": "Basic '<redacted>'" },
+    {
+      "input": "{\"m\":\"Bearer \\\"S3CR3T\\\"\"}",
+      "expected": "{\"m\":\"Bearer \\\"<redacted>\"\"}"
+    },
+    {
+      "note": "Review: any white space joins a scheme to its credential.",
+      "input": "Bearer\nS3CR3T",
+      "expected": "Bearer\n<redacted>"
+    },
+    { "input": "Negotiate\r\nS3CR3T", "expected": "Negotiate\r\n<redacted>" },
+    { "input": "Bearer\u00a0S3CR3T", "expected": "Bearer\u00a0<redacted>" },
+    { "input": "basic\u3000S3CR3T", "expected": "basic\u3000<redacted>" },
+    {
+      "note": "Encoded blanks: %09, %0A, %0D, + and %2B, like %20.",
+      "input": "Bearer%09S3CR3T&x=1",
+      "expected": "Bearer%09<redacted>&x=1"
+    },
+    {
+      "input": "?h=Basic+S3CR3T&x=1 Ntlm%2BS3CR3T",
+      "expected": "?h=Basic+<redacted>&x=1 Ntlm%2B<redacted>"
+    },
+    {
+      "note": "Review: Authorization at the end of a longer key, before a separator.",
+      "input": "xAuthorization: S3CR3T\nnext",
+      "expected": "xAuthorization: <redacted>\nnext"
+    },
+    {
+      "input": "{\"proxyAuthorization\":\"S3CR3T\"}",
+      "expected": "{\"proxyAuthorization: <redacted>"
+    },
+    { "input": "x-authorization=S3CR3T", "expected": "x-Authorization: <redacted>" },
+    {
+      "note": "Without a separator, a longer word is kept.",
+      "input": "xAuthorization flow stays",
+      "expected": "xAuthorization flow stays"
+    },
+    {
+      "note": "An Authorization line that ends with a scheme: the credential on the next line goes too.",
+      "input": "Authorization: Bearer\nS3CR3T next\nkept",
+      "expected": "Authorization: <redacted>\nkept"
+    },
+    {
+      "note": "Review: key forms.",
+      "input": "\"token\": \"S3CR3T\", \"x\": 1",
+      "expected": "\"token\": \"<redacted>\", \"x\": 1"
+    },
+    { "input": "token: S3CR3T", "expected": "token: <redacted>" },
+    { "input": "accesstoken=S3CR3T&x=1", "expected": "accesstoken=<redacted>&x=1" },
+    { "input": "apitoken=S3CR3T", "expected": "apitoken=<redacted>" },
+    { "input": "Pat%3DS3CR3T", "expected": "Pat%3D<redacted>" },
+    { "input": "password%3DS3CR3T&x=1", "expected": "password%3D<redacted>&x=1" },
+    { "input": "{\"client_secret\":\"S3CR3T\"}", "expected": "{\"client_secret\":\"<redacted>\"}" },
+    {
+      "input": "apikey=S3CR3T api_key: S3CR3T api-key: S3CR3T",
+      "expected": "apikey=<redacted> api_key: <redacted> api-key: <redacted>"
+    },
+    { "input": "{\\\"token\\\":\\\"S3CR3T\\\"}", "expected": "{\\\"token\\\":\\\"<redacted>\"}" },
+    {
+      "note": "A key value that is a scheme and credential.",
+      "input": "\"token\": \"Bearer S3CR3T\"",
+      "expected": "\"token\": \"Bearer <redacted>\""
+    },
+    {
+      "note": "A key value that holds Authorization: the rest of the line goes.",
+      "input": "token=authorization: Basic S3CR3T\nnext",
+      "expected": "token=<redacted>\nnext"
+    },
+    {
+      "note": "Values glued together: each one ends where the next key or scheme starts.",
+      "input": "token=a;password = S3CR3T",
+      "expected": "token=<redacted>password = <redacted>"
+    },
+    {
+      "input": "token=a,Negotiate \"S3CR3T\"",
+      "expected": "token=<redacted>Negotiate \"<redacted>\""
+    },
+    {
+      "note": "Prose keeps its words.",
+      "input": "the token expired, the password is wrong, a secret is kept, tokens=2",
+      "expected": "the token expired, the password is wrong, a secret is kept, tokens=2"
+    }
+  ]
+}

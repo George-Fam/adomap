@@ -22,7 +22,6 @@ export const DEFAULT_SETTINGS: Settings = {
   default_profile_id: null,
   theme: 'system',
   diagnose: false,
-  legacy_keyring_account: null,
 };
 
 export const EMPTY_OVERLAY: ProjectOverlay = { wiql_filter: '', area_path: '', hidden_types: [], hidden_states: [] };

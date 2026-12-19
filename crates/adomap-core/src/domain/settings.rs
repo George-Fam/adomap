@@ -187,8 +187,10 @@ pub struct Settings {
     /// Keyring account (the server URL) of a token saved by 0.3, one per server. Set only by the
     /// migration, when there was exactly one connection, so the entry is that connection's;
     /// cleared once the token is moved to `Connection::token_key` or forgotten. Kept by the
-    /// host across saves of the same connection; never taken from the page.
-    #[serde(default)]
+    /// host across saves of the same connection. Host-only: never serialized, so neither the
+    /// page nor `settings.json` sees it; the desktop file store keeps it in a file of its own.
+    #[serde(skip)]
+    #[ts(skip)]
     pub legacy_keyring_account: Option<String>,
 }
 
