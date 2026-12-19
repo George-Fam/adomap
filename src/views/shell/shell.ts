@@ -91,8 +91,8 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
   const project = h('span', { class: 'project' });
   // Desktop: several projects are tracked, one is shown. The web extension stays on its own.
   const switcher = desktop ? projectSwitcher(store) : null;
-  // Desktop: the active project's scope, the whole project or one team.
-  const scope = desktop ? scopeSwitch(store) : null;
+  // The active project's scope, the whole project or one team (the extension keeps it per user).
+  const scope = scopeSwitch(store);
   const fetched = h('span', { class: 'muted fetched' });
   const refreshBtn = button('Refresh', () => void doRefresh(), 'primary');
   const header = h(
@@ -101,7 +101,7 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
     title,
     project,
     switcher?.el,
-    scope?.el,
+    scope.el,
     fetched,
     h(
       'div',
@@ -142,7 +142,7 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
     const snap = st.snapshot;
     project.textContent = activeProject(snap?.settings)?.name ?? '';
     switcher?.update(st);
-    scope?.update(st);
+    scope.update(st);
     // The switcher names the active project itself.
     project.hidden = !!switcher && !switcher.el.hidden;
     fetched.textContent = snap?.fetched_at ? `Fetched ${new Date(snap.fetched_at * 1000).toLocaleString()}` : '';

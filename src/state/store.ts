@@ -127,8 +127,8 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       return saveThenRefresh({ ...settings, active_project: id });
     },
     /**
-     * Sets the active project's scope (desktop): `team` by name, or `''` for the whole project.
-     * Saved with the settings, then refreshed, as a project switch.
+     * Sets the active project's scope: `team` by name, or `''` for the whole project. Saved with
+     * the settings (the web extension keeps it in this browser), then refreshed, as a project switch.
      */
     async switchTeam(team: string): Promise<boolean> {
       const settings = state.snapshot?.settings;

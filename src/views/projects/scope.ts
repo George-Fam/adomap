@@ -12,8 +12,9 @@ const RETRY_MS = 60_000;
 type Teams = 'loading' | TeamInfo[] | { failedAt: number };
 
 /**
- * The scope switch of the toolbar (desktop): the active project's whole project or one of its
- * teams (`Store.switchTeam`: saved, then refreshed). The team lists are loaded once per project
+ * The scope switch of the toolbar: the active project's whole project or one of its
+ * teams (`Store.switchTeam`: saved, in the web extension per user in this browser, then
+ * refreshed). The team lists are loaded once per project
  * (`list_teams`). Hidden until the active project's list is loaded; a failed list is asked again
  * quietly on a later update.
  */
