@@ -206,7 +206,7 @@ Verified with v0.3.1: the token exchange, the update route and `Basic` for the e
 
 ## npm
 
-The MCP server `adomap-mcp` ([mcp.md](mcp.md)) is published to npm with the app's version. `build-mcp` (dependency code, read-only token, no OIDC) runs `npm run --prefix mcp check`, sets `repository` in `mcp/package.json` to this repository (npm checks the provenance statement against it), packs `adomap-mcp-X.Y.Z.tgz` and uploads it as the `npm-package` artifact with its SHA-256. It also runs in a dry run. The tarball is not a release asset.
+The MCP server `adomap-mcp` ([mcp.md](mcp.md)) is published to npm with the app's version. `build-mcp` (dependency code, read-only token, no OIDC) runs `npm run --prefix mcp check`, sets `repository` in `mcp/package.json` to this repository (npm checks the provenance statement against it), packs `adomap-mcp-X.Y.Z.tgz` and uploads it as the `npm-package` artifact with its SHA-256. It also runs in a dry run. The tarball is not a release asset, and `release` does not wait for `build-mcp`: if `build-mcp` fails, the GitHub Release is still published and only `publish-npm` is skipped. Fix the cause and release again to publish the package.
 
 `publish-npm` runs only if `release` passed and the repository variable `NPM_PUBLISH` is `true`, in the `npm` environment, with only `id-token: write`. No checkout, no `npm ci`: Node 24 and its npm (11.5.1 or later, checked), the tarball checked against the SHA-256 and its `package.json` against the name and version, then `npm publish --provenance --access public --ignore-scripts`. npm trusted publishing exchanges the job's OIDC token: no npm token or secret exists.
 
