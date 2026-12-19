@@ -581,13 +581,9 @@ fn render(store: &SelectedProject, refreshed: bool) -> Result<String, AppError> 
                 ),
             )
         })?;
-    // Only a cache of this server, collection and project name, as `load_state` checks.
+    // Only a cache of this server, collection, project name and team, as `load_state` checks.
     let cache = CacheStore::load(store, &project.id)
-        .filter(|c| {
-            c.server_url == settings.connection.server_url
-                && c.collection == settings.connection.collection
-                && c.project == project.name
-        })
+        .filter(|c| c.is_for(&settings.target(project)))
         .ok_or_else(|| {
             AppError::new(
                 ErrorCode::NotFound,

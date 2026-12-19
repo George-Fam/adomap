@@ -461,6 +461,7 @@ mod tests {
             server_url: "h".into(),
             collection: "c".into(),
             project: "p".into(),
+            team: String::new(),
             fetched_at: 42,
             data: Snapshot::default(),
         };
