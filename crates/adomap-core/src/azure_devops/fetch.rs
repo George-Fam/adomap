@@ -1,7 +1,14 @@
-//! Fetch: WIQL built from the profile and the project overlay (level types and dependency
-//! types, hidden types of both excluded, the overlay's area path and `wiql_filter` appended),
-//! then `workitemsbatch` by 200 with relations, then iterations. Mapping to `WorkItem` uses
-//! only the profile's field and link names.
+//! Fetch: WIQL built from the profile, the team and the project overlay (level types and
+//! dependency types, hidden types of both excluded, the team's area paths, the overlay's area
+//! path and `wiql_filter` appended), then `workitemsbatch` by 200 with relations, then the
+//! team's sprints. Mapping to `WorkItem` uses only the profile's field and link names.
+//!
+//! Team scope: `target.team`, or the project's default team when it is empty (the team
+//! settings routes without a team segment). Its area paths come from
+//! `work/teamsettings/teamfieldvalues`, its sprints (the columns) from
+//! `work/teamsettings/iterations`. When either is refused or missing (older server, no
+//! permission, unknown team), that part falls back to the project scope, as before teams were
+//! read, and `Snapshot.warnings` says so.
 //!
 //! The batch asks for relations, so it cannot also list `fields` (see `wire::BatchRequest`):
 //! the server returns every field, and optional values are read only when the profile names
@@ -14,37 +21,157 @@ use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::profile::Profile;
 use crate::domain::settings::{ProjectOverlay, Target};
 use crate::domain::work_item::{Dependency, Iteration, Snapshot, StateCategory, WorkItem};
+use crate::presets;
 
 use super::transport::{Scope, Transport};
 use super::wiql::{self, decode, field as wiql_field, quote as wiql_quote};
 use super::wire::WorkItem as WireItem;
-use super::wire::{BatchRequest, ClassificationNode};
+use super::wire::{
+    BatchRequest, ClassificationNode, List, NodeAttributes, TeamFieldValues, TeamIteration,
+};
 
 const ITERATION_DEPTH: &str = "10";
+const TEAM_ITERATIONS: &str = "work/teamsettings/iterations";
+const TEAM_FIELD_VALUES: &str = "work/teamsettings/teamfieldvalues";
 
-/// The items of `target`'s project that `profile` and `overlay` select, their links, and
-/// the project's iterations.
+/// The items of `target`'s project that `profile`, the team and `overlay` select, their
+/// links, and the team's sprints.
 pub async fn fetch_all<T: Transport>(
     transport: &T,
     target: &Target,
     profile: &Profile,
     overlay: &ProjectOverlay,
 ) -> Result<Snapshot, AppError> {
-    let ids = query_ids(transport, profile, overlay).await?;
+    let team = TeamScope::of(target);
+    let mut warnings = Vec::new();
+    let areas = match team_areas(transport, &team.scope).await {
+        Ok(clause) => Some(clause),
+        Err(e) if falls_back(&e) => {
+            warnings.push(format!(
+                "The area paths of {} are unavailable ({}); showing the whole project's work items.",
+                team.label, e.message
+            ));
+            None
+        }
+        Err(e) => return Err(e),
+    };
+    let ids = query_ids(transport, profile, overlay, areas.as_deref()).await?;
     let wire_items = fetch_batches(transport, &ids).await?;
     let (items, dependencies) = map_items(target, profile, overlay, &wire_items);
     // Items are the point of a refresh: missing iterations degrade the columns, not the fetch.
-    let mut warnings = Vec::new();
-    let iterations = fetch_iterations(transport).await.unwrap_or_else(|e| {
-        warnings.push(format!("Iterations are unavailable: {}", e.message));
-        Vec::new()
-    });
+    let iterations = match team_iterations(transport, &team.scope).await {
+        Ok(iterations) => iterations,
+        Err(e) => {
+            warnings.push(format!(
+                "The sprints of {} are unavailable ({}); showing the project's iterations.",
+                team.label, e.message
+            ));
+            fetch_iterations(transport).await.unwrap_or_else(|e| {
+                warnings.push(format!("Iterations are unavailable: {}", e.message));
+                Vec::new()
+            })
+        }
+    };
     Ok(Snapshot {
         items,
         dependencies,
         iterations,
         warnings,
     })
+}
+
+/// Where the team settings are read, and how the warnings name the team.
+struct TeamScope {
+    scope: Scope,
+    label: String,
+}
+
+impl TeamScope {
+    /// The target's team; the project route (the default team) when it names none.
+    fn of(target: &Target) -> Self {
+        match target.team.trim() {
+            "" => TeamScope {
+                scope: Scope::Project,
+                label: "the default team".into(),
+            },
+            t => TeamScope {
+                scope: Scope::Team(t.to_string()),
+                label: format!("team {t}"),
+            },
+        }
+    }
+}
+
+/// Team settings errors worth falling back from: the server answered, but would not or could
+/// not serve them (401, 403, 404, another refusal, a body that does not fit, a 5xx). Network,
+/// TLS and allowlist errors stop the fetch: the WIQL query would fail the same way.
+fn falls_back(e: &AppError) -> bool {
+    matches!(
+        e.code,
+        ErrorCode::Auth
+            | ErrorCode::Forbidden
+            | ErrorCode::NotFound
+            | ErrorCode::Server
+            | ErrorCode::Unexpected
+            | ErrorCode::InvalidInput
+    )
+}
+
+/// The team's area paths as a WIQL condition (`team_area_clause`).
+async fn team_areas<T: Transport>(transport: &T, scope: &Scope) -> Result<String, AppError> {
+    let bytes = transport.get(scope, TEAM_FIELD_VALUES, &[]).await?;
+    team_area_clause(&decode(&bytes, TEAM_FIELD_VALUES)?)
+}
+
+/// `([field] UNDER 'a' OR [field] = 'b')`: `UNDER` for a value that includes its children.
+/// The field reference comes from the server and is checked like a profile's (no brackets).
+fn team_area_clause(team: &TeamFieldValues) -> Result<String, AppError> {
+    let server = |m: &str| AppError::new(ErrorCode::Server, m);
+    let name = team
+        .field
+        .as_ref()
+        .ok_or_else(|| server("the team settings name no team field"))?;
+    let field = wiql_field(&name.reference_name)
+        .map_err(|_| server("the team field is not a valid field reference"))?;
+    if team.values.is_empty() {
+        return Err(server("the team has no area paths"));
+    }
+    let terms: Vec<String> = team
+        .values
+        .iter()
+        .map(|v| {
+            let op = if v.include_children { "UNDER" } else { "=" };
+            format!("{field} {op} {}", wiql_quote(&v.value))
+        })
+        .collect();
+    Ok(format!("({})", terms.join(" OR ")))
+}
+
+/// The team's sprints, in the server's order. An empty list is a team without sprints.
+async fn team_iterations<T: Transport>(
+    transport: &T,
+    scope: &Scope,
+) -> Result<Vec<Iteration>, AppError> {
+    let bytes = transport.get(scope, TEAM_ITERATIONS, &[]).await?;
+    let list: List<TeamIteration> = decode(&bytes, TEAM_ITERATIONS)?;
+    Ok(list
+        .value
+        .into_iter()
+        .map(|i| {
+            // Item form expected; a node path (`\Atlas\Iteration\Sprint 1`) is converted.
+            let path = item_path(&i.path).filter(|_| i.path.starts_with('\\'));
+            iteration(path.unwrap_or(i.path), i.name, i.attributes.as_ref())
+        })
+        .collect())
+}
+
+fn iteration(path: String, name: String, attributes: Option<&NodeAttributes>) -> Iteration {
+    Iteration {
+        path,
+        name,
+        start: attributes.and_then(|a| a.start_date.clone()),
+        finish: attributes.and_then(|a| a.finish_date.clone()),
+    }
 }
 
 /// Checks that the extra WIQL filter stays inside the `AND ( ... )` it is wrapped in:
@@ -86,8 +213,27 @@ fn check_wiql_filter(filter: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// `Ok(None)` when the profile has no visible type (nothing to query).
-fn build_wiql(profile: &Profile, overlay: &ProjectOverlay) -> Result<Option<String>, AppError> {
+/// The area path field for the overlay's area path: the profile's, or else (a profile from
+/// 0.3 names none) the built-in preset's the profile was loaded from, else the first preset
+/// naming one. Presets are data, so no field name is written here. The saved profile is not
+/// changed.
+fn area_field(profile: &Profile) -> Option<String> {
+    if let Some(field) = &profile.fields.area_path {
+        return Some(field.clone());
+    }
+    let presets = presets::builtin();
+    let own = presets.iter().filter(|p| p.origin == profile.origin);
+    own.chain(presets.iter())
+        .find_map(|p| p.fields.area_path.clone())
+}
+
+/// `Ok(None)` when the profile has no visible type (nothing to query). `team_areas`: the
+/// team's area condition (`team_area_clause`), ANDed like the overlay's filters.
+fn build_wiql(
+    profile: &Profile,
+    overlay: &ProjectOverlay,
+    team_areas: Option<&str>,
+) -> Result<Option<String>, AppError> {
     let hidden = |t: &String| profile.hidden_types.contains(t) || overlay.hidden_types.contains(t);
     let mut types: Vec<&str> = Vec::new();
     // Dependency types may sit outside every level; the Blockers view still needs them.
@@ -113,9 +259,12 @@ fn build_wiql(profile: &Profile, overlay: &ProjectOverlay) -> Result<Option<Stri
         wiql_field(&f.item_type)?,
         list
     );
+    if let Some(clause) = team_areas {
+        q.push_str(&format!(" AND {clause}"));
+    }
     let area = overlay.area_path.trim();
     if !area.is_empty() {
-        let Some(field) = &f.area_path else {
+        let Some(field) = area_field(profile) else {
             return Err(AppError::new(
                 ErrorCode::InvalidInput,
                 "The project has an area path, but the profile names no area path field. Set \
@@ -124,7 +273,7 @@ fn build_wiql(profile: &Profile, overlay: &ProjectOverlay) -> Result<Option<Stri
         };
         q.push_str(&format!(
             " AND {} UNDER {}",
-            wiql_field(field)?,
+            wiql_field(&field)?,
             wiql_quote(area)
         ));
     }
@@ -164,8 +313,9 @@ async fn query_ids<T: Transport>(
     transport: &T,
     profile: &Profile,
     overlay: &ProjectOverlay,
+    team_areas: Option<&str>,
 ) -> Result<Vec<u32>, AppError> {
-    let Some(query) = build_wiql(profile, overlay)? else {
+    let Some(query) = build_wiql(profile, overlay, team_areas)? else {
         return Ok(Vec::new());
     };
     let resp = wiql::query(transport, query)
@@ -358,12 +508,11 @@ fn flatten(node: &ClassificationNode, parent_path: &str, out: &mut Vec<Iteration
         Some(p) => p,
         None => format!("{parent_path}\\{}", node.name),
     };
-    out.push(Iteration {
-        path: path.clone(),
-        name: node.name.clone(),
-        start: node.attributes.as_ref().and_then(|a| a.start_date.clone()),
-        finish: node.attributes.as_ref().and_then(|a| a.finish_date.clone()),
-    });
+    out.push(iteration(
+        path.clone(),
+        node.name.clone(),
+        node.attributes.as_ref(),
+    ));
     for c in &node.children {
         flatten(c, &path, out);
     }
@@ -392,16 +541,28 @@ mod tests {
     use crate::domain::settings::Connection;
     use crate::presets;
 
-    type GetCall = (String, Vec<(String, String)>);
+    type GetCall = (Scope, String, Vec<(String, String)>);
     type BatchFn = Box<dyn Fn(&[u32]) -> Value + Send + Sync>;
+    type Body = Result<Vec<u8>, AppError>;
 
     struct Fake {
         wiql: Vec<u8>,
         wiql_error: Option<AppError>,
         batches: BatchFn,
         iterations: Vec<u8>,
+        /// `work/teamsettings/iterations` and `teamfieldvalues`; refused (404) by default.
+        team_iterations: Body,
+        team_fields: Body,
         posts: Mutex<Vec<(PostEndpoint, Value)>>,
         gets: Mutex<Vec<GetCall>>,
+    }
+
+    fn not_found() -> Body {
+        Err(AppError::new(ErrorCode::NotFound, "Not found."))
+    }
+
+    fn body(v: Value) -> Body {
+        Ok(v.to_string().into_bytes())
     }
 
     impl Fake {
@@ -415,9 +576,24 @@ mod tests {
                     json!({ "name": "Atlas", "path": "\\Atlas\\Iteration", "children": [] })
                         .to_string()
                         .into_bytes(),
+                team_iterations: not_found(),
+                team_fields: not_found(),
                 posts: Mutex::new(vec![]),
                 gets: Mutex::new(vec![]),
             }
+        }
+
+        fn wiql_text(&self) -> String {
+            let posts = self.posts.lock().unwrap();
+            posts[0].1["query"].as_str().unwrap().to_string()
+        }
+
+        /// (scope, resource) of each GET, in order.
+        fn get_targets(&self) -> Vec<(Scope, String)> {
+            let gets = self.gets.lock().unwrap();
+            gets.iter()
+                .map(|(s, r, _)| (s.clone(), r.clone()))
+                .collect()
         }
     }
 
@@ -428,15 +604,22 @@ mod tests {
             resource: &str,
             query: &[(&str, &str)],
         ) -> Result<Vec<u8>, AppError> {
-            assert_eq!(*scope, Scope::Project);
             self.gets.lock().unwrap().push((
+                scope.clone(),
                 resource.to_string(),
                 query
                     .iter()
                     .map(|(a, b)| (a.to_string(), b.to_string()))
                     .collect(),
             ));
-            Ok(self.iterations.clone())
+            match resource {
+                TEAM_ITERATIONS => self.team_iterations.clone(),
+                TEAM_FIELD_VALUES => self.team_fields.clone(),
+                _ => {
+                    assert_eq!(*scope, Scope::Project);
+                    Ok(self.iterations.clone())
+                }
+            }
         }
 
         async fn post(&self, endpoint: PostEndpoint, body: &Value) -> Result<Vec<u8>, AppError> {
@@ -536,12 +719,15 @@ mod tests {
         json!({ "rel": rel, "url": format!("https://devops.example.com/_apis/wit/workItems/{id}") })
     }
 
-    fn run(f: &Fake, p: &Profile) -> Snapshot {
+    fn try_run(f: &Fake, t: &Target, p: &Profile) -> Result<Snapshot, AppError> {
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        rt.block_on(fetch_all(f, &target(), p, &ProjectOverlay::default()))
-            .unwrap()
+        rt.block_on(fetch_all(f, t, p, &ProjectOverlay::default()))
+    }
+
+    fn run(f: &Fake, p: &Profile) -> Snapshot {
+        try_run(f, &target(), p).unwrap()
     }
 
     #[test]
@@ -549,23 +735,31 @@ mod tests {
         let mut p = profile();
         let mut o = ProjectOverlay::default();
         assert_eq!(
-            build_wiql(&p, &o).unwrap().unwrap(),
+            build_wiql(&p, &o, None).unwrap().unwrap(),
             "SELECT [F.Id] FROM WorkItems WHERE [F.Project] = @project AND [F.Type] IN ('Big', 'O''Neil')"
         );
         o.wiql_filter = " [F.Tags] CONTAINS 'x' ".into();
         o.area_path = r"Atlas\O'Neil".into();
-        assert!(build_wiql(&p, &o).unwrap().unwrap().ends_with(
+        assert!(build_wiql(&p, &o, None).unwrap().unwrap().ends_with(
             r"IN ('Big', 'O''Neil') AND [F.Area] UNDER 'Atlas\O''Neil' AND ([F.Tags] CONTAINS 'x')"
         ));
+        // The team's area condition comes before the overlay's area path.
+        let team = "([T.Area] UNDER 'Atlas\\Web')";
+        assert!(build_wiql(&p, &o, Some(team)).unwrap().unwrap().ends_with(&format!(
+            r"IN ('Big', 'O''Neil') AND {team} AND [F.Area] UNDER 'Atlas\O''Neil' AND ([F.Tags] CONTAINS 'x')"
+        )));
+        // A profile from 0.3 names no area path field: the presets' field is used.
         p.fields.area_path = None;
-        assert_eq!(
-            build_wiql(&p, &o).unwrap_err().code,
-            ErrorCode::InvalidInput
-        );
+        let preset_field = presets::builtin()[0].fields.area_path.clone().unwrap();
+        assert!(build_wiql(&p, &o, None)
+            .unwrap()
+            .unwrap()
+            .contains(&format!(r"AND [{preset_field}] UNDER 'Atlas\O''Neil'")));
+        assert_eq!(p.fields.area_path, None);
         o.area_path.clear();
         // Parentheses and quotes inside string literals are fine.
         o.wiql_filter = "([F.Title] CONTAINS ')' OR [F.Title] = 'it''s (\"x')".into();
-        assert!(build_wiql(&p, &o).is_ok());
+        assert!(build_wiql(&p, &o, None).is_ok());
         // A filter that could step out of its `AND ( ... )`, or a field name that could
         // step out of its brackets, is refused.
         for bad in [
@@ -576,20 +770,20 @@ mod tests {
             "[F.Id] > 0; SELECT",
         ] {
             o.wiql_filter = bad.into();
-            let err = build_wiql(&p, &o).unwrap_err();
+            let err = build_wiql(&p, &o, None).unwrap_err();
             assert_eq!(err.code, ErrorCode::InvalidInput, "{bad}");
         }
         o.wiql_filter.clear();
         p.fields.project = "F.Project] = 1 OR [F.Id".into();
         assert_eq!(
-            build_wiql(&p, &o).unwrap_err().code,
+            build_wiql(&p, &o, None).unwrap_err().code,
             ErrorCode::InvalidInput
         );
         p.fields.project = "F.Project".into();
         // Hidden in the profile or in the overlay: both are left out.
         p.hidden_types = vec!["Big".into(), "Secret".into()];
         o.hidden_types = vec!["O'Neil".into()];
-        assert!(build_wiql(&p, &o).unwrap().is_none());
+        assert!(build_wiql(&p, &o, None).unwrap().is_none());
     }
 
     #[test]
@@ -597,7 +791,7 @@ mod tests {
         let mut p = profile();
         // "Vendor" is in no level; "Big" repeats a level type; "Secret" is hidden.
         p.dependency_types = vec!["Vendor".into(), "Big".into(), "Secret".into()];
-        assert!(build_wiql(&p, &ProjectOverlay::default())
+        assert!(build_wiql(&p, &ProjectOverlay::default(), None)
             .unwrap()
             .unwrap()
             .ends_with("IN ('Big', 'O''Neil', 'Vendor')"));
@@ -769,11 +963,106 @@ mod tests {
             Some("2025-01-06T00:00:00Z")
         );
         assert_eq!(snap.iterations[2].start, None);
+        // The team's sprints are refused here (the fake's default): the project tree is read.
         let gets = f.gets.lock().unwrap();
-        assert_eq!(gets[0].0, "wit/classificationnodes/Iterations");
-        assert_eq!(gets[0].1, vec![("$depth".to_string(), "10".to_string())]);
+        assert_eq!(gets[2].1, "wit/classificationnodes/Iterations");
+        assert_eq!(gets[2].2, vec![("$depth".to_string(), "10".to_string())]);
         // The WIQL returned no ids, so there is no batch call.
         assert_eq!(f.posts.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn team_areas_and_sprints_scope_the_fetch() {
+        let mut f = Fake::new(&[], |_| json!({ "value": [] }));
+        f.team_fields = body(json!({
+            "field": { "referenceName": "T.Area" },
+            "defaultValue": "Atlas\\Web",
+            "values": [
+                { "value": "Atlas\\Web", "includeChildren": true },
+                { "value": "Atlas\\O'Neil", "includeChildren": false }
+            ]
+        }));
+        f.team_iterations = body(json!({ "count": 2, "value": [
+            { "id": "i2", "name": "Sprint 2", "path": "Atlas\\Sprint 2",
+              "attributes": { "startDate": "2025-01-20T00:00:00Z", "finishDate": null, "timeFrame": "future" } },
+            { "id": "i1", "name": "Sprint 1", "path": "\\Atlas\\Iteration\\Sprint 1" }
+        ]}));
+        let mut target = target();
+        target.team = "Team A".into();
+        let snap = try_run(&f, &target, &profile()).unwrap();
+        assert!(snap.warnings.is_empty(), "{:?}", snap.warnings);
+        assert!(f.wiql_text().ends_with(
+            r"IN ('Big', 'O''Neil') AND ([T.Area] UNDER 'Atlas\Web' OR [T.Area] = 'Atlas\O''Neil')"
+        ));
+        // The team's order is kept; a node path is converted to item form.
+        let got: Vec<(&str, &str, Option<&str>)> = snap
+            .iterations
+            .iter()
+            .map(|i| (i.path.as_str(), i.name.as_str(), i.start.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("Atlas\\Sprint 2", "Sprint 2", Some("2025-01-20T00:00:00Z")),
+                ("Atlas\\Sprint 1", "Sprint 1", None),
+            ]
+        );
+        let team = Scope::Team("Team A".into());
+        assert_eq!(
+            f.get_targets(),
+            vec![
+                (team.clone(), TEAM_FIELD_VALUES.to_string()),
+                (team, TEAM_ITERATIONS.to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn refused_team_settings_fall_back_to_the_project() {
+        // Refused (404): the default team is asked on the project route, then the project's
+        // WIQL scope and iteration tree are used, with one warning each.
+        let f = Fake::new(&[], |_| json!({ "value": [] }));
+        let snap = run(&f, &profile());
+        assert_eq!(snap.warnings.len(), 2, "{:?}", snap.warnings);
+        assert!(snap.warnings[0].contains("area paths of the default team"));
+        assert!(snap.warnings[1].contains("sprints of the default team"));
+        assert!(f.wiql_text().ends_with("IN ('Big', 'O''Neil')"));
+        let resources: Vec<(Scope, String)> = f.get_targets();
+        assert_eq!(
+            resources,
+            vec![
+                (Scope::Project, TEAM_FIELD_VALUES.to_string()),
+                (Scope::Project, TEAM_ITERATIONS.to_string()),
+                (
+                    Scope::Project,
+                    "wit/classificationnodes/Iterations".to_string()
+                ),
+            ]
+        );
+
+        // A team field that could step out of its brackets, or no area at all: also a
+        // fallback, never query text.
+        for fields in [
+            json!({ "field": { "referenceName": "A] OR [B" }, "values": [{ "value": "x" }] }),
+            json!({ "field": { "referenceName": "T.Area" }, "values": [] }),
+            json!({ "values": [{ "value": "x" }] }),
+        ] {
+            let mut f = Fake::new(&[], |_| json!({ "value": [] }));
+            f.team_fields = body(fields.clone());
+            f.team_iterations = body(json!({ "value": [] }));
+            let snap = run(&f, &profile());
+            assert_eq!(snap.warnings.len(), 1, "{fields}: {:?}", snap.warnings);
+            assert!(f.wiql_text().ends_with("IN ('Big', 'O''Neil')"), "{fields}");
+            // A team without sprints has no columns; the project tree is not read.
+            assert!(snap.iterations.is_empty());
+            assert_eq!(f.get_targets().len(), 2);
+        }
+
+        // A network failure is not a refusal: the fetch fails.
+        let mut f = Fake::new(&[], |_| json!({ "value": [] }));
+        f.team_fields = Err(AppError::new(ErrorCode::Network, "unreachable"));
+        let err = try_run(&f, &target(), &profile()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Network);
     }
 
     #[test]
@@ -784,17 +1073,7 @@ mod tests {
             "The server refused the request (HTTP 400): VS402337: The number of work items \
              returned exceeds the size limit of 20000.",
         ));
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let err = rt
-            .block_on(fetch_all(
-                &f,
-                &target(),
-                &profile(),
-                &ProjectOverlay::default(),
-            ))
-            .unwrap_err();
+        let err = try_run(&f, &target(), &profile()).unwrap_err();
         assert_eq!(err.code, ErrorCode::QueryTooLarge);
         assert!(err.message.contains("20,000") && err.message.contains("WIQL filter"));
 

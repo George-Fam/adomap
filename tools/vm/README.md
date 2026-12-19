@@ -136,6 +136,13 @@ SSL_CERT_FILE=pki/bundle.pem pwsh -NoProfile -Command \
   '$env:ADO_SEED_PAT = (Get-Content -Raw secrets/seed.pat).Trim(); ./Seed-Scenario.ps1 -ServerUrl https://192.168.122.50/DefaultCollection -ConfirmTestServer -SkipItems'
 ```
 
+A server seeded before the scenario had `areas` and `teams` (team-scoped fetch) needs them added: run it again with `-TeamSettingsOnly` from the folder holding `key-id-map.json`. It creates the missing areas and the team `Atlas Data`, sets each team's sprints and area paths (removing sprints the scenario does not list, such as the process's default iterations, from the team only), moves the mapped items to their area, and creates no work item. Not yet run on a server: check the team settings writes (`PATCH teamfieldvalues`, `PATCH teamsettings` `backlogIteration`, `POST`/`DELETE teamsettings/iterations`) on the first run.
+
+```sh
+SSL_CERT_FILE=pki/bundle.pem pwsh -NoProfile -Command \
+  '$env:ADO_SEED_PAT = (Get-Content -Raw secrets/seed.pat).Trim(); ./Seed-Scenario.ps1 -ServerUrl https://192.168.122.50/DefaultCollection -ConfirmTestServer -TeamSettingsOnly'
+```
+
 Grant `testuser` read access to the seeded project on the guest, then snapshot (`seeded`):
 
 ```powershell
@@ -183,6 +190,6 @@ Review output before sharing (custom link names and server errors can name your 
   - Task level holds Task and Bug; requirement level sorts types alphabetically.
   - `AssignedTo` accepts synthetic display names under `bypassRules` (`-SkipAssignee` was not needed).
 - **Install notes:** `/MEDIATYPE=Advanced` is rejected by SQL Server 2025 Express (`Core` works). `TfsConfig /configure` exits `100` on failure with details in `C:\ProgramData\Microsoft\Azure DevOps\Server Configuration\Logs\`. Headless PATs from `sessiontokens` are ~800-char signed tokens that work as HTTP Basic passwords like standard PATs.
-- **Options for `Seed-Scenario.ps1`:** `-ScenarioPath`, `-MapPath`, `-PatEnvVar`, `-ApiVersion` (default `7.1`), `-SkipAssignee`, `-Force`.
+- **Options for `Seed-Scenario.ps1`:** `-ScenarioPath`, `-MapPath`, `-PatEnvVar`, `-ApiVersion` (default `7.1`), `-SkipAssignee`, `-SkipItems`, `-TeamSettingsOnly`, `-Force`.
 
 </details>

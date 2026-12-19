@@ -203,9 +203,41 @@ fn check_snapshot(
     profile: &Profile,
     with_deps: bool,
 ) {
+    assert!(snap.warnings.is_empty(), "warnings: {:?}", snap.warnings);
+    check_snapshot_of(snap, profile, with_deps, None);
+}
+
+/// Whether the scenario item `it` is in one of `team`'s areas (`UNDER` with children, `=`
+/// without). Items without `area` sit in the project root.
+fn in_team_areas(sc: &Value, team: &Value, it: &Value) -> bool {
+    let area = it["area"].as_str().unwrap_or(s(&sc["project"]));
+    team["areas"].as_array().unwrap().iter().any(|a| {
+        let path = s(&a["path"]);
+        area == path || (a["includeChildren"] == true && area.starts_with(&format!("{path}\\")))
+    })
+}
+
+/// The scenario team with this name.
+fn scenario_team(sc: &Value, name: &str) -> Value {
+    sc["teams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == name)
+        .unwrap()
+        .clone()
+}
+
+/// The snapshot holds the scenario's items, iterations and dependencies, or with `team` only
+/// the items in its areas, and its sprints as the iterations. Warnings are not checked here.
+fn check_snapshot_of(
+    snap: &adomap_lib::domain::work_item::Snapshot,
+    profile: &Profile,
+    with_deps: bool,
+    team: Option<&Value>,
+) {
     let sc = scenario();
     let ids = key_ids(&sc);
-    assert!(snap.warnings.is_empty(), "warnings: {:?}", snap.warnings);
 
     let visible =
         |t: &str| profile.level_of(t).is_some() && !profile.hidden_types.iter().any(|h| h == t);
@@ -215,7 +247,9 @@ fn check_snapshot(
         .iter()
         .enumerate()
         .filter(|(_, it)| {
-            visible(s(&it["type"])) && !profile.hidden_states.iter().any(|h| h == s(&it["state"]))
+            visible(s(&it["type"]))
+                && !profile.hidden_states.iter().any(|h| h == s(&it["state"]))
+                && team.is_none_or(|t| in_team_areas(&sc, t, it))
         })
         .map(|(i, it)| (i as u32 + 1, it))
         .collect();
@@ -307,11 +341,19 @@ fn check_snapshot(
             )
         })
         .collect();
-    let expected_iterations: Vec<(String, String, Option<String>, Option<String>)> = sc
-        ["iterations"]
-        .as_array()
-        .unwrap()
-        .iter()
+    // The team's sprints in its order, else every iteration.
+    let all = sc["iterations"].as_array().unwrap();
+    let chosen: Vec<&Value> = match team {
+        None => all.iter().collect(),
+        Some(t) => t["iterations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| all.iter().find(|i| i["path"] == *p).unwrap())
+            .collect(),
+    };
+    let expected_iterations: Vec<(String, String, Option<String>, Option<String>)> = chosen
+        .into_iter()
         .map(|i| {
             let path = s(&i["path"]).to_string();
             let name = path.rsplit('\\').next().unwrap().to_string();
@@ -327,6 +369,8 @@ fn check_snapshot(
 
     let mut deps = snap.dependencies.clone();
     deps.sort_by_key(|d| (d.predecessor, d.successor));
+    // Links between two fetched items only.
+    let fetched = |id: &u32| expected.iter().any(|(e, _)| e == id);
     let mut expected_deps: Vec<Dependency> = if with_deps {
         sc["dependencies"]
             .as_array()
@@ -336,6 +380,7 @@ fn check_snapshot(
                 predecessor: ids[s(&d["predecessor"])],
                 successor: ids[s(&d["successor"])],
             })
+            .filter(|d| fetched(&d.predecessor) && fetched(&d.successor))
             .collect()
     } else {
         Vec::new()
@@ -389,6 +434,76 @@ async fn plain_http_detect_then_fetch_is_read_only() {
     assert!(snap.items.iter().any(|i| i.blocked_reason.is_some()));
     assert!(snap.items.iter().any(|i| i.external_owner.is_some()));
     assert!(snap.items.iter().any(|i| i.closed.is_some()));
+    check_read_only(&mock);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn team_scoped_fetch_and_fallback() {
+    let mock = mock(Options::default()).await;
+    let default_team = settings(&mock);
+    let auth = pat_auth(&default_team, PAT);
+    let profile = detect(&default_team, auth.as_ref()).await.profile;
+    let sc = scenario();
+    let fetch = |target: Target| {
+        let (profile, auth) = (profile.clone(), auth.as_ref());
+        async move {
+            AzureDevOpsSource
+                .fetch_all(&target, &profile, &ProjectOverlay::default(), auth)
+                .await
+                .unwrap_or_else(|e| panic!("fetch: {e}"))
+        }
+    };
+    let team_requests = |prefix: &str| {
+        mock.requests()
+            .iter()
+            .filter(|r| r.path_and_query.starts_with(prefix))
+            .map(|r| r.path_and_query.split('?').next().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let project_path = format!("/{}/{}", s(&sc["collection"]), s(&sc["project"]));
+    let settings_of = |team: &str| format!("{project_path}/{team}/_apis/work/teamsettings/");
+
+    // The default team: the project route, every item and iteration (as before teams).
+    let all = fetch(default_team.clone()).await;
+    check_snapshot(&all, &profile, true);
+    assert_eq!(
+        team_requests(&format!("{project_path}/_apis/work/teamsettings/")).len(),
+        2
+    );
+
+    // Another team: its areas and its sprints only.
+    let name = s(&sc["teams"][1]["name"]).to_string();
+    let team = scenario_team(&sc, &name);
+    let snap = fetch(Target {
+        team: name.clone(),
+        ..default_team.clone()
+    })
+    .await;
+    assert!(snap.warnings.is_empty(), "warnings: {:?}", snap.warnings);
+    check_snapshot_of(&snap, &profile, true, Some(&team));
+    assert!(!snap.items.is_empty() && snap.items.len() < all.items.len());
+    assert!(snap.iterations.len() < all.iterations.len());
+    let encoded = name.replace(' ', "%20");
+    assert_eq!(
+        team_requests(&settings_of(&encoded)),
+        vec![
+            format!("{}teamfieldvalues", settings_of(&encoded)),
+            format!("{}iterations", settings_of(&encoded)),
+        ]
+    );
+
+    // A team the server does not know (404): the project scope, with a warning for each part.
+    let snap = fetch(Target {
+        team: "No Such Team".into(),
+        ..default_team.clone()
+    })
+    .await;
+    assert_eq!(snap.warnings.len(), 2, "warnings: {:?}", snap.warnings);
+    assert!(snap
+        .warnings
+        .iter()
+        .all(|w| w.contains("team No Such Team")));
+    check_snapshot_of(&snap, &profile, true, None);
     check_read_only(&mock);
 }
 

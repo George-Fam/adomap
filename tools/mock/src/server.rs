@@ -31,6 +31,9 @@ struct Scenario {
     other_processes: Vec<OtherProcess>,
     #[serde(default)]
     iterations: Vec<Iteration>,
+    /// Team settings of the project's teams. Optional: see `Scenario::team_settings`.
+    #[serde(default)]
+    teams: Vec<TeamSettings>,
     items: Vec<Item>,
     #[serde(default)]
     dependencies: Vec<Dependency>,
@@ -132,6 +135,50 @@ struct Iteration {
 }
 
 #[derive(Debug, Deserialize)]
+struct TeamSettings {
+    name: String,
+    /// Iteration paths, in the order served.
+    iterations: Vec<String>,
+    areas: Vec<TeamArea>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct TeamArea {
+    path: String,
+    #[serde(rename = "includeChildren")]
+    include_children: bool,
+}
+
+impl Scenario {
+    /// (iteration paths, areas) of a team of the project, by name (any case). A team the
+    /// scenario gives no settings has every iteration and the project root with its children.
+    fn team_settings(&self, name: &str) -> (Vec<&str>, Vec<TeamArea>) {
+        match self
+            .teams
+            .iter()
+            .find(|t| t.name.eq_ignore_ascii_case(name))
+        {
+            Some(t) => (
+                t.iterations.iter().map(String::as_str).collect(),
+                t.areas.clone(),
+            ),
+            None => (
+                self.iterations.iter().map(|i| i.path.as_str()).collect(),
+                vec![TeamArea {
+                    path: self.project.clone(),
+                    include_children: true,
+                }],
+            ),
+        }
+    }
+
+    /// An item's area path: its `area`, else the project root.
+    fn area_of<'a>(&'a self, it: &'a Item) -> &'a str {
+        it.area.as_deref().unwrap_or(&self.project)
+    }
+}
+
+#[derive(Debug, Deserialize)]
 struct Item {
     key: String,
     #[serde(rename = "type")]
@@ -141,6 +188,8 @@ struct Item {
     #[serde(default)]
     parent: Option<String>,
     iteration: String,
+    #[serde(default)]
+    area: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
     #[serde(default)]
@@ -171,6 +220,7 @@ struct Dependency {
     successor: String,
 }
 
+const AREA_PATH: &str = "System.AreaPath";
 const STORY_POINTS: &str = "Microsoft.VSTS.Scheduling.StoryPoints";
 const PRIORITY: &str = "Microsoft.VSTS.Common.Priority";
 // Where the scenario's optional item values are stored (see tools/scenario/README.md).
@@ -218,7 +268,7 @@ fn projects(sc: &Scenario) -> Vec<MockProject> {
         name: sc.project.clone(),
         process_id: sc.process.id.clone(),
         process_name: sc.process.name.clone(),
-        teams: vec![(GUID_TEAM.into(), sc.team.clone())],
+        teams: scenario_teams(sc),
     }];
     for (i, p) in sc.other_projects.iter().enumerate() {
         let (process_id, process_name) = if p.process == sc.process.name {
@@ -243,6 +293,16 @@ fn projects(sc: &Scenario) -> Vec<MockProject> {
             process_name,
             teams,
         });
+    }
+    out
+}
+
+/// The scenario project's teams: `team` (fixed GUID), then the other teams of `teams`.
+fn scenario_teams(sc: &Scenario) -> Vec<(String, String)> {
+    let others = sc.teams.iter().filter(|t| t.name != sc.team);
+    let mut out = vec![(GUID_TEAM.to_string(), sc.team.clone())];
+    for (j, t) in others.enumerate() {
+        out.push((synthetic_guid(2, 0, j + 1), t.name.clone()));
     }
     out
 }
@@ -575,9 +635,18 @@ fn route(
     if prefix.len() >= 2 && !prefix[1].eq_ignore_ascii_case(&sc.project) {
         return not_found();
     }
-    if prefix.len() == 3 && !prefix[2].eq_ignore_ascii_case(&sc.team) {
-        return not_found();
-    }
+    // A team of the scenario project; the project route stands for its default team.
+    let team = match prefix.get(2) {
+        None => sc.team.as_str(),
+        Some(t) => match sh.projects[0]
+            .teams
+            .iter()
+            .find(|(_, n)| n.eq_ignore_ascii_case(t))
+        {
+            Some((_, n)) => n.as_str(),
+            None => return not_found(),
+        },
+    };
     let is_post = *method == Method::POST;
     let list = |v: Vec<Value>| respond(StatusCode::OK, json!({ "count": v.len(), "value": v }));
 
@@ -644,6 +713,40 @@ fn route(
         }
         (["work", "backlogconfiguration"], false) if prefix.len() >= 2 => {
             respond(StatusCode::OK, backlog_config(sc))
+        }
+        // UNVERIFIED: the routes without a team segment answering for the default team, and
+        // the response shapes (from Microsoft's REST reference; `timeFrame` and `url` left out).
+        (["work", "teamsettings", "iterations"], false) if prefix.len() >= 2 => {
+            let (paths, _) = sc.team_settings(team);
+            list(
+                paths
+                    .iter()
+                    .filter_map(|p| sc.iterations.iter().position(|i| i.path == *p))
+                    .map(|n| {
+                        let it = &sc.iterations[n];
+                        let name = it.path.rsplit('\\').next().unwrap_or(&it.path);
+                        json!({
+                            "id": synthetic_guid(3, 0, n + 1), "name": name, "path": it.path,
+                            "attributes": { "startDate": it.start, "finishDate": it.finish },
+                        })
+                    })
+                    .collect(),
+            )
+        }
+        (["work", "teamsettings", "teamfieldvalues"], false) if prefix.len() >= 2 => {
+            let (_, areas) = sc.team_settings(team);
+            let values: Vec<Value> = areas
+                .iter()
+                .map(|a| json!({ "value": a.path, "includeChildren": a.include_children }))
+                .collect();
+            respond(
+                StatusCode::OK,
+                json!({
+                    "field": { "referenceName": AREA_PATH },
+                    "defaultValue": areas.first().map(|a| a.path.clone()),
+                    "values": values,
+                }),
+            )
         }
         (["wit", "workitemrelationtypes"], false) => {
             let links = sc.process.link_types.iter().map(|l| {
@@ -880,6 +983,81 @@ fn type_filter(query: &str) -> Option<BTreeSet<String>> {
     )
 }
 
+/// `s` split on `sep` (lowercase, any case in `s`) outside string literals and parentheses.
+fn split_top<'a>(s: &'a str, sep: &str) -> Vec<&'a str> {
+    let lower = s.to_ascii_lowercase();
+    let (mut out, mut start, mut depth, mut quoted) = (Vec::new(), 0, 0i32, false);
+    let mut i = 0;
+    while i < s.len() {
+        match s.as_bytes()[i] {
+            b'\'' => quoted = !quoted,
+            b'(' if !quoted => depth += 1,
+            b')' if !quoted => depth -= 1,
+            _ if !quoted && depth == 0 && lower[i..].starts_with(sep) => {
+                out.push(&s[start..i]);
+                i += sep.len();
+                start = i;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out.push(&s[start..]);
+    out
+}
+
+/// One `[System.AreaPath] UNDER 'x'` or `= 'x'` condition.
+struct AreaCondition {
+    under: bool,
+    path: String,
+}
+
+impl AreaCondition {
+    fn matches(&self, area: &str) -> bool {
+        let (area, path) = (area.to_ascii_lowercase(), self.path.to_ascii_lowercase());
+        area == path || (self.under && area.starts_with(&format!("{path}\\")))
+    }
+}
+
+/// The area conditions of the query: one list per `AND` term naming `[System.AreaPath]`, an
+/// item passing a term when it matches any of the term's `OR`ed conditions. Only the shapes
+/// the app writes (`UNDER` and `=` with one literal) are read.
+fn area_filter(query: &str) -> Vec<Vec<AreaCondition>> {
+    let field = format!("[{}]", AREA_PATH.to_ascii_lowercase());
+    let Some(at) = query.to_ascii_lowercase().find(" where ") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for term in split_top(&query[at + 7..], " and ") {
+        let mut term = term.trim();
+        while term.starts_with('(') && term.ends_with(')') {
+            term = term[1..term.len() - 1].trim();
+        }
+        if !term.to_ascii_lowercase().contains(&field) {
+            continue;
+        }
+        let any: Vec<AreaCondition> = split_top(term, " or ")
+            .into_iter()
+            .filter_map(|c| {
+                let rest = c.trim().get(field.len()..)?.trim_start();
+                let (under, literal) = if rest.to_ascii_lowercase().starts_with("under ") {
+                    (true, &rest[6..])
+                } else {
+                    (false, rest.strip_prefix('=')?)
+                };
+                let literal = literal.trim().strip_prefix('\'')?.strip_suffix('\'')?;
+                Some(AreaCondition {
+                    under,
+                    path: literal.replace("''", "'"),
+                })
+            })
+            .collect();
+        out.push(any);
+    }
+    out
+}
+
 fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
     let Some(query) = serde_json::from_slice::<Value>(body)
         .ok()
@@ -888,10 +1066,13 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
         return error(StatusCode::BAD_REQUEST, "BadRequest", "Missing query.");
     };
     let filter = type_filter(&query);
+    let areas = area_filter(&query);
     let in_set = |idx: usize| {
-        filter
-            .as_ref()
-            .is_none_or(|f| f.contains(&sh.sc.items[idx].kind))
+        let it = &sh.sc.items[idx];
+        filter.as_ref().is_none_or(|f| f.contains(&it.kind))
+            && areas
+                .iter()
+                .all(|any| any.iter().any(|c| c.matches(sh.sc.area_of(it))))
     };
     let selected: Vec<usize> = (0..sh.sc.items.len()).filter(|i| in_set(*i)).collect();
     let id = |i: usize| i as u32 + 1;
@@ -1018,6 +1199,7 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
         f.insert("System.WorkItemType".into(), json!(it.kind));
         f.insert("System.State".into(), json!(it.state));
         f.insert("System.IterationPath".into(), json!(it.iteration));
+        f.insert(AREA_PATH.into(), json!(sh.sc.area_of(it)));
         if !it.tags.is_empty() {
             f.insert("System.Tags".into(), json!(it.tags.join("; ")));
         }

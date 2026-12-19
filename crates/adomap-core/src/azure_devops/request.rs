@@ -924,6 +924,18 @@ mod tests {
             assert!(!ok("POST", &format!("{base}/_apis/{res}")), "{res}");
             assert!(!ok("PATCH", &format!("{base}/_apis/{res}")), "{res}");
         }
+        // Team settings (`fetch`): a team's, or the default team's without a team segment.
+        for res in [
+            "My%20Project/Team%20A/_apis/work/teamsettings/iterations",
+            "My%20Project/Team%20A/_apis/work/teamsettings/teamfieldvalues",
+            "My%20Project/_apis/work/teamsettings/iterations?api-version=7.1",
+            "My%20Project/_apis/work/teamsettings/teamfieldvalues",
+        ] {
+            assert!(ok("GET", &format!("{base}/{res}")), "{res}");
+            for m in ["POST", "PATCH", "DELETE"] {
+                assert!(!ok(m, &format!("{base}/{res}")), "{m} {res}");
+            }
+        }
         assert!(ok("GET", &format!("{base}/My%20Project/_apis/wit/fields")));
         assert!(ok("OPTIONS", &format!("{base}/_apis/")));
         assert!(ok(

@@ -92,6 +92,7 @@ export interface HostContext {
  *
  * The team is not read here: `getTeamContext()` throws in a hub, and discovery in the wasm
  * bridge already takes the project's default team from REST (`projects/{id}` `defaultTeam`).
+ * The fetch uses the default team too: its team settings routes without a team segment.
  */
 export async function connectHost(sdk: ExtSdk): Promise<HostContext> {
   await sdk.init({ loaded: false, applyTheme: true });

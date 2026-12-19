@@ -150,7 +150,8 @@ pub struct ProjectEntry {
     pub id: String,
     /// Display name, also the project's URL segment.
     pub name: String,
-    /// Team whose backlog configuration detection reads. Empty: the project's default team.
+    /// Team whose backlog configuration detection reads, and whose area paths and sprints a
+    /// refresh fetches. Empty: the project's default team.
     #[serde(default)]
     pub team: String,
     /// Process profile pinned on this project. `None`: see `resolve_profile`.
