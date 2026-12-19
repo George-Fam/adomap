@@ -62,7 +62,7 @@ export function renderAttention(container: HTMLElement, ctx: ViewContext, action
     let sum = 0;
     for (const r of results) {
       if (r.off !== null) continue;
-      const hits = r.hits.filter((h) => isShown(h.card, h.id));
+      const hits = r.hits.filter((hit) => isShown(hit.card, hit.id));
       sum += hits.length;
       const section = h('section', { class: 'att-group' });
       section.id = `att-${r.key}`;

@@ -476,7 +476,7 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
   );
 
   // Drag the background to pan (scrolls the board).
-  dragToPan(viewport, board, {
+  const stopPan = dragToPan(viewport, board, {
     activeClass: 'is-dragging',
     ignore: 'button',
     threshold: DRAG_THRESHOLD,
@@ -542,6 +542,7 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
     destroy() {
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
+      stopPan();
     },
   };
 }
