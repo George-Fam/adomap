@@ -22,8 +22,7 @@ import {
   type GetToken,
   type WasmBridge,
 } from './bridge';
-import type { CollectionDefaults } from './profileRules';
-import { createProfileStore, type ProfileMeta, type ProfileView } from './profileStore';
+import { createProfileStore, type CollectionDefaults, type ProfileMeta, type ProfileView } from './profileStore';
 import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry } from '../domain/settings';
 import { redact, withTimeout } from './safety';
 import {
@@ -161,7 +160,6 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     { id: host.projectId, name: host.projectName },
     projectProcess,
     () => ({ saved_by: host.userName, saved_at: Math.floor(now() / 1000) }),
-    bridge,
   );
   const getToken: GetToken = () => sdk.getAccessToken();
 

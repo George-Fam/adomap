@@ -1,8 +1,7 @@
 // End to end for the web extension: the built wasm bridge, the extension client and the fake SDK
 // host of `testing.ts`, against a running `adomap-mock` that accepts the host's Bearer token.
-// Also the extension client's tests (`extClient.suite.ts`), which need the bridge's profile rules
-// but no server. Run it with `scripts/e2e-ext.sh`, which builds the wasm package and the mock and
-// sets ADOMAP_E2E_PKG and ADOMAP_E2E_MOCK_BIN. Without them it is skipped. Expected values come from
+// Run it with `scripts/e2e-ext.sh`, which builds the wasm package and the mock and sets
+// ADOMAP_E2E_PKG and ADOMAP_E2E_MOCK_BIN. Without them it is skipped. Expected values come from
 // the scenario file, not retyped. No new dependency: Node's own modules, loaded at run time.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import scenarioText from '../../tools/scenario/scenario.json?raw';
@@ -12,7 +11,6 @@ import type { Snapshot } from '../api/generated/Snapshot';
 import type { WasmBridge } from './bridge';
 import { profileNotice, projectsUsing } from '../domain/settings';
 import { createExtClient } from './extClient';
-import { extClientTests } from './extClient.suite';
 import { LEGACY_COLLECTION, PROFILES_COLLECTION } from './profileStore';
 import { connectHost, SERVICE, type ExtDocument, type IExtensionDataService } from './sdk';
 import { fakeSdk, TOKEN } from './testing';
@@ -71,28 +69,6 @@ interface Scenario {
   dependencies: { predecessor: string; successor: string }[];
 }
 const sc = JSON.parse(scenarioText) as Scenario;
-
-let glue: Promise<WasmBridge> | undefined;
-/** The built wasm bridge, loaded once, as in the hub: WebAssembly.instantiate on the bytes. */
-function loadGlue(): Promise<WasmBridge> {
-  glue ??= (async () => {
-    const node = await nodeApis();
-    const g = (await import(/* @vite-ignore */ node.pathToFileURL(`${PKG}/adomap_wasm.js`).href)) as WasmBridge & {
-      default(o: { module_or_path: BufferSource }): Promise<unknown>;
-    };
-    await g.default({ module_or_path: node.readFileSync(`${PKG}/adomap_wasm_bg.wasm`) });
-    return g;
-  })();
-  return glue;
-}
-
-describe.skipIf(!PKG)('extension client with the profile rules of the wasm bridge', () => {
-  let rules: WasmBridge;
-  beforeAll(async () => {
-    rules = await loadGlue();
-  }, 30_000);
-  extClientTests(() => rules);
-});
 /** The mock gives `items[i]` the id `i + 1`. */
 /** A WIQL filter as 0.3 stored it in the profile. The mock ignores filters; the core checks it. */
 const FILTER_V1 = "[Synthetic.Field] <> 'x'";
@@ -168,7 +144,12 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
 
   beforeAll(async () => {
     const node = await nodeApis();
-    bridge = await loadGlue();
+    const glue = (await import(/* @vite-ignore */ node.pathToFileURL(`${PKG}/adomap_wasm.js`).href)) as WasmBridge & {
+      default(o: { module_or_path: BufferSource }): Promise<unknown>;
+    };
+    // As in the hub: WebAssembly.instantiate on the bytes.
+    await glue.default({ module_or_path: node.readFileSync(`${PKG}/adomap_wasm_bg.wasm`) });
+    bridge = glue;
 
     const child = node.spawn(MOCK_BIN!, ['--bearer', TOKEN, '--print-requests', '--port', '0'], {
       stdio: ['ignore', 'pipe', 'inherit'],

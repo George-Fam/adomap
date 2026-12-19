@@ -178,56 +178,6 @@ pub fn validate_profile(profile_json: String) -> Result<(), JsValue> {
     api::validate_profile(&profile_json).map_err(JsValue::from)
 }
 
-/// The profile each project of `settings_json` uses, as on the desktop (`resolve_profile`).
-/// `saved_json`: `{ ids, any }`, the saved profile ids. Throws `AppError` JSON.
-#[wasm_bindgen]
-pub fn resolve_profiles(settings_json: String, saved_json: String) -> Result<String, JsValue> {
-    api::resolve_profiles(&settings_json, &saved_json).map_err(JsValue::from)
-}
-
-/// The pin and process decided before a profile save (`profile_rules::prepare_save`).
-#[wasm_bindgen]
-pub fn prepare_save(
-    settings_json: String,
-    project_id: String,
-    profile_json: String,
-    saved_json: String,
-) -> Result<String, JsValue> {
-    api::prepare_save(&settings_json, &project_id, &profile_json, &saved_json)
-        .map_err(JsValue::from)
-}
-
-/// The defaults after a profile save (`profile_rules::fill_defaults`); `null` if unchanged.
-#[wasm_bindgen]
-pub fn fill_defaults(
-    settings_json: String,
-    profile_id: String,
-    template: String,
-    saved_json: String,
-) -> Result<String, JsValue> {
-    api::fill_defaults(&settings_json, &profile_id, &template, &saved_json).map_err(JsValue::from)
-}
-
-/// The profiles that take their project's learnt process (`profile_rules::adopt_profiles`).
-#[wasm_bindgen]
-pub fn adopt_profiles(
-    settings_json: String,
-    profiles_json: String,
-    saved_json: String,
-) -> Result<String, JsValue> {
-    api::adopt_profiles(&settings_json, &profiles_json, &saved_json).map_err(JsValue::from)
-}
-
-/// Throws `AppError` JSON if the profile is in use or a default (`profile_rules::check_delete`).
-#[wasm_bindgen]
-pub fn check_delete(
-    settings_json: String,
-    profile_id: String,
-    saved_json: String,
-) -> Result<(), JsValue> {
-    api::check_delete(&settings_json, &profile_id, &saved_json).map_err(JsValue::from)
-}
-
 /// Detects the process of the active project of `settings_json` (a `Settings`). Resolves to
 /// `Detection` JSON (profile and notes); rejects with `AppError` JSON.
 #[wasm_bindgen(unchecked_return_type = "string")]

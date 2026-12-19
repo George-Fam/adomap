@@ -134,3 +134,150 @@ pub fn check_delete(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use serde::Deserialize;
+    use serde_json::{json, Value};
+
+    use super::*;
+    use crate::domain::settings::ProjectOverlay;
+
+    #[derive(Deserialize)]
+    struct Defaults {
+        default_profile_id: Option<String>,
+        process_defaults: BTreeMap<String, String>,
+    }
+
+    #[derive(Deserialize)]
+    struct RuleProject {
+        id: String,
+        profile_id: Option<String>,
+        process_template_id: String,
+    }
+
+    #[derive(Deserialize)]
+    struct RuleProfile {
+        id: String,
+        process_template_id: String,
+    }
+
+    /// A case of `testdata/profile-rules.json`.
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        rule: String,
+        defaults: Defaults,
+        #[serde(default)]
+        projects: Vec<RuleProject>,
+        saved: Vec<String>,
+        #[serde(default)]
+        any: bool,
+        profile: Option<RuleProfile>,
+        profile_id: Option<String>,
+        template: Option<String>,
+        #[serde(default)]
+        profiles: Vec<RuleProfile>,
+        #[serde(default)]
+        migrated: Vec<String>,
+        expected: Value,
+    }
+
+    fn settings(case: &Case) -> Settings {
+        Settings {
+            projects: case
+                .projects
+                .iter()
+                .map(|p| ProjectEntry {
+                    id: p.id.clone(),
+                    name: p.id.clone(),
+                    team: String::new(),
+                    profile_id: p.profile_id.clone(),
+                    process_template_id: p.process_template_id.clone(),
+                    overlay: ProjectOverlay::default(),
+                })
+                .collect(),
+            process_defaults: case.defaults.process_defaults.clone(),
+            default_profile_id: case.defaults.default_profile_id.clone(),
+            ..Settings::default()
+        }
+    }
+
+    /// A built-in preset with the id and process of `p`: the rules read nothing else.
+    fn profile(p: &RuleProfile) -> Profile {
+        Profile {
+            id: p.id.clone(),
+            process_template_id: p.process_template_id.clone(),
+            ..crate::presets::builtin()[0].clone()
+        }
+    }
+
+    fn run(case: &Case) -> Value {
+        let mut s = settings(case);
+        let exists = |id: &str| case.any || case.saved.iter().any(|x| x == id);
+        match case.rule.as_str() {
+            "resolve" => s
+                .projects
+                .iter()
+                .map(|p| match resolve_profile(&s, p, exists) {
+                    Some(r) => json!({ "profile_id": r.profile_id, "source": r.source }),
+                    None => Value::Null,
+                })
+                .collect(),
+            "prepare_save" => {
+                let mut p = profile(case.profile.as_ref().unwrap());
+                let pin = prepare_save(&s, &s.projects[0], &mut p, exists);
+                json!({ "pin": pin, "process_template_id": p.process_template_id })
+            }
+            "fill_defaults" => {
+                let id = case.profile_id.as_deref().unwrap();
+                if fill_defaults(&mut s, id, case.template.as_deref().unwrap(), exists) {
+                    json!({
+                        "default_profile_id": s.default_profile_id,
+                        "process_defaults": s.process_defaults,
+                    })
+                } else {
+                    Value::Null
+                }
+            }
+            "adopt" => {
+                let profiles: Vec<Profile> = case.profiles.iter().map(profile).collect();
+                let adopted = adopt_profiles(&mut s, &profiles, &case.migrated, exists);
+                let adopted: Vec<Value> = adopted
+                    .iter()
+                    .map(|p| json!({ "id": p.id, "process_template_id": p.process_template_id }))
+                    .collect();
+                json!({ "process_defaults": s.process_defaults, "adopted": adopted })
+            }
+            "delete" => {
+                let id = case.profile_id.as_deref().unwrap();
+                let refused = match check_delete(&s, id, exists) {
+                    Ok(()) => false,
+                    Err(e) => {
+                        assert_eq!(
+                            (e.code, e.message.as_str()),
+                            (ErrorCode::InvalidInput, IN_USE)
+                        );
+                        true
+                    }
+                };
+                json!({ "refused": refused })
+            }
+            other => panic!("unknown rule {other}"),
+        }
+    }
+
+    #[test]
+    fn shared_cases() {
+        // Shared with the extension's rules (src/domain/profileRules.ts).
+        let file: Value =
+            serde_json::from_str(include_str!("../../testdata/profile-rules.json")).unwrap();
+        let cases: Vec<Case> = serde_json::from_value(file["cases"].clone()).unwrap();
+        assert!(!cases.is_empty());
+        for case in &cases {
+            assert_eq!(run(case), case.expected, "{}", case.name);
+        }
+    }
+}
