@@ -61,11 +61,18 @@ import {
   velocities,
   type Summary as SprintSummary,
 } from '../../src/domain/sprintReview';
+import { burndown } from '../../src/views/sprint/pace/burndown';
+import { criticalPath as criticalPathChart } from '../../src/views/sprint/pace/critical-path';
+import { aging, cycleTime } from '../../src/views/sprint/pace/cycle-time';
+import { forecast as forecastChart } from '../../src/views/sprint/pace/forecast';
+import type { PaceChart, PaceContext } from '../../src/views/sprint/pace/types';
+import { velocity } from '../../src/views/sprint/pace/velocity';
 import { linkedIds } from '../../src/views/waves/layout';
 import { scheduleWaves, type WaveCapUnit } from '../../src/views/waves/schedule';
 import { z } from 'zod';
 import { ToolError, type SnapshotDoc } from './cli';
 import { brief, buildContext, capped, cardOf, columnName, lineage, ref, type Context } from './context';
+import { renderCharts, WIDTH, type Theme } from './render';
 
 type Args = Record<string, unknown>;
 
@@ -88,6 +95,8 @@ export interface Tool {
   /** Arguments, a strict zod object: the SDK validates them and lists them as JSON Schema. */
   inputSchema: z.ZodObject;
   run(ctx: Context, args: Args, env: ToolEnv): unknown;
+  /** Pace tools: the Pace panel's charts of the answer, drawn when `image` is true. */
+  charts?(ctx: Context, args: Args): { charts: PaceChart[]; input: PaceInput; workingOnly: boolean };
 }
 
 const REFRESH_NOTE =
@@ -875,6 +884,21 @@ function sprintOf(input: PaceInput): object | null {
   return sprintOut(input.model.columns[input.sprint]);
 }
 
+/** The pace tools' arguments: their own, the sprint, and the image ones. */
+function paceSchema(props: z.ZodRawShape): z.ZodObject {
+  return schema({
+    sprint: sprintArg,
+    ...props,
+    image: optBool('Also return the chart as a PNG image, drawn as the app draws it (default false).'),
+    theme: z.enum(['light', 'dark']).optional().describe('Colours of the image (default light).'),
+    width: z
+      .number()
+      .int()
+      .optional()
+      .describe(`Width of the image in px (default ${WIDTH.default}; ${WIDTH.min} to ${WIDTH.max}).`),
+  });
+}
+
 const sprintArg = optStr(
   'Sprint name or iteration path (any case). Default: the current sprint, else the last started.',
 );
@@ -886,12 +910,16 @@ const getSprintBurndown: Tool = {
     'split into ready, in progress and blocked or waiting (blocked state, or an open predecessor), against the ideal ' +
     'line; non-working days of the team, and what each day completed, added or newly blocked. ' +
     `days_mode "working" leaves the non-working days out of the axis. ${PACE_NOTE}`,
-  inputSchema: schema({
-    sprint: sprintArg,
+  inputSchema: paceSchema({
     days_mode: z
       .enum(['all', 'working'])
       .optional()
       .describe('"all" (default): every day; "working": the team\'s working days only.'),
+  }),
+  charts: (ctx, args) => ({
+    charts: [burndown],
+    input: paceArg(ctx, args),
+    workingOnly: str(args, 'days_mode') === 'working',
   }),
   async run(ctx, args, env) {
     const mode = str(args, 'days_mode') ?? 'all';
@@ -955,8 +983,7 @@ const getVelocity: Tool = {
     'Velocity as in the Pace panel: story points (or items, without a points field) done in each of the last ' +
     'finished sprints, the running sprint so far, and the average of the last 3 sprints finished before the ' +
     `selected one (the Sprint view's plan line). ${REFRESH_NOTE}`,
-  inputSchema: schema({
-    sprint: sprintArg,
+  inputSchema: paceSchema({
     last: z
       .number()
       .int()
@@ -965,6 +992,7 @@ const getVelocity: Tool = {
       .optional()
       .describe(`Finished sprints to list (default ${VELOCITY_SPRINTS}).`),
   }),
+  charts: (ctx, args) => ({ charts: [velocity], input: paceArg(ctx, args), workingOnly: false }),
   run(ctx, args) {
     const last = int(args, 'last', VELOCITY_SPRINTS, 1, 50);
     const input = paceArg(ctx, args);
@@ -992,7 +1020,8 @@ const getForecast: Tool = {
     'Full burndown and forecast as in the Pace panel: remaining story points of the whole backlog at the start of ' +
     'each of the last finished sprints and now, then a Monte Carlo forecast over their velocities (fixed seed, so ' +
     `the same data gives the same answer): the sprint and date by which it is 50% and 85% likely done. ${PACE_NOTE}`,
-  inputSchema: schema({ sprint: sprintArg }),
+  inputSchema: paceSchema({}),
+  charts: (ctx, args) => ({ charts: [forecastChart], input: paceArg(ctx, args), workingOnly: false }),
   async run(ctx, args, env) {
     const input = paceArg(ctx, args);
     const plan = forecastPlan(input);
@@ -1051,7 +1080,8 @@ const getCycleTime: Tool = {
     `with their cycle time (activated to closed), its ${CYCLE_PERCENT}th percentile and median, and the items in ` +
     'progress with their age, flagged when above that percentile. In working days with a team calendar, else in ' +
     `days. ${REFRESH_NOTE}`,
-  inputSchema: schema({ sprint: sprintArg, limit: limitProp('items per list', 50) }),
+  inputSchema: paceSchema({ limit: limitProp('items per list', 50) }),
+  charts: (ctx, args) => ({ charts: [cycleTime, aging], input: paceArg(ctx, args), workingOnly: false }),
   run(ctx, args) {
     const limit = int(args, 'limit', 50);
     const input = paceArg(ctx, args);
@@ -1116,7 +1146,8 @@ const getCriticalPath: Tool = {
     'Critical path as in the Pace panel: the longest chain of open, linked items of a sprint (most story points), ' +
     "each item's estimate in days (the team's median cycle time; without one, by the pace of recent sprints), the " +
     `days left in the sprint, and a verdict: on track, at risk or late. ${REFRESH_NOTE}`,
-  inputSchema: schema({ sprint: sprintArg }),
+  inputSchema: paceSchema({}),
+  charts: (ctx, args) => ({ charts: [criticalPathChart], input: paceArg(ctx, args), workingOnly: false }),
   run(ctx, args) {
     const input = paceArg(ctx, args);
     const cp = criticalPath(input);
@@ -1176,4 +1207,38 @@ export async function runTool(tool: Tool, doc: SnapshotDoc, args: Args, env: Too
     levels: { group: level(ctx.model.groupLevel), card: level(ctx.model.cardLevel) },
     ...result,
   };
+}
+
+/** A PNG image as an MCP content item. */
+export interface ImageContent {
+  type: 'image';
+  data: string;
+  mimeType: 'image/png';
+}
+
+/**
+ * The images of a pace tool's charts when `image` is true, drawn by the Pace panel's own chart code
+ * with the same data (`env.history` answers each request once per call). None for other tools.
+ */
+export async function toolImages(tool: Tool, doc: SnapshotDoc, args: Args, env: ToolEnv): Promise<ImageContent[]> {
+  if (!tool.charts || !bool(args, 'image', false)) return [];
+  const theme = (str(args, 'theme') ?? 'light') as Theme;
+  if (theme !== 'light' && theme !== 'dark') throw new ToolError('theme must be light or dark.');
+  const width = int(args, 'width', WIDTH.default, 1, 100_000);
+  const ctx = buildContext(doc, levelOptions(doc.profile, args));
+  const { charts, input, workingOnly } = tool.charts(ctx, args);
+  const sprint = input.model.columns[input.sprint]?.name ?? '';
+  const pace: PaceContext = {
+    view: { ...ctx, profile: input.profile, calendar: input.calendar },
+    sprint: input.sprint,
+    usePoints: input.usePoints,
+    visible: input.visible,
+    selectSprint: () => undefined,
+    actions: { select: () => undefined, openItem: () => undefined },
+    history: (req) => env.history(req).catch((e: unknown) => ({ code: 'unexpected', message: String(e) }) as const),
+  };
+  const subtitle = `${doc.project.name} · ${sprint} · as of ${ctx.asOf.slice(0, 10)}`;
+  const jobs = charts.map((chart) => ({ chart, ctx: pace, workingOnly, subtitle }));
+  const pngs = await renderCharts(jobs, width, theme);
+  return pngs.map((p) => ({ type: 'image', data: Buffer.from(p.data).toString('base64'), mimeType: 'image/png' }));
 }

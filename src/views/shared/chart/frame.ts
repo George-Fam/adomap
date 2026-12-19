@@ -31,6 +31,11 @@ export interface ChartOptions {
   table?: TableData;
   /** More controls or notes for the header, before the "Show table" toggle (a view switch, say). */
   controls?: readonly HTMLElement[];
+  /**
+   * A fixed outer width in px, for drawing without a page layout (the MCP server's images): no
+   * ResizeObserver then. Absent: the width of the container, followed as it changes.
+   */
+  width?: number;
   /** Draws the marks into `plot.g`. Runs again, on an emptied group, whenever the width changes. */
   draw(plot: Plot): void;
 }
@@ -45,7 +50,7 @@ const MARGIN: Margin = { top: 22, right: 12, bottom: 30, left: 36 };
 
 /**
  * Mounts a chart in `host`: legend, "Show table" toggle, an SVG that follows the width of its
- * container (ResizeObserver) and the table fallback. The SVG is a labelled group whose marks are
+ * container (ResizeObserver; or has `opts.width`) and the table fallback. The SVG is a labelled group whose marks are
  * focusable; colours come from CSS variables, so a theme change needs no redraw.
  */
 export function mountChart(host: HTMLElement, opts: ChartOptions): ChartHandle {
@@ -92,7 +97,7 @@ export function mountChart(host: HTMLElement, opts: ChartOptions): ChartHandle {
 
   let width = 0;
   function paint(): void {
-    const w = stage.clientWidth;
+    const w = opts.width ?? stage.clientWidth;
     if (w <= 0) return;
     width = w;
     tooltip.hide();
@@ -110,16 +115,19 @@ export function mountChart(host: HTMLElement, opts: ChartOptions): ChartHandle {
     });
   }
 
-  const observer = new ResizeObserver(() => {
-    if (stage.clientWidth !== width) paint();
-  });
-  observer.observe(stage);
+  let observer: ResizeObserver | null = null;
+  if (opts.width === undefined) {
+    observer = new ResizeObserver(() => {
+      if (stage.clientWidth !== width) paint();
+    });
+    observer.observe(stage);
+  }
   paint();
 
   return {
     redraw: paint,
     destroy() {
-      observer.disconnect();
+      observer?.disconnect();
       root.remove();
     },
   };

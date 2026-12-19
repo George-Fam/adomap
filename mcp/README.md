@@ -47,6 +47,8 @@ Every tool takes an optional `project` (name or id, default: the project the app
 | `get_forecast` | Backlog burndown and the sprints by which it is 50% and 85% likely done |
 | `get_cycle_time` | Cycle time of finished items, 85th percentile, aging work in progress |
 | `get_critical_path` | Longest open dependency chain of a sprint against the days left |
+
+The pace tools (`get_sprint_burndown` to `get_critical_path`) also return the app's chart as a PNG image with `image: true` (`theme`: `light` or `dark`, `width` in px).
 | `search_items`, `get_item` | Find items, read one |
 
-Documentation: `docs/mcp.md` in the adomap repository. Licence: GPL-3.0-or-later; the bundled packages' licences are in `dist/THIRD_PARTY_LICENSES.txt`.
+Documentation: `docs/mcp.md` in the adomap repository. Licence: GPL-3.0-or-later; the bundled packages' licences are in `dist/THIRD_PARTY_LICENSES.txt`, the font's (Noto Sans, SIL Open Font License 1.1) in `fonts/OFL.txt`, those of the Rust crates compiled into `dist/resvg.wasm` in `licenses/resvg-wasm-crates.txt`.

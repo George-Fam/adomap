@@ -13,7 +13,7 @@ import { velocityData } from '../../src/domain/pace/velocity';
 import { workItem } from '../../src/testing/workItem';
 import type { SnapshotDoc } from './cli';
 import { buildContext } from './context';
-import { runTool, TOOLS } from './tools';
+import { runTool, toolImages, TOOLS } from './tools';
 
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');
@@ -260,5 +260,45 @@ describe('pace tools give the numbers of the shared domain functions', () => {
     expect(out.chain.map((c) => c.id)).toEqual([101, 102, 103]);
     expect(out.chain.map((c) => c.estimate_days)).toEqual(cp.estimate);
     expect([out.estimate, out.days_left, out.verdict]).toEqual([cp.total, cp.left, cp.verdict]);
+  });
+});
+
+/** Width and height of a PNG, from its header. */
+function pngSize(data: Buffer): { width: number; height: number } {
+  expect(data.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  return { width: data.readUInt32BE(16), height: data.readUInt32BE(20) };
+}
+
+describe('pace tools draw their charts as PNG images', () => {
+  const charts: Record<string, number> = {
+    get_sprint_burndown: 1,
+    get_velocity: 1,
+    get_forecast: 1,
+    get_cycle_time: 2,
+    get_critical_path: 1,
+  };
+  for (const [name, count] of Object.entries(charts)) {
+    it(name, async () => {
+      const tool = must(TOOLS.find((t) => t.name === name));
+      for (const theme of ['light', 'dark']) {
+        const images = await toolImages(tool, doc, { image: true, theme, width: 640 }, { history });
+        expect(images).toHaveLength(count);
+        for (const img of images) {
+          expect(img.mimeType).toBe('image/png');
+          const size = pngSize(Buffer.from(img.data, 'base64'));
+          expect(size.width).toBe(640);
+          expect(size.height).toBeGreaterThan(200);
+        }
+      }
+    });
+  }
+
+  it('without image, or for another tool, draws nothing; clamps the width', async () => {
+    const tool = must(TOOLS.find((t) => t.name === 'get_velocity'));
+    expect(await toolImages(tool, doc, {}, { history })).toEqual([]);
+    const review = must(TOOLS.find((t) => t.name === 'get_sprint_review'));
+    expect(await toolImages(review, doc, { image: true }, { history })).toEqual([]);
+    const [wide] = await toolImages(tool, doc, { image: true, width: 5000 }, { history });
+    expect(pngSize(Buffer.from(must(wide).data, 'base64')).width).toBe(1600);
   });
 });

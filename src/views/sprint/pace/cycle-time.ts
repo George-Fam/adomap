@@ -94,6 +94,7 @@ export const cycleTime: PaceChart = {
     const rows = [...finished].sort((a, b) => a.closed - b.closed);
     const left = skipped(data.skippedFinished, 'finished item');
     return mountChart(host, {
+      width: ctx.headless?.width,
       summary:
         `Cycle time of ${finished.length} finished items from ${data.from} to ${data.to}: ${unit}s from activated to closed, by closing date` +
         (p === null ? '' : `, ${ref(p, unit)}`) +
@@ -182,6 +183,7 @@ export const aging: PaceChart = {
     const beyondText = nBeyond === 0 ? '' : `${nBeyond} beyond the axis, drawn at its top edge`;
     const left = skipped(data.skippedAging, 'item', ' in progress');
     return mountChart(host, {
+      width: ctx.headless?.width,
       summary:
         `Age of ${items.length} items in progress, in ${unit}s since activated, by state` +
         (limit === null ? '' : `, against the ${ref(limit, unit)} of finished items; ${nOver} above it`) +

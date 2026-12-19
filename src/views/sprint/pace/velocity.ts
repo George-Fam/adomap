@@ -35,6 +35,7 @@ export const velocity: PaceChart = {
     const select = (d: Entry): void => ctx.selectSprint(d.index);
 
     const chart = mountChart(host, {
+      width: ctx.headless?.width,
       summary:
         `Story points done in each of the last ${finished.length} finished sprints` +
         (avg ? `, ${averageLabel}` : '') +

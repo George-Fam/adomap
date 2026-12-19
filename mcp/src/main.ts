@@ -7,7 +7,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { HistoryRequest } from '../../src/api/generated/HistoryRequest';
 import { findCli, runHistory, runSnapshot, systemLookup, ToolError } from './cli';
 import { historyOf, rememberRefreshes } from './source';
-import { runTool, sourceArgs, TOOLS, type Tool } from './tools';
+import { runTool, sourceArgs, toolImages, TOOLS, type Tool } from './tools';
 
 declare const __VERSION__: string;
 
@@ -20,7 +20,8 @@ const server = new McpServer(
     instructions:
       'Read-only views of an Azure DevOps project computed by adomap: summary, rollup, waves, blockers, attention, ' +
       'dependency chains, sprint review, pace (burndown, velocity, forecast, cycle time, critical path), search. Data comes from the adomap desktop app (adomap-cli). ' +
-      'Pass refresh: true to fetch fresh data, needed for a project the app has never refreshed.',
+      'Pass refresh: true to fetch fresh data, needed for a project the app has never refreshed. ' +
+      "The pace tools return the app's chart as a PNG image with image: true.",
   },
 );
 
@@ -33,7 +34,8 @@ async function call(tool: Tool, args: Record<string, unknown>): Promise<CallTool
     const doc = await load(source);
     // The history of the project the snapshot is of, whatever the app shows now.
     const env = { history: historyOf(runHistoryOf, doc.project) };
-    return { content: [{ type: 'text', text: JSON.stringify(await runTool(tool, doc, args, env)) }] };
+    const text = JSON.stringify(await runTool(tool, doc, args, env));
+    return { content: [{ type: 'text', text }, ...(await toolImages(tool, doc, args, env))] };
   } catch (e) {
     if (e instanceof ToolError) return fail(e.message);
     const message = e instanceof Error ? e.message : String(e);

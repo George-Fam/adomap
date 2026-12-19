@@ -78,7 +78,11 @@ export const burndown: PaceChart = {
         chart?.destroy();
         setDetail(null);
         // The switch only when it changes something: some days are working days, some are not.
-        const { working, switchable, only } = burndownDays(calendar, plan.bounds, workingOnly);
+        const { working, switchable, only } = burndownDays(
+          calendar,
+          plan.bounds,
+          ctx.headless?.workingOnly ?? workingOnly,
+        );
         const controls: HTMLElement[] = [];
         if (!calendar) {
           controls.push(
@@ -226,6 +230,7 @@ function mountBurndown(
     : `Story points remaining in the sprint at its start and at the end of each of its ${last} days, ${split}, ` +
       `against the ideal line down to zero${shaded ? ', which goes down on working days only; non-working days are shaded' : ''}.`;
   const chart: ChartHandle = mountChart(host, {
+    width: ctx.headless?.width,
     summary: `${summary}${running ? ` The last point is as of now, as ${view.only ? 'the next working day has not started' : 'today is not over'}.` : ''} Select a day to list what was completed, added or became blocked or waiting.`,
     height: 260,
     legend: [
