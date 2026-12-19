@@ -1,0 +1,222 @@
+/* Chart helpers (views/shared/chart). Colours only from the app's variables. */
+.chart {
+  min-width: 0;
+}
+.chart-bar-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  margin-bottom: 0.4rem;
+  min-height: 1.5rem;
+}
+.chart-toggle {
+  margin-left: auto;
+  padding: 0.15rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg-alt);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.chart-toggle:hover {
+  border-color: var(--muted);
+}
+.chart-toggle:focus-visible,
+.chart-svg [tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.chart-legend[hidden] {
+  display: none;
+}
+.chart-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.chart-swatch {
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 2px;
+  background: var(--c);
+}
+.chart-swatch-outline {
+  background: color-mix(in srgb, var(--c) 25%, transparent);
+  border: 1.5px dashed var(--c);
+  box-sizing: border-box;
+}
+.chart-swatch-line,
+.chart-swatch-dashed {
+  height: 0;
+  width: 1.1rem;
+  border-radius: 0;
+  background: none;
+  border-top: 2px solid var(--c);
+}
+.chart-swatch-dashed {
+  border-top-style: dashed;
+}
+.chart-stage {
+  position: relative;
+}
+.chart-svg {
+  display: block;
+  max-width: 100%;
+  overflow: visible;
+  font-size: 0.75rem;
+  user-select: none;
+}
+.chart-tick,
+.chart-unit {
+  fill: var(--muted);
+  font-size: 0.6875rem;
+}
+.chart-axis-line,
+.chart-tick-mark {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+.chart-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.chart-line {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.chart-area {
+  fill-opacity: 0.22;
+}
+.chart-dashed {
+  stroke-dasharray: 5 4;
+}
+.chart-ref-line {
+  stroke-width: 1.5;
+}
+.chart-ref-label {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3px;
+}
+.chart-bar,
+.chart-dot {
+  stroke: var(--surface);
+  stroke-width: 0;
+}
+.chart-svg [tabindex] {
+  cursor: default;
+}
+.chart-svg [role='button'] {
+  cursor: pointer;
+}
+.chart-svg [tabindex]:hover,
+.chart-svg [tabindex]:focus {
+  filter: brightness(1.12);
+}
+.chart-value {
+  fill: var(--fg);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  /* A halo in the background colour keeps the number readable over grid and reference lines. */
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.chart-tip {
+  position: absolute;
+  z-index: 5;
+  min-width: 8rem;
+  max-width: 18rem;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-alt);
+  color: var(--fg);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 25%);
+  font-size: 0.75rem;
+  pointer-events: none;
+}
+.chart-tip[hidden] {
+  display: none;
+}
+.chart-tip-title {
+  margin-bottom: 0.2rem;
+  font-weight: 600;
+}
+.chart-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.chart-tip-swatch {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 2px;
+}
+.chart-tip-label {
+  flex: 1;
+  color: var(--muted);
+}
+.chart-tip-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.chart-table-wrap {
+  overflow-x: auto;
+}
+.chart-table-wrap[hidden],
+.chart-stage[hidden] {
+  display: none;
+}
+.chart-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.chart-table caption {
+  padding-bottom: 0.3rem;
+  color: var(--muted);
+  text-align: left;
+}
+.chart-table th,
+.chart-table td {
+  padding: 0.25rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+.chart-table thead th {
+  background: var(--head);
+  font-weight: 600;
+}
+.chart-table th:first-child,
+.chart-table td:first-child {
+  text-align: left;
+}
+.chart-table tbody th {
+  font-weight: 400;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chart-bar,
+  .chart-dot {
+    transition: filter 0.12s;
+  }
+}
