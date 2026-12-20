@@ -23,7 +23,7 @@ export const WIDTH = { default: 900, min: 480, max: 1600 } as const;
 const FONT = 'Noto Sans';
 /** `font-size` of the root element (index.css), the size of a `rem`. */
 const REM = 14;
-const PAD = 16;
+export const PAD = 16;
 
 // ---------------------------------------------------------------------------------------------
 // The theme's colours and the chart CSS, read from the app's own sheets.
@@ -203,11 +203,12 @@ function inline(svg: Element, pal: ReadonlyMap<string, string>): void {
 // ---------------------------------------------------------------------------------------------
 // The image around the chart: title, notes, legend.
 
-const esc = (s: string): string =>
+export const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** About how wide `text` is in Noto Sans at `size` px (its average Latin advance), for layout only. */
-const textWidth = (text: string, size: number, bold = false): number => text.length * size * (bold ? 0.57 : 0.55);
+export const textWidth = (text: string, size: number, bold = false): number =>
+  text.length * size * (bold ? 0.57 : 0.55);
 
 /** `text` broken into lines of at most `width` px. */
 function wrap(text: string, size: number, width: number): string[] {
@@ -224,60 +225,15 @@ function wrap(text: string, size: number, width: number): string[] {
   return lines;
 }
 
-/** A piece of a line: the summary card's large numbers, its item links and muted days. */
-interface Run {
-  text: string;
-  big?: boolean;
-  color?: string;
-}
-
 interface Paragraph {
   text: string;
   /** A verdict's label, drawn as a chip before the text. */
   pill?: { label: string; color: string; fg: string };
-  /** Drawn inside the summary card (`.pace-card`), from its runs. */
-  card?: boolean;
-  runs?: Run[];
-  muted?: boolean;
-}
-
-/** The runs of a card line: large numbers (`.pace-big`), item names (`.pace-ttf-item`), muted text (`.pace-ttf-days`). */
-function runsOf(el: Element, pal: ReadonlyMap<string, string>): Run[] {
-  const out: Run[] = [];
-  for (const node of el.childNodes) {
-    const text = node.textContent ?? '';
-    if (node.nodeType !== 1) out.push({ text });
-    else {
-      const child = node as Element;
-      if (child.classList.contains('pace-big')) out.push({ text, big: true });
-      else if (child.classList.contains('pace-ttf-item')) out.push({ text, color: resolve('var(--accent)', pal) });
-      else if (child.classList.contains('pace-ttf-days')) out.push({ text, color: resolve('var(--muted)', pal) });
-      else out.push({ text });
-    }
-  }
-  return out;
-}
-
-/** The summary card's lines: its paragraphs, and each entry of its lists. */
-function cardLines(card: Element, pal: ReadonlyMap<string, string>): Paragraph[] {
-  const out: Paragraph[] = [];
-  for (const el of card.children) {
-    const lines = el.tagName === 'UL' ? [...el.querySelectorAll('li')] : el.tagName === 'P' ? [el] : [];
-    for (const line of lines) {
-      out.push({
-        text: (line.textContent ?? '').trim(),
-        card: true,
-        runs: runsOf(line, pal),
-        muted: line.classList.contains('sprint-muted'),
-      });
-    }
-  }
-  return out;
 }
 
 /**
- * A chart's paragraphs (notes, the forecast's sentence, the critical path's verdict, the lines of a
- * summary card) before and after its plot.
+ * A chart's paragraphs (notes, the forecast's sentence, the critical path's verdict) before and
+ * after its plot.
  */
 function paragraphs(host: Element, pal: ReadonlyMap<string, string>): { before: Paragraph[]; after: Paragraph[] } {
   const before: Paragraph[] = [];
@@ -285,10 +241,6 @@ function paragraphs(host: Element, pal: ReadonlyMap<string, string>): { before: 
   let seen = false;
   for (const el of host.children) {
     if (el.classList.contains('chart')) seen = true;
-    if (el.classList.contains('pace-card')) {
-      (seen ? after : before).push(...cardLines(el, pal));
-      continue;
-    }
     if (el.tagName !== 'P') continue;
     const label = el.querySelector('.pace-verdict-label');
     const para: Paragraph = { text: (el.textContent ?? '').trim() };
@@ -343,10 +295,39 @@ function swatch(l: Legend, x: number, y: number): string {
   return `<rect x="${x}" y="${y - 6}" width="12" height="12" rx="2" fill="${l.color}"/>`;
 }
 
-interface Composed {
+export interface Composed {
   svg: string;
   width: number;
   height: number;
+}
+
+export function svgHeader(
+  title: string,
+  subtitle: string,
+  pal: ReadonlyMap<string, string>,
+): { parts: string[]; y: number; fg: string; muted: string } {
+  const fg = resolve('var(--fg)', pal);
+  const muted = resolve('var(--muted)', pal);
+  let y = PAD + 15;
+  const parts = [`<text x="${PAD}" y="${y}" font-size="15" font-weight="700" fill="${fg}">${esc(title)}</text>`];
+  y += 18;
+  parts.push(`<text x="${PAD}" y="${y}" font-size="11" fill="${muted}">${esc(subtitle)}</text>`);
+  y += 10;
+  return { parts, y, fg, muted };
+}
+
+export function svgDocument(
+  parts: readonly string[],
+  width: number,
+  y: number,
+  pal: ReadonlyMap<string, string>,
+): Composed {
+  const height = Math.ceil(y + PAD);
+  const bg = resolve('var(--surface)', pal);
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" ` +
+    `font-family="${FONT}" font-size="${CAPTION}"><rect width="${width}" height="${height}" fill="${bg}"/>${parts.join('')}</svg>`;
+  return { svg, width, height };
 }
 
 /** The x offset of `el`'s coordinates in its SVG: the sum of its ancestors' `translate`s. */
@@ -388,15 +369,10 @@ function compose(
   shift: number,
   pal: ReadonlyMap<string, string>,
 ): Composed {
-  const fg = resolve('var(--fg)', pal);
-  const muted = resolve('var(--muted)', pal);
   const inner = width - 2 * PAD;
-  const parts: string[] = [];
-  let y = PAD + 15;
-  parts.push(`<text x="${PAD}" y="${y}" font-size="15" font-weight="700" fill="${fg}">${esc(title)}</text>`);
-  y += 18;
-  parts.push(`<text x="${PAD}" y="${y}" font-size="11" fill="${muted}">${esc(subtitle)}</text>`);
-  y += 10;
+  const header = svgHeader(title, subtitle, pal);
+  const { parts, fg, muted } = header;
+  let y = header.y;
   const { before, after } = paragraphs(host, pal);
   const para = (p: Paragraph): void => {
     const size = 12;
@@ -417,83 +393,7 @@ function compose(
     });
     y += 5;
   };
-  // The summary card: a box around its lines, which are drawn from their runs (large numbers, links).
-  const CARD = 12;
-  let card: { at: number; top: number } | null = null;
-  const closeCard = (): void => {
-    if (!card) return;
-    y += 8;
-    parts.splice(
-      card.at,
-      0,
-      `<rect x="${PAD + 0.5}" y="${card.top + 0.5}" width="${inner - 1}" height="${y - card.top - 1}" rx="4" ` +
-        `fill="${resolve('var(--bg-alt)', pal)}" stroke="${resolve('var(--line)', pal)}"/>`,
-    );
-    card = null;
-  };
-  const cardLine = (p: Paragraph): void => {
-    if (!card) {
-      y += 10;
-      card = { at: parts.length, top: y };
-      y += 2;
-    }
-    const size = p.muted ? 11 : 12;
-    const big = 22;
-    const width = inner - 2 * CARD;
-    // Words with their run's look, wrapped greedily.
-    // The bundled font is cut down to Latin characters: no arrow ("9 → 6").
-    const words = (p.runs ?? [{ text: p.text }]).flatMap((r) =>
-      r.text
-        .replace(/→/g, 'to')
-        .split(/(\s+)/)
-        .filter((w) => w !== '')
-        .map((w) => ({ ...r, text: w })),
-    );
-    const lines: Run[][] = [[]];
-    let x = 0;
-    for (const w of words) {
-      const ww = textWidth(w.text, w.big ? big : size, w.big);
-      const line = lines[lines.length - 1] as Run[];
-      if (/^\s+$/.test(w.text)) {
-        if (line.length > 0) {
-          line.push(w);
-          x += ww;
-        }
-        continue;
-      }
-      if (line.length > 0 && x + ww > width) {
-        lines.push([w]);
-        x = ww;
-      } else {
-        line.push(w);
-        x += ww;
-      }
-    }
-    for (const line of lines) {
-      const tall = line.some((r) => r.big);
-      y += tall ? 28 : size + 5;
-      const spans = line
-        .map((r) => {
-          const fill = r.color ?? (p.muted ? muted : fg);
-          const look = r.big ? ` font-size="${big}" font-weight="700"` : '';
-          return `<tspan fill="${fill}"${look}>${esc(r.text)}</tspan>`;
-        })
-        .join('');
-      parts.push(`<text x="${PAD + CARD}" y="${y}" font-size="${size}" xml:space="preserve">${spans}</text>`);
-    }
-    y += 4;
-  };
-  const block = (list: readonly Paragraph[]): void => {
-    for (const p of list) {
-      if (p.card) cardLine(p);
-      else {
-        closeCard();
-        para(p);
-      }
-    }
-    closeCard();
-  };
-  block(before);
+  for (const p of before) para(p);
   const legend = legendOf(host, pal);
   if (legend.length > 0) {
     const size = CAPTION;
@@ -531,13 +431,8 @@ function compose(
     parts.push(`<g transform="translate(${PAD + shift},${y})" style="${rootStyle}">${plot.innerHTML}</g>`);
     y += h;
   }
-  block(after);
-  const height = Math.ceil(y + PAD);
-  const bg = resolve('var(--surface)', pal);
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" ` +
-    `font-family="${FONT}" font-size="${CAPTION}"><rect width="${width}" height="${height}" fill="${bg}"/>${parts.join('')}</svg>`;
-  return { svg, width, height };
+  for (const p of after) para(p);
+  return svgDocument(parts, width, y, pal);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -578,6 +473,12 @@ export interface ChartJob {
   /** Under the title: project and sprint. */
   subtitle: string;
 }
+
+export interface SvgJob {
+  svg: (width: number, theme: Theme) => Composed;
+}
+
+export type RenderJob = ChartJob | SvgJob;
 
 export interface Png {
   data: Uint8Array;
@@ -637,12 +538,19 @@ async function draw(jobs: readonly ChartJob[], width: number, theme: Theme): Pro
 
 let queue: Promise<unknown> = Promise.resolve();
 
+async function toSvgs(jobs: readonly RenderJob[], width: number, theme: Theme): Promise<Composed[]> {
+  const domJobs = jobs.filter((j): j is ChartJob => 'chart' in j);
+  const domSvgs = domJobs.length > 0 ? await draw(domJobs, width, theme) : [];
+  let i = 0;
+  return jobs.map((j) => ('svg' in j ? j.svg(width, theme) : (domSvgs[i++] as Composed)));
+}
+
 /** PNG images of the charts, `width` px wide (clamped to WIDTH), in `theme`. One render at a time. */
-export function renderCharts(jobs: readonly ChartJob[], width: number, theme: Theme): Promise<Png[]> {
+export function renderCharts(jobs: readonly RenderJob[], width: number, theme: Theme): Promise<Png[]> {
   const w = Math.round(Math.min(WIDTH.max, Math.max(WIDTH.min, width)));
   const run = queue.then(async () => {
     const fonts = await init();
-    const svgs = await draw(jobs, w, theme);
+    const svgs = await toSvgs(jobs, w, theme);
     return svgs.map((c) => {
       const resvg = new Resvg(c.svg, {
         fitTo: { mode: 'original' },
