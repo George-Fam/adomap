@@ -15,6 +15,9 @@ Then:
 ```sh
 npm install
 npm run dev        # run the app
+npm test           # vitest, then cargo test
+npm run lint && npm run typecheck
+npm run bindings   # regenerate src/api/generated after changing a Rust DTO
 ```
 
 ## Checks
@@ -96,6 +99,25 @@ scripts/build-vsix.sh --wasm-only  # stop after the wasm package (extension/pkg/
 
 The `wasm-bindgen` CLI must match the `wasm-bindgen` version in `Cargo.lock`. The scripts check this and print the install command. CI installs it with `scripts/install-wasm-bindgen.sh DIR`. When `Cargo.lock` moves to another version, update the version and SHA-256 in that script.
 
+## Build adomap-cli
+
+`adomap-cli` is its own crate (`crates/adomap-cli`). It uses `crates/adomap-app`, not Tauri, so building it needs no GTK or WebKitGTK:
+
+```sh
+cargo build -p adomap-cli --release    # target/release/adomap-cli
+```
+
+On Linux it still needs the krb5 headers, `libclang`, and `pkg-config` for Kerberos sign-in (`libgssapi`), which `scripts/install-linux-deps.sh` installs.
+
+For a Windows target, `crates/adomap-cli/build.rs` embeds the app's icon and version info in `adomap-cli.exe`. Cross-compiling to Windows needs a resource compiler: `llvm-rc` for `*-msvc`, or `*-w64-mingw32-windres` for `*-gnu`.
+
+The release workflow builds it with `scripts/release/build-cli.sh` and bundles it next to the app through `src-tauri/tauri.adomap-cli.conf.json` ([docs/release.md](docs/release.md)). A plain `npm run tauri build` leaves it out of the packages. To include it in a local package build:
+
+```sh
+scripts/release/build-cli.sh <target triple>    # e.g. x86_64-unknown-linux-gnu
+npm run tauri build -- --target <target triple> --config src-tauri/tauri.adomap-cli.conf.json
+```
+
 ## Architecture
 
 See [docs/architecture.md](docs/architecture.md) for the full diagram and layer breakdown. Short rules:
@@ -114,9 +136,9 @@ npm run bindings
 
 Commit the generated files.
 
-## Data
+## Never commit real data
 
-Use synthetic fixtures only. Never commit real data: exports, `*.csv`, hostnames, user names, text from a real server, or `.env`. Use `example.com` for hosts. Never log a token or store it outside the keyring.
+Exports from a real server contain names, hostnames, and internal text. Use synthetic fixtures only. Never commit real data: exports, `*.csv` (`*.csv` is git-ignored), hostnames, user names, text from a real server, or `.env`. Use `example.com` for hosts. Never log a token or store it outside the keyring.
 
 ## Commits
 
