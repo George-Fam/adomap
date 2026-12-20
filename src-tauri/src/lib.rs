@@ -15,21 +15,16 @@ use tauri_plugin_window_state::{StateFlags, WindowExt};
 use crate::infra::auth::DefaultAuthFactory;
 use crate::infra::azure_devops::AzureDevOpsSource;
 use crate::infra::file_store::FileStore;
-use crate::infra::presets::BuiltinPresets;
 use crate::infra::secret_store::KeyringSecretStore;
 use crate::infra::trace::{self, Tracer};
 use crate::services::app_service::AppService;
 use crate::services::ports::SettingsStore;
-use crate::services::trace_file::TraceFile;
 
 /// The use cases wired to the real adapters (composition root).
-pub type App = AppService<
-    AzureDevOpsSource,
-    DefaultAuthFactory,
-    KeyringSecretStore,
-    FileStore,
-    BuiltinPresets,
->;
+pub type App = AppService<AzureDevOpsSource, DefaultAuthFactory, KeyringSecretStore, FileStore>;
+
+/// The diagnose trace file of this session (managed state).
+pub struct TraceFile(pub std::path::PathBuf);
 
 /// Runs the application; returns when the window is closed.
 pub fn run() {
@@ -64,14 +59,13 @@ pub fn run() {
             let tracer = Tracer::new(&data_dir, move || {
                 cli_diagnose || SettingsStore::load(&saved).is_some_and(|s| s.diagnose)
             });
-            app.manage(TraceFile::new(tracer.path()));
+            app.manage(TraceFile(tracer.path()));
             trace::install(tracer);
             let service: App = AppService::new(
                 AzureDevOpsSource,
                 DefaultAuthFactory,
                 KeyringSecretStore,
                 files,
-                BuiltinPresets,
             )
             .with_warnings(warnings)
             .with_migrated_projects(&legacy);

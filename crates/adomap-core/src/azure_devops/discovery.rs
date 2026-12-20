@@ -17,7 +17,7 @@
 //! pseudo-field, the text field types and the stock field namespaces (to tell custom text fields).
 use std::collections::{BTreeMap, BTreeSet};
 
-use futures::{future, stream, StreamExt, TryStreamExt};
+use futures_util::{future, stream, StreamExt, TryStreamExt};
 use serde::de::DeserializeOwned;
 
 use crate::domain::dto::{ProjectInfo, TeamInfo};

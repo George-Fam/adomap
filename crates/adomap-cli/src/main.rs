@@ -45,7 +45,6 @@ use adomap_app::infra::azure_devops::request::redact;
 use adomap_app::infra::azure_devops::transport::{Scope, Transport};
 use adomap_app::infra::azure_devops::AzureDevOpsSource;
 use adomap_app::infra::file_store::FileStore;
-use adomap_app::infra::presets::BuiltinPresets;
 use adomap_app::infra::secret_store::KeyringSecretStore;
 use adomap_app::services::app_service::AppService;
 use adomap_app::services::ports::{
@@ -60,13 +59,8 @@ use store::{CliAuth, ReadOnlySecrets, SelectedProject};
 /// The app's use cases over its own adapters, the keyring read only (`ReadOnlySecrets`) and the
 /// files read only, with the selected project active (`SelectedProject`), and no interactive
 /// sign-in (`CliAuth`: `login --entra` signs in).
-type Cli = AppService<
-    AzureDevOpsSource,
-    CliAuth,
-    ReadOnlySecrets<KeyringSecretStore>,
-    SelectedProject,
-    BuiltinPresets,
->;
+type Cli =
+    AppService<AzureDevOpsSource, CliAuth, ReadOnlySecrets<KeyringSecretStore>, SelectedProject>;
 
 /// The app's configuration, for its identifier (which names its data directory).
 const TAURI_CONF: &str = include_str!("../../../src-tauri/tauri.conf.json");
@@ -267,7 +261,6 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
             CliAuth,
             ReadOnlySecrets::new(KeyringSecretStore),
             store.clone(),
-            BuiltinPresets,
         )
         .with_migrated_projects(&legacy);
         // What the refresh learns and fetches stays in `store`, in memory.
@@ -300,7 +293,6 @@ fn history(a: &HistoryArgs) -> Result<String, AppError> {
         CliAuth,
         ReadOnlySecrets::new(KeyringSecretStore),
         store.clone(),
-        BuiltinPresets,
     )
     .with_migrated_projects(&legacy);
     let request = HistoryRequest {
@@ -401,24 +393,16 @@ fn entra_token(connection: &Connection) -> Result<Secret, AppError> {
 /// key of adomap 0.3. `None` for Windows sign-in; the refresh token for Entra ID.
 fn desktop_token(settings: &Settings) -> Result<Option<Secret>, AppError> {
     match settings.connection.auth {
-        AuthKind::Windows => return Ok(None),
+        AuthKind::Windows => Ok(None),
         AuthKind::Entra => {
             // A settings file edited to another host or to plain HTTP: refused before the
             // keyring is read.
             services_only(&settings.connection)?;
-            return entra_token(&settings.connection).map(Some);
+            entra_token(&settings.connection).map(Some)
         }
-        AuthKind::Pat => {}
-    }
-    if let Some(token) = KeyringSecretStore.get(&settings.connection.token_key())? {
-        return Ok(Some(token));
-    }
-    match settings.legacy_keyring_account.as_deref() {
-        Some(legacy) => KeyringSecretStore
-            .get(legacy)?
-            .map(Some)
+        AuthKind::Pat => adomap_app::services::read_pat_token(&KeyringSecretStore, settings)?
+            .map(|(t, _)| Some(t))
             .ok_or_else(no_token),
-        None => Err(no_token()),
     }
 }
 
@@ -547,7 +531,6 @@ fn detached_snapshot(
             CliAuth,
             ReadOnlySecrets::new(KeyringSecretStore),
             store.clone(),
-            BuiltinPresets,
         );
         service.refresh().await?;
         render(&store, true)

@@ -17,9 +17,7 @@ use crate::domain::history::{HistoryRequest, HistoryResult};
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::settings::{Connection, ProjectOverlay, Target};
 use crate::domain::work_item::Snapshot;
-use crate::services::ports::{
-    Authenticator, HistorySource, ProcessSource, ProjectSource, WorkItemSource,
-};
+use crate::services::ports::{Authenticator, AzureDevOpsClient};
 use crate::services::unix_now;
 
 use self::http::HttpTransport;
@@ -27,7 +25,7 @@ use self::http::HttpTransport;
 #[derive(Clone, Default)]
 pub struct AzureDevOpsSource;
 
-impl WorkItemSource for AzureDevOpsSource {
+impl AzureDevOpsClient for AzureDevOpsSource {
     async fn fetch_all(
         &self,
         target: &Target,
@@ -36,11 +34,9 @@ impl WorkItemSource for AzureDevOpsSource {
         auth: &dyn Authenticator,
     ) -> Result<Snapshot, AppError> {
         let transport = HttpTransport::new(target, auth)?.with_profile(profile);
-        fetch::fetch_all(&transport, target, profile, overlay).await
+        fetch::fetch_teams(&transport, target, profile, overlay).await
     }
-}
 
-impl HistorySource for AzureDevOpsSource {
     async fn fetch_history(
         &self,
         target: &Target,
@@ -52,9 +48,7 @@ impl HistorySource for AzureDevOpsSource {
         let transport = HttpTransport::new(target, auth)?.with_profile(profile);
         history::fetch_history(&transport, target, profile, overlay, request, unix_now()).await
     }
-}
 
-impl ProcessSource for AzureDevOpsSource {
     async fn detect(
         &self,
         target: &Target,
@@ -73,9 +67,7 @@ impl ProcessSource for AzureDevOpsSource {
         let transport = HttpTransport::new(target, auth)?;
         discovery::field_names(&transport).await
     }
-}
 
-impl ProjectSource for AzureDevOpsSource {
     async fn list_projects(
         &self,
         connection: &Connection,

@@ -2,7 +2,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+use adomap_core::lock_unpoisoned;
 
 use crate::domain::cache::Cache;
 use crate::domain::dto::{
@@ -21,18 +22,18 @@ use crate::domain::settings::{
     ProjectEntry, ProjectOverlay, Settings, Target,
 };
 use crate::services::ports::{
-    AuthExchange, AuthFactory, Authenticator, BoxFuture, CacheStore, HistorySource, PresetCatalog,
-    ProcessSource, ProfileStore, ProjectSource, SecretStore, SettingsStore, WorkItemSource,
+    AuthExchange, AuthFactory, Authenticator, AzureDevOpsClient, BoxFuture, CacheStore,
+    ProfileStore, SecretStore, SettingsStore,
 };
+use crate::services::{read_pat_token, unix_now};
 
-/// `S`: server (items, process, projects). `A`: authenticators. `K`: keyring.
-/// `F`: files (settings, profiles, caches). `Q`: built-in presets.
-pub struct AppService<S, A, K, F, Q> {
+/// `S`: server (items, history, process, projects). `A`: authenticators. `K`: keyring.
+/// `F`: files (settings, profiles, caches).
+pub struct AppService<S, A, K, F> {
     source: S,
     auth: A,
     secrets: K,
     files: F,
-    presets: Q,
     /// Held while the keyring is read for a move or written, and while the settings or the
     /// profiles are read, changed and saved (never across a request): a token move,
     /// `clear_token`, a settings or profile save and `learn_active` never interleave.
@@ -61,7 +62,7 @@ pub struct AppService<S, A, K, F, Q> {
 const PARKED_SCOPES: usize = 4;
 
 /// What history snapshots depend on: the target (server, collection, project, trimmed team),
-/// the overlay and the profile (`HistorySource::fetch_history`). Equal scopes draw the same
+/// the overlay and the profile (`AzureDevOpsClient::fetch_history`). Equal scopes draw the same
 /// snapshots. Holds no token.
 fn history_scope(target: &Target, overlay: &ProjectOverlay, profile: &Profile) -> String {
     serde_json::to_string(&(
@@ -73,13 +74,6 @@ fn history_scope(target: &Target, overlay: &ProjectOverlay, profile: &Profile) -
         profile,
     ))
     .unwrap_or_default()
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 fn invalid(e: impl ToString) -> AppError {
@@ -157,21 +151,19 @@ fn save_adopted<F: ProfileStore>(files: &F, adopted: &[Profile]) {
     }
 }
 
-impl<S, A, K, F, Q> AppService<S, A, K, F, Q>
+impl<S, A, K, F> AppService<S, A, K, F>
 where
-    S: WorkItemSource + ProcessSource + ProjectSource,
+    S: AzureDevOpsClient,
     A: AuthFactory,
     K: SecretStore,
     F: SettingsStore + ProfileStore + CacheStore,
-    Q: PresetCatalog,
 {
-    pub fn new(source: S, auth: A, secrets: K, files: F, presets: Q) -> Self {
+    pub fn new(source: S, auth: A, secrets: K, files: F) -> Self {
         AppService {
             source,
             auth,
             secrets,
             files,
-            presets,
             write_lock: Mutex::new(()),
             failed_lookups: Mutex::new(HashSet::new()),
             migrated: Mutex::new(HashSet::new()),
@@ -220,27 +212,19 @@ where
     }
 
     fn migrated(&self) -> MutexGuard<'_, HashSet<String>> {
-        self.migrated
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock_unpoisoned(&self.migrated)
     }
 
     fn lock_writes(&self) -> MutexGuard<'_, ()> {
-        self.write_lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock_unpoisoned(&self.write_lock)
     }
 
     fn failed_lookups(&self) -> MutexGuard<'_, HashSet<String>> {
-        self.failed_lookups
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock_unpoisoned(&self.failed_lookups)
     }
 
     fn parked_history(&self) -> MutexGuard<'_, Vec<(String, HistoryCache)>> {
-        self.parked_history
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock_unpoisoned(&self.parked_history)
     }
 
     /// Keeps `history` for `scope` (`parked_history`), replacing what that scope had; the
@@ -264,9 +248,7 @@ where
     }
 
     fn field_lists(&self) -> MutexGuard<'_, HashMap<String, BTreeSet<String>>> {
-        self.field_lists
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock_unpoisoned(&self.field_lists)
     }
 
     fn settings(&self) -> Result<Settings, AppError> {
@@ -276,11 +258,12 @@ where
     /// Whether a token is stored for the connection, under its key or (not moved yet) under
     /// the 0.3 key the migration recorded. Reads only.
     fn has_token(&self, settings: &Settings) -> bool {
-        let found = |key: &str| matches!(self.secrets.get(key), Ok(Some(_)));
         // Entra ID: the refresh token of a finished sign-in.
+        let found = |key: &str| matches!(self.secrets.get(key), Ok(Some(_)));
         if settings.connection.auth == AuthKind::Entra {
             return found(&settings.connection.entra_token_key());
         }
+        // A failed read of the current key still checks the 0.3 key, unlike `read_pat_token`.
         found(&settings.connection.token_key())
             || settings
                 .legacy_keyring_account
@@ -305,16 +288,17 @@ where
     /// the connection's key is used, so no other connection's entry is ever touched.
     fn token(&self, settings: &Settings) -> Result<Option<Secret>, AppError> {
         let _guard = self.lock_writes();
-        let key = settings.connection.token_key();
-        if let Some(token) = self.secrets.get(&key)? {
+        let found = read_pat_token(&self.secrets, settings)?;
+        if let Some((token, false)) = found {
             return Ok(Some(token));
         }
         let Some(legacy) = settings.legacy_keyring_account.as_deref() else {
             return Ok(None);
         };
-        let token = self.secrets.get(legacy)?;
+        let token = found.map(|(t, _)| t);
         if let Some(t) = &token {
-            self.secrets.set(&key, t.expose())?;
+            self.secrets
+                .set(&settings.connection.token_key(), t.expose())?;
         }
         // If the delete fails, the key is kept so `clear_token` deletes the entry later.
         if self.secrets.delete(legacy).is_ok() {
@@ -435,7 +419,7 @@ where
     }
 
     /// The active project's GUID and process template id, learnt while either is unknown with
-    /// one request (`ProjectSource::project_info`: by name while the id is provisional, else by
+    /// one request (`AzureDevOpsClient::project_info`: by name while the id is provisional, else by
     /// id): the entry takes the GUID, `active_project` follows, the provisional cache file is
     /// renamed to it, and the settings are saved. So the project's process default applies
     /// from now on (`adopt_profiles`). Best effort: if the lookup fails or does not say (e.g.
@@ -579,7 +563,7 @@ where
             .source
             .fetch_all(&target, &profile, &project.overlay, auth.as_ref())
             .await?;
-        let fetched_at = now();
+        let fetched_at = unix_now();
         // Past snapshots stay valid across refreshes of the same target, and come back with
         // the scope a settings save dropped (a team switched back).
         let history = CacheStore::load(&self.files, &project.id)
@@ -622,7 +606,7 @@ where
         profile: Profile,
         auth: &dyn Authenticator,
     ) -> (Profile, Option<String>) {
-        let presets = self.presets.presets();
+        let presets = adomap_core::presets::builtin();
         if profile.id.is_empty() || !needs_new_fields(&profile, &presets) {
             return (profile, None);
         }
@@ -675,7 +659,7 @@ where
         let settings = self.learn_active(settings, auth.as_ref(), true).await;
         same_connection(&made_for, &settings)?;
         let target = settings.target(active(&settings)?);
-        let presets = self.presets.presets();
+        let presets = adomap_core::presets::builtin();
         self.source.detect(&target, auth.as_ref(), &presets).await
     }
 
@@ -783,7 +767,7 @@ where
     }
 
     pub fn list_presets(&self) -> Vec<Profile> {
-        self.presets.presets()
+        adomap_core::presets::builtin()
     }
 
     /// The projects of the collection (`list_projects`).
@@ -933,24 +917,14 @@ where
         let settings = self.settings()?;
         Ok(settings.target(active(&settings)?).item_url(id))
     }
-}
-
-impl<S, A, K, F, Q> AppService<S, A, K, F, Q>
-where
-    S: WorkItemSource + ProcessSource + ProjectSource + HistorySource,
-    A: AuthFactory,
-    K: SecretStore,
-    F: SettingsStore + ProfileStore + CacheStore,
-    Q: PresetCatalog,
-{
     /// History snapshots of the active project (pace charts), with its profile, overlay and
     /// team, as `refresh` fetches. Past instants come from the project's cache
     /// (`Cache::history`) when it holds them; the others are fetched in one
-    /// `HistorySource::fetch_history` call, and the past ones among them are added to the
+    /// `AzureDevOpsClient::fetch_history` call, and the past ones among them are added to the
     /// cache (only if a cache for the target exists: history follows a refresh). The answer
     /// keeps the request's order (`domain::history::plan`).
     pub async fn history(&self, request: HistoryRequest) -> Result<HistoryResult, AppError> {
-        let planned = plan(&request, now())?;
+        let planned = plan(&request, unix_now())?;
         let settings = self.settings()?;
         let project = active(&settings)?;
         let profiles = ProfileStore::list(&self.files);
@@ -1044,10 +1018,7 @@ impl<K: SecretStore> Drop for AuthHandle<'_, K> {
         let Some(keep) = &self.keep else {
             return;
         };
-        let _guard = keep
-            .write_lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = lock_unpoisoned(keep.write_lock);
         // Only while the entry is still the one this use case started with: a Forget token or
         // a new sign-in since then wins.
         if !matches!(keep.secrets.get(&keep.key), Ok(Some(current)) if current == keep.stored) {
@@ -1136,7 +1107,7 @@ mod tests {
         no_activated: std::sync::atomic::AtomicBool,
         edit_on_lookup: Mutex<Option<(Settings, Meanwhile)>>,
     }
-    impl WorkItemSource for FakeSource {
+    impl AzureDevOpsClient for FakeSource {
         async fn fetch_all(
             &self,
             _: &Target,
@@ -1146,16 +1117,24 @@ mod tests {
         ) -> Result<Snapshot, AppError> {
             Ok(Snapshot::default())
         }
-    }
-    impl ProcessSource for FakeSource {
+        async fn fetch_history(
+            &self,
+            _: &Target,
+            _: &Profile,
+            _: &ProjectOverlay,
+            _: &HistoryRequest,
+            _: &dyn Authenticator,
+        ) -> Result<HistoryResult, AppError> {
+            unreachable!()
+        }
         async fn detect(
             &self,
             _: &Target,
             _: &dyn Authenticator,
-            presets: &[Profile],
+            _: &[Profile],
         ) -> Result<Detection, AppError> {
             Ok(Detection {
-                profile: presets[0].clone(),
+                profile: profile(),
                 notes: vec![],
                 closest_preset: None,
                 custom_text_fields: vec![],
@@ -1175,8 +1154,6 @@ mod tests {
             }
             Ok(names)
         }
-    }
-    impl ProjectSource for FakeSource {
         async fn list_projects(
             &self,
             _: &Connection,
@@ -1264,12 +1241,6 @@ mod tests {
         p.process_template_id = String::new();
         p
     }
-    struct Presets;
-    impl PresetCatalog for Presets {
-        fn presets(&self) -> Vec<Profile> {
-            vec![profile()]
-        }
-    }
     #[derive(Default)]
     struct Mem {
         secrets: RefCell<HashMap<String, String>>,
@@ -1333,15 +1304,9 @@ mod tests {
         }
     }
 
-    type TestApp<'a> = AppService<FakeSource, FakeAuth, Fake<'a>, Fake<'a>, Presets>;
+    type TestApp<'a> = AppService<FakeSource, FakeAuth, Fake<'a>, Fake<'a>>;
     fn app(mem: &Mem) -> TestApp<'_> {
-        AppService::new(
-            FakeSource::default(),
-            FakeAuth,
-            Fake(mem),
-            Fake(mem),
-            Presets,
-        )
+        AppService::new(FakeSource::default(), FakeAuth, Fake(mem), Fake(mem))
     }
 
     /// The settings dialog's form for one project typed in by name.
@@ -2068,12 +2033,11 @@ mod tests {
     #[tokio::test]
     async fn entra_signs_in_step_by_step_and_keeps_only_the_refresh_token() {
         let mem = Mem::default();
-        let app: AppService<FakeSource, EntraFake, Fake<'_>, Fake<'_>, Presets> = AppService::new(
+        let app: AppService<FakeSource, EntraFake, Fake<'_>, Fake<'_>> = AppService::new(
             FakeSource::default(),
             EntraFake::default(),
             Fake(&mem),
             Fake(&mem),
-            Presets,
         );
         let mut entra = form_for("example-org", "Demo", "");
         entra.settings.connection.server_url = "https://dev.azure.com".into();
@@ -2172,14 +2136,12 @@ mod tests {
     #[tokio::test]
     async fn every_entra_renewal_keeps_the_rotated_token_and_drops_a_refused_one() {
         let mem = Mem::default();
-        let app: AppService<FakeSource, RotatingFactory, Fake<'_>, Fake<'_>, Presets> =
-            AppService::new(
-                FakeSource::default(),
-                RotatingFactory::default(),
-                Fake(&mem),
-                Fake(&mem),
-                Presets,
-            );
+        let app: AppService<FakeSource, RotatingFactory, Fake<'_>, Fake<'_>> = AppService::new(
+            FakeSource::default(),
+            RotatingFactory::default(),
+            Fake(&mem),
+            Fake(&mem),
+        );
         let mut entra = form_for("example-org", "Demo", "");
         entra.settings.connection.server_url = "https://dev.azure.com".into();
         entra.settings.connection.auth = AuthKind::Entra;

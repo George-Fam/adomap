@@ -34,7 +34,7 @@
 //! their field. An absent or wrongly typed optional value becomes `None`, never an error.
 use std::collections::{HashMap, HashSet};
 
-use futures::stream::{self, StreamExt};
+use futures_util::stream::{self, StreamExt};
 use serde_json::Value;
 
 use crate::domain::error::{AppError, ErrorCode};
@@ -70,18 +70,6 @@ const DAYS_OFF_FUTURE: usize = 4;
 const DAYS_OFF_CONCURRENCY: usize = 4;
 /// Forecast teams read at once (each: area paths, a WIQL query, sprints).
 const FORECAST_TEAMS_CONCURRENCY: usize = 4;
-
-/// The items of `target`'s project that `profile`, the team and `overlay` select, their
-/// links, and the team's sprints (or the project's iterations), plus a lane per lane team
-/// (`Target::lane_teams`, see `fetch_teams`). Without lane teams, the one-team fetch.
-pub async fn fetch_all<T: Transport>(
-    transport: &T,
-    target: &Target,
-    profile: &Profile,
-    overlay: &ProjectOverlay,
-) -> Result<Snapshot, AppError> {
-    fetch_teams(transport, target, profile, overlay).await
-}
 
 /// The primary team's fetch (`target.team`, or the whole project) plus one lane per lane team
 /// (`target.lane_teams`), in one refresh. For each named team: its area paths
@@ -1389,7 +1377,7 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        rt.block_on(fetch_all(f, t, p, o))
+        rt.block_on(fetch_teams(f, t, p, o))
     }
 
     /// The whole project (no team).

@@ -229,6 +229,23 @@ pub fn check_history_request(request_json: String) -> Result<(), JsValue> {
     api::check_history_request(&request_json, now()).map_err(JsValue::from)
 }
 
+/// Runs an async `api` call with the page origin and a `BrowserBackend`, converting its result
+/// to `JsValue`.
+async fn run_api<F>(get_token: Function, call: F) -> Result<JsValue, JsValue>
+where
+    F: AsyncFnOnce(BrowserBackend, PageOrigin<'_>) -> Result<String, String>,
+{
+    let origin = page_origin()?;
+    let backend = BrowserBackend {
+        get_token,
+        page: origin.clone(),
+    };
+    call(backend, page(&origin))
+        .await
+        .map(JsValue::from)
+        .map_err(JsValue::from)
+}
+
 /// Detects the process of the active project of `settings_json` (a `Settings`). Resolves to
 /// `Detection` JSON (profile and notes); rejects with `AppError` JSON.
 #[wasm_bindgen(unchecked_return_type = "string")]
@@ -236,19 +253,10 @@ pub async fn detect_profile(
     settings_json: String,
     #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
 ) -> Result<JsValue, JsValue> {
-    let origin = page_origin()?;
-    api::detect_profile(
-        &settings_json,
-        BrowserBackend {
-            get_token,
-            page: origin.clone(),
-        },
-        page(&origin),
-        now,
-    )
+    run_api(get_token, async |backend, page| {
+        api::detect_profile(&settings_json, backend, page, now).await
+    })
     .await
-    .map(JsValue::from)
-    .map_err(JsValue::from)
 }
 
 /// Fetches the work items of the active project of `settings_json` (a `Settings`; its overlay
@@ -260,19 +268,10 @@ pub async fn fetch_snapshot(
     profile_json: String,
     #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
 ) -> Result<JsValue, JsValue> {
-    let origin = page_origin()?;
-    api::fetch_snapshot(
-        &settings_json,
-        &profile_json,
-        BrowserBackend {
-            get_token,
-            page: origin.clone(),
-        },
-        page(&origin),
-    )
+    run_api(get_token, async |backend, page| {
+        api::fetch_snapshot(&settings_json, &profile_json, backend, page).await
+    })
     .await
-    .map(JsValue::from)
-    .map_err(JsValue::from)
 }
 
 /// Fills the new optional fields of `profile_json` (a `Profile`) from the field list of the active
@@ -286,20 +285,10 @@ pub async fn fill_profile_fields(
     fields_json: String,
     #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
 ) -> Result<JsValue, JsValue> {
-    let origin = page_origin()?;
-    api::fill_profile_fields(
-        &settings_json,
-        &profile_json,
-        &fields_json,
-        BrowserBackend {
-            get_token,
-            page: origin.clone(),
-        },
-        page(&origin),
-    )
+    run_api(get_token, async |backend, page| {
+        api::fill_profile_fields(&settings_json, &profile_json, &fields_json, backend, page).await
+    })
     .await
-    .map(JsValue::from)
-    .map_err(JsValue::from)
 }
 
 /// History snapshots of the active project of `settings_json` (a `Settings`; its overlay
@@ -312,21 +301,18 @@ pub async fn fetch_history(
     request_json: String,
     #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
 ) -> Result<JsValue, JsValue> {
-    let origin = page_origin()?;
-    api::fetch_history(
-        &settings_json,
-        &profile_json,
-        &request_json,
-        BrowserBackend {
-            get_token,
-            page: origin.clone(),
-        },
-        page(&origin),
-        now,
-    )
+    run_api(get_token, async |backend, page| {
+        api::fetch_history(
+            &settings_json,
+            &profile_json,
+            &request_json,
+            backend,
+            page,
+            now,
+        )
+        .await
+    })
     .await
-    .map(JsValue::from)
-    .map_err(JsValue::from)
 }
 
 /// The projects of the collection of `settings_json` (a `Settings`; no project needed).
@@ -336,18 +322,10 @@ pub async fn list_projects(
     settings_json: String,
     #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
 ) -> Result<JsValue, JsValue> {
-    let origin = page_origin()?;
-    api::list_projects(
-        &settings_json,
-        BrowserBackend {
-            get_token,
-            page: origin.clone(),
-        },
-        page(&origin),
-    )
+    run_api(get_token, async |backend, page| {
+        api::list_projects(&settings_json, backend, page).await
+    })
     .await
-    .map(JsValue::from)
-    .map_err(JsValue::from)
 }
 
 /// The teams of project `project_id` (its id) of the collection of `settings_json`.
@@ -358,17 +336,8 @@ pub async fn list_teams(
     project_id: String,
     #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
 ) -> Result<JsValue, JsValue> {
-    let origin = page_origin()?;
-    api::list_teams(
-        &settings_json,
-        &project_id,
-        BrowserBackend {
-            get_token,
-            page: origin.clone(),
-        },
-        page(&origin),
-    )
+    run_api(get_token, async |backend, page| {
+        api::list_teams(&settings_json, &project_id, backend, page).await
+    })
     .await
-    .map(JsValue::from)
-    .map_err(JsValue::from)
 }

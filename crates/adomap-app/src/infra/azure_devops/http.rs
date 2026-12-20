@@ -1181,8 +1181,7 @@ mod tests {
         let transport = HttpTransport::new(&target, &auth)
             .unwrap()
             .with_trace(tracer.clone());
-        let presets =
-            crate::services::ports::PresetCatalog::presets(&crate::infra::presets::BuiltinPresets);
+        let presets = adomap_core::presets::builtin();
         let detection = super::super::discovery::detect(&transport, &target, &presets, || 0)
             .await
             .unwrap();
@@ -1191,7 +1190,7 @@ mod tests {
             .unwrap()
             .with_trace(tracer.clone())
             .with_profile(&detection.profile);
-        super::super::fetch::fetch_all(
+        super::super::fetch::fetch_teams(
             &refresh,
             &target,
             &detection.profile,

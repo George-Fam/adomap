@@ -1,7 +1,7 @@
 //! The entry points behind the `wasm-bindgen` exports, independent of the browser: JSON in,
 //! JSON out, errors as the JSON of an `AppError`. Each calls the same core function as the
 //! desktop app (`discovery::detect`, `discovery::list_projects`, `discovery::list_teams`,
-//! `fetch::fetch_all`, `history::fetch_history`, `presets::builtin`, `profile_rules`).
+//! `fetch::fetch_teams`, `history::fetch_history`, `presets::builtin`, `profile_rules`).
 use adomap_core::azure_devops::{discovery, fetch, history};
 use std::collections::BTreeSet;
 
@@ -113,7 +113,7 @@ pub async fn fetch_snapshot<B: Backend>(
         let (target, overlay) = active_project(settings_json)?;
         let profile: Profile = parse(profile_json, "The profile is not valid")?;
         let transport = FetchTransport::new(&target, backend, page)?;
-        to_json(&fetch::fetch_all(&transport, &target, &profile, &overlay).await?)
+        to_json(&fetch::fetch_teams(&transport, &target, &profile, &overlay).await?)
     }
     .await
     .map_err(|e| error_json(&e))

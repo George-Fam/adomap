@@ -16,7 +16,7 @@ url = "2"
 ts-rs = "12"
 base64 = "0.23"
 # Bounded concurrency for per-project lookups (`stream::buffered`); no executor, no std I/O.
-futures = { version = "0.3", default-features = false, features = ["alloc"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

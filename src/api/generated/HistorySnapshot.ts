@@ -17,7 +17,7 @@ instant: string,
 past: boolean, 
 /**
  * The items matching the profile's query, the project overlay and the team (as
- * `fetch::fetch_all` selects them), and `HistoryRequest::iteration`, at the instant.
+ * `fetch::fetch_teams` selects them), and `HistoryRequest::iteration`, at the instant.
  * Hidden states are left out, as in a `Snapshot`.
  */
 items: Array<HistoryItem>, 
