@@ -42,6 +42,11 @@ export function workingOnlyChoice(): boolean {
   return workingOnly;
 }
 
+/** Sets the choice (a project's remembered one) before the charts are drawn. Tells no one. */
+export function setWorkingOnlyChoice(value: boolean): void {
+  workingOnly = value;
+}
+
 /** Sets the choice and tells the charts; `source` is the button that was pressed (it keeps the focus). */
 function choose(value: boolean, source: Element | null): void {
   workingOnly = value;

@@ -15,6 +15,20 @@
   min-height: 0;
   overflow: auto;
   border-top: 1px solid var(--line);
+  container: tbl / inline-size;
+}
+/* Narrow: drop the least important columns so the table fits without a sideways scroll. */
+@container tbl (max-width: 56rem) {
+  .tbl .col-assignee,
+  .tbl .col-iter,
+  .tbl .col-waits,
+  .tbl .col-wave,
+  .tbl .col-type {
+    display: none;
+  }
+  .tbl .col-title {
+    min-width: 10rem;
+  }
 }
 .tbl {
   width: 100%;

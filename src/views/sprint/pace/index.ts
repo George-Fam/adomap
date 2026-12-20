@@ -18,8 +18,13 @@ import { velocity } from './velocity';
  */
 export const CHARTS: readonly PaceChart[] = [burndown, cumulativeFlow, velocity, forecast, criticalPath];
 
-/** Whether the panel is open; kept for the session, across sprints and data updates. */
+/** Whether the panel is open; kept across sprints and data updates, set per project by `setPaceOpen`. */
 let paceOpen = false;
+
+/** Opens or closes the panel from the next render on (a project's remembered state). */
+export function setPaceOpen(open: boolean): void {
+  paceOpen = open;
+}
 
 /**
  * `load` with answers shared per request (same instants and iteration, same order) until the
@@ -80,6 +85,7 @@ export function renderPace(container: HTMLElement, ctx: PaceContext, charts = CH
 
   panel.addEventListener('toggle', () => {
     paceOpen = panel.open;
+    ctx.onOpenChange?.(panel.open);
     if (panel.open && views.length === 0 && body.childElementCount === 0) mount();
     else if (!panel.open) unmount();
   });

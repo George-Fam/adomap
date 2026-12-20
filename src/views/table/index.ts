@@ -4,6 +4,7 @@ import type { ContentView, ViewActions, ViewContext } from '../contract';
 import { nextSort, sortRows, type ColumnKey, type SortState, type TableRow } from './rows';
 import { h } from '../shared/dom';
 import { waveLabel } from '../shared/format';
+import { noCardsState, noMatchState } from '../shared/emptyState';
 
 interface Column {
   key: ColumnKey;
@@ -40,6 +41,11 @@ export function renderTable(container: HTMLElement, ctx: ViewContext, actions: V
   if (profile.fields.priority) columns.push({ key: 'priority', label: 'Priority', cls: 'col-num' });
   if (hasWaves) columns.push({ key: 'wave', label: 'Wave', cls: 'col-wave' });
   columns.push({ key: 'waits', label: 'Waits on', cls: 'col-waits' });
+
+  if (rows.length === 0) {
+    container.replaceChildren(h('div', { class: 'tbl-root' }, noCardsState(ctx, actions)));
+    return { setFilter: () => undefined, setSelected: () => undefined, destroy: () => undefined };
+  }
 
   const root = h('div', { class: 'tbl-root' });
   const count = h('div', { class: 'tbl-count' });
@@ -135,6 +141,7 @@ export function renderTable(container: HTMLElement, ctx: ViewContext, actions: V
     let shown = 0;
     for (const r of rows) if (visible(r.item.id)) shown += 1;
     count.textContent = `${shown} of ${rows.length} cards`;
+    none.hidden = shown > 0;
   }
 
   function applySort(): void {
@@ -153,7 +160,9 @@ export function renderTable(container: HTMLElement, ctx: ViewContext, actions: V
 
   table.append(thead, tbody);
   scroll.append(table);
-  root.append(count, scroll);
+  const none = noMatchState(actions);
+  none.hidden = true;
+  root.append(count, none, scroll);
   container.replaceChildren(root);
   applySort();
   updateCount();

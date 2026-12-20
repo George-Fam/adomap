@@ -58,17 +58,60 @@ export function visibleLevels(profile: Profile): number[] {
   return out;
 }
 
+/** Whether Map shows `it` as a card at a level of its type: neither its type nor its state is hidden. */
+function isShownCard(profile: Profile): (it: Pick<WorkItem, 'item_type' | 'state'>) => boolean {
+  const hiddenTypes = new Set(profile.hidden_types);
+  const hiddenStates = new Set(profile.hidden_states);
+  return (it) => !hiddenTypes.has(it.item_type) && !hiddenStates.has(it.state);
+}
+
+/** Map's columns: one per iteration, in order, then the trailing "unplanned" one. */
+function mapColumns(iterations: Snapshot['iterations']): MapColumn[] {
+  return [
+    ...iterations.map((i) => ({ path: i.path as string | null, name: i.name, start: i.start, finish: i.finish })),
+    { path: null, name: 'Unplanned', start: null, finish: null },
+  ];
+}
+
+/**
+ * The card level Map opens at when none was chosen (#140): the highest visible level below
+ * `groupLevel` that has a shown card in an iteration column, else `groupLevel` itself when it has
+ * one. A level whose cards all fall in Unplanned (portfolio items in the root iteration, say) would
+ * open on an empty grid, so it counts only when no level has a planned card. Null when no such
+ * level has a card at all.
+ */
+export function highestLevelWithCards(
+  snapshot: {
+    items: ReadonlyArray<Pick<WorkItem, 'item_type' | 'state' | 'iteration'>>;
+    iterations: Snapshot['iterations'];
+  },
+  profile: Profile,
+  groupLevel: number,
+): number | null {
+  const shown = snapshot.items.filter(isShownCard(profile));
+  const columnOf = columnIndex(mapColumns(snapshot.iterations));
+  const typesIn = (list: typeof shown): Set<string> => new Set(list.map((it) => it.item_type));
+  const planned = typesIn(shown.filter((it) => columnOf.has(it.iteration)));
+  const any = typesIn(shown);
+  const vis = visibleLevels(profile);
+  const below = vis.filter((i) => i > groupLevel);
+  const candidates = vis.includes(groupLevel) ? [...below, groupLevel] : below;
+  const has =
+    (present: Set<string>) =>
+    (i: number): boolean =>
+      (profile.levels[i]?.types ?? []).some((t) => present.has(t));
+  return candidates.find(has(planned)) ?? candidates.find(has(any)) ?? null;
+}
+
 export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptions = {}): MapModel {
   const [d0, d1] = visibleLevels(profile);
   const groupLevel = options.groupLevel ?? d0 ?? 0;
   const cardLevel = options.cardLevel ?? d1 ?? groupLevel;
 
-  const hiddenTypes = new Set(profile.hidden_types);
-  const hiddenStates = new Set(profile.hidden_states);
   const typesOf = (idx: number): Set<string> => new Set(profile.levels[idx]?.types ?? []);
   const groupTypes = typesOf(groupLevel);
   const cardTypes = typesOf(cardLevel);
-  const isVisible = (it: WorkItem): boolean => !hiddenTypes.has(it.item_type) && !hiddenStates.has(it.state);
+  const isVisible = isShownCard(profile);
 
   const byId = new Map<number, WorkItem>(snapshot.items.map((it) => [it.id, it]));
 
@@ -84,15 +127,7 @@ export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptio
     return null;
   };
 
-  const columns: MapColumn[] = [
-    ...snapshot.iterations.map((i) => ({
-      path: i.path as string | null,
-      name: i.name,
-      start: i.start,
-      finish: i.finish,
-    })),
-    { path: null, name: 'Unplanned', start: null, finish: null },
-  ];
+  const columns = mapColumns(snapshot.iterations);
   const columnOf = columnIndex(columns);
   const unplanned = columns.length - 1;
 

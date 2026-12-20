@@ -1,7 +1,7 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { isFinished } from '../../domain/sprints';
 import '../../styles/sprint.css';
-import type { ContentView, ViewActions, ViewContext } from '../contract';
+import type { ContentView, SprintViewState, ViewActions, ViewContext } from '../contract';
 import {
   BUCKETS,
   classify,
@@ -16,7 +16,9 @@ import {
   type Summary,
 } from '../../domain/sprintReview';
 import { h } from '../shared/dom';
-import { renderPace, sharedHistory } from './pace';
+import { renderPace, setPaceOpen, sharedHistory } from './pace';
+import { onWorkingOnlyChange, setWorkingOnlyChoice, workingOnlyChoice } from './pace/days';
+import { onOverlaysChange, overlaysChoice, setOverlaysChoice } from './pace/overlays';
 import type { PaceChartView } from './pace/types';
 import { isoDay, plural } from '../shared/format';
 
@@ -33,7 +35,16 @@ function fmt(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
-export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: ViewActions): ContentView {
+/**
+ * The Sprint view. `state` is what the active project remembers (#58): the sprint shown first and
+ * the Pace panel's choices; the view reports a change through `actions.remember`.
+ */
+export function renderSprint(
+  container: HTMLElement,
+  ctx: ViewContext,
+  actions: ViewActions,
+  state: SprintViewState = {},
+): ContentView {
   const { model, profile } = ctx;
   const usePoints = profile.fields.points !== null;
   const unit = usePoints ? 'pts' : 'items';
@@ -57,7 +68,14 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
       cardsIn(i).some((it) => it.state_category !== 'completed' && it.state_category !== 'removed'),
     );
 
-  let chosen: number | null = defaultSprint(model.columns, ctx.asOf, openIn());
+  const remembered = sprints.find((i) => model.columns[i]?.path === state.sprint);
+  let chosen: number | null = remembered ?? defaultSprint(model.columns, ctx.asOf, openIn());
+  // The Pace choices are the project's: absent ones take the defaults, not another project's.
+  setPaceOpen(state.pace?.open ?? false);
+  setOverlaysChoice(state.pace?.overlays ?? []);
+  setWorkingOnlyChoice(state.pace?.workingOnly ?? false);
+  const stopOverlays = onOverlaysChange(() => actions.remember?.({ pace: { overlays: [...overlaysChoice()] } }));
+  const stopWorkingOnly = onWorkingOnlyChange(() => actions.remember?.({ pace: { workingOnly: workingOnlyChoice() } }));
   /** History answers shared by the pace charts until the next data update rebuilds the view. */
   const history = sharedHistory(actions.loadHistory);
   let pace: PaceChartView | null = null;
@@ -108,6 +126,8 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
   function go(i: number): void {
     if (i === chosen || !sprints.includes(i)) return;
     chosen = i;
+    const path = model.columns[i]?.path;
+    if (path) actions.remember?.({ sprint: path });
     render();
   }
 
@@ -200,6 +220,7 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
       actions,
       setCardLevel: (level) => actions.setCardLevel(level),
       history,
+      onOpenChange: (open) => actions.remember?.({ pace: { open } }),
     });
 
     // Groups.
@@ -298,6 +319,8 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
       }
     },
     destroy() {
+      stopOverlays();
+      stopWorkingOnly();
       pace?.destroy();
       pace = null;
       root.replaceChildren();

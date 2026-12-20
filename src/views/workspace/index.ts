@@ -2,12 +2,15 @@ import type { AppError } from '../../api/generated/AppError';
 import type { HistoryRequest } from '../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../api/generated/HistoryResult';
 import type { Profile } from '../../api/generated/Profile';
+import type { Settings } from '../../api/generated/Settings';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { buildMap, visibleLevels } from '../../domain/mapModel';
+import { buildMap, highestLevelWithCards, visibleLevels, type MapOptions } from '../../domain/mapModel';
+import { activeProject } from '../../domain/settings';
 import {
   asOfDate,
   cardRows,
+  DEFAULT_VIEW,
   VIEWS,
   isReady,
   links,
@@ -19,12 +22,14 @@ import {
   type StatusFilter,
   type ViewMode,
 } from '../../domain/workspace';
-import { levelOptions, loadLevelPrefs, loadViewPrefs, saveLevelPrefs, saveViewPrefs } from '../../state/mapPrefs';
+import { levelOptions, loadCollapsed, saveCollapsed, type LevelPrefs } from '../../state/mapPrefs';
+import { createProjectMemory, type ProjectMemory } from '../../state/projectPrefs';
 import '../../styles/workspace.css';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import { renderAttention } from '../attention';
 import { renderBlockers } from '../blockers';
 import { renderMap } from '../map';
+import { renderOverview } from '../overview';
 import { renderPanel } from '../panel';
 import { button, h } from '../shared/dom';
 import { renderRoadmap } from '../roadmap';
@@ -32,11 +37,14 @@ import { renderRollup } from '../rollup';
 import { renderSprint } from '../sprint';
 import { renderTable } from '../table';
 import { renderWaves } from '../waves';
+import { renamedProjects, type ProjectMemoryStore } from './memory';
+import { viewTabs } from './tabs';
+import { CONTROLS, PURPOSE } from './views';
 
 /**
- * The area under the header: toolbar (levels, filters, rows menu, view tabs, totals),
- * the content view and the detail panel. Survives data refreshes: filters, selection and
- * scroll position stay.
+ * The area under the header: toolbar (view tabs, purpose line, levels, filters, rows menu,
+ * totals), the content view and the detail panel. Survives data refreshes: filters, selection and
+ * scroll position stay. On a project switch it opens that project as it was left (#58).
  */
 export interface Workspace {
   /** New data or profile: rebuild the model and the views, keep filters and selection. */
@@ -48,13 +56,34 @@ export interface WorkspaceHost {
   openItem(id: number): unknown;
   /** History snapshots, or the failure; never rejects. */
   history(request: HistoryRequest): Promise<HistoryResult | AppError>;
+  /** The host's state: its settings name the active project, whose memory the workspace uses. */
+  get(): { snapshot: { settings: Settings | null } | null };
+  /** Called on every state change (a project taking its GUID, say). */
+  subscribe(listener: () => void): unknown;
 }
 
-export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Workspace {
-  const prefs = loadViewPrefs();
-  let view: ViewMode = prefs.view;
-  const collapsed = new Set<number | null>(prefs.collapsed);
+const VIEW_LABELS = new Map(VIEWS);
+
+/**
+ * `memory`: what each project remembers (#58), over `localStorage` unless given. Without an active
+ * project, choices last for the session.
+ */
+export function mountWorkspace(
+  container: HTMLElement,
+  store: WorkspaceHost,
+  memory: ProjectMemoryStore = createProjectMemory(),
+): Workspace {
+  let view: ViewMode = DEFAULT_VIEW;
+  const collapsed = new Set<number | null>(loadCollapsed());
   let filters: Filters = { ...noFilters };
+  /** The Rows and Cards of the active project, by level name. */
+  let levels: LevelPrefs = {};
+  /** The active project's id; null without one. */
+  let projectId: string | null = null;
+  /** The projects of the last settings seen, to follow a provisional id to its GUID. */
+  let known: Settings['projects'] = [];
+  /** A project was opened (the first data came). */
+  let entered = false;
   let selected: number | null = null;
   let data: { snapshot: Snapshot; profile: Profile; fetchedAt: number | null } | null = null;
   let ctx: ViewContext | null = null;
@@ -83,45 +112,127 @@ export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Wo
   const rowsSummary = h('summary', {}, 'Rows');
   const rowsList = h('div', { class: 'ws-menu-body' });
   rowsMenu.append(rowsSummary, rowsList);
-  const tabs = VIEWS.map(([v, label]) => [v, button(label, () => setView(v))] as const);
   const totals = h('div', { class: 'ws-totals' });
-
-  const toolbar = h(
+  const main = h('div', { class: 'ws-content' });
+  const tabs = viewTabs(main, (v) => setView(v));
+  const purpose = h('p', { class: 'ws-purpose' });
+  const rowsField = h('label', { class: 'ws-field' }, 'Rows', rowsSel);
+  const cardsField = h('label', { class: 'ws-field' }, 'Cards', cardsSel);
+  // The filters together, so that they can move into one popover.
+  const filterBox = h(
     'div',
-    { class: 'ws-toolbar' },
-    // First, so the view switcher keeps its place whatever controls a view adds after it.
-    h('span', { class: 'ws-seg', role: 'group', 'aria-label': 'View' }, ...tabs.map(([, b]) => b)),
-    h('label', { class: 'ws-field' }, 'Rows', rowsSel),
-    h('label', { class: 'ws-field' }, 'Cards', cardsSel),
+    { class: 'ws-filters', role: 'group', 'aria-label': 'Filters' },
     search,
     status,
     readyLabel,
     prio,
-    rowsMenu,
-    totals,
   );
-  const main = h('div', { class: 'ws-content' });
+  const controls = h('div', { class: 'ws-controls' }, rowsField, cardsField, filterBox, rowsMenu);
+
+  const toolbar = h(
+    'div',
+    { class: 'ws-toolbar' },
+    h('div', { class: 'ws-tabrow' }, tabs.el, totals),
+    h('div', { class: 'ws-ctlrow' }, purpose, controls),
+  );
+  const hint = h('div', { class: 'ws-hint', role: 'status', hidden: true });
   const panel = h('aside', { class: 'ws-panel', 'aria-label': 'Work item details', hidden: true });
-  container.replaceChildren(h('div', { class: 'ws' }, toolbar, h('div', { class: 'ws-body' }, main, panel)));
+  container.replaceChildren(h('div', { class: 'ws' }, toolbar, hint, h('div', { class: 'ws-body' }, main, panel)));
 
   const actions: ViewActions = {
     select: (id) => select(id),
     openItem: (id) => void store.openItem(id),
     loadHistory: (request) => store.history(request),
+    remember: (patch) => remember(patch),
     setCardLevel: (level) => {
       if (ctx && level >= ctx.model.groupLevel) setLevels(ctx.model.groupLevel, level);
     },
     toggleGroup: (key) => {
       if (collapsed.has(key)) collapsed.delete(key);
       else collapsed.add(key);
-      persist();
+      saveCollapsed([...collapsed]);
       renderContent();
       renderRowsMenu();
     },
+    clearFilters: () => {
+      filters = { ...noFilters };
+      syncFilterControls();
+      rememberFilters();
+      applyFilters();
+    },
   };
 
-  function persist(): void {
-    saveViewPrefs({ view, collapsed: [...collapsed] });
+  /** Merges `patch` into what the active project remembers. */
+  function remember(patch: ProjectMemory): void {
+    if (projectId !== null) memory.remember(projectId, patch);
+  }
+
+  function recall(): ProjectMemory {
+    return projectId === null ? {} : memory.recall(projectId);
+  }
+
+  /** The search text is not remembered. */
+  function rememberFilters(): void {
+    remember({ filters: { status: filters.status, readyOnly: filters.readyOnly, priority: filters.priority } });
+  }
+
+  function syncFilterControls(): void {
+    search.value = filters.query;
+    status.value = filters.status;
+    ready.checked = filters.readyOnly;
+    prio.value = filters.priority === null ? '' : String(filters.priority);
+  }
+
+  /** Follows provisional project ids to the GUIDs they took, their memory with them. */
+  function syncProjects(): void {
+    const projects = store.get().snapshot?.settings?.projects;
+    if (!projects) return;
+    for (const [from, to] of renamedProjects(known, projects)) {
+      memory.rename(from, to);
+      if (projectId === from) projectId = to;
+    }
+    known = projects;
+  }
+
+  /** Opens project `id` as it was left: its view, levels and filters. Not the search text or the selection. */
+  function enterProject(id: string | null): void {
+    projectId = id;
+    const m = recall();
+    view = m.view ?? DEFAULT_VIEW;
+    levels = { ...m.levels };
+    filters = {
+      query: '',
+      status: m.filters?.status ?? noFilters.status,
+      readyOnly: m.filters?.readyOnly ?? noFilters.readyOnly,
+      priority: m.filters?.priority ?? noFilters.priority,
+    };
+    selected = null;
+    syncFilterControls();
+    if (!entered) {
+      entered = true;
+      // After the first recall, which takes the saved view of 0.5.
+      if (memory.takeUpgradeHint()) showHint();
+    }
+  }
+
+  /** The one-time note after an upgrade that kept the saved view (#136). */
+  function showHint(): void {
+    const label = VIEW_LABELS.get(view) ?? view;
+    hint.replaceChildren(
+      h(
+        'span',
+        {},
+        `Opened on ${label}, your saved view. New: Overview, under Progress, shows where the project stands.`,
+      ),
+      button('Open Overview', () => {
+        hint.hidden = true;
+        setView('overview');
+      }),
+      button('Dismiss', () => {
+        hint.hidden = true;
+      }),
+    );
+    hint.hidden = false;
   }
 
   function select(id: number | null): void {
@@ -134,8 +245,15 @@ export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Wo
   function setView(v: ViewMode): void {
     if (v === view) return;
     view = v;
-    persist();
+    remember({ view });
     renderContent();
+  }
+
+  /** Opens `v` from the Overview, scrolled to `anchor` when given, the focus on its tab. */
+  function openView(v: ViewMode, anchor?: string): void {
+    setView(v);
+    tabs.focus();
+    if (anchor) document.getElementById(anchor)?.scrollIntoView({ block: 'start' });
   }
 
   function visible(): (id: number) => boolean {
@@ -151,13 +269,35 @@ export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Wo
     content?.destroy();
     content = null;
     main.replaceChildren();
-    for (const [v, b] of tabs) b.setAttribute('aria-pressed', String(view === v));
-    rowsMenu.hidden = view !== 'map';
+    tabs.select(view);
+    purpose.textContent = PURPOSE[view];
+    purpose.title = PURPOSE[view];
+    // Hidden, not disabled, where the view does not use them; their values stay.
+    const use = CONTROLS[view];
+    rowsField.hidden = !use.has('rows');
+    cardsField.hidden = !use.has('cards');
+    filterBox.hidden = !use.has('filters');
+    rowsMenu.hidden = !use.has('rowsMenu');
+    totals.hidden = !use.has('totals');
+    controls.hidden = use.size === 0;
     const c = ctx;
     if (!c) return;
+    if (view === 'map' && levels.card === undefined) {
+      // Map's first open in this project: the card level it opened at is kept (#140).
+      const name = c.profile.levels[c.model.cardLevel]?.name;
+      if (name !== undefined) {
+        levels = { ...levels, card: name };
+        if (projectId !== null) memory.setCardLevel(projectId, name);
+      }
+    }
     const host = h('div', { class: 'ws-view' });
     main.append(host);
     const renderers: Record<ViewMode, () => ContentView> = {
+      overview: () =>
+        renderOverview(host, c, actions, {
+          open: (v, anchor) => openView(v, anchor),
+          workingOnly: recall().pace?.workingOnly ?? false,
+        }),
       rollup: () => renderRollup(host, c, actions),
       roadmap: () => renderRoadmap(host, c, actions),
       waves: () => renderWaves(host, c, actions),
@@ -165,7 +305,7 @@ export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Wo
       table: () => renderTable(host, c, actions),
       blockers: () => renderBlockers(host, c, actions),
       attention: () => renderAttention(host, c, actions),
-      sprint: () => renderSprint(host, c, actions),
+      sprint: () => renderSprint(host, c, actions, recall()),
     };
     const cv = renderers[view]();
     cv.setFilter(visible());
@@ -200,7 +340,8 @@ export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Wo
   function setLevels(group: number, card: number): void {
     if (!data) return;
     const { profile } = data;
-    saveLevelPrefs({ group: profile.levels[group]?.name, card: profile.levels[card]?.name });
+    levels = { group: profile.levels[group]?.name, card: profile.levels[card]?.name };
+    remember({ levels });
     rebuild();
   }
   rowsSel.addEventListener('change', () => {
@@ -220,14 +361,17 @@ export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Wo
   });
   status.addEventListener('change', () => {
     filters = { ...filters, status: status.value as StatusFilter };
+    rememberFilters();
     applyFilters();
   });
   ready.addEventListener('change', () => {
     filters = { ...filters, readyOnly: ready.checked };
+    rememberFilters();
     applyFilters();
   });
   prio.addEventListener('change', () => {
     filters = { ...filters, priority: prio.value === '' ? null : Number(prio.value) };
+    rememberFilters();
     applyFilters();
   });
 
@@ -243,7 +387,7 @@ export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Wo
         if (open) collapsed.delete(key);
         else collapsed.add(key);
       }
-      persist();
+      saveCollapsed([...collapsed]);
       renderContent();
       renderRowsMenu();
     };
@@ -289,10 +433,22 @@ export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Wo
     prio.hidden = values.length === 0;
   }
 
+  /**
+   * The project's levels. Without a Cards choice, the highest level under the rows that has cards
+   * (#140), not an empty grid.
+   */
+  function mapOptions(snapshot: Snapshot, profile: Profile): MapOptions {
+    const opts = levelOptions(profile, levels);
+    if (opts.cardLevel !== undefined) return opts;
+    const group = opts.groupLevel ?? visibleLevels(profile)[0] ?? 0;
+    const card = highestLevelWithCards(snapshot, profile, group);
+    return card === null ? opts : { ...opts, cardLevel: card };
+  }
+
   function rebuild(): void {
     if (!data) return;
     const { snapshot, profile, fetchedAt } = data;
-    const model = buildMap(snapshot, profile, levelOptions(profile, loadLevelPrefs()));
+    const model = buildMap(snapshot, profile, mapOptions(snapshot, profile));
     const byId = new Map(snapshot.items.map((it) => [it.id, it]));
     const l = links(model);
     const cards = cardRows(model).map((r) => r.item);
@@ -320,9 +476,13 @@ export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Wo
     if (e.key === 'Escape' && selected !== null && !document.querySelector('dialog[open]')) select(null);
   });
 
+  store.subscribe(syncProjects);
   renderContent();
   return {
     update(snapshot, profile, fetchedAt) {
+      syncProjects();
+      const id = activeProject(store.get().snapshot?.settings)?.id ?? null;
+      if (!entered || id !== projectId) enterProject(id);
       data = { snapshot, profile, fetchedAt };
       rebuild();
     },

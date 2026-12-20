@@ -4,6 +4,7 @@ import type { ContentView, ViewActions, ViewContext } from '../contract';
 import { blockedRows, dependencyRows, summary, type BlockedRow, type DependencyRow } from './model';
 import { h } from '../shared/dom';
 import { isoDay } from '../shared/format';
+import { emptyState, noMatchState } from '../shared/emptyState';
 
 const GUIDE_BLOCKED = 'Mark which states mean blocked in Profile → Blocked states.';
 const GUIDE_DEPS = 'Mark which types are external dependencies in Profile → Dependency types.';
@@ -32,6 +33,7 @@ export function renderBlockers(container: HTMLElement, ctx: ViewContext, actions
   root.append(head, body);
   container.replaceChildren(root);
 
+  const filtered = (): boolean => [...cardIds].some((id) => !visible(id));
   const shown = (id: number): boolean => !cardIds.has(id) || visible(id);
 
   function link(id: number, label: string): HTMLButtonElement {
@@ -149,7 +151,7 @@ export function renderBlockers(container: HTMLElement, ctx: ViewContext, actions
 
     const s1 = section('Blocked items', blocked.length);
     if (!haveBlocked) s1.append(h('p', { class: 'blk-guide' }, GUIDE_BLOCKED));
-    else if (blocked.length === 0) s1.append(h('p', { class: 'blk-muted' }, 'Nothing is blocked.'));
+    else if (blocked.length === 0) s1.append(filtered() ? noMatchState(actions) : emptyState('Nothing is blocked.'));
     else {
       const t = table(['#', 'Title', 'Type', 'Reason', 'Age', 'Where', 'Holds up']);
       for (const r of blocked) t.tbody.append(blockedRow(r));
@@ -160,7 +162,8 @@ export function renderBlockers(container: HTMLElement, ctx: ViewContext, actions
     if (!haveDeps) s2.append(h('p', { class: 'blk-guide' }, GUIDE_DEPS));
     else {
       const cols = ['#', 'Title', 'Owner', 'State', 'Age', 'Target', 'What waits on it'];
-      if (open.length === 0) s2.append(h('p', { class: 'blk-muted' }, 'No open external dependencies.'));
+      if (open.length === 0)
+        s2.append(filtered() ? noMatchState(actions) : emptyState('No open external dependencies.'));
       else {
         const t = table(cols);
         for (const r of open) t.tbody.append(depRow(r));

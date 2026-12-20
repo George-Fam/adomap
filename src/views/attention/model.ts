@@ -14,6 +14,9 @@ import {
 import { daysSince, descendants, isBlocked, isDone, isInProgress, isLate } from '../../domain/workspace';
 import { plural } from '../shared/format';
 
+/** Days without a change before an item in progress is stale, when the Attention view opens. */
+export const DEFAULT_STALE_DAYS = 14;
+
 /** What the rules need, free of the DOM and of the map model. */
 export interface AttentionInput {
   /** Every item, any level. */

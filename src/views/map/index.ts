@@ -5,6 +5,7 @@ import '../../styles/map.css';
 import { arrowPath, dependencyChain, hexColor, type Box, type Edge } from '../shared/helpers';
 import { h } from '../shared/dom';
 import { shortDate, waveLabel } from '../shared/format';
+import { noCardsState, noMatchState } from '../shared/emptyState';
 import { SVG_NS, arrowMarker, highlightChain } from '../shared/graph';
 
 export function renderMap(
@@ -28,7 +29,7 @@ export function renderMap(
   const total = m.groups.reduce((n, g) => n + g.cells.reduce((k, c) => k + c.length, 0), 0);
   const hasIterations = m.columns.some((c) => c.path !== null);
   if (total === 0) {
-    root.append(h('p', { class: 'map-empty' }, 'No cards at these levels with the current profile.'));
+    root.append(noCardsState(ctx, actions));
     return { setFilter: () => undefined, setSelected: () => undefined, destroy: () => undefined };
   }
 
@@ -46,7 +47,9 @@ export function renderMap(
   const grid = h('div', { class: 'map-grid' });
   grid.style.setProperty('--map-n', String(m.columns.length));
   scroll.append(grid);
-  root.append(scroll);
+  const none = noMatchState(actions);
+  none.hidden = true;
+  root.append(none, scroll);
 
   grid.append(h('div', { class: 'map-corner map-head' }));
   for (const c of m.columns) {
@@ -215,7 +218,12 @@ export function renderMap(
   let selected: number | null = null;
   return {
     setFilter(visible) {
-      for (const [id, card] of cardEls) card.hidden = !visible(id);
+      let shown = 0;
+      for (const [id, card] of cardEls) {
+        card.hidden = !visible(id);
+        if (!card.hidden) shown += 1;
+      }
+      none.hidden = shown > 0;
       drawArrows();
     },
     setSelected(id) {

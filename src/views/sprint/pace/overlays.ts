@@ -12,6 +12,12 @@ export function overlaysChoice(): ReadonlySet<Overlay> {
   return on;
 }
 
+/** Sets the overlays that are on (a project's remembered ones; unknown names are left out). Tells no one. */
+export function setOverlaysChoice(names: readonly string[]): void {
+  on.clear();
+  for (const n of names) if (n === 'usual' || n === 'scope' || n === 'per_day') on.add(n);
+}
+
 /** Turns an overlay on or off and tells the burndown. */
 export function toggleOverlay(overlay: Overlay): void {
   if (!on.delete(overlay)) on.add(overlay);

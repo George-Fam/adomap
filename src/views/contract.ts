@@ -6,6 +6,7 @@ import type { TeamCalendar } from '../api/generated/TeamCalendar';
 import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapModel } from '../domain/mapModel';
 import type { Links } from '../domain/workspace';
+import type { ProjectMemory } from '../state/projectPrefs';
 
 /**
  * What the workspace hands to each content view and to the detail panel.
@@ -46,6 +47,13 @@ export interface ViewActions {
    * host caches past instants, so asking again is cheap.
    */
   loadHistory(request: HistoryRequest): Promise<HistoryResult | AppError>;
+  /** Reset the toolbar filters (search, status, ready only, priority) to none, for an empty state's "Clear filters". */
+  clearFilters?: () => void;
+  /**
+   * Keep a Sprint view choice for the active project (#58): the selected sprint, the Pace panel's
+   * open state, overlays and "Working days only". Merged part by part into what it remembers.
+   */
+  remember?: (patch: SprintViewState) => void;
 }
 
 /** A rendered content view. Filtering and selection must not rebuild the DOM. */
@@ -57,6 +65,12 @@ export interface ContentView {
   /** Remove listeners and observers. The container is emptied by the next render. */
   destroy(): void;
 }
+
+/**
+ * Sprint-only state the active project remembers (#58), handed to the Sprint view when it renders.
+ * An absent part takes the view's default; a sprint that no longer exists is ignored.
+ */
+export type SprintViewState = Pick<ProjectMemory, 'sprint' | 'pace'>;
 
 /** Map-only state kept by the workspace. */
 export interface MapViewState {
