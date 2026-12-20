@@ -52,7 +52,7 @@ use adomap_app::services::ports::{
 };
 
 use adomap_core::azure_devops::extension_data::{ExtensionId, SharedProfiles};
-use args::{CliConnection, Command, ConnectionArgs, HistoryArgs, LoginArgs, SnapshotArgs, USAGE};
+use args::{CliConnection, Command, ConnectionArgs, HistoryArgs, LoginArgs, SnapshotArgs};
 use output::{HistoryOutput, ProjectRef, SnapshotOutput, FORMAT};
 use store::{CliAuth, ReadOnlySecrets, SelectedProject};
 
@@ -68,15 +68,11 @@ const TAURI_CONF: &str = include_str!("../../../src-tauri/tauri.conf.json");
 fn main() -> ExitCode {
     match args::parse(std::env::args_os().skip(1)) {
         Err(message) => {
-            eprintln!("adomap-cli: {message}\n\n{USAGE}");
+            eprintln!("adomap-cli: {message}");
             ExitCode::from(2)
         }
-        Ok(Command::Help) => {
-            println!("{USAGE}");
-            ExitCode::SUCCESS
-        }
-        Ok(Command::Version) => {
-            println!("adomap-cli {}", env!("CARGO_PKG_VERSION"));
+        Ok(Command::Help(text) | Command::Version(text)) => {
+            print!("{text}");
             ExitCode::SUCCESS
         }
         Ok(Command::Snapshot(a)) => done(snapshot(&a).and_then(|json| print_out(&json))),
