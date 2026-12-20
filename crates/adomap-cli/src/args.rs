@@ -3,10 +3,10 @@ use std::ffi::OsString;
 
 pub const USAGE: &str = "\
 usage: adomap-cli snapshot [--project <name or id>] [--refresh] [--team <name>]
-                           [--extension <publisher>.<id>] [<connection>]
+                           [--extension <publisher>.<id>] [<connection> [--entra]]
        adomap-cli history --instants <t1,t2,...> [--iteration <path>] [--project <name or id>]
                           [--extension <publisher>.<id>]
-       adomap-cli login [--project <name or id>] [<connection>]
+       adomap-cli login [--project <name or id>] [--entra] [<connection>]
        adomap-cli logout [<connection>]
        adomap-cli --help | --version
 
@@ -21,7 +21,13 @@ Commands:
              request, and save it in the system keyring (the only thing adomap-cli writes).
              Token scopes: Work Items (Read); also Extension Data (Read) to use the
              profiles the web extension shares (always needed with --server).
-  logout     Delete the token of the connection from the system keyring.
+             With --entra (Azure DevOps Services only): sign in with Microsoft Entra ID
+             instead. adomap-cli shows a web address and a code to enter there in any
+             browser, waits for the sign-in, checks it with one read-only request, and
+             saves the sign-in (a refresh token) in the keyring. Without --server, the app's
+             connection; the app then uses that sign-in too when set to Entra ID.
+  logout     Delete the token and the Entra ID sign-in of the connection from the system
+             keyring.
 
 Options:
   --project <name or id>   A tracked project (default: the project the app shows).
@@ -32,6 +38,8 @@ Options:
   --instants <t1,t2,...>   history: UTC instants, YYYY-MM-DDTHH:MM:SSZ, comma-separated (at most 60).
   --iteration <path>       history: only items in this iteration path or below it (one sprint).
                            Absent: every item of the project's query (the whole backlog).
+  --entra                  login: sign in with Microsoft Entra ID (Azure DevOps Services).
+                           snapshot with --server: use that sign-in instead of a token.
   --extension <pub>.<id>   The web extension whose shared profiles are read when no local
                            profile applies (default: GeorgeFam.ado-map).
   -h, --help               Show this help.
@@ -75,6 +83,8 @@ pub struct SnapshotArgs {
     pub project: Option<String>,
     pub refresh: bool,
     pub connection: ConnectionArgs,
+    /// `--entra`: with `--server`, use the connection's Entra ID sign-in.
+    pub entra: bool,
     /// The team for this run: `Some("")` for the whole project, `None` for the saved scope
     /// (with `--server`: the whole project).
     pub team: Option<String>,
@@ -100,6 +110,8 @@ pub struct LoginArgs {
     /// Project the token is checked on; `None`: the app's active project, else the collection.
     pub project: Option<String>,
     pub connection: ConnectionArgs,
+    /// `--entra`: sign in with Entra ID (device code flow) instead of reading a token.
+    pub entra: bool,
 }
 
 /// The value options a command takes.
@@ -114,6 +126,7 @@ struct Values {
     instants: Option<String>,
     iteration: Option<String>,
     refresh: bool,
+    entra: bool,
 }
 
 /// An argument for an error message: quoted if it is short and plain (an option name, a
@@ -159,10 +172,17 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             "--ca-file",
             "--team",
             "--extension",
+            "--entra",
         ],
         // Desktop settings only: the history of a project tracked in the app.
         Some("history") => &["--project", "--instants", "--iteration", "--extension"],
-        Some("login") => &["--project", "--server", "--collection", "--ca-file"],
+        Some("login") => &[
+            "--project",
+            "--server",
+            "--collection",
+            "--ca-file",
+            "--entra",
+        ],
         // The same connection options as the other commands; `--ca-file` is not needed.
         Some("logout") => &["--server", "--collection", "--ca-file"],
         Some(other) => return Err(format!("unknown command {}", shown(other))),
@@ -179,11 +199,15 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
         if !allowed.contains(&name.as_str()) {
             return Err(format!("unknown option {}", shown(&name)));
         }
-        if name == "--refresh" {
+        if name == "--refresh" || name == "--entra" {
             if inline.is_some() {
-                return Err("--refresh takes no value".into());
+                return Err(format!("{name} takes no value"));
             }
-            v.refresh = true;
+            if name == "--refresh" {
+                v.refresh = true;
+            } else {
+                v.entra = true;
+            }
             continue;
         }
         // A value starting with `-` is an option forgotten after the name (e.g.
@@ -232,6 +256,11 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             if connection.server.is_some() && v.project.is_none() {
                 return Err("with --server, snapshot needs --project".into());
             }
+            if connection.server.is_none() && v.entra {
+                return Err(
+                    "--entra needs --server (the app's settings say how it signs in)".into(),
+                );
+            }
             if connection.server.is_none() && v.team.is_some() && !v.refresh {
                 return Err(
                     "--team needs --refresh (the app's cached data is of its saved team)".into(),
@@ -241,6 +270,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                 project: v.project,
                 refresh: v.refresh,
                 connection,
+                entra: v.entra,
                 team: v.team,
                 extension: v.extension,
             })
@@ -267,6 +297,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
         Some("login") => Command::Login(LoginArgs {
             project: v.project,
             connection,
+            entra: v.entra,
         }),
         _ => Command::Logout(connection),
     })
@@ -301,6 +332,7 @@ mod tests {
             refresh: true,
             connection: ConnectionArgs::default(),
             team: None,
+            entra: false,
             extension: None,
         });
         assert_eq!(
@@ -339,6 +371,7 @@ mod tests {
                 project: Some("Atlas".into()),
                 refresh: false,
                 team: Some("Atlas Team".into()),
+                entra: false,
                 extension: Some("Test.ado-map".into()),
                 connection: cli(
                     "https://tfs.example.com/tfs",
@@ -396,8 +429,35 @@ mod tests {
             Ok(Command::Login(LoginArgs {
                 project: Some("Atlas".into()),
                 connection: cli("https://tfs.example.com", "C", ""),
+                entra: false,
             }))
         );
+        assert_eq!(
+            p(&[
+                "login",
+                "--entra",
+                "--server",
+                "https://dev.azure.com",
+                "--collection",
+                "example-org"
+            ]),
+            Ok(Command::Login(LoginArgs {
+                project: None,
+                connection: cli("https://dev.azure.com", "example-org", ""),
+                entra: true,
+            }))
+        );
+        assert_eq!(
+            p(&["login", "--entra"]),
+            Ok(Command::Login(LoginArgs {
+                entra: true,
+                ..LoginArgs::default()
+            }))
+        );
+        assert!(p(&["login", "--entra=yes"]).is_err());
+        assert!(p(&["logout", "--entra"]).is_err());
+        assert!(p(&["history", "--instants=2026-01-05T00:00:00Z", "--entra"]).is_err());
+        assert!(p(&["snapshot", "--entra"]).is_err());
         assert_eq!(
             p(&["logout"]),
             Ok(Command::Logout(ConnectionArgs::default()))

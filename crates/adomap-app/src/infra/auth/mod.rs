@@ -1,7 +1,8 @@
-//! Authenticators (security-sensitive): `pat`, and `negotiate` (experimental until checked
+//! Authenticators (security-sensitive): `pat`, `negotiate` (experimental until checked
 //! against a real server): SSPI on Windows (`sspi`), GSSAPI with the `kinit` cache on Linux
-//! (`gssapi`), not supported elsewhere.
+//! (`gssapi`), not supported elsewhere; and `entra` (Entra ID, Azure DevOps Services).
 pub mod channel_binding;
+pub mod entra;
 #[cfg(target_os = "linux")]
 mod gssapi;
 pub mod negotiate;
@@ -14,6 +15,7 @@ use crate::domain::secret::Secret;
 use crate::domain::settings::{AuthKind, Connection};
 use crate::services::ports::{AuthFactory, Authenticator};
 
+use self::entra::EntraAuthenticator;
 use self::negotiate::NegotiateAuthenticator;
 use self::pat::PatAuthenticator;
 
@@ -29,7 +31,21 @@ impl AuthFactory for DefaultAuthFactory {
         match connection.auth {
             AuthKind::Pat => Ok(Box::new(PatAuthenticator::new(token.as_ref())?)),
             AuthKind::Windows => Ok(Box::new(NegotiateAuthenticator::new()?)),
+            AuthKind::Entra => {
+                // Fails closed for a settings file edited to another host or to plain HTTP.
+                entra::check_services(&connection.server_url)?;
+                Ok(Box::new(EntraAuthenticator::new(
+                    connection.entra_token_key(),
+                    token.as_ref(),
+                    entra::identity::shared_http()?,
+                )?))
+            }
         }
+    }
+
+    /// Drops the connection's Entra ID access token and sign-in in progress from memory.
+    fn sign_out(&self, connection: &Connection) {
+        entra::forget(&connection.entra_token_key());
     }
 }
 

@@ -8,9 +8,12 @@ use adomap_app::domain::cache::Cache;
 use adomap_app::domain::error::AppError;
 use adomap_app::domain::profile::Profile;
 use adomap_app::domain::secret::Secret;
-use adomap_app::domain::settings::Settings;
+use adomap_app::domain::settings::{Connection, Settings};
+use adomap_app::infra::auth::DefaultAuthFactory;
 use adomap_app::infra::file_store::FileStore;
-use adomap_app::services::ports::{CacheStore, ProfileStore, SecretStore, SettingsStore};
+use adomap_app::services::ports::{
+    AuthFactory, Authenticator, CacheStore, ProfileStore, SecretStore, SettingsStore,
+};
 
 /// `FileStore`, read only, with the selected project active.
 ///
@@ -230,5 +233,25 @@ impl<K: SecretStore> SecretStore for ReadOnlySecrets<K> {
     fn delete(&self, key: &str) -> Result<(), AppError> {
         self.changed().insert(key.to_string(), None);
         Ok(())
+    }
+}
+
+/// The app's authenticators (`DefaultAuthFactory`) without the interactive Entra ID sign-in
+/// the desktop app drives step by step (`AuthFactory::sign_in` keeps its default, `NoToken`):
+/// on the command line, `login --entra` signs in.
+#[derive(Clone, Copy, Default)]
+pub struct CliAuth;
+
+impl AuthFactory for CliAuth {
+    fn authenticator(
+        &self,
+        connection: &Connection,
+        token: Option<Secret>,
+    ) -> Result<Box<dyn Authenticator>, AppError> {
+        DefaultAuthFactory.authenticator(connection, token)
+    }
+
+    fn sign_out(&self, connection: &Connection) {
+        DefaultAuthFactory.sign_out(connection);
     }
 }

@@ -22,6 +22,9 @@ base64 = "0.23"
 rustls = { version = "0.23", default-features = false }
 # Negotiate sign-in: hash of the server certificate for the TLS channel binding (RFC 5929).
 sha2 = "0.11"
+# Entra ID sign-in: OAuth 2.0 requests and responses (device code, refresh). No HTTP client
+# of its own: requests go through `infra/auth/entra/identity.rs` (reqwest, its allowlist).
+oauth2 = { version = "5", default-features = false }
 
 # Negotiate sign-in on Linux: GSSAPI (Kerberos, the user's `kinit` cache). Its -sys crate runs
 # bindgen, so the build needs libclang and the krb5 headers (scripts/install-linux-deps.sh).

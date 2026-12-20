@@ -98,7 +98,7 @@ One JSON object on stdout:
 One line on stderr, and exit code 1:
 
 ```text
-adomap-cli: error [no_token]: No access token saved for this server. Save one in the adomap app (Settings), or run adomap-cli login.
+adomap-cli: error [no_token]: No access token saved for this server. Save one in the adomap app (Settings), or run adomap-cli login (login --entra for an Entra ID sign-in).
 ```
 
 The word in brackets is the app's error code (`no_token`, `no_profile`, `not_found`, `auth`, `tls`, `network`, ...). A usage error exits with code 2 and prints the usage. No output ever holds a token, an `Authorization` header or a URL with credentials.
@@ -151,7 +151,7 @@ Output, one JSON object on stdout (`snapshots` shortened):
 ## `adomap-cli login` and `logout`
 
 ```text
-adomap-cli login [--server <url> --collection <name> [--ca-file <pem>]] [--project <name or id>]
+adomap-cli login [--server <url> --collection <name> [--ca-file <pem>]] [--project <name or id>] [--entra]
 adomap-cli logout [--server <url> --collection <name> [--ca-file <pem>]]
 ```
 
@@ -163,7 +163,9 @@ adomap-cli logout [--server <url> --collection <name> [--ca-file <pem>]]
 - The keyring entry is the one the app uses for that server and collection. A token saved with `login` is the app's token too, and the other way round. With `--server`, a collection spelt in another case than in the app's settings (same server) takes the app's spelling, so the entry is the same; `logout --server` does the same.
 - Without `--server`, the app's connection is used. A connection that signs in with Windows needs no token: `login` refuses it.
 
-`logout` deletes that keyring entry. The app then has no token for that connection either. A token saved by adomap 0.3 that the app has not moved yet, and would still use for this connection, is deleted too. To find it with `--server`, `logout` reads the app's settings (only that). If those settings exist but cannot be read, it warns that such a token may remain. When there was no token, it says so and exits with 0.
+With `--entra` (Azure DevOps Services only, a work or school account: for an organization owned by a personal Microsoft account, use a personal access token), `login` signs in with Microsoft Entra ID instead of reading a token: it prints a web address and a code, you enter the code there in any browser and sign in, and `login` waits (it polls Microsoft's sign-in service every few seconds; the code expires after about 15 minutes). It then checks the sign-in with the same read-only request and saves the refresh token in the keyring, in an entry of its own (`entra:` before the token's entry name). The access token stays in memory. The app uses the same entry when its Authentication setting is Microsoft Entra ID; without `--server`, a connection the app signs in to with Entra ID takes this path without `--entra`. `snapshot` and `history` then use the sign-in; `snapshot --server` needs `--entra` for it. A sign-in that expired or was revoked fails with `no_token`: run `login --entra` again. The only other requests are to `https://login.microsoftonline.com/organizations` (device code and token endpoints, nothing else).
+
+`logout` deletes that keyring entry, and the Entra ID sign-in of the connection. The app then has no token for that connection either. A token saved by adomap 0.3 that the app has not moved yet, and would still use for this connection, is deleted too. To find it with `--server`, `logout` reads the app's settings (only that). If those settings exist but cannot be read, it warns that such a token may remain. When there was no token, it says so and exits with 0.
 
 ```sh
 # Linux, macOS: type the token (not echoed), or pipe it from a password manager.
@@ -182,6 +184,6 @@ adomap-cli login    --server https://tfs.example.com/tfs --collection DefaultCol
 adomap-cli snapshot --server https://tfs.example.com/tfs --collection DefaultCollection --project Atlas
 ```
 
-- The server must use HTTPS (an `http://` address is refused). Sign-in is by personal access token only.
+- The server must use HTTPS (an `http://` address is refused). Sign-in is by personal access token, or by Entra ID with `--entra` (Azure DevOps Services).
 - `snapshot` needs `--project`, and always fetches fresh data (there is no cache). The profile and the overlay are the ones the team shares in the web extension ([The team's shared profile](#the-teams-shared-profile)). Without one, it fails with `no_profile`.
 - `--team <name>`: a team of the project, by name in any case (see [`--team`](#adomap-cli-snapshot)). With `--server` an unknown team is an error (`not_found`) that lists the project's teams. Absent or `""`: the whole project.

@@ -4,7 +4,12 @@
 //!   bundle at `connection.ca_cert_path` if set. No option to ignore certificate errors.
 //! - Auth: `Authenticator::begin(host)`, pre-emptive header, then answer 401 challenges
 //!   (bounded rounds). A final 2xx response's `WWW-Authenticate` goes to `AuthExchange::finish`
-//!   (Negotiate mutual authentication) before the response is accepted.
+//!   (Negotiate mutual authentication) before the response is accepted. Bearer tokens
+//!   (Entra ID): `Authenticator::renew` before each request, and once after a refusal (final
+//!   401, or a 3xx with a challenge), then the request is sent once more. An Entra ID
+//!   connection, or any connection given an authenticator that is `services_https_only`, is
+//!   refused unless it is Azure DevOps Services over HTTPS (`is_services_host`), and its
+//!   client is HTTPS only.
 //! - Windows sign-in (`AuthKind::Windows`, connection-bound schemes): HTTP/1.1 only (IIS refuses
 //!   Negotiate/NTLM over HTTP/2), and every leg of a handshake on one connection: a dedicated
 //!   client per handshake that keeps at most one idle connection, each 401 body drained. The
@@ -33,7 +38,7 @@ use reqwest::{Method, StatusCode, Url};
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::profile::Profile;
 use crate::domain::secret::Secret;
-use crate::domain::settings::{AuthKind, Target};
+use crate::domain::settings::{is_services_host, AuthKind, Target};
 use crate::infra::trace::{self, DataFields, Exchange, Tracer};
 use crate::services::ports::Authenticator;
 
@@ -235,6 +240,9 @@ struct ClientConfig {
     ca_certs: Vec<reqwest::Certificate>,
     /// Windows sign-in: HTTP/1.1, one connection, TLS info on responses.
     connection_bound: bool,
+    /// Tests: every request through this HTTP proxy.
+    #[cfg(test)]
+    proxy: Option<String>,
 }
 
 impl ClientConfig {
@@ -249,6 +257,10 @@ impl ClientConfig {
         if !self.ca_certs.is_empty() {
             // Merged with the OS trust store (platform verifier with extra roots).
             builder = builder.tls_certs_merge(self.ca_certs.iter().cloned());
+        }
+        #[cfg(test)]
+        if let Some(proxy) = &self.proxy {
+            builder = builder.proxy(reqwest::Proxy::all(proxy.as_str()).expect("a proxy URL"));
         }
         if self.connection_bound {
             builder = builder
@@ -327,6 +339,17 @@ impl<'a> HttpTransport<'a> {
                 "Windows sign-in needs HTTPS. Use an https:// server address, or a personal access token.",
             ));
         }
+        // Entra ID: the Bearer token goes to Azure DevOps Services over HTTPS only, whatever a
+        // settings file says (checked again by the authenticator at each handshake). Also when
+        // the authenticator is an Entra one and the connection says otherwise (settings
+        // changed while it was in use): the authenticator decides, not the connection.
+        let entra = connection.auth == AuthKind::Entra || auth.services_https_only();
+        if entra && !is_services_host(roots.collection().as_str()) {
+            return Err(AppError::new(
+                ErrorCode::Blocked,
+                "Entra ID sign-in is for Azure DevOps Services over HTTPS only (https://dev.azure.com or https://<organization>.visualstudio.com). Change the server address in Settings, or use a personal access token for this server.",
+            ));
+        }
         let host = roots
             .collection()
             .host_str()
@@ -348,10 +371,12 @@ impl<'a> HttpTransport<'a> {
                 })?
         };
         let config = ClientConfig {
-            // Windows sign-in: HTTPS only, also in the client.
-            allow_http: connection.allow_http && !windows,
+            // Windows and Entra ID sign-in: HTTPS only, also in the client.
+            allow_http: connection.allow_http && !windows && !entra,
             ca_certs,
             connection_bound: windows,
+            #[cfg(test)]
+            proxy: None,
         };
         let client = config.build()?;
         Ok(HttpTransport {
@@ -378,6 +403,14 @@ impl<'a> HttpTransport<'a> {
         self.trace = Some(tracer);
         self
     }
+
+    /// Sends every request through the HTTP proxy at `proxy`.
+    #[cfg(test)]
+    fn with_proxy(mut self, proxy: &str) -> Self {
+        self.config.proxy = Some(proxy.to_string());
+        self.client = self.config.build().unwrap();
+        self
+    }
 }
 
 impl SendAuthenticated for HttpTransport<'_> {
@@ -396,14 +429,74 @@ impl SendAuthenticated for HttpTransport<'_> {
         }
     }
 
-    /// One request with the auth handshake. Returns the first non-401 response, once the
-    /// exchange accepted it (`finish`). Each credential sent and each challenge received is
-    /// added to `sent`, so none of them can reach an error message.
+    /// One request with the auth handshake (`send_once`). Bearer tokens (Entra ID): renewed
+    /// first when missing or expiring, and once more, then the request sent again, when the
+    /// server refused the token (a final 401, or Services' 3xx with a challenge).
     async fn send_authenticated(
         &self,
         allowed: &AllowedRequest,
         body: Option<&[u8]>,
         sent: &mut Vec<Secret>,
+    ) -> Result<Reply, AppError> {
+        let failed = |err: AppError, sent: &[Secret]| {
+            if let Some(t) = &self.trace {
+                t.record_error(allowed.method(), allowed.url(), 0, &err, sent);
+            }
+            err
+        };
+        self.auth.renew(None).await.map_err(|e| failed(e, sent))?;
+        let mut credential = None;
+        let first = self.send_once(allowed, body, sent, &mut credential).await;
+        let refused = match &first {
+            Err(e) => e.code == ErrorCode::Auth,
+            Ok(reply) => (300..400).contains(&reply.status) && reply.challenged,
+        };
+        let Some(rejected) = credential.filter(|_| refused) else {
+            return first;
+        };
+        match self.auth.renew(Some(&rejected)).await {
+            Ok(true) => self.send_once(allowed, body, sent, &mut None).await,
+            Ok(false) => first,
+            Err(e) => Err(failed(e, sent)),
+        }
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        ThreadSleep::new(duration).await;
+    }
+
+    fn now_unix_ms(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    /// Diagnose mode: the wait is written to the trace (the response is there already).
+    fn waiting(
+        &self,
+        request: &AllowedRequest,
+        status: u16,
+        wait: Duration,
+        retry: Option<usize>,
+        sent: &[Secret],
+    ) {
+        if let Some(t) = &self.trace {
+            t.record_wait(request.method(), request.url(), status, wait, retry, sent);
+        }
+    }
+}
+
+impl HttpTransport<'_> {
+    /// One request with the auth handshake. Returns the first non-401 response, once the
+    /// exchange accepted it (`finish`). Each credential sent and each challenge received is
+    /// added to `sent`, so none of them can reach an error message. `credential`: the last
+    /// `Authorization` value sent.
+    async fn send_once(
+        &self,
+        allowed: &AllowedRequest,
+        body: Option<&[u8]>,
+        sent: &mut Vec<Secret>,
+        credential: &mut Option<Secret>,
     ) -> Result<Reply, AppError> {
         // Only what the allowlist admitted is sent, on every leg.
         // A failure before any response: written to the trace as an error line.
@@ -448,6 +541,7 @@ impl SendAuthenticated for HttpTransport<'_> {
                 if !sent.contains(secret) {
                     sent.push(secret.clone());
                 }
+                *credential = Some(secret.clone());
             }
             if let Some(body) = body {
                 request = request
@@ -565,30 +659,6 @@ impl SendAuthenticated for HttpTransport<'_> {
             sent,
         ))
     }
-
-    async fn sleep(&self, duration: Duration) {
-        ThreadSleep::new(duration).await;
-    }
-
-    fn now_unix_ms(&self) -> u64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-    }
-
-    /// Diagnose mode: the wait is written to the trace (the response is there already).
-    fn waiting(
-        &self,
-        request: &AllowedRequest,
-        status: u16,
-        wait: Duration,
-        retry: Option<usize>,
-        sent: &[Secret],
-    ) {
-        if let Some(t) = &self.trace {
-            t.record_wait(request.method(), request.url(), status, wait, retry, sent);
-        }
-    }
 }
 
 impl Transport for HttpTransport<'_> {
@@ -618,6 +688,7 @@ mod tests {
     use super::*;
     use crate::domain::settings::Connection;
     use crate::infra::auth::pat::PatAuthenticator;
+    use crate::services::ports::AuthExchange;
 
     /// The project `Atlas` on `connection`.
     fn atlas(connection: Connection) -> Target {
@@ -756,6 +827,190 @@ mod tests {
                 "GET /DefaultCollection/Atlas/_apis/wit/fields?api-version=7.1 HTTP/1.1",
             ]
         );
+    }
+
+    /// A Bearer authenticator whose token `renew` replaces: `old` until refused, then `new`.
+    struct RenewingBearer {
+        token: std::sync::Mutex<&'static str>,
+        renewals: std::sync::Mutex<Vec<Option<String>>>,
+    }
+
+    impl Authenticator for RenewingBearer {
+        fn begin(&self, _: &str) -> Result<Box<dyn AuthExchange>, AppError> {
+            struct Once(Option<Secret>);
+            impl AuthExchange for Once {
+                fn next(&mut self, _: Option<&str>) -> Result<Option<Secret>, AppError> {
+                    Ok(self.0.take())
+                }
+            }
+            let token = *self.token.lock().unwrap();
+            Ok(Box::new(Once(Some(Secret::new(format!("Bearer {token}"))))))
+        }
+
+        fn renew<'a>(
+            &'a self,
+            rejected: Option<&'a Secret>,
+        ) -> crate::services::ports::BoxFuture<'a, Result<bool, AppError>> {
+            self.renewals
+                .lock()
+                .unwrap()
+                .push(rejected.map(|r| r.expose().to_string()));
+            let renewed = rejected.is_some();
+            if renewed {
+                *self.token.lock().unwrap() = "synthetic0bearer0new";
+            }
+            Box::pin(async move { Ok(renewed) })
+        }
+    }
+
+    /// Entra ID: a token Services refuses (302 with a challenge, or 401) is renewed once and
+    /// the request sent again; a second refusal is the auth error. Diagnose mode: no token
+    /// reaches the trace, even when the server echoes it.
+    #[tokio::test]
+    async fn refused_bearer_token_is_renewed_once_and_kept_out_of_the_trace() {
+        let (port, server) = canned_server(4, |request| {
+            if request.contains("authorization: Bearer synthetic0bearer0new") {
+                if request.contains("/_apis/projects") {
+                    ("200 OK", r#"{"count":0,"value":[]}"#.to_string())
+                } else {
+                    (
+                        "401 Unauthorized\r\nwww-authenticate: Bearer",
+                        r#"{"message":"token synthetic0bearer0new refused"}"#.to_string(),
+                    )
+                }
+            } else {
+                let status = if request.contains("/_apis/projects") {
+                    "302 Found\r\nlocation: https://signin.example.com/\r\nwww-authenticate: Bearer authorization_uri=https://signin.example.com"
+                } else {
+                    "401 Unauthorized\r\nwww-authenticate: Bearer"
+                };
+                (status, r#"{"echo":"Bearer synthetic0bearer0old"}"#.to_string())
+            }
+        })
+        .await;
+        let settings = local("http", port);
+        let auth = RenewingBearer {
+            token: std::sync::Mutex::new("synthetic0bearer0old"),
+            renewals: std::sync::Mutex::new(Vec::new()),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let tracer = Arc::new(Tracer::new(dir.path(), || true));
+        let transport = HttpTransport::new(&settings, &auth)
+            .unwrap()
+            .with_trace(tracer.clone());
+        transport
+            .get(&Scope::Collection, "projects", &[])
+            .await
+            .unwrap();
+        // Refused with the new token too: renewed once more at most, then the auth error.
+        *auth.token.lock().unwrap() = "synthetic0bearer0old";
+        let err = transport
+            .get(&Scope::Project, "wit/fields", &[])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Auth, "{}", err.message);
+        assert!(!err.message.contains("synthetic0bearer"), "{}", err.message);
+        assert_eq!(
+            *auth.renewals.lock().unwrap(),
+            [
+                None,
+                Some("Bearer synthetic0bearer0old".to_string()),
+                None,
+                Some("Bearer synthetic0bearer0old".to_string()),
+            ]
+        );
+        assert_eq!(server.await.unwrap().len(), 4);
+        let trace = std::fs::read_to_string(tracer.path()).unwrap();
+        assert_no_credentials(&trace, &["synthetic0bearer0old", "synthetic0bearer0new"]);
+        assert!(trace.contains("302"), "{trace}");
+    }
+
+    /// Entra ID: the Bearer token never reaches a server that is not Azure DevOps Services
+    /// over HTTPS, whatever the settings say: a local plain-HTTP server gets no connection,
+    /// neither from an Entra ID connection to it nor from an Entra authenticator handed to a
+    /// transport for another kind of connection.
+    #[tokio::test]
+    async fn entra_bearer_token_never_goes_to_another_host_or_plain_http() {
+        use crate::infra::auth::entra::identity::testing::{token_body, FakeIdentity};
+        use crate::infra::auth::entra::EntraAuthenticator;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            tokio::time::timeout(Duration::from_millis(500), listener.accept())
+                .await
+                .is_ok()
+        });
+        let fake = FakeIdentity::new(&[(200, &token_body("synthetic0bearer0probe", None, 3600))]);
+        let refresh = Secret::new("synthetic-refresh-probe");
+        let auth =
+            EntraAuthenticator::new("entra:test-probe".into(), Some(&refresh), fake).unwrap();
+        for scheme in ["http", "https"] {
+            let mut target = local(scheme, port);
+            target.connection.auth = AuthKind::Entra;
+            let err = HttpTransport::new(&target, &auth).err().unwrap();
+            assert_eq!(err.code, ErrorCode::Blocked, "{scheme}: {}", err.message);
+        }
+        // A token connection given the Entra authenticator: refused all the same (the
+        // authenticator's `begin` checks the host again, `entra::tests`).
+        let err = HttpTransport::new(&local("http", port), &auth)
+            .err()
+            .unwrap();
+        assert_eq!(err.code, ErrorCode::Blocked, "{}", err.message);
+        assert!(!server.await.unwrap(), "the local server got a connection");
+    }
+
+    /// An Entra authenticator still in use after the settings changed to a token over plain
+    /// HTTP to a Services host name (e.g. reloaded mid-refresh): the transport refuses the
+    /// target, so an HTTP proxy every request would go through never sees a Bearer header.
+    #[tokio::test]
+    async fn entra_authenticator_is_refused_for_plain_http_whatever_the_connection_says() {
+        use crate::infra::auth::entra::identity::testing::{token_body, FakeIdentity};
+        use crate::infra::auth::entra::EntraAuthenticator;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        // Answers whatever comes through the proxy; true if a request carried a Bearer token.
+        let server = tokio::spawn(async move {
+            let mut bearer = false;
+            while let Ok(Ok((mut socket, _))) =
+                tokio::time::timeout(Duration::from_millis(500), listener.accept()).await
+            {
+                let mut buf = vec![0u8; 8192];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                bearer |= String::from_utf8_lossy(&buf[..n])
+                    .to_ascii_lowercase()
+                    .contains("bearer");
+                let _ = socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+                    )
+                    .await;
+            }
+            bearer
+        });
+        let fake = FakeIdentity::new(&[(200, &token_body("synthetic0bearer0proxy", None, 3600))]);
+        let refresh = Secret::new("synthetic-refresh-proxy");
+        let auth =
+            EntraAuthenticator::new("entra:test-proxy".into(), Some(&refresh), fake).unwrap();
+        auth.renew(None).await.unwrap();
+        let target = atlas(Connection {
+            server_url: "http://dev.azure.com:8080".into(),
+            collection: "example-org".into(),
+            allow_http: true,
+            auth: AuthKind::Pat,
+            ..Connection::default()
+        });
+        match HttpTransport::new(&target, &auth) {
+            Err(err) => assert_eq!(err.code, ErrorCode::Blocked, "{}", err.message),
+            Ok(transport) => {
+                let sent = transport
+                    .with_proxy(&proxy)
+                    .get(&Scope::Collection, "projects", &[])
+                    .await;
+                panic!("not refused: {:?}", sent.map(|_| ()));
+            }
+        }
+        assert!(!server.await.unwrap(), "the proxy saw a Bearer token");
     }
 
     /// A server that echoes the token back bare (and in its `Basic` forms) in an error
