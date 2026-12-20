@@ -25,6 +25,9 @@ sha2 = "0.11"
 # Entra ID sign-in: OAuth 2.0 requests and responses (device code, refresh). No HTTP client
 # of its own: requests go through `infra/auth/entra/identity.rs` (reqwest, its allowlist).
 oauth2 = { version = "5", default-features = false }
+# Throttling waits (`time`) and the browser sign-in's blocking wait (`spawn_blocking`). The
+# callers run these inside their own tokio runtime (Tauri's, adomap-cli's).
+tokio = { version = "1", features = ["rt", "time"] }
 
 # Negotiate sign-in on Linux: GSSAPI (Kerberos, the user's `kinit` cache). Its -sys crate runs
 # bindgen, so the build needs libclang and the krb5 headers (scripts/install-linux-deps.sh).
