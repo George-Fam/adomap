@@ -12,6 +12,7 @@ import burndownCss from '../../src/styles/burndown.css?raw';
 import chartCss from '../../src/styles/chart.css?raw';
 import indexCss from '../../src/styles/index.css?raw';
 import sprintCss from '../../src/styles/sprint.css?raw';
+import type { Overlay } from '../../src/views/sprint/pace/overlays';
 import type { PaceChart, PaceContext } from '../../src/views/sprint/pace/types';
 
 export type Theme = 'light' | 'dark';
@@ -170,7 +171,7 @@ const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** About how wide `text` is in Noto Sans at `size` px (its average Latin advance), for layout only. */
-const textWidth = (text: string, size: number, bold = false): number => text.length * size * (bold ? 0.6 : 0.55);
+const textWidth = (text: string, size: number, bold = false): number => text.length * size * (bold ? 0.57 : 0.55);
 
 /** `text` broken into lines of at most `width` px. */
 function wrap(text: string, size: number, width: number): string[] {
@@ -217,19 +218,32 @@ interface Legend {
   label: string;
   color: string;
   kind: string;
+  /** A legend in rows: the row it is in, and the row's name ("Overlays:") on its first entry. */
+  row: number;
+  group?: string;
 }
 
 function legendOf(host: Element, pal: ReadonlyMap<string, string>): Legend[] {
+  const rows = [...host.querySelectorAll('.chart-legend-row')];
   return [...host.querySelectorAll('.chart-legend li')].map((li) => {
     const sw = li.querySelector('.chart-swatch');
     const kind = /chart-swatch-(\w+)/.exec(sw?.getAttribute('class') ?? '')?.[1] ?? 'box';
-    return { label: (li.textContent ?? '').trim(), color: resolve(styleOf(sw as Element).get('--c') ?? '', pal), kind };
+    const rowEl = li.closest('.chart-legend-row');
+    const head = rowEl?.querySelector('.chart-legend-group');
+    const firstInRow = rowEl?.querySelector('li') === li;
+    return {
+      label: (li.textContent ?? '').trim(),
+      color: resolve(styleOf(sw as Element).get('--c') ?? '', pal),
+      kind,
+      row: rowEl ? rows.indexOf(rowEl) : 0,
+      ...(head && firstInRow ? { group: (head.textContent ?? '').trim() } : {}),
+    };
   });
 }
 
 function swatch(l: Legend, x: number, y: number): string {
-  if (l.kind === 'line' || l.kind === 'dashed') {
-    const dash = l.kind === 'dashed' ? ' stroke-dasharray="4 3"' : '';
+  if (l.kind === 'line' || l.kind === 'dashed' || l.kind === 'dotted') {
+    const dash = l.kind === 'dashed' ? ' stroke-dasharray="4 3"' : l.kind === 'dotted' ? ' stroke-dasharray="2 2"' : '';
     return `<line x1="${x}" x2="${x + 15}" y1="${y}" y2="${y}" stroke="${l.color}" stroke-width="2"${dash}/>`;
   }
   if (l.kind === 'outline') {
@@ -321,7 +335,19 @@ function compose(
     const size = 0.75 * REM;
     let x = PAD;
     y += 16;
+    let row = legend[0]?.row ?? 0;
     for (const l of legend) {
+      if (l.row !== row) {
+        row = l.row;
+        x = PAD;
+        y += 17;
+      }
+      if (l.group) {
+        parts.push(
+          `<text x="${x}" y="${y}" font-size="${size}" font-weight="700" fill="${muted}">${esc(l.group)}</text>`,
+        );
+        x += textWidth(l.group, size, true) + 8;
+      }
       const w = 18 + textWidth(l.label, size) + 16;
       if (x > PAD && x + w > width - PAD) {
         x = PAD;
@@ -383,6 +409,8 @@ export interface ChartJob {
   ctx: PaceContext;
   /** The burndown's "Working days only". */
   workingOnly: boolean;
+  /** The burndown's overlays drawn (none by default, as in the app). */
+  overlays?: readonly Overlay[];
   /** Under the title: project and sprint. */
   subtitle: string;
 }
@@ -415,7 +443,7 @@ async function draw(jobs: readonly ChartJob[], width: number, theme: Theme): Pro
             pending.push(answer);
             return answer;
           },
-          headless: { width: plot, workingOnly: job.workingOnly },
+          headless: { width: plot, workingOnly: job.workingOnly, overlays: job.overlays },
         };
         const view = job.chart.render(host as unknown as HTMLElement, ctx);
         // Let the chart's `then` on its history answer run.

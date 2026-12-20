@@ -6,8 +6,12 @@ import type { HistoryResult } from '../../src/api/generated/HistoryResult';
 import type { Profile } from '../../src/api/generated/Profile';
 import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { visibleLevels, type MapColumn, type MapOptions } from '../../src/domain/mapModel';
+import { cumulativeFlowSeries, flowTotal, flowWip } from '../../src/domain/pace/cumulativeFlow';
 import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../../src/domain/pace/burndown';
 import { criticalPath } from '../../src/domain/pace/criticalPath';
+import { busiestDay, perDayFlow } from '../../src/domain/pace/perDay';
+import { scopeSentence, scopeSeries, scopeSums, type ScopeCard } from '../../src/domain/pace/scope';
+import { USUAL_TOLERANCE, usualFrom, usualPlan, usualSentence, type Usual } from '../../src/domain/pace/usual';
 import {
   agingLimit,
   CYCLE_PERCENT,
@@ -62,6 +66,8 @@ import {
   type Summary as SprintSummary,
 } from '../../src/domain/sprintReview';
 import { burndown } from '../../src/views/sprint/pace/burndown';
+import type { Overlay } from '../../src/views/sprint/pace/overlays';
+import { cumulativeFlow } from '../../src/views/sprint/pace/cumulative-flow';
 import { criticalPath as criticalPathChart } from '../../src/views/sprint/pace/critical-path';
 import { aging, cycleTime } from '../../src/views/sprint/pace/cycle-time';
 import { forecast as forecastChart } from '../../src/views/sprint/pace/forecast';
@@ -96,7 +102,10 @@ export interface Tool {
   inputSchema: z.ZodObject;
   run(ctx: Context, args: Args, env: ToolEnv): unknown;
   /** Pace tools: the Pace panel's charts of the answer, drawn when `image` is true. */
-  charts?(ctx: Context, args: Args): { charts: PaceChart[]; input: PaceInput; workingOnly: boolean };
+  charts?(
+    ctx: Context,
+    args: Args,
+  ): { charts: PaceChart[]; input: PaceInput; workingOnly: boolean; overlays?: readonly Overlay[] };
 }
 
 const REFRESH_NOTE =
@@ -903,23 +912,47 @@ const sprintArg = optStr(
   'Sprint name or iteration path (any case). Default: the current sprint, else the last started.',
 );
 
+/** The burndown image's `overlays` argument. */
+const OVERLAYS: readonly string[] = ['usual', 'scope', 'per_day'];
+function overlaysArg(args: Args): Overlay[] {
+  const v = args['overlays'];
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || !v.every((o): o is Overlay => OVERLAYS.includes(String(o)))) {
+    throw new ToolError('overlays must be a list of usual, scope or per_day.');
+  }
+  return [...new Set(v)];
+}
+
 const getSprintBurndown: Tool = {
   name: 'get_sprint_burndown',
   description:
     'Sprint burndown as in the Pace panel: open story points at the start of the sprint and at the end of each day, ' +
     'split into ready, in progress and blocked or waiting (blocked state, or an open predecessor), against the ideal ' +
-    'line; non-working days of the team, and what each day completed, added or newly blocked. ' +
-    `days_mode "working" leaves the non-working days out of the axis. ${PACE_NOTE}`,
+    'line; non-working days of the team, and what each day completed, added or newly blocked; and the usual sprint: ' +
+    'the median and range of the last finished sprints (up to 6) at the same share of the sprint elapsed, with a status ' +
+    'line (behind, ahead of or on the usual pace: within 10 percentage points of the median); the story points ' +
+    'completed and added each day; and the scope: the total points of the sprint (open and completed) at each point, ' +
+    'with the cards added, removed (moved out of the sprint or set to a removed state) and re-estimated since the ' +
+    'point before (a re-estimate counts by its difference, apart from added and removed). ' +
+    'days_mode "working" leaves the non-working days out of the axis. The JSON is always complete. The image ' +
+    'draws the essentials (the three layers, the ideal line, non-working days) and, with `overlays`, any of: ' +
+    '"usual" (the usual sprint\'s line), "scope" (the scope line and its markers), "per_day" (the per-day bars). ' +
+    PACE_NOTE,
   inputSchema: paceSchema({
     days_mode: z
       .enum(['all', 'working'])
       .optional()
       .describe('"all" (default): every day; "working": the team\'s working days only.'),
+    overlays: z
+      .array(z.enum(['usual', 'scope', 'per_day']))
+      .optional()
+      .describe('What the image draws besides the essentials (default none, as in the app). The JSON is not affected.'),
   }),
   charts: (ctx, args) => ({
     charts: [burndown],
     input: paceArg(ctx, args),
     workingOnly: str(args, 'days_mode') === 'working',
+    overlays: overlaysArg(args),
   }),
   async run(ctx, args, env) {
     const mode = str(args, 'days_mode') ?? 'all';
@@ -931,6 +964,22 @@ const getSprintBurndown: Tool = {
     const days = burndownDays(input.calendar, plan.bounds, mode === 'working');
     const points = burndownSeries(plan, history.snapshots, input.profile, input.visible, days);
     const start = points[0] ? burndownTotal(points[0]) : 0;
+    // The usual sprint: each finished sprint's own burndown request, as the chart sends them.
+    const sources = usualPlan(input);
+    const past = await Promise.all(
+      sources.map((src) =>
+        env.history(src.plan.request).then(
+          (r) => r.snapshots,
+          () => null,
+        ),
+      ),
+    );
+    const usual = usualFrom(input, sources, past, points, days.only);
+    const flow = perDayFlow(points);
+    const scope = scopeSeries(plan, history.snapshots, input.visible, points);
+    const scopeLine = scopeSentence(scope);
+    const busiest = busiestDay(flow);
+    const addedTotal = flow.reduce((a, d) => a + (d.added ?? 0), 0);
     const ids = (list: readonly { id: number }[]): number[] => list.map((m) => m.id);
     const reached = points.filter((p) => p.remaining !== null);
     const last = reached.at(-1);
@@ -968,11 +1017,172 @@ const getSprintBurndown: Tool = {
           ...(ev && ev.blocked.length > 0 ? { became_blocked_or_waiting: ids(ev.blocked) } : {}),
         };
       }),
+      usual: usualOut(usual, points, start),
+      scope: scope.map((sp) => {
+        const p = points[sp.x];
+        const d = scopeSums(sp);
+        const cards = (list: readonly ScopeCard[]) =>
+          list.map((c) => ({ id: c.id, points: round1(c.points), ...(c.why ? { why: c.why } : {}) }));
+        return {
+          day: p?.day ? localDay(p.day.getTime()) : null,
+          label: p?.label ?? '',
+          ...(sp.total === null
+            ? { reached: false }
+            : {
+                total: round1(sp.total),
+                added: round1(d.added),
+                removed: round1(d.removed),
+                reestimated: round1(d.reestimated),
+                ...(sp.added.length > 0 ? { added_items: cards(sp.added) } : {}),
+                ...(sp.removed.length > 0 ? { removed_items: cards(sp.removed) } : {}),
+                ...(sp.reestimated.length > 0 ? { reestimated_items: cards(sp.reestimated) } : {}),
+              }),
+          ...(p?.sofar ? { so_far: true } : {}),
+        };
+      }),
+      per_day: flow.map((d) => {
+        const p = points[d.x];
+        return {
+          day: p?.day ? localDay(p.day.getTime()) : null,
+          label: p?.label ?? '',
+          ...(d.completed === null
+            ? { reached: false }
+            : { completed: round1(d.completed), added: round1(d.added ?? 0) }),
+          ...(d.off ? { non_working: true } : {}),
+          ...(d.folded > 0 ? { non_working_after: d.folded } : {}),
+          ...(d.sofar ? { so_far: true } : {}),
+        };
+      }),
       warnings: history.warnings,
-      summary: last
-        ? `${sprint}: ${round1(burndownTotal(last))} of ${round1(start)} pts left at ${last.label === 'Start' ? 'the start' : `the end of ${last.label}${last.sofar ? ', so far' : ''}`} ` +
-          `(ideal ${round1(start * last.ideal)}), ${round1(blocked)} blocked or waiting; ${reached.length - 1} of ${points.length - 1} ${days.only ? 'working ' : ''}days reached.`
-        : `${sprint}: no history for this sprint yet.`,
+      summary:
+        (last
+          ? `${sprint}: ${round1(burndownTotal(last))} of ${round1(start)} pts left at ${last.label === 'Start' ? 'the start' : `the end of ${last.label}${last.sofar ? ', so far' : ''}`} ` +
+            `(ideal ${round1(start * last.ideal)}), ${round1(blocked)} blocked or waiting; ${reached.length - 1} of ${points.length - 1} ${days.only ? 'working ' : ''}days reached.`
+          : `${sprint}: no history for this sprint yet.`) +
+        ('note' in usual ? ` ${usual.note}` : usual.status ? ` ${usualSentence(usual.status)}` : '') +
+        (last && last.x > 0
+          ? ` Per day: ${busiest ? `most points completed on ${points[busiest.x]?.label ?? ''} (${round1(busiest.completed ?? 0)})` : 'no points completed yet'}` +
+            `, ${round1(addedTotal)} pts added after the start.`
+          : '') +
+        (scopeLine ? ` ${scopeLine}` : ''),
+    };
+  },
+};
+
+/** The usual sprint of `get_sprint_burndown`: per point of the sprint, the band in shares and in its points. */
+function usualOut(
+  usual: Usual,
+  points: readonly { x: number; label: string; day: Date | null }[],
+  start: number,
+): object {
+  if ('note' in usual) return { note: usual.note };
+  const pct = (share: number): number => round1(share * 100);
+  return {
+    sprints: usual.curves.map((c) => ({ sprint: c.name, start_points: round1(c.start) })),
+    band: 'median and range (min to max) of the sprints, at the same share of the sprint elapsed',
+    days: points.map((p) => {
+      const b = usual.band[p.x];
+      return {
+        day: p.day ? localDay(p.day.getTime()) : null,
+        label: p.label,
+        elapsed_pct: pct(b?.f ?? 0),
+        left_pct: { median: pct(b?.median ?? 0), low: pct(b?.low ?? 0), high: pct(b?.high ?? 0) },
+        points: {
+          median: round1(start * (b?.median ?? 0)),
+          low: round1(start * (b?.low ?? 0)),
+          high: round1(start * (b?.high ?? 0)),
+        },
+      };
+    }),
+    status: usual.status
+      ? {
+          pace: usual.status.pace,
+          day: usual.status.day,
+          usual_left_pct: pct(usual.status.usual),
+          now_left_pct: pct(usual.status.now),
+          tolerance_pct: pct(USUAL_TOLERANCE),
+          rule: `on the usual pace within ${pct(USUAL_TOLERANCE)} percentage points of the median left, else behind or ahead`,
+          line: usualSentence(usual.status),
+        }
+      : null,
+  };
+}
+
+const getCumulativeFlow: Tool = {
+  name: 'get_cumulative_flow',
+  description:
+    'Cumulative flow as in the Pace panel: story points of the sprint by state category (completed, resolved, in ' +
+    'progress, not started) at the start of the sprint and at the end of each day, the same days and snapshots as ' +
+    'the burndown; work in progress (in progress plus resolved) and its trend. Removed items are left out. ' +
+    `days_mode "working" leaves the non-working days out of the axis. ${PACE_NOTE}`,
+  inputSchema: paceSchema({
+    days_mode: z
+      .enum(['all', 'working'])
+      .optional()
+      .describe('"all" (default): every day; "working": the team\'s working days only.'),
+  }),
+  charts: (ctx, args) => ({
+    charts: [cumulativeFlow],
+    input: paceArg(ctx, args),
+    workingOnly: str(args, 'days_mode') === 'working',
+  }),
+  async run(ctx, args, env) {
+    const mode = str(args, 'days_mode') ?? 'all';
+    if (mode !== 'all' && mode !== 'working') throw new ToolError('days_mode must be all or working.');
+    const input = paceArg(ctx, args);
+    const plan = burndownPlan(input);
+    if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
+    const history = await env.history(plan.request);
+    const days = burndownDays(input.calendar, plan.bounds, mode === 'working');
+    const points = cumulativeFlowSeries(plan, history.snapshots, input.visible, days);
+    const reached = points.filter((p) => p.flow !== null);
+    const first = reached[0]?.flow;
+    const last = reached.at(-1);
+    const sprint = input.model.columns[input.sprint]?.name ?? '';
+    const wip = reached.map((p) => (p.flow ? flowWip(p.flow) : 0));
+    const peak = Math.max(0, ...wip);
+    const peakAt = reached[wip.indexOf(peak)];
+    const from = first ? flowWip(first) : 0;
+    const to = last?.flow ? flowWip(last.flow) : 0;
+    const trend = to > from ? 'is up' : to < from ? 'is down' : 'is unchanged';
+    const at = (p: { label: string; sofar?: boolean }): string =>
+      p.label === 'Start' ? 'the start' : `the end of ${p.label}${p.sofar ? ', so far' : ''}`;
+    return {
+      sprint: sprintOf(input),
+      unit: 'points',
+      days_mode: days.only ? 'working' : 'all',
+      ...(mode === 'working' && !days.only
+        ? { note: 'Working days only changes nothing here: no team calendar, or no non-working day in the sprint.' }
+        : {}),
+      team_calendar: input.calendar !== null,
+      days: points.map((p) => {
+        const f = p.flow;
+        return {
+          day: p.day ? localDay(p.day.getTime()) : null,
+          label: p.label,
+          ...(f
+            ? {
+                completed: round1(f.completed),
+                resolved: round1(f.resolved),
+                in_progress: round1(f.in_progress),
+                not_started: round1(f.proposed),
+                total: round1(flowTotal(f)),
+                work_in_progress: round1(flowWip(f)),
+              }
+            : { reached: false }),
+          ...(p.off ? { non_working: true } : {}),
+          ...(p.folded > 0 ? { non_working_after: p.folded } : {}),
+          ...(p.sofar ? { so_far: true } : {}),
+        };
+      }),
+      warnings: history.warnings,
+      summary:
+        last?.flow && first
+          ? `${sprint}: ${round1(flowTotal(last.flow))} pts at ${at(last)}: ${round1(last.flow.completed)} completed, ` +
+            `${round1(last.flow.resolved)} resolved, ${round1(last.flow.in_progress)} in progress, ${round1(last.flow.proposed)} not started. ` +
+            `Work in progress ${trend}: ${round1(from)} pts at ${at(reached[0] ?? { label: 'Start' })}, ${round1(to)} at the last point` +
+            (peak > 0 && peakAt ? `, peak ${round1(peak)} at ${at(peakAt)}.` : '.')
+          : `${sprint}: no history for this sprint yet.`,
     };
   },
 };
@@ -1186,6 +1396,7 @@ export const TOOLS: readonly Tool[] = [
   getDependencyChain,
   getSprintReview,
   getSprintBurndown,
+  getCumulativeFlow,
   getVelocity,
   getForecast,
   getCycleTime,
@@ -1226,7 +1437,7 @@ export async function toolImages(tool: Tool, doc: SnapshotDoc, args: Args, env: 
   if (theme !== 'light' && theme !== 'dark') throw new ToolError('theme must be light or dark.');
   const width = int(args, 'width', WIDTH.default, 1, 100_000);
   const ctx = buildContext(doc, levelOptions(doc.profile, args));
-  const { charts, input, workingOnly } = tool.charts(ctx, args);
+  const { charts, input, workingOnly, overlays } = tool.charts(ctx, args);
   const sprint = input.model.columns[input.sprint]?.name ?? '';
   const pace: PaceContext = {
     view: { ...ctx, profile: input.profile, calendar: input.calendar },
@@ -1238,7 +1449,7 @@ export async function toolImages(tool: Tool, doc: SnapshotDoc, args: Args, env: 
     history: (req) => env.history(req).catch((e: unknown) => ({ code: 'unexpected', message: String(e) }) as const),
   };
   const subtitle = `${doc.project.name} · ${sprint} · as of ${ctx.asOf.slice(0, 10)}`;
-  const jobs = charts.map((chart) => ({ chart, ctx: pace, workingOnly, subtitle }));
+  const jobs = charts.map((chart) => ({ chart, ctx: pace, workingOnly, overlays, subtitle }));
   const pngs = await renderCharts(jobs, width, theme);
   return pngs.map((p) => ({ type: 'image', data: Buffer.from(p.data).toString('base64'), mimeType: 'image/png' }));
 }

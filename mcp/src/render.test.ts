@@ -10,7 +10,7 @@ describe('palette', () => {
   it('defines, in both themes, every variable the charts and their CSS use', () => {
     const sources = [
       ...['chart.css', 'burndown.css', 'sprint.css'].map((f) => read('styles', f)),
-      ...['burndown', 'velocity', 'forecast', 'cycle-time', 'critical-path'].map((f) =>
+      ...['burndown', 'cumulative-flow', 'velocity', 'forecast', 'cycle-time', 'critical-path'].map((f) =>
         read('views', 'sprint', 'pace', `${f}.ts`),
       ),
     ].join('\n');

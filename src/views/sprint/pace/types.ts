@@ -3,6 +3,7 @@ import type { HistoryRequest } from '../../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../../api/generated/HistoryResult';
 import type { PaceInput } from '../../../domain/pace/input';
 import type { ViewActions, ViewContext } from '../../contract';
+import type { Overlay } from './overlays';
 
 /** What a pace chart gets from the Sprint view. Rebuilt on each render of the view. */
 export interface PaceContext {
@@ -26,9 +27,9 @@ export interface PaceContext {
   history(request: HistoryRequest): Promise<HistoryResult | AppError>;
   /**
    * Drawing without a page layout (the MCP server's images): each chart's outer width in px
-   * instead of its container's, and the burndown's "Working days only" switch. Absent in the app.
+   * instead of its container's, the burndown's "Working days only" switch and its overlays. Absent in the app.
    */
-  headless?: { width: number; workingOnly: boolean };
+  headless?: { width: number; workingOnly: boolean; overlays?: readonly Overlay[] };
 }
 
 /** The pure part of the context, for the calculations in `domain/pace/`. */

@@ -5,9 +5,13 @@ import type { HistoryResult } from '../../src/api/generated/HistoryResult';
 import type { Profile } from '../../src/api/generated/Profile';
 import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../../src/domain/pace/burndown';
+import { cumulativeFlowSeries, flowTotal, flowWip } from '../../src/domain/pace/cumulativeFlow';
 import { criticalPath } from '../../src/domain/pace/criticalPath';
 import { cycleData } from '../../src/domain/pace/cycleTime';
 import { forecastFrom, forecastPlan } from '../../src/domain/pace/forecast';
+import { perDayFlow } from '../../src/domain/pace/perDay';
+import { scopeSentence, scopeSeries, scopeSums } from '../../src/domain/pace/scope';
+import { usualFrom, usualPlan, usualSentence } from '../../src/domain/pace/usual';
 import type { PaceInput } from '../../src/domain/pace/input';
 import { velocityData } from '../../src/domain/pace/velocity';
 import { workItem } from '../../src/testing/workItem';
@@ -192,6 +196,112 @@ describe('pace tools give the numbers of the shared domain functions', () => {
     expect(start).toBe(18);
   });
 
+  it('get_sprint_burndown: points completed and added per day', async () => {
+    for (const mode of ['all', 'working'] as const) {
+      const out = (await run('get_sprint_burndown', { days_mode: mode })) as {
+        per_day: Array<{ completed?: number; added?: number; so_far?: boolean; reached?: false }>;
+      };
+      const i = input();
+      const plan = burndownPlan(i);
+      if ('note' in plan) throw new Error(plan.note);
+      const days = burndownDays(i.calendar, plan.bounds, mode === 'working');
+      const flow = perDayFlow(burndownSeries(plan, (await history(plan.request)).snapshots, profile, i.visible, days));
+      expect(out.per_day.map((d) => d.completed ?? null)).toEqual(flow.map((d) => d.completed));
+      expect(out.per_day.map((d) => d.added ?? null)).toEqual(flow.map((d) => d.added));
+      expect(out.per_day.map((d) => d.so_far ?? false)).toEqual(flow.map((d) => d.sofar));
+      expect(flow.filter((d) => d.completed !== null).length).toBeGreaterThan(2);
+    }
+  });
+
+  it('get_sprint_burndown: scope per day', async () => {
+    for (const mode of ['all', 'working'] as const) {
+      const out = (await run('get_sprint_burndown', { days_mode: mode })) as {
+        scope: Array<{ total?: number; added?: number; removed?: number; reestimated?: number }>;
+        summary: string;
+      };
+      const i = input();
+      const plan = burndownPlan(i);
+      if ('note' in plan) throw new Error(plan.note);
+      const snaps = (await history(plan.request)).snapshots;
+      const days = burndownDays(i.calendar, plan.bounds, mode === 'working');
+      const scope = scopeSeries(plan, snaps, i.visible, burndownSeries(plan, snaps, profile, i.visible, days));
+      expect(out.scope.map((d) => d.total ?? null)).toEqual(scope.map((p) => p.total));
+      expect(out.scope.map((d) => [d.added, d.removed, d.reestimated])).toEqual(
+        scope.map((p) => (p.total === null ? [undefined, undefined, undefined] : Object.values(scopeSums(p)))),
+      );
+      expect(out.summary).toContain(must(scopeSentence(scope)));
+    }
+  });
+
+  it('get_sprint_burndown: the usual sprint', async () => {
+    for (const mode of ['all', 'working'] as const) {
+      const out = (await run('get_sprint_burndown', { days_mode: mode })) as {
+        usual: {
+          sprints: Array<{ sprint: string }>;
+          days: Array<{ elapsed_pct: number; left_pct: { median: number; low: number; high: number } }>;
+          status: { pace: string; line: string; tolerance_pct: number };
+        };
+        summary: string;
+      };
+      const i = input();
+      const plan = burndownPlan(i);
+      if ('note' in plan) throw new Error(plan.note);
+      const days = burndownDays(i.calendar, plan.bounds, mode === 'working');
+      const points = burndownSeries(plan, (await history(plan.request)).snapshots, profile, i.visible, days);
+      const sources = usualPlan(i);
+      const past = await Promise.all(sources.map(async (s) => (await history(s.plan.request)).snapshots));
+      const usual = usualFrom(i, sources, past, points, days.only);
+      if ('note' in usual) throw new Error(usual.note);
+      expect(out.usual.sprints.map((s) => s.sprint)).toEqual(['Sprint 1', 'Sprint 2', 'Sprint 3', 'Sprint 4']);
+      expect(out.usual.days.map((d) => d.elapsed_pct)).toEqual(usual.band.map((b) => round1(b.f * 100)));
+      expect(out.usual.days.map((d) => d.left_pct)).toEqual(
+        usual.band.map((b) => ({
+          median: round1(b.median * 100),
+          low: round1(b.low * 100),
+          high: round1(b.high * 100),
+        })),
+      );
+      const status = must(usual.status);
+      expect(out.usual.status.pace).toBe(status.pace);
+      expect(out.usual.status.tolerance_pct).toBe(10);
+      expect(out.usual.status.line).toBe(usualSentence(status));
+      expect(out.summary).toContain(usualSentence(status));
+    }
+  });
+
+  it('get_cumulative_flow', async () => {
+    const out = (await run('get_cumulative_flow', { days_mode: 'working' })) as {
+      days_mode: string;
+      days: Array<{
+        completed?: number;
+        resolved?: number;
+        in_progress?: number;
+        not_started?: number;
+        total?: number;
+        work_in_progress?: number;
+        so_far?: boolean;
+      }>;
+      summary: string;
+    };
+    const i = input();
+    const plan = burndownPlan(i);
+    if ('note' in plan) throw new Error(plan.note);
+    const days = burndownDays(i.calendar, plan.bounds, true);
+    const snaps = (await history(plan.request)).snapshots;
+    const points = cumulativeFlowSeries(plan, snaps, i.visible, days);
+    expect(out.days_mode).toBe('working');
+    expect(out.days).toHaveLength(points.length);
+    expect(out.days.map((d) => d.completed ?? null)).toEqual(points.map((p) => p.flow?.completed ?? null));
+    expect(out.days.map((d) => d.in_progress ?? null)).toEqual(points.map((p) => p.flow?.in_progress ?? null));
+    expect(out.days.map((d) => d.not_started ?? null)).toEqual(points.map((p) => p.flow?.proposed ?? null));
+    expect(out.days.map((d) => d.total ?? null)).toEqual(points.map((p) => (p.flow ? flowTotal(p.flow) : null)));
+    expect(out.days.map((d) => d.work_in_progress ?? null)).toEqual(
+      points.map((p) => (p.flow ? flowWip(p.flow) : null)),
+    );
+    expect(out.days.map((d) => d.so_far ?? false)).toEqual(points.map((p) => p.sofar));
+    expect(out.summary).toMatch(/Work in progress/);
+  });
+
   it('get_velocity', async () => {
     const out = (await run('get_velocity')) as {
       sprints: Array<{ sprint: string; done: number }>;
@@ -272,6 +382,7 @@ function pngSize(data: Buffer): { width: number; height: number } {
 describe('pace tools draw their charts as PNG images', () => {
   const charts: Record<string, number> = {
     get_sprint_burndown: 1,
+    get_cumulative_flow: 1,
     get_velocity: 1,
     get_forecast: 1,
     get_cycle_time: 2,
@@ -292,6 +403,21 @@ describe('pace tools draw their charts as PNG images', () => {
       }
     });
   }
+
+  it('the burndown image draws the overlays asked for, none by default', async () => {
+    const tool = must(TOOLS.find((t) => t.name === 'get_sprint_burndown'));
+    const height = async (overlays?: string[]): Promise<number> => {
+      const [img] = await toolImages(tool, doc, { image: true, width: 640, overlays }, { history });
+      return pngSize(Buffer.from(must(img).data, 'base64')).height;
+    };
+    const plain = await height();
+    expect(await height([])).toBe(plain);
+    // Each overlay drawn adds to the legend, and the per-day panel adds its own height.
+    const lines = await height(['usual', 'scope']);
+    expect(lines).toBeGreaterThan(plain);
+    expect(await height(['usual', 'scope', 'per_day'])).toBeGreaterThan(lines + 60);
+    await expect(height(['nothing'])).rejects.toThrow(/overlays/);
+  });
 
   it('without image, or for another tool, draws nothing; clamps the width', async () => {
     const tool = must(TOOLS.find((t) => t.name === 'get_velocity'));

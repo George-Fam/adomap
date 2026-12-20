@@ -64,6 +64,6 @@ export function axisLeft(
     }
     axis.append(s('text', { class: 'chart-tick', x: -8, y, dy: '0.32em', 'text-anchor': 'end' }, fmt(v)));
   }
-  if (opts.unit) axis.append(s('text', { class: 'chart-unit', x: -8, y: -12, 'text-anchor': 'end' }, opts.unit));
+  if (opts.unit) axis.append(s('text', { class: 'chart-unit', x: 0, y: -12, 'text-anchor': 'start' }, opts.unit));
   g.append(axis);
 }
