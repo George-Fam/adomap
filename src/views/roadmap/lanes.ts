@@ -5,13 +5,11 @@ import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapModel } from '../../domain/mapModel';
 import { timeConflict, type ConflictKind } from '../../domain/roadmapConflicts';
-import { columnEnd, columnStart, time } from '../../domain/sprints';
+import { DAY, columnEnd, columnStart, time } from '../../domain/sprints';
 import { itemTeams, snapshotTeams } from '../../domain/teams';
 import { childrenIndex, descendantsIn, isDone } from '../../domain/workspace';
 import { computeCard, type RoadmapCard } from './model';
 
-/** A sprint of a lane, with its dates as instants: `end` is the first instant after it. */
-const DAY = 86_400_000;
 /** The width of a Later or Unplanned column on the axis, in days. */
 const EXTRA_DAYS = 21;
 

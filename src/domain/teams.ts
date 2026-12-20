@@ -1,6 +1,7 @@
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { TeamLane } from '../api/generated/TeamLane';
 import type { WorkItem } from '../api/generated/WorkItem';
+import { ancestors } from './mapModel';
 
 /** Most teams the scope picker offers at once: the primary team and five lane teams (`MAX_LANE_TEAMS`). */
 export const MAX_LANES = 6;
@@ -47,10 +48,10 @@ export function primaryOnly(snapshot: Snapshot, wholeProject: boolean): Snapshot
   for (const it of snapshot.items) {
     if (!itemTeams(it).includes(main)) continue;
     // The item and its parents up the hierarchy (loops tolerated).
-    let cur: WorkItem | undefined = it;
-    while (cur && !keep.has(cur.id)) {
-      keep.add(cur.id);
-      cur = cur.parent === null ? undefined : byId.get(cur.parent);
+    keep.add(it.id);
+    for (const a of ancestors(it, byId)) {
+      if (keep.has(a.id)) break;
+      keep.add(a.id);
     }
   }
   const items = snapshot.items.filter((it) => keep.has(it.id));

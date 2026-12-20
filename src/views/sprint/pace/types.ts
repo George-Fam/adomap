@@ -32,10 +32,8 @@ export interface PaceContext {
    * update), so charts may ask for what they need without coordinating.
    */
   history(request: HistoryRequest): Promise<HistoryResult | AppError>;
-  /** Told when the user opens or closes the panel. Absent without a workspace. */
-  onOpenChange?(open: boolean): void;
-  /** Told when the user opens or closes the velocity chart's "By team" disclosure. Absent without a workspace. */
-  onTeamsOpenChange?(open: boolean): void;
+  /** Pace panel and chart preferences scoped to the Sprint view. Absent in headless or panel-forecast mode. */
+  prefs?: PacePrefs;
   /**
    * Drawing without a page layout (the MCP server's images): each chart's outer width in px
    * instead of its container's, the burndown's "Working days only" switch and its overlays. Absent in the app.
@@ -43,6 +41,19 @@ export interface PaceContext {
    * height in px (default 260).
    */
   headless?: { width: number; workingOnly: boolean; overlays?: readonly Overlay[]; height?: number };
+}
+
+/** Per-view Pace preferences and change callbacks, owned by the Sprint view. */
+export interface PacePrefs {
+  readonly open: boolean;
+  onOpenChange(open: boolean): void;
+  readonly teamsOpen: boolean;
+  onTeamsOpenChange(open: boolean): void;
+  readonly workingOnly: boolean;
+  toggleWorkingOnly(source: Element | null): void;
+  onWorkingOnlyChange(listener: (source: Element | null) => void): () => void;
+  readonly overlays: ReadonlySet<Overlay>;
+  toggleOverlay(overlay: Overlay): void;
 }
 
 /** The pure part of the context, for the calculations in `domain/pace/`. */

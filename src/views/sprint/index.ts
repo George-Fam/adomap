@@ -15,12 +15,10 @@ import {
 } from '../../domain/sprintReview';
 import { h } from '../shared/dom';
 import { levelNoun, pointedInput, pointedWork } from '../../domain/pace/points';
-import { renderPace, setPaceOpen, sharedHistory } from './pace';
-import { setVelocityTeamsOpen } from './pace/velocity';
-import { onWorkingOnlyChange, setWorkingOnlyChoice, workingOnlyChoice } from './pace/days';
-import { onOverlaysChange, overlaysChoice, setOverlaysChoice } from './pace/overlays';
+import { renderPace, sharedHistory } from './pace';
+import { parseOverlays, type Overlay } from './pace/overlays';
 import { BAR_BUCKETS, BUCKET_LABEL as LABEL, renderSummaryBar } from './summaryBar';
-import type { PaceChartView } from './pace/types';
+import type { PaceChartView, PacePrefs } from './pace/types';
 import { isoDay, plural } from '../shared/format';
 
 function fmt(n: number): string {
@@ -121,12 +119,44 @@ export function renderSprint(
   const remembered = sprints.find((i) => model.columns[i]?.path === state.sprint);
   let chosen: number | null = remembered ?? defaultSprint(model.columns, ctx.asOf, openIn());
   // The Pace choices are the project's: absent ones take the defaults, not another project's.
-  setPaceOpen(state.pace?.open ?? false);
-  setVelocityTeamsOpen(state.pace?.teamsOpen ?? false);
-  setOverlaysChoice(state.pace?.overlays ?? []);
-  setWorkingOnlyChoice(state.pace?.workingOnly ?? false);
-  const stopOverlays = onOverlaysChange(() => actions.remember?.({ pace: { overlays: [...overlaysChoice()] } }));
-  const stopWorkingOnly = onWorkingOnlyChange(() => actions.remember?.({ pace: { workingOnly: workingOnlyChoice() } }));
+  let paceOpen = state.pace?.open ?? false;
+  let teamsOpen = state.pace?.teamsOpen ?? false;
+  let workingOnly = state.pace?.workingOnly ?? false;
+  const overlays = parseOverlays(state.pace?.overlays);
+  const workingOnlyListeners = new Set<(source: Element | null) => void>();
+  const pacePrefs: PacePrefs = {
+    get open() {
+      return paceOpen;
+    },
+    onOpenChange(open) {
+      paceOpen = open;
+      actions.remember?.({ pace: { open } });
+    },
+    get teamsOpen() {
+      return teamsOpen;
+    },
+    onTeamsOpenChange(open) {
+      teamsOpen = open;
+      actions.remember?.({ pace: { teamsOpen: open } });
+    },
+    get workingOnly() {
+      return workingOnly;
+    },
+    toggleWorkingOnly(source) {
+      workingOnly = !workingOnly;
+      actions.remember?.({ pace: { workingOnly } });
+      for (const l of [...workingOnlyListeners]) l(source);
+    },
+    onWorkingOnlyChange(listener) {
+      workingOnlyListeners.add(listener);
+      return () => workingOnlyListeners.delete(listener);
+    },
+    overlays,
+    toggleOverlay(overlay: Overlay) {
+      if (!overlays.delete(overlay)) overlays.add(overlay);
+      actions.remember?.({ pace: { overlays: [...overlays] } });
+    },
+  };
   /** History answers shared by the pace charts until the next data update rebuilds the view. */
   const history = sharedHistory(actions.loadHistory);
   let pace: PaceChartView | null = null;
@@ -251,8 +281,7 @@ export function renderSprint(
       actions,
       setCardLevel: (level) => actions.setCardLevel(level),
       history,
-      onOpenChange: (open) => actions.remember?.({ pace: { open } }),
-      onTeamsOpenChange: (teamsOpen) => actions.remember?.({ pace: { teamsOpen } }),
+      prefs: pacePrefs,
     });
 
     // Groups.
@@ -355,8 +384,6 @@ export function renderSprint(
       }
     },
     destroy() {
-      stopOverlays();
-      stopWorkingOnly();
       pace?.destroy();
       pace = null;
       root.replaceChildren();

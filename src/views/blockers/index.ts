@@ -3,7 +3,7 @@ import { cardRows, tellsBlocked } from '../../domain/workspace';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import { blockedRows, dependencyRows, summary, type BlockedRow, type DependencyRow } from './model';
 import { h } from '../shared/dom';
-import { isoDay } from '../shared/format';
+import { isoDay, plural } from '../shared/format';
 import { emptyState, noMatchState } from '../shared/emptyState';
 
 const GUIDE_BLOCKED = 'Mark which states mean blocked in Profile → Blocked states.';
@@ -110,8 +110,7 @@ export function renderBlockers(container: HTMLElement, ctx: ViewContext, actions
       if (r.waiting.length > 5) w.append(` and ${r.waiting.length - 5} more`);
       d.append(w);
     }
-    if (r.affects > 0)
-      d.append(h('div', { class: 'blk-muted' }, `affects ${r.affects} open item${r.affects === 1 ? '' : 's'}`));
+    if (r.affects > 0) d.append(h('div', { class: 'blk-muted' }, `affects ${plural(r.affects, 'open item')}`));
     if (!d.hasChildNodes()) d.append('None');
     return d;
   }

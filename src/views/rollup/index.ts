@@ -1,9 +1,11 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { childrenIndex, isBlocked, isDone, isLate } from '../../domain/workspace';
+import { childrenIndex, isDone, isLate } from '../../domain/workspace';
 import '../../styles/rollup.css';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import { forecastHint } from '../../domain/pace/itemForecast';
 import { h } from '../shared/dom';
+import { plural } from '../shared/format';
+import { stateChip } from '../shared/helpers';
 import { canForecast, itemForecast } from '../shared/itemForecast';
 import {
   columnLookup,
@@ -71,12 +73,7 @@ export function renderRollup(container: HTMLElement, ctx: ViewContext, actions: 
   root.append(bar, head, list);
   container.replaceChildren(root);
 
-  const chip = (it: WorkItem): HTMLElement =>
-    h(
-      'span',
-      { class: `chip ru-state s-${it.state_category}${isBlocked(it, profile) ? ' is-blocked' : ''}` },
-      it.state,
-    );
+  const chip = (it: WorkItem): HTMLElement => stateChip(it, profile, 'chip ru-state');
 
   const badge = (text: string, kind: string, title: string): HTMLElement =>
     h('span', { class: `chip ru-badge ru-${kind}`, title }, text);
@@ -320,7 +317,7 @@ export function renderRollup(container: HTMLElement, ctx: ViewContext, actions: 
     const out = shown.flatMap((c) => cardRows(c, depth));
     if (doneCards.length > 0) {
       out.push(
-        ...foldRow(`${key}:done`, depth, `${doneCards.length} done card${doneCards.length === 1 ? '' : 's'}`, () =>
+        ...foldRow(`${key}:done`, depth, plural(doneCards.length, 'done card'), () =>
           doneCards.flatMap((c) => cardRows(c, depth + 1)),
         ),
       );
@@ -337,7 +334,7 @@ export function renderRollup(container: HTMLElement, ctx: ViewContext, actions: 
     const f = forecast(work, model.columns, asOf);
     if (!f) return null;
     const avg = Math.round(f.perSprint * 10) / 10;
-    return `≈ ${f.sprints} sprint${f.sprints === 1 ? '' : 's'} left (${f.remaining} ${f.unit} remaining, avg ${avg} ${f.unit}/sprint)`;
+    return `≈ ${plural(f.sprints, 'sprint')} left (${f.remaining} ${f.unit} remaining, avg ${avg} ${f.unit}/sprint)`;
   };
 
   const forecastLine = (work: WorkItem[], depth: number): HTMLElement | null => {

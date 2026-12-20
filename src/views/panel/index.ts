@@ -2,20 +2,13 @@ import '../../styles/panel.css';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { chain, isBlocked, isDone, isLate, isReady } from '../../domain/workspace';
 import type { ViewActions, ViewContext } from '../contract';
-import { hexColor } from '../shared/helpers';
-import { h } from '../shared/dom';
+import { hexColor, stateChip } from '../shared/helpers';
+import { button, h } from '../shared/dom';
 import { eventDay, isoDay, waveLabel } from '../shared/format';
 import { canForecast, paceContextOf } from '../shared/itemForecast';
 import { forecastChart } from '../sprint/pace/forecast';
 import type { PaceChartView } from '../sprint/pace/types';
 import { itemScope } from '../../domain/pace/itemForecast';
-
-function button(cls: string, text: string, onClick: () => void): HTMLButtonElement {
-  const b = h('button', { class: cls }, text);
-  b.type = 'button';
-  b.addEventListener('click', onClick);
-  return b;
-}
 
 function row(dl: HTMLElement, label: string, value: Node | string): void {
   const dd = h('dd');
@@ -35,7 +28,7 @@ function linkList(title: string, ids: number[], ctx: ViewContext, actions: ViewA
     const it = ctx.byId.get(other);
     const li = h('li');
     if (it && isDone(it)) li.append(h('span', { class: 'panel-done' }, '✓ '));
-    li.append(button('panel-link', `#${other}`, () => actions.select(other)));
+    li.append(button(`#${other}`, () => actions.select(other), 'panel-link'));
     li.append(h('span', { class: 'panel-link-title' }, it ? ` ${it.title}` : ''));
     ul.append(li);
   }
@@ -50,10 +43,14 @@ function linkList(title: string, ids: number[], ctx: ViewContext, actions: ViewA
 function forecastSection(item: WorkItem, ctx: ViewContext, actions: ViewActions): HTMLElement {
   const section = h('section', { class: 'panel-forecast' });
   const body = h('div', { class: 'panel-forecast-body' });
-  const show = button('panel-open', 'Show forecast', () => {
-    show.remove();
-    forecast = forecastChart(itemScope(item)).render(body, paceContextOf(ctx, actions));
-  });
+  const show = button(
+    'Show forecast',
+    () => {
+      show.remove();
+      forecast = forecastChart(itemScope(item)).render(body, paceContextOf(ctx, actions));
+    },
+    'panel-open',
+  );
   show.setAttribute('aria-describedby', 'panel-forecast-help');
   section.append(
     h('h3', {}, 'Forecast'),
@@ -85,9 +82,9 @@ export function renderPanel(container: HTMLElement, ctx: ViewContext, id: number
   container.setAttribute('aria-label', 'Work item details');
 
   const head = h('div', { class: 'panel-head' });
-  const idBtn = button('panel-id', `#${id}`, () => actions.openItem(id));
+  const idBtn = button(`#${id}`, () => actions.openItem(id), 'panel-id');
   idBtn.title = 'Open in browser';
-  const close = button('panel-close', '×', () => actions.select(null));
+  const close = button('×', () => actions.select(null), 'panel-close');
   close.setAttribute('aria-label', 'Close details');
   head.append(idBtn, close);
   container.append(head, h('h2', { class: 'panel-title' }, item.title));
@@ -105,8 +102,7 @@ export function renderPanel(container: HTMLElement, ctx: ViewContext, id: number
   typeCell.append(h('span', {}, item.item_type));
   row(dl, 'Type', typeCell);
 
-  const blocked = isBlocked(item, ctx.profile) ? ' is-blocked' : '';
-  row(dl, 'State', h('span', { class: `panel-state s-${item.state_category}${blocked}` }, item.state));
+  row(dl, 'State', stateChip(item, ctx.profile, 'panel-state'));
 
   if (item.parent !== null) {
     const parentId = item.parent;
@@ -117,7 +113,7 @@ export function renderPanel(container: HTMLElement, ctx: ViewContext, id: number
       row(
         dl,
         'Parent',
-        button('panel-link', label, () => actions.select(parentId)),
+        button(label, () => actions.select(parentId), 'panel-link'),
       );
     else row(dl, 'Parent', label);
   } else {
@@ -160,7 +156,7 @@ export function renderPanel(container: HTMLElement, ctx: ViewContext, id: number
   row(dl, 'Ready', isReady(id, ctx.links, ctx.byId) ? 'Yes' : `No: waiting on ${open} open predecessor(s)`);
   container.append(dl);
 
-  container.append(button('panel-open', 'Open in browser', () => actions.openItem(id)));
+  container.append(button('Open in browser', () => actions.openItem(id), 'panel-open'));
   container.append(linkList('Waits on', ctx.links.before.get(id) ?? [], ctx, actions));
   container.append(linkList('Blocks', ctx.links.after.get(id) ?? [], ctx, actions));
 

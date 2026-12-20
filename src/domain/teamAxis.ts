@@ -6,11 +6,10 @@
  */
 import { columnIndex, mapColumns, type MapColumn, type MapModel } from './mapModel';
 import type { ForecastTeams } from './pace/teamPace';
-import { columnEnd, columnStart } from './sprints';
+import { DAY, columnEnd, columnStart } from './sprints';
 
 /** Path of the Later column added when the default team has no sprint without dates. Never an iteration's. */
 const LATER_PATH = '\u0000later';
-const DAY = 86_400_000;
 /** The width of the Later column on the date axis (planning conflicts), in days. */
 const LATER_DAYS = 21;
 

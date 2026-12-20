@@ -124,6 +124,29 @@ export function withoutIdleColumns(model: MapModel): MapModel {
   };
 }
 
+/** Walk a work item's ancestors (parent, grandparent, ...) while guarding against cycles. */
+export function* ancestors(item: WorkItem, byId: ReadonlyMap<number, WorkItem>): Generator<WorkItem> {
+  const seen = new Set<number>([item.id]);
+  let cur = item.parent === null ? undefined : byId.get(item.parent);
+  while (cur && !seen.has(cur.id)) {
+    yield cur;
+    seen.add(cur.id);
+    cur = cur.parent === null ? undefined : byId.get(cur.parent);
+  }
+}
+
+/** Nearest ancestor of `item` (not the item itself) whose type is in `types`. Tolerates skipped levels and loops. */
+export function ancestorOfType(
+  item: WorkItem,
+  byId: ReadonlyMap<number, WorkItem>,
+  types: ReadonlySet<string>,
+): WorkItem | null {
+  for (const a of ancestors(item, byId)) {
+    if (types.has(a.item_type)) return a;
+  }
+  return null;
+}
+
 export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptions = {}): MapModel {
   const [d0, d1] = visibleLevels(profile);
   const groupLevel = options.groupLevel ?? d0 ?? 0;
@@ -135,18 +158,7 @@ export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptio
   const isVisible = isShownCard(profile);
 
   const byId = new Map<number, WorkItem>(snapshot.items.map((it) => [it.id, it]));
-
-  /** Nearest ancestor (not the item itself) whose type is in `types`. Tolerates skipped levels and loops. */
-  const ancestorIn = (it: WorkItem, types: Set<string>): WorkItem | null => {
-    const seen = new Set<number>([it.id]);
-    let cur = it.parent === null ? undefined : byId.get(it.parent);
-    while (cur && !seen.has(cur.id)) {
-      if (types.has(cur.item_type)) return cur;
-      seen.add(cur.id);
-      cur = cur.parent === null ? undefined : byId.get(cur.parent);
-    }
-    return null;
-  };
+  const ancestorIn = (it: WorkItem, types: Set<string>): WorkItem | null => ancestorOfType(it, byId, types);
 
   const columns = mapColumns(snapshot.iterations);
   const columnOf = columnIndex(columns);

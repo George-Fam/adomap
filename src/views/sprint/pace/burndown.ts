@@ -31,8 +31,8 @@ import { drawLine, drawStackedArea, type Point as XY } from '../../shared/chart/
 import { s } from '../../shared/chart/svg';
 import type { Tip } from '../../shared/chart/tooltip';
 import { h } from '../../shared/dom';
-import { daysControls, drawDayAxis, onWorkingOnlyChange, workingOnlyChoice } from './days';
-import { onOverlaysChange, overlaysChoice, toggleOverlay, type Overlay } from './overlays';
+import { daysControls, drawDayAxis } from './days';
+import type { Overlay } from './overlays';
 import { countsIn } from '../../../domain/pace/input';
 import { pointsElsewhere } from './points-note';
 import { historyLine, loadSprintHistory } from './sprint-history';
@@ -82,7 +82,6 @@ export const burndown: PaceChart = {
     host.classList.add('burndown');
     let dead = false;
     let stop: (() => void) | null = null;
-    let stopOverlays: (() => void) | null = null;
     let chart: ChartHandle | null = null;
     let detail: HTMLElement | null = null;
     let state: HTMLElement | null = h(
@@ -131,15 +130,26 @@ export const burndown: PaceChart = {
       const { working, switchable, only } = burndownDays(
         calendar,
         plan.bounds,
-        ctx.headless?.workingOnly ?? workingOnlyChoice(),
+        ctx.headless?.workingOnly ?? ctx.prefs?.workingOnly ?? false,
       );
-      const controls = daysControls(calendar, switchable, only);
+      const controls = daysControls(calendar, switchable, only, (src) => ctx.prefs?.toggleWorkingOnly(src));
       const answers = past;
       const base = sprintStart(plan, snaps, input.profile, countsIn(input));
       const usual = (points: readonly Point[]): Usual | null =>
         answers ? usualFrom(input, sources, answers, points, only, base) : null;
-      const overlays = new Set<Overlay>(ctx.headless?.overlays ?? overlaysChoice());
-      chart = mountBurndown(host, ctx, plan, snaps, setDetail, { working, only, controls, usual, overlays });
+      const overlays = new Set<Overlay>(ctx.headless?.overlays ?? ctx.prefs?.overlays ?? []);
+      const onToggleOverlay = (o: Overlay): void => {
+        ctx.prefs?.toggleOverlay(o);
+        mount(`.chart-legend-toggle[data-key="${o}"]`);
+      };
+      chart = mountBurndown(host, ctx, plan, snaps, setDetail, {
+        working,
+        only,
+        controls,
+        usual,
+        overlays,
+        onToggleOverlay,
+      });
       if (table) host.querySelector<HTMLButtonElement>('.chart-toggle[aria-controls]')?.click();
       if (focus) host.querySelector<HTMLButtonElement>(focus)?.focus();
     };
@@ -158,15 +168,16 @@ export const burndown: PaceChart = {
       snaps = loaded.snapshots;
       mount(null);
       // The cumulative flow shares the choice.
-      stop = onWorkingOnlyChange((source) => mount(source !== null && host.contains(source) ? '.burndown-days' : null));
-      stopOverlays = onOverlaysChange((o) => mount(`.chart-legend-toggle[data-key="${o}"]`));
+      stop =
+        ctx.prefs?.onWorkingOnlyChange((source) =>
+          mount(source !== null && host.contains(source) ? '.burndown-days' : null),
+        ) ?? null;
     });
 
     return {
       destroy() {
         dead = true;
         stop?.();
-        stopOverlays?.();
         chart?.destroy();
         state?.remove();
         detail?.remove();
@@ -190,6 +201,7 @@ function mountBurndown(
     usual: (points: readonly Point[]) => Usual | null;
     /** The overlays drawn: the usual sprint's line, the scope line and markers, the per-day bars. */
     overlays: ReadonlySet<Overlay>;
+    onToggleOverlay: (overlay: Overlay) => void;
   },
 ): ChartHandle {
   const fmt = formatNumber;
@@ -406,7 +418,7 @@ function mountBurndown(
       'added to the sprint, downward.';
   const overlay = (key: Overlay): { on: boolean; onToggle: () => void; key: string } => ({
     on: view.overlays.has(key),
-    onToggle: () => toggleOverlay(key),
+    onToggle: () => view.onToggleOverlay(key),
     key,
   });
   const overlayEntries = (): LegendItem[] => {

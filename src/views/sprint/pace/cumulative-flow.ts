@@ -15,7 +15,7 @@ import { formatNumber, linearScale } from '../../shared/chart/layout';
 import { drawLine, drawStackedArea, type Point as XY } from '../../shared/chart/marks';
 import { s } from '../../shared/chart/svg';
 import { h } from '../../shared/dom';
-import { daysControls, drawDayAxis, onWorkingOnlyChange, workingOnlyChoice } from './days';
+import { daysControls, drawDayAxis } from './days';
 import { countsIn } from '../../../domain/pace/input';
 import { pointsElsewhere } from './points-note';
 import { historyLine, loadSprintHistory } from './sprint-history';
@@ -75,15 +75,15 @@ export const cumulativeFlow: PaceChart = {
         const { working, switchable, only } = burndownDays(
           calendar,
           plan.bounds,
-          ctx.headless?.workingOnly ?? workingOnlyChoice(),
+          ctx.headless?.workingOnly ?? ctx.prefs?.workingOnly ?? false,
         );
-        const controls = daysControls(calendar, switchable, only);
+        const controls = daysControls(calendar, switchable, only, (src) => ctx.prefs?.toggleWorkingOnly(src));
         chart = mountFlow(host, ctx, plan, snapshots, { working, only, controls });
         if (table) host.querySelector<HTMLButtonElement>('.chart-toggle[aria-controls]')?.click();
         if (focus) host.querySelector<HTMLButtonElement>('.burndown-days')?.focus();
       };
       mount(false);
-      stop = onWorkingOnlyChange((source) => mount(source !== null && host.contains(source)));
+      stop = ctx.prefs?.onWorkingOnlyChange((source) => mount(source !== null && host.contains(source))) ?? null;
     });
 
     return {

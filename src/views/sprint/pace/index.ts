@@ -1,6 +1,6 @@
+import { shareHistory } from '../../../domain/pace/share';
 import { chartRegion } from '../../shared/chart';
 import { h } from '../../shared/dom';
-import { sharedHistory } from '../../shared/history';
 import { pointsBanner } from './points-note';
 import type { PaceChart, PaceChartView, PaceContext } from './types';
 import { burndown } from './burndown';
@@ -15,15 +15,7 @@ import { velocity } from './velocity';
  */
 export const CHARTS: readonly PaceChart[] = [burndown, cumulativeFlow, velocity, forecast, criticalPath];
 
-/** Whether the panel is open; kept across sprints and data updates, set per project by `setPaceOpen`. */
-let paceOpen = false;
-
-/** Opens or closes the panel from the next render on (a project's remembered state). */
-export function setPaceOpen(open: boolean): void {
-  paceOpen = open;
-}
-
-export { sharedHistory };
+export { shareHistory as sharedHistory };
 
 /**
  * The collapsible "Pace" panel of the Sprint view: one titled region per chart of `CHARTS`. The
@@ -33,7 +25,7 @@ export { sharedHistory };
 export function renderPace(container: HTMLElement, ctx: PaceContext, charts = CHARTS): PaceChartView {
   const body = h('div', { class: 'pace-body' });
   const panel = h('details', { class: 'pace' }, h('summary', { class: 'pace-summary' }, 'Pace'), body);
-  panel.open = paceOpen;
+  panel.open = ctx.prefs?.open ?? false;
   container.append(panel);
   let views: PaceChartView[] = [];
 
@@ -61,8 +53,7 @@ export function renderPace(container: HTMLElement, ctx: PaceContext, charts = CH
   }
 
   panel.addEventListener('toggle', () => {
-    paceOpen = panel.open;
-    ctx.onOpenChange?.(panel.open);
+    ctx.prefs?.onOpenChange(panel.open);
     if (panel.open && views.length === 0 && body.childElementCount === 0) mount();
     else if (!panel.open) unmount();
   });

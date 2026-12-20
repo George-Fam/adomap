@@ -1,9 +1,10 @@
 import type { TeamCalendar } from '../../../api/generated/TeamCalendar';
 import type { ScaleLinear } from 'd3-scale';
-import { MONTHS, type BurndownPoint } from '../../../domain/pace/burndown';
+import type { BurndownPoint } from '../../../domain/pace/burndown';
 import { axisBottom } from '../../shared/chart/axes';
 import { s } from '../../shared/chart/svg';
 import { h } from '../../shared/dom';
+import { dayMonth } from '../../shared/format';
 
 /**
  * The time axis of the day-based charts (burndown, cumulative flow): marks on the day boundaries
@@ -22,48 +23,21 @@ export function drawDayAxis(
   for (const p of points) {
     if (!p.day || (p.x - 1) % every !== 0) continue;
     g.append(
-      s(
-        'text',
-        { class: 'chart-tick', x: x(p.x - 0.5), y: full + 18, 'text-anchor': 'middle' },
-        `${p.day.getDate()} ${MONTHS[p.day.getMonth()] ?? ''}`,
-      ),
+      s('text', { class: 'chart-tick', x: x(p.x - 0.5), y: full + 18, 'text-anchor': 'middle' }, dayMonth(p.day)),
     );
   }
-}
-
-/**
- * The "Working days only" choice of the day-based charts (burndown, cumulative flow): one value for
- * the session, like the Pace panel's open state, and the charts showing it follow a change.
- */
-let workingOnly = false;
-const listeners = new Set<(source: Element | null) => void>();
-
-export function workingOnlyChoice(): boolean {
-  return workingOnly;
-}
-
-/** Sets the choice (a project's remembered one) before the charts are drawn. Tells no one. */
-export function setWorkingOnlyChoice(value: boolean): void {
-  workingOnly = value;
-}
-
-/** Sets the choice and tells the charts; `source` is the button that was pressed (it keeps the focus). */
-function choose(value: boolean, source: Element | null): void {
-  workingOnly = value;
-  for (const l of [...listeners]) l(source);
-}
-
-/** Calls `listener` when the choice changes; returns the way to stop. */
-export function onWorkingOnlyChange(listener: (source: Element | null) => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
 }
 
 /**
  * The chart header's day controls: the switch when it changes something (some days are working days,
  * some are not), a note without a team calendar, nothing otherwise.
  */
-export function daysControls(calendar: TeamCalendar | null, switchable: boolean, only: boolean): HTMLElement[] {
+export function daysControls(
+  calendar: TeamCalendar | null,
+  switchable: boolean,
+  only: boolean,
+  onToggle?: (source: Element) => void,
+): HTMLElement[] {
   if (!calendar) {
     return [h('span', { class: 'sprint-muted burndown-calendar' }, 'No team working days: every day counts')];
   }
@@ -78,6 +52,6 @@ export function daysControls(calendar: TeamCalendar | null, switchable: boolean,
     },
     'Working days only',
   );
-  toggle.addEventListener('click', () => choose(!workingOnly, toggle));
+  if (onToggle) toggle.addEventListener('click', () => onToggle(toggle));
   return [toggle];
 }

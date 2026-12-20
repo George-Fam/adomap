@@ -2,10 +2,13 @@ import type { Snapshot } from '../../api/generated/Snapshot';
 import type { ConflictKind } from '../../domain/roadmapConflicts';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import '../../styles/lanes.css';
+import { DAY } from '../../domain/sprints';
 import { s as svg } from '../shared/chart/svg';
 import { h } from '../shared/dom';
 import { emptyState, noCardsState } from '../shared/emptyState';
-import { shortDate, shortRange } from '../shared/format';
+import { shortDate, shortRange, plural } from '../shared/format';
+import { arrowMarker } from '../shared/graph';
+import { cubicPath } from '../shared/helpers';
 import { blockedMark } from './marks';
 import {
   buildLanes,
@@ -16,8 +19,6 @@ import {
   type LaneSprint,
   type LanesModel,
 } from './lanes';
-
-const DAY = 86_400_000;
 
 /** The lanes of the Roadmap and what they need besides the view context. */
 export interface LanesInput {
@@ -340,19 +341,7 @@ function arrows(host: HTMLElement, p: Paint, rows: Map<number, HTMLElement>): vo
     height: host.scrollHeight,
     'aria-hidden': 'true',
   });
-  sv.append(
-    svg(
-      'defs',
-      {},
-      ...(['ok', 'clash'] as const).map((k) =>
-        svg(
-          'marker',
-          { id: `ln-ah-${k}`, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: 'auto' },
-          svg('path', { d: 'M0,0 L8,4 L0,8 z', class: `ln-ah-${k}` }),
-        ),
-      ),
-    ),
-  );
+  sv.append(svg('defs', {}, ...(['ok', 'clash'] as const).map((k) => arrowMarker(`ln-ah-${k}`, `ln-ah-${k}`))));
   for (const l of p.data.links) {
     const a = rows.get(l.pred.card.id)?.querySelector('.ln-bar');
     const b = rows.get(l.succ.card.id)?.querySelector('.ln-bar');
@@ -364,9 +353,8 @@ function arrows(host: HTMLElement, p: Paint, rows: Map<number, HTMLElement>): vo
     const x2 = rb.left - base.left;
     const y2 = rb.top + rb.height / 2 - base.top;
     const k = l.clash ? 'clash' : 'ok';
-    const dx = Math.max(24, Math.abs(x2 - x1) / 2);
     const path = svg('path', {
-      d: `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`,
+      d: cubicPath(x1, y1, x2, y2),
       class: `ln-arrow ln-arrow-${k}`,
       'marker-end': `url(#ln-ah-${k})`,
     });
@@ -412,11 +400,7 @@ function paint(host: HTMLElement, p: Paint): number {
           { class: 'ln-labelcell ln-lanetitle' },
           h('span', { class: 'ln-swatch' }),
           h('b', { title: laneName(l) }, laneName(l)),
-          h(
-            'span',
-            { class: 'ln-sub' },
-            `${mine.length} ${mine.length === 1 ? 'card' : 'cards'} · ${Math.round(pct * 100)}%`,
-          ),
+          h('span', { class: 'ln-sub' }, `${plural(mine.length, 'card')} · ${Math.round(pct * 100)}%`),
         ),
         l.other ? h('div', { class: 'ln-track ln-sub ln-othernote' }, 'Not in a selected team') : sprintCells(p, l),
       ),

@@ -7,6 +7,7 @@ import { columnIndex } from '../../domain/mapModel';
 import { columnEnd, hasDates, localDayEnd } from '../../domain/sprints';
 import { cardRows, tally, type Tally } from '../../domain/workspace';
 import type { ViewContext } from '../contract';
+import { plural } from '../shared/format';
 import {
   DEFAULT_STALE_DAYS,
   ruleCarryOver,
@@ -96,7 +97,7 @@ export function overviewSignals(ctx: Inputs): OverviewSignals {
           detail:
             held.age === null
               ? held.item.state
-              : `${held.age} day${held.age === 1 ? '' : 's'} ${blocked[0] ? `in ${held.item.state}` : 'open'}`,
+              : `${plural(held.age, 'day')} ${blocked[0] ? `in ${held.item.state}` : 'open'}`,
         }
       : null,
     off: null,

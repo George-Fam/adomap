@@ -47,7 +47,14 @@ export function eventDay(iso: string | null | undefined): string {
   return ymd(d.getFullYear(), d.getMonth() + 1, d.getDate());
 }
 
+const shortMonthFmt = new Intl.DateTimeFormat('en-US', { month: 'short' });
+
+/** "3 Feb" (English short month) for a local Date. */
+export function dayMonth(d: Date): string {
+  return `${d.getDate()} ${shortMonthFmt.format(d)}`;
+}
+
 /** "1 card", "2 cards". */
-export function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
+export function plural(n: number, word: string, many = `${word}s`): string {
+  return `${n} ${n === 1 ? word : many}`;
 }

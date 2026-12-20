@@ -1,8 +1,9 @@
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import '../../styles/attention.css';
-import { cardRows, isBlocked } from '../../domain/workspace';
+import { cardRows } from '../../domain/workspace';
 import { DEFAULT_STALE_DAYS, runRules, type RuleResult } from './model';
 import { h } from '../shared/dom';
+import { stateChip } from '../shared/helpers';
 import { emptyState, noMatchState } from '../shared/emptyState';
 
 const THRESHOLDS = [7, 14, 30] as const;
@@ -97,7 +98,7 @@ export function renderAttention(container: HTMLElement, ctx: ViewContext, action
           h('span', { class: 'att-id' }, `#${it.id}`),
           h('span', { class: 'att-item-title' }, it.title),
           h('span', { class: 'att-type muted' }, it.item_type),
-          h('span', { class: `att-state${isBlocked(it, ctx.profile) ? ' is-blocked' : ''}` }, it.state),
+          stateChip(it, ctx.profile, 'att-state'),
           h('span', { class: 'att-detail' }, hit.detail),
         );
         row.addEventListener('click', () => actions.select(hit.id));

@@ -8,7 +8,7 @@ import '../../styles/roadmap.css';
 import { cardTimeSpan, columnTiming, computeCard, type RoadmapCard } from './model';
 import { h } from '../shared/dom';
 import { attachDeps, conflictMark, conflictText, type Deps } from './deps';
-import { shortDate, shortRange } from '../shared/format';
+import { plural, shortDate, shortRange } from '../shared/format';
 import { dragToPan } from '../shared/pan';
 import { emptyState, noCardsState, noMatchState } from '../shared/emptyState';
 import { renderLanes } from './lanesView';
@@ -265,7 +265,7 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
       const hatch = h('button', { class: 'rm-hatch' });
       hatch.type = 'button';
       place(hatch, n - 1, n - 1);
-      const txt = `${d.openUnplanned} open item${d.openUnplanned === 1 ? '' : 's'} without an iteration`;
+      const txt = `${plural(d.openUnplanned, 'open item')} without an iteration`;
       hatch.title = txt;
       hatch.setAttribute('aria-label', `${card.title}: ${txt}`);
       hatch.textContent = String(d.openUnplanned);
@@ -302,7 +302,7 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
       }
       g.el.hidden = vis === 0;
       const pct = pts > 0 ? donePts / pts : cnt > 0 ? dn / cnt : 0;
-      g.progress.textContent = `${vis} ${vis === 1 ? 'card' : 'cards'} · ${Math.round(pct * 100)}%`;
+      g.progress.textContent = `${plural(vis, 'card')} · ${Math.round(pct * 100)}%`;
       shown += vis;
     }
     count.textContent = `${shown} of ${cardCount}`;

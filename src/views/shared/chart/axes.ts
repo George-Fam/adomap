@@ -1,4 +1,5 @@
 import type { ScaleBand, ScaleLinear, ScaleTime } from 'd3-scale';
+import { dayMonth } from '../format';
 import { formatNumber, labelEvery, thinLabels, timeTicks, truncate } from './layout';
 import { s } from './svg';
 
@@ -13,15 +14,13 @@ export interface AxisOptions {
   tickValues?: readonly number[];
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** About how wide a caption character is (12px labels), in px. */
 const CHAR = 7.2;
 /** A date label ("30 Sep") with room around it, in px. */
 const DATE_LABEL = 6 * CHAR + 12;
 
 function dayLabel(v: number | Date): string {
-  const d = new Date(v);
-  return `${d.getDate()} ${MONTHS[d.getMonth()] ?? ''}`;
+  return dayMonth(new Date(v));
 }
 
 /** The x axis along the bottom of the plot (`height` px tall): band, linear or time scale. */

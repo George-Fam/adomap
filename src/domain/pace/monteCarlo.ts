@@ -3,9 +3,7 @@
  * velocities, and the future sprints it lands in. No DOM; unit-tested in `monteCarlo.test.ts`.
  */
 import type { MapColumn } from '../mapModel';
-import { columnEnd, columnStart, currentIndex, time } from '../sprints';
-
-const DAY = 86_400_000;
+import { DAY, columnEnd, columnStart, currentIndex, time } from '../sprints';
 
 /** A small seeded PRNG (mulberry32): the same seed gives the same draws, so charts and tests are stable. */
 export function prng(seed: number): () => number {

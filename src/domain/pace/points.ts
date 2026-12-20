@@ -6,7 +6,7 @@
  */
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { columnIndex, visibleLevels, type MapModel } from '../mapModel';
+import { ancestorOfType, columnIndex, visibleLevels, type MapModel } from '../mapModel';
 import type { PaceInput } from './input';
 
 export type PointsLevel =
@@ -76,16 +76,6 @@ export function pointedInput(input: PaceInput, items: Iterable<WorkItem>): PaceI
   const hiddenTypes = new Set(profile.hidden_types);
   const hiddenStates = new Set(profile.hidden_states);
   const byId = new Map(all.map((it) => [it.id, it]));
-  /** The nearest ancestor at the card level, or null (loops tolerated). */
-  const cardOf = (it: WorkItem): WorkItem | null => {
-    const seen = new Set([it.id]);
-    for (let p = it.parent === null ? undefined : byId.get(it.parent); p && !seen.has(p.id);) {
-      if (cardTypes.has(p.item_type)) return p;
-      seen.add(p.id);
-      p = p.parent === null ? undefined : byId.get(p.parent);
-    }
-    return null;
-  };
   const columns = model.columns;
   const at = columnIndex(columns);
   const unplanned = columns.length - 1;
@@ -94,7 +84,7 @@ export function pointedInput(input: PaceInput, items: Iterable<WorkItem>): PaceI
   for (const it of all) {
     if (!types.has(it.item_type) || hiddenTypes.has(it.item_type) || hiddenStates.has(it.state)) continue;
     cells[at.get(it.iteration) ?? unplanned]?.push(it);
-    shownBy.set(it.id, cardOf(it)?.id ?? it.id);
+    shownBy.set(it.id, ancestorOfType(it, byId, cardTypes)?.id ?? it.id);
   }
   return {
     ...input,
@@ -124,13 +114,8 @@ export function pointedWork(
   const hiddenStates = new Set(profile.hidden_states);
   const byId = new Map(all.map((it) => [it.id, it]));
   const under = (it: WorkItem): boolean => {
-    const seen = new Set([it.id]);
-    for (let p = it.parent === null ? undefined : byId.get(it.parent); p && !seen.has(p.id);) {
-      if (cardTypes.has(p.item_type)) return cards.has(p.id);
-      seen.add(p.id);
-      p = p.parent === null ? undefined : byId.get(p.parent);
-    }
-    return false;
+    const card = ancestorOfType(it, byId, cardTypes);
+    return card !== null && cards.has(card.id);
   };
   const out = all.filter(
     (it) => types.has(it.item_type) && !hiddenTypes.has(it.item_type) && !hiddenStates.has(it.state) && under(it),

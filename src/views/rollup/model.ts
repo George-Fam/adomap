@@ -6,6 +6,7 @@ import { futureSprints } from '../../domain/pace/monteCarlo';
 import type { ForecastTeams } from '../../domain/pace/teamPace';
 import { columnEnd, columnStart, isFinished, time } from '../../domain/sprints';
 import { descendantsIn, isBlocked, isDependencyItem, isDone, isLate, tally, type Tally } from '../../domain/workspace';
+import { plural } from '../shared/format';
 
 /** Every descendant of `id`, tolerant of loops, in rank order. */
 export function descendantsOf(id: number, kids: ReadonlyMap<number, WorkItem[]>): WorkItem[] {
@@ -160,7 +161,7 @@ export function teamsForecast(work: readonly WorkItem[], teams: ForecastTeams, a
     const n = pace.finished;
     const why =
       n < MIN_SPRINTS
-        ? `${n} finished sprint${n === 1 ? '' : 's'} with dates`
+        ? `${plural(n, 'finished sprint')} with dates`
         : pace.perSprint > 0
           ? null
           : `nothing closed in its ${n} finished sprints`;
@@ -212,12 +213,12 @@ export function teamsForecast(work: readonly WorkItem[], teams: ForecastTeams, a
 export function teamsForecastText(f: TeamsForecast, asOf: string): string {
   const n = (v: number): string => String(Math.round(v * 10) / 10);
   const by = day(lastDay(f.end), time(asOf) ?? f.end);
-  const sprints = (k: number): string => `${k} sprint${k === 1 ? '' : 's'}`;
+  const sprints = (k: number): string => plural(k, 'sprint');
   const moved = f.moved.map((m) => `; ${m.team} counts at ${f.fallback}'s pace: ${m.why}`).join('');
   const one = f.parts.length === 1 ? f.parts[0] : undefined;
   if (one) {
     return (
-      `≈ ${one.sprints} ${one.team} sprint${one.sprints === 1 ? '' : 's'} left, done by ${by} ` +
+      `≈ ${plural(one.sprints, `${one.team} sprint`)} left, done by ${by} ` +
       `(${n(f.remaining)} ${f.unit} remaining, avg ${n(one.perSprint)} ${f.unit}/sprint${moved})`
     );
   }
