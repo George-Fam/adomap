@@ -67,14 +67,28 @@ export function simulate(
   velocities: readonly number[],
   o: SimulationOptions = {},
 ): Simulation | null {
-  const runs = o.runs ?? 2000;
+  const r = runs(remaining, velocities, o);
+  return r && summarizeRuns(r);
+}
+
+/** Each run's remaining points after each sprint, and the sprints it took (`Infinity`: not done). */
+export interface Runs {
+  paths: number[][];
+  finish: number[];
+  sample: number;
+  max: number;
+}
+
+/** The runs `simulate` summarizes, or null when it would be null. */
+export function runs(remaining: number, velocities: readonly number[], o: SimulationOptions = {}): Runs | null {
+  const count = o.runs ?? 2000;
   const max = o.maxSprints ?? 100;
   const first = Math.min(1, Math.max(0, o.firstFraction ?? 1));
   if (velocities.length === 0 || !velocities.some((v) => v > 0)) return null;
   const rand = prng(o.seed ?? 1);
   const paths: number[][] = [];
   const finish: number[] = [];
-  for (let r = 0; r < runs; r += 1) {
+  for (let r = 0; r < count; r += 1) {
     let left = Math.max(0, remaining);
     const path = [left];
     let k = 0;
@@ -87,7 +101,13 @@ export function simulate(
     paths.push(path);
     finish.push(left > 0 ? Infinity : k);
   }
-  finish.sort((a, b) => a - b);
+  return { paths, finish, sample: velocities.length, max };
+}
+
+/** The percentiles and bands of `runs`, as `simulate` gives them. */
+export function summarizeRuns({ paths, finish: unsorted, sample, max }: Runs): Simulation {
+  const count = paths.length;
+  const finish = [...unsorted].sort((a, b) => a - b);
   const at = (p: number): number | null => {
     const v = percentile(finish, p);
     return Number.isFinite(v) ? v : null;
@@ -99,9 +119,75 @@ export function simulate(
   for (let k = 0; k <= (done85 ?? max); k += 1) {
     const col = paths.map((p) => (k < p.length ? (p[k] ?? 0) : 0)).sort((a, b) => a - b);
     bands.push({ low: percentile(col, 0.15), mid: percentile(col, 0.5), high: percentile(col, 0.85) });
-    doneBy.push(finish.filter((f) => f <= k).length / runs);
+    doneBy.push(finish.filter((f) => f <= k).length / count);
   }
-  return { runs, sample: velocities.length, done50, done85, bands, doneBy };
+  return { runs: count, sample, done50, done85, bands, doneBy };
+}
+
+/** One team of a whole-project forecast: its runs and when each of its forecast sprints ends. */
+export interface TeamRuns {
+  runs: Runs;
+  /** `ends[k - 1]`: the first instant after the team's forecast sprint k (ms). */
+  ends: readonly number[];
+}
+
+/** The team runs combined: when they are all done, on a common time axis. */
+export interface Combined {
+  /** The instants of the steps (k = 1 is `steps[0]`): every team's sprint ends, sorted, once each. */
+  steps: number[];
+  /** As `simulate`'s, over the steps: remaining is the sum over the teams, done is every team done. */
+  sim: Simulation;
+}
+
+/**
+ * Teams forecast side by side (whole project, each at its own pace): run r of every team together is
+ * one run of the project, done when its last team is done. The steps are the teams' sprint ends up to
+ * the earliest end of their horizons (where every team's runs are still known). The runs must have the
+ * same count.
+ */
+export function combine(teams: readonly TeamRuns[]): Combined | null {
+  const first = teams[0];
+  if (!first) return null;
+  const count = first.runs.paths.length;
+  const horizon = Math.min(...teams.map((t) => t.ends[t.runs.max - 1] ?? t.ends.at(-1) ?? Infinity));
+  const steps = [...new Set(teams.flatMap((t) => t.ends.filter((e) => e <= horizon)))].sort((a, b) => a - b);
+  /** The team's sprints done by instant `at`. */
+  const doneAt = (t: TeamRuns, at: number): number => t.ends.filter((e) => e <= at).length;
+  /** When run r of a team is done (ms), `Infinity` if not within its runs. */
+  const finishAt = (t: TeamRuns, r: number): number => {
+    const k = t.runs.finish[r] ?? Infinity;
+    if (!Number.isFinite(k)) return Infinity;
+    return k === 0 ? -Infinity : (t.ends[k - 1] ?? Infinity);
+  };
+  const projectFinish = Array.from({ length: count }, (_, r) => Math.max(...teams.map((t) => finishAt(t, r))));
+  /** The smallest step by which at least share `p` of the runs are done (nearest rank), or null. */
+  const need = (p: number): number => Math.min(count, Math.max(1, Math.ceil(p * count)));
+  const doneShare = (at: number): number => projectFinish.filter((f) => f <= at).length / count;
+  const stepWhere = (p: number): number | null => {
+    const i = steps.findIndex((s) => projectFinish.filter((f) => f <= s).length >= need(p));
+    return i < 0 ? null : i + 1;
+  };
+  const done50 = stepWhere(0.5);
+  const done85 = stepWhere(0.85);
+  const last = done85 ?? steps.length;
+  const bands: Band[] = [];
+  const doneBy: number[] = [];
+  for (let k = 0; k <= last; k += 1) {
+    const at = k === 0 ? -Infinity : (steps[k - 1] ?? Infinity);
+    const totals = Array.from({ length: count }, (_, r) =>
+      teams.reduce((sum, t) => {
+        const path = t.runs.paths[r] ?? [];
+        const j = k === 0 ? 0 : doneAt(t, at);
+        return sum + (j < path.length ? (path[j] ?? 0) : 0);
+      }, 0),
+    ).sort((a, b) => a - b);
+    bands.push({ low: percentile(totals, 0.15), mid: percentile(totals, 0.5), high: percentile(totals, 0.85) });
+    doneBy.push(k === 0 ? projectFinish.filter((f) => f === -Infinity).length / count : doneShare(at));
+  }
+  return {
+    steps,
+    sim: { runs: count, sample: Math.max(...teams.map((t) => t.runs.sample)), done50, done85, bands, doneBy },
+  };
 }
 
 /** A sprint the forecast counts in. */

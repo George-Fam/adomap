@@ -101,6 +101,8 @@ const doc: SnapshotDoc = {
     calendar: { working_days: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'], days_off: [] },
     teams: [],
     outside_dependencies: [],
+    default_team: null,
+    forecast_teams: [],
   },
 };
 

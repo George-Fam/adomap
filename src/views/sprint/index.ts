@@ -15,6 +15,7 @@ import {
 } from '../../domain/sprintReview';
 import { h } from '../shared/dom';
 import { renderPace, setPaceOpen, sharedHistory } from './pace';
+import { setVelocityTeamsOpen } from './pace/velocity';
 import { onWorkingOnlyChange, setWorkingOnlyChoice, workingOnlyChoice } from './pace/days';
 import { onOverlaysChange, overlaysChoice, setOverlaysChoice } from './pace/overlays';
 import { BAR_BUCKETS, BUCKET_LABEL as LABEL, renderSummaryBar } from './summaryBar';
@@ -62,6 +63,7 @@ export function renderSprint(
   let chosen: number | null = remembered ?? defaultSprint(model.columns, ctx.asOf, openIn());
   // The Pace choices are the project's: absent ones take the defaults, not another project's.
   setPaceOpen(state.pace?.open ?? false);
+  setVelocityTeamsOpen(state.pace?.teamsOpen ?? false);
   setOverlaysChoice(state.pace?.overlays ?? []);
   setWorkingOnlyChoice(state.pace?.workingOnly ?? false);
   const stopOverlays = onOverlaysChange(() => actions.remember?.({ pace: { overlays: [...overlaysChoice()] } }));
@@ -191,6 +193,7 @@ export function renderSprint(
       setCardLevel: (level) => actions.setCardLevel(level),
       history,
       onOpenChange: (open) => actions.remember?.({ pace: { open } }),
+      onTeamsOpenChange: (teamsOpen) => actions.remember?.({ pace: { teamsOpen } }),
     });
 
     // Groups.

@@ -41,12 +41,14 @@ import {
   forecastPrecheck,
   forecastSentence,
   lastDay,
-  SEED,
+  teamSeed,
   type ItemScope,
+  type TeamForecast,
 } from '../../src/domain/pace/forecast';
 import { countsIn, type PaceInput } from '../../src/domain/pace/input';
-import { pointsLevel } from '../../src/domain/pace/points';
-import { velocityData, VELOCITY_SPRINTS } from '../../src/domain/pace/velocity';
+import { forecastTeams, snapshotTeam } from '../../src/domain/pace/teamPace';
+import { pointedInput, pointsLevel } from '../../src/domain/pace/points';
+import { allTeamsVelocity, teamVelocities, velocityData, VELOCITY_SPRINTS } from '../../src/domain/pace/velocity';
 import { currentIndex, isFinished } from '../../src/domain/sprints';
 import {
   chain,
@@ -66,6 +68,7 @@ import {
   descendantsOf,
   forecast,
   summarize,
+  teamsForecast,
   type Forecast,
   type Summary,
 } from '../../src/views/rollup/model';
@@ -266,6 +269,36 @@ function forecastOut(f: Forecast | null): object | null {
   );
 }
 
+/**
+ * The Rollup view's forecast of `work`: for the whole project with its teams (`forecastTeams`), each
+ * team at its own pace on its own sprints, with dates (`teamsForecast`); else the average over the
+ * snapshot's sprints.
+ */
+function rollupForecastOut(ctx: Context, work: readonly WorkItem[]): object | null {
+  const teams = forecastTeams(ctx.doc.snapshot);
+  if (!teams) return forecastOut(forecast(work, ctx.model.columns, ctx.asOf));
+  const f = teamsForecast(work, teams, ctx.asOf);
+  return (
+    f && {
+      by_date: true,
+      done_by: localDay(lastDay(f.end)),
+      extrapolated: f.extrapolated,
+      remaining: round1(f.remaining),
+      unit: f.unit,
+      teams: f.parts.map((p) => ({
+        team: p.team,
+        sprints_left: p.sprints,
+        remaining: round1(p.remaining),
+        per_sprint: round1(p.perSprint),
+        done_by: localDay(lastDay(p.end)),
+        extrapolated: p.extrapolated,
+      })),
+      at_default_team_pace: f.moved.map((m) => ({ team: m.team, remaining: round1(m.remaining), why: m.why })),
+      default_team: f.fallback,
+    }
+  );
+}
+
 function summaryOut(ctx: Context, s: Summary): object {
   const t = s.tally;
   const cols = ctx.model.columns;
@@ -334,7 +367,7 @@ const getProjectSummary: Tool = {
       late: snapshot.items.filter((it) => isLate(it, ctx.asOf)).length,
       dependencies: { card_links: ctx.model.edges.length, cycles: ctx.model.cycles.length },
       current_sprint: sprintOut(cols[currentIndex(cols, ctx.asOf)]),
-      forecast: forecastOut(forecast(work, cols, ctx.asOf)),
+      forecast: rollupForecastOut(ctx, work),
       warnings: snapshot.warnings,
     };
   },
@@ -366,7 +399,7 @@ const getRollup: Tool = {
       return {
         item: brief(it),
         summary: summaryOut(ctx, own.summary),
-        forecast: forecastOut(forecast(own.work, cols, ctx.asOf)),
+        forecast: rollupForecastOut(ctx, own.work),
         children: list.items.map(({ c, r }) => ({ ...brief(c), ...summaryOut(ctx, r.summary) })),
         more_children: list.more,
       };
@@ -395,7 +428,7 @@ const getRollup: Tool = {
         group: g.item ? brief(g.item) : 'Ungrouped',
         cards,
         ...summaryOut(ctx, s),
-        forecast: forecastOut(forecast(work, cols, ctx.asOf)),
+        forecast: rollupForecastOut(ctx, work),
       })),
       more_groups: list.more,
       hidden_done_groups: rows.length - shown.length,
@@ -888,6 +921,9 @@ function paceOf(ctx: Context, sprint: number): PaceInput {
     sprint,
     usePoints: doc.profile.fields.points !== null,
     visible: () => true,
+    // The whole project's teams (absent from a team's snapshot): the forecast runs each at its own pace.
+    teams: forecastTeams(doc.snapshot) ?? undefined,
+    team: snapshotTeam(doc.snapshot),
   };
 }
 
@@ -897,7 +933,8 @@ function paceOf(ctx: Context, sprint: number): PaceInput {
  */
 function pointsOff(ctx: Context): string | null {
   const at = pointsLevel(ctx.doc.profile, ctx.model, ctx.byId.values());
-  if (at.kind === 'here') return null;
+  // Points below the cards: the points tools count there (`pointsArg`).
+  if (at.kind === 'here' || at.level > ctx.model.cardLevel) return null;
   return `${at.note} Ask with card_level "${ctx.doc.profile.levels[at.level]?.name ?? ''}".`;
 }
 
@@ -906,6 +943,11 @@ function paceArg(ctx: Context, args: Args): PaceInput {
   const sprint = pickSprint(ctx, args);
   if (sprint === null) throw new ToolError(NO_ITERATIONS);
   return paceOf(ctx, sprint);
+}
+
+/** `paceArg` for the tools that count story points: on the level below the cards that carries them (`pointedInput`). */
+function pointsArg(ctx: Context, args: Args): PaceInput {
+  return pointedInput(paceArg(ctx, args), ctx.byId.values());
 }
 
 /** `YYYY-MM-DD` of a local time in ms. */
@@ -975,14 +1017,14 @@ const getSprintBurndown: Tool = {
   }),
   charts: (ctx, args) => ({
     charts: [burndown],
-    input: paceArg(ctx, args),
+    input: pointsArg(ctx, args),
     workingOnly: str(args, 'days_mode') === 'working',
     overlays: overlaysArg(args),
   }),
   async run(ctx, args, env) {
     const mode = str(args, 'days_mode') ?? 'all';
     if (mode !== 'all' && mode !== 'working') throw new ToolError('days_mode must be all or working.');
-    const input = paceArg(ctx, args);
+    const input = pointsArg(ctx, args);
     const plan = burndownPlan(input);
     if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
     const off = pointsOff(ctx);
@@ -1158,13 +1200,13 @@ const getCumulativeFlow: Tool = {
   }),
   charts: (ctx, args) => ({
     charts: [cumulativeFlow],
-    input: paceArg(ctx, args),
+    input: pointsArg(ctx, args),
     workingOnly: str(args, 'days_mode') === 'working',
   }),
   async run(ctx, args, env) {
     const mode = str(args, 'days_mode') ?? 'all';
     if (mode !== 'all' && mode !== 'working') throw new ToolError('days_mode must be all or working.');
-    const input = paceArg(ctx, args);
+    const input = pointsArg(ctx, args);
     const plan = burndownPlan(input);
     if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
     const off = pointsOff(ctx);
@@ -1229,7 +1271,9 @@ const getVelocity: Tool = {
   description:
     'Velocity as in the Pace panel: story points (or items, without a points field) done in each of the last ' +
     'finished sprints, the running sprint so far, and the average of the last 3 sprints finished before the ' +
-    `selected one (the Sprint view's plan line). ${REFRESH_NOTE}`,
+    "selected one (the Sprint view's plan line). For the whole project with its teams, as the chart: all_teams (every " +
+    "team's points on the default team's sprints) first, then teams (each team on its own sprints). " +
+    REFRESH_NOTE,
   inputSchema: paceSchema({
     last: z
       .number()
@@ -1239,14 +1283,57 @@ const getVelocity: Tool = {
       .optional()
       .describe(`Finished sprints to list (default ${VELOCITY_SPRINTS}).`),
   }),
-  charts: (ctx, args) => ({ charts: [velocity], input: paceArg(ctx, args), workingOnly: false }),
+  charts: (ctx, args) => ({ charts: [velocity], input: pointsArg(ctx, args), workingOnly: false }),
   run(ctx, args) {
     const last = int(args, 'last', VELOCITY_SPRINTS, 1, 50);
-    const input = paceArg(ctx, args);
+    const input = pointsArg(ctx, args);
     const off = input.usePoints ? pointsOff(ctx) : null;
     if (off) return { selected_sprint: input.model.columns[input.sprint]?.name ?? null, note: off, summary: off };
-    const { entries, average } = velocityData(input, last);
     const unit = input.usePoints ? 'points' : 'items';
+    // The whole project with its teams, as the chart: all teams on the default team's sprints first,
+    // then each team on its own sprints. The project's iterations in one list would mix the teams' sprints.
+    const teams = teamVelocities(input, last);
+    if (teams && teams.length > 0) {
+      const all = allTeamsVelocity(input, teams, last);
+      const allFinished = all?.entries.filter((e) => !e.running) ?? [];
+      const allRunning = all?.entries.find((e) => e.running);
+      const perTeam = teams.map((t) => {
+        const run = t.data.entries.find((e) => e.running);
+        return {
+          team: t.team,
+          default: t.isDefault,
+          sprints: t.data.entries.filter((e) => !e.running).map((e) => ({ sprint: e.name, done: round1(e.value) })),
+          running: run ? { sprint: run.name, done_so_far: round1(run.value) } : null,
+          average_last_3: t.data.average && { value: round1(t.data.average.value), sprints: t.data.average.n },
+        };
+      });
+      const teamLine = perTeam
+        .map((t) => `${t.team}${t.average_last_3 ? ` ${t.average_last_3.value}` : ' no average'}`)
+        .join(', ');
+      return {
+        selected_sprint: input.model.columns[input.sprint]?.name ?? null,
+        unit,
+        all_teams: all && {
+          on_sprints_of: all.team,
+          sprints: allFinished.map((e) => ({
+            sprint: e.name,
+            done: round1(e.value),
+            by_team: e.parts.map((p) => ({ team: p.team, done: round1(p.value) })),
+          })),
+          running: allRunning ? { sprint: allRunning.name, done_so_far: round1(allRunning.value) } : null,
+          average_last_3: all.average && { value: round1(all.average.value), sprints: all.average.n },
+        },
+        teams: perTeam,
+        summary:
+          (all
+            ? `All teams on ${all.team}'s sprints, ${allFinished.length} finished: ` +
+              `${allFinished.map((e) => round1(e.value)).join(', ') || 'none'} ${unit}` +
+              (all.average ? `; average of the last ${all.average.n}: ${round1(all.average.value)}` : '') +
+              (allRunning ? `; ${allRunning.name} so far: ${round1(allRunning.value)}. ` : '. ')
+            : '') + `Average of the last 3 by team: ${teamLine}.`,
+      };
+    }
+    const { entries, average } = velocityData(input, last);
     const running = entries.find((e) => e.running);
     const finished = entries.filter((e) => !e.running);
     return {
@@ -1278,6 +1365,14 @@ function forecastScope(ctx: Context, args: Args): ItemScope | undefined {
   return { id, label: `${it.item_type} #${id} ${it.title}`, state: it.state, category: it.state_category };
 }
 
+/** A team's outcome in a whole-project forecast: its own sprint and its last day. */
+function teamOutcome(t: TeamForecast, k: number | null): object | null {
+  const f = k === null ? undefined : t.future[k - 1];
+  return k === null || !f
+    ? null
+    : { after_sprints: k, sprint: f.name, ends: localDay(lastDay(f.end)), extrapolated: f.extrapolated };
+}
+
 const getForecast: Tool = {
   name: 'get_forecast',
   description:
@@ -1295,12 +1390,12 @@ const getForecast: Tool = {
   }),
   charts: (ctx, args) => ({
     charts: [forecastChart(forecastScope(ctx, args))],
-    input: paceArg(ctx, args),
+    input: pointsArg(ctx, args),
     workingOnly: false,
   }),
   async run(ctx, args, env) {
     const scope = forecastScope(ctx, args);
-    const input = paceArg(ctx, args);
+    const input = pointsArg(ctx, args);
     const plan = forecastPlan(input);
     const why = forecastPrecheck(input, plan);
     if (why) return { note: why, summary: why };
@@ -1329,7 +1424,8 @@ const getForecast: Tool = {
       ...(sim
         ? {
             runs: sim.runs,
-            seed: SEED,
+            // Each team's own seed with the teams (`teams[].seed`).
+            ...(d.teams ? {} : { seed: teamSeed(input.team) }),
             done_50: outcome(sim.done50),
             done_85: outcome(sim.done85),
             forecast: sim.bands.slice(1).map((b, i) => {
@@ -1347,6 +1443,20 @@ const getForecast: Tool = {
             sprint_length_days: d.lengthDays,
           }
         : { forecast: null }),
+      ...(d.teams
+        ? {
+            by_date: true,
+            teams: d.teams.map((t) => ({
+              team: t.team,
+              left: round1(t.left),
+              sprints_sampled: t.sample,
+              seed: teamSeed(t.team),
+              done_50: teamOutcome(t, t.sim?.done50 ?? null),
+              done_85: teamOutcome(t, t.sim?.done85 ?? null),
+            })),
+            notes: d.notes,
+          }
+        : {}),
       warnings: d.warnings,
       summary: forecastSentence(d),
     };
@@ -1517,7 +1627,9 @@ export async function toolImages(tool: Tool, doc: SnapshotDoc, args: Args, env: 
   const { charts, input, workingOnly, overlays } = tool.charts(ctx, args);
   const sprint = input.model.columns[input.sprint]?.name ?? '';
   const pace: PaceContext = {
-    view: { ...ctx, profile: input.profile, calendar: input.calendar },
+    // The whole project's teams, as the page's view has them (`src/views/context.ts`): the forecast and
+    // velocity charts then run each team at its own pace, as the JSON answer and the hub do.
+    view: { ...ctx, profile: input.profile, calendar: input.calendar, forecastTeams: input.teams, team: input.team },
     sprint: input.sprint,
     usePoints: input.usePoints,
     visible: input.visible,

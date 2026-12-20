@@ -23,6 +23,12 @@
 //! working days from the server (refused, absent or unknown values) is no calendar, and every
 //! day counts. A refusal is a warning, like the other team settings.
 //!
+//! Forecast teams (`Snapshot::default_team`, `Snapshot::forecast_teams`), whole project only: the
+//! project's teams and its default team (`projects/{id}/teams`, `projects/{id}`), then for each
+//! team its area paths and one ids-only WIQL query (membership as a lane's) and its sprints. The
+//! forecasts run each team at its own pace with them. Any refusal leaves the team without members
+//! or sprints, with one warning; no team list or no default team is no forecast teams.
+//!
 //! The batch asks for relations, so it cannot also list `fields` (see `wire::BatchRequest`):
 //! the server returns every field, and optional values are read only when the profile names
 //! their field. An absent or wrongly typed optional value becomes `None`, never an error.
@@ -35,11 +41,12 @@ use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::profile::Profile;
 use crate::domain::settings::{ProjectOverlay, Target};
 use crate::domain::work_item::{
-    DayRange, Dependency, Iteration, Snapshot, StateCategory, TeamCalendar, TeamLane, Weekday,
-    WorkItem,
+    DayRange, Dependency, ForecastTeam, Iteration, Snapshot, StateCategory, TeamCalendar, TeamLane,
+    Weekday, WorkItem,
 };
 use crate::presets;
 
+use super::discovery;
 use super::transport::{Scope, Transport};
 use super::wiql::{self, decode, field as wiql_field, quote as wiql_quote};
 use super::wire::WorkItem as WireItem;
@@ -61,6 +68,8 @@ const MAX_DAYS_OFF_SPRINTS: usize = 26;
 const DAYS_OFF_FUTURE: usize = 4;
 /// Team days off requests at once.
 const DAYS_OFF_CONCURRENCY: usize = 4;
+/// Forecast teams read at once (each: area paths, a WIQL query, sprints).
+const FORECAST_TEAMS_CONCURRENCY: usize = 4;
 
 /// The items of `target`'s project that `profile`, the team and `overlay` select, their
 /// links, and the team's sprints (or the project's iterations), plus a lane per lane team
@@ -185,6 +194,12 @@ pub async fn fetch_teams<T: Transport>(
         });
     }
     let calendar = team_calendar(transport, primary.as_ref(), &sprints, &mut warnings).await?;
+    let (default_team, forecast_teams) = match &primary {
+        None => {
+            whole_project_teams(transport, target, profile, overlay, &items, &mut warnings).await?
+        }
+        Some(_) => (None, Vec::new()),
+    };
     Ok(Snapshot {
         items,
         dependencies,
@@ -193,7 +208,105 @@ pub async fn fetch_teams<T: Transport>(
         calendar,
         teams,
         outside_dependencies,
+        default_team,
+        forecast_teams,
     })
+}
+
+/// The project's default team and every team as the whole-project forecasts read them (see the
+/// module notes). The team list or the default team refused or unknown: none, with a warning. A
+/// team whose area paths or sprints are refused stays, without members or sprints (its cards go to
+/// the default team); one warning names them. Network, TLS and allowlist errors are returned.
+async fn whole_project_teams<T: Transport>(
+    transport: &T,
+    target: &Target,
+    profile: &Profile,
+    overlay: &ProjectOverlay,
+    items: &[WorkItem],
+    warnings: &mut Vec<String>,
+) -> Result<(Option<String>, Vec<ForecastTeam>), AppError> {
+    let listed = match discovery::list_teams(transport, &target.project).await {
+        Ok(teams) => teams,
+        Err(e) if falls_back(&e) => {
+            warnings.push(format!(
+                "The project's teams are unavailable ({}); the forecast uses the project's iterations.",
+                e.message
+            ));
+            return Ok((None, Vec::new()));
+        }
+        Err(e) => return Err(e),
+    };
+    if listed.is_empty() {
+        return Ok((None, Vec::new()));
+    }
+    let Some(default) = listed.iter().find(|t| t.is_default).map(|t| t.name.clone()) else {
+        warnings.push(
+            "The project's default team is unknown; the forecast uses the project's iterations."
+                .into(),
+        );
+        return Ok((None, Vec::new()));
+    };
+    // As a lane: the overlay's hidden types, states and WIQL filter, not its area path.
+    let team_overlay = ProjectOverlay {
+        area_path: String::new(),
+        ..overlay.clone()
+    };
+    let base = build_wiql(profile, &team_overlay, None)?;
+    let base_len = base.as_ref().map_or(0, |q| q.chars().count());
+    let known: HashSet<u32> = items.iter().map(|it| it.id).collect();
+    let (team_overlay, known) = (&team_overlay, &known);
+    let scopes: Vec<TeamScope> = listed
+        .iter()
+        .filter_map(|t| TeamScope::named(&t.name))
+        .collect();
+    let answers: Vec<Result<(ForecastTeam, bool), AppError>> = stream::iter(scopes)
+        .map(|t| async move {
+            let members = match read_team_areas(transport, &t, profile).await? {
+                Ok((clause, count))
+                    if count <= MAX_TEAM_AREAS
+                        && base_len + " AND ".len() + clause.chars().count() <= MAX_WIQL_CHARS =>
+                {
+                    let query = build_wiql(profile, team_overlay, Some(&clause))?;
+                    let mut ids = query_ids(transport, query).await?;
+                    ids.retain(|id| known.contains(id));
+                    Some(ids)
+                }
+                _ => None,
+            };
+            let (iterations, refused) = match team_iterations(transport, &t.scope).await {
+                Ok(found) => (found.into_iter().map(|s| s.iteration).collect(), false),
+                Err(e) if falls_back(&e) => (Vec::new(), true),
+                Err(e) => return Err(e),
+            };
+            let missing = members.is_none() || refused;
+            Ok((
+                ForecastTeam {
+                    team: t.name,
+                    iterations,
+                    members,
+                },
+                missing,
+            ))
+        })
+        .buffered(FORECAST_TEAMS_CONCURRENCY)
+        .collect()
+        .await;
+    let mut teams = Vec::new();
+    let mut missing = Vec::new();
+    for answer in answers {
+        let (team, gap) = answer?;
+        if gap {
+            missing.push(team.team.clone());
+        }
+        teams.push(team);
+    }
+    if !missing.is_empty() {
+        warnings.push(format!(
+            "The area paths or sprints of {} are unavailable; the forecast counts their cards at the pace of {default}.",
+            missing.join(", ")
+        ));
+    }
+    Ok((Some(default), teams))
 }
 
 /// The WIQL query of `team` (`None`: the whole project, `base`), and whether it is scoped by
@@ -1154,6 +1267,11 @@ mod tests {
                     assert_eq!(r, format!("{TEAM_ITERATIONS}/{id}/teamdaysoff"));
                     (self.days_off)(id)
                 }
+                // The whole project's forecast teams: none here.
+                r if r.starts_with("projects/") => {
+                    assert_eq!(*scope, Scope::Collection);
+                    body(json!({ "count": 0, "value": [] }))
+                }
                 _ => {
                     assert_eq!(*scope, Scope::Project);
                     Ok(self.iterations.clone())
@@ -1540,9 +1658,11 @@ mod tests {
             Some("2025-01-06T00:00:00Z")
         );
         assert_eq!(snap.iterations[2].start, None);
-        // The whole project (no team): the tree, and the default team's working days.
+        // The whole project (no team): the tree, the default team's working days, then the
+        // project's teams and default team for the forecasts (no team here: nothing more).
         let gets = f.gets.lock().unwrap();
-        assert_eq!(gets.len(), 2);
+        assert_eq!(gets.len(), 4);
+        assert!(gets[2..].iter().all(|g| g.0 == Scope::Collection));
         assert_eq!(gets[0].1, "wit/classificationnodes/Iterations");
         assert_eq!(gets[0].2, vec![("$depth".to_string(), "10".to_string())]);
         assert_eq!(

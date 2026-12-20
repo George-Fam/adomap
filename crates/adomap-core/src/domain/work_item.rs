@@ -110,6 +110,29 @@ pub struct Snapshot {
     /// another project, or left out by the filters (hidden type or state, WIQL filter). Ids only.
     #[serde(default)]
     pub outside_dependencies: Vec<Dependency>,
+    /// Whole project only (an empty `Target::team`): the project's default team, by name. The
+    /// forecasts give it the cards no single team owns. `None` for a named team, when the server
+    /// would not say, and in a snapshot cached before this field existed.
+    #[serde(default)]
+    pub default_team: Option<String>,
+    /// Whole project only: every team of the project with its sprints and the items its query
+    /// returned, so the forecasts run each team at its own pace. Not lanes: the Roadmap never
+    /// draws them (`teams` holds the lanes). Empty for a named team, without `default_team`, and in
+    /// a snapshot cached before this field existed: then the forecasts use `iterations`.
+    #[serde(default)]
+    pub forecast_teams: Vec<ForecastTeam>,
+}
+
+/// A team of the project as the whole-project forecasts read it (`Snapshot::forecast_teams`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+pub struct ForecastTeam {
+    pub team: String,
+    /// The team's sprints, in the server's order. Empty when it has none or they were refused:
+    /// never the project's iterations.
+    pub iterations: Vec<Iteration>,
+    /// Ids of `Snapshot::items` that the team's query (its area paths, as a lane's) returned.
+    /// `None` when its area paths could not be read or are too many to filter by.
+    pub members: Option<Vec<u32>>,
 }
 
 /// One team's lane on the Roadmap: the team and its sprints. `project` is always filled, so lanes

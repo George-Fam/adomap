@@ -7,6 +7,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { TeamCalendar } from '../../api/generated/TeamCalendar';
 import type { MapModel } from '../mapModel';
 import type { Links } from '../workspace';
+import type { ForecastTeams } from './teamPace';
 
 export interface PaceInput {
   /** The workspace's model: its columns are the sprints, its groups' cells the cards. */
@@ -24,6 +25,16 @@ export interface PaceInput {
   usePoints: boolean;
   /** The cards the Sprint view's filters show. */
   visible: (id: number) => boolean;
+  /**
+   * The whole project's teams (`forecastTeams`): the forecast then runs each team at its own pace.
+   * Absent for a team, and for a snapshot without them: the forecast uses `model.columns`.
+   */
+  teams?: ForecastTeams;
+  /**
+   * The named team of a team's snapshot (`snapshotTeam`): the forecast seeds its simulation by it
+   * (`teamSeed`), as the whole project seeds that team's. Absent for the whole project.
+   */
+  team?: string;
 }
 
 /**

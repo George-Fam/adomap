@@ -6,6 +6,7 @@ import type { Settings } from '../../api/generated/Settings';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { buildMap, highestLevelWithCards, visibleLevels, type MapOptions } from '../../domain/mapModel';
+import { forecastTeams, snapshotTeam } from '../../domain/pace/teamPace';
 import { activeProject } from '../../domain/settings';
 import { hasLanes, primaryOnly } from '../../domain/teams';
 import {
@@ -486,6 +487,8 @@ export function mountWorkspace(
       asOf: asOf ?? asOfDate(snapshot.items, fetchedAt),
       // Absent from a snapshot cached by an older version (the extension's, say).
       calendar: snapshot.calendar ?? null,
+      forecastTeams: forecastTeams(snapshot) ?? undefined,
+      team: snapshotTeam(snapshot),
     };
   }
 

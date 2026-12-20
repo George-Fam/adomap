@@ -8,7 +8,7 @@ import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { burndownDays, burndownPlan, burndownSeries } from '../pace/burndown';
 import { countsIn, type PaceInput } from '../pace/input';
-import { pointsLevel } from '../pace/points';
+import { pointedInput, pointsLevel } from '../pace/points';
 import { sprintStart, usualFrom, usualPlan, type UsualPace, type UsualStatus } from '../pace/usual';
 
 /** The card's big figure for each verdict. */
@@ -29,11 +29,14 @@ export type SprintPace =
  * fetched item, to tell when the story points are on another level than the cards. Never rejects.
  */
 export async function sprintPace(
-  input: PaceInput,
-  items: Iterable<WorkItem>,
+  cards: PaceInput,
+  all: Iterable<WorkItem>,
   history: HistoryLoader,
   workingOnly: boolean,
 ): Promise<SprintPace> {
+  const items = [...all];
+  // Points below the cards (Stories under Features): the pace counts them.
+  const input = pointedInput(cards, items);
   const sprint = input.model.columns[input.sprint]?.name ?? null;
   const none = (note: string): SprintPace => ({ kind: 'none', sprint, note });
   const plan = burndownPlan(input);

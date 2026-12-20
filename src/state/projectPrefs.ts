@@ -26,6 +26,8 @@ export interface PacePrefs {
   overlays: string[];
   /** "Working days only". */
   workingOnly: boolean;
+  /** The velocity chart's "By team" disclosure is open. */
+  teamsOpen: boolean;
 }
 
 /**
@@ -97,7 +99,11 @@ export function readMemory(v: unknown): ProjectMemory {
     levels: readLevels(o.levels),
     filters: f ? nonEmpty(compact({ status, readyOnly: bool(f.readyOnly), priority })) : undefined,
     sprint: str(o.sprint),
-    pace: p ? nonEmpty(compact({ open: bool(p.open), overlays, workingOnly: bool(p.workingOnly) })) : undefined,
+    pace: p
+      ? nonEmpty(
+          compact({ open: bool(p.open), overlays, workingOnly: bool(p.workingOnly), teamsOpen: bool(p.teamsOpen) }),
+        )
+      : undefined,
   });
 }
 

@@ -658,13 +658,21 @@ async fn team_scoped_fetch_and_fallback() {
     let project_path = format!("/{}/{}", s(&sc["collection"]), s(&sc["project"]));
     let settings_of = |team: &str| format!("{project_path}/{team}/_apis/work/teamsettings/");
 
-    // No team: the whole project, no team request (as before teams) but the default team's
-    // working days (`work/teamsettings` without a team segment), and no team days off.
+    // No team: the whole project, the default team's working days (`work/teamsettings`
+    // without a team segment), no team days off, and for the forecasts each team's area paths
+    // and sprints only.
     let all = fetch(default_team.clone()).await;
     check_snapshot(&all, &profile, true);
     assert!(team_requests(&format!("{project_path}/"))
         .iter()
-        .all(|r| !r.contains("/work/teamsettings/")));
+        .filter(|r| r.contains("/work/teamsettings/"))
+        .all(|r| r.ends_with("/work/teamsettings/teamfieldvalues")
+            || r.ends_with("/work/teamsettings/iterations")));
+    assert!(all.default_team.is_some());
+    assert_eq!(
+        all.forecast_teams.len(),
+        sc["teams"].as_array().unwrap().len()
+    );
     assert_eq!(
         team_requests(&format!("{project_path}/_apis/work/teamsettings")),
         vec![format!("{project_path}/_apis/work/teamsettings")]
@@ -713,8 +721,9 @@ async fn team_scoped_fetch_and_fallback() {
                 .any(|i| i["path"] == **p && !i["start"].is_null())
         })
         .count();
+    // Plus the area paths and sprints the whole-project fetch above read for the forecasts.
     let requests = team_requests(&settings_of(&first.replace(' ', "%20")));
-    assert_eq!(requests.len(), 2 + dated, "{requests:?}");
+    assert_eq!(requests.len(), 2 + 2 + dated, "{requests:?}");
     let calendar = snap.calendar.as_ref().expect("the team's calendar");
     let off = &sc["teams"][0]["daysOff"][0];
     assert_eq!(calendar.days_off.len(), 1);
@@ -746,13 +755,15 @@ async fn team_scoped_fetch_and_fallback() {
     assert!(snap.iterations.len() < all.iterations.len());
     // The scenario gives this team no working days: no calendar, no days off read.
     assert_eq!(snap.calendar, None);
+    // The same two requests the whole-project fetch made for the forecasts, then its own.
     let encoded = name.replace(' ', "%20");
+    let pair = vec![
+        format!("{}teamfieldvalues", settings_of(&encoded)),
+        format!("{}iterations", settings_of(&encoded)),
+    ];
     assert_eq!(
         team_requests(&settings_of(&encoded)),
-        vec![
-            format!("{}teamfieldvalues", settings_of(&encoded)),
-            format!("{}iterations", settings_of(&encoded)),
-        ]
+        [pair.clone(), pair].concat()
     );
 
     // A team the server does not know (404): the project scope, with a warning for each part

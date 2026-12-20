@@ -19,7 +19,7 @@ import { daysControls, drawDayAxis, onWorkingOnlyChange, workingOnlyChoice } fro
 import { countsIn } from '../../../domain/pace/input';
 import { pointsElsewhere } from './points-note';
 import { historyLine, loadSprintHistory } from './sprint-history';
-import { paceInput, type PaceChart, type PaceContext } from './types';
+import { pointsInput, type PaceChart, type PaceContext } from './types';
 
 /** What each category is called, and its colour (the state colours the rest of the app uses). */
 const LAYERS: Record<FlowCategory, { label: string; color: string }> = {
@@ -42,7 +42,7 @@ export const cumulativeFlow: PaceChart = {
   wide: true,
   points: true,
   render(host, ctx) {
-    const plan = burndownPlan(paceInput(ctx));
+    const plan = burndownPlan(pointsInput(ctx));
     if ('note' in plan) {
       const p = h('p', { class: 'sprint-muted pace-note' }, plan.note.replace('burndown', 'cumulative flow'));
       host.append(p);
@@ -105,7 +105,7 @@ function mountFlow(
   view: { working: readonly boolean[]; only: boolean; controls: readonly HTMLElement[] },
 ): ChartHandle {
   const fmt = formatNumber;
-  const points = cumulativeFlowSeries(plan, snaps, countsIn(paceInput(ctx)), view);
+  const points = cumulativeFlowSeries(plan, snaps, countsIn(pointsInput(ctx)), view);
   const last = points.length - 1;
   const offDays = view.working.filter((w) => !w).length;
   const shaded = !view.only && offDays > 0 && offDays < view.working.length;

@@ -1,11 +1,13 @@
 /**
  * Which level carries the story points, for the pace charts that count them (burndown, cumulative
- * flow, velocity, forecast): they count the Sprint view's card level, so with Cards on a level whose
- * items have no points they would show zeros. No DOM.
+ * flow, velocity, forecast): they count the Sprint view's card level, or the level below it that
+ * carries the points (`pointedInput`). With Cards below a level whose items have the points, they
+ * would show zeros. No DOM.
  */
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { visibleLevels, type MapModel } from '../mapModel';
+import { columnIndex, visibleLevels, type MapModel } from '../mapModel';
+import type { PaceInput } from './input';
 
 export type PointsLevel =
   /** The card level has points, or nothing does (no points field, no estimated item): the charts' own notes apply. */
@@ -39,5 +41,64 @@ export function pointsLevel(
     level,
     note: `${name(card)} have no story points; points are on ${name(level)}.`,
     action: `Show ${name(level)}`,
+  };
+}
+
+/**
+ * The level below the card level whose items carry the story points, when the card level's do not
+ * (`pointsLevel` points below): the pace counts there. Null when the card level has points, when no
+ * level below it has any, or without a points field.
+ */
+export function pointedBelow(
+  profile: Profile,
+  model: Pick<MapModel, 'groupLevel' | 'cardLevel'>,
+  items: Iterable<WorkItem>,
+): number | null {
+  const at = pointsLevel(profile, model, items);
+  return at.kind === 'elsewhere' && at.level > model.cardLevel ? at.level : null;
+}
+
+/**
+ * `input` counting the items of the level below the cards that carries the story points
+ * (`pointedBelow`), when the cards have none: a Feature's remaining work and the velocity are then
+ * its Stories' points. The columns stay; those items fill them in one group, the profile's hidden
+ * types and states left out. One counts when its nearest card ancestor is shown by the Sprint view's
+ * filters (itself without one). `input` itself otherwise, and without points.
+ */
+export function pointedInput(input: PaceInput, items: Iterable<WorkItem>): PaceInput {
+  if (!input.usePoints) return input;
+  const all = [...items];
+  const level = pointedBelow(input.profile, input.model, all);
+  if (level === null) return input;
+  const { profile, model } = input;
+  const types = new Set(profile.levels[level]?.types ?? []);
+  const cardTypes = new Set(profile.levels[model.cardLevel]?.types ?? []);
+  const hiddenTypes = new Set(profile.hidden_types);
+  const hiddenStates = new Set(profile.hidden_states);
+  const byId = new Map(all.map((it) => [it.id, it]));
+  /** The nearest ancestor at the card level, or null (loops tolerated). */
+  const cardOf = (it: WorkItem): WorkItem | null => {
+    const seen = new Set([it.id]);
+    for (let p = it.parent === null ? undefined : byId.get(it.parent); p && !seen.has(p.id);) {
+      if (cardTypes.has(p.item_type)) return p;
+      seen.add(p.id);
+      p = p.parent === null ? undefined : byId.get(p.parent);
+    }
+    return null;
+  };
+  const columns = model.columns;
+  const at = columnIndex(columns);
+  const unplanned = columns.length - 1;
+  const cells: WorkItem[][] = columns.map(() => []);
+  const shownBy = new Map<number, number>();
+  for (const it of all) {
+    if (!types.has(it.item_type) || hiddenTypes.has(it.item_type) || hiddenStates.has(it.state)) continue;
+    cells[at.get(it.iteration) ?? unplanned]?.push(it);
+    shownBy.set(it.id, cardOf(it)?.id ?? it.id);
+  }
+  return {
+    ...input,
+    model: { ...model, cardLevel: level, groups: [{ item: null, cells }], waves: null, cycles: [], edges: [] },
+    visible: (id) => input.visible(shownBy.get(id) ?? id),
   };
 }

@@ -66,7 +66,7 @@ function isShownCard(profile: Profile): (it: Pick<WorkItem, 'item_type' | 'state
 }
 
 /** Map's columns: one per iteration, in order, then the trailing "unplanned" one. */
-function mapColumns(iterations: Snapshot['iterations']): MapColumn[] {
+export function mapColumns(iterations: Snapshot['iterations']): MapColumn[] {
   return [
     ...iterations.map((i) => ({ path: i.path as string | null, name: i.name, start: i.start, finish: i.finish })),
     { path: null, name: 'Unplanned', start: null, finish: null },

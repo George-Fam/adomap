@@ -2,6 +2,7 @@ import type { AppError } from '../../../api/generated/AppError';
 import type { HistoryRequest } from '../../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../../api/generated/HistoryResult';
 import type { PaceInput } from '../../../domain/pace/input';
+import { pointedInput } from '../../../domain/pace/points';
 import type { ViewActions, ViewContext } from '../../contract';
 import type { Overlay } from './overlays';
 
@@ -33,6 +34,8 @@ export interface PaceContext {
   history(request: HistoryRequest): Promise<HistoryResult | AppError>;
   /** Told when the user opens or closes the panel. Absent without a workspace. */
   onOpenChange?(open: boolean): void;
+  /** Told when the user opens or closes the velocity chart's "By team" disclosure. Absent without a workspace. */
+  onTeamsOpenChange?(open: boolean): void;
   /**
    * Drawing without a page layout (the MCP server's images): each chart's outer width in px
    * instead of its container's, the burndown's "Working days only" switch and its overlays. Absent in the app.
@@ -42,8 +45,27 @@ export interface PaceContext {
 
 /** The pure part of the context, for the calculations in `domain/pace/`. */
 export function paceInput(ctx: PaceContext): PaceInput {
-  const { model, profile, links, asOf, calendar } = ctx.view;
-  return { model, profile, links, asOf, calendar, sprint: ctx.sprint, usePoints: ctx.usePoints, visible: ctx.visible };
+  const { model, profile, links, asOf, calendar, forecastTeams, team } = ctx.view;
+  return {
+    model,
+    profile,
+    links,
+    asOf,
+    calendar,
+    sprint: ctx.sprint,
+    usePoints: ctx.usePoints,
+    visible: ctx.visible,
+    teams: forecastTeams,
+    team,
+  };
+}
+
+/**
+ * `paceInput` for the charts that count story points (burndown, cumulative flow, velocity,
+ * forecast): on the level below the cards that carries them when the cards have none (`pointedInput`).
+ */
+export function pointsInput(ctx: PaceContext): PaceInput {
+  return pointedInput(paceInput(ctx), ctx.view.byId.values());
 }
 
 /** A rendered chart. */
