@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
-import { isDeclined, needsAreaPathField, parseProfile, presetAreaPathField, setField } from './profileEdit';
+import {
+  addServerStates,
+  isDeclined,
+  needsAreaPathField,
+  parseProfile,
+  presetAreaPathField,
+  setField,
+} from './profileEdit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type P = Record<string, any>;
@@ -82,5 +89,45 @@ describe('declined fields', () => {
     o.declined_fields = ['activated_date', 'no_such_field', 'activated_date', 'closed_date'];
     expect(parseProfile(JSON.stringify(o)).profile.declined_fields).toEqual(['activated_date', 'no_such_field']);
     expect(profile.declined_fields).toEqual([]);
+  });
+});
+
+describe('addServerStates', () => {
+  const profile = (types: Array<[string, Array<[string, string]>]>): Profile =>
+    ({
+      ...valid(),
+      types: types.map(([name, states]) => ({
+        name,
+        color: '',
+        states: states.map(([n, category]) => ({ name: n, category, color: '' })),
+      })),
+    }) as unknown as Profile;
+
+  it('adds the states and types the preset lacks, with the server categories, and keeps the preset', () => {
+    const preset = profile([
+      [
+        'Story',
+        [
+          ['New', 'proposed'],
+          ['Closed', 'completed'],
+        ],
+      ],
+    ]);
+    const detected = profile([
+      [
+        'Story',
+        [
+          ['New', 'proposed'],
+          ['Closed', 'removed'],
+          ['Completed', 'completed'],
+        ],
+      ],
+      ['Spike', [['Completed', 'completed']]],
+    ]);
+    const out = addServerStates(preset, detected);
+    expect(out.types.map((t) => [t.name, t.states.map((s) => `${s.name}:${s.category}`)])).toEqual([
+      ['Story', ['New:proposed', 'Closed:completed', 'Completed:completed']],
+      ['Spike', ['Completed:completed']],
+    ]);
   });
 });

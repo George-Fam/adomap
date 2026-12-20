@@ -171,6 +171,8 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     /** Saves a process profile and, when given, the active project's overlay. */
     saveProfile: (profile: Profile, overlay?: ProjectOverlay | null) =>
       snapshotAction(() => client.saveProfile(profile, overlay)),
+    /** Detects the process without touching the busy flag or the error (offline, it is an AppError). */
+    detectQuiet: (): Promise<Detection | AppError> => quiet(() => client.detectProfile()),
     async detectProfile(): Promise<Detection | undefined> {
       const learn = mayLearn();
       const d = await run(() => client.detectProfile());

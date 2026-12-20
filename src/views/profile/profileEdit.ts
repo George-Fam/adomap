@@ -158,6 +158,23 @@ export function setCategoryByName(p: Profile, name: string, category: StateCateg
   return edited({ ...p, types });
 }
 
+/**
+ * A preset names the states of the stock process. A server whose process renames or adds some
+ * (a state "Completed" where the stock one has "Closed") leaves those unknown, and an unknown
+ * state counts as proposed. This adds what the detected profile has and the preset lacks (types
+ * on no level, and states of the types both have) with the server's categories, and keeps
+ * everything else of the preset.
+ */
+export function addServerStates(preset: Profile, detected: Profile): Profile {
+  const types = preset.types.map((t) => {
+    const d = detected.types.find((x) => x.name === t.name);
+    const extra = d?.states.filter((s) => !t.states.some((x) => x.name === s.name)) ?? [];
+    return extra.length ? { ...t, states: [...t.states, ...extra] } : t;
+  });
+  const added = detected.types.filter((d) => !preset.types.some((t) => t.name === d.name));
+  return { ...preset, types: [...types, ...added] };
+}
+
 /** One row per distinct state name: the types that have it and their categories, in profile order. */
 export interface StateRow {
   name: string;
