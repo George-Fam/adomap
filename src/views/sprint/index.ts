@@ -14,7 +14,7 @@ import {
   type Amount,
   type Bucket,
   type Summary,
-} from './model';
+} from '../../domain/sprintReview';
 import { h } from '../shared/dom';
 import { renderPace, sharedHistory } from './pace';
 import type { PaceChartView } from './pace/types';

@@ -1,12 +1,16 @@
 import { scaleLinear } from 'd3-scale';
 import '../../../styles/burndown.css';
 import { isAppError } from '../../../api/client';
-import type { HistoryItem } from '../../../api/generated/HistoryItem';
 import type { HistorySnapshot } from '../../../api/generated/HistorySnapshot';
-import type { Profile } from '../../../api/generated/Profile';
-import { idealShares, workingAxis, workingFlags } from '../../../domain/calendar';
-import { calendarDays, columnEnd, columnStart, time } from '../../../domain/sprints';
-import { isBlocked, isDone, isInProgress } from '../../../domain/workspace';
+import {
+  burndownDays,
+  burndownPlan,
+  burndownSeries,
+  burndownTotal as total,
+  MONTHS,
+  type BurndownMini as Mini,
+  type BurndownPoint as Point,
+} from '../../../domain/pace/burndown';
 import { axisBottom, axisLeft } from '../../shared/chart/axes';
 import { mountChart, type ChartHandle } from '../../shared/chart/frame';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
@@ -14,11 +18,7 @@ import { drawLine, drawStackedArea, type Point as XY } from '../../shared/chart/
 import { s } from '../../shared/chart/svg';
 import type { Tip } from '../../shared/chart/tooltip';
 import { h } from '../../shared/dom';
-import { plural } from '../../shared/format';
-import type { PaceChart, PaceChartView, PaceContext } from './types';
-
-/** The history request takes at most 60 instants: the start of the sprint and the end of each day. */
-const MAX_DAYS = 59;
+import { paceInput, type PaceChart, type PaceChartView, type PaceContext } from './types';
 
 const READY = 'var(--s-proposed)';
 const PROGRESS = 'var(--s-in_progress)';
@@ -30,140 +30,10 @@ const OFF = 'color-mix(in srgb, var(--muted) 22%, transparent)';
 /** "Working days only" is on; kept for the session, like the Pace panel's open state. */
 let workingOnly = false;
 
-type Status = 'ready' | 'progress' | 'blocked';
-
-interface Mini {
-  id: number;
-  title: string;
-  points: number;
-}
-
-/** What a day changed: cards finished, cards that joined the sprint, cards that became blocked. */
-interface Events {
-  completed: Mini[];
-  added: Mini[];
-  blocked: Mini[];
-}
-
-/**
- * One point of the chart: the start of the sprint (`x` 0) or the end of a day. With "all days",
- * every day; with "working days only", the working days, each ending where the next starts.
- */
-interface Point {
-  /** Position on the axis (0 to the last point). */
-  x: number;
-  /** The day boundary whose snapshot it shows (an index into the boundaries). */
-  boundary: number;
-  /** "Start", or the day it ends. */
-  label: string;
-  /** The day it ends; null for the start. */
-  day: Date | null;
-  /** The tooltip's and the day list's title. */
-  title: string;
-  /** All days: the day it ends is not a working day. */
-  off: boolean;
-  /** Working days only: non-working days folded into it (those right after its day). */
-  folded: number;
-  /**
-   * The day is not over (all days), or the next working day has not started (working days only), so
-   * the point shows the snapshot as of now instead of waiting for it ("so far").
-   */
-  sofar: boolean;
-  /** Null while the boundary is not reached yet. */
-  remaining: Record<Status, number> | null;
-  events: Events | null;
-  /** Share of the start the ideal line has left here. */
-  ideal: number;
-}
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-/** `YYYY-MM-DDTHH:MM:SSZ`, the form the history request and its answer use. */
-function canonical(t: Date): string {
-  return `${t.toISOString().slice(0, 19)}Z`;
-}
-
-/**
- * The sprint's day boundaries: local midnights from the first day to the midnight after the last
- * (`columnStart`, `columnEnd`: whole local days, #91). Null without dates.
- */
-function dayBoundaries(start: number | null, end: number | null): Date[] | null {
-  if (start === null || end === null) return null;
-  const first = new Date(start);
-  const days = calendarDays(start, end - 1) + 1;
-  if (days < 1) return null;
-  return Array.from(
-    { length: days + 1 },
-    (_, k) => new Date(first.getFullYear(), first.getMonth(), first.getDate() + k),
-  );
-}
-
-/**
- * Open points of a snapshot by status, and each counted card's status. Done is the profile's
- * completed category. "Blocked or waiting" is a blocked state of the profile (as the Blockers view
- * and the Sprint view's Blocked tile count) plus the "ready" rule of the map: a direct predecessor
- * that is still open.
- */
-function classify(
-  snap: HistorySnapshot,
-  profile: Profile,
-  visible: (id: number) => boolean,
-): { sum: Record<Status, number>; status: Map<number, Status | 'done'> } {
-  const all = new Map<number, HistoryItem>();
-  for (const it of [...snap.predecessors, ...snap.items]) all.set(it.id, it);
-  const waiting = new Set<number>();
-  for (const d of snap.dependencies) {
-    const p = all.get(d.predecessor);
-    if (p && !isDone(p)) waiting.add(d.successor);
-  }
-  const sum: Record<Status, number> = { ready: 0, progress: 0, blocked: 0 };
-  const status = new Map<number, Status | 'done'>();
-  for (const it of snap.items) {
-    if (it.state_category === 'removed' || !visible(it.id)) continue;
-    if (it.state_category === 'completed') {
-      status.set(it.id, 'done');
-      continue;
-    }
-    const k: Status =
-      isBlocked(it, profile) || waiting.has(it.id) ? 'blocked' : isInProgress(it) ? 'progress' : 'ready';
-    status.set(it.id, k);
-    sum[k] += it.points ?? 0;
-  }
-  return { sum, status };
-}
-
-function changes(
-  prev: HistorySnapshot,
-  now: HistorySnapshot,
-  profile: Profile,
-  visible: (id: number) => boolean,
-): Events {
-  const before = classify(prev, profile, visible).status;
-  const after = classify(now, profile, visible).status;
-  const byId = new Map(now.items.map((i) => [i.id, i]));
-  const mini = (id: number): Mini => {
-    const it = byId.get(id);
-    return { id, title: it?.title ?? `#${id}`, points: it?.points ?? 0 };
-  };
-  const out: Events = { completed: [], added: [], blocked: [] };
-  for (const [id, st] of after) {
-    const was = before.get(id);
-    if (st === 'done' && was !== 'done') out.completed.push(mini(id));
-    if (was === undefined) out.added.push(mini(id));
-    if (st === 'blocked' && was !== undefined && was !== 'blocked' && was !== 'done') out.blocked.push(mini(id));
-  }
-  return out;
-}
-
 function note(host: HTMLElement, text: string): PaceChartView {
   const p = h('p', { class: 'sprint-muted pace-note' }, text);
   host.append(p);
   return { destroy: () => p.remove() };
-}
-
-function dayLabel(d: Date): string {
-  return `${WEEKDAYS[d.getDay()] ?? ''} ${d.getDate()} ${MONTHS[d.getMonth()] ?? ''}`;
 }
 
 export const burndown: PaceChart = {
@@ -171,11 +41,8 @@ export const burndown: PaceChart = {
   title: 'Sprint burndown',
   wide: true,
   render(host, ctx) {
-    if (!ctx.usePoints) return note(host, 'The burndown needs story points; this profile has no points field.');
-    const col = ctx.view.model.columns[ctx.sprint];
-    const bounds = col?.path ? dayBoundaries(columnStart(col), columnEnd(col)) : null;
-    if (!col?.path || !bounds) return note(host, 'The burndown needs a sprint with start and finish dates.');
-    if (bounds.length - 1 > MAX_DAYS) return note(host, 'This sprint is too long for the burndown.');
+    const plan = burndownPlan(paceInput(ctx));
+    if ('note' in plan) return note(host, plan.note);
     host.classList.add('burndown');
     let dead = false;
     let chart: ChartHandle | null = null;
@@ -192,14 +59,7 @@ export const burndown: PaceChart = {
       if (el) host.append(el);
     };
 
-    // The history request's "now": the view's as-of time. Boundaries after it are not fetched (the host
-    // would list them as future); "now" itself is, for the working day still running.
-    const nowMs = time(ctx.view.asOf) ?? Date.now();
-    const nowInstant = canonical(new Date(nowMs));
-    const past = bounds.filter((b) => b.getTime() <= nowMs).map(canonical);
-    const instants = past.length < bounds.length ? [...past, nowInstant] : past;
-
-    void ctx.history({ instants, iteration: col.path }).then((res) => {
+    void ctx.history(plan.request).then((res) => {
       if (dead) return;
       state?.remove();
       state = null;
@@ -213,14 +73,16 @@ export const burndown: PaceChart = {
         return;
       }
       const { calendar } = ctx.view;
-      const working = workingFlags(calendar, bounds);
-      // The switch only when it changes something: some days are working days, some are not.
-      const switchable = working.some(Boolean) && working.some((w) => !w);
       const mount = (focus: boolean): void => {
         const table = host.querySelector('.chart-toggle[aria-controls]')?.getAttribute('aria-pressed') === 'true';
         chart?.destroy();
         setDetail(null);
-        const only = switchable && workingOnly;
+        // The switch only when it changes something: some days are working days, some are not.
+        const { working, switchable, only } = burndownDays(
+          calendar,
+          plan.bounds,
+          ctx.headless?.workingOnly ?? workingOnly,
+        );
         const controls: HTMLElement[] = [];
         if (!calendar) {
           controls.push(
@@ -243,13 +105,7 @@ export const burndown: PaceChart = {
           });
           controls.push(toggle);
         }
-        chart = mountBurndown(host, ctx, bounds, res.snapshots, setDetail, {
-          working,
-          only,
-          controls,
-          nowMs,
-          nowInstant,
-        });
+        chart = mountBurndown(host, ctx, plan, res.snapshots, setDetail, { working, only, controls });
         if (table) host.querySelector<HTMLButtonElement>('.chart-toggle[aria-controls]')?.click();
         if (focus) host.querySelector<HTMLButtonElement>('.burndown-days')?.focus();
       };
@@ -267,124 +123,20 @@ export const burndown: PaceChart = {
   },
 };
 
-/** The points of the chosen view (see `Point`). */
-function burndownPoints(
-  bounds: readonly Date[],
-  working: readonly boolean[],
-  only: boolean,
-  nowMs: number,
-  remainingAt: (boundary: number, sofar: boolean) => Record<Status, number> | null,
-  eventsBetween: (from: number, to: number, sofar: boolean) => Events | null,
-): Point[] {
-  const axis = only ? workingAxis(working) : null;
-  const base = (x: number, boundary: number, prev: number | null, sofar = false) => ({
-    x,
-    boundary,
-    sofar,
-    remaining: remainingAt(boundary, sofar),
-    events: prev === null ? null : eventsBetween(prev, boundary, sofar),
-  });
-  if (!axis) {
-    const shares = idealShares(working);
-    return bounds.map((_, i) => {
-      const day = i === 0 ? null : (bounds[i - 1] as Date);
-      const off = day !== null && working[i - 1] === false;
-      const label = day ? dayLabel(day) : 'Start';
-      // Today, working day or not: show it as of now.
-      const sofar = day !== null && day.getTime() <= nowMs && (bounds[i] as Date).getTime() > nowMs;
-      return {
-        ...base(i, i, i === 0 ? null : i - 1, sofar),
-        label,
-        day,
-        title: day
-          ? `End of ${label}${off ? ' (non-working day)' : ''}${sofar ? ', so far (day not over)' : ''}`
-          : 'Sprint start',
-        off,
-        folded: 0,
-        ideal: shares[i] ?? 0,
-      };
-    });
-  }
-  const total = axis.ends.length;
-  const first = bounds[axis.start] as Date;
-  const out: Point[] = [
-    {
-      ...base(0, axis.start, null),
-      label: 'Start',
-      day: null,
-      title:
-        axis.start === 0
-          ? 'Sprint start'
-          : `Start of ${dayLabel(first)}, after ${plural(axis.start, 'non-working day')}`,
-      off: false,
-      folded: 0,
-      ideal: 1,
-    },
-  ];
-  axis.ends.forEach((e, n) => {
-    const day = bounds[e.day] as Date;
-    const label = dayLabel(day);
-    const folded = e.boundary - e.day - 1;
-    // The next working day has not started, but this one has: show it as of now.
-    const sofar = (bounds[e.boundary] as Date).getTime() > nowMs && (bounds[e.day] as Date).getTime() <= nowMs;
-    const wait = sofar
-      ? `, so far (${nowMs < (bounds[e.day + 1] as Date).getTime() ? 'day' : 'days off'} not over)`
-      : '';
-    out.push({
-      ...base(n + 1, e.boundary, out[n]?.boundary ?? axis.start, sofar),
-      label,
-      day,
-      title: `End of ${label}${wait}${folded > 0 ? `, with the ${plural(folded, 'non-working day')} after it` : ''}`,
-      off: false,
-      folded,
-      ideal: 1 - (n + 1) / total,
-    });
-  });
-  return out;
-}
-
 function mountBurndown(
   host: HTMLElement,
   ctx: PaceContext,
-  bounds: readonly Date[],
+  plan: { bounds: readonly Date[]; nowMs: number; nowInstant: string },
   snaps: readonly HistorySnapshot[],
   setDetail: (el: HTMLElement | null) => void,
-  view: {
-    working: readonly boolean[];
-    only: boolean;
-    controls: readonly HTMLElement[];
-    nowMs: number;
-    nowInstant: string;
-  },
+  view: { working: readonly boolean[]; only: boolean; controls: readonly HTMLElement[] },
 ): ChartHandle {
-  const { profile } = ctx.view;
   const fmt = formatNumber;
-  const bySnap = new Map(snaps.map((x) => [x.instant, x]));
-  const snapAt = (b: number): HistorySnapshot | undefined => {
-    const at = bounds[b];
-    return at ? bySnap.get(canonical(at)) : undefined;
-  };
-  const points = burndownPoints(
-    bounds,
-    view.working,
-    view.only,
-    view.nowMs,
-    (b, sofar) => {
-      const snap = sofar ? bySnap.get(view.nowInstant) : snapAt(b);
-      return snap ? classify(snap, profile, ctx.visible).sum : null;
-    },
-    (from, to, sofar) => {
-      const prev = snapAt(from);
-      const now = sofar ? bySnap.get(view.nowInstant) : snapAt(to);
-      return prev && now ? changes(prev, now, profile, ctx.visible) : null;
-    },
-  );
+  const points = burndownSeries(plan, snaps, ctx.view.profile, ctx.visible, view);
   const last = points.length - 1;
   const offDays = view.working.filter((w) => !w).length;
   const shaded = !view.only && offDays > 0 && offDays < view.working.length;
   const reached = points.filter((p) => p.remaining !== null);
-  const total = (p: Point): number =>
-    p.remaining ? p.remaining.ready + p.remaining.progress + p.remaining.blocked : 0;
   const first = points[0];
   const start = first ? total(first) : 0;
   const ideal = (p: Point): number => start * p.ideal;
@@ -478,6 +230,7 @@ function mountBurndown(
     : `Story points remaining in the sprint at its start and at the end of each of its ${last} days, ${split}, ` +
       `against the ideal line down to zero${shaded ? ', which goes down on working days only; non-working days are shaded' : ''}.`;
   const chart: ChartHandle = mountChart(host, {
+    width: ctx.headless?.width,
     summary: `${summary}${running ? ` The last point is as of now, as ${view.only ? 'the next working day has not started' : 'today is not over'}.` : ''} Select a day to list what was completed, added or became blocked or waiting.`,
     height: 260,
     legend: [

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bandScale, barsLayout, dayTicks, labelEvery, linearScale, percentile, placeTip, truncate } from './layout';
+import { bandScale, barsLayout, dayTicks, labelEvery, linearScale, placeTip, truncate } from './layout';
 
 describe('barsLayout', () => {
   const keys = ['a', 'b'];
@@ -45,16 +45,5 @@ describe('placeTip', () => {
   it('stays inside the bounds sideways', () => {
     expect(placeTip({ x: 5, y: 100 }, tip, bounds).left).toBe(0);
     expect(placeTip({ x: 299, y: 100 }, tip, bounds).left).toBe(200);
-  });
-});
-
-describe('percentile', () => {
-  it('takes the nearest rank', () => {
-    const v = [9, 1, 5, 3, 7, 2, 4, 6, 8, 10];
-    expect(percentile(v, 85)).toBe(9);
-    expect(percentile(v, 50)).toBe(5);
-    expect(percentile(v, 100)).toBe(10);
-    expect(percentile([4], 85)).toBe(4);
-    expect(percentile([], 85)).toBeNull();
   });
 });

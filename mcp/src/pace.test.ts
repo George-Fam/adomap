@@ -1,0 +1,304 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { HistoryItem } from '../../src/api/generated/HistoryItem';
+import type { HistoryRequest } from '../../src/api/generated/HistoryRequest';
+import type { HistoryResult } from '../../src/api/generated/HistoryResult';
+import type { Profile } from '../../src/api/generated/Profile';
+import type { WorkItem } from '../../src/api/generated/WorkItem';
+import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../../src/domain/pace/burndown';
+import { criticalPath } from '../../src/domain/pace/criticalPath';
+import { cycleData } from '../../src/domain/pace/cycleTime';
+import { forecastFrom, forecastPlan } from '../../src/domain/pace/forecast';
+import type { PaceInput } from '../../src/domain/pace/input';
+import { velocityData } from '../../src/domain/pace/velocity';
+import { workItem } from '../../src/testing/workItem';
+import type { SnapshotDoc } from './cli';
+import { buildContext } from './context';
+import { runTool, toolImages, TOOLS } from './tools';
+
+// Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
+vi.stubEnv('TZ', 'UTC');
+
+const profile = {
+  name: 'Synthetic',
+  levels: [
+    { name: 'Features', types: ['Feature'] },
+    { name: 'Stories', types: ['Story'] },
+  ],
+  types: [{ name: 'Story', states: [{ name: 'New' }, { name: 'Active' }, { name: 'Blocked' }, { name: 'Closed' }] }],
+  hidden_types: [],
+  hidden_states: [],
+  blocked_states: ['Blocked'],
+  dependency_types: [],
+  fields: { points: 'Points', activated_date: 'Activated', closed_date: 'Closed' },
+} as unknown as Profile;
+
+const DAY = 86_400_000;
+const sprintStart = (k: number): number => Date.parse('2026-01-05T00:00:00Z') + (k - 1) * 14 * DAY;
+const iso = (ms: number): string => new Date(ms).toISOString();
+const path = (k: number): string => `Demo\\Sprint ${k}`;
+
+const items: WorkItem[] = [workItem(1, { item_type: 'Feature', title: 'Feature one' })];
+// Sprints 1 to 4 are finished: three closed stories each.
+for (let k = 1; k <= 4; k++) {
+  [3, 5, 2].forEach((pts, i) => {
+    items.push(
+      workItem(k * 10 + i, {
+        parent: 1,
+        iteration: path(k),
+        points: pts + k,
+        state: 'Closed',
+        state_category: 'completed',
+        activated: iso(sprintStart(k) + DAY),
+        closed: iso(sprintStart(k) + (3 + 2 * i + k) * DAY),
+      }),
+    );
+  });
+}
+// Sprint 5 is running: a chain 101 -> 102 -> 103, and a blocked story.
+items.push(
+  workItem(101, {
+    parent: 1,
+    iteration: path(5),
+    points: 5,
+    state: 'Active',
+    state_category: 'in_progress',
+    activated: iso(sprintStart(5) + DAY),
+  }),
+  workItem(102, { parent: 1, iteration: path(5), points: 3 }),
+  workItem(103, { parent: 1, iteration: path(5), points: 8 }),
+  workItem(104, { parent: 1, iteration: path(5), points: 2, state: 'Blocked', state_category: 'in_progress' }),
+  workItem(201, { parent: 1, points: 13 }),
+);
+const dependencies = [
+  { predecessor: 101, successor: 102 },
+  { predecessor: 102, successor: 103 },
+];
+
+const doc: SnapshotDoc = {
+  format: 1,
+  app_version: '0.0.0',
+  project: { id: 'p1', name: 'Demo', team: '' },
+  profile,
+  profile_source: 'pinned',
+  overlay: { wiql_filter: '', area_path: '', hidden_types: [], hidden_states: [] },
+  // Thursday of sprint 5, noon.
+  fetched_at: (sprintStart(5) + 3.5 * DAY) / 1000,
+  refreshed: false,
+  snapshot: {
+    items,
+    dependencies,
+    iterations: [1, 2, 3, 4, 5].map((k) => ({
+      path: path(k),
+      name: `Sprint ${k}`,
+      start: iso(sprintStart(k)),
+      finish: iso(sprintStart(k) + 11 * DAY),
+    })),
+    warnings: [],
+    calendar: { working_days: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'], days_off: [] },
+  },
+};
+
+/** A fake `adomap-cli history`: each story as it was at the instant, from its activated and closed dates. */
+function history(req: HistoryRequest): Promise<HistoryResult> {
+  const at = (it: WorkItem, t: number): HistoryItem => {
+    const closed = it.closed !== null && Date.parse(it.closed) <= t;
+    const active = it.activated !== null && Date.parse(it.activated) <= t;
+    const [state, state_category] = closed
+      ? (['Closed', 'completed'] as const)
+      : it.state === 'Blocked'
+        ? (['Blocked', 'in_progress'] as const)
+        : active
+          ? (['Active', 'in_progress'] as const)
+          : (['New', 'proposed'] as const);
+    return {
+      id: it.id,
+      title: it.title,
+      item_type: it.item_type,
+      state,
+      state_category,
+      points: it.points,
+      iteration: it.iteration,
+      parent: it.parent,
+    };
+  };
+  const stories = items.filter((it) => it.item_type === 'Story');
+  const inScope = (it: WorkItem): boolean => req.iteration === null || it.iteration.startsWith(req.iteration);
+  return Promise.resolve({
+    snapshots: req.instants.map((instant) => {
+      const t = Date.parse(instant);
+      const ids = new Set(stories.filter(inScope).map((it) => it.id));
+      return {
+        instant,
+        past: true,
+        items: stories.filter(inScope).map((it) => at(it, t)),
+        predecessors: stories.filter((it) => !ids.has(it.id)).map((it) => at(it, t)),
+        dependencies,
+      };
+    }),
+    future: [],
+    warnings: [],
+  });
+}
+
+const run = async (name: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
+  const tool = TOOLS.find((t) => t.name === name);
+  if (!tool) throw new Error(name);
+  return (await runTool(tool, doc, args, { history })) as Record<string, unknown>;
+};
+
+/** The pace input of sprint 5, as the Sprint view would build it with no filter. */
+function input(): PaceInput {
+  const ctx = buildContext(doc);
+  const sprint = ctx.model.columns.findIndex((c) => c.name === 'Sprint 5');
+  return {
+    model: ctx.model,
+    profile,
+    links: ctx.links,
+    asOf: ctx.asOf,
+    calendar: doc.snapshot.calendar,
+    sprint,
+    usePoints: true,
+    visible: () => true,
+  };
+}
+
+const round1 = (n: number): number => Math.round(n * 10) / 10;
+
+/** `v`, which the synthetic data guarantees. */
+function must<T>(v: T | null | undefined): T {
+  if (v === null || v === undefined) throw new Error('missing in the synthetic data');
+  return v;
+}
+
+describe('pace tools give the numbers of the shared domain functions', () => {
+  it('get_sprint_burndown', async () => {
+    const out = (await run('get_sprint_burndown', { days_mode: 'working' })) as {
+      days_mode: string;
+      days: Array<{ remaining?: number; blocked_or_waiting?: number; ideal: number; so_far?: boolean }>;
+    };
+    const i = input();
+    const plan = burndownPlan(i);
+    if ('note' in plan) throw new Error(plan.note);
+    const days = burndownDays(i.calendar, plan.bounds, true);
+    const points = burndownSeries(plan, (await history(plan.request)).snapshots, profile, i.visible, days);
+    const start = burndownTotal(must(points[0]));
+    expect(out.days_mode).toBe('working');
+    expect(out.days.map((d) => d.remaining ?? null)).toEqual(
+      points.map((p) => (p.remaining ? round1(burndownTotal(p)) : null)),
+    );
+    expect(out.days.map((d) => d.blocked_or_waiting ?? null)).toEqual(points.map((p) => p.remaining?.blocked ?? null));
+    expect(out.days.map((d) => d.ideal)).toEqual(points.map((p) => round1(start * p.ideal)));
+    expect(out.days.map((d) => d.so_far ?? false)).toEqual(points.map((p) => p.sofar));
+    expect(start).toBe(18);
+  });
+
+  it('get_velocity', async () => {
+    const out = (await run('get_velocity')) as {
+      sprints: Array<{ sprint: string; done: number }>;
+      running: { done_so_far: number };
+      average_last_3: { value: number; sprints: number };
+    };
+    const v = velocityData(input());
+    const finished = v.entries.filter((e) => !e.running);
+    expect(out.sprints).toEqual(finished.map((e) => ({ sprint: e.name, done: e.value })));
+    const average = must(v.average);
+    expect(out.average_last_3).toEqual({ value: round1(average.value), sprints: average.n });
+    expect(out.running.done_so_far).toBe(must(v.entries.find((e) => e.running)).value);
+    expect(finished.map((e) => e.value)).toEqual([13, 16, 19, 22]);
+  });
+
+  it('get_forecast', async () => {
+    const out = (await run('get_forecast')) as {
+      remaining: Array<{ remaining: number }>;
+      runs: number;
+      seed: number;
+      done_50: { after_sprints: number; sprint: string };
+      done_85: { after_sprints: number };
+    };
+    const i = input();
+    const plan = forecastPlan(i);
+    const d = forecastFrom(
+      i,
+      plan,
+      await history({ instants: plan.boundaries.map((b) => b.instant), iteration: null }),
+    );
+    if ('note' in d) throw new Error(d.note);
+    expect(out.remaining.map((r) => r.remaining)).toEqual(d.points.map((p) => p.remaining));
+    const sim = must(d.sim);
+    expect(out.done_50.after_sprints).toBe(sim.done50);
+    expect(out.done_50.sprint).toBe(must(d.future[must(sim.done50) - 1]).name);
+    expect(out.done_85.after_sprints).toBe(sim.done85);
+    expect([out.runs, out.seed]).toEqual([2000, 98]);
+  });
+
+  it('get_cycle_time', async () => {
+    const out = (await run('get_cycle_time')) as {
+      unit: string;
+      cycle_time: { count: number; percentile_days: number; items: Array<{ id: number; days: number }> };
+      aging: { items: Array<{ id: number; days: number; above_percentile?: true }> };
+    };
+    const data = cycleData(input());
+    expect(out.unit).toBe('working days');
+    expect(out.cycle_time.count).toBe(data.finished.length);
+    expect(out.cycle_time.percentile_days).toBe(data.p);
+    const byId = new Map(data.finished.map((f) => [f.item.id, f.days]));
+    for (const it of out.cycle_time.items) expect(it.days).toBe(byId.get(it.id));
+    expect(out.aging.items.map((a) => [a.id, a.days, a.above_percentile ?? false])).toEqual(
+      [...data.aging].sort((a, b) => b.days - a.days).map((a) => [a.item.id, a.days, a.days > must(data.p)]),
+    );
+  });
+
+  it('get_critical_path', async () => {
+    const out = (await run('get_critical_path')) as {
+      chain: Array<{ id: number; estimate_days: number }>;
+      estimate: number;
+      days_left: number;
+      verdict: string;
+    };
+    const cp = criticalPath(input());
+    if ('note' in cp) throw new Error(cp.note);
+    expect(out.chain.map((c) => c.id)).toEqual([101, 102, 103]);
+    expect(out.chain.map((c) => c.estimate_days)).toEqual(cp.estimate);
+    expect([out.estimate, out.days_left, out.verdict]).toEqual([cp.total, cp.left, cp.verdict]);
+  });
+});
+
+/** Width and height of a PNG, from its header. */
+function pngSize(data: Buffer): { width: number; height: number } {
+  expect(data.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  return { width: data.readUInt32BE(16), height: data.readUInt32BE(20) };
+}
+
+describe('pace tools draw their charts as PNG images', () => {
+  const charts: Record<string, number> = {
+    get_sprint_burndown: 1,
+    get_velocity: 1,
+    get_forecast: 1,
+    get_cycle_time: 2,
+    get_critical_path: 1,
+  };
+  for (const [name, count] of Object.entries(charts)) {
+    it(name, async () => {
+      const tool = must(TOOLS.find((t) => t.name === name));
+      for (const theme of ['light', 'dark']) {
+        const images = await toolImages(tool, doc, { image: true, theme, width: 640 }, { history });
+        expect(images).toHaveLength(count);
+        for (const img of images) {
+          expect(img.mimeType).toBe('image/png');
+          const size = pngSize(Buffer.from(img.data, 'base64'));
+          expect(size.width).toBe(640);
+          expect(size.height).toBeGreaterThan(200);
+        }
+      }
+    });
+  }
+
+  it('without image, or for another tool, draws nothing; clamps the width', async () => {
+    const tool = must(TOOLS.find((t) => t.name === 'get_velocity'));
+    expect(await toolImages(tool, doc, {}, { history })).toEqual([]);
+    const review = must(TOOLS.find((t) => t.name === 'get_sprint_review'));
+    expect(await toolImages(review, doc, { image: true }, { history })).toEqual([]);
+    const [wide] = await toolImages(tool, doc, { image: true, width: 5000 }, { history });
+    expect(pngSize(Buffer.from(must(wide).data, 'base64')).width).toBe(1600);
+  });
+});

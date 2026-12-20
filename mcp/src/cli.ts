@@ -1,14 +1,17 @@
-// Finds and runs `adomap-cli snapshot`, the only program this server starts. It reads the desktop
-// app's data; with `--refresh` it fetches from the server itself. This process never sees a token.
+// Finds and runs `adomap-cli`, the only program this server starts: `snapshot` reads the desktop
+// app's data (with `--refresh` it fetches from the server itself), `history` the pace charts'
+// history. This process never sees a token.
 import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
+import type { HistoryRequest } from '../../src/api/generated/HistoryRequest';
+import type { HistoryResult } from '../../src/api/generated/HistoryResult';
 import type { Profile } from '../../src/api/generated/Profile';
 import type { ProfileSource } from '../../src/api/generated/ProfileSource';
 import type { ProjectOverlay } from '../../src/api/generated/ProjectOverlay';
 import type { Snapshot } from '../../src/api/generated/Snapshot';
 
-/** The only `format` of `adomap-cli snapshot` this package reads (docs/cli.md). */
+/** The only `format` of `adomap-cli snapshot` and `history` this package reads (docs/cli.md). */
 export const SNAPSHOT_FORMAT = 1;
 
 /** An error whose message is shown to the MCP client as the tool error. */
@@ -84,11 +87,14 @@ function hint(code: string, message: string, refresh: boolean): string {
   return '';
 }
 
-/** Turns the program's result into the snapshot, or a ToolError with its message. */
-export function parseResult(
-  result: { exitCode: number | null; stdout: string; stderr: string },
-  refresh: boolean,
-): SnapshotDoc {
+interface CliResult {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** The program's JSON output, or a ToolError with its message. */
+function parseOutput(result: CliResult, refresh: boolean): unknown {
   if (result.exitCode !== 0) {
     const m = ERROR_LINE.exec(result.stderr);
     if (m) throw new ToolError(`adomap-cli: ${m[2]} [${m[1]}].${hint(m[1] ?? '', m[2] ?? '', refresh)}`);
@@ -100,27 +106,34 @@ export function parseResult(
     }
     throw new ToolError(`adomap-cli failed (exit ${result.exitCode ?? 'by signal'}): ${first.trim() || 'no message'}`);
   }
-  let doc: unknown;
   try {
-    doc = JSON.parse(result.stdout);
+    return JSON.parse(result.stdout);
   } catch {
     throw new ToolError('adomap-cli printed something that is not JSON.');
   }
-  return checkDoc(doc);
+}
+
+/** Turns the program's result into the snapshot, or a ToolError with its message. */
+export function parseResult(result: CliResult, refresh: boolean): SnapshotDoc {
+  return checkDoc(parseOutput(result, refresh));
+}
+
+/** Refuses a `format` other than SNAPSHOT_FORMAT, naming the version of adomap-mcp to use. */
+function checkFormat(d: { format?: unknown; app_version?: unknown }, what: string): void {
+  if (d.format === SNAPSHOT_FORMAT) return;
+  const app = typeof d.app_version === 'string' && /^\d+\.\d+\.\d+$/.test(d.app_version) ? d.app_version : null;
+  throw new ToolError(
+    `adomap-cli printed ${what} format ${JSON.stringify(d.format)}${app ? ` (adomap ${app})` : ''}; ` +
+      `this adomap-mcp reads format ${SNAPSHOT_FORMAT} only. Use the adomap-mcp version that matches the installed ` +
+      `adomap app${app ? `: npx -y adomap-mcp@${app}` : ''}.`,
+  );
 }
 
 /** Refuses any `format` but SNAPSHOT_FORMAT, and a shape missing what the tools read. */
 export function checkDoc(doc: unknown): SnapshotDoc {
   if (typeof doc !== 'object' || doc === null) throw new ToolError('adomap-cli printed no JSON object.');
   const d = doc as Partial<SnapshotDoc>;
-  if (d.format !== SNAPSHOT_FORMAT) {
-    const app = typeof d.app_version === 'string' && /^\d+\.\d+\.\d+$/.test(d.app_version) ? d.app_version : null;
-    throw new ToolError(
-      `adomap-cli printed snapshot format ${JSON.stringify(d.format)}${app ? ` (adomap ${app})` : ''}; ` +
-        `this adomap-mcp reads format ${SNAPSHOT_FORMAT} only. Use the adomap-mcp version that matches the installed ` +
-        `adomap app${app ? `: npx -y adomap-mcp@${app}` : ''}.`,
-    );
-  }
+  checkFormat(d, 'snapshot');
   const s = d.snapshot;
   if (
     !d.profile ||
@@ -151,21 +164,25 @@ export function snapshotArgs(req: SnapshotRequest): string[] {
   return args;
 }
 
-/** Runs `adomap-cli snapshot`, for at most TIMEOUT_MS. */
-export function runSnapshot(bin: string, req: SnapshotRequest): Promise<SnapshotDoc> {
-  const timeout = req.refresh ? TIMEOUT_MS.refresh : TIMEOUT_MS.read;
+/**
+ * Runs adomap-cli with `args` for at most `timeout` ms, and parses its JSON output. `refresh`: it
+ * fetches from the server (no hint to refresh); `stopped`: what to do when it timed out.
+ */
+function runCli(
+  bin: string,
+  args: string[],
+  o: { timeout: number; refresh: boolean; stopped: string },
+): Promise<unknown> {
+  const { timeout, refresh } = o;
   return new Promise((resolve, reject) => {
     execFile(
       bin,
-      snapshotArgs(req),
+      args,
       { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, timeout, windowsHide: true },
       (error, stdout, stderr) => {
         if (error && typeof error.code !== 'number') {
           if (error.killed) {
-            const what = req.refresh
-              ? 'Refresh the project in the adomap app instead (no time limit there), then call without refresh.'
-              : 'Check that the adomap app data directory is reachable.';
-            reject(new ToolError(`adomap-cli did not finish within ${timeout / 1000} s and was stopped. ${what}`));
+            reject(new ToolError(`adomap-cli did not finish within ${timeout / 1000} s and was stopped. ${o.stopped}`));
             return;
           }
           const why = String(error.code ?? error.signal ?? error.message);
@@ -173,11 +190,50 @@ export function runSnapshot(bin: string, req: SnapshotRequest): Promise<Snapshot
           return;
         }
         try {
-          resolve(parseResult({ exitCode: error ? (error.code as number) : 0, stdout, stderr }, req.refresh ?? false));
+          resolve(parseOutput({ exitCode: error ? (error.code as number) : 0, stdout, stderr }, refresh));
         } catch (e) {
           reject(e);
         }
       },
     );
   });
+}
+
+/** Runs `adomap-cli snapshot`, for at most TIMEOUT_MS. */
+export async function runSnapshot(bin: string, req: SnapshotRequest): Promise<SnapshotDoc> {
+  const refresh = req.refresh ?? false;
+  const stopped = refresh
+    ? 'Refresh the project in the adomap app instead (no time limit there), then call without refresh.'
+    : 'Check that the adomap app data directory is reachable.';
+  const timeout = refresh ? TIMEOUT_MS.refresh : TIMEOUT_MS.read;
+  return checkDoc(await runCli(bin, snapshotArgs(req), { timeout, refresh, stopped }));
+}
+
+/** The arguments of `adomap-cli history` for a project (its id) and the app's history request. */
+export function historyArgs(project: string, req: HistoryRequest): string[] {
+  const args = ['history', `--project=${project}`, `--instants=${req.instants.join(',')}`];
+  if (req.iteration !== null) args.push(`--iteration=${req.iteration}`);
+  return args;
+}
+
+/** Refuses any `format` but SNAPSHOT_FORMAT, and a shape without the history answer. */
+export function checkHistory(doc: unknown): HistoryResult {
+  if (typeof doc !== 'object' || doc === null) throw new ToolError('adomap-cli printed no JSON object.');
+  const d = doc as Partial<HistoryResult> & { format?: unknown; app_version?: unknown };
+  checkFormat(d, 'history');
+  if (!Array.isArray(d.snapshots) || !Array.isArray(d.future) || !Array.isArray(d.warnings)) {
+    throw new ToolError('adomap-cli printed history format 1 without its snapshots.');
+  }
+  return { snapshots: d.snapshots, future: d.future, warnings: d.warnings };
+}
+
+/**
+ * Runs `adomap-cli history` for at most TIMEOUT_MS.refresh: instants the app has not cached
+ * (always "now") are fetched from the server.
+ */
+export async function runHistory(bin: string, project: string, req: HistoryRequest): Promise<HistoryResult> {
+  const stopped = 'The server did not answer the history request in time; try again later.';
+  return checkHistory(
+    await runCli(bin, historyArgs(project, req), { timeout: TIMEOUT_MS.refresh, refresh: true, stopped }),
+  );
 }

@@ -1,6 +1,7 @@
 import type { AppError } from '../../../api/generated/AppError';
 import type { HistoryRequest } from '../../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../../api/generated/HistoryResult';
+import type { PaceInput } from '../../../domain/pace/input';
 import type { ViewActions, ViewContext } from '../../contract';
 
 /** What a pace chart gets from the Sprint view. Rebuilt on each render of the view. */
@@ -23,6 +24,17 @@ export interface PaceContext {
    * update), so charts may ask for what they need without coordinating.
    */
   history(request: HistoryRequest): Promise<HistoryResult | AppError>;
+  /**
+   * Drawing without a page layout (the MCP server's images): each chart's outer width in px
+   * instead of its container's, and the burndown's "Working days only" switch. Absent in the app.
+   */
+  headless?: { width: number; workingOnly: boolean };
+}
+
+/** The pure part of the context, for the calculations in `domain/pace/`. */
+export function paceInput(ctx: PaceContext): PaceInput {
+  const { model, profile, links, asOf, calendar } = ctx.view;
+  return { model, profile, links, asOf, calendar, sprint: ctx.sprint, usePoints: ctx.usePoints, visible: ctx.visible };
 }
 
 /** A rendered chart. */

@@ -1,8 +1,34 @@
 // The MCP tools: compact, read-only answers computed by the page's own models (src/domain/,
-// src/views/*/model.ts). Each tool reads one `adomap-cli snapshot` and returns plain JSON.
+// src/views/*/model.ts). Each tool reads one `adomap-cli snapshot` and returns plain JSON; the pace
+// tools also read the history (`adomap-cli history`) the Pace panel's charts read.
+import type { HistoryRequest } from '../../src/api/generated/HistoryRequest';
+import type { HistoryResult } from '../../src/api/generated/HistoryResult';
 import type { Profile } from '../../src/api/generated/Profile';
 import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { visibleLevels, type MapColumn, type MapOptions } from '../../src/domain/mapModel';
+import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../../src/domain/pace/burndown';
+import { criticalPath } from '../../src/domain/pace/criticalPath';
+import {
+  agingLimit,
+  CYCLE_PERCENT,
+  CYCLE_WINDOW,
+  cycleData,
+  cycleUnit,
+  medianCycleTime,
+  missingFields,
+} from '../../src/domain/pace/cycleTime';
+import {
+  forecastEnd,
+  forecastFrom,
+  forecastNow,
+  forecastPlan,
+  forecastPrecheck,
+  forecastSentence,
+  lastDay,
+  SEED,
+} from '../../src/domain/pace/forecast';
+import type { PaceInput } from '../../src/domain/pace/input';
+import { velocityData, VELOCITY_SPRINTS } from '../../src/domain/pace/velocity';
 import { currentIndex, isFinished } from '../../src/domain/sprints';
 import {
   chain,
@@ -34,14 +60,32 @@ import {
   summarize as sprintSummarize,
   velocities,
   type Summary as SprintSummary,
-} from '../../src/views/sprint/model';
+} from '../../src/domain/sprintReview';
+import { burndown } from '../../src/views/sprint/pace/burndown';
+import { criticalPath as criticalPathChart } from '../../src/views/sprint/pace/critical-path';
+import { aging, cycleTime } from '../../src/views/sprint/pace/cycle-time';
+import { forecast as forecastChart } from '../../src/views/sprint/pace/forecast';
+import type { PaceChart, PaceContext } from '../../src/views/sprint/pace/types';
+import { velocity } from '../../src/views/sprint/pace/velocity';
 import { linkedIds } from '../../src/views/waves/layout';
 import { scheduleWaves, type WaveCapUnit } from '../../src/views/waves/schedule';
 import { z } from 'zod';
 import { ToolError, type SnapshotDoc } from './cli';
 import { brief, buildContext, capped, cardOf, columnName, lineage, ref, type Context } from './context';
+import { renderCharts, WIDTH, type Theme } from './render';
 
 type Args = Record<string, unknown>;
+
+/** What a tool may read besides the snapshot. */
+export interface ToolEnv {
+  /** The project's history (`adomap-cli history`), for the pace tools. Rejects with a ToolError. */
+  history(req: HistoryRequest): Promise<HistoryResult>;
+}
+
+/** For a tool run without history (tests of the other tools). */
+const NO_HISTORY: ToolEnv = {
+  history: () => Promise.reject(new ToolError('No history available.')),
+};
 
 export interface Tool {
   name: string;
@@ -50,7 +94,9 @@ export interface Tool {
   precheck?(args: Args): void;
   /** Arguments, a strict zod object: the SDK validates them and lists them as JSON Schema. */
   inputSchema: z.ZodObject;
-  run(ctx: Context, args: Args): unknown;
+  run(ctx: Context, args: Args, env: ToolEnv): unknown;
+  /** Pace tools: the Pace panel's charts of the answer, drawn when `image` is true. */
+  charts?(ctx: Context, args: Args): { charts: PaceChart[]; input: PaceInput; workingOnly: boolean };
 }
 
 const REFRESH_NOTE =
@@ -613,6 +659,36 @@ const getDependencyChain: Tool = {
   },
 };
 
+const NO_ITERATIONS = 'No iterations in this project.';
+
+/** The cards of a column (sprint), in every group. */
+function cardsIn(ctx: Context, col: number): WorkItem[] {
+  return ctx.model.groups.flatMap((g) => g.cells[col] ?? []);
+}
+
+/**
+ * The `sprint` argument (name or iteration path, any case) as a column index; without it, the
+ * Sprint view's default: the current sprint, else the last started. Null without iterations.
+ */
+function pickSprint(ctx: Context, args: Args): number | null {
+  const { columns } = ctx.model;
+  const sprints = sprintIndices(columns);
+  const asked = str(args, 'sprint')?.trim();
+  const want = asked?.toLowerCase();
+  if (!want) {
+    const open = columns.map((_, i) => cardsIn(ctx, i).some((it) => !isDone(it)));
+    return defaultSprint(columns, ctx.asOf, open);
+  }
+  const chosen = sprints.find(
+    (i) => columns[i]?.name.toLowerCase() === want || columns[i]?.path?.toLowerCase() === want,
+  );
+  if (chosen === undefined) {
+    const names = sprints.map((i) => columns[i]?.name).join(', ');
+    throw new ToolError(`No sprint named "${asked}". Sprints: ${names || 'none'}.`);
+  }
+  return chosen;
+}
+
 const getSprintReview: Tool = {
   name: 'get_sprint_review',
   description:
@@ -630,22 +706,8 @@ const getSprintReview: Tool = {
     const sprints = sprintIndices(columns);
     const cardsIn = (col: number, gi?: number): WorkItem[] =>
       groups.flatMap((g, i) => (gi === undefined || gi === i ? (g.cells[col] ?? []) : []));
-    const asked = str(args, 'sprint')?.trim();
-    const want = asked?.toLowerCase();
-    let chosen: number | null;
-    if (want) {
-      chosen =
-        sprints.find((i) => columns[i]?.name.toLowerCase() === want || columns[i]?.path?.toLowerCase() === want) ??
-        null;
-      if (chosen === null) {
-        const names = sprints.map((i) => columns[i]?.name).join(', ');
-        throw new ToolError(`No sprint named "${asked}". Sprints: ${names || 'none'}.`);
-      }
-    } else {
-      const open = columns.map((_, i) => cardsIn(i).some((it) => !isDone(it)));
-      chosen = defaultSprint(columns, ctx.asOf, open);
-    }
-    if (chosen === null) return { sprint: null, note: 'No iterations in this project.' };
+    const chosen = pickSprint(ctx, args);
+    if (chosen === null) return { sprint: null, note: NO_ITERATIONS };
     const cur = chosen;
     const col = columns[cur] as MapColumn;
     const usePoints = profile.fields.points !== null;
@@ -783,6 +845,338 @@ const getItem: Tool = {
   },
 };
 
+// The pace tools: the numbers of the Sprint view's Pace panel, from the same calculations
+// (src/domain/pace/), with no filter (every card counts).
+
+const PACE_NOTE =
+  'Numbers of the Pace panel of the Sprint view, computed as the app computes them. Reads the history of the ' +
+  'project through adomap-cli: past instants from the app cache, the others (always "now") from the server, read-only.';
+
+/** The pace calculations' input for a sprint: the Sprint view with no filter. */
+function paceOf(ctx: Context, sprint: number): PaceInput {
+  const { model, links, asOf, doc } = ctx;
+  return {
+    model,
+    profile: doc.profile,
+    links,
+    asOf,
+    calendar: doc.snapshot.calendar,
+    sprint,
+    usePoints: doc.profile.fields.points !== null,
+    visible: () => true,
+  };
+}
+
+/** The sprint asked for (or the default), as the pace input; a ToolError without iterations. */
+function paceArg(ctx: Context, args: Args): PaceInput {
+  const sprint = pickSprint(ctx, args);
+  if (sprint === null) throw new ToolError(NO_ITERATIONS);
+  return paceOf(ctx, sprint);
+}
+
+/** `YYYY-MM-DD` of a local time in ms. */
+function localDay(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function sprintOf(input: PaceInput): object | null {
+  return sprintOut(input.model.columns[input.sprint]);
+}
+
+/** The pace tools' arguments: their own, the sprint, and the image ones. */
+function paceSchema(props: z.ZodRawShape): z.ZodObject {
+  return schema({
+    sprint: sprintArg,
+    ...props,
+    image: optBool('Also return the chart as a PNG image, drawn as the app draws it (default false).'),
+    theme: z.enum(['light', 'dark']).optional().describe('Colours of the image (default light).'),
+    width: z
+      .number()
+      .int()
+      .optional()
+      .describe(`Width of the image in px (default ${WIDTH.default}; ${WIDTH.min} to ${WIDTH.max}).`),
+  });
+}
+
+const sprintArg = optStr(
+  'Sprint name or iteration path (any case). Default: the current sprint, else the last started.',
+);
+
+const getSprintBurndown: Tool = {
+  name: 'get_sprint_burndown',
+  description:
+    'Sprint burndown as in the Pace panel: open story points at the start of the sprint and at the end of each day, ' +
+    'split into ready, in progress and blocked or waiting (blocked state, or an open predecessor), against the ideal ' +
+    'line; non-working days of the team, and what each day completed, added or newly blocked. ' +
+    `days_mode "working" leaves the non-working days out of the axis. ${PACE_NOTE}`,
+  inputSchema: paceSchema({
+    days_mode: z
+      .enum(['all', 'working'])
+      .optional()
+      .describe('"all" (default): every day; "working": the team\'s working days only.'),
+  }),
+  charts: (ctx, args) => ({
+    charts: [burndown],
+    input: paceArg(ctx, args),
+    workingOnly: str(args, 'days_mode') === 'working',
+  }),
+  async run(ctx, args, env) {
+    const mode = str(args, 'days_mode') ?? 'all';
+    if (mode !== 'all' && mode !== 'working') throw new ToolError('days_mode must be all or working.');
+    const input = paceArg(ctx, args);
+    const plan = burndownPlan(input);
+    if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
+    const history = await env.history(plan.request);
+    const days = burndownDays(input.calendar, plan.bounds, mode === 'working');
+    const points = burndownSeries(plan, history.snapshots, input.profile, input.visible, days);
+    const start = points[0] ? burndownTotal(points[0]) : 0;
+    const ids = (list: readonly { id: number }[]): number[] => list.map((m) => m.id);
+    const reached = points.filter((p) => p.remaining !== null);
+    const last = reached.at(-1);
+    const sprint = input.model.columns[input.sprint]?.name ?? '';
+    const blocked = last?.remaining?.blocked ?? 0;
+    return {
+      sprint: sprintOf(input),
+      unit: 'points',
+      days_mode: days.only ? 'working' : 'all',
+      ...(mode === 'working' && !days.only
+        ? { note: 'Working days only changes nothing here: no team calendar, or no non-working day in the sprint.' }
+        : {}),
+      team_calendar: input.calendar !== null,
+      start_points: round1(start),
+      days: points.map((p) => {
+        const r = p.remaining;
+        const ev = p.events;
+        return {
+          day: p.day ? localDay(p.day.getTime()) : null,
+          label: p.label,
+          ...(r
+            ? {
+                ready: round1(r.ready),
+                in_progress: round1(r.progress),
+                blocked_or_waiting: round1(r.blocked),
+                remaining: round1(burndownTotal(p)),
+              }
+            : { reached: false }),
+          ideal: round1(start * p.ideal),
+          ...(p.off ? { non_working: true } : {}),
+          ...(p.folded > 0 ? { non_working_after: p.folded } : {}),
+          ...(p.sofar ? { so_far: true } : {}),
+          ...(ev && ev.completed.length > 0 ? { completed: ids(ev.completed) } : {}),
+          ...(ev && ev.added.length > 0 ? { added: ids(ev.added) } : {}),
+          ...(ev && ev.blocked.length > 0 ? { became_blocked_or_waiting: ids(ev.blocked) } : {}),
+        };
+      }),
+      warnings: history.warnings,
+      summary: last
+        ? `${sprint}: ${round1(burndownTotal(last))} of ${round1(start)} pts left at ${last.label === 'Start' ? 'the start' : `the end of ${last.label}${last.sofar ? ', so far' : ''}`} ` +
+          `(ideal ${round1(start * last.ideal)}), ${round1(blocked)} blocked or waiting; ${reached.length - 1} of ${points.length - 1} ${days.only ? 'working ' : ''}days reached.`
+        : `${sprint}: no history for this sprint yet.`,
+    };
+  },
+};
+
+const getVelocity: Tool = {
+  name: 'get_velocity',
+  description:
+    'Velocity as in the Pace panel: story points (or items, without a points field) done in each of the last ' +
+    'finished sprints, the running sprint so far, and the average of the last 3 sprints finished before the ' +
+    `selected one (the Sprint view's plan line). ${REFRESH_NOTE}`,
+  inputSchema: paceSchema({
+    last: z
+      .number()
+      .int()
+      .min(1)
+      .max(50)
+      .optional()
+      .describe(`Finished sprints to list (default ${VELOCITY_SPRINTS}).`),
+  }),
+  charts: (ctx, args) => ({ charts: [velocity], input: paceArg(ctx, args), workingOnly: false }),
+  run(ctx, args) {
+    const last = int(args, 'last', VELOCITY_SPRINTS, 1, 50);
+    const input = paceArg(ctx, args);
+    const { entries, average } = velocityData(input, last);
+    const unit = input.usePoints ? 'points' : 'items';
+    const running = entries.find((e) => e.running);
+    const finished = entries.filter((e) => !e.running);
+    return {
+      selected_sprint: input.model.columns[input.sprint]?.name ?? null,
+      unit,
+      sprints: finished.map((e) => ({ sprint: e.name, done: round1(e.value) })),
+      running: running ? { sprint: running.name, done_so_far: round1(running.value) } : null,
+      average_last_3: average && { value: round1(average.value), sprints: average.n },
+      summary:
+        `${finished.length} finished sprints: ${finished.map((e) => round1(e.value)).join(', ') || 'none'} ${unit}` +
+        (average ? `; average of the last ${average.n}: ${round1(average.value)}` : '') +
+        (running ? `; ${running.name} so far: ${round1(running.value)}.` : '.'),
+    };
+  },
+};
+
+const getForecast: Tool = {
+  name: 'get_forecast',
+  description:
+    'Full burndown and forecast as in the Pace panel: remaining story points of the whole backlog at the start of ' +
+    'each of the last finished sprints and now, then a Monte Carlo forecast over their velocities (fixed seed, so ' +
+    `the same data gives the same answer): the sprint and date by which it is 50% and 85% likely done. ${PACE_NOTE}`,
+  inputSchema: paceSchema({}),
+  charts: (ctx, args) => ({ charts: [forecastChart], input: paceArg(ctx, args), workingOnly: false }),
+  async run(ctx, args, env) {
+    const input = paceArg(ctx, args);
+    const plan = forecastPlan(input);
+    const why = forecastPrecheck(input, plan);
+    if (why) return { note: why, summary: why };
+    const history = await env.history({ instants: plan.boundaries.map((b) => b.instant), iteration: null });
+    const d = forecastFrom(input, plan, history);
+    if ('note' in d) return { note: d.note, summary: d.note };
+    const { sim } = d;
+    const outcome = (k: number | null): object | null => {
+      const f = k === null ? undefined : d.future[k - 1];
+      return k === null || !f
+        ? null
+        : { after_sprints: k, sprint: f.name, ends: localDay(lastDay(f.end)), extrapolated: f.extrapolated };
+    };
+    return {
+      unit: 'points',
+      remaining: d.points.map((p) => ({
+        at: p.b.label,
+        date: localDay(p.b.at),
+        remaining: round1(p.remaining),
+      })),
+      left: round1(forecastNow(d).left),
+      velocities: d.sample.map((v) => ({ sprint: v.name, done: round1(v.value) })),
+      ...(sim
+        ? {
+            runs: sim.runs,
+            seed: SEED,
+            done_50: outcome(sim.done50),
+            done_85: outcome(sim.done85),
+            forecast: sim.bands.slice(1).map((b, i) => {
+              const f = d.future[i];
+              return {
+                sprint: f?.name ?? '',
+                ends: localDay(lastDay(forecastEnd(d, i + 1))),
+                median: Math.round(b.mid),
+                low: Math.round(b.low),
+                high: Math.round(b.high),
+                done_share: Math.round((sim.doneBy[i + 1] ?? 0) * 100) / 100,
+                ...(f?.extrapolated ? { extrapolated: true } : {}),
+              };
+            }),
+            sprint_length_days: d.lengthDays,
+          }
+        : { forecast: null }),
+      warnings: d.warnings,
+      summary: forecastSentence(d),
+    };
+  },
+};
+
+const getCycleTime: Tool = {
+  name: 'get_cycle_time',
+  description:
+    `Cycle time and aging work in progress as in the Pace panel: finished items of the last ${CYCLE_WINDOW} sprints ` +
+    `with their cycle time (activated to closed), its ${CYCLE_PERCENT}th percentile and median, and the items in ` +
+    'progress with their age, flagged when above that percentile. In working days with a team calendar, else in ' +
+    `days. ${REFRESH_NOTE}`,
+  inputSchema: paceSchema({ limit: limitProp('items per list', 50) }),
+  charts: (ctx, args) => ({ charts: [cycleTime, aging], input: paceArg(ctx, args), workingOnly: false }),
+  run(ctx, args) {
+    const limit = int(args, 'limit', 50);
+    const input = paceArg(ctx, args);
+    const unit = `${cycleUnit(input.calendar)}s`;
+    const missing = missingFields(input.profile, false);
+    if (missing.length > 0) {
+      const off = `Needs ${missing.join(' and ')} in the profile.`;
+      return { unit, cycle_time: { off }, aging: { off }, summary: off };
+    }
+    const data = cycleData(input);
+    const noClosed = missingFields(input.profile, true).length > 0;
+    const limitDays = agingLimit(input.profile, data);
+    const median = medianCycleTime(input);
+    const over = data.aging.filter((a) => limitDays !== null && a.days > limitDays);
+    const finished = capped(
+      [...data.finished].sort((a, b) => b.closed - a.closed),
+      limit,
+    );
+    const aging = capped(
+      [...data.aging].sort((a, b) => b.days - a.days),
+      limit,
+    );
+    const p = data.p === null || noClosed ? null : round1(data.p);
+    return {
+      unit,
+      window: { from: data.from, to: data.to, sprints: CYCLE_WINDOW },
+      percentile: CYCLE_PERCENT,
+      cycle_time: noClosed
+        ? { off: 'Needs a closed date field in the profile.' }
+        : {
+            count: data.finished.length,
+            percentile_days: p,
+            median_days: median && round1(median.days),
+            items: finished.items.map((f) => ({ ...brief(f.item), closed: localDay(f.closed), days: round1(f.days) })),
+            more: finished.more,
+            skipped_without_dates: data.skippedFinished,
+          },
+      aging: {
+        count: data.aging.length,
+        above_percentile: over.length,
+        items: aging.items.map((a) => ({
+          ...brief(a.item),
+          days: round1(a.days),
+          ...(limitDays !== null && a.days > limitDays ? { above_percentile: true } : {}),
+        })),
+        more: aging.more,
+        skipped_without_dates: data.skippedAging,
+      },
+      summary:
+        (noClosed ? '' : `${data.finished.length} finished items from ${data.from} to ${data.to}`) +
+        (p === null ? '' : `, ${CYCLE_PERCENT}th percentile ${p} ${unit}`) +
+        (median && !noClosed ? `, median ${round1(median.days)}` : '') +
+        `${noClosed ? '' : '; '}${data.aging.length} in progress` +
+        (limitDays === null ? '.' : `, ${over.length} above the percentile.`),
+    };
+  },
+};
+
+const getCriticalPath: Tool = {
+  name: 'get_critical_path',
+  description:
+    'Critical path as in the Pace panel: the longest chain of open, linked items of a sprint (most story points), ' +
+    "each item's estimate in days (the team's median cycle time; without one, by the pace of recent sprints), the " +
+    `days left in the sprint, and a verdict: on track, at risk or late. ${REFRESH_NOTE}`,
+  inputSchema: paceSchema({}),
+  charts: (ctx, args) => ({ charts: [criticalPathChart], input: paceArg(ctx, args), workingOnly: false }),
+  run(ctx, args) {
+    const input = paceArg(ctx, args);
+    const cp = criticalPath(input);
+    if ('note' in cp) return { sprint: sprintOf(input), note: cp.note, summary: cp.note };
+    return {
+      sprint: sprintOf(input),
+      chain: cp.chain.map((it, k) => ({
+        ...brief(it),
+        points: it.points,
+        ...(cp.inDays ? { estimate_days: round1(cp.estimate[k] ?? 0) } : {}),
+        ...(cp.late.has(it.id) ? { target_passed: true } : {}),
+      })),
+      points: round1(cp.points),
+      basis: cp.inDays ? 'median cycle time' : 'pace',
+      unit: cp.unit,
+      estimate: round1(cp.total),
+      sprint_days: cp.length,
+      days_left: cp.left,
+      ...(cp.median ? { median_cycle_time: round1(cp.median.days) } : {}),
+      ...(cp.inDays
+        ? {}
+        : { pace_per_day: round1(cp.perDay), capacity: round1(cp.capacity), pace_sprints: cp.sprintsUsed }),
+      verdict: cp.verdict,
+      reason: cp.reason,
+      summary: `${cp.label}: ${cp.reason}.`,
+    };
+  },
+};
+
 export const TOOLS: readonly Tool[] = [
   getProjectSummary,
   getRollup,
@@ -791,14 +1185,19 @@ export const TOOLS: readonly Tool[] = [
   getAttention,
   getDependencyChain,
   getSprintReview,
+  getSprintBurndown,
+  getVelocity,
+  getForecast,
+  getCycleTime,
+  getCriticalPath,
   searchItems,
   getItem,
 ];
 
 /** Runs a tool on a snapshot. Adds where the data comes from to every answer. */
-export function runTool(tool: Tool, doc: SnapshotDoc, args: Args): object {
+export async function runTool(tool: Tool, doc: SnapshotDoc, args: Args, env: ToolEnv = NO_HISTORY): Promise<object> {
   const ctx = buildContext(doc, levelOptions(doc.profile, args));
-  const result = tool.run(ctx, args) as object;
+  const result = (await tool.run(ctx, args, env)) as object;
   const level = (i: number): string | null => doc.profile.levels[i]?.name ?? null;
   return {
     project: { id: doc.project.id, name: doc.project.name },
@@ -808,4 +1207,38 @@ export function runTool(tool: Tool, doc: SnapshotDoc, args: Args): object {
     levels: { group: level(ctx.model.groupLevel), card: level(ctx.model.cardLevel) },
     ...result,
   };
+}
+
+/** A PNG image as an MCP content item. */
+export interface ImageContent {
+  type: 'image';
+  data: string;
+  mimeType: 'image/png';
+}
+
+/**
+ * The images of a pace tool's charts when `image` is true, drawn by the Pace panel's own chart code
+ * with the same data (`env.history` answers each request once per call). None for other tools.
+ */
+export async function toolImages(tool: Tool, doc: SnapshotDoc, args: Args, env: ToolEnv): Promise<ImageContent[]> {
+  if (!tool.charts || !bool(args, 'image', false)) return [];
+  const theme = (str(args, 'theme') ?? 'light') as Theme;
+  if (theme !== 'light' && theme !== 'dark') throw new ToolError('theme must be light or dark.');
+  const width = int(args, 'width', WIDTH.default, 1, 100_000);
+  const ctx = buildContext(doc, levelOptions(doc.profile, args));
+  const { charts, input, workingOnly } = tool.charts(ctx, args);
+  const sprint = input.model.columns[input.sprint]?.name ?? '';
+  const pace: PaceContext = {
+    view: { ...ctx, profile: input.profile, calendar: input.calendar },
+    sprint: input.sprint,
+    usePoints: input.usePoints,
+    visible: input.visible,
+    selectSprint: () => undefined,
+    actions: { select: () => undefined, openItem: () => undefined },
+    history: (req) => env.history(req).catch((e: unknown) => ({ code: 'unexpected', message: String(e) }) as const),
+  };
+  const subtitle = `${doc.project.name} · ${sprint} · as of ${ctx.asOf.slice(0, 10)}`;
+  const jobs = charts.map((chart) => ({ chart, ctx: pace, workingOnly, subtitle }));
+  const pngs = await renderCharts(jobs, width, theme);
+  return pngs.map((p) => ({ type: 'image', data: Buffer.from(p.data).toString('base64'), mimeType: 'image/png' }));
 }

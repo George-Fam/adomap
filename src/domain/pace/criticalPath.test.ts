@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { WorkItem } from '../../../api/generated/WorkItem';
-import { sequentialDays } from './critical-path';
+import type { WorkItem } from '../../api/generated/WorkItem';
+import { sequentialDays } from './criticalPath';
 
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');

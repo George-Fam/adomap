@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ToolError, type SnapshotDoc, type SnapshotRequest } from './cli';
-import { rememberRefreshes } from './source';
+import { historyOf, rememberRefreshes } from './source';
 
 const doc = (id: string, name: string, fetched_at: number, refreshed = false): SnapshotDoc =>
   ({ format: 1, project: { id, name, team: '' }, fetched_at, refreshed }) as SnapshotDoc;
@@ -51,5 +51,31 @@ describe('rememberRefreshes', () => {
     });
     await unknown({ project: 'A', refresh: true });
     await expect(unknown({ project: 'A' })).rejects.toThrow(/No tracked project/);
+  });
+});
+
+describe('historyOf', () => {
+  const answer = { snapshots: [], future: [], warnings: [] };
+  const req = { instants: ['2026-01-05T00:00:00Z'], iteration: null };
+
+  it('asks by id, once per request, and by name when the app does not track that id', async () => {
+    const asked: string[] = [];
+    const load = async (project: string) => {
+      asked.push(project);
+      if (project === 'guid-a')
+        throw new ToolError("adomap-cli: No tracked project named or with id 'guid-a'. [not_found].");
+      return answer;
+    };
+    const history = historyOf(load, { id: 'guid-a', name: 'A', team: '' });
+    expect(await history(req)).toBe(answer);
+    expect(await history(req)).toBe(answer);
+    expect(asked).toEqual(['guid-a', 'A']);
+  });
+
+  it('passes on any other error', async () => {
+    const load = async (): Promise<never> => {
+      throw new ToolError('adomap-cli: No access token saved for this server. [no_token].');
+    };
+    await expect(historyOf(load, { id: 'a', name: 'A', team: '' })(req)).rejects.toThrow(/no_token/);
   });
 });

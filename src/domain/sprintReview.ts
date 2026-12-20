@@ -1,8 +1,8 @@
-import type { Profile } from '../../api/generated/Profile';
-import type { WorkItem } from '../../api/generated/WorkItem';
-import type { MapColumn } from '../../domain/mapModel';
-import { columnEnd, columnStart, hasDates, isFinished, time } from '../../domain/sprints';
-import { isBlocked, isInProgress } from '../../domain/workspace';
+import type { Profile } from '../api/generated/Profile';
+import type { WorkItem } from '../api/generated/WorkItem';
+import type { MapColumn } from './mapModel';
+import { columnEnd, columnStart, hasDates, isFinished, time } from './sprints';
+import { isBlocked, isInProgress } from './workspace';
 
 export type Bucket = 'done' | 'late' | 'blocked' | 'inProgress' | 'notStarted' | 'removed';
 export const BUCKETS: readonly Bucket[] = ['done', 'late', 'inProgress', 'blocked', 'notStarted', 'removed'];

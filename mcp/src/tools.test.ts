@@ -43,15 +43,15 @@ const doc: SnapshotDoc = {
   },
 };
 
-const run = (name: string, args: Record<string, unknown> = {}): Record<string, unknown> => {
+const run = async (name: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
   const tool = TOOLS.find((t) => t.name === name);
   if (!tool) throw new Error(name);
-  return runTool(tool, doc, args) as Record<string, unknown>;
+  return (await runTool(tool, doc, args)) as Record<string, unknown>;
 };
 
 describe('tools on a synthetic snapshot', () => {
-  it('get_waves: open cards by wave, and the ready ones', () => {
-    const out = run('get_waves');
+  it('get_waves: open cards by wave, and the ready ones', async () => {
+    const out = await run('get_waves');
     expect(out.project).toEqual({ id: 'p1', name: 'Demo' });
     expect(out.waves).toEqual([
       { wave: 2, open: 1, items: [{ id: 3, title: 't3', type: 'Story', state: 'Blocked' }], more: 0 },
@@ -60,12 +60,12 @@ describe('tools on a synthetic snapshot', () => {
     expect(out.ready).toEqual([{ id: 3, title: 't3', type: 'Story', state: 'Blocked' }]);
   });
 
-  it('get_waves: with links that join no two cards, every open card is in wave 1 and ready', () => {
+  it('get_waves: with links that join no two cards, every open card is in wave 1 and ready', async () => {
     const tool = TOOLS.find((t) => t.name === 'get_waves');
     if (!tool) throw new Error('get_waves');
     // The feature (a group, not a card) before a story: no card-to-card edge is left.
     const groupLink = { ...doc, snapshot: { ...doc.snapshot, dependencies: [{ predecessor: 1, successor: 4 }] } };
-    const out = runTool(tool, groupLink, {}) as Record<string, unknown>;
+    const out = (await runTool(tool, groupLink, {})) as Record<string, unknown>;
     expect(out.waves).toEqual([
       {
         wave: 1,
@@ -81,8 +81,8 @@ describe('tools on a synthetic snapshot', () => {
     expect(out.note).toMatch(/No dependency links between cards/);
   });
 
-  it('get_blockers: what a blocked card holds up, and who waits on an open predecessor', () => {
-    const out = run('get_blockers') as {
+  it('get_blockers: what a blocked card holds up, and who waits on an open predecessor', async () => {
+    const out = (await run('get_blockers')) as {
       blocked: { items: Array<{ id: number; holds_up: number; parent: string | null }> };
       waiting_on_predecessors: { items: Array<{ id: number; open_predecessors: Array<{ id: number }> }> };
       external_dependencies: { off: string };

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Profile } from '../../api/generated/Profile';
-import type { WorkItem } from '../../api/generated/WorkItem';
-import type { MapColumn } from '../../domain/mapModel';
-import { classify, defaultSprint, recentAverage, summarize } from './model';
+import type { Profile } from '../api/generated/Profile';
+import type { WorkItem } from '../api/generated/WorkItem';
+import type { MapColumn } from './mapModel';
+import { classify, defaultSprint, recentAverage, summarize } from './sprintReview';
 
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');
