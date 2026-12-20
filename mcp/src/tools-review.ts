@@ -1,0 +1,216 @@
+// Review tools: blockers, attention rules, and sprint review.
+import { z } from 'zod';
+import type { MapColumn } from '../../src/domain/mapModel';
+import {
+  BUCKETS,
+  classify,
+  committed,
+  recentAverage,
+  sprintIndices,
+  summarize as sprintSummarize,
+  velocities,
+  type Summary as SprintSummary,
+} from '../../src/domain/sprintReview';
+import { isFinished } from '../../src/domain/sprints';
+import { isDone, tellsBlocked } from '../../src/domain/workspace';
+import { runRules, type RuleKey } from '../../src/views/attention/model';
+import { blockedRows, dependencyRows, summary as blockerSummary } from '../../src/views/blockers/model';
+import {
+  NO_ITERATIONS,
+  REFRESH_NOTE,
+  cardsIn,
+  defineTool,
+  limitProp,
+  optStr,
+  pickSprint,
+  round1,
+  schema,
+  sprintOut,
+} from './args';
+import { brief, capped, ref } from './context';
+
+export const getBlockers = defineTool({
+  name: 'get_blockers',
+  description:
+    'Blocked items (in a blocked state of the profile, or flagged by its blocked flag field) with age and how much open work they hold up downstream and ' +
+    'below; external dependencies with the cards waiting on them; and open cards waiting on open predecessors. ' +
+    REFRESH_NOTE,
+  inputSchema: schema({ limit: limitProp('rows per list', 50) }),
+  run(ctx, args) {
+    const limit = args.limit ?? 50;
+    const profile = ctx.doc.profile;
+    const inp = { byId: ctx.byId, profile, links: ctx.links, asOf: ctx.asOf, cardIds: ctx.cardIds };
+    const haveBlocked = tellsBlocked(profile);
+    const haveDeps = profile.dependency_types.length > 0;
+    const blocked = haveBlocked ? blockedRows(inp) : [];
+    const deps = haveDeps ? dependencyRows(inp) : { open: [], closed: [] };
+    const waiting = ctx.rows
+      .map((r) => r.item)
+      .filter((c) => !isDone(c) && !ctx.ready.has(c.id))
+      .map((c) => ({
+        ...brief(c),
+        open_predecessors: (ctx.links.before.get(c.id) ?? [])
+          .filter((p) => {
+            const it = ctx.byId.get(p);
+            return it !== undefined && !isDone(it);
+          })
+          .map((p) => ref(ctx, p)),
+      }));
+    const b = capped(blocked, limit);
+    const d = capped(deps.open, limit);
+    const w = capped(waiting, limit);
+    return {
+      summary: blockerSummary(blocked, deps.open.length),
+      blocked: haveBlocked
+        ? {
+            items: b.items.map((r) => ({
+              ...brief(r.item),
+              age_days: r.age,
+              reason: r.item.blocked_reason,
+              parent: r.parentTitle,
+              holds_up: r.holdsUp,
+            })),
+            more: b.more,
+          }
+        : { off: 'The profile names no blocked states and no blocked flag field.' },
+      external_dependencies: haveDeps
+        ? {
+            open: d.items.map((r) => ({
+              ...brief(r.item),
+              age_days: r.age,
+              late: r.late,
+              target: r.item.target,
+              owner: r.item.external_owner,
+              parent: r.parentTitle,
+              waiting: r.waiting.map(brief),
+              affects: r.affects,
+            })),
+            more_open: d.more,
+            closed: deps.closed.length,
+          }
+        : { off: 'The profile names no dependency types.' },
+      waiting_on_predecessors: { items: w.items, more: w.more },
+    };
+  },
+});
+
+const RULE_KEYS = [
+  'stale',
+  'notStarted',
+  'carryOver',
+  'doneLate',
+  'noEstimate',
+  'noOwner',
+  'orphan',
+  'mismatch',
+  'lateTarget',
+  'blockedNoReason',
+  'next',
+] as const satisfies readonly RuleKey[];
+
+export const getAttention = defineTool({
+  name: 'get_attention',
+  description:
+    'The Attention rules: stale work, not started in the current sprint, carry-over, done late, missing estimate or ' +
+    'owner, orphans, parent/child state mismatch, late targets, blocked without a reason, and what is next. A rule ' +
+    `whose data the profile lacks says so in "off". ${REFRESH_NOTE}`,
+  inputSchema: schema({
+    stale_days: z.number().int().min(1).max(3650).optional().describe('Days without change for "stale" (default 14).'),
+    rules: z.array(z.enum(RULE_KEYS)).optional().describe('Only these rules (default all).'),
+    limit: limitProp('hits per rule', 25),
+  }),
+  run(ctx, args) {
+    const staleDays = args.stale_days ?? 14;
+    const limit = args.limit ?? 25;
+    const only = args.rules;
+    const results = runRules({
+      items: ctx.doc.snapshot.items,
+      cards: ctx.rows.map((r) => ({ item: r.item, column: r.column, grouped: r.group !== null })),
+      columns: ctx.model.columns,
+      profile: ctx.doc.profile,
+      asOf: ctx.asOf,
+      ready: ctx.ready,
+      staleDays,
+    });
+    return {
+      rules: results
+        .filter((r) => only === undefined || only.includes(r.key))
+        .map((r) => {
+          const hits = capped(r.hits, limit);
+          return {
+            key: r.key,
+            title: r.title,
+            ...(r.off !== null ? { off: `needs ${r.off}` } : {}),
+            count: r.hits.length,
+            hits: hits.items.map((h) => ({ ...ref(ctx, h.id), detail: h.detail })),
+            more: hits.more,
+          };
+        }),
+    };
+  },
+});
+
+export const getSprintReview = defineTool({
+  name: 'get_sprint_review',
+  description:
+    'Sprint review as in the Sprint view: committed vs done, done late, in progress, blocked, not started and ' +
+    'removed (counts and points), per group, the items, and velocity of finished sprints against the plan. ' +
+    `Default sprint: the current one, else the last started. ${REFRESH_NOTE}`,
+  inputSchema: schema({
+    sprint: optStr('Sprint name or iteration path (any case). Default: the current sprint.'),
+    limit: limitProp('items', 100),
+  }),
+  run(ctx, args) {
+    const { columns, groups } = ctx.model;
+    const profile = ctx.doc.profile;
+    const limit = args.limit ?? 100;
+    const sprints = sprintIndices(columns);
+    const chosen = pickSprint(ctx, args.sprint);
+    if (chosen === null) return { sprint: null, note: NO_ITERATIONS };
+    const cur = chosen;
+    const col = columns[cur] as MapColumn;
+    const usePoints = profile.fields.points !== null;
+    const amount = (a: { count: number; points: number }): object => (usePoints ? a : { count: a.count });
+    const sumOut = (s: SprintSummary): object => ({
+      committed: amount(committed(s)),
+      ...Object.fromEntries(BUCKETS.map((b) => [b, amount(s[b])])),
+    });
+    const items = cardsIn(ctx, cur);
+    const perSprint = new Map(
+      sprints.map((i) => [i, sprintSummarize(cardsIn(ctx, i), columns[i]?.finish ?? null, profile)]),
+    );
+    const vel = velocities(columns, perSprint, ctx.asOf, cur, usePoints);
+    const before = vel.filter((v) => v.index < cur).map((v) => v.value);
+    const avg = recentAverage(before);
+    const planned = (i: number): number => {
+      const c = committed(perSprint.get(i) ?? sprintSummarize([], null, profile));
+      return usePoints ? c.points : c.count;
+    };
+    const next = sprints[sprints.indexOf(cur) + 1];
+    const list = capped(items, limit);
+    return {
+      sprint: { ...sprintOut(col), finished: isFinished(col, ctx.asOf) },
+      unit: usePoints ? 'points' : 'items',
+      ...sumOut(perSprint.get(cur) ?? sprintSummarize(items, col.finish, profile)),
+      by_group: groups
+        .map((g, gi) => ({ g, its: cardsIn(ctx, cur, gi) }))
+        .filter(({ its }) => its.length > 0)
+        .map(({ g, its }) => ({
+          group: g.item ? brief(g.item) : 'Ungrouped',
+          ...sumOut(sprintSummarize(its, col.finish, profile)),
+        })),
+      items: list.items.map((it) => ({
+        ...brief(it),
+        bucket: classify(it, col.finish, profile),
+        ...(usePoints && it.points !== null ? { points: it.points } : {}),
+      })),
+      more_items: list.more,
+      velocity: vel.map((v) => ({ sprint: v.name, done: round1(v.value) })),
+      recent_average: avg === null ? null : round1(avg),
+      planned: round1(planned(cur)),
+      ...(next !== undefined
+        ? { next_sprint: { name: columns[next]?.name ?? '', planned: round1(planned(next)) } }
+        : {}),
+    };
+  },
+});
