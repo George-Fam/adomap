@@ -140,8 +140,10 @@ pub fn check_delete(
 }
 
 /// An optional field added to `FieldMap` after profiles were first saved: a saved profile has it
-/// unset until it is filled from the server (`fill_new_fields`). `label` names it to the user.
+/// unset until it is filled from the server (`fill_new_fields`). `key`: its `FieldMap` key, as
+/// in `Profile::declined_fields`. `label` names it to the user.
 pub struct NewField {
+    pub key: &'static str,
     pub label: &'static str,
     pub field: fn(&mut FieldMap) -> &mut Option<String>,
 }
@@ -149,12 +151,14 @@ pub struct NewField {
 /// The new optional fields. Add one here when it is added to `FieldMap` and the presets name it,
 /// so saved profiles take it as they took `activated_date` (0.5).
 pub const NEW_FIELDS: &[NewField] = &[NewField {
+    key: "activated_date",
     label: "Activated date",
     field: |f| &mut f.activated_date,
 }];
 
-/// Each new field `profile` has unset, with the reference names the presets give it (preset
-/// order, no repeats). Fields no preset names are left out.
+/// Each new field `profile` has unset and has not declined (`Profile::declined_fields`), with the
+/// reference names the presets give it (preset order, no repeats). Fields no preset names are
+/// left out.
 fn unset_new_fields(
     profile: &Profile,
     presets: &[Profile],
@@ -163,6 +167,7 @@ fn unset_new_fields(
     NEW_FIELDS
         .iter()
         .filter(|n| get(n, &profile.fields).is_none())
+        .filter(|n| !profile.declined_fields.iter().any(|k| k == n.key))
         .map(|n| {
             let mut names: Vec<String> = Vec::new();
             for r in presets.iter().filter_map(|p| get(n, &p.fields)) {
@@ -176,15 +181,16 @@ fn unset_new_fields(
         .collect()
 }
 
-/// Whether filling `profile` needs the server's field list: a new field is unset and a preset
-/// names it. Otherwise a host sends no request.
+/// Whether filling `profile` needs the server's field list: a new field is unset, not declined,
+/// and a preset names it. Otherwise a host sends no request.
 pub fn needs_new_fields(profile: &Profile, presets: &[Profile]) -> bool {
     !unset_new_fields(profile, presets).is_empty()
 }
 
 /// Sets each new field `profile` has unset to the first reference name the presets give it that
 /// `server` lists (the project's field list, `GET wit/fields`). A field already set is never
-/// changed; one the server lacks stays unset. Returns the labels of the fields set.
+/// changed; one the server lacks, or the user declined, stays unset. Returns the labels of the
+/// fields set.
 pub fn fill_new_fields(
     profile: &mut Profile,
     presets: &[Profile],
@@ -198,6 +204,21 @@ pub fn fill_new_fields(
         }
     }
     filled
+}
+
+/// Tidies `profile.declined_fields` before a save: drops repeated keys and the keys of fields now
+/// set (the user chose one). Other keys, known or not, are kept in order.
+pub fn tidy_declined(profile: &mut Profile) {
+    // The `FieldMap` keys as serialized, so no field name is listed here.
+    let fields = serde_json::to_value(&profile.fields).unwrap_or_default();
+    let mut kept: Vec<String> = Vec::new();
+    for key in std::mem::take(&mut profile.declined_fields) {
+        let set = fields.get(&key).is_some_and(|v| v.is_string());
+        if !set && !kept.contains(&key) {
+            kept.push(key);
+        }
+    }
+    profile.declined_fields = kept;
 }
 
 /// What the page tells the user once after `fill_new_fields` set the fields `labels`.
@@ -400,5 +421,40 @@ mod tests {
         let server = BTreeSet::from([ACTIVATED.to_string(), "Custom.Started".to_string()]);
         assert!(fill_new_fields(&mut p, &presets, &server).is_empty());
         assert_eq!(p.fields.activated_date.as_deref(), Some("Custom.Started"));
+    }
+
+    #[test]
+    fn a_declined_field_is_never_filled() {
+        let presets = crate::presets::builtin();
+        let mut p = old_profile();
+        p.declined_fields = vec!["activated_date".into()];
+        assert!(!needs_new_fields(&p, &presets));
+        let server = BTreeSet::from([ACTIVATED.to_string()]);
+        assert!(fill_new_fields(&mut p, &presets, &server).is_empty());
+        assert_eq!(p.fields.activated_date, None);
+    }
+
+    #[test]
+    fn a_chosen_field_leaves_the_declined_list_and_repeats_go() {
+        let mut p = old_profile();
+        p.declined_fields = vec![
+            "activated_date".into(),
+            "no_such_field".into(),
+            "closed_date".into(),
+            "no_such_field".into(),
+        ];
+        p.fields.activated_date = Some("Custom.Started".into());
+        p.fields.closed_date = None;
+        tidy_declined(&mut p);
+        assert_eq!(p.declined_fields, ["no_such_field", "closed_date"]);
+    }
+
+    #[test]
+    fn a_profile_saved_without_the_list_loads_with_none() {
+        let mut v = serde_json::to_value(old_profile()).unwrap();
+        v.as_object_mut().unwrap().remove("declined_fields");
+        let p: Profile = serde_json::from_value(v).unwrap();
+        assert!(p.declined_fields.is_empty());
+        assert!(needs_new_fields(&p, &crate::presets::builtin()));
     }
 }

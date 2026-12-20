@@ -248,6 +248,7 @@ pub async fn detect<T: Transport>(
             fields,
             blocked_states: Vec::new(),
             dependency_types: Vec::new(),
+            declined_fields: Vec::new(),
         },
         notes: notes.0,
     })

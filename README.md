@@ -21,7 +21,7 @@ Then open **Profile**. The profile tells adomap which work item types, states an
 - **Load preset** starts from a bundled preset.
 - Review the result, edit it and save.
 
-When a new version adds an optional field to the profile (0.5 added **Activated date**), a refresh fills it in from the server if the server has the field, saves the profile and says so once. A field you set is never changed.
+When a new version adds an optional field to the profile (0.5 added **Activated date**), a refresh fills it in from the server if the server has the field, saves the profile and says so once. A field you set is never changed, and a field you empty is not filled again.
 
 Settings and the profile can be changed later from the toolbar.
 

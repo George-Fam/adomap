@@ -28,6 +28,7 @@ export function profile(name = 'Synthetic'): Profile {
     types: [],
     hidden_types: [],
     hidden_states: [],
+    declined_fields: [],
     links: { parent: 'System.LinkTypes.Hierarchy-Reverse', dependencies: [] },
     fields: {
       id: 'System.Id',

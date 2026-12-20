@@ -1,6 +1,6 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { StateCategory } from '../../api/generated/StateCategory';
-import { isStr, strings, upgradeProfile } from '../../domain/profileUpgrade';
+import { isStr, strings, tidyDeclined, upgradeProfile } from '../../domain/profileUpgrade';
 
 /** Pure profile edits. Each returns a new profile marked as edited. */
 const edited = (p: Profile): Profile => ({ ...p, origin: { kind: 'edited' } });
@@ -87,9 +87,21 @@ export const OPTIONAL_FIELDS: readonly OptionalField[] = [
   'area_path',
 ];
 
+/**
+ * Sets an optional field. Left empty, its key joins `declined_fields`, so it is never filled
+ * from the server; given a name, its key leaves the list.
+ */
 export function setField(p: Profile, key: OptionalField, value: string): Profile {
-  return edited({ ...p, fields: { ...p.fields, [key]: value.trim() === '' ? null : value.trim() } });
+  const v = value.trim();
+  return edited({
+    ...p,
+    fields: { ...p.fields, [key]: v === '' ? null : v },
+    declined_fields: toggle(p.declined_fields, key, v === ''),
+  });
 }
+
+/** Whether the user left the optional field `key` empty on purpose. */
+export const isDeclined = (p: Profile, key: OptionalField): boolean => p.declined_fields.includes(key);
 
 /**
  * The area path field a profile without one (a profile from 0.3) can take, from the presets (data):
@@ -256,6 +268,7 @@ export function parseProfile(text: string): ParsedProfile {
     fields,
     blocked_states: strings(o.blocked_states),
     dependency_types: strings(o.dependency_types),
+    declined_fields: tidyDeclined(strings(o.declined_fields), fields),
   });
   return { profile, wiqlFilter };
 }

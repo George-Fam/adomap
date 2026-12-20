@@ -82,6 +82,12 @@ pub struct Profile {
     /// it empty.
     #[serde(default)]
     pub dependency_types: Vec<String>,
+    /// Keys of optional `FieldMap` entries (e.g. `activated_date`) the user left empty on
+    /// purpose: the hosts never fill them from the server (`profile_rules::fill_new_fields`).
+    /// Set by the profile editor; choosing a field removes its key. Unknown keys are kept and
+    /// ignored. Added in 0.5; older profiles read with none.
+    #[serde(default)]
+    pub declined_fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

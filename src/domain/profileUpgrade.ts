@@ -28,3 +28,12 @@ export function upgradeProfile(raw: Profile): { profile: Profile; wiqlFilter: st
     wiqlFilter: v1 ? str(wiql_filter) : null,
   };
 }
+
+/**
+ * `declined_fields` as saved (`profile_rules::tidy_declined` on the desktop): no repeats, and
+ * no key of a field that is set. Other keys, known or not, are kept in order.
+ */
+export function tidyDeclined(declined: readonly string[], fields: Profile['fields']): string[] {
+  const named = fields as unknown as Record<string, unknown>;
+  return declined.filter((k, i) => declined.indexOf(k) === i && typeof named[k] !== 'string');
+}

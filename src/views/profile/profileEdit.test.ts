@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
-import { needsAreaPathField, parseProfile, presetAreaPathField } from './profileEdit';
+import { isDeclined, needsAreaPathField, parseProfile, presetAreaPathField, setField } from './profileEdit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type P = Record<string, any>;
@@ -59,5 +59,28 @@ describe('area path field', () => {
     expect(presetAreaPathField(withField(null, { kind: 'preset', id: 'p2' }), presets)).toBe('F.Own');
     expect(presetAreaPathField(withField(null), presets)).toBe('F.First');
     expect(presetAreaPathField(withField(null), presets.slice(0, 1))).toBeNull();
+  });
+});
+
+describe('declined fields', () => {
+  const { profile } = parseProfile(JSON.stringify(valid()));
+
+  it('lists a field emptied on purpose once, and drops it when a field is chosen again', () => {
+    const named = setField(profile, 'activated_date', 'F.Started');
+    expect(named.declined_fields).toEqual([]);
+    const emptied = setField(setField(named, 'activated_date', ' '), 'activated_date', '');
+    expect(emptied.fields.activated_date).toBeNull();
+    expect(emptied.declined_fields).toEqual(['activated_date']);
+    expect(isDeclined(emptied, 'activated_date')).toBe(true);
+    const chosen = setField(emptied, 'activated_date', 'F.Started');
+    expect(chosen.declined_fields).toEqual([]);
+    expect(isDeclined(chosen, 'activated_date')).toBe(false);
+  });
+  it('reads an imported list without repeats or chosen fields, keeping unknown keys', () => {
+    const o = valid();
+    o.fields.closed_date = 'F.Closed';
+    o.declined_fields = ['activated_date', 'no_such_field', 'activated_date', 'closed_date'];
+    expect(parseProfile(JSON.stringify(o)).profile.declined_fields).toEqual(['activated_date', 'no_such_field']);
+    expect(profile.declined_fields).toEqual([]);
   });
 });
