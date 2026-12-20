@@ -127,8 +127,12 @@ export function sharedProfile(v: unknown): Profile | null {
       states: t.states.map((s) => ({ ...s, color: s.color ?? '' })),
     })),
     links: { ...v.links, dependencies: v.links.dependencies ?? [] },
-    // Added in 0.5: a profile shared by an older version has none.
-    fields: { ...v.fields, activated_date: v.fields.activated_date ?? null },
+    // Added in 0.5 and 0.7: a profile shared by an older version has none.
+    fields: {
+      ...v.fields,
+      activated_date: v.fields.activated_date ?? null,
+      blocked_flag: v.fields.blocked_flag ?? null,
+    },
     process_template_id: v.process_template_id ?? '',
     hidden_types: v.hidden_types ?? [],
     hidden_states: v.hidden_states ?? [],

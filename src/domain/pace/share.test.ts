@@ -22,6 +22,7 @@ const item = (id: number, iteration: string): HistoryItem => ({
   points: id,
   iteration,
   parent: null,
+  blocked_flag: false,
 });
 
 /**

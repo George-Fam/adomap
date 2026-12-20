@@ -16,6 +16,11 @@ iteration: string, tags: Array<string>, points: number | null, priority: number 
  */
 blocked_reason: string | null, 
 /**
+ * The profile's `blocked_flag` field says Yes. `false` when the profile names no such
+ * field or the item has no value. Added in 0.7.
+ */
+blocked_flag: boolean, 
+/**
  * Display name (identity) or text of the owner outside the team, from `external_owner`.
  */
 external_owner: string | null, 

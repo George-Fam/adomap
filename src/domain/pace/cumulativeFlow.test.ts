@@ -13,6 +13,7 @@ const item = (id: number, state_category: HistoryItem['state_category'], points:
   points,
   iteration: 'P\\S',
   parent: null,
+  blocked_flag: false,
 });
 const snap = (instant: string, items: HistoryItem[]): HistorySnapshot => ({
   instant,

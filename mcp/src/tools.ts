@@ -55,6 +55,7 @@ import {
   matchesFilters,
   noFilters,
   tally,
+  tellsBlocked,
 } from '../../src/domain/workspace';
 import { runRules, type RuleKey } from '../../src/views/attention/model';
 import { ageOf, blockedRows, dependencyRows, summary as blockerSummary } from '../../src/views/blockers/model';
@@ -505,7 +506,7 @@ const getWaves: Tool = {
 const getBlockers: Tool = {
   name: 'get_blockers',
   description:
-    'Blocked items (in a blocked state of the profile) with age and how much open work they hold up downstream and ' +
+    'Blocked items (in a blocked state of the profile, or flagged by its blocked flag field) with age and how much open work they hold up downstream and ' +
     'below; external dependencies with the cards waiting on them; and open cards waiting on open predecessors. ' +
     REFRESH_NOTE,
   inputSchema: schema({ limit: limitProp('rows per list', 50) }),
@@ -513,7 +514,7 @@ const getBlockers: Tool = {
     const limit = int(args, 'limit', 50);
     const profile = ctx.doc.profile;
     const inp = { byId: ctx.byId, profile, links: ctx.links, asOf: ctx.asOf, cardIds: ctx.cardIds };
-    const haveBlocked = profile.blocked_states.length > 0;
+    const haveBlocked = tellsBlocked(profile);
     const haveDeps = profile.dependency_types.length > 0;
     const blocked = haveBlocked ? blockedRows(inp) : [];
     const deps = haveDeps ? dependencyRows(inp) : { open: [], closed: [] };
@@ -545,7 +546,7 @@ const getBlockers: Tool = {
             })),
             more: b.more,
           }
-        : { off: 'The profile names no blocked states.' },
+        : { off: 'The profile names no blocked states and no blocked flag field.' },
       external_dependencies: haveDeps
         ? {
             open: d.items.map((r) => ({

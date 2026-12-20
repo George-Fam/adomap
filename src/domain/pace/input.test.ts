@@ -32,6 +32,7 @@ const hist = (id: number, item_type: string, points: number | null): HistoryItem
   points,
   iteration: 'P\\S',
   parent: null,
+  blocked_flag: false,
 });
 
 describe('countsIn', () => {
@@ -59,6 +60,19 @@ describe('countsIn', () => {
       burndownSeries(plan, [snap], profile, countsIn({ model: model(card), profile, visible: () => true }), days)[0]
         ?.remaining?.ready;
     expect([left(1), left(2), left(3)]).toEqual([0, 8, 2]);
+  });
+
+  it('counts a flagged item as blocked when the profile names a flag field, as Blockers does', () => {
+    const at = new Date(Date.parse(snap.instant));
+    const plan = { bounds: [at, new Date(at.getTime() + 86_400_000)], nowMs: at.getTime(), nowInstant: snap.instant };
+    const days = { working: [true], only: false };
+    const flagged = { ...snap, items: [hist(2, 'Story', 5), { ...hist(3, 'Story', 3), blocked_flag: true }] };
+    const remaining = (p: Profile) =>
+      burndownSeries(plan, [flagged], p, countsIn({ model: model(2), profile: p, visible: () => true }), days)[0]
+        ?.remaining;
+    const withFlag = { ...profile, fields: { points: 'Points', blocked_flag: 'Stuck' } } as unknown as Profile;
+    expect(remaining(withFlag)).toMatchObject({ ready: 5, blocked: 3 });
+    expect(remaining(profile)).toMatchObject({ ready: 8, blocked: 0 });
   });
 });
 

@@ -353,6 +353,7 @@
     "priority": "Microsoft.VSTS.Common.Priority",
     "points": "Microsoft.VSTS.Scheduling.Size",
     "blocked_reason": null,
+    "blocked_flag": "Microsoft.VSTS.CMMI.Blocked",
     "external_owner": null,
     "changed_date": "System.ChangedDate",
     "state_change_date": "Microsoft.VSTS.Common.StateChangeDate",

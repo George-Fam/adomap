@@ -23,6 +23,7 @@ const story = (id: number, points: number, done: boolean): HistoryItem => ({
   points,
   iteration: 'P\\Sprint 1',
   parent: null,
+  blocked_flag: false,
 });
 /** The sprint at the end of day `k` (0: its start): story 1 (3 pts) done on Fri, 2 (5 pts) added Sat and done Mon, 3 (8 pts) added Tue. */
 function at(k: number): HistoryItem[] {

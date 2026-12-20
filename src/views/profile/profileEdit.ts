@@ -67,6 +67,7 @@ export const OPTIONAL_FIELDS: readonly OptionalField[] = [
   'priority',
   'points',
   'blocked_reason',
+  'blocked_flag',
   'external_owner',
   'changed_date',
   'state_change_date',

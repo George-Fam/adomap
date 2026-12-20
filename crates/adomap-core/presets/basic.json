@@ -176,6 +176,7 @@
     "priority": "Microsoft.VSTS.Common.Priority",
     "points": "Microsoft.VSTS.Scheduling.Effort",
     "blocked_reason": null,
+    "blocked_flag": null,
     "external_owner": null,
     "changed_date": "System.ChangedDate",
     "state_change_date": "Microsoft.VSTS.Common.StateChangeDate",

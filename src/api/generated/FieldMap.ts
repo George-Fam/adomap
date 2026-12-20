@@ -10,6 +10,12 @@ export type FieldMap = { id: string, project: string, title: string, item_type: 
  */
 blocked_reason: string | null, 
 /**
+ * Yes/No field that marks an item blocked whatever its state, such as the stock processes'
+ * "Blocked" field. Detected when the server lists a field a preset names for it and the
+ * levels' types use it. Added in 0.7; older profiles read without it.
+ */
+blocked_flag: string | null, 
+/**
  * Owner outside the team (identity or text). Usually a custom field; never detected.
  */
 external_owner: string | null, 

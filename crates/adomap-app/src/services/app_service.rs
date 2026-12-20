@@ -1157,6 +1157,7 @@ mod tests {
                 profile: presets[0].clone(),
                 notes: vec![],
                 closest_preset: None,
+                custom_text_fields: vec![],
             })
         }
         async fn field_names(

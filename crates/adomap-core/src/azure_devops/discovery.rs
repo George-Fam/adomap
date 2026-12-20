@@ -13,7 +13,8 @@
 //!
 //! Type, state, field and link names come from the server or from the presets (data). The only
 //! literals are REST API vocabulary: state category names, the `Effort` and `Order` backlog
-//! field roles, the `dependency` topology, the `workItemLink` usage and the WIQL link type pseudo-field.
+//! field roles, the `dependency` topology, the `workItemLink` usage, the WIQL link type
+//! pseudo-field, the text field types and the stock field namespaces (to tell custom text fields).
 use std::collections::{BTreeMap, BTreeSet};
 
 use futures::{future, stream, StreamExt, TryStreamExt};
@@ -52,9 +53,54 @@ const WIQL_LINK_TYPE: &str = "System.Links.LinkType";
 /// the hosts read it on load to fill new optional fields of a saved profile
 /// (`profile_rules::fill_new_fields`).
 pub async fn field_names<T: Transport>(transport: &T) -> Result<BTreeSet<String>, AppError> {
+    Ok(list_fields(transport)
+        .await?
+        .into_iter()
+        .map(|f| f.reference_name)
+        .collect())
+}
+
+/// The project's fields with their type: one `GET wit/fields`.
+async fn list_fields<T: Transport>(transport: &T) -> Result<Vec<wire::Field>, AppError> {
     let list: wire::List<wire::Field> =
         get_json(transport, &Scope::Project, "wit/fields", &[]).await?;
-    Ok(list.value.into_iter().map(|f| f.reference_name).collect())
+    Ok(list.value)
+}
+
+/// Field types (`wit/fields` `type`, compared ignoring case) that hold free text.
+const TEXT_FIELD_TYPES: [&str; 3] = ["string", "plainText", "html"];
+/// Reference name namespaces of the fields the server and its stock processes define; any
+/// other field was added for the project (e.g. `Custom.`).
+const STOCK_FIELD_NAMESPACES: [&str; 2] = ["System.", "Microsoft."];
+
+/// The reference names of the custom text fields among `fields`, by display name: fields of a
+/// text type (`TEXT_FIELD_TYPES`) outside the stock namespaces (`STOCK_FIELD_NAMESPACES`).
+/// Decided from the field metadata only, never from a field's name.
+fn custom_text_fields(fields: &[wire::Field]) -> Vec<String> {
+    let mut found: Vec<&wire::Field> = fields
+        .iter()
+        .filter(|f| {
+            f.field_type
+                .as_deref()
+                .is_some_and(|t| TEXT_FIELD_TYPES.iter().any(|k| k.eq_ignore_ascii_case(t)))
+        })
+        .filter(|f| {
+            let r = f.reference_name.to_ascii_lowercase();
+            !STOCK_FIELD_NAMESPACES
+                .iter()
+                .any(|ns| r.starts_with(&ns.to_ascii_lowercase()))
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.reference_name.cmp(&b.reference_name))
+    });
+    found
+        .into_iter()
+        .map(|f| f.reference_name.clone())
+        .collect()
 }
 
 /// `now`: the host clock, Unix seconds, read once when the profile is built (core reads none:
@@ -68,7 +114,7 @@ pub async fn detect<T: Transport>(
     let mut notes = Notes::default();
 
     // Types first: required, and a wrong project fails here with the server's error.
-    let mut types = load_types(transport, &mut notes).await?;
+    let (mut types, type_fields) = load_types(transport, &mut notes).await?;
     let known: BTreeSet<String> = types.iter().map(|t| t.name.clone()).collect();
 
     let preset = closest_preset(presets, &known).ok_or_else(|| {
@@ -100,14 +146,17 @@ pub async fn detect<T: Transport>(
         ));
     }
 
-    let server_fields = match soft(field_names(transport)).await? {
-        Ok(names) => Some(names),
+    let (server_fields, custom_text) = match soft(list_fields(transport)).await? {
+        Ok(list) => (
+            Some(list.iter().map(|f| f.reference_name.clone()).collect()),
+            custom_text_fields(&list),
+        ),
         Err(e) => {
             notes.warn(&[NoteTarget::Fields], format!(
-                "Fields could not be listed ({}); points, priority and the optional date and rank fields are left unset.",
+                "Fields could not be listed ({}); points, priority, the blocked flag and the optional date and rank fields are left unset.",
                 e.message
             ));
-            None
+            (None, Vec::new())
         }
     };
 
@@ -239,12 +288,20 @@ pub async fn detect<T: Transport>(
             .and_then(|f| f.type_fields.get(name))
             .cloned()
     };
-    let fields = field_map(
+    let mut fields = field_map(
         preset,
         presets,
         server_fields.as_ref(),
         role(EFFORT_ROLE),
         role(ORDER_ROLE),
+        &mut notes,
+    );
+    fields.blocked_flag = blocked_flag(
+        preset,
+        presets,
+        server_fields.as_ref(),
+        &type_fields,
+        &levels,
         &mut notes,
     );
 
@@ -274,6 +331,7 @@ pub async fn detect<T: Transport>(
         },
         notes: notes.0,
         closest_preset: closest,
+        custom_text_fields: custom_text,
     })
 }
 
@@ -373,14 +431,19 @@ fn parse_category(s: &str) -> Option<StateCategory> {
     }
 }
 
-/// Enabled types with colours and states (per-type states endpoint when the list has none).
+/// The fields each type uses, by type name, for the types the list gave them for.
+type TypeFields = BTreeMap<String, BTreeSet<String>>;
+
+/// Enabled types with colours and states (per-type states endpoint when the list has none),
+/// and the fields of those the list gives fields for.
 async fn load_types<T: Transport>(
     transport: &T,
     notes: &mut Notes,
-) -> Result<Vec<TypeDef>, AppError> {
+) -> Result<(Vec<TypeDef>, TypeFields), AppError> {
     let list: wire::List<wire::WorkItemType> =
         get_json(transport, &Scope::Project, "wit/workitemtypes", &[]).await?;
     let mut types = Vec::new();
+    let mut type_fields = TypeFields::new();
     let mut unknown = BTreeSet::new();
     let mut disabled = 0;
     for wt in list.value {
@@ -423,6 +486,12 @@ async fn load_types<T: Transport>(
                 }
             })
             .collect();
+        if !wt.fields.is_empty() {
+            type_fields.insert(
+                wt.name.clone(),
+                wt.fields.into_iter().map(|f| f.reference_name).collect(),
+            );
+        }
         types.push(TypeDef {
             name: wt.name,
             color: wt.color.unwrap_or_default(),
@@ -447,7 +516,7 @@ async fn load_types<T: Transport>(
             "The server lists no enabled work item types for this project.",
         ));
     }
-    Ok(types)
+    Ok((types, type_fields))
 }
 
 /// The preset sharing the most type names with the server; the first one on a tie.
@@ -1220,6 +1289,71 @@ fn field_map(
         }
     }
     f
+}
+
+/// The Yes/No blocked field: the first reference name the presets give `blocked_flag` (the
+/// closest preset first) that the server lists and a type of the levels uses. When the type list
+/// gave no fields (older servers), the server's field list alone decides, with a note. `None`
+/// when the fields could not be listed: the warning about them says so.
+fn blocked_flag(
+    preset: &Profile,
+    presets: &[Profile],
+    server: Option<&BTreeSet<String>>,
+    type_fields: &TypeFields,
+    levels: &[Level],
+    notes: &mut Notes,
+) -> Option<String> {
+    let server = server?;
+    let mut listed: Vec<&String> = Vec::new();
+    for c in std::iter::once(preset)
+        .chain(presets)
+        .filter_map(|p| p.fields.blocked_flag.as_ref())
+        .filter(|c| server.contains(*c))
+    {
+        if !listed.contains(&c) {
+            listed.push(c);
+        }
+    }
+    let target = vec![field(OptionalField::BlockedFlag)];
+    let Some(first) = listed.first() else {
+        notes.not_detected(
+            NoteSeverity::Info,
+            target,
+            "No known Yes/No blocked field on the server; blocked items are told by their state only, unless one is set by hand.",
+        );
+        return None;
+    };
+    if type_fields.is_empty() {
+        notes.info(format!(
+            "Blocked flag field: {first} (the server did not say which types use it)."
+        ));
+        return Some((*first).clone());
+    }
+    let level_types: BTreeSet<&str> = levels
+        .iter()
+        .flat_map(|l| l.types.iter().map(String::as_str))
+        .collect();
+    let used = listed.iter().find(|c| {
+        type_fields
+            .iter()
+            .any(|(t, fs)| level_types.contains(t.as_str()) && fs.contains(**c))
+    });
+    match used {
+        Some(c) => {
+            notes.info(format!("Blocked flag field: {c}."));
+            Some((*c).clone())
+        }
+        None => {
+            notes.not_detected(
+                NoteSeverity::Info,
+                target,
+                format!(
+                    "The server has the Yes/No blocked field {first}, but no type of the levels uses it; it is left unset."
+                ),
+            );
+            None
+        }
+    }
 }
 
 // ---- Projects and teams of the collection ----------------------------------------------------
@@ -2127,5 +2261,114 @@ mod tests {
             "in use between items on the levels: Ex.Dep.Ahead (1)"
         ));
         assert!(!has_note(&d, NoteSeverity::Warning, "could not be counted"));
+    }
+
+    /// `with_backlog(base())` with a typed field list (the flag `flag` when set) and a types list
+    /// giving each type its fields from `type_fields`.
+    fn with_flag_fields(flag: Option<&str>, type_fields: &[(&str, &[&str])]) -> FakeTransport {
+        let system = presets::builtin().remove(0).fields;
+        let mut fields: Vec<Value> = [
+            system.id.as_str(),
+            &system.project,
+            &system.title,
+            TYPE_FIELD,
+            &system.state,
+            &system.iteration,
+            &system.tags,
+            &system.assignee,
+        ]
+        .iter()
+        .map(|r| json!({ "name": r, "referenceName": r, "type": "string" }))
+        .collect();
+        fields.extend([
+            json!({ "name": "Why it waits", "referenceName": "Ex.Reason", "type": "string" }),
+            json!({ "name": "Notes", "referenceName": "Ex.Notes", "type": "html" }),
+            json!({ "name": "Count", "referenceName": "Ex.Count", "type": "integer" }),
+            json!({ "name": "Stock text", "referenceName": "Microsoft.Ex.Text", "type": "plainText" }),
+            json!({ "name": "Untyped", "referenceName": "Ex.Untyped" }),
+        ]);
+        if let Some(f) = flag {
+            fields.push(json!({ "name": "Stuck", "referenceName": f, "type": "string" }));
+        }
+        let types: Vec<Value> = ["Alpha", "Beta", "Gamma", "Delta", "Leaf", "Loose"]
+            .iter()
+            .map(|t| {
+                let used: Vec<Value> = type_fields
+                    .iter()
+                    .filter(|(n, _)| n == t)
+                    .flat_map(|(_, fs)| fs.iter().map(|f| json!({ "referenceName": f })))
+                    .collect();
+                let states = [json!({ "name": "Open", "category": "Proposed" })];
+                json!({ "name": t, "states": states, "fields": used })
+            })
+            .collect();
+        with_backlog(base())
+            .with(Scope::Project, "wit/fields", Ok(json!({ "value": fields })))
+            .with(
+                Scope::Project,
+                "wit/workitemtypes",
+                Ok(json!({ "value": types })),
+            )
+    }
+
+    #[tokio::test]
+    async fn blocked_flag_when_listed_and_used_by_a_level_type() {
+        let mut presets = presets();
+        presets[1].fields.blocked_flag = Some("Ex.Blocked".into());
+        let flag = field(OptionalField::BlockedFlag);
+        let flag_note = |d: &Detection| {
+            d.notes
+                .iter()
+                .find(|n| n.targets == [flag])
+                .map(|n| (n.kind, n.message.clone()))
+        };
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+        // A type of the levels uses the field a preset names: set.
+        let t = with_flag_fields(Some("Ex.Blocked"), &[("Beta", &["Ex.Blocked"])]);
+        let d = detect(&t, &target(), &presets, || NOW).await.unwrap();
+        assert_eq!(d.profile.fields.blocked_flag.as_deref(), Some("Ex.Blocked"));
+        assert!(has_note(
+            &d,
+            NoteSeverity::Info,
+            "Blocked flag field: Ex.Blocked."
+        ));
+        // Custom text fields by display name (the synthetic type field is one); stock, non-text
+        // and untyped fields left out.
+        assert_eq!(
+            d.custom_text_fields,
+            names(&["Ex.Type", "Ex.Notes", "Ex.Blocked", "Ex.Reason"])
+        );
+
+        // Listed, but used only by a type outside the levels: unset, with a note.
+        let t = with_flag_fields(Some("Ex.Blocked"), &[("Loose", &["Ex.Blocked"])]);
+        let d = detect(&t, &target(), &presets, || NOW).await.unwrap();
+        assert_eq!(d.profile.fields.blocked_flag, None);
+        let (kind, message) = flag_note(&d).unwrap();
+        assert_eq!(kind, NoteKind::NotDetected);
+        assert!(
+            message.contains("no type of the levels uses it"),
+            "{message}"
+        );
+
+        // The types list gives no fields: the field list alone decides, and says so.
+        let t = with_flag_fields(Some("Ex.Blocked"), &[]);
+        let d = detect(&t, &target(), &presets, || NOW).await.unwrap();
+        assert_eq!(d.profile.fields.blocked_flag.as_deref(), Some("Ex.Blocked"));
+        assert!(has_note(
+            &d,
+            NoteSeverity::Info,
+            "did not say which types use it"
+        ));
+
+        // Not on the server: unset, with a note for the details only.
+        let t = with_flag_fields(None, &[("Beta", &["Ex.Other"])]);
+        let d = detect(&t, &target(), &presets, || NOW).await.unwrap();
+        assert_eq!(d.profile.fields.blocked_flag, None);
+        assert_eq!(flag_note(&d).unwrap().0, NoteKind::NotDetected);
+        assert_eq!(
+            d.custom_text_fields,
+            names(&["Ex.Type", "Ex.Notes", "Ex.Reason"])
+        );
     }
 }

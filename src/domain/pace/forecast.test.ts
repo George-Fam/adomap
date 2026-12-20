@@ -40,6 +40,7 @@ describe('forecastFrom', () => {
     points: 5,
     iteration: 'P',
     parent: null,
+    blocked_flag: false,
   };
   /** `counts[n]` stories at boundary n. */
   const answer = (counts: number[]): HistoryResult => ({

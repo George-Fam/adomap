@@ -48,6 +48,10 @@ pub struct HistoryItem {
     pub iteration: String,
     /// By the profile's parent link.
     pub parent: Option<u32>,
+    /// The profile's `blocked_flag` field said Yes at the instant (as `WorkItem::blocked_flag`).
+    /// `false` when the profile names no such field. Added in 0.7.
+    #[serde(default)]
+    pub blocked_flag: bool,
 }
 
 /// Everything the query matched at one instant.
@@ -92,6 +96,11 @@ pub struct HistoryPlan {
     pub future: Vec<String>,
 }
 
+/// The format of `HistoryCache`. A stored cache of another format is read as empty, so its
+/// instants are fetched again once. 2 (0.7): items carry `blocked_flag`; 0 is a cache written
+/// before the format was stored.
+pub const HISTORY_CACHE_FORMAT: u32 = 2;
+
 /// The past snapshots of one project, kept with its `cache::Cache` (desktop: in
 /// `cache/<project id>.json`; web extension: in memory for the page load, #57 may keep it
 /// longer). Not exported to the page.
@@ -99,10 +108,45 @@ pub struct HistoryPlan {
 /// Invalidation: it lives and dies with the project's cache, which every host drops when the
 /// profile, the overlay, the team or the connection changes (`AppService::save_profile`,
 /// `save_settings`; `Cache::is_for`). A refresh rewrites the cache: it keeps this part when the
-/// old cache `is_for` the same target. Only snapshots with `past == true` are stored.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+/// old cache `is_for` the same target. Only snapshots with `past == true` are stored. A cache
+/// of another `format` (`HISTORY_CACHE_FORMAT`) is read as empty.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "StoredHistoryCache")]
 pub struct HistoryCache {
+    /// Always `HISTORY_CACHE_FORMAT` once read or made.
+    pub format: u32,
     pub entries: Vec<HistoryCacheEntry>,
+}
+
+impl Default for HistoryCache {
+    fn default() -> Self {
+        Self {
+            format: HISTORY_CACHE_FORMAT,
+            entries: Vec::new(),
+        }
+    }
+}
+
+/// A `HistoryCache` as stored, before the format check.
+#[derive(Deserialize)]
+struct StoredHistoryCache {
+    #[serde(default)]
+    format: u32,
+    #[serde(default)]
+    entries: Vec<HistoryCacheEntry>,
+}
+
+impl From<StoredHistoryCache> for HistoryCache {
+    fn from(stored: StoredHistoryCache) -> Self {
+        if stored.format == HISTORY_CACHE_FORMAT {
+            Self {
+                format: HISTORY_CACHE_FORMAT,
+                entries: stored.entries,
+            }
+        } else {
+            Self::default()
+        }
+    }
 }
 
 /// One cached snapshot and the iteration filter it was fetched with (the cache key is
@@ -222,4 +266,47 @@ pub fn plan(request: &HistoryRequest, now: u64) -> Result<HistoryPlan, AppError>
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_history_cache_of_another_format_reads_as_empty() {
+        let snapshot = HistorySnapshot {
+            instant: "2026-04-14T00:00:00Z".into(),
+            past: true,
+            items: vec![HistoryItem {
+                id: 1,
+                title: "One".into(),
+                item_type: "Story".into(),
+                state: "Doing".into(),
+                state_category: StateCategory::InProgress,
+                points: Some(3.0),
+                iteration: r"P\S1".into(),
+                parent: None,
+                blocked_flag: true,
+            }],
+            predecessors: Vec::new(),
+            dependencies: Vec::new(),
+        };
+        let mut cache = HistoryCache::default();
+        cache.insert(None, snapshot.clone());
+        let text = serde_json::to_value(&cache).unwrap();
+        assert_eq!(text["format"], HISTORY_CACHE_FORMAT);
+        let back: HistoryCache = serde_json::from_value(text.clone()).unwrap();
+        assert_eq!(back.get(None, &snapshot.instant), Some(&snapshot));
+
+        // Written before 0.7: no format, items without the flag. Fetched again.
+        let mut old = text;
+        old.as_object_mut().unwrap().remove("format");
+        old["entries"][0]["snapshot"]["items"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("blocked_flag");
+        let old: HistoryCache = serde_json::from_value(old).unwrap();
+        assert_eq!(old, HistoryCache::default());
+        assert_eq!(old.get(None, &snapshot.instant), None);
+    }
 }

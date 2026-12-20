@@ -16,7 +16,15 @@ import { projectNames } from '../../domain/projects';
 import type { Store } from '../../state/store';
 import { banner, button, field, h, select, uid } from '../shared/dom';
 import '../../styles/profile.css';
-import { noteKind, reviewTarget, sortNotes, summaryLine, unsetRows, type Target } from './detectionNotes';
+import {
+  noteKind,
+  reasonSuggestions,
+  reviewTarget,
+  sortNotes,
+  summaryLine,
+  unsetRows,
+  type Target,
+} from './detectionNotes';
 import * as edit from './profileEdit';
 
 /** Who saved the shared profile last, and when (Unix seconds). */
@@ -38,6 +46,8 @@ export interface ProfileOptions {
 
 /** Longest author name shown; longer ones are cut. */
 const MAX_SAVED_BY = 100;
+/** Most custom text fields a "set by hand" row offers; the field's list has them all. */
+const MAX_ROW_SUGGESTIONS = 4;
 
 /** "Last saved by <name> on <date>", or null when unknown. */
 export function savedLine(info: SavedInfo | null | undefined): string | null {
@@ -55,6 +65,8 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   let notes: DetectionNote[] = [];
   /** The preset the last detection found closest, for the summary line. */
   let closestPreset: string | null = null;
+  /** The project's custom text fields from the last detection: blocked reason suggestions. */
+  let customText: string[] = [];
   let presets: Profile[] | null = null;
   let message: { kind: 'error' | 'info'; text: string } | null = null;
   let ioText = '';
@@ -180,6 +192,8 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     if (d) {
       notes = d.notes;
       closestPreset = (d.closest_preset as string | null | undefined) ?? null;
+      // Added in 0.7: a host without it suggests nothing.
+      customText = (d.custom_text_fields as string[] | undefined) ?? [];
       apply(d.profile);
       fresh = true;
     }
@@ -511,6 +525,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     ['priority', 'Priority', 'Microsoft.VSTS.Common.Priority'],
     ['points', 'Points', 'Microsoft.VSTS.Scheduling.StoryPoints'],
     ['blocked_reason', 'Blocked reason', 'Custom.BlockingReason'],
+    ['blocked_flag', 'Blocked flag (Yes/No)', 'Microsoft.VSTS.CMMI.Blocked'],
     ['external_owner', 'External owner', 'Custom.ExternalOwner'],
     ['changed_date', 'Changed date', 'System.ChangedDate'],
     ['state_change_date', 'State change date', 'Microsoft.VSTS.Common.StateChangeDate'],
@@ -522,11 +537,23 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   ];
 
   function fieldsSection(p: Profile): HTMLElement {
+    /** Suggestion lists of the inputs (not drawn). */
+    const lists: HTMLElement[] = [];
     const rows = optionalFields.flatMap(([key, label, example]) => {
       // Left empty on purpose: "Not used", and never filled from the server.
       const placeholder = (q: Profile) => (edit.isDeclined(q, key) ? 'Not used' : example);
       const input = h('input', { type: 'text', autocomplete: 'off', placeholder: placeholder(p), 'data-field': key });
       input.value = p.fields[key] ?? '';
+      // The blocked reason offers the project's custom text fields first (none is chosen for the user).
+      const suggested = key === 'blocked_reason' ? reasonSuggestions(p, customText) : [];
+      const list =
+        suggested.length > 0
+          ? h('datalist', { id: uid('fl') }, ...suggested.map((r) => h('option', { value: r })))
+          : null;
+      if (list) {
+        input.setAttribute('list', list.id);
+        lists.push(list);
+      }
       input.addEventListener('input', () => {
         apply(edit.setField(P(), key, input.value));
         input.placeholder = placeholder(P());
@@ -545,6 +572,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
         'Reference names, as on the server. Leave a field empty if the server does not have it or you do not use it: an emptied field is not filled from the server.',
       ),
       h('div', { class: 'kv' }, ...rows),
+      ...lists,
     );
   }
 
@@ -833,11 +861,27 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       });
       panel.append(h('div', { class: 'pn-block' }, h('h3', {}, 'Check'), list));
     }
-    const rows = unsetRows(p);
+    const rows = unsetRows(p, customText);
     if (rows.length > 0) {
       const list = h('ul', { class: 'pn-list' });
       for (const r of rows) {
         const text = h('span', { class: 'pn-text', id: uid('pn') }, r.label);
+        const suggested = r.suggestions ?? [];
+        if (suggested.length > 0 && r.target.field) {
+          // Offered, never chosen: a click sets the field, like typing it.
+          const key = r.target.field;
+          const picks = suggested.slice(0, MAX_ROW_SUGGESTIONS).map((ref) =>
+            button(
+              ref,
+              () => {
+                apply(edit.setField(P(), key, ref));
+                renderKeepingFocus();
+              },
+              'pn-pick',
+            ),
+          );
+          text.append(h('span', { class: 'pn-suggest' }, ' Custom text fields: ', ...picks));
+        }
         const set = button('Set', () => jump(r.target));
         set.setAttribute('aria-describedby', text.id);
         list.append(h('li', { class: 'pn-row pn-todo', 'data-row': r.id }, text, set));

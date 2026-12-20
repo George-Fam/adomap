@@ -167,6 +167,11 @@ pub struct FieldMap {
     /// Free-text reason an item is blocked. Usually a custom field; never detected.
     #[serde(default)]
     pub blocked_reason: Option<String>,
+    /// Yes/No field that marks an item blocked whatever its state, such as the stock processes'
+    /// "Blocked" field. Detected when the server lists a field a preset names for it and the
+    /// levels' types use it. Added in 0.7; older profiles read without it.
+    #[serde(default)]
+    pub blocked_flag: Option<String>,
     /// Owner outside the team (identity or text). Usually a custom field; never detected.
     #[serde(default)]
     pub external_owner: Option<String>,
@@ -203,6 +208,11 @@ pub struct Detection {
     /// fields and the parent link came from. `None` when no preset shares a type. Added in 0.6.
     #[serde(default)]
     pub closest_preset: Option<String>,
+    /// Reference names of the project's custom text fields (a text type, outside the `System.`
+    /// and `Microsoft.` namespaces), by display name: suggestions for the blocked reason field,
+    /// never chosen. Empty when the fields could not be listed. Added in 0.7.
+    #[serde(default)]
+    pub custom_text_fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -248,6 +258,7 @@ pub enum OptionalField {
     Priority,
     Points,
     BlockedReason,
+    BlockedFlag,
     ExternalOwner,
     ChangedDate,
     StateChangeDate,

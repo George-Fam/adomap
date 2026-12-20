@@ -22,6 +22,7 @@ const story = (id: number): HistoryItem => ({
   points: 3,
   iteration: 'Atlas\\Sprint 9',
   parent: null,
+  blocked_flag: false,
 });
 
 /** An answer with `counts[n]` items at the n-th instant of `instants`. */

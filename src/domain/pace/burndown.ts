@@ -90,9 +90,9 @@ function dayBoundaries(start: number | null, end: number | null): Date[] | null 
 
 /**
  * Open points of a snapshot by status, and each counted card's status. Done is the profile's
- * completed category. "Blocked or waiting" is a blocked state of the profile (as the Blockers view
- * and the Sprint view's Blocked tile count) plus the "ready" rule of the map: a direct predecessor
- * that is still open.
+ * completed category. "Blocked or waiting" is blocked by the profile (`isBlocked`: a blocked state
+ * or the blocked flag at the instant, as the Blockers view and the Sprint view's Blocked tile count)
+ * plus the "ready" rule of the map: a direct predecessor that is still open.
  */
 function classify(
   snap: HistorySnapshot,

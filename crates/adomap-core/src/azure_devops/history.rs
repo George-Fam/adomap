@@ -347,6 +347,7 @@ fn history_item(w: WorkItem) -> HistoryItem {
         points: w.points,
         iteration: w.iteration,
         parent: w.parent,
+        blocked_flag: w.blocked_flag,
     }
 }
 

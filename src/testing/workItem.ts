@@ -16,6 +16,7 @@ export function workItem(id: number, over: Partial<WorkItem> = {}): WorkItem {
     assignee: null,
     url: '',
     blocked_reason: null,
+    blocked_flag: false,
     external_owner: null,
     changed: null,
     state_changed: null,

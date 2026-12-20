@@ -20,4 +20,9 @@ iteration: string,
 /**
  * By the profile's parent link.
  */
-parent: number | null, };
+parent: number | null, 
+/**
+ * The profile's `blocked_flag` field said Yes at the instant (as `WorkItem::blocked_flag`).
+ * `false` when the profile names no such field. Added in 0.7.
+ */
+blocked_flag: boolean, };

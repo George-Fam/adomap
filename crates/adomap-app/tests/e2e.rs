@@ -136,6 +136,8 @@ fn check_detection(d: &Detection) {
     assert_eq!(p.fields.backlog_rank, field_ref(&sc, "Stack Rank"));
     assert_eq!(p.fields.blocked_reason, None);
     assert_eq!(p.fields.external_owner, None);
+    // The stock Yes/No Blocked field: listed and used by level types (`types` in the scenario).
+    assert_eq!(p.fields.blocked_flag, field_ref(&sc, "Blocked"));
     assert!(p.blocked_states.is_empty() && p.dependency_types.is_empty());
 
     // Of the dependency-topology pairs, only the one the items use: its forward end
@@ -340,6 +342,11 @@ fn check_snapshot_of(
             w.external_owner,
             opt(&f.external_owner, "externalOwner"),
             "{key}"
+        );
+        assert_eq!(
+            w.blocked_flag,
+            opt(&f.blocked_flag, "blocked").as_deref() == Some("Yes"),
+            "{key} blocked flag"
         );
         assert_eq!(w.changed, opt(&f.changed_date, "changedDate"), "{key}");
         assert_eq!(
@@ -1010,11 +1017,19 @@ async fn sprint_history_follows_the_revisions() {
         predecessor: ids["S34"],
         successor: ids["S33"],
     };
+    let flag = |day: usize, key: &str| item(day, key).map(|i| i.blocked_flag);
+    assert_eq!(flag(1, "S33"), Some(false));
     for day in 2..=3 {
         assert_eq!(state(day, "S33"), Some("Blocked"), "day {day}");
         assert_eq!(state(day, "S34"), Some("Blocked"), "day {day}");
+        // The Blocked field said Yes while blocked.
+        assert_eq!(
+            (flag(day, "S33"), flag(day, "S34")),
+            (Some(true), Some(true))
+        );
         assert!(at[day - 1].dependencies.contains(&blocker), "day {day}");
     }
+    assert_eq!(flag(4, "S33"), Some(false));
     assert_eq!(
         (state(4, "S33"), state(4, "S34")),
         (Some("Active"), Some("Completed"))

@@ -123,6 +123,7 @@ function history(req: HistoryRequest): Promise<HistoryResult> {
       points: it.points,
       iteration: it.iteration,
       parent: it.parent,
+      blocked_flag: it.blocked_flag,
     };
   };
   const stories = items.filter((it) => it.item_type === 'Story');

@@ -42,6 +42,7 @@ export function profile(name = 'Synthetic'): Profile {
       priority: null,
       points: null,
       blocked_reason: null,
+      blocked_flag: null,
       external_owner: null,
       changed_date: null,
       state_change_date: null,
