@@ -16,18 +16,18 @@ Signed Windows builds sign `adomap-cli.exe` too. To build from source, see [CONT
 
 ## What it reads
 
-`adomap-cli` reads the desktop app's settings, profiles, cache, keyring entry, TLS settings, and sign-in method from the app data directory (`io.github.adomap` under `$XDG_DATA_HOME` or `~/.local/share` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows).
+`adomap-cli` reads the desktop app's data directory (`io.github.adomap` under `$XDG_DATA_HOME` or `~/.local/share` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows) and OS keyring.
 
-- It never modifies the app's files or cache, so it is safe to run while the app is open.
-- With `--refresh` or `history`, it sends the same read-only requests as the app through the same allowlist. Fetched data is printed, not cached.
-- `snapshot` without `--refresh` reads only local files (no keyring, no network).
-- Only `adomap-cli login` and `adomap-cli logout` modify the OS keyring.
+- Never modifies the app's files or cache, so it is safe to run while the app is open.
+- `snapshot` without `--refresh` reads local files only (no keyring, no network).
+- With `--refresh` or `history`, it sends read-only requests through the same allowlist as the app; fetched data is printed, not cached.
+- Only `login` and `logout` modify the OS keyring.
 
 ### Shared profiles from the web extension
 
-When no local profile resolves for a project, `snapshot --refresh` and `history` read the team's shared profile from Azure DevOps extension data (`GET` requests under `{collection}/_apis/ExtensionManagement/InstalledExtensions/...` for `GeorgeFam.ado-map`, or `--extension <publisher>.<id>`). A local profile always wins over a shared one.
+When no local profile matches a project, `snapshot --refresh` and `history` read the shared profile from Azure DevOps extension data (`GeorgeFam.ado-map`, or `--extension <publisher>.<id>`). A local profile always wins.
 
-Token scopes for shared profiles (and for `--server` mode):
+Token scopes needed for shared profiles and `--server` mode:
 
 - **Work Items (Read)**: work items, queries, iterations, and project lookup.
 - **Extension Data (Read)**: shared profiles saved by the web extension.
@@ -79,9 +79,7 @@ One JSON object on stdout (shortened here):
 adomap-cli export --format json [snapshot options]
 ```
 
-`export --format json` prints the same JSON document as `snapshot`. Redirect stdout to a file to save it. The output never holds a token or credential.
-
-`export` outputs JSON only. For CSV, use **Export CSV** in the app or the MCP tool `export_table`.
+Prints the same JSON as `snapshot` (JSON only; never holds credentials). Redirect stdout to save to a file. For CSV, use **Export CSV** in the app or `export_table` in `adomap-mcp`.
 
 ## `adomap-cli history`
 
