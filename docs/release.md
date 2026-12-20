@@ -70,7 +70,7 @@ flowchart LR
 3. `build-windows` (2 jobs) and `build-other` (3 jobs): build that commit and upload the packages as workflow artifacts. The build steps are in `.github/workflows/build.yml`, which both call.
 4. `build-extension`: builds the web extension `.vsix` from that commit with `scripts/build-vsix.sh`. `sign-extension` then signs it (see [Extension signing](#extension-signing)).
 5. `attest`: creates the build attestation for the 12 packages.
-6. `release`: only if everything before passed. Checks that exactly the 12 expected files are there, that no file name came from two artifacts, and that the `.vsix` has the SHA-256 `sign-extension` output. Then it writes `SHA256SUMS` for them, then creates tag `vX.Y.Z` on the bump commit and publishes the release with generated notes.
+6. `release`: only if everything before passed. Its `needs` lists only `attest`, which waits for every build, plus the jobs whose outputs it reads (`prepare`, `sign-extension`): GitHub skips a job when a job it waits for, directly or through another, failed, but outputs are only readable from direct `needs`. Checks that exactly the 12 expected files are there, that no file name came from two artifacts, and that the `.vsix` has the SHA-256 `sign-extension` output. Then it writes `SHA256SUMS` for them, then creates tag `vX.Y.Z` on the bump commit and publishes the release with generated notes.
 7. `publish-marketplace`: only if `release` passed and the repository variable `MARKETPLACE_PUBLISH` is `true`. Uploads the released `.vsix` to the Marketplace (see [Marketplace](#marketplace)).
 8. `build-mcp` and `publish-npm`: the npm package `adomap-mcp` (see [npm](#npm)).
 
