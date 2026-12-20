@@ -7,7 +7,6 @@ import {
   burndownPlan,
   burndownSeries,
   burndownTotal as total,
-  MONTHS,
   type BurndownMini as Mini,
   type BurndownPoint as Point,
 } from '../../../domain/pace/burndown';
@@ -22,17 +21,19 @@ import {
   type ScopeCard,
   type ScopePoint,
 } from '../../../domain/pace/scope';
-import { usualFrom, usualPlan, usualSentence, type Usual } from '../../../domain/pace/usual';
+import { sprintStart, usualFrom, usualPlan, usualSentence, type Usual } from '../../../domain/pace/usual';
 import type { LegendItem } from '../../shared/chart/legend';
-import { axisBottom, axisLeft } from '../../shared/chart/axes';
+import { axisLeft } from '../../shared/chart/axes';
 import { mountChart, type ChartHandle, type Plot } from '../../shared/chart/frame';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
 import { drawLine, drawStackedArea, type Point as XY } from '../../shared/chart/marks';
 import { s } from '../../shared/chart/svg';
 import type { Tip } from '../../shared/chart/tooltip';
 import { h } from '../../shared/dom';
-import { daysControls, onWorkingOnlyChange, workingOnlyChoice } from './days';
+import { daysControls, drawDayAxis, onWorkingOnlyChange, workingOnlyChoice } from './days';
 import { onOverlaysChange, overlaysChoice, toggleOverlay, type Overlay } from './overlays';
+import { countsIn } from '../../../domain/pace/input';
+import { pointsElsewhere } from './points-note';
 import { paceInput, type PaceChart, type PaceChartView, type PaceContext } from './types';
 
 const READY = 'var(--s-proposed)';
@@ -51,8 +52,8 @@ const TIP_CARDS = 6;
 /** The per-day bars under the burndown: their height, and the gap above them (px). */
 const BARS = 72;
 const GAP = 22;
-/** The shade of a non-working day; `.burndown-off` in burndown.css uses the same. */
-const OFF = 'color-mix(in srgb, var(--muted) 22%, transparent)';
+/** The shade of a non-working day, as `.burndown-off` (burndown.css) fills it. */
+const OFF = 'var(--off-day)';
 
 /** A card title short enough for a tooltip row. */
 function clip(title: string): string {
@@ -69,10 +70,13 @@ export const burndown: PaceChart = {
   id: 'sprint-burndown',
   title: 'Sprint burndown',
   wide: true,
+  points: true,
   render(host, ctx) {
     const input = paceInput(ctx);
     const plan = burndownPlan(input);
     if ('note' in plan) return note(host, plan.note);
+    const off = pointsElsewhere(host, ctx);
+    if (off) return off;
     host.classList.add('burndown');
     let dead = false;
     let stop: (() => void) | null = null;
@@ -111,8 +115,9 @@ export const burndown: PaceChart = {
       );
       const controls = daysControls(calendar, switchable, only);
       const answers = past;
+      const base = sprintStart(plan, snaps, input.profile, countsIn(input));
       const usual = (points: readonly Point[]): Usual | null =>
-        answers ? usualFrom(input, sources, answers, points, only) : null;
+        answers ? usualFrom(input, sources, answers, points, only, base) : null;
       const overlays = new Set<Overlay>(ctx.headless?.overlays ?? overlaysChoice());
       chart = mountBurndown(host, ctx, plan, snaps, setDetail, { working, only, controls, usual, overlays });
       if (table) host.querySelector<HTMLButtonElement>('.chart-toggle[aria-controls]')?.click();
@@ -174,7 +179,8 @@ function mountBurndown(
   },
 ): ChartHandle {
   const fmt = formatNumber;
-  const points = burndownSeries(plan, snaps, ctx.view.profile, ctx.visible, view);
+  const counts = countsIn(paceInput(ctx));
+  const points = burndownSeries(plan, snaps, ctx.view.profile, counts, view);
   const usual = view.usual(points);
   const flow = perDayFlow(points);
   const flowAt = new Map(flow.map((d) => [d.x, d]));
@@ -192,7 +198,7 @@ function mountBurndown(
   const first = points[0];
   const start = first ? total(first) : 0;
   const ideal = (p: Point): number => start * p.ideal;
-  const scope = scopeSeries(plan, snaps, ctx.visible, points);
+  const scope = scopeSeries(plan, snaps, counts, points);
   const scopeOf = (p: Point): ScopePoint | undefined => scope[p.x];
   const scopeTotal = (p: Point): number => scopeOf(p)?.total ?? 0;
   const peak = Math.max(
@@ -201,13 +207,13 @@ function mountBurndown(
     ...reached.map(total),
     // A little room above the scope line, so it never runs along the top of the plot.
     ...(showScope ? reached.map((p) => scopeTotal(p) * 1.06) : []),
-    ...(band?.band.map((b) => start * b.median) ?? []),
+    ...(band?.band.map((b) => band.start * b.median) ?? []),
   );
   /** The usual sprint at a point, in this sprint's points. */
   const usualAt = (p: Point): { median: number; low: number; high: number } | null => {
     const b = found?.band[p.x];
     // To a tenth, as the table shows numbers, so a share of 27.98 points reads 28.
-    const r = (share: number): number => Math.round(start * share * 10) / 10;
+    const r = (share: number): number => Math.round((found?.start ?? start) * share * 10) / 10;
     return b ? { median: r(b.median), low: r(b.low), high: r(b.high) } : null;
   };
   let picked: number | null = null;
@@ -482,20 +488,7 @@ function mountBurndown(
         }
       }
       axisLeft(g, y, width, { unit: 'pts' });
-      const every = Math.max(1, Math.ceil(46 / Math.max(1, step)));
-      // Marks on the day boundaries (where the points are), each day's date in the middle of its column
-      // (where its bar is): a point is the end of the day to its left.
-      axisBottom(g, x, full, { tickValues: points.map((p) => p.x), format: () => '' });
-      for (const p of points) {
-        if (!p.day || (p.x - 1) % every !== 0) continue;
-        g.append(
-          s(
-            'text',
-            { class: 'chart-tick', x: x(p.x - 0.5), y: full + 18, 'text-anchor': 'middle' },
-            `${p.day.getDate()} ${MONTHS[p.day.getMonth()] ?? ''}`,
-          ),
-        );
-      }
+      drawDayAxis(g, x, full, points, step);
       const xs = reached.map((p) => x(p.x));
       const series = [
         { color: READY, values: reached.map((p) => p.remaining?.ready ?? 0) },

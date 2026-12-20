@@ -187,10 +187,20 @@ export function renderSprint(container: HTMLElement, ctx: ViewContext, actions: 
     };
     tile('Committed', com, 'sprint-tile-committed');
     for (const b of BUCKETS) tile(LABEL[b], sum[b], `sprint-tile-${b}`);
+    tiles.style.setProperty('--tiles', String(tiles.childElementCount));
     root.append(tiles);
 
     // Pace charts.
-    pace = renderPace(root, { view: ctx, sprint: cur, usePoints, visible, selectSprint: go, actions, history });
+    pace = renderPace(root, {
+      view: ctx,
+      sprint: cur,
+      usePoints,
+      visible,
+      selectSprint: go,
+      actions,
+      setCardLevel: (level) => actions.setCardLevel(level),
+      history,
+    });
 
     // Groups.
     const gsec = h('section', { class: 'sprint-section' });

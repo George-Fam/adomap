@@ -17,14 +17,19 @@
 .sprint-empty {
   color: var(--muted);
 }
+/* Tiles share the row in equal columns, each 8rem to 220 px wide: the row is at most as wide as
+   `--tiles` tiles of 220 px (set by the view), so on a very wide window they stop growing instead of
+   stretching across it; on a narrow one they wrap, every tile the width of the others. Not an
+   auto-fill grid with a 220 px maximum: it counts its columns at that maximum, so it would wrap a
+   tile while the row still had room for all of them at a smaller width. */
 .sprint-tiles {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
   gap: 0.5rem;
+  max-width: calc(var(--tiles, 7) * 220px + (var(--tiles, 7) - 1) * 0.5rem);
   margin-bottom: 1rem;
 }
 .sprint-tile {
-  min-width: 6.5rem;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--line);
   border-left-width: 4px;
@@ -214,13 +219,15 @@
   margin: 0.5rem 0 0;
   font-size: 0.8125rem;
 }
-.chart-bar-running {
-  fill: color-mix(in srgb, var(--s-completed) 25%, transparent);
+/* The running sprint's bar: a light fill and a dashed edge, both strong enough on a dark surface.
+   With `.chart-bar` in the selector: chart.css loads later and its `.chart-bar` has no stroke. */
+.chart-bar.chart-bar-running {
+  fill: color-mix(in srgb, var(--s-completed) 40%, transparent);
   stroke: var(--s-completed);
-  stroke-width: 1.5px;
-  stroke-dasharray: 4 3;
+  stroke-width: 2px;
+  stroke-dasharray: 5 3;
 }
-.chart-bar-selected {
+.chart-bar.chart-bar-selected {
   stroke: var(--fg);
   stroke-width: 2px;
 }
@@ -260,4 +267,14 @@
 }
 .chart-bar-label-on {
   fill: var(--accent-fg);
+}
+/* The points charts' switch to the level that has the story points. */
+.pace-switch {
+  margin-top: 0.4rem;
+}
+.pace-points {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg-alt);
 }

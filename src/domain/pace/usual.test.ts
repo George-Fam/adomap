@@ -97,6 +97,16 @@ describe('usualStatus', () => {
     expect(usualStatus(done, band, false)?.rest).toBe('at the end (usual: 0% left, this sprint: 20%)');
   });
 
+  it('measures the share left against the sprint start, not the first point', () => {
+    // The first working day starts with 28 open points, the sprint with 31.
+    const work = [pt(0, 28), pt(1, 24), pt(2, 20), pt(3, null), pt(4, null)];
+    const all = [pt(0, 31), pt(1, 28), pt(2, 24), pt(3, 20), pt(4, null)];
+    const low = [0, 0.25, 0.5, 0.75, 1].map((f) => ({ f, median: 0.5, low: 0.4, high: 0.6 }));
+    expect(usualStatus(work, low, true, 31)?.now).toBeCloseTo(20 / 31);
+    expect(usualStatus(all, low, false, 31)?.now).toBeCloseTo(20 / 31);
+    expect(usualStatus(work, low, true)?.now).toBeCloseTo(20 / 28);
+  });
+
   it('says nothing before the end of the first day or without points at the start', () => {
     expect(usualStatus([pt(0, 20), pt(1, null)], band, false)).toBeNull();
     expect(usualStatus([pt(0, 0), pt(1, 0)], band, false)).toBeNull();
@@ -104,7 +114,14 @@ describe('usualStatus', () => {
 });
 
 describe('usualPlan and usualFrom', () => {
-  const profile = { blocked_states: [], levels: [], fields: { points: 'Points' } } as unknown as Profile;
+  const profile = {
+    blocked_states: [],
+    levels: [
+      { name: 'Features', types: ['Feature'] },
+      { name: 'Stories', types: ['Story'] },
+    ],
+    fields: { points: 'Points' },
+  } as unknown as Profile;
   const DAY = 86_400_000;
   // Sprint k: two weeks from Monday 5 Jan 2026, Monday to Friday of the second week included.
   const start = (k: number): number => Date.parse('2026-01-05T00:00:00Z') + (k - 1) * 14 * DAY;
@@ -169,8 +186,8 @@ describe('usualPlan and usualFrom', () => {
     // The selected sprint's own axis: 11 points working days only (start + 10 days), 13 all days.
     const all = Array.from({ length: 13 }, (_, x) => pt(x, null));
     const work = Array.from({ length: 11 }, (_, x) => pt(x, null));
-    const a = usualFrom(input(3), sources, answers, all, false);
-    const w = usualFrom(input(3), sources, answers, work, true);
+    const a = usualFrom(input(3), sources, answers, all, false, 10);
+    const w = usualFrom(input(3), sources, answers, work, true, 10);
     if ('note' in a || 'note' in w) throw new Error('three sprints with history');
     // All days: closed at the end of day 5 of 12, so 5/12 elapsed; working days: 5 of 10.
     expect(a.curves[0]?.points.find((p) => p.share === 0)?.f).toBeCloseTo(5 / 12);
@@ -182,7 +199,7 @@ describe('usualPlan and usualFrom', () => {
   it('has a note instead of a band with fewer than two finished sprints with history', () => {
     const sources = usualPlan(input(3));
     const one = [answer(1, 4, sources[0]?.plan.request.instants ?? []), null];
-    expect(usualFrom(input(3), sources, one, [pt(0, 5), pt(1, 5)], false)).toEqual({
+    expect(usualFrom(input(3), sources, one, [pt(0, 5), pt(1, 5)], false, 5)).toEqual({
       note: 'No usual sprint: it needs 2 finished sprints with history; there is 1.',
     });
   });

@@ -3,6 +3,7 @@ import type { MapColumn } from '../../domain/mapModel';
 import { childrenIndex, isDone } from '../../domain/workspace';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
+import { s as svg } from '../shared/chart/svg';
 import { columnTiming, computeCard, type RoadmapCard } from './model';
 import { h } from '../shared/dom';
 import { shortDate } from '../shared/format';
@@ -22,6 +23,20 @@ interface Row {
   data: RoadmapCard;
   group: number;
   el: HTMLElement;
+}
+
+/** The blocked mark of a bar: a small stop sign in the app's critical colour, labelled for screen readers. */
+function blockedMark(): SVGSVGElement {
+  const mark = svg(
+    'svg',
+    { class: 'rm-blocked-icon', viewBox: '0 0 12 12', width: 12, height: 12, role: 'img', 'aria-label': 'blocked' },
+    svg('polygon', {
+      class: 'rm-blocked-sign',
+      points: '3.5,0.5 8.5,0.5 11.5,3.5 11.5,8.5 8.5,11.5 3.5,11.5 0.5,8.5 0.5,3.5',
+    }),
+    svg('rect', { class: 'rm-blocked-bar', x: 3, y: 5, width: 6, height: 2, rx: 0.5 }),
+  );
+  return mark;
 }
 
 export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions: ViewActions): ContentView {
@@ -84,7 +99,8 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
 
   // Header row.
   const head = h('div', { class: 'rm-row rm-headrow' });
-  head.append(h('div', { class: 'rm-label rm-headcell' }, 'Feature'));
+  // The label column lists the cards: named by their level, from the profile.
+  head.append(h('div', { class: 'rm-label rm-headcell' }, profile.levels[model.cardLevel]?.name ?? 'Cards'));
   cols.forEach((c, i) => {
     const cell = h('div', { class: `rm-headcell rm-${columnTiming(cols, i, asOf)}` });
     cell.append(h('div', { class: 'rm-colname' }, c.name));
@@ -151,7 +167,7 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
       b.setAttribute('aria-label', summary);
       b.append(h('span', { class: 'rm-fill' }));
       const marks = h('span', { class: 'rm-marks' });
-      if (d.blocked > 0) marks.append(h('span', { class: 'rm-mark rm-blocked' }, `⛔ ${d.blocked}`));
+      if (d.blocked > 0) marks.append(h('span', { class: 'rm-mark rm-blocked' }, blockedMark(), String(d.blocked)));
       if (d.openDeps > 0) marks.append(h('span', { class: 'rm-mark rm-dep' }, `⇄ ${d.openDeps}`));
       marks.append(h('span', { class: 'rm-pct' }, pctText));
       b.append(marks);

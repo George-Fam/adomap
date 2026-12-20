@@ -16,9 +16,9 @@
   fill: color-mix(in srgb, var(--fg) 5%, transparent);
   filter: none;
 }
-/* A non-working day: the same shade as OFF in burndown.ts. */
+/* A non-working day, on every day chart (burndown, its per-day bars, cumulative flow): `--off-day`. */
 .burndown-off {
-  fill: color-mix(in srgb, var(--muted) 22%, transparent);
+  fill: var(--off-day);
   pointer-events: none;
 }
 .burndown-calendar {

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { bandScale, barsLayout, dayTicks, labelEvery, linearScale, placeTip, truncate } from './layout';
+import {
+  bandScale,
+  barsLayout,
+  dayTicks,
+  labelEvery,
+  linearScale,
+  placeTip,
+  thinLabels,
+  timeTicks,
+  truncate,
+} from './layout';
 
 describe('barsLayout', () => {
   const keys = ['a', 'b'];
@@ -32,6 +42,37 @@ describe('ticks and labels', () => {
     expect(labelEvery(30, 70)).toBe(3);
     expect(labelEvery(100, 70)).toBe(1);
     expect(truncate('Sprint 12 long', 8)).toBe('Sprint …');
+  });
+});
+
+describe('time ticks', () => {
+  const day = (d: Date): string => `${d.getMonth() + 1}/${d.getDate()}`;
+
+  it('never puts two ticks on a day, and has one for a range within a day', () => {
+    const at = new Date(2026, 11, 7, 9);
+    // One item: a range of a few hours drawn 600 px wide.
+    expect(timeTicks(at, new Date(2026, 11, 7, 15), 600, 51)).toEqual([at]);
+    const week = timeTicks(new Date(2026, 11, 6, 12), new Date(2026, 11, 13, 12), 2000, 51).map(day);
+    expect(week).toEqual(['12/7', '12/8', '12/9', '12/10', '12/11', '12/12', '12/13']);
+  });
+
+  it('keeps an even step across a month end, wide enough for the labels', () => {
+    const ticks = timeTicks(new Date(2026, 9, 20), new Date(2026, 10, 20), 400, 51);
+    const gaps = ticks.slice(1).map((d, i) => Math.round((d.getTime() - (ticks[i] as Date).getTime()) / 86_400_000));
+    // 31 days on 400 px: about 13 px a day, so 51 px labels need 4 days: a step of 7.
+    expect(new Set(gaps)).toEqual(new Set([7]));
+    expect(ticks.map(day)).toEqual(['10/20', '10/27', '11/3', '11/10', '11/17']);
+    expect(dayTicks(new Date(2026, 9, 29), new Date(2026, 10, 4), 4).map(day)).toEqual([
+      '10/29',
+      '10/31',
+      '11/2',
+      '11/4',
+    ]);
+  });
+
+  it('thins labels that would overlap the one shown before', () => {
+    expect(thinLabels([0, 30, 60, 90], [40, 40, 40, 40])).toEqual([true, false, true, false]);
+    expect(thinLabels([0, 50, 100], [40, 40, 40])).toEqual([true, true, true]);
   });
 });
 

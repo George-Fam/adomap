@@ -1,5 +1,5 @@
 import type { ScaleBand, ScaleLinear, ScaleTime } from 'd3-scale';
-import { formatNumber, labelEvery, truncate } from './layout';
+import { formatNumber, labelEvery, thinLabels, timeTicks, truncate } from './layout';
 import { s } from './svg';
 
 type XScale = ScaleBand<string> | ScaleLinear<number, number> | ScaleTime<number, number>;
@@ -7,7 +7,7 @@ type XScale = ScaleBand<string> | ScaleLinear<number, number> | ScaleTime<number
 export interface AxisOptions {
   /** Tick label for a value. Default: numbers as `12` or `12.5`, dates as `3 Feb`. */
   format?: (value: number) => string;
-  /** About how many ticks on a continuous axis. */
+  /** About how many ticks on a linear axis. A time axis picks its own: days apart enough for their labels. */
   ticks?: number;
   /** Explicit tick values on a continuous axis (for example `dayTicks`). */
   tickValues?: readonly number[];
@@ -15,6 +15,8 @@ export interface AxisOptions {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const CHAR = 6.5;
+/** A date label ("30 Sep") with room around it, in px. */
+const DATE_LABEL = 6 * CHAR + 12;
 
 function dayLabel(v: number | Date): string {
   const d = new Date(v);
@@ -26,11 +28,9 @@ export function axisBottom(g: SVGElement, scale: XScale, height: number, opts: A
   const axis = s('g', { class: 'chart-axis chart-axis-x', transform: `translate(0,${height})` });
   const [x0, x1] = scale.range() as [number, number];
   axis.append(s('line', { class: 'chart-axis-line', x1: x0, x2: x1, y1: 0, y2: 0 }));
-  const tick = (cx: number, label: string): void => {
-    axis.append(
-      s('line', { class: 'chart-tick-mark', x1: cx, x2: cx, y1: 0, y2: 4 }),
-      s('text', { class: 'chart-tick', x: cx, y: 18, 'text-anchor': 'middle' }, label),
-    );
+  const tick = (cx: number, label: string | null): void => {
+    axis.append(s('line', { class: 'chart-tick-mark', x1: cx, x2: cx, y1: 0, y2: 4 }));
+    if (label) axis.append(s('text', { class: 'chart-tick', x: cx, y: 18, 'text-anchor': 'middle' }, label));
   };
   if ('bandwidth' in scale) {
     const keys = scale.domain();
@@ -41,9 +41,20 @@ export function axisBottom(g: SVGElement, scale: XScale, height: number, opts: A
       if (i % every === 0) tick((scale(k) ?? 0) + scale.bandwidth() / 2, truncate(k, max));
     });
   } else {
-    const values = opts.tickValues ?? scale.ticks(opts.ticks ?? 6).map(Number);
-    const fmt = opts.format ?? (scale.domain()[0] instanceof Date ? dayLabel : formatNumber);
-    for (const v of values) tick(scale(v), fmt(v));
+    const [d0, d1] = scale.domain();
+    const time = d0 instanceof Date && d1 instanceof Date;
+    const values =
+      opts.tickValues ??
+      (time ? timeTicks(d0, d1, Math.abs(x1 - x0), DATE_LABEL) : scale.ticks(opts.ticks ?? 6)).map(Number);
+    const fmt = opts.format ?? (time ? dayLabel : formatNumber);
+    // Labels that would overlap the one before are left out (their tick marks stay).
+    const labels = values.map(fmt);
+    const xs = values.map((v) => scale(v));
+    const shown = thinLabels(
+      xs,
+      labels.map((l) => l.length * CHAR),
+    );
+    values.forEach((_, i) => tick(xs[i] ?? 0, shown[i] ? (labels[i] ?? '') : null));
   }
   g.append(axis);
 }

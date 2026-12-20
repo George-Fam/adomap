@@ -19,13 +19,14 @@ import { formatNumber, linearScale, timeScale } from '../../shared/chart/layout'
 import { drawArea, drawDots, drawLine, drawVRule } from '../../shared/chart/marks';
 import { s } from '../../shared/chart/svg';
 import type { Tip } from '../../shared/chart/tooltip';
+import { pointsElsewhere } from './points-note';
 import { paceInput, type PaceChart, type PaceChartView, type PaceContext } from './types';
 
 /** Past this many forecast sprints the median line has no per-sprint markers. */
 const MAX_MARKED = 16;
 
 const REMAINING = 'var(--accent)';
-const FORECAST = 'var(--s-resolved)';
+const FORECAST = 'var(--forecast)';
 const RULE = 'var(--muted)';
 
 function note(host: HTMLElement, text: string): PaceChartView {
@@ -116,7 +117,7 @@ function render(host: HTMLElement, ctx: PaceContext, d: Drawn): ChartHandle {
       const top = Math.max(1, ...points.map((p) => p.remaining), ...(sim?.bands.map((b) => b.high) ?? []));
       const y = linearScale(top, height);
       axisLeft(g, y, width, { unit: 'pts' });
-      axisBottom(g, x, height, { ticks: Math.max(2, Math.floor(width / 90)) });
+      axisBottom(g, x, height);
 
       // History: area and line through the boundaries.
       const xy = points.map((p) => ({ x: x(p.b.at), y: y(p.remaining) }));
@@ -210,11 +211,14 @@ function render(host: HTMLElement, ctx: PaceContext, d: Drawn): ChartHandle {
 export const forecast: PaceChart = {
   id: 'forecast',
   title: 'Full burndown and forecast',
+  points: true,
   render(host, ctx) {
     const input = paceInput(ctx);
     const plan = forecastPlan(input);
     const why = forecastPrecheck(input, plan);
     if (why) return note(host, why);
+    const off = pointsElsewhere(host, ctx);
+    if (off) return off;
     const loading = h('p', { class: 'sprint-muted pace-note' }, 'Loading the backlog history…');
     host.append(loading);
     let view: { destroy(): void } | null = null;

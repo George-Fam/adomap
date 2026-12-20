@@ -2,7 +2,7 @@
  * Scope change on the sprint burndown (Pace panel, #104): the sprint's total story points at each
  * point of the burndown's axis, and what changed it since the point before. No DOM.
  *
- * The total counts every card of the sprint that `visible` shows, completed or not, removed cards
+ * The total counts every card of the sprint that `counts` keeps (`countsIn`: the card level, the filters), completed or not, removed cards
  * left out (as the burndown and the cumulative flow do). It moves for three reasons, kept apart:
  * - added: a card joined the sprint (moved in, or created in it), with the points it has then;
  * - removed: a card left it (moved out of the sprint, or set to a removed state), with the points it
@@ -13,7 +13,7 @@
  */
 import type { HistoryItem } from '../../api/generated/HistoryItem';
 import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
-import { canonical, type BurndownPoint } from './burndown';
+import { canonical, type BurndownPoint, type Counts } from './burndown';
 
 /** A card that changed the scope. */
 export interface ScopeCard {
@@ -47,10 +47,10 @@ export function scopeChanged(p: ScopePoint): boolean {
   return p.added.length > 0 || p.removed.length > 0 || p.reestimated.length > 0;
 }
 
-/** The cards a snapshot counts in the scope: shown by `visible`, not removed. */
-function counted(snap: HistorySnapshot, visible: (id: number) => boolean): Map<number, HistoryItem> {
+/** The cards a snapshot counts in the scope: kept by `counts`, not removed. */
+function counted(snap: HistorySnapshot, counts: Counts): Map<number, HistoryItem> {
   const out = new Map<number, HistoryItem>();
-  for (const it of snap.items) if (it.state_category !== 'removed' && visible(it.id)) out.set(it.id, it);
+  for (const it of snap.items) if (it.state_category !== 'removed' && counts(it)) out.set(it.id, it);
   return out;
 }
 
@@ -58,10 +58,10 @@ function counted(snap: HistorySnapshot, visible: (id: number) => boolean): Map<n
 export function scopeChanges(
   prev: HistorySnapshot,
   now: HistorySnapshot,
-  visible: (id: number) => boolean,
+  counts: Counts,
 ): Pick<ScopePoint, 'added' | 'removed' | 'reestimated'> {
-  const before = counted(prev, visible);
-  const after = counted(now, visible);
+  const before = counted(prev, counts);
+  const after = counted(now, counts);
   const inNow = new Map(now.items.map((i) => [i.id, i]));
   const added: ScopeCard[] = [];
   const removed: ScopeCard[] = [];
@@ -90,7 +90,7 @@ export function scopeChanges(
 export function scopeSeries(
   plan: { bounds: readonly Date[]; nowInstant: string },
   snaps: readonly HistorySnapshot[],
-  visible: (id: number) => boolean,
+  counts: Counts,
   points: readonly Pick<BurndownPoint, 'x' | 'boundary' | 'sofar'>[],
 ): ScopePoint[] {
   const bySnap = new Map(snaps.map((x) => [x.instant, x]));
@@ -101,9 +101,9 @@ export function scopeSeries(
   let prev: HistorySnapshot | undefined;
   return points.map((p, k) => {
     const snap = snapOf(p);
-    const total = snap ? [...counted(snap, visible).values()].reduce((a, it) => a + (it.points ?? 0), 0) : null;
+    const total = snap ? [...counted(snap, counts).values()].reduce((a, it) => a + (it.points ?? 0), 0) : null;
     const change =
-      k > 0 && prev && snap ? scopeChanges(prev, snap, visible) : { added: [], removed: [], reestimated: [] };
+      k > 0 && prev && snap ? scopeChanges(prev, snap, counts) : { added: [], removed: [], reestimated: [] };
     prev = snap;
     return { x: p.x, total, ...change };
   });

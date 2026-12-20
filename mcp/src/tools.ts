@@ -11,16 +11,27 @@ import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../..
 import { criticalPath } from '../../src/domain/pace/criticalPath';
 import { busiestDay, perDayFlow } from '../../src/domain/pace/perDay';
 import { scopeSentence, scopeSeries, scopeSums, type ScopeCard } from '../../src/domain/pace/scope';
-import { USUAL_TOLERANCE, usualFrom, usualPlan, usualSentence, type Usual } from '../../src/domain/pace/usual';
 import {
-  agingLimit,
+  USUAL_TOLERANCE,
+  sprintStart,
+  usualFrom,
+  usualPlan,
+  usualSentence,
+  type Usual,
+} from '../../src/domain/pace/usual';
+import {
   CYCLE_PERCENT,
   CYCLE_WINDOW,
-  cycleData,
+  MIN_FINISHED,
+  OUTLIER_FACTOR,
+  TREND_TOLERANCE,
   cycleUnit,
-  medianCycleTime,
   missingFields,
+  timeToFinish,
+  timeToFinishSentence,
+  type FinishedItem,
 } from '../../src/domain/pace/cycleTime';
+import { plural } from '../../src/domain/pace/stats';
 import {
   forecastEnd,
   forecastFrom,
@@ -31,7 +42,8 @@ import {
   lastDay,
   SEED,
 } from '../../src/domain/pace/forecast';
-import type { PaceInput } from '../../src/domain/pace/input';
+import { countsIn, type PaceInput } from '../../src/domain/pace/input';
+import { pointsLevel } from '../../src/domain/pace/points';
 import { velocityData, VELOCITY_SPRINTS } from '../../src/domain/pace/velocity';
 import { currentIndex, isFinished } from '../../src/domain/sprints';
 import {
@@ -69,7 +81,7 @@ import { burndown } from '../../src/views/sprint/pace/burndown';
 import type { Overlay } from '../../src/views/sprint/pace/overlays';
 import { cumulativeFlow } from '../../src/views/sprint/pace/cumulative-flow';
 import { criticalPath as criticalPathChart } from '../../src/views/sprint/pace/critical-path';
-import { aging, cycleTime } from '../../src/views/sprint/pace/cycle-time';
+import { cycleCard } from './cycle-card';
 import { forecast as forecastChart } from '../../src/views/sprint/pace/forecast';
 import type { PaceChart, PaceContext } from '../../src/views/sprint/pace/types';
 import { velocity } from '../../src/views/sprint/pace/velocity';
@@ -876,6 +888,16 @@ function paceOf(ctx: Context, sprint: number): PaceInput {
   };
 }
 
+/**
+ * The Pace panel's note when the card level has no story points and another level has: the points
+ * tools answer it instead of zeros, naming the `card_level` to ask with. Null otherwise.
+ */
+function pointsOff(ctx: Context): string | null {
+  const at = pointsLevel(ctx.doc.profile, ctx.model, ctx.byId.values());
+  if (at.kind === 'here') return null;
+  return `${at.note} Ask with card_level "${ctx.doc.profile.levels[at.level]?.name ?? ''}".`;
+}
+
 /** The sprint asked for (or the default), as the pace input; a ToolError without iterations. */
 function paceArg(ctx: Context, args: Args): PaceInput {
   const sprint = pickSprint(ctx, args);
@@ -960,9 +982,12 @@ const getSprintBurndown: Tool = {
     const input = paceArg(ctx, args);
     const plan = burndownPlan(input);
     if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
+    const off = pointsOff(ctx);
+    if (off) return { sprint: sprintOf(input), note: off, summary: off };
     const history = await env.history(plan.request);
     const days = burndownDays(input.calendar, plan.bounds, mode === 'working');
-    const points = burndownSeries(plan, history.snapshots, input.profile, input.visible, days);
+    const counts = countsIn(input);
+    const points = burndownSeries(plan, history.snapshots, input.profile, counts, days);
     const start = points[0] ? burndownTotal(points[0]) : 0;
     // The usual sprint: each finished sprint's own burndown request, as the chart sends them.
     const sources = usualPlan(input);
@@ -974,9 +999,16 @@ const getSprintBurndown: Tool = {
         ),
       ),
     );
-    const usual = usualFrom(input, sources, past, points, days.only);
+    const usual = usualFrom(
+      input,
+      sources,
+      past,
+      points,
+      days.only,
+      sprintStart(plan, history.snapshots, input.profile, counts),
+    );
     const flow = perDayFlow(points);
-    const scope = scopeSeries(plan, history.snapshots, input.visible, points);
+    const scope = scopeSeries(plan, history.snapshots, counts, points);
     const scopeLine = scopeSentence(scope);
     const busiest = busiestDay(flow);
     const addedTotal = flow.reduce((a, d) => a + (d.added ?? 0), 0);
@@ -1017,7 +1049,7 @@ const getSprintBurndown: Tool = {
           ...(ev && ev.blocked.length > 0 ? { became_blocked_or_waiting: ids(ev.blocked) } : {}),
         };
       }),
-      usual: usualOut(usual, points, start),
+      usual: usualOut(usual, points, 'note' in usual ? start : usual.start),
       scope: scope.map((sp) => {
         const p = points[sp.x];
         const d = scopeSums(sp);
@@ -1132,9 +1164,11 @@ const getCumulativeFlow: Tool = {
     const input = paceArg(ctx, args);
     const plan = burndownPlan(input);
     if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
+    const off = pointsOff(ctx);
+    if (off) return { sprint: sprintOf(input), note: off, summary: off };
     const history = await env.history(plan.request);
     const days = burndownDays(input.calendar, plan.bounds, mode === 'working');
-    const points = cumulativeFlowSeries(plan, history.snapshots, input.visible, days);
+    const points = cumulativeFlowSeries(plan, history.snapshots, countsIn(input), days);
     const reached = points.filter((p) => p.flow !== null);
     const first = reached[0]?.flow;
     const last = reached.at(-1);
@@ -1206,6 +1240,8 @@ const getVelocity: Tool = {
   run(ctx, args) {
     const last = int(args, 'last', VELOCITY_SPRINTS, 1, 50);
     const input = paceArg(ctx, args);
+    const off = input.usePoints ? pointsOff(ctx) : null;
+    if (off) return { selected_sprint: input.model.columns[input.sprint]?.name ?? null, note: off, summary: off };
     const { entries, average } = velocityData(input, last);
     const unit = input.usePoints ? 'points' : 'items';
     const running = entries.find((e) => e.running);
@@ -1237,6 +1273,8 @@ const getForecast: Tool = {
     const plan = forecastPlan(input);
     const why = forecastPrecheck(input, plan);
     if (why) return { note: why, summary: why };
+    const off = pointsOff(ctx);
+    if (off) return { note: off, summary: off };
     const history = await env.history({ instants: plan.boundaries.map((b) => b.instant), iteration: null });
     const d = forecastFrom(input, plan, history);
     if ('note' in d) return { note: d.note, summary: d.note };
@@ -1286,12 +1324,14 @@ const getForecast: Tool = {
 const getCycleTime: Tool = {
   name: 'get_cycle_time',
   description:
-    `Cycle time and aging work in progress as in the Pace panel: finished items of the last ${CYCLE_WINDOW} sprints ` +
-    `with their cycle time (activated to closed), its ${CYCLE_PERCENT}th percentile and median, and the items in ` +
-    'progress with their age, flagged when above that percentile. In working days with a team calendar, else in ' +
-    `days. ${REFRESH_NOTE}`,
+    `Cycle time (time to finish): finished items of the last ${CYCLE_WINDOW} sprints with their cycle time ` +
+    `(activated to closed), its ${CYCLE_PERCENT}th percentile and median (with ${MIN_FINISHED} finished items or more); ` +
+    `the trend: the ${CYCLE_PERCENT}th percentile against the ${CYCLE_WINDOW} sprints before (about the same within ` +
+    `${TREND_TOLERANCE * 100}% or a day, else faster or slower); and the outliers: items over ${OUTLIER_FACTOR} times the ` +
+    `${CYCLE_PERCENT}th percentile. In working days with a team calendar, else in days. The critical path estimates with the median. The image is a summary card (the app has no cycle time view). ` +
+    REFRESH_NOTE,
   inputSchema: paceSchema({ limit: limitProp('items per list', 50) }),
-  charts: (ctx, args) => ({ charts: [cycleTime, aging], input: paceArg(ctx, args), workingOnly: false }),
+  charts: (ctx, args) => ({ charts: [cycleCard], input: paceArg(ctx, args), workingOnly: false }),
   run(ctx, args) {
     const limit = int(args, 'limit', 50);
     const input = paceArg(ctx, args);
@@ -1299,53 +1339,58 @@ const getCycleTime: Tool = {
     const missing = missingFields(input.profile, false);
     if (missing.length > 0) {
       const off = `Needs ${missing.join(' and ')} in the profile.`;
-      return { unit, cycle_time: { off }, aging: { off }, summary: off };
+      return { unit, cycle_time: { off }, summary: off };
     }
-    const data = cycleData(input);
     const noClosed = missingFields(input.profile, true).length > 0;
-    const limitDays = agingLimit(input.profile, data);
-    const median = medianCycleTime(input);
-    const over = data.aging.filter((a) => limitDays !== null && a.days > limitDays);
+    if (noClosed) {
+      const off = 'Needs a closed date field in the profile.';
+      return {
+        unit,
+        window: { sprints: CYCLE_WINDOW },
+        percentile: CYCLE_PERCENT,
+        cycle_time: { off },
+        summary: off,
+      };
+    }
+    const t = timeToFinish(input);
     const finished = capped(
-      [...data.finished].sort((a, b) => b.closed - a.closed),
+      [...t.finished].sort((a, b) => b.closed - a.closed),
       limit,
     );
-    const aging = capped(
-      [...data.aging].sort((a, b) => b.days - a.days),
-      limit,
-    );
-    const p = data.p === null || noClosed ? null : round1(data.p);
+    const item = (f: FinishedItem): object => ({ ...brief(f.item), closed: localDay(f.closed), days: round1(f.days) });
+    const outliers = capped(t.outliers, limit);
     return {
       unit,
-      window: { from: data.from, to: data.to, sprints: CYCLE_WINDOW },
+      window: { from: t.from, to: t.to, sprints: CYCLE_WINDOW },
       percentile: CYCLE_PERCENT,
-      cycle_time: noClosed
-        ? { off: 'Needs a closed date field in the profile.' }
-        : {
-            count: data.finished.length,
-            percentile_days: p,
-            median_days: median && round1(median.days),
-            items: finished.items.map((f) => ({ ...brief(f.item), closed: localDay(f.closed), days: round1(f.days) })),
-            more: finished.more,
-            skipped_without_dates: data.skippedFinished,
-          },
-      aging: {
-        count: data.aging.length,
-        above_percentile: over.length,
-        items: aging.items.map((a) => ({
-          ...brief(a.item),
-          days: round1(a.days),
-          ...(limitDays !== null && a.days > limitDays ? { above_percentile: true } : {}),
-        })),
-        more: aging.more,
-        skipped_without_dates: data.skippedAging,
+      cycle_time: {
+        count: t.finished.length,
+        min_count: MIN_FINISHED,
+        percentile_days: t.p === null ? null : round1(t.p),
+        median_days: t.median === null ? null : round1(t.median),
+        items: finished.items.map(item),
+        more: finished.more,
+        skipped_without_dates: t.skippedFinished,
+      },
+      trend: t.trend && {
+        direction: t.trend.direction,
+        before: {
+          from: t.trend.from,
+          to: t.trend.to,
+          sprints: t.trend.sprints,
+          percentile_days: round1(t.trend.before),
+        },
+        percentile_days: round1(t.trend.now),
+        rule: `about the same within ${TREND_TOLERANCE * 100}% of before or 1 day, whichever is more`,
+      },
+      outliers: {
+        rule: `over ${OUTLIER_FACTOR} times the ${CYCLE_PERCENT}th percentile`,
+        items: outliers.items.map(item),
+        more: outliers.more,
       },
       summary:
-        (noClosed ? '' : `${data.finished.length} finished items from ${data.from} to ${data.to}`) +
-        (p === null ? '' : `, ${CYCLE_PERCENT}th percentile ${p} ${unit}`) +
-        (median && !noClosed ? `, median ${round1(median.days)}` : '') +
-        `${noClosed ? '' : '; '}${data.aging.length} in progress` +
-        (limitDays === null ? '.' : `, ${over.length} above the percentile.`),
+        `${plural(t.finished.length, 'finished item')} from ${t.from} to ${t.to}. ` +
+        timeToFinishSentence(t, cycleUnit(input.calendar)),
     };
   },
 };

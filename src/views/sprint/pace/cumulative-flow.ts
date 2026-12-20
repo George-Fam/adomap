@@ -2,7 +2,7 @@ import { scaleLinear } from 'd3-scale';
 import '../../../styles/burndown.css';
 import { isAppError } from '../../../api/client';
 import type { HistorySnapshot } from '../../../api/generated/HistorySnapshot';
-import { burndownDays, burndownPlan, MONTHS } from '../../../domain/pace/burndown';
+import { burndownDays, burndownPlan } from '../../../domain/pace/burndown';
 import {
   cumulativeFlowSeries,
   FLOW_CATEGORIES,
@@ -10,13 +10,15 @@ import {
   type FlowCategory,
   type FlowPoint,
 } from '../../../domain/pace/cumulativeFlow';
-import { axisBottom, axisLeft } from '../../shared/chart/axes';
+import { axisLeft } from '../../shared/chart/axes';
 import { mountChart, type ChartHandle } from '../../shared/chart/frame';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
 import { drawLine, drawStackedArea, type Point as XY } from '../../shared/chart/marks';
 import { s } from '../../shared/chart/svg';
 import { h } from '../../shared/dom';
-import { daysControls, onWorkingOnlyChange, workingOnlyChoice } from './days';
+import { daysControls, drawDayAxis, onWorkingOnlyChange, workingOnlyChoice } from './days';
+import { countsIn } from '../../../domain/pace/input';
+import { pointsElsewhere } from './points-note';
 import { paceInput, type PaceChart, type PaceContext } from './types';
 
 /** What each category is called, and its colour (the state colours the rest of the app uses). */
@@ -26,8 +28,8 @@ const LAYERS: Record<FlowCategory, { label: string; color: string }> = {
   in_progress: { label: 'In progress', color: 'var(--s-in_progress)' },
   proposed: { label: 'Not started', color: 'var(--s-proposed)' },
 };
-/** The shade of a non-working day; `.burndown-off` in burndown.css uses the same. */
-const OFF = 'color-mix(in srgb, var(--muted) 22%, transparent)';
+/** The shade of a non-working day, as `.burndown-off` (burndown.css) fills it. */
+const OFF = 'var(--off-day)';
 
 /**
  * Story points per state category and day over the sprint, stacked, "completed" at the bottom. The
@@ -38,6 +40,7 @@ export const cumulativeFlow: PaceChart = {
   id: 'cumulative-flow',
   title: 'Cumulative flow',
   wide: true,
+  points: true,
   render(host, ctx) {
     const plan = burndownPlan(paceInput(ctx));
     if ('note' in plan) {
@@ -45,6 +48,8 @@ export const cumulativeFlow: PaceChart = {
       host.append(p);
       return { destroy: () => p.remove() };
     }
+    const off = pointsElsewhere(host, ctx);
+    if (off) return off;
     host.classList.add('burndown');
     let dead = false;
     let stop: (() => void) | null = null;
@@ -106,7 +111,7 @@ function mountFlow(
   view: { working: readonly boolean[]; only: boolean; controls: readonly HTMLElement[] },
 ): ChartHandle {
   const fmt = formatNumber;
-  const points = cumulativeFlowSeries(plan, snaps, ctx.visible, view);
+  const points = cumulativeFlowSeries(plan, snaps, countsIn(paceInput(ctx)), view);
   const last = points.length - 1;
   const offDays = view.working.filter((w) => !w).length;
   const shaded = !view.only && offDays > 0 && offDays < view.working.length;
@@ -157,14 +162,7 @@ function mountFlow(
         }
       }
       axisLeft(g, y, width, { unit: 'pts' });
-      const every = Math.max(1, Math.ceil(46 / Math.max(1, step)));
-      axisBottom(g, x, height, {
-        tickValues: points.filter((p) => p.x % every === 0 || p.x === last).map((p) => p.x),
-        format: (v) => {
-          const day = points[v]?.day;
-          return day ? `${day.getDate()} ${MONTHS[day.getMonth()] ?? ''}` : 'Start';
-        },
-      });
+      drawDayAxis(g, x, height, points, step);
       const xs = reached.map((p) => x(p.x));
       const series = layers.map((c) => ({
         color: LAYERS[c].color,

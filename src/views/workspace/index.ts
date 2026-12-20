@@ -107,6 +107,9 @@ export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Wo
     select: (id) => select(id),
     openItem: (id) => void store.openItem(id),
     loadHistory: (request) => store.history(request),
+    setCardLevel: (level) => {
+      if (ctx && level >= ctx.model.groupLevel) setLevels(ctx.model.groupLevel, level);
+    },
     toggleGroup: (key) => {
       if (collapsed.has(key)) collapsed.delete(key);
       else collapsed.add(key);

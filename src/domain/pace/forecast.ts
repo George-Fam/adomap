@@ -5,7 +5,7 @@
 import type { HistoryResult } from '../../api/generated/HistoryResult';
 import { columnEnd, columnStart, currentIndex, time } from '../sprints';
 import { velocities, type Velocity } from '../sprintReview';
-import type { PaceInput } from './input';
+import { countsIn, type PaceInput } from './input';
 import { futureSprints, simulate, type FutureSprint, type Simulation } from './monteCarlo';
 import { formatNumber } from './stats';
 import { MONTHS } from './burndown';
@@ -115,8 +115,7 @@ function isFiltered(input: PaceInput): boolean {
  * those the Sprint view's filters show.
  */
 function remainingAt(input: PaceInput, result: HistoryResult, boundaries: Boundary[]): Forecast['points'] | null {
-  const { model, profile } = input;
-  const types = new Set(profile.levels[model.cardLevel]?.types ?? []);
+  const counts = countsIn(input);
   const byInstant = new Map(result.snapshots.map((snap) => [snap.instant, snap]));
   let pointed = false;
   const out: Forecast['points'] = [];
@@ -125,7 +124,7 @@ function remainingAt(input: PaceInput, result: HistoryResult, boundaries: Bounda
     if (!snap) continue;
     let remaining = 0;
     for (const it of snap.items) {
-      if (!types.has(it.item_type) || it.points === null || !input.visible(it.id)) continue;
+      if (it.points === null || !counts(it)) continue;
       pointed = true;
       if (it.state_category !== 'completed' && it.state_category !== 'removed') remaining += it.points;
     }

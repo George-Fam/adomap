@@ -16,7 +16,12 @@
   --current: rgba(11, 107, 203, 0.08);
   --crit: #c0392b;
   --behind: #b8700a;
-  --late: #7aa63a;
+  /* Done after the sprint ended: the warning family (amber), never the green of done. */
+  --late: #c99a10;
+  /* The forecast (full burndown): a slate teal of its own, apart from the state colours. */
+  --forecast: #4f7f8a;
+  /* Non-working days on the day charts (burndown, cumulative flow, per-day bars). */
+  --off-day: rgba(107, 107, 112, 0.12);
   --s-proposed: #6b6b70;
   --s-in_progress: #0b6bcb;
   --s-resolved: #8a5cc2;
@@ -58,7 +63,9 @@
     --current: rgba(90, 162, 240, 0.12);
     --crit: #ef6b5c;
     --behind: #e0a040;
-    --late: #a6cf62;
+    --late: #e0bf4a;
+    --forecast: #8fb8c1;
+    --off-day: rgba(154, 154, 162, 0.08);
     --s-proposed: #9a9aa2;
     --s-in_progress: #5aa2f0;
     --s-resolved: #b48ce6;
@@ -95,7 +102,9 @@
   --current: rgba(90, 162, 240, 0.12);
   --crit: #ef6b5c;
   --behind: #e0a040;
-  --late: #a6cf62;
+  --late: #e0bf4a;
+  --forecast: #8fb8c1;
+  --off-day: rgba(154, 154, 162, 0.08);
   --s-proposed: #9a9aa2;
   --s-in_progress: #5aa2f0;
   --s-resolved: #b48ce6;

@@ -12,6 +12,8 @@ import { paceInput, type PaceChart } from './types';
 const OPEN = 'var(--accent)';
 const LATE = 'var(--crit)';
 const CAPACITY = 'var(--s-completed)';
+/** About how wide a label character is, in px. */
+const CHAR = 6.5;
 
 function note(host: HTMLElement, text: string): { destroy(): void } {
   const p = h('p', { class: 'sprint-muted pace-note' }, text);
@@ -148,7 +150,9 @@ export const criticalPath: PaceChart = {
           );
         }
 
-        // The chain: its items end to end.
+        // The chain: its items end to end. A label that fits whole goes inside its bar; the others go
+        // above it (see below), never cut to a bare "#93 N…" inside a bar too short for it.
+        const above: { x: number; text: string }[] = [];
         let sum = 0;
         chain.forEach((it, k) => {
           const n = sizes[k] ?? 0;
@@ -171,18 +175,35 @@ export const criticalPath: PaceChart = {
               `${inDays ? `${plural(n, day)} estimated, ` : ''}${it.state}` +
               `${isLateItem ? ', past its target date' : ''}. Open this item.`,
           });
-          // The id and as much of the title as fits (about 6.5 px a character).
-          const room = Math.floor((w - 10) / 6.5);
-          if (room >= 3) {
+          // Inside when the id and the whole title fit (about 6.5 px a character); else above the bar.
+          const text = `#${it.id} ${it.title}`;
+          const from = x(sum) + 6;
+          if (from + text.length * CHAR <= x(sum) + w - 4) {
             g.append(
               s(
                 'text',
-                { class: 'chart-bar-label chart-bar-label-on', x: x(sum) + 6, y: chainY + rowH / 2, dy: '0.32em' },
-                truncate(`#${it.id} ${it.title}`, room),
+                { class: 'chart-bar-label chart-bar-label-on', x: from, y: chainY + rowH / 2, dy: '0.32em' },
+                text,
               ),
             );
-          }
+          } else above.push({ x: x(sum), text });
           sum += n;
+        });
+        // Labels above their bars, left-aligned on them: each as long as the room before the next one
+        // (the title cut short, the id kept); left out when not even the id fits. The tooltip and the
+        // table have every title in full.
+        above.forEach((a, i) => {
+          const next = above[i + 1]?.x ?? width + 8;
+          const room = Math.floor((next - a.x - 8) / CHAR);
+          const id = a.text.slice(0, a.text.indexOf(' '));
+          if (room < id.length) return;
+          g.append(
+            s(
+              'text',
+              { class: 'chart-bar-label chart-chain-above', x: a.x, y: chainY - 5 },
+              room >= a.text.length ? a.text : room <= id.length + 2 ? id : truncate(a.text, room),
+            ),
+          );
         });
         // The end of the days left (or of the pace) across both rows: what lies right of it does not fit.
         g.append(

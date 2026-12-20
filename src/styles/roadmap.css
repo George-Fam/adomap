@@ -213,6 +213,20 @@
   white-space: nowrap;
   color: var(--fg, #222);
 }
+.rm-blocked {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+.rm-blocked-icon {
+  flex: none;
+}
+.rm-blocked-sign {
+  fill: var(--crit);
+}
+.rm-blocked-bar {
+  fill: var(--surface);
+}
 .rm-pct {
   margin-left: auto;
   font-weight: 600;

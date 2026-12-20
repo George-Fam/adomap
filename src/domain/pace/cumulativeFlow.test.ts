@@ -33,7 +33,7 @@ describe('cumulative flow', () => {
       item(6, 'removed', 13),
       item(7, 'proposed', 21),
     ]);
-    const f = flowOf(s, (id) => id !== 7);
+    const f = flowOf(s, (it) => it.id !== 7);
     expect(f).toEqual({ completed: 3, resolved: 2, in_progress: 5, proposed: 8 });
     expect(flowTotal(f)).toBe(18);
     expect(flowWip(f)).toBe(7);

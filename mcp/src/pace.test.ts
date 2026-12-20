@@ -7,12 +7,12 @@ import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../../src/domain/pace/burndown';
 import { cumulativeFlowSeries, flowTotal, flowWip } from '../../src/domain/pace/cumulativeFlow';
 import { criticalPath } from '../../src/domain/pace/criticalPath';
-import { cycleData } from '../../src/domain/pace/cycleTime';
+import { timeToFinish, timeToFinishSentence } from '../../src/domain/pace/cycleTime';
 import { forecastFrom, forecastPlan } from '../../src/domain/pace/forecast';
 import { perDayFlow } from '../../src/domain/pace/perDay';
 import { scopeSentence, scopeSeries, scopeSums } from '../../src/domain/pace/scope';
-import { usualFrom, usualPlan, usualSentence } from '../../src/domain/pace/usual';
-import type { PaceInput } from '../../src/domain/pace/input';
+import { sprintStart as startOf, usualFrom, usualPlan, usualSentence } from '../../src/domain/pace/usual';
+import { countsIn, type PaceInput } from '../../src/domain/pace/input';
 import { velocityData } from '../../src/domain/pace/velocity';
 import { workItem } from '../../src/testing/workItem';
 import type { SnapshotDoc } from './cli';
@@ -184,7 +184,7 @@ describe('pace tools give the numbers of the shared domain functions', () => {
     const plan = burndownPlan(i);
     if ('note' in plan) throw new Error(plan.note);
     const days = burndownDays(i.calendar, plan.bounds, true);
-    const points = burndownSeries(plan, (await history(plan.request)).snapshots, profile, i.visible, days);
+    const points = burndownSeries(plan, (await history(plan.request)).snapshots, profile, countsIn(i), days);
     const start = burndownTotal(must(points[0]));
     expect(out.days_mode).toBe('working');
     expect(out.days.map((d) => d.remaining ?? null)).toEqual(
@@ -205,7 +205,9 @@ describe('pace tools give the numbers of the shared domain functions', () => {
       const plan = burndownPlan(i);
       if ('note' in plan) throw new Error(plan.note);
       const days = burndownDays(i.calendar, plan.bounds, mode === 'working');
-      const flow = perDayFlow(burndownSeries(plan, (await history(plan.request)).snapshots, profile, i.visible, days));
+      const flow = perDayFlow(
+        burndownSeries(plan, (await history(plan.request)).snapshots, profile, countsIn(i), days),
+      );
       expect(out.per_day.map((d) => d.completed ?? null)).toEqual(flow.map((d) => d.completed));
       expect(out.per_day.map((d) => d.added ?? null)).toEqual(flow.map((d) => d.added));
       expect(out.per_day.map((d) => d.so_far ?? false)).toEqual(flow.map((d) => d.sofar));
@@ -224,7 +226,7 @@ describe('pace tools give the numbers of the shared domain functions', () => {
       if ('note' in plan) throw new Error(plan.note);
       const snaps = (await history(plan.request)).snapshots;
       const days = burndownDays(i.calendar, plan.bounds, mode === 'working');
-      const scope = scopeSeries(plan, snaps, i.visible, burndownSeries(plan, snaps, profile, i.visible, days));
+      const scope = scopeSeries(plan, snaps, countsIn(i), burndownSeries(plan, snaps, profile, countsIn(i), days));
       expect(out.scope.map((d) => d.total ?? null)).toEqual(scope.map((p) => p.total));
       expect(out.scope.map((d) => [d.added, d.removed, d.reestimated])).toEqual(
         scope.map((p) => (p.total === null ? [undefined, undefined, undefined] : Object.values(scopeSums(p)))),
@@ -247,10 +249,11 @@ describe('pace tools give the numbers of the shared domain functions', () => {
       const plan = burndownPlan(i);
       if ('note' in plan) throw new Error(plan.note);
       const days = burndownDays(i.calendar, plan.bounds, mode === 'working');
-      const points = burndownSeries(plan, (await history(plan.request)).snapshots, profile, i.visible, days);
+      const snaps = (await history(plan.request)).snapshots;
+      const points = burndownSeries(plan, snaps, profile, countsIn(i), days);
       const sources = usualPlan(i);
       const past = await Promise.all(sources.map(async (s) => (await history(s.plan.request)).snapshots));
-      const usual = usualFrom(i, sources, past, points, days.only);
+      const usual = usualFrom(i, sources, past, points, days.only, startOf(plan, snaps, i.profile, countsIn(i)));
       if ('note' in usual) throw new Error(usual.note);
       expect(out.usual.sprints.map((s) => s.sprint)).toEqual(['Sprint 1', 'Sprint 2', 'Sprint 3', 'Sprint 4']);
       expect(out.usual.days.map((d) => d.elapsed_pct)).toEqual(usual.band.map((b) => round1(b.f * 100)));
@@ -288,7 +291,7 @@ describe('pace tools give the numbers of the shared domain functions', () => {
     if ('note' in plan) throw new Error(plan.note);
     const days = burndownDays(i.calendar, plan.bounds, true);
     const snaps = (await history(plan.request)).snapshots;
-    const points = cumulativeFlowSeries(plan, snaps, i.visible, days);
+    const points = cumulativeFlowSeries(plan, snaps, countsIn(i), days);
     expect(out.days_mode).toBe('working');
     expect(out.days).toHaveLength(points.length);
     expect(out.days.map((d) => d.completed ?? null)).toEqual(points.map((p) => p.flow?.completed ?? null));
@@ -344,18 +347,26 @@ describe('pace tools give the numbers of the shared domain functions', () => {
   it('get_cycle_time', async () => {
     const out = (await run('get_cycle_time')) as {
       unit: string;
-      cycle_time: { count: number; percentile_days: number; items: Array<{ id: number; days: number }> };
-      aging: { items: Array<{ id: number; days: number; above_percentile?: true }> };
+      cycle_time: {
+        count: number;
+        percentile_days: number;
+        median_days: number;
+        items: Array<{ id: number; days: number }>;
+      };
+      trend: object | null;
+      outliers: { items: Array<{ id: number; days: number }> };
+      summary: string;
     };
-    const data = cycleData(input());
+    const t = timeToFinish(input());
     expect(out.unit).toBe('working days');
-    expect(out.cycle_time.count).toBe(data.finished.length);
-    expect(out.cycle_time.percentile_days).toBe(data.p);
-    const byId = new Map(data.finished.map((f) => [f.item.id, f.days]));
+    expect(out.cycle_time.count).toBe(t.finished.length);
+    expect([out.cycle_time.percentile_days, out.cycle_time.median_days]).toEqual([t.p, t.median]);
+    const byId = new Map(t.finished.map((f) => [f.item.id, f.days]));
     for (const it of out.cycle_time.items) expect(it.days).toBe(byId.get(it.id));
-    expect(out.aging.items.map((a) => [a.id, a.days, a.above_percentile ?? false])).toEqual(
-      [...data.aging].sort((a, b) => b.days - a.days).map((a) => [a.item.id, a.days, a.days > must(data.p)]),
-    );
+    // Five sprints of history: nothing before the window to compare with.
+    expect(out.trend).toBeNull();
+    expect(out.outliers.items.map((o) => o.id)).toEqual(t.outliers.map((f) => f.item.id));
+    expect(out.summary).toContain(timeToFinishSentence(t, 'working day'));
   });
 
   it('get_critical_path', async () => {
@@ -385,7 +396,7 @@ describe('pace tools draw their charts as PNG images', () => {
     get_cumulative_flow: 1,
     get_velocity: 1,
     get_forecast: 1,
-    get_cycle_time: 2,
+    get_cycle_time: 1,
     get_critical_path: 1,
   };
   for (const [name, count] of Object.entries(charts)) {
@@ -398,7 +409,8 @@ describe('pace tools draw their charts as PNG images', () => {
           expect(img.mimeType).toBe('image/png');
           const size = pngSize(Buffer.from(img.data, 'base64'));
           expect(size.width).toBe(640);
-          expect(size.height).toBeGreaterThan(200);
+          // The time to finish image is a small card, the others a chart.
+          expect(size.height).toBeGreaterThan(name === 'get_cycle_time' ? 90 : 200);
         }
       }
     });

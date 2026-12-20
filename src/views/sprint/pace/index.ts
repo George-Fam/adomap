@@ -4,11 +4,11 @@ import type { HistoryResult } from '../../../api/generated/HistoryResult';
 import { isAppError } from '../../../api/client';
 import { chartRegion } from '../../shared/chart';
 import { h } from '../../shared/dom';
+import { pointsBanner } from './points-note';
 import type { PaceChart, PaceChartView, PaceContext } from './types';
 import { burndown } from './burndown';
 import { criticalPath } from './critical-path';
 import { cumulativeFlow } from './cumulative-flow';
-import { aging, cycleTime } from './cycle-time';
 import { forecast } from './forecast';
 import { velocity } from './velocity';
 
@@ -16,15 +16,7 @@ import { velocity } from './velocity';
  * The charts of the Pace panel, in display order. To add one: a file `pace/<name>.ts` exporting a
  * `PaceChart`, and one line here.
  */
-export const CHARTS: readonly PaceChart[] = [
-  burndown,
-  cumulativeFlow,
-  velocity,
-  forecast,
-  cycleTime,
-  aging,
-  criticalPath,
-];
+export const CHARTS: readonly PaceChart[] = [burndown, cumulativeFlow, velocity, forecast, criticalPath];
 
 /** Whether the panel is open; kept for the session, across sprints and data updates. */
 let paceOpen = false;
@@ -68,7 +60,11 @@ export function renderPace(container: HTMLElement, ctx: PaceContext, charts = CH
       body.append(h('p', { class: 'pace-empty sprint-muted' }, 'No pace charts yet.'));
       return;
     }
+    // With the points on another level: the note once, and only the charts that do not count points.
+    const banner = pointsBanner(ctx);
+    if (banner) body.append(banner);
     for (const chart of charts) {
+      if (banner && chart.points) continue;
       const { region, host } = chartRegion(`pace-${chart.id}`, chart.title);
       if (chart.wide) region.classList.add('pace-wide');
       body.append(region);
