@@ -1,62 +1,9 @@
-//! Command line parsing, by hand: a few flags do not need a parser crate.
+//! Command line parsing with clap (derive). Errors are worded here, not by clap: an argument
+//! is repeated only if it is short and plain, as it may be a token pasted in the wrong place.
 use std::ffi::OsString;
 
-pub const USAGE: &str = "\
-usage: adomap-cli snapshot [--project <name or id>] [--refresh] [--team <name>]
-                           [--lane-team <name>]... [--extension <publisher>.<id>]
-                           [<connection> [--entra]]
-       adomap-cli export --format json [the snapshot options]
-       adomap-cli history --instants <t1,t2,...> [--iteration <path>] [--project <name or id>]
-                          [--extension <publisher>.<id>]
-       adomap-cli login [--project <name or id>] [--entra] [<connection>]
-       adomap-cli logout [<connection>]
-       adomap-cli --help | --version
-
-Commands:
-  snapshot   Print a project's data as JSON on stdout, from the adomap desktop app's
-             settings, profiles and cache. Read-only: changes no file and no server data.
-  export     --format json: the same document as snapshot (same options). CSV is not made
-             here: the MCP tool export_table and the app write it.
-  history    Print a project's work items as they were at past instants (the pace charts'
-             history), as JSON on stdout. Past instants the app cached are read from its
-             cache; the others are fetched with the app's settings and token (read-only),
-             not cached.
-  login      Read a personal access token from stdin, check it with one read-only
-             request, and save it in the system keyring (the only thing adomap-cli writes).
-             Token scopes: Work Items (Read); also Extension Data (Read) to use the
-             profiles the web extension shares (always needed with --server).
-             With --entra (Azure DevOps Services only): sign in with Microsoft Entra ID
-             instead. adomap-cli shows a web address and a code to enter there in any
-             browser, waits for the sign-in, checks it with one read-only request, and
-             saves the sign-in (a refresh token) in the keyring. Without --server, the app's
-             connection; the app then uses that sign-in too when set to Entra ID.
-  logout     Delete the token and the Entra ID sign-in of the connection from the system
-             keyring.
-
-Options:
-  --project <name or id>   A tracked project (default: the project the app shows).
-  --refresh                Fetch fresh data, as the app's Refresh does, without saving it.
-  --team <name>            With --refresh: that team's area paths and sprints, parents shown
-                           as context; --team \"\" for the whole project. Absent: the team saved
-                           in the app (with --server: the whole project).
-  --lane-team <name>       With --server: another team fetched with --team, one Roadmap lane
-                           each (repeat it, at most 5). Without --server: the app's saved lanes.
-  --instants <t1,t2,...>   history: UTC instants, YYYY-MM-DDTHH:MM:SSZ, comma-separated (at most 60).
-  --iteration <path>       history: only items in this iteration path or below it (one sprint).
-                           Absent: every item of the project's query (the whole backlog).
-  --entra                  login: sign in with Microsoft Entra ID (Azure DevOps Services).
-                           snapshot with --server: use that sign-in instead of a token.
-  --extension <pub>.<id>   The web extension whose shared profiles are read when no local
-                           profile applies (default: GeorgeFam.ado-map).
-  -h, --help               Show this help.
-  -V, --version            Show the version.
-
-Connection, without the desktop app (the app's settings are then not read):
-  --server <url>           The server, e.g. https://tfs.example.com/tfs (Azure DevOps
-                           Services: https://dev.azure.com).
-  --collection <name>      The collection, e.g. DefaultCollection (Services: the organization).
-  --ca-file <path>         A PEM file with the private CA of the server (logout ignores it).
-  With --server, snapshot needs --project and always fetches fresh data.";
+use clap::error::{ContextKind, ContextValue, ErrorKind};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -64,8 +11,10 @@ pub enum Command {
     History(HistoryArgs),
     Login(LoginArgs),
     Logout(ConnectionArgs),
-    Help,
-    Version,
+    /// The help text to print on stdout.
+    Help(String),
+    /// The version line to print on stdout.
+    Version(String),
 }
 
 /// A connection given on the command line. `None` when `--server` is not given: the desktop
@@ -122,21 +71,151 @@ pub struct LoginArgs {
     pub entra: bool,
 }
 
-/// The value options a command takes.
-#[derive(Default)]
-struct Values {
-    project: Option<String>,
+/// Print the adomap desktop app's data as JSON, for scripts and the MCP package.
+#[derive(Parser)]
+#[command(
+    name = "adomap-cli",
+    version,
+    after_help = "Connection options (--server, --collection, --ca-file): without the desktop \
+                  app, whose settings are then not read. With --server, snapshot needs \
+                  --project and always fetches fresh data."
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Sub,
+}
+
+#[derive(Subcommand)]
+enum Sub {
+    /// Print a project's data as JSON (read-only)
+    ///
+    /// Print a project's data as JSON on stdout, from the adomap desktop app's settings,
+    /// profiles and cache. Read-only: changes no file and no server data.
+    Snapshot(SnapshotOpts),
+    /// The same document as snapshot, with --format json
+    ///
+    /// --format json: the same document as snapshot (same options). CSV is not made here: the
+    /// MCP tool export_table and the app write it.
+    Export(ExportOpts),
+    /// Print work items as they were at past instants
+    ///
+    /// Print a project's work items as they were at past instants (the pace charts' history),
+    /// as JSON on stdout. Past instants the app cached are read from its cache; the others are
+    /// fetched with the app's settings and token (read-only), not cached.
+    History(HistoryOpts),
+    /// Save a token (read from stdin) or an Entra ID sign-in in the keyring
+    ///
+    /// Read a personal access token from stdin, check it with one read-only request, and save
+    /// it in the system keyring (the only thing adomap-cli writes). Token scopes: Work Items
+    /// (Read); also Extension Data (Read) to use the profiles the web extension shares (always
+    /// needed with --server).
+    ///
+    /// With --entra (Azure DevOps Services only): sign in with Microsoft Entra ID instead.
+    /// adomap-cli shows a web address and a code to enter there in any browser, waits for the
+    /// sign-in, checks it with one read-only request, and saves the sign-in (a refresh token)
+    /// in the keyring. Without --server, the app's connection; the app then uses that sign-in
+    /// too when set to Entra ID.
+    Login(LoginOpts),
+    /// Delete the connection's token and Entra ID sign-in from the keyring
+    Logout(ConnectionOpts),
+}
+
+/// Connection, without the desktop app (the app's settings are then not read).
+#[derive(Args)]
+#[command(next_help_heading = "Connection, without the desktop app")]
+struct ConnectionOpts {
+    /// The server, e.g. https://tfs.example.com/tfs (Azure DevOps Services:
+    /// https://dev.azure.com).
+    #[arg(long, value_name = "url", value_parser = value)]
     server: Option<String>,
+    /// The collection, e.g. DefaultCollection (Services: the organization).
+    #[arg(long, value_name = "name", value_parser = value)]
     collection: Option<String>,
+    /// A PEM file with the private CA of the server (logout ignores it).
+    #[arg(long = "ca-file", value_name = "path", value_parser = value)]
     ca_file: Option<String>,
-    team: Option<String>,
-    extension: Option<String>,
-    instants: Option<String>,
-    iteration: Option<String>,
-    lane_teams: Vec<String>,
-    format: Option<String>,
+}
+
+#[derive(Args)]
+struct SnapshotOpts {
+    /// A tracked project (default: the project the app shows).
+    #[arg(long, value_name = "name or id", value_parser = value)]
+    project: Option<String>,
+    /// Fetch fresh data, as the app's Refresh does, without saving it.
+    #[arg(long)]
     refresh: bool,
+    /// With --refresh: that team's area paths and sprints, parents shown as context; --team ""
+    /// for the whole project. Absent: the team saved in the app (with --server: the whole
+    /// project).
+    #[arg(long, value_name = "name", value_parser = team)]
+    team: Option<String>,
+    /// With --server: another team fetched with --team, one Roadmap lane each (repeat it, at
+    /// most 5). Without --server: the app's saved lanes.
+    #[arg(long = "lane-team", value_name = "name", value_parser = value)]
+    lane_teams: Vec<String>,
+    /// The web extension whose shared profiles are read when no local profile applies
+    /// (default: GeorgeFam.ado-map).
+    #[arg(long, value_name = "publisher.id", value_parser = value)]
+    extension: Option<String>,
+    /// With --server: use the connection's Entra ID sign-in instead of a token.
+    #[arg(long)]
     entra: bool,
+    #[command(flatten)]
+    connection: ConnectionOpts,
+}
+
+#[derive(Args)]
+struct ExportOpts {
+    /// The output format: json (the only one).
+    #[arg(long, value_name = "json", value_parser = value)]
+    format: Option<String>,
+    #[command(flatten)]
+    snapshot: SnapshotOpts,
+}
+
+#[derive(Args)]
+struct HistoryOpts {
+    /// UTC instants, YYYY-MM-DDTHH:MM:SSZ, comma-separated (at most 60).
+    #[arg(long, value_name = "t1,t2,...", value_parser = value)]
+    instants: String,
+    /// Only items in this iteration path or below it (one sprint). Absent: every item of the
+    /// project's query (the whole backlog).
+    #[arg(long, value_name = "path", value_parser = value)]
+    iteration: Option<String>,
+    /// A tracked project (default: the project the app shows).
+    #[arg(long, value_name = "name or id", value_parser = value)]
+    project: Option<String>,
+    /// The web extension whose shared profiles are read when no local profile applies
+    /// (default: GeorgeFam.ado-map).
+    #[arg(long, value_name = "publisher.id", value_parser = value)]
+    extension: Option<String>,
+}
+
+#[derive(Args)]
+struct LoginOpts {
+    /// The project the token is checked on (default: the project the app shows).
+    #[arg(long, value_name = "name or id", value_parser = value)]
+    project: Option<String>,
+    /// Sign in with Microsoft Entra ID (Azure DevOps Services) instead of reading a token.
+    #[arg(long)]
+    entra: bool,
+    #[command(flatten)]
+    connection: ConnectionOpts,
+}
+
+/// A value, trimmed; empty is refused.
+fn value(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        Err("needs a value".into())
+    } else {
+        Ok(trimmed.to_string())
+    }
+}
+
+/// `--team`, trimmed: `""` is the whole project.
+fn team(raw: &str) -> Result<String, String> {
+    Ok(raw.trim().to_string())
 }
 
 /// An argument for an error message: quoted if it is short and plain (an option name, a
@@ -149,187 +228,157 @@ fn shown(arg: &str) -> String {
     }
 }
 
-/// Parses the arguments after the program name. `Err` is a message for stderr, shown with the
-/// usage. An argument that is not valid Unicode is a usage error.
-pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, String> {
-    let args = args
-        .into_iter()
-        .map(|a| {
-            a.into_string()
-                .map_err(|_| "arguments must be valid Unicode".to_string())
-        })
-        .collect::<Result<Vec<String>, String>>()?;
-    let mut args = args.into_iter();
-    let first = args.next();
-    // Options each command takes (besides --help).
-    let allowed: &[&str] = match first.as_deref() {
-        None => return Err("missing command".into()),
-        Some("-h" | "--help" | "help") | Some("-V" | "--version") => {
-            if let Some(extra) = args.next() {
-                return Err(format!("unexpected argument {}", shown(&extra)));
-            }
-            return Ok(if matches!(first.as_deref(), Some("-V" | "--version")) {
-                Command::Version
-            } else {
-                Command::Help
-            });
-        }
-        Some("snapshot") => &[
-            "--project",
-            "--refresh",
-            "--server",
-            "--collection",
-            "--ca-file",
-            "--team",
-            "--lane-team",
-            "--extension",
-            "--entra",
-        ],
-        // `snapshot` under another name, for `--format json`.
-        Some("export") => &[
-            "--format",
-            "--project",
-            "--refresh",
-            "--server",
-            "--collection",
-            "--ca-file",
-            "--team",
-            "--lane-team",
-            "--extension",
-            "--entra",
-        ],
-        // Desktop settings only: the history of a project tracked in the app.
-        Some("history") => &["--project", "--instants", "--iteration", "--extension"],
-        Some("login") => &[
-            "--project",
-            "--server",
-            "--collection",
-            "--ca-file",
-            "--entra",
-        ],
-        // The same connection options as the other commands; `--ca-file` is not needed.
-        Some("logout") => &["--server", "--collection", "--ca-file"],
-        Some(other) => return Err(format!("unknown command {}", shown(other))),
-    };
-    let mut v = Values::default();
-    while let Some(arg) = args.next() {
-        if arg == "-h" || arg == "--help" {
-            return Ok(Command::Help);
-        }
-        let (name, inline) = match arg.split_once('=') {
-            Some((n, value)) if n.starts_with("--") => (n.to_string(), Some(value.to_string())),
-            _ => (arg.clone(), None),
-        };
-        if !allowed.contains(&name.as_str()) {
-            return Err(format!("unknown option {}", shown(&name)));
-        }
-        if name == "--refresh" || name == "--entra" {
-            if inline.is_some() {
-                return Err(format!("{name} takes no value"));
-            }
-            if name == "--refresh" {
-                v.refresh = true;
-            } else {
-                v.entra = true;
-            }
-            continue;
-        }
-        // A value starting with `-` is an option forgotten after the name (e.g.
-        // `--project --refresh`); a value that starts with `-` takes `--name=value`.
-        let value = match inline {
-            Some(value) => value,
-            None => args
-                .next()
-                .filter(|v| !v.starts_with('-'))
-                .ok_or_else(|| format!("{name} needs a value"))?,
-        };
-        let value = value.trim();
-        // Repeatable.
-        if name == "--lane-team" {
-            if value.is_empty() {
-                return Err("--lane-team needs a value".into());
-            }
-            v.lane_teams.push(value.to_string());
-            continue;
-        }
-        // `--team ""` is the whole project.
-        if value.is_empty() && name != "--team" {
-            return Err(format!("{name} needs a value"));
-        }
-        let slot = match name.as_str() {
-            "--project" => &mut v.project,
-            "--server" => &mut v.server,
-            "--collection" => &mut v.collection,
-            "--team" => &mut v.team,
-            "--format" => &mut v.format,
-            "--extension" => &mut v.extension,
-            "--instants" => &mut v.instants,
-            "--iteration" => &mut v.iteration,
-            _ => &mut v.ca_file,
-        };
-        if slot.is_some() {
-            return Err(format!("{name} given twice"));
-        }
-        *slot = Some(value.to_string());
+/// A string from a clap error's context.
+fn context(err: &clap::Error, kind: ContextKind) -> Option<String> {
+    match err.get(kind)? {
+        ContextValue::String(s) => Some(s.clone()),
+        ContextValue::Strings(s) => Some(s.join(", ")),
+        _ => None,
     }
-    let connection = match (v.server, v.collection) {
+}
+
+/// An option of ours as clap names it (`--project <name or id>`), without its value name.
+fn option_name(arg: &str) -> &str {
+    arg.split_whitespace().next().unwrap_or(arg)
+}
+
+/// The message for a clap error. What the user typed is shown only through `shown`; option
+/// names and the usage come from the definitions above.
+fn message(err: &clap::Error) -> String {
+    let arg = context(err, ContextKind::InvalidArg).unwrap_or_default();
+    match err.kind() {
+        ErrorKind::InvalidSubcommand => {
+            let typed = context(err, ContextKind::InvalidSubcommand).unwrap_or_default();
+            format!("unknown command {}", shown(&typed))
+        }
+        ErrorKind::UnknownArgument => {
+            let name = arg.split_once('=').map_or(arg.as_str(), |(n, _)| n);
+            if name.starts_with('-') {
+                format!("unknown option {}", shown(name))
+            } else {
+                format!("unexpected argument {}", shown(name))
+            }
+        }
+        ErrorKind::InvalidValue
+        | ErrorKind::ValueValidation
+        | ErrorKind::NoEquals
+        | ErrorKind::WrongNumberOfValues => format!("{} needs a value", option_name(&arg)),
+        ErrorKind::TooManyValues => format!("{} takes no value", option_name(&arg)),
+        ErrorKind::ArgumentConflict => {
+            let prior = context(err, ContextKind::PriorArg).unwrap_or_default();
+            if prior.is_empty() || prior == arg {
+                format!("{} given twice", option_name(&arg))
+            } else {
+                format!(
+                    "{} cannot be used with {}",
+                    option_name(&arg),
+                    option_name(&prior)
+                )
+            }
+        }
+        ErrorKind::MissingRequiredArgument => format!("missing {arg}"),
+        ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            "missing command".into()
+        }
+        ErrorKind::InvalidUtf8 => "arguments must be valid Unicode".into(),
+        other => other.as_str().unwrap_or("invalid arguments").to_string(),
+    }
+}
+
+/// A usage error: the message, then the usage of `command` (the program's without one).
+fn usage_error(message: &str, command: Option<&str>) -> String {
+    let mut cli = Cli::command();
+    cli.build();
+    let usage = match command.and_then(|name| cli.find_subcommand_mut(name)) {
+        Some(sub) => sub.render_usage(),
+        None => cli.render_usage(),
+    };
+    format!("{message}\n\n{usage}\n\nFor more information, try '--help'.")
+}
+
+fn connection(opts: ConnectionOpts) -> Result<ConnectionArgs, String> {
+    Ok(match (opts.server, opts.collection) {
         (Some(server_url), Some(collection)) => ConnectionArgs {
             server: Some(CliConnection {
                 server_url,
                 collection,
-                ca_file: v.ca_file.unwrap_or_default(),
+                ca_file: opts.ca_file.unwrap_or_default(),
             }),
         },
-        (None, None) if v.ca_file.is_none() => ConnectionArgs::default(),
+        (None, None) if opts.ca_file.is_none() => ConnectionArgs::default(),
         (Some(_), None) => return Err("--server needs --collection".into()),
         _ => return Err("--collection and --ca-file need --server".into()),
-    };
-    Ok(match first.as_deref() {
-        Some("snapshot" | "export") => {
-            let command = first.as_deref().unwrap_or("snapshot");
-            if command == "export" {
-                match v.format.as_deref() {
-                    Some("json") => {}
-                    Some("csv") => {
-                        return Err("export makes JSON only (--format json); CSV comes from the app's export and the MCP tool export_table".into())
-                    }
-                    Some(_) => return Err("--format must be json".into()),
-                    None => return Err("export needs --format json".into()),
-                }
+    })
+}
+
+fn snapshot(command: &str, opts: SnapshotOpts) -> Result<Command, String> {
+    let connection = connection(opts.connection)?;
+    if connection.server.is_some() && opts.project.is_none() {
+        return Err(format!("with --server, {command} needs --project"));
+    }
+    if connection.server.is_none() && opts.entra {
+        return Err("--entra needs --server (the app's settings say how it signs in)".into());
+    }
+    if connection.server.is_none() && !opts.lane_teams.is_empty() {
+        return Err(
+            "--lane-team needs --server (without it, the lanes saved in the app are used)".into(),
+        );
+    }
+    if connection.server.is_none() && opts.team.is_some() && !opts.refresh {
+        return Err("--team needs --refresh (the app's cached data is of its saved team)".into());
+    }
+    Ok(Command::Snapshot(SnapshotArgs {
+        project: opts.project,
+        refresh: opts.refresh,
+        connection,
+        entra: opts.entra,
+        team: opts.team,
+        lane_teams: opts.lane_teams,
+        extension: opts.extension,
+    }))
+}
+
+/// Parses the arguments after the program name. `Err` is a usage error for stderr (exit code
+/// 2). An argument that is not valid Unicode is a usage error.
+pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, String> {
+    let args: Vec<OsString> = args.into_iter().collect();
+    // The command, for the usage shown with an error (`None` if it is not one of ours).
+    let command = args
+        .first()
+        .and_then(|a| a.to_str())
+        .filter(|a| Cli::command().find_subcommand(a).is_some())
+        .map(str::to_string);
+    let argv = std::iter::once(OsString::from("adomap-cli")).chain(args);
+    parse_cli(argv).map_err(|message| usage_error(&message, command.as_deref()))
+}
+
+fn parse_cli(argv: impl Iterator<Item = OsString>) -> Result<Command, String> {
+    let cli = match Cli::try_parse_from(argv) {
+        Ok(cli) => cli,
+        Err(err) => {
+            return match err.kind() {
+                ErrorKind::DisplayHelp => Ok(Command::Help(err.render().to_string())),
+                ErrorKind::DisplayVersion => Ok(Command::Version(err.render().to_string())),
+                _ => Err(message(&err)),
             }
-            if connection.server.is_some() && v.project.is_none() {
-                return Err(format!("with --server, {command} needs --project"));
-            }
-            if connection.server.is_none() && v.entra {
-                return Err(
-                    "--entra needs --server (the app's settings say how it signs in)".into(),
-                );
-            }
-            if connection.server.is_none() && !v.lane_teams.is_empty() {
-                return Err(
-                    "--lane-team needs --server (without it, the lanes saved in the app are used)"
-                        .into(),
-                );
-            }
-            if connection.server.is_none() && v.team.is_some() && !v.refresh {
-                return Err(
-                    "--team needs --refresh (the app's cached data is of its saved team)".into(),
-                );
-            }
-            Command::Snapshot(SnapshotArgs {
-                project: v.project,
-                refresh: v.refresh,
-                connection,
-                entra: v.entra,
-                team: v.team,
-                lane_teams: v.lane_teams,
-                extension: v.extension,
-            })
         }
-        Some("history") => {
-            let instants: Vec<String> = v
+    };
+    match cli.command {
+        Sub::Snapshot(opts) => snapshot("snapshot", opts),
+        Sub::Export(opts) => {
+            match opts.format.as_deref() {
+                Some("json") => {}
+                Some("csv") => {
+                    return Err("export makes JSON only (--format json); CSV comes from the app's export and the MCP tool export_table".into())
+                }
+                Some(_) => return Err("--format must be json".into()),
+                None => return Err("export needs --format json".into()),
+            }
+            snapshot("export", opts.snapshot)
+        }
+        Sub::History(opts) => {
+            let instants: Vec<String> = opts
                 .instants
-                .ok_or("history needs --instants")?
                 .split(',')
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
@@ -338,20 +387,20 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             if instants.is_empty() {
                 return Err("--instants needs a value".into());
             }
-            Command::History(HistoryArgs {
-                project: v.project,
+            Ok(Command::History(HistoryArgs {
+                project: opts.project,
                 instants,
-                iteration: v.iteration,
-                extension: v.extension,
-            })
+                iteration: opts.iteration,
+                extension: opts.extension,
+            }))
         }
-        Some("login") => Command::Login(LoginArgs {
-            project: v.project,
-            connection,
-            entra: v.entra,
-        }),
-        _ => Command::Logout(connection),
-    })
+        Sub::Login(opts) => Ok(Command::Login(LoginArgs {
+            project: opts.project,
+            connection: connection(opts.connection)?,
+            entra: opts.entra,
+        })),
+        Sub::Logout(opts) => Ok(Command::Logout(connection(opts)?)),
+    }
 }
 
 #[cfg(test)]
@@ -417,9 +466,16 @@ mod tests {
             p(&["snapshot", "--refresh", "--project=Demo Project"]),
             Ok(both)
         );
-        assert_eq!(p(&["--help"]), Ok(Command::Help));
-        assert_eq!(p(&["snapshot", "-h"]), Ok(Command::Help));
-        assert_eq!(p(&["-V"]), Ok(Command::Version));
+        assert!(matches!(p(&["--help"]), Ok(Command::Help(h)) if h.contains("snapshot")));
+        assert!(matches!(p(&["help"]), Ok(Command::Help(_))));
+        assert!(matches!(p(&["snapshot", "-h"]), Ok(Command::Help(h)) if h.contains("--refresh")));
+        assert_eq!(
+            p(&["-V"]),
+            Ok(Command::Version(format!(
+                "adomap-cli {}\n",
+                env!("CARGO_PKG_VERSION")
+            )))
+        );
         assert_eq!(
             p(&["snapshot", "--project=-x"]),
             Ok(Command::Snapshot(SnapshotArgs {
@@ -562,8 +618,6 @@ mod tests {
         assert!(p(&["snapshot", "--frobnicate"]).is_err());
         assert!(p(&["snapshot", "--project", "--refresh"]).is_err());
         assert!(p(&["snapshot", "--refresh=yes"]).is_err());
-        assert!(p(&["--help", "extra"]).is_err());
-        assert!(p(&["--version", "extra"]).is_err());
         // A connection needs both server and collection; snapshot with one needs a project.
         assert!(p(&[
             "snapshot",
@@ -626,7 +680,10 @@ mod tests {
             vec!["login", pat.as_str()],
             vec!["login", "--token", pat.as_str()],
             vec![pat.as_str()],
-            vec!["--help", pat.as_str()],
+            vec!["help", pat.as_str()],
+            vec!["snapshot", "--refresh", pat.as_str()],
+            vec!["snapshot", &format!("--refresh={pat}")],
+            vec!["snapshot", "--project", "A", "--project", pat.as_str()],
         ] {
             assert!(!p(&args).unwrap_err().contains(&pat), "{args:?}");
         }
