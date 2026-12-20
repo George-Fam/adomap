@@ -114,6 +114,7 @@ pub fn run() {
             commands::list_projects,
             commands::list_teams,
             commands::clear_token,
+            commands::entra_sign_in,
             commands::open_item,
             commands::reveal_trace
         ])

@@ -11,6 +11,7 @@ const COMMANDS: &[&str] = &[
     "list_projects",
     "list_teams",
     "clear_token",
+    "entra_sign_in",
     "open_item",
     "reveal_trace",
 ];

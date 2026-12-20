@@ -4,8 +4,10 @@
 //! - Allowlist (`check_identity_request`), applied to every request before it is sent: `POST`
 //!   only, `https://login.microsoftonline.com` (default port, no user information, query or
 //!   fragment), path `/organizations/oauth2/v2.0/{devicecode|token}`. Nothing else. The
-//!   Azure DevOps allowlist (`request::check_allowed`) is a separate one and does not change
-//!   for these.
+//!   `authorize` endpoint is for the system browser and never fetched here: the desktop app's
+//!   browser sign-in builds its address from constants and checks it (`check_authorize_url`)
+//!   before opening it. The Azure DevOps allowlist (`request::check_allowed`) is a separate
+//!   one and does not change for these.
 //! - Its own reqwest client: TLS verified against the OS trust store, HTTPS only, redirects
 //!   not followed, no cookies, no `Referer`, a response body read up to `MAX_BODY_BYTES` and
 //!   no further. The Azure DevOps CA file does not apply here.
@@ -32,9 +34,10 @@ use oauth2::basic::{BasicClient, BasicErrorResponse, BasicTokenResponse};
 use oauth2::http::{self, header, Method};
 use oauth2::url::{form_urlencoded, Url};
 use oauth2::{
-    ClientId, DeviceAuthorizationUrl, DeviceCodeErrorResponse, ErrorResponse, HttpRequest,
-    HttpResponse, RefreshToken, RequestTokenError, Scope, StandardDeviceAuthorizationResponse,
-    TokenResponse, TokenUrl,
+    AuthUrl, AuthorizationCode, ClientId, CsrfToken, DeviceAuthorizationUrl,
+    DeviceCodeErrorResponse, ErrorResponse, HttpRequest, HttpResponse, PkceCodeChallenge,
+    PkceCodeVerifier, RedirectUrl, RefreshToken, RequestTokenError, Scope,
+    StandardDeviceAuthorizationResponse, TokenResponse, TokenUrl,
 };
 
 use crate::domain::error::{AppError, ErrorCode};
@@ -249,6 +252,16 @@ async fn read_capped(mut response: reqwest::Response, max: usize) -> Result<Vec<
         body.extend_from_slice(&chunk);
     }
     Ok(body)
+}
+
+/// The error for an error the authorization endpoint sent back to the browser sign-in's
+/// redirect (`error`, `error_description`): a personal Microsoft account by its `AADSTS` code,
+/// else as `oauth_error` (the code and the number only).
+pub fn redirect_error(code: &str, description: Option<&str>) -> AppError {
+    if aadsts_number(description).is_some_and(|n| PERSONAL_ACCOUNT_CODES.contains(&n)) {
+        return personal_account_error();
+    }
+    oauth_error(code, description)
 }
 
 /// The error for a personal Microsoft account, which Azure DevOps does not take through
@@ -601,6 +614,142 @@ fn device_error(e: &DeviceCodeErrorResponse) -> (String, Option<String>) {
         e.error().as_ref().to_string(),
         e.error_description().cloned(),
     )
+}
+
+/// The `Host` of the browser sign-in's redirect to the loopback listener on `port`: the
+/// loopback IP literal, not `localhost` (RFC 8252 8.3).
+pub fn loopback_host(port: u16) -> String {
+    format!("127.0.0.1:{port}")
+}
+
+/// The browser sign-in's redirect address for the loopback listener on `port`. As the app
+/// registration has it (`http://127.0.0.1`); the identity platform ignores the port of a
+/// loopback address.
+pub fn loopback_redirect(port: u16) -> String {
+    format!("http://{}", loopback_host(port))
+}
+
+/// A browser sign-in ready to open: the authorization address, the `state` the redirect must
+/// carry back, and the PKCE verifier for the code exchange. `state` and the verifier stay in
+/// this process.
+pub struct Authorization {
+    pub url: Url,
+    pub state: Secret,
+    pub verifier: PkceCodeVerifier,
+    pub port: u16,
+}
+
+impl fmt::Debug for Authorization {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Authorization(<redacted>)")
+    }
+}
+
+fn redirect_url(port: u16) -> Result<RedirectUrl, AppError> {
+    RedirectUrl::new(loopback_redirect(port))
+        .map_err(|_| AppError::new(ErrorCode::Unexpected, "Invalid sign-in redirect address."))
+}
+
+/// The authorization code request for the listener on `port` (RFC 6749 4.1, PKCE S256 per
+/// RFC 7636, a random `state`), checked by `check_authorize_url`.
+pub fn authorize(port: u16) -> Result<Authorization, AppError> {
+    let config = |_| AppError::new(ErrorCode::Unexpected, "Invalid sign-in endpoint.");
+    let client = BasicClient::new(ClientId::new(CLIENT_ID.to_string()))
+        .set_auth_uri(AuthUrl::new(endpoint_url(TENANT, "authorize")).map_err(config)?)
+        .set_redirect_uri(redirect_url(port)?);
+    let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
+    let (url, state) = client
+        .authorize_url(CsrfToken::new_random)
+        .add_scopes(scopes())
+        .set_pkce_challenge(challenge)
+        .url();
+    check_authorize_url(&url, port)?;
+    Ok(Authorization {
+        url,
+        state: Secret::new(state.secret().as_str()),
+        verifier,
+        port,
+    })
+}
+
+/// The browser sign-in's address, before it is opened: `https://login.microsoftonline.com/
+/// organizations/oauth2/v2.0/authorize` (default port, no user information or fragment) with
+/// exactly these parameters, once each: `response_type=code`, adomap's `client_id`, the
+/// Azure DevOps scopes, `redirect_uri` the loopback listener on `port`, a `state`, and a
+/// `code_challenge` with `code_challenge_method=S256`.
+pub fn check_authorize_url(url: &Url, port: u16) -> Result<(), AppError> {
+    if url.scheme() != "https" {
+        return Err(blocked("HTTPS is required"));
+    }
+    if url.host_str() != Some(IDENTITY_HOST) || url.port().is_some() {
+        return Err(blocked("not the Microsoft identity platform host"));
+    }
+    if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return Err(blocked("user information or a fragment is not allowed"));
+    }
+    if url.path() != format!("/{TENANT}/oauth2/v2.0/authorize") {
+        return Err(blocked("not the authorization endpoint"));
+    }
+    let scope = scopes().map(|s| s.to_string()).join(" ");
+    let redirect = loopback_redirect(port);
+    let mut seen = Vec::new();
+    for (name, value) in url.query_pairs() {
+        if seen.contains(&name) {
+            return Err(blocked("a repeated parameter"));
+        }
+        let ok = match name.as_ref() {
+            "response_type" => value == "code",
+            "client_id" => value == CLIENT_ID,
+            "scope" => value == scope.as_str(),
+            "redirect_uri" => value == redirect.as_str(),
+            "code_challenge_method" => value == "S256",
+            "state" | "code_challenge" => {
+                (16..=128).contains(&value.len())
+                    && value
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            }
+            _ => false,
+        };
+        if !ok {
+            return Err(blocked("an unexpected authorization parameter"));
+        }
+        seen.push(name);
+    }
+    if seen.len() != 7 {
+        return Err(blocked("a missing authorization parameter"));
+    }
+    Ok(())
+}
+
+/// Tokens for the authorization `code` the browser sign-in received on the listener on
+/// `port`, with the PKCE `verifier` (`grant_type=authorization_code`, through the allowlist).
+/// Not an `async fn`, for the reason given at `poll_device_code`.
+pub fn exchange_code(
+    http: Http,
+    code: Secret,
+    verifier: PkceCodeVerifier,
+    port: u16,
+) -> BoxFuture<'static, Result<Tokens, AppError>> {
+    let code = AuthorizationCode::new(code.expose().to_string());
+    Box::pin(exchange_with(http, code, verifier, port))
+}
+
+async fn exchange_with(
+    http: Http,
+    code: AuthorizationCode,
+    verifier: PkceCodeVerifier,
+    port: u16,
+) -> Result<Tokens, AppError> {
+    let client = client()?.set_redirect_uri(redirect_url(port)?);
+    let send = Checked(http, Flow::Other);
+    let response = client
+        .exchange_code(code)
+        .set_pkce_verifier(verifier)
+        .request_async(&send)
+        .await
+        .map_err(|e| request_error(e, basic_error))?;
+    Ok(tokens(&response))
 }
 
 /// Starts a device code sign-in: `POST /devicecode` with the client id and the scopes.
@@ -1179,5 +1328,67 @@ mod tests {
         );
         assert_eq!(aadsts(Some("no number")), "");
         assert_eq!(aadsts(Some("AADSTS")), "");
+    }
+
+    #[test]
+    fn the_authorization_address_is_built_from_constants_and_checked() {
+        let a = authorize(49152).unwrap();
+        assert!(format!("{a:?}").contains("redacted"));
+        let url = a.url.clone();
+        assert_eq!(url.path(), "/organizations/oauth2/v2.0/authorize");
+        let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+        let get = |n: &str| pairs.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str());
+        assert_eq!(get("redirect_uri"), Some("http://127.0.0.1:49152"));
+        assert_eq!(get("code_challenge_method"), Some("S256"));
+        assert_eq!(get("state"), Some(a.state.expose()));
+        assert_eq!(get("client_id"), Some(CLIENT_ID));
+        assert_ne!(authorize(49152).unwrap().state, a.state);
+        // Another port than the listener's, or any change to the address: refused.
+        assert_eq!(
+            check_authorize_url(&url, 49153).unwrap_err().code,
+            ErrorCode::Blocked
+        );
+        let base = url.as_str().to_string();
+        for changed in [
+            base.replacen("https://", "http://", 1),
+            base.replacen("login.microsoftonline.com", "login.example.test", 1),
+            base.replacen("/organizations/", "/common/", 1),
+            base.replacen("/authorize?", "/token?", 1),
+            base.replacen("response_type=code", "response_type=token", 1),
+            base.replacen(
+                "code_challenge_method=S256",
+                "code_challenge_method=plain",
+                1,
+            ),
+            format!("{base}&prompt=none"),
+            format!("{base}&state=AAAAAAAAAAAAAAAAAAAA"),
+            format!("{base}#x"),
+            base.replacen("https://", "https://user@", 1),
+        ] {
+            let url = Url::parse(&changed).unwrap();
+            assert_eq!(
+                check_authorize_url(&url, 49152).unwrap_err().code,
+                ErrorCode::Blocked,
+                "{changed}"
+            );
+        }
+        let mut missing = url.clone();
+        let kept: Vec<(String, String)> = pairs
+            .iter()
+            .filter(|(k, _)| k != "code_challenge")
+            .cloned()
+            .collect();
+        missing.query_pairs_mut().clear().extend_pairs(kept);
+        assert_eq!(
+            check_authorize_url(&missing, 49152).unwrap_err().code,
+            ErrorCode::Blocked
+        );
+        // Never fetched: the request allowlist refuses it.
+        assert_eq!(
+            check_identity_request(&Method::POST, url.as_str())
+                .unwrap_err()
+                .code,
+            ErrorCode::Blocked
+        );
     }
 }

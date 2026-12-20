@@ -53,15 +53,19 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
     [
       ['pat', 'Personal access token'],
       ['windows', 'Windows integrated (experimental)'],
+      ['entra', 'Microsoft Entra ID'],
     ],
     conn.auth,
   );
   const windowsOption = auth.querySelector<HTMLOptionElement>('option[value="windows"]');
+  const entraOption = auth.querySelector<HTMLOptionElement>('option[value="entra"]');
   const servicesAuthHint = h(
     'p',
     { class: 'hint' },
-    'Azure DevOps Services takes a personal access token. Windows integrated sign-in applies to Azure DevOps Server only.',
+    'Azure DevOps Services takes a personal access token or a Microsoft Entra ID sign-in. Windows integrated sign-in applies to Azure DevOps Server only.',
   );
+  // Entra ID: no token to type. The sign-in: in the browser, or with a code (the fallback).
+  const entraHint = h('p', { class: 'hint' });
   // An organization URL typed as the server is split into server and collection.
   const orgNote = h('p', { class: 'hint' });
   /** Splits an organization URL in the server field into server and collection, with a note. */
@@ -104,6 +108,47 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
     });
   });
   forget.disabled = !hasToken;
+  // Entra ID (desktop): saves the form, then signs in in the system browser. Signed in: the
+  // dialog closes and the next step runs (first launch: the profile), else a profiled project
+  // is fetched.
+  const signIn = button(
+    'Sign in with Microsoft',
+    () => {
+      splitOrganization();
+      void store.saveSettings(formBody()).then(async (ok) => {
+        if (!ok) return;
+        token.value = '';
+        if (!(await store.entraSignIn())) return render();
+        dlg.close();
+        if (opts.onSaved) opts.onSaved();
+        else if (store.get().snapshot?.profile) void store.refresh();
+      });
+    },
+    'primary',
+  );
+  const signInHint = h(
+    'p',
+    { class: 'hint' },
+    'Opens your browser to sign in with your Microsoft account, then comes back here.',
+  );
+  const signInRow = h('div', { class: 'row' }, signIn);
+  // Entra ID (desktop), the fallback for a directory or a machine where the browser sign-in
+  // fails: saves the form, then a refresh starts the code sign-in, whose steps the banner shows.
+  const useCode = button(
+    'Use a code instead',
+    () => {
+      splitOrganization();
+      void store.saveSettings(formBody()).then((ok) => {
+        if (!ok) return;
+        token.value = '';
+        dlg.close();
+        opts.onSaved?.();
+        void store.codeSignIn();
+      });
+    },
+    'link',
+  );
+  const signInBlock = h('div', { class: 'field' }, signInRow, signInHint, useCode);
 
   const checkRow = h('div', { class: 'field check' }, allowHttp, h('label', { for: 'allow-http' }, 'Allow plain HTTP'));
   allowHttp.id = 'allow-http';
@@ -145,6 +190,8 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
           field('Project', project),
           field('Authentication', auth),
           servicesAuthHint,
+          entraHint,
+          signInBlock,
           field('API version', apiVersion),
           checkRow,
           httpWarn,
@@ -167,11 +214,26 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
     const err = store.get().error;
     if (err) errorBox.append(banner('error', err.message));
     httpWarn.hidden = !allowHttp.checked;
-    // Services: personal access token only.
+    // Services: a personal access token or Entra ID; Server: a token or Windows sign-in.
     const services = isServicesHost(server.value);
     if (windowsOption) windowsOption.disabled = services;
+    if (entraOption) entraOption.hidden = entraOption.disabled = !services;
     if (services && auth.value === 'windows') auth.value = 'pat';
+    if (!services && auth.value === 'entra') auth.value = 'pat';
     servicesAuthHint.hidden = !services;
+    const entra = auth.value === 'entra';
+    const saved = store.get().snapshot;
+    const signedIn = !!saved?.has_token && saved.settings?.connection.auth === 'entra';
+    entraHint.hidden = !entra;
+    entraHint.textContent = signedIn
+      ? 'Signed in with Microsoft Entra ID. The sign-in is kept in the OS keyring; Forget token signs out.'
+      : 'Select Sign in with Microsoft to sign in in your browser. If that cannot work here, select Use a code instead: adomap shows a web address and a code to enter there, in any browser; then select Refresh. The sign-in is kept in the OS keyring.';
+    signInBlock.hidden = !(entra && store.browserSignIn);
+    signIn.disabled = store.get().busy;
+    // Signed in, it signs in again (another account): no longer the main action.
+    signIn.classList.toggle('primary', !signedIn);
+    useCode.hidden = !(entra && store.browserSignIn) || signedIn;
+    useCode.disabled = store.get().busy;
     orgNote.hidden = !orgNote.textContent;
     token.disabled = auth.value !== 'pat';
     save.disabled = store.get().busy;
@@ -189,10 +251,8 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
   });
   const unsub = store.subscribe(render);
 
-  form.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    // Enter in the server field submits without a `change` event.
-    if (connection) splitOrganization();
+  /** The form to save: the settings as saved now, with the fields of the dialog. */
+  function formBody(): SettingsForm {
     // The settings as saved now, not as the dialog opened: a refresh or detection since may
     // have learnt the project's GUID or process. Only the fields of the form change.
     const base = store.get().snapshot?.settings ?? cur;
@@ -213,11 +273,18 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
           project.value.trim(),
         )
       : base;
-    const body: SettingsForm = {
+    return {
       settings: { ...edited, theme: theme.value as Theme, diagnose: diagnose.checked },
       token: token.value,
     };
-    const before = activeProject(base)?.id;
+  }
+
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    // Enter in the server field submits without a `change` event.
+    if (connection) splitOrganization();
+    const before = activeProject(store.get().snapshot?.settings ?? cur)?.id;
+    const body = formBody();
     void store.saveSettings(body).then(async (ok) => {
       if (!ok) return;
       token.value = '';

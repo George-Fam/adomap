@@ -83,12 +83,13 @@ export function createStore(client: Client, options: StoreOptions = {}) {
 
   /**
    * Fetches the active project. A result that arrives after another project became active
-   * (a switch while it ran) is dropped: it belongs to the other project.
+   * (a switch while it ran) is dropped: it belongs to the other project. `codeSignIn`: the user
+   * asked to sign in to Entra ID with a code (`Client.refresh`).
    */
-  async function refresh(): Promise<boolean> {
+  async function refresh(codeSignIn = false): Promise<boolean> {
     const learn = mayLearn();
     const before = activeProject(state.snapshot?.settings);
-    const r = await run(() => client.refresh());
+    const r = await run(() => (codeSignIn ? client.refresh({ codeSignIn: true }) : client.refresh()));
     if (learn) await reload();
     if (!r || !state.snapshot) return false;
     const now = activeProject(state.snapshot.settings);
@@ -129,7 +130,9 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       set({ error: null });
     },
     load: () => snapshotAction(() => client.getState()),
-    refresh,
+    refresh: (): Promise<boolean> => refresh(),
+    /** Entra ID (desktop): a refresh that starts the device code sign-in, the browser sign-in's fallback. */
+    codeSignIn: (): Promise<boolean> => refresh(true),
     saveSettings: (form: SettingsForm) => snapshotAction(() => client.saveSettings(form)),
     /**
      * Makes `id` the active project (desktop): the host saves it and answers with that project's
@@ -168,6 +171,13 @@ export function createStore(client: Client, options: StoreOptions = {}) {
      */
     listTeams: (projectId: string): Promise<TeamInfo[] | AppError> => quiet(() => client.listTeams(projectId)),
     clearToken: () => snapshotAction(() => client.clearToken()),
+    /** Whether the host signs in to Entra ID in the system browser (`entraSignIn`). */
+    browserSignIn: !!client.entraSignIn,
+    /** Entra ID sign-in in the system browser, where the host has it; false elsewhere. */
+    entraSignIn: (): Promise<boolean> => {
+      const signIn = client.entraSignIn?.bind(client);
+      return signIn ? snapshotAction(signIn) : Promise.resolve(false);
+    },
     /** Saves a process profile and, when given, the active project's overlay. */
     saveProfile: (profile: Profile, overlay?: ProjectOverlay | null) =>
       snapshotAction(() => client.saveProfile(profile, overlay)),
