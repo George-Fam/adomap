@@ -40,15 +40,20 @@ pub enum Theme {
     Dark,
 }
 
-/// How the app authenticates. Only `Pat` is implemented so far.
+/// How the app authenticates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthKind {
     /// Personal access token sent as HTTP Basic auth.
     #[default]
     Pat,
-    /// Windows integrated authentication (NTLM or Kerberos). Experimental, not implemented yet.
+    /// Windows integrated authentication (Negotiate: Kerberos or NTLM). Azure DevOps Server
+    /// only. Experimental.
     Windows,
+    /// Microsoft Entra ID sign-in (OAuth 2.0 device code flow), sent as a Bearer access
+    /// token. Azure DevOps Services only (`is_services_host`). Added in 0.7: an older build
+    /// cannot read settings that use it.
+    Entra,
 }
 
 /// Whether `server_url` is on Azure DevOps Services over HTTPS: `https://dev.azure.com`, or a
@@ -145,6 +150,12 @@ impl Connection {
             self.server_url.trim_end_matches('/'),
             encode_segment(&self.collection)
         )
+    }
+
+    /// Keyring account of this connection's Entra ID refresh token: `entra:` then `token_key`.
+    /// An entry of its own, so a PAT and a sign-in of one connection never replace each other.
+    pub fn entra_token_key(&self) -> String {
+        format!("entra:{}", self.token_key())
     }
 }
 
@@ -349,6 +360,11 @@ impl Settings {
         c.collection = validate_segment(&c.collection, "collection")?;
         c.api_version = c.api_version_or_default();
         c.ca_cert_path = c.ca_cert_path.trim().to_string();
+        if c.auth == AuthKind::Entra && !is_services_host(&c.server_url) {
+            return invalid(
+                "Entra ID sign-in is for Azure DevOps Services (https://dev.azure.com) only. Use a personal access token for this server.",
+            );
+        }
         let mut seen = BTreeSet::new();
         for p in &mut self.projects {
             p.name = validate_segment(&p.name, "project")?;
@@ -541,6 +557,68 @@ mod tests {
             ("DefaultCollection", "7.1", false)
         );
         assert!(s.projects.is_empty() && s.active().is_none() && !s.diagnose);
+    }
+
+    #[test]
+    fn auth_kinds_read_as_before_and_entra_round_trips() {
+        let read = |auth: &str| {
+            let json =
+                format!(r#"{{"format":2,"connection":{{"server_url":"https://x.org"{auth}}}}}"#);
+            serde_json::from_str::<Settings>(&json)
+                .unwrap()
+                .connection
+                .auth
+        };
+        // Files written before 0.7: no `auth`, `pat` or `windows`.
+        assert_eq!(read(""), AuthKind::Pat);
+        assert_eq!(read(r#","auth":"pat""#), AuthKind::Pat);
+        assert_eq!(read(r#","auth":"windows""#), AuthKind::Windows);
+        assert_eq!(read(r#","auth":"entra""#), AuthKind::Entra);
+        assert_eq!(
+            serde_json::to_value(AuthKind::Entra).unwrap(),
+            serde_json::json!("entra")
+        );
+    }
+
+    #[test]
+    fn entra_is_for_services_hosts_only_with_a_key_of_its_own() {
+        let with = |server_url: &str| Settings {
+            connection: Connection {
+                server_url: server_url.into(),
+                collection: "example-org".into(),
+                auth: AuthKind::Entra,
+                ..Connection::default()
+            },
+            ..Settings::default()
+        };
+        assert!(with("https://dev.azure.com").normalized().is_ok());
+        assert!(with("https://example-org.visualstudio.com")
+            .normalized()
+            .is_ok());
+        assert!(with("https://tfs.example.com/tfs").normalized().is_err());
+        assert!(!is_services_host("http://dev.azure.com"));
+        assert!(!is_services_host("https://dev.azure.com.example.com"));
+        assert!(is_services_host("https://DEV.azure.com:443/"));
+        assert!(is_services_host("https://example-org.visualstudio.com/"));
+        for other in [
+            "https://dev.azure.com:8443",
+            "https://user@dev.azure.com",
+            "https://evil.example.com\\x.visualstudio.com",
+            "https://evil.example.com#x.visualstudio.com",
+            "https://visualstudio.com",
+            "https://a.b.visualstudio.com",
+            "http://example-org.visualstudio.com",
+            "https://127.0.0.1",
+            "dev.azure.com",
+        ] {
+            assert!(!is_services_host(other), "{other}");
+        }
+        let c = with("https://dev.azure.com").connection;
+        assert_eq!(
+            c.entra_token_key(),
+            "entra:https://dev.azure.com/example-org"
+        );
+        assert_ne!(c.entra_token_key(), c.token_key());
     }
 
     fn project(pinned: Option<&str>, template: &str) -> ProjectEntry {

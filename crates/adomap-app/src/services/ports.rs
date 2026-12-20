@@ -1,10 +1,11 @@
 //! What the use cases need from the outside world, as traits (fakes replace them in tests).
 use std::collections::BTreeSet;
 use std::future::Future;
+use std::pin::Pin;
 
 use crate::domain::cache::Cache;
 use crate::domain::dto::{ProjectInfo, TeamInfo};
-use crate::domain::error::AppError;
+use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::history::{HistoryRequest, HistoryResult};
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::secret::Secret;
@@ -91,13 +92,40 @@ pub trait ProjectSource {
     ) -> impl Future<Output = Result<Vec<TeamInfo>, AppError>> + Send;
 }
 
+/// A boxed `Send` future, for the async methods of `dyn` port traits.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
 /// Produces the `Authorization` header values for one server.
 ///
 /// PAT: one step, `Basic base64(":" + token)`, sent pre-emptively.
 /// Negotiate/NTLM: several steps; each `WWW-Authenticate` challenge from a 401 is fed back.
+/// Entra ID: one step, `Bearer <access token>`; the access token is renewed (`renew`) from
+/// the refresh token over the Microsoft identity platform, never over the Azure DevOps
+/// transport.
 pub trait Authenticator: Send + Sync {
     /// Starts a handshake for `host` (Kerberos uses it for the SPN `HTTP/host`).
     fn begin(&self, host: &str) -> Result<Box<dyn AuthExchange>, AppError>;
+
+    /// Bearer tokens: gets a new access token when the one held is missing or about to
+    /// expire, or is `rejected` (the `Authorization` value the server refused). `Ok(true)`: a
+    /// new token is in place, so a refused request may be sent once more. Called by the
+    /// transport before each handshake and once after a refusal. Default: nothing to renew.
+    fn renew<'a>(&'a self, _rejected: Option<&'a Secret>) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// The refresh token, when the identity platform gave a new one since this authenticator
+    /// was made, for the caller to keep instead of the old one. Default: none.
+    fn new_refresh_token(&self) -> Option<Secret> {
+        None
+    }
+
+    /// `true` when its credentials may go only to Azure DevOps Services over HTTPS (Entra
+    /// ID's Bearer token), whatever connection the transport is given: the transport refuses
+    /// any other target before a request. Default: `false`.
+    fn services_https_only(&self) -> bool {
+        false
+    }
 }
 
 /// One handshake. Not reused across connections.
@@ -122,12 +150,37 @@ pub trait AuthExchange: Send {
 
 /// Picks the `Authenticator` for the connection's `auth` kind.
 pub trait AuthFactory {
-    /// `token` is the stored PAT; `None` for Windows integrated authentication.
+    /// `token` is the stored PAT, or the Entra ID refresh token; `None` for Windows
+    /// integrated authentication.
     fn authenticator(
         &self,
         connection: &Connection,
         token: Option<Secret>,
     ) -> Result<Box<dyn Authenticator>, AppError>;
+
+    /// Entra ID with no refresh token stored: one step of an interactive sign-in for
+    /// `connection`, driven by repeated calls (the device code flow). `start`: the user asked
+    /// for this sign-in, so one starts if none is in progress; otherwise a `NoToken` error that
+    /// asks for the browser sign-in. Returns the refresh token once the user signed in, for the
+    /// caller to store. Until then, a `NoToken` error whose message tells the user where to go
+    /// and which code to enter. Default: not supported.
+    fn sign_in(
+        &self,
+        _connection: &Connection,
+        _start: bool,
+    ) -> impl Future<Output = Result<Secret, AppError>> + Send {
+        async {
+            Err(AppError::new(
+                ErrorCode::NoToken,
+                "No Entra ID sign-in is saved for this connection.",
+            ))
+        }
+    }
+
+    /// Forgets what the authenticators of `connection` hold in memory (Entra ID: the access
+    /// token and a sign-in in progress), when its stored credentials are deleted. Default:
+    /// nothing held.
+    fn sign_out(&self, _connection: &Connection) {}
 }
 
 /// Where the token is kept: one entry per `key`, which is `Connection::token_key` (one per

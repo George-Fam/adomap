@@ -1,6 +1,7 @@
 //! Use cases. Depends only on the ports, never on a concrete adapter.
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::domain::cache::Cache;
@@ -16,12 +17,12 @@ use crate::domain::profile_rules::{
 };
 use crate::domain::secret::Secret;
 use crate::domain::settings::{
-    is_provisional_id, is_valid_id, resolve_profile, AuthKind, ProfileSource, ProjectEntry,
-    ProjectOverlay, Settings, Target,
+    is_provisional_id, is_valid_id, resolve_profile, AuthKind, Connection, ProfileSource,
+    ProjectEntry, ProjectOverlay, Settings, Target,
 };
 use crate::services::ports::{
-    AuthFactory, Authenticator, CacheStore, HistorySource, PresetCatalog, ProcessSource,
-    ProfileStore, ProjectSource, SecretStore, SettingsStore, WorkItemSource,
+    AuthExchange, AuthFactory, Authenticator, BoxFuture, CacheStore, HistorySource, PresetCatalog,
+    ProcessSource, ProfileStore, ProjectSource, SecretStore, SettingsStore, WorkItemSource,
 };
 
 /// `S`: server (items, process, projects). `A`: authenticators. `K`: keyring.
@@ -226,6 +227,10 @@ where
     /// the 0.3 key the migration recorded. Reads only.
     fn has_token(&self, settings: &Settings) -> bool {
         let found = |key: &str| matches!(self.secrets.get(key), Ok(Some(_)));
+        // Entra ID: the refresh token of a finished sign-in.
+        if settings.connection.auth == AuthKind::Entra {
+            return found(&settings.connection.entra_token_key());
+        }
         found(&settings.connection.token_key())
             || settings
                 .legacy_keyring_account
@@ -268,16 +273,73 @@ where
         Ok(token)
     }
 
-    /// The authenticator for the connection. A PAT must be stored; Windows auth needs none.
-    fn authenticator(&self, settings: &Settings) -> Result<Box<dyn Authenticator>, AppError> {
+    /// The authenticator for the connection, for one use case. A PAT must be stored; Windows
+    /// auth needs none. Entra ID: the stored refresh token, else one step of the code sign-in
+    /// (`AuthFactory::sign_in`, started only with `code_sign_in`; its `NoToken` error tells the
+    /// user what to do; the refresh token is stored once the user signed in). The access token
+    /// is had here, before any
+    /// request. Every renewal is kept (`AuthHandle`): a rotated refresh token replaces the
+    /// stored one, and one the identity platform refused is deleted, so the next attempt signs
+    /// in again.
+    async fn authenticator(&self, settings: &Settings) -> Result<AuthHandle<'_, K>, AppError> {
+        self.authenticator_with(settings, false).await
+    }
+
+    async fn authenticator_with(
+        &self,
+        settings: &Settings,
+        code_sign_in: bool,
+    ) -> Result<AuthHandle<'_, K>, AppError> {
         let connection = &settings.connection;
         let token = match connection.auth {
             AuthKind::Pat => Some(self.token(settings)?.ok_or_else(|| {
                 AppError::new(ErrorCode::NoToken, "No access token saved for this server.")
             })?),
             AuthKind::Windows => None,
+            AuthKind::Entra => return self.entra_authenticator(connection, code_sign_in).await,
         };
-        self.auth.authenticator(connection, token)
+        Ok(AuthHandle {
+            auth: self.auth.authenticator(connection, token)?,
+            keep: None,
+        })
+    }
+
+    async fn entra_authenticator(
+        &self,
+        connection: &Connection,
+        code_sign_in: bool,
+    ) -> Result<AuthHandle<'_, K>, AppError> {
+        let key = connection.entra_token_key();
+        let stored = self.secrets.get(&key)?;
+        let refresh_token = match stored {
+            Some(token) => token,
+            None => {
+                let token = self.auth.sign_in(connection, code_sign_in).await?;
+                let _guard = self.lock_writes();
+                self.secrets.set(&key, token.expose())?;
+                token
+            }
+        };
+        let refused = Arc::new(AtomicBool::new(false));
+        let inner = self
+            .auth
+            .authenticator(connection, Some(refresh_token.clone()))?;
+        let handle = AuthHandle {
+            auth: Box::new(Watched {
+                inner,
+                refused: refused.clone(),
+            }),
+            keep: Some(Keep {
+                secrets: &self.secrets,
+                write_lock: &self.write_lock,
+                key,
+                stored: refresh_token,
+                refused,
+            }),
+        };
+        // On an error, the handle is dropped here: a refused refresh token is deleted.
+        handle.renew(None).await?;
+        Ok(handle)
     }
 
     /// What the page shows: settings, token presence, the active project's profile, every
@@ -431,9 +493,17 @@ where
         fresh
     }
 
-    /// Fetches the active project with its profile and overlay. Never detects. First learns
-    /// the project's GUID and process if they are unknown (`learn_active`).
+    /// Fetches the active project with its profile and overlay. Never detects. Signs in first,
+    /// so a connection without a sign-in says so before a missing profile. Then learns the
+    /// project's GUID and process if they are unknown (`learn_active`).
     pub async fn refresh(&self) -> Result<Refreshed, AppError> {
+        self.refresh_with(false).await
+    }
+
+    /// `refresh`; with `code_sign_in` (the user asked to sign in with a code), an Entra ID
+    /// connection without a sign-in starts the device code sign-in. Without it, such a
+    /// connection gets a `NoToken` error that asks for the browser sign-in.
+    pub async fn refresh_with(&self, code_sign_in: bool) -> Result<Refreshed, AppError> {
         let settings = self.settings()?;
         let profiles = ProfileStore::list(&self.files);
         let no_profile = || {
@@ -442,9 +512,12 @@ where
                 "No process profile yet: detect it or load a preset.",
             )
         };
+        active(&settings)?;
+        let auth = self.authenticator_with(&settings, code_sign_in).await?;
         resolve(&settings, active(&settings)?, &profiles).ok_or_else(no_profile)?;
-        let auth = self.authenticator(&settings)?;
+        let made_for = settings.connection.clone();
         let settings = self.learn_active(settings, auth.as_ref(), false).await;
+        same_connection(&made_for, &settings)?;
         let project = active(&settings)?;
         let (profile, _) = resolve(&settings, project, &profiles).ok_or_else(no_profile)?;
         let target = settings.target(project);
@@ -532,7 +605,7 @@ where
     pub async fn learn_project(&self) -> Result<AppSnapshot, AppError> {
         let settings = self.settings()?;
         if active(&settings).is_ok_and(needs_learning) {
-            let auth = self.authenticator(&settings)?;
+            let auth = self.authenticator(&settings).await?;
             self.learn_active(settings, auth.as_ref(), true).await;
         }
         Ok(self.load_state())
@@ -543,8 +616,10 @@ where
     pub async fn detect_profile(&self) -> Result<Detection, AppError> {
         let settings = self.settings()?;
         active(&settings)?;
-        let auth = self.authenticator(&settings)?;
+        let auth = self.authenticator(&settings).await?;
+        let made_for = settings.connection.clone();
         let settings = self.learn_active(settings, auth.as_ref(), true).await;
+        same_connection(&made_for, &settings)?;
         let target = settings.target(active(&settings)?);
         let presets = self.presets.presets();
         self.source.detect(&target, auth.as_ref(), &presets).await
@@ -660,7 +735,7 @@ where
     /// The projects of the collection (`list_projects`).
     pub async fn list_projects(&self) -> Result<Vec<ProjectInfo>, AppError> {
         let settings = self.settings()?;
-        let auth = self.authenticator(&settings)?;
+        let auth = self.authenticator(&settings).await?;
         self.source
             .list_projects(&settings.connection, auth.as_ref())
             .await
@@ -669,7 +744,7 @@ where
     /// The teams of a project of the collection (`list_teams`).
     pub async fn list_teams(&self, project_id: &str) -> Result<Vec<TeamInfo>, AppError> {
         let settings = self.settings()?;
-        let auth = self.authenticator(&settings)?;
+        let auth = self.authenticator(&settings).await?;
         self.source
             .list_teams(&settings.connection, project_id, auth.as_ref())
             .await
@@ -749,11 +824,14 @@ where
         Ok(self.load_state())
     }
 
-    /// Deletes the connection's token, and a 0.3 token not moved yet.
+    /// Deletes the connection's token, its Entra ID sign-in, and a 0.3 token not moved yet.
     pub fn clear_token(&self) -> Result<AppSnapshot, AppError> {
         if let Some(s) = SettingsStore::load(&self.files) {
             let _guard = self.lock_writes();
             self.secrets.delete(&s.connection.token_key())?;
+            self.secrets.delete(&s.connection.entra_token_key())?;
+            // The access token held in memory goes too: no request uses it after this.
+            self.auth.sign_out(&s.connection);
             if let Some(legacy) = &s.legacy_keyring_account {
                 self.secrets.delete(legacy)?;
                 self.forget_legacy_key(legacy)?;
@@ -809,7 +887,7 @@ where
             .collect();
         let mut fetched = HistoryResult::default();
         if !missing.is_empty() {
-            let auth = self.authenticator(&settings)?;
+            let auth = self.authenticator(&settings).await?;
             let ask = HistoryRequest {
                 instants: missing,
                 iteration: iteration.clone(),
@@ -847,6 +925,104 @@ where
     }
 }
 
+/// An authenticator for the length of one use case (`AppService::authenticator`). Entra ID:
+/// every renewal of the access token is watched (`Watched`: before a request, near its expiry,
+/// after a refusal), and when the handle is dropped, at the end of the use case on every path,
+/// a refresh token the identity platform rotated replaces the stored one, and one it refused
+/// is deleted (`Keep`).
+struct AuthHandle<'s, K: SecretStore> {
+    auth: Box<dyn Authenticator>,
+    keep: Option<Keep<'s, K>>,
+}
+
+/// Where an Entra ID refresh token is kept, and the one the use case started with.
+struct Keep<'s, K> {
+    secrets: &'s K,
+    write_lock: &'s Mutex<()>,
+    key: String,
+    stored: Secret,
+    refused: Arc<AtomicBool>,
+}
+
+impl<K: SecretStore> std::ops::Deref for AuthHandle<'_, K> {
+    type Target = Box<dyn Authenticator>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.auth
+    }
+}
+
+impl<K: SecretStore> Drop for AuthHandle<'_, K> {
+    fn drop(&mut self) {
+        let Some(keep) = &self.keep else {
+            return;
+        };
+        let _guard = keep
+            .write_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Only while the entry is still the one this use case started with: a Forget token or
+        // a new sign-in since then wins.
+        if !matches!(keep.secrets.get(&keep.key), Ok(Some(current)) if current == keep.stored) {
+            return;
+        }
+        // Errors are dropped: the stored refresh token stays, which is still usable or
+        // refused at the next attempt.
+        if keep.refused.load(Ordering::SeqCst) {
+            let _ = keep.secrets.delete(&keep.key);
+        } else if let Some(rotated) = self.auth.new_refresh_token() {
+            if rotated != keep.stored {
+                let _ = keep.secrets.set(&keep.key, rotated.expose());
+            }
+        }
+    }
+}
+
+/// Fails unless `settings` (reloaded by `learn_active`) still have the connection the
+/// authenticator was `made_for`: its credentials (an Entra ID token, a PAT) never go to a
+/// connection changed meanwhile. The user runs the action again, with the new settings.
+fn same_connection(made_for: &Connection, settings: &Settings) -> Result<(), AppError> {
+    if settings.connection == *made_for {
+        Ok(())
+    } else {
+        Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "The connection settings changed during the request. Try again.",
+        ))
+    }
+}
+
+/// An authenticator whose renewals are watched: a `NoToken` error from `renew` means the
+/// identity platform refused the refresh token.
+struct Watched {
+    inner: Box<dyn Authenticator>,
+    refused: Arc<AtomicBool>,
+}
+
+impl Authenticator for Watched {
+    fn begin(&self, host: &str) -> Result<Box<dyn AuthExchange>, AppError> {
+        self.inner.begin(host)
+    }
+
+    fn renew<'a>(&'a self, rejected: Option<&'a Secret>) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let result = self.inner.renew(rejected).await;
+            if matches!(&result, Err(e) if e.code == ErrorCode::NoToken) {
+                self.refused.store(true, Ordering::SeqCst);
+            }
+            result
+        })
+    }
+
+    fn new_refresh_token(&self) -> Option<Secret> {
+        self.inner.new_refresh_token()
+    }
+
+    fn services_https_only(&self) -> bool {
+        self.inner.services_https_only()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -859,15 +1035,19 @@ mod tests {
     use crate::domain::work_item::Snapshot;
     use crate::services::ports::AuthExchange;
 
+    /// Settings saved by the page while a request runs: `Mem` takes them at its next load.
+    type Meanwhile = Arc<Mutex<Option<Settings>>>;
+
     /// Counts the project lookups (`project_info`). `down`: they fail as if the server could
     /// not be reached. `field_reads` counts the field lists; `no_activated`: they lack the
-    /// activated date.
+    /// activated date. `edit_on_lookup`: settings saved during the next lookup.
     #[derive(Default)]
     struct FakeSource {
         lookups: std::sync::atomic::AtomicUsize,
         down: std::sync::atomic::AtomicBool,
         field_reads: std::sync::atomic::AtomicUsize,
         no_activated: std::sync::atomic::AtomicBool,
+        edit_on_lookup: Mutex<Option<(Settings, Meanwhile)>>,
     }
     impl WorkItemSource for FakeSource {
         async fn fetch_all(
@@ -944,6 +1124,9 @@ mod tests {
         ) -> Result<ProjectInfo, AppError> {
             self.lookups
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some((edited, meanwhile)) = self.edit_on_lookup.lock().unwrap().take() {
+                *meanwhile.lock().unwrap() = Some(edited);
+            }
             if self.down.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err(AppError::new(ErrorCode::Network, "unreachable"));
             }
@@ -1004,6 +1187,7 @@ mod tests {
         settings: RefCell<Option<Settings>>,
         profiles: RefCell<BTreeMap<String, Profile>>,
         cache: RefCell<HashMap<String, Cache>>,
+        meanwhile: Meanwhile,
     }
     struct Fake<'a>(&'a Mem);
     impl SecretStore for Fake<'_> {
@@ -1021,6 +1205,9 @@ mod tests {
     }
     impl SettingsStore for Fake<'_> {
         fn load(&self) -> Option<Settings> {
+            if let Some(edited) = self.0.meanwhile.lock().unwrap().take() {
+                *self.0.settings.borrow_mut() = Some(edited);
+            }
             self.0.settings.borrow().clone()
         }
         fn save(&self, s: &Settings) -> Result<(), AppError> {
@@ -1136,6 +1323,31 @@ mod tests {
         let token = String::new();
         let snap = app.save_settings(SettingsForm { settings, token }).unwrap();
         assert!(snap.data.is_none());
+    }
+
+    /// The connection changed while the project lookup ran (a settings save, e.g. to a plain
+    /// HTTP server): the authenticator made for the old one is not used for the rest.
+    #[tokio::test]
+    async fn a_connection_changed_during_the_lookup_stops_refresh_and_detection() {
+        for detect in [false, true] {
+            let mem = Mem::default();
+            let app = app(&mem);
+            app.save_settings(form("secret")).unwrap();
+            app.save_profile(profile(), None, None).unwrap();
+            let mut edited = mem.settings.borrow().clone().unwrap();
+            edited.connection.server_url = "http://dev.azure.com:8080".into();
+            edited.connection.allow_http = true;
+            *app.source.edit_on_lookup.lock().unwrap() = Some((edited, mem.meanwhile.clone()));
+            let err = if detect {
+                app.detect_profile().await.unwrap_err()
+            } else {
+                app.refresh().await.unwrap_err()
+            };
+            assert_eq!(err.code, ErrorCode::InvalidInput, "{}", err.message);
+            assert!(err.message.contains("changed during the request"));
+            assert_eq!(app.source.lookups.load(Ordering::SeqCst), 1);
+            assert!(app.load_state().data.is_none());
+        }
     }
 
     #[tokio::test]
@@ -1694,5 +1906,223 @@ mod tests {
             app.save_profile(old, None, None).unwrap_err().code,
             ErrorCode::InvalidInput
         );
+    }
+
+    /// Entra ID: the code sign-in steps (`sign_in`, started only when asked for), then the
+    /// refresh token the identity platform renewed, as the authenticators of `EntraFake` give
+    /// them.
+    #[derive(Default)]
+    struct EntraFake {
+        sign_ins: Mutex<usize>,
+        /// `renew` fails with `NoToken` (the refresh token was refused).
+        refused: std::sync::atomic::AtomicBool,
+        seen: Mutex<Vec<String>>,
+    }
+    struct Renewed(bool);
+    impl Authenticator for Renewed {
+        fn begin(&self, _: &str) -> Result<Box<dyn AuthExchange>, AppError> {
+            unreachable!()
+        }
+        fn renew<'a>(
+            &'a self,
+            _: Option<&'a Secret>,
+        ) -> crate::services::ports::BoxFuture<'a, Result<bool, AppError>> {
+            let refused = self.0;
+            Box::pin(async move {
+                if refused {
+                    Err(AppError::new(ErrorCode::NoToken, "Sign in again."))
+                } else {
+                    Ok(true)
+                }
+            })
+        }
+        fn new_refresh_token(&self) -> Option<Secret> {
+            Some(Secret::new("synthetic-refresh-2"))
+        }
+    }
+    impl AuthFactory for EntraFake {
+        fn authenticator(
+            &self,
+            connection: &Connection,
+            token: Option<Secret>,
+        ) -> Result<Box<dyn Authenticator>, AppError> {
+            assert_eq!(connection.auth, AuthKind::Entra);
+            self.seen
+                .lock()
+                .unwrap()
+                .push(token.unwrap().expose().to_string());
+            let refused = self.refused.load(std::sync::atomic::Ordering::SeqCst);
+            Ok(Box::new(Renewed(refused)))
+        }
+        async fn sign_in(&self, _: &Connection, start: bool) -> Result<Secret, AppError> {
+            let mut n = self.sign_ins.lock().unwrap();
+            if *n == 0 && !start {
+                return Err(AppError::new(
+                    ErrorCode::NoToken,
+                    "Sign in with Microsoft to continue.",
+                ));
+            }
+            *n += 1;
+            if *n == 1 {
+                Err(AppError::new(
+                    ErrorCode::NoToken,
+                    "Open https://login.example.test/device and enter the code ABCD1234.",
+                ))
+            } else {
+                Ok(Secret::new("synthetic-refresh-1"))
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn entra_signs_in_step_by_step_and_keeps_only_the_refresh_token() {
+        let mem = Mem::default();
+        let app: AppService<FakeSource, EntraFake, Fake<'_>, Fake<'_>, Presets> = AppService::new(
+            FakeSource::default(),
+            EntraFake::default(),
+            Fake(&mem),
+            Fake(&mem),
+            Presets,
+        );
+        let mut entra = form_for("example-org", "Demo", "");
+        entra.settings.connection.server_url = "https://dev.azure.com".into();
+        entra.settings.connection.auth = AuthKind::Entra;
+        let connection = entra.settings.connection.clone();
+        let key = connection.entra_token_key();
+        let snap = app.save_settings(entra).unwrap();
+        assert!(!snap.has_token);
+        app.save_profile(profile(), None, None).unwrap();
+        // Not asked for a code: the browser sign-in is asked for, no code sign-in starts.
+        let err = app.refresh().await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::NoToken);
+        assert!(err.message.contains("Sign in with Microsoft"));
+        assert_eq!(*app.auth.sign_ins.lock().unwrap(), 0);
+        // Asked for a code: the sign-in prompt, nothing stored.
+        let err = app.refresh_with(true).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::NoToken);
+        assert!(err.message.contains("ABCD1234"));
+        assert!(mem.secrets.borrow().is_empty());
+        // Signed in, at any later request: the refresh token is stored, then replaced by the
+        // renewed one.
+        app.list_projects().await.unwrap();
+        assert_eq!(*app.auth.seen.lock().unwrap(), ["synthetic-refresh-1"]);
+        assert_eq!(
+            mem.secrets.borrow().get(&key).map(String::as_str),
+            Some("synthetic-refresh-2")
+        );
+        assert!(!mem.secrets.borrow().contains_key(&connection.token_key()));
+        assert!(app.load_state().has_token);
+        // A refresh token the identity platform refuses is deleted: the next attempt signs in.
+        app.auth
+            .refused
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            app.list_projects().await.unwrap_err().code,
+            ErrorCode::NoToken
+        );
+        assert!(mem.secrets.borrow().get(&key).is_none());
+        assert!(!app.load_state().has_token);
+        // Forget token deletes the sign-in too.
+        mem.secrets
+            .borrow_mut()
+            .insert(key.clone(), "synthetic-refresh-3".into());
+        app.clear_token().unwrap();
+        assert!(mem.secrets.borrow().is_empty());
+    }
+
+    /// Entra ID renewals inside requests: `renew` rotates the refresh token on each call, and
+    /// refuses it once `refuse` is set (as `EntraAuthenticator` does after a 401 or near the
+    /// access token's expiry).
+    struct Rotating {
+        renewals: Arc<std::sync::atomic::AtomicUsize>,
+        refuse: Arc<AtomicBool>,
+    }
+    impl Authenticator for Rotating {
+        fn begin(&self, _: &str) -> Result<Box<dyn AuthExchange>, AppError> {
+            unreachable!()
+        }
+        fn renew<'a>(&'a self, _: Option<&'a Secret>) -> BoxFuture<'a, Result<bool, AppError>> {
+            let result = if self.refuse.load(Ordering::SeqCst) {
+                Err(AppError::new(ErrorCode::NoToken, "Sign in again."))
+            } else {
+                self.renewals.fetch_add(1, Ordering::SeqCst);
+                Ok(true)
+            };
+            Box::pin(async move { result })
+        }
+        fn new_refresh_token(&self) -> Option<Secret> {
+            let n = self.renewals.load(Ordering::SeqCst);
+            (n > 0).then(|| Secret::new(format!("synthetic-refresh-r{n}")))
+        }
+    }
+    #[derive(Default)]
+    struct RotatingFactory {
+        renewals: Arc<std::sync::atomic::AtomicUsize>,
+        refuse: Arc<AtomicBool>,
+        signed_out: Mutex<usize>,
+    }
+    impl AuthFactory for RotatingFactory {
+        fn authenticator(
+            &self,
+            _: &Connection,
+            _: Option<Secret>,
+        ) -> Result<Box<dyn Authenticator>, AppError> {
+            self.renewals.store(0, Ordering::SeqCst);
+            Ok(Box::new(Rotating {
+                renewals: self.renewals.clone(),
+                refuse: self.refuse.clone(),
+            }))
+        }
+        fn sign_out(&self, _: &Connection) {
+            *self.signed_out.lock().unwrap() += 1;
+        }
+    }
+
+    #[tokio::test]
+    async fn every_entra_renewal_keeps_the_rotated_token_and_drops_a_refused_one() {
+        let mem = Mem::default();
+        let app: AppService<FakeSource, RotatingFactory, Fake<'_>, Fake<'_>, Presets> =
+            AppService::new(
+                FakeSource::default(),
+                RotatingFactory::default(),
+                Fake(&mem),
+                Fake(&mem),
+                Presets,
+            );
+        let mut entra = form_for("example-org", "Demo", "");
+        entra.settings.connection.server_url = "https://dev.azure.com".into();
+        entra.settings.connection.auth = AuthKind::Entra;
+        app.save_settings(entra).unwrap();
+        let settings = app.settings().unwrap();
+        let key = settings.connection.entra_token_key();
+        let stored = |mem: &Mem| mem.secrets.borrow().get(&key).cloned();
+        mem.secrets
+            .borrow_mut()
+            .insert(key.clone(), "synthetic-refresh-0".into());
+        // The first renewal, then two in requests (a 401, then near expiry): the last one kept.
+        let handle = app.authenticator(&settings).await.unwrap();
+        let refused = Secret::new("Bearer synthetic-access-old");
+        handle.renew(Some(&refused)).await.unwrap();
+        handle.renew(None).await.unwrap();
+        drop(handle);
+        assert_eq!(stored(&mem).as_deref(), Some("synthetic-refresh-r3"));
+        // Refused during a request: deleted.
+        let handle = app.authenticator(&settings).await.unwrap();
+        app.auth.refuse.store(true, Ordering::SeqCst);
+        let err = handle.renew(Some(&refused)).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::NoToken);
+        drop(handle);
+        assert_eq!(stored(&mem), None);
+        // A Forget token during a use case wins over a later rotation, and signs out of memory.
+        app.auth.refuse.store(false, Ordering::SeqCst);
+        mem.secrets
+            .borrow_mut()
+            .insert(key.clone(), "synthetic-refresh-0".into());
+        let handle = app.authenticator(&settings).await.unwrap();
+        app.clear_token().unwrap();
+        handle.renew(None).await.unwrap();
+        drop(handle);
+        assert_eq!(stored(&mem), None);
+        assert_eq!(*app.auth.signed_out.lock().unwrap(), 1);
     }
 }

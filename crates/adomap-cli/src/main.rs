@@ -3,9 +3,11 @@
 //! A console executable (no `windows_subsystem` attribute, unlike the app's), so a parent
 //! process reads its stdout on Windows too. It composes the app's own adapters and use cases
 //! (`adomap-app`, without Tauri): the same data directory, settings, profiles, cache, keyring
-//! entry, TLS and CA settings, Windows sign-in and read-only allowlist. It never shows a window,
-//! and never writes a local file: the app may be running (`store.rs`). The keyring is read only
-//! too, except for `login` and `logout`, which save and delete the connection's token there.
+//! entry, TLS and CA settings, Windows and Entra ID sign-in and read-only allowlist. It never
+//! shows a window, and never writes a local file: the app may be running (`store.rs`). The
+//! keyring is read only too, except for `login` and `logout`, which save and delete the
+//! connection's token or Entra ID sign-in there. A refresh token the identity platform rotates
+//! during another command is used for that run only; the stored one stays valid.
 //!
 //! Without the desktop app, a connection is given on the command line (`--server`,
 //! `--collection`) each time: the CLI keeps no settings file of its own. A project no local
@@ -34,6 +36,7 @@ use adomap_app::domain::settings::{
     is_provisional_id, resolve_profile, validate_segment, validate_server_url, AuthKind,
     Connection, ProjectEntry, ProjectOverlay, Settings, Target,
 };
+use adomap_app::infra::auth::entra;
 use adomap_app::infra::auth::DefaultAuthFactory;
 use adomap_app::infra::azure_devops::discovery;
 use adomap_app::infra::azure_devops::http::HttpTransport;
@@ -51,13 +54,14 @@ use adomap_app::services::ports::{
 use adomap_core::azure_devops::extension_data::{ExtensionId, SharedProfiles};
 use args::{CliConnection, Command, ConnectionArgs, HistoryArgs, LoginArgs, SnapshotArgs, USAGE};
 use output::{HistoryOutput, ProjectRef, SnapshotOutput, FORMAT};
-use store::{ReadOnlySecrets, SelectedProject};
+use store::{CliAuth, ReadOnlySecrets, SelectedProject};
 
 /// The app's use cases over its own adapters, the keyring read only (`ReadOnlySecrets`) and the
-/// files read only, with the selected project active (`SelectedProject`).
+/// files read only, with the selected project active (`SelectedProject`), and no interactive
+/// sign-in (`CliAuth`: `login --entra` signs in).
 type Cli = AppService<
     AzureDevOpsSource,
-    DefaultAuthFactory,
+    CliAuth,
     ReadOnlySecrets<KeyringSecretStore>,
     SelectedProject,
     BuiltinPresets,
@@ -110,7 +114,9 @@ fn print_error(e: &AppError) {
         .and_then(|v| v.as_str().map(str::to_string))
         .unwrap_or_else(|| "unexpected".into());
     let hint = match e.code {
-        ErrorCode::NoToken => " Save one in the adomap app (Settings), or run adomap-cli login.",
+        ErrorCode::NoToken => {
+            " Save one in the adomap app (Settings), or run adomap-cli login (login --entra for an Entra ID sign-in)."
+        }
         _ => "",
     };
     eprintln!("adomap-cli: error [{code}]: {}{hint}", redact(&e.message));
@@ -237,7 +243,7 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
         None => ExtensionId::default(),
     };
     if let (Some(c), Some(project)) = (&a.connection.server, &a.project) {
-        return detached_snapshot(c, project, a.team.as_deref(), &extension);
+        return detached_snapshot(c, a.entra, project, a.team.as_deref(), &extension);
     }
     let (files, settings) = desktop_settings()?;
     let selected = match &a.project {
@@ -250,7 +256,7 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
         let legacy = files.migrated_from_v1();
         let service: Cli = AppService::new(
             AzureDevOpsSource,
-            DefaultAuthFactory,
+            CliAuth,
             ReadOnlySecrets::new(KeyringSecretStore),
             store.clone(),
             BuiltinPresets,
@@ -283,7 +289,7 @@ fn history(a: &HistoryArgs) -> Result<String, AppError> {
     let legacy = files.migrated_from_v1();
     let service: Cli = AppService::new(
         AzureDevOpsSource,
-        DefaultAuthFactory,
+        CliAuth,
         ReadOnlySecrets::new(KeyringSecretStore),
         store.clone(),
         BuiltinPresets,
@@ -326,9 +332,9 @@ fn desktop_settings() -> Result<(FileStore, Settings), AppError> {
 }
 
 /// The connection given on the command line, checked as the app checks its settings, so the
-/// keyring key is the one the app would use: HTTPS, a personal access token, the default
-/// `api-version`.
-fn cli_connection(c: &CliConnection) -> Result<Connection, AppError> {
+/// keyring key is the one the app would use: HTTPS, a personal access token (`entra`: an
+/// Entra ID sign-in, Azure DevOps Services only), the default `api-version`.
+fn cli_connection(c: &CliConnection, entra: bool) -> Result<Connection, AppError> {
     // The app's message would point to its "Allow plain HTTP" setting, which the command line
     // does not have.
     if c.server_url
@@ -341,24 +347,58 @@ fn cli_connection(c: &CliConnection) -> Result<Connection, AppError> {
             "adomap-cli needs an https:// server address.",
         ));
     }
-    Ok(Connection {
+    let connection = Connection {
         server_url: validate_server_url(&c.server_url, false)?,
         collection: validate_segment(&c.collection, "collection")?,
-        auth: AuthKind::Pat,
+        auth: if entra {
+            AuthKind::Entra
+        } else {
+            AuthKind::Pat
+        },
         ca_cert_path: c.ca_file.trim().to_string(),
         ..Connection::default()
-    })
+    };
+    if entra {
+        services_only(&connection)?;
+    }
+    Ok(connection)
+}
+
+/// Entra ID sign-in applies to Azure DevOps Services over HTTPS only (`entra::check_services`).
+fn services_only(connection: &Connection) -> Result<(), AppError> {
+    entra::check_services(&connection.server_url)
 }
 
 fn no_token() -> AppError {
     AppError::new(ErrorCode::NoToken, "No access token saved for this server.")
 }
 
+fn no_entra_sign_in() -> AppError {
+    AppError::new(
+        ErrorCode::NoToken,
+        "No Entra ID sign-in is saved for this connection.",
+    )
+}
+
+/// The Entra ID refresh token of `connection`, read only.
+fn entra_token(connection: &Connection) -> Result<Secret, AppError> {
+    KeyringSecretStore
+        .get(&connection.entra_token_key())?
+        .ok_or_else(no_entra_sign_in)
+}
+
 /// The PAT of the app's connection, read only: under its key, else (not moved yet) under the
-/// key of adomap 0.3. `None` for Windows sign-in.
+/// key of adomap 0.3. `None` for Windows sign-in; the refresh token for Entra ID.
 fn desktop_token(settings: &Settings) -> Result<Option<Secret>, AppError> {
-    if settings.connection.auth == AuthKind::Windows {
-        return Ok(None);
+    match settings.connection.auth {
+        AuthKind::Windows => return Ok(None),
+        AuthKind::Entra => {
+            // A settings file edited to another host or to plain HTTP: refused before the
+            // keyring is read.
+            services_only(&settings.connection)?;
+            return entra_token(&settings.connection).map(Some);
+        }
+        AuthKind::Pat => {}
     }
     if let Some(token) = KeyringSecretStore.get(&settings.connection.token_key())? {
         return Ok(Some(token));
@@ -434,14 +474,19 @@ async fn shared_fallback(store: &SelectedProject, extension: &ExtensionId) -> Re
 /// fetched (there is no cache).
 fn detached_snapshot(
     c: &CliConnection,
+    entra: bool,
     query: &str,
     team: Option<&str>,
     extension: &ExtensionId,
 ) -> Result<String, AppError> {
-    let connection = cli_connection(c)?;
-    let token = KeyringSecretStore
-        .get(&connection.token_key())?
-        .ok_or_else(no_token)?;
+    let connection = cli_connection(c, entra)?;
+    let token = if entra {
+        entra_token(&connection)?
+    } else {
+        KeyringSecretStore
+            .get(&connection.token_key())?
+            .ok_or_else(no_token)?
+    };
     block_on(async {
         let lookup = shared::lookup(&connection, Some(token.clone()), query).await?;
         let shared = shared::read(&connection, Some(token.clone()), &lookup, extension).await?;
@@ -477,7 +522,7 @@ fn detached_snapshot(
         store.use_shared(settings, shared.profiles);
         let service: Cli = AppService::new(
             AzureDevOpsSource,
-            DefaultAuthFactory,
+            CliAuth,
             ReadOnlySecrets::new(KeyringSecretStore),
             store.clone(),
             BuiltinPresets,
@@ -495,13 +540,13 @@ fn login(a: &LoginArgs) -> Result<(), AppError> {
         Some(c) => {
             let app = desktop_settings().ok().map(|(_, s)| s);
             (
-                app_spelling(cli_connection(c)?, app.as_ref()),
+                app_spelling(cli_connection(c, a.entra)?, app.as_ref()),
                 a.project.clone(),
             )
         }
         None => {
             let (_, settings) = desktop_settings()?;
-            if settings.connection.auth == AuthKind::Windows {
+            if settings.connection.auth == AuthKind::Windows && !a.entra {
                 return Err(AppError::new(
                     ErrorCode::InvalidInput,
                     "The app signs in to this server with Windows: it needs no token.",
@@ -519,6 +564,13 @@ fn login(a: &LoginArgs) -> Result<(), AppError> {
             (settings.connection, project)
         }
     };
+    if a.entra || connection.auth == AuthKind::Entra {
+        let connection = Connection {
+            auth: AuthKind::Entra,
+            ..connection
+        };
+        return entra_login(&connection, project.as_deref());
+    }
     let place = redact(&connection.token_key());
     let token = token_input::read_token(&format!("Personal access token for {place}: "))?;
     let scrub = |mut e: AppError| {
@@ -530,6 +582,36 @@ fn login(a: &LoginArgs) -> Result<(), AppError> {
         .set(&connection.token_key(), token.expose())
         .map_err(scrub)?;
     eprintln!("adomap-cli: token checked and saved in the system keyring for {place}.");
+    Ok(())
+}
+
+/// `login --entra`: the device code flow (the URL and the code on stderr, then a poll every few
+/// seconds until the user signed in in a browser), one read-only request with the new access
+/// token, and only then the refresh token saved in the keyring under the connection's Entra ID
+/// key, where the app finds it. No token is printed.
+fn entra_login(connection: &Connection, project: Option<&str>) -> Result<(), AppError> {
+    services_only(connection)?;
+    let place = redact(&connection.token_key());
+    let key = connection.entra_token_key();
+    let http = entra::identity::shared_http()?;
+    let refresh_token = block_on(entra::device_code_sign_in(
+        http,
+        &key,
+        |device| {
+            eprintln!(
+                "adomap-cli: {} Waiting for the sign-in (the code expires in {} minutes)...",
+                device.instruction(),
+                device.lifetime.as_secs().div_ceil(60)
+            );
+        },
+        // Blocks this runtime thread between polls: nothing else runs during login.
+        |interval| async move { std::thread::sleep(interval) },
+    ))?;
+    block_on(check_token(connection, &refresh_token, project))?;
+    KeyringSecretStore.set(&key, refresh_token.expose())?;
+    eprintln!(
+        "adomap-cli: signed in with Entra ID; the sign-in is saved in the system keyring for {place}."
+    );
     Ok(())
 }
 
@@ -546,7 +628,7 @@ fn app_spelling(mut connection: Connection, app: Option<&Settings>) -> Connectio
     connection
 }
 
-/// One read-only request with `token`.
+/// One read-only request with `token` (the PAT, or the Entra ID refresh token).
 async fn check_token(
     connection: &Connection,
     token: &Secret,
@@ -580,7 +662,8 @@ fn is_project_list(body: &[u8]) -> bool {
     })
 }
 
-/// `logout`: deletes the connection's token from the keyring (the app's entry for it too), and
+/// `logout`: deletes the connection's token and Entra ID sign-in from the keyring (the app's
+/// entries for them too), and
 /// a token saved by adomap 0.3 that the app would still use for it
 /// (`Settings::legacy_keyring_account`, kept while the app's connection is this one). With
 /// `--server`, the app's settings are read (only) to find that entry.
@@ -596,7 +679,7 @@ fn logout(a: &ConnectionArgs) -> Result<(), AppError> {
                     None
                 }
             };
-            (app_spelling(cli_connection(c)?, app.as_ref()), app)
+            (app_spelling(cli_connection(c, false)?, app.as_ref()), app)
         }
         None => {
             let (_, s) = desktop_settings()?;
@@ -608,16 +691,19 @@ fn logout(a: &ConnectionArgs) -> Result<(), AppError> {
         .and_then(|s| s.legacy_keyring_account);
     let place = redact(&connection.token_key());
     let mut deleted = false;
-    for key in std::iter::once(connection.token_key()).chain(legacy) {
+    // The access token this process may hold goes too.
+    entra::forget(&connection.entra_token_key());
+    let keys = [connection.token_key(), connection.entra_token_key()];
+    for key in keys.into_iter().chain(legacy) {
         if KeyringSecretStore.get(&key)?.is_some() {
             KeyringSecretStore.delete(&key)?;
             deleted = true;
         }
     }
     if deleted {
-        eprintln!("adomap-cli: token deleted from the system keyring for {place}.");
+        eprintln!("adomap-cli: token or sign-in deleted from the system keyring for {place}.");
     } else {
-        eprintln!("adomap-cli: no token was saved for {place}.");
+        eprintln!("adomap-cli: no token or sign-in was saved for {place}.");
     }
     Ok(())
 }
