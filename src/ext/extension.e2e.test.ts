@@ -331,9 +331,9 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     expect(docsIn(fake.data.docs, PROFILES_COLLECTION)).toHaveLength(2);
 
     // A project saved before #83 has one document holding its profile (here a format-1 profile
-    // with the WIQL filter, as 0.3 wrote it) and no project document. Its first load moves it: the
-    // profile is shared, becomes the default of its process (none yet), keeps its filter and its
-    // author, and the old document stays as it was.
+    // with the WIQL filter, as 0.3 wrote it) and no project document. A load uses it as it is and
+    // writes nothing. The first save moves it: the profile is shared, becomes the default of its
+    // process (none yet), keeps its filter, and the old document stays as it was.
     const v1: Record<string, unknown> = { ...detection.profile, format: 1, wiql_filter: FILTER_V1 };
     delete v1.id;
     delete v1.process_template_id;
@@ -347,20 +347,24 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     };
     fake.data.docs.set(legacyKey, structuredClone(legacy));
     const oldDeps = { ...deps, ...(await hostFor(fake.data.service, PROJECT_OLD, T2)) };
-    const old = await createExtClient(oldDeps).getState();
+    const before = structuredClone([...fake.data.docs]);
+    const oldClient = createExtClient(oldDeps);
+    const old = await oldClient.getState();
     expect(old.warnings).toEqual([]);
-    expect(old.profile).toEqual({ ...detection.profile, id: old.profile!.id, process_template_id: T2 });
-    expect(old.profile_source).toBe('process_default');
+    expect(old.profile).toEqual({ ...detection.profile, id: '', process_template_id: '' });
+    expect(old.profile_source).toBe('pinned');
     expect(old.settings?.projects[0]?.overlay.wiql_filter).toBe(FILTER_V1);
-    expect(old.settings?.process_defaults[T2]).toBe(old.profile!.id);
-    expect(fake.data.docs.get(`${PROFILES_COLLECTION}/${old.profile!.id}`)).toMatchObject({ saved_by: 'Old User' });
+    checkSnapshot((await oldClient.refresh()).data, detection.profile);
+    expect([...fake.data.docs]).toEqual(before);
+    const moved = await oldClient.saveProfile(old.profile!);
+    const movedId = moved.profile!.id;
+    expect(moved.profile).toEqual({ ...detection.profile, id: movedId, process_template_id: T2 });
+    expect(moved.settings?.projects[0]?.overlay.wiql_filter).toBe(FILTER_V1);
+    expect(moved.settings?.process_defaults[T2]).toBe(movedId);
     expect(fake.data.docs.get(legacyKey)).toEqual(legacy);
-    const moved = createExtClient(oldDeps);
-    await moved.getState();
-    checkSnapshot((await moved.refresh()).data, detection.profile);
-    // Moved once: a second load finds the project document and writes no new profile.
+    // Moved once: a later load finds the project document and writes no new profile.
     const count = docsIn(fake.data.docs, PROFILES_COLLECTION).length;
-    expect((await createExtClient(oldDeps).getState()).profile?.id).toBe(old.profile!.id);
+    expect((await createExtClient(oldDeps).getState()).profile?.id).toBe(movedId);
     expect(docsIn(fake.data.docs, PROFILES_COLLECTION)).toHaveLength(count);
 
     // The log comes from the mock's stdout, which may lag the last response: send a marker

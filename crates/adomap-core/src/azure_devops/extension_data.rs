@@ -11,8 +11,9 @@
 //! - `PROJECTS_COLLECTION`: one document per project, its id the project GUID: `profile_id`
 //!   (the pin), `process_template_id` and `overlay`.
 //! - `LEGACY_COLLECTION` (before #83): one document per project, `profile-{GUID}`, holding its
-//!   profile and overlay. The hub moves it on the project's first load in the new layout; until
-//!   then the extension uses it as it is, and so does `read_shared` (read only, never moved).
+//!   profile and overlay. The hub moves it on the project's first profile save in the new
+//!   layout; until then the extension uses it as it is, and so does `read_shared` (read only,
+//!   never moved).
 //!
 //! Profiles may still be in format 1: they are upgraded as the extension does (the WIQL filter
 //! of a format-1 profile becomes the project's overlay, `migrate::profile_from_v1`).

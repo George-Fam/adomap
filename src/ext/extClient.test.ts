@@ -166,14 +166,22 @@ describe('extClient profile storage', () => {
 
   it('gives a profile pinned before the process was known that process, and makes it its default', async () => {
     // Saved while the process is unknown (the fake project list is empty).
-    const { client, sdk, bridge } = setup();
+    const { client, data, sdk, bridge } = setup();
     await client.getState();
     await client.saveProfile(profile('Mine'));
     // A later load learns the process.
     const later = createExtClient({ sdk, bridge, host: HOST, themeStorage: null, projectProcess: async () => 't9' });
+    const before = structuredClone([...data.docs]);
     const snap = await later.getState();
     expect([snap.profile?.id, snap.profile?.process_template_id]).toEqual(['mine', 't9']);
     expect(snap.settings?.process_defaults).toEqual({ t9: 'mine' });
+    // In this page's copy only, until a save writes it: the load writes only the project's process.
+    expect([...data.docs].filter(([k]) => k !== PROJECT_KEY)).toEqual(before.filter(([k]) => k !== PROJECT_KEY));
+    await later.saveProfile(snap.profile!);
+    expect(data.docs.get(`${SETTINGS_COLLECTION}/${SETTINGS_DOC_ID}`)).toMatchObject({
+      process_defaults: { t9: 'mine' },
+    });
+    expect(data.docs.get(DOC_KEY)).toMatchObject({ profile: { process_template_id: 't9' } });
   });
 });
 
@@ -222,20 +230,29 @@ describe('extClient shared defaults and profiles', () => {
     expect(nameOf(JSON.stringify(doc.profile))).toBe('Detected');
   });
 
-  it('moves a legacy profile once when two pages move it at the same time', async () => {
-    const { client, data, sdk, bridge } = setup();
-    data.docs.set(`${LEGACY_COLLECTION}/${profileDocumentId(PROJECT_ID)}`, {
-      id: profileDocumentId(PROJECT_ID),
-      profile: profile('Legacy'),
-      overlay: { wiql_filter: '', area_path: '', hidden_types: [], hidden_states: [] },
-      __etag: 1,
-    });
-    const other = createExtClient({ sdk, bridge, host: HOST, themeStorage: null, now: () => NOW_MS });
-    const [a, b] = await Promise.all([client.getState(), other.getState()]);
+  it('uses a legacy profile as it is until a save moves it, onto an identical shared profile', async () => {
+    const { client, data } = setup();
+    const legacyKey = `${LEGACY_COLLECTION}/${profileDocumentId(PROJECT_ID)}`;
+    const overlay = { ...EMPTY_OVERLAY, wiql_filter: '[x] = 1' };
+    data.docs.set(legacyKey, { id: profileDocumentId(PROJECT_ID), profile: profile('Legacy'), overlay, __etag: 1 });
+    // The same profile, moved from another project.
+    const moved = { ...profile('Legacy'), id: 'legacy' };
+    data.docs.set(`${PROFILES_COLLECTION}/legacy`, { id: 'legacy', format: 2, profile: moved, __etag: 1 });
+    const before = structuredClone([...data.docs]);
+
+    const loaded = await client.getState();
+    expect([loaded.profile?.id, loaded.profile?.name, loaded.profile_source]).toEqual(['', 'Legacy', 'pinned']);
+    expect(loaded.settings?.projects[0]?.overlay).toEqual(overlay);
+    // The load wrote nothing.
+    expect([...data.docs]).toEqual(before);
+
+    const saved = await client.saveProfile(loaded.profile!);
+    expect(saved.profile?.id).toBe('legacy');
     expect([...data.docs.keys()].filter((k) => k.startsWith(`${PROFILES_COLLECTION}/`))).toEqual([
       `${PROFILES_COLLECTION}/legacy`,
     ]);
-    expect([a.profile?.id, b.profile?.id]).toEqual(['legacy', 'legacy']);
+    expect(data.docs.get(PROJECT_KEY)).toMatchObject({ profile_id: 'legacy', overlay });
+    expect(data.docs.get(legacyKey)).toEqual(before.find(([k]) => k === legacyKey)?.[1]);
   });
 });
 

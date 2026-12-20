@@ -223,6 +223,13 @@ pub fn validate_profile(profile_json: String) -> Result<(), JsValue> {
     api::validate_profile(&profile_json).map_err(JsValue::from)
 }
 
+/// A profile as the extension stored it, upgraded and checked: `{ profile, overlay }` JSON, or
+/// `null` if it is no valid profile.
+#[wasm_bindgen]
+pub fn read_stored_profile(profile_json: String) -> String {
+    api::read_stored_profile(&profile_json)
+}
+
 /// Checks a history request (`domain::history::plan`) without fetching; throws `AppError` JSON.
 #[wasm_bindgen]
 pub fn check_history_request(request_json: String) -> Result<(), JsValue> {
