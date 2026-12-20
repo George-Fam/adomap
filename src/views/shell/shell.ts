@@ -31,6 +31,11 @@ export interface ShellOptions {
    * extension passes its shared profile's author; the desktop leaves it unset.
    */
   profileMeta?: () => SavedInfo | null;
+  /**
+   * Whether the data shown is a cached snapshot (marked "(cached)" next to the fetch time), and
+   * whether it is old enough to refresh at once on start. The web extension passes its client's.
+   */
+  cacheState?: () => { cached: boolean; stale: boolean };
 }
 
 /** Profile dialog options from the shell options, plus `onSaved`. */
@@ -151,7 +156,7 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
     scope.update(st);
     // The switcher names the active project itself.
     project.hidden = !desktop || (!!switcher && !switcher.el.hidden);
-    fetched.set(snap?.fetched_at ?? null);
+    fetched.set(snap?.fetched_at ?? null, options.cacheState?.().cached ?? false);
     refreshBtn.disabled = st.busy || !snap?.settings;
     refreshBtn.textContent = st.busy ? 'Working…' : 'Refresh';
 
@@ -212,7 +217,7 @@ export async function start(options: ShellOptions): Promise<void> {
       store,
       profileOptions(options, () => void store.refresh()),
     );
-  else if (!snap.data && snap.has_token) await store.refresh();
+  else if ((!snap.data || options.cacheState?.().stale) && snap.has_token) await store.refresh();
 }
 
 async function afterSettings(options: ShellOptions): Promise<void> {

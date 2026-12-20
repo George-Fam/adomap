@@ -13,8 +13,11 @@ export function ago(at: number, now: number): string {
 
 export interface FetchedLabel {
   el: HTMLElement;
-  /** The fetch time, in seconds since the epoch; null: none yet. */
-  set(fetchedAt: number | null): void;
+  /**
+   * The fetch time, in seconds since the epoch; null: none yet. `cached`: the data is a cached
+   * snapshot, marked "(cached)" after the time.
+   */
+  set(fetchedAt: number | null, cached?: boolean): void;
 }
 
 /**
@@ -24,20 +27,22 @@ export interface FetchedLabel {
 export function fetchedLabel(): FetchedLabel {
   const el = h('span', { class: 'muted fetched' });
   let at: number | null = null;
+  let fromCache = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const show = (): void => {
     clearTimeout(timer);
-    el.textContent = at === null ? '' : `Fetched ${ago(at, Date.now())}`;
+    el.textContent = at === null ? '' : `Fetched ${ago(at, Date.now())}${fromCache ? ' (cached)' : ''}`;
     el.title = at === null ? '' : `Fetched ${new Date(at).toLocaleString()}`;
     // Next when the text changes: on the minute since the fetch.
     if (at !== null) timer = setTimeout(show, 60_000 - ((((Date.now() - at) % 60_000) + 60_000) % 60_000));
   };
   return {
     el,
-    set(fetchedAt) {
+    set(fetchedAt, cached = false) {
       const next = fetchedAt ? fetchedAt * 1000 : null;
-      if (next === at) return;
+      if (next === at && cached === fromCache) return;
       at = next;
+      fromCache = cached;
       show();
     },
   };
