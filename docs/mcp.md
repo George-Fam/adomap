@@ -1,18 +1,18 @@
 # adomap-mcp
 
-`adomap-mcp` is a read-only [Model Context Protocol](https://modelcontextprotocol.io) server on stdio. An AI assistant can use it to ask for adomap's computed views of a project: summary, rollup, dependency waves, blockers, attention rules, dependency chains, sprint review, the pace charts (burndown, cumulative flow, velocity, forecast, cycle time, critical path), search. Answers are compact JSON: ids, titles, types, states and the computed facts, never the raw work item payload.
+How to connect an AI assistant to adomap using the `adomap-mcp` Model Context Protocol (MCP) server.
 
-It is the npm package `adomap-mcp`. The source is in `mcp/`. The analysis is the page's own TypeScript, bundled as it is: `src/domain/` (`mapModel.ts`, `workspace.ts`, `sprints.ts`, `sprintReview.ts`, and `pace/`, the calculations of the Pace panel's charts) and the view models (`views/rollup/model.ts`, `views/waves/schedule.ts`, `views/blockers/model.ts`, `views/attention/model.ts`). The answers match the desktop app's views for the same data and levels.
+`adomap-mcp` is a read-only [MCP](https://modelcontextprotocol.io) server over stdio. It lets AI assistants query adomap's computed views: project summary, rollup, dependency waves, blockers, attention rules, dependency chains, sprint review, pace charts, and search. Answers are compact JSON with ids, titles, types, states, and computed numbers, never raw work item payloads.
 
 ## Requirements
 
 - Node.js 20 or later.
-- The adomap desktop app, set up with a project: connection, token, profile. The package reads its data through `adomap-cli` ([cli.md](cli.md)), which ships with the app.
-- A package version that knows the app's snapshot format. The latest does for the current app; `adomap-cli` prints a format number, and a package that does not know it refuses with an error naming the version to use.
+- The adomap desktop app, set up with a project (connection, token, and profile). `adomap-mcp` reads data through `adomap-cli` ([cli.md](cli.md)), which ships with the app.
+- A package version that matches the app's snapshot format. The latest package works with the current app. If your app is older, `adomap-mcp` stops with an error naming the version to use.
 
 ## Setup
 
-Add the server to your MCP client under the name `adomap`. The examples run the latest package. If your app is older, the server stops with an error naming the package version to use: then write `adomap-mcp@<version>` instead.
+Add the server to your MCP client under the name `adomap`. The examples below run the latest package. If your app is older, replace `adomap-mcp` with `adomap-mcp@<version>` as shown in the error message.
 
 ### Claude Code
 
@@ -20,7 +20,7 @@ Add the server to your MCP client under the name `adomap`. The examples run the 
 claude mcp add --transport stdio --scope user adomap -- npx -y adomap-mcp
 ```
 
-`--scope user` makes it available in every project. `local` (the default) keeps it to the current project, for you only; `project` shares it through the project's `.mcp.json`.
+`--scope user` makes it available in every project. `local` (the default) limits it to the current project for you only. `project` shares it through `.mcp.json`.
 
 ### Codex
 
@@ -28,7 +28,7 @@ claude mcp add --transport stdio --scope user adomap -- npx -y adomap-mcp
 codex mcp add adomap -- npx -y adomap-mcp
 ```
 
-Or in `~/.codex/config.toml` (`.codex/config.toml` for one trusted project):
+Or add this to `~/.codex/config.toml` (`.codex/config.toml` for one trusted project):
 
 ```toml
 [mcp_servers.adomap]
@@ -38,13 +38,13 @@ args = ["-y", "adomap-mcp"]
 
 ### VS Code (GitHub Copilot)
 
-From a Bash shell, into the user profile:
+From a Bash shell, add it to your user profile:
 
 ```sh
 code --add-mcp '{"name":"adomap","type":"stdio","command":"npx","args":["-y","adomap-mcp"]}'
 ```
 
-Or for one workspace, in `.vscode/mcp.json`:
+Or add it to one workspace in `.vscode/mcp.json`:
 
 ```json
 { "servers": { "adomap": { "type": "stdio", "command": "npx", "args": ["-y", "adomap-mcp"] } } }
@@ -52,7 +52,7 @@ Or for one workspace, in `.vscode/mcp.json`:
 
 ### Cursor
 
-In `~/.cursor/mcp.json` (every project) or `.cursor/mcp.json` (one project):
+Add this to `~/.cursor/mcp.json` (every project) or `.cursor/mcp.json` (one project):
 
 ```json
 { "mcpServers": { "adomap": { "type": "stdio", "command": "npx", "args": ["-y", "adomap-mcp"] } } }
@@ -60,7 +60,7 @@ In `~/.cursor/mcp.json` (every project) or `.cursor/mcp.json` (one project):
 
 ### With add-mcp
 
-[add-mcp](https://github.com/neondatabase/add-mcp) is a third-party tool from Neon, not part of adomap. It writes the entry into the configuration of each client named with `-a`: for the current project, or for the user with `-g`.
+[add-mcp](https://github.com/neondatabase/add-mcp) is a third-party tool from Neon, not part of adomap. It writes the server entry for each client you list with `-a`. Use `-g` for your user configuration instead of the current project.
 
 ```sh
 npx add-mcp adomap-mcp -n adomap -a claude-code -a codex -a vscode -a cursor -g
@@ -68,84 +68,84 @@ npx add-mcp adomap-mcp -n adomap -a claude-code -a codex -a vscode -a cursor -g
 
 ### Where adomap-cli is
 
-The package finds `adomap-cli` in this order:
+`adomap-mcp` looks for `adomap-cli` in this order:
 
-1. `ADOMAP_BIN`: the full path of `adomap-cli`. If it is set but is not a file, the tool fails; nothing else is tried.
+1. `ADOMAP_BIN`: the full path to `adomap-cli`. If set to something that is not a file, the tool fails without trying other locations.
 2. `PATH`.
-3. Where the installers put it: `%LOCALAPPDATA%\adomap\adomap-cli.exe` (Windows, per-user install), `/Applications/adomap.app/Contents/MacOS/adomap-cli` (macOS), `/usr/bin/adomap-cli` (Linux `.deb` and `.rpm`).
+3. Default desktop installer locations (see the table in [cli.md](cli.md)).
 
-The AppImage and the Windows portable zip are not found on their own: set `ADOMAP_BIN`. The AppImage keeps `adomap-cli` inside the image, so it cannot be used.
+The Windows portable zip is not found automatically; set `ADOMAP_BIN`. The Linux AppImage is not supported because it keeps `adomap-cli` inside the image.
 
-To set `ADOMAP_BIN` (here `/opt/adomap/adomap-cli`; on Windows, the full path of `adomap-cli.exe`, with each `\` doubled in JSON and TOML):
+To set `ADOMAP_BIN` (replace `/opt/adomap/adomap-cli` with your path; on Windows, double each `\` in JSON and TOML):
 
 | Client | How |
 |---|---|
-| Claude Code | `claude mcp add --env ADOMAP_BIN=/opt/adomap/adomap-cli --transport stdio --scope user adomap -- npx -y adomap-mcp` (keep an option between `--env` and the name) |
-| Codex | `codex mcp add adomap --env ADOMAP_BIN=/opt/adomap/adomap-cli -- npx -y adomap-mcp`, or in `config.toml` a `[mcp_servers.adomap.env]` table with `ADOMAP_BIN = "/opt/adomap/adomap-cli"` |
-| VS Code, Cursor | `"env": { "ADOMAP_BIN": "/opt/adomap/adomap-cli" }` in the server's entry |
-| add-mcp | `--env ADOMAP_BIN=/opt/adomap/adomap-cli` |
+| Claude Code | `claude mcp add --env ADOMAP_BIN=/opt/adomap/adomap-cli --transport stdio --scope user adomap -- npx -y adomap-mcp` (keep an option between `--env` and `adomap`) |
+| Codex | `codex mcp add adomap --env ADOMAP_BIN=/opt/adomap/adomap-cli -- npx -y adomap-mcp`, or add `[mcp_servers.adomap.env]` with `ADOMAP_BIN = "/opt/adomap/adomap-cli"` in `config.toml` |
+| VS Code, Cursor | Add `"env": { "ADOMAP_BIN": "/opt/adomap/adomap-cli" }` to the server entry |
+| add-mcp | Pass `--env ADOMAP_BIN=/opt/adomap/adomap-cli` |
 
 ## Data
 
-Every tool call runs `adomap-cli snapshot`. Without `refresh`, that prints the data the app fetched last (its cache): no request, no keyring access. With `refresh: true`, `adomap-cli` fetches fresh data from the server with the app's settings, token and TLS settings, through the same read-only allowlist.
+Each tool call runs `adomap-cli snapshot`. Without `refresh`, it reads the desktop app's cache with no network request and no keyring access. With `refresh: true`, `adomap-cli` fetches fresh data using the app's settings, token, and TLS configuration through the same read-only allowlist.
 
-A call waits at most 120 seconds for a cached read and 300 seconds with `refresh: true`, then stops `adomap-cli` and fails. For a project too large to refresh in that time, refresh it in the app (no time limit there) and call without `refresh`.
+A cached read times out after 120 seconds, and a `refresh: true` call times out after 300 seconds. For very large projects, refresh in the desktop app (which has no time limit) and then call tools without `refresh`.
 
-`adomap-cli` never writes the app's cache. So:
+`adomap-cli` never modifies the app's cache:
 
-- A project the app has never refreshed has no cached data: call with `refresh: true`, or refresh it in the app.
-- After `refresh: true`, the server keeps that snapshot in memory for the project (as named in `project`) and answers later calls with it while the app's cache is older. It is never written to disk and is gone when the client stops the server.
+- A project never refreshed in the app has no cache. Call with `refresh: true`, or refresh it in the app first.
+- After `refresh: true`, the server keeps that snapshot in memory for the project and reuses it while the app's cache is older. It is never written to disk and is discarded when the server stops.
 
-The pace tools that need history (`get_sprint_burndown`, `get_cumulative_flow`, `get_forecast`) also run `adomap-cli history` for the project of that snapshot (by its id), with the instants the app's chart asks for. Past instants the app has cached come from its cache; the others, always "now", are fetched from the server (read-only), so these tools need the token and the server even without `refresh`. A call waits at most 300 seconds for it. The history is not kept between calls.
+The pace tools that need history (`get_sprint_burndown`, `get_cumulative_flow`, `get_forecast`) also run `adomap-cli history` for the snapshot's project id. Past instants in the app's cache come from disk. Missing instants and "now" are fetched read-only from the server, so these tools need the token and server access even without `refresh`. History calls time out after 300 seconds and are not kept between calls.
 
-Each answer starts with `project`, `fetched_at` (when the data was fetched), `refreshed` (whether this call fetched it), `as_of` (the reference date for "late", "stale" and "current sprint": the fetch time, or the newest change in the data if that is later, as in the app) and `levels` (the group and card levels used).
+Every answer includes `project`, `fetched_at`, `refreshed`, `as_of` (the reference date for "late", "stale", and "current sprint"), and `levels` (the group and card levels used).
 
 ## Tools
 
-Every tool takes these optional arguments:
+Every tool accepts these optional arguments:
 
 | Argument | Meaning |
 |---|---|
-| `project` | Project name (any case) or id, as tracked in the app. Default: the project the app shows. |
-| `refresh` | Fetch fresh data instead of reading the app's cache. |
-| `card_level` | Level name of the cards, e.g. `Stories`. Dependencies, waves, readiness and sprints are computed between cards. Default: the second visible level of the profile, as the app shows first. |
-| `group_level` | Level name of the groups. Default: the first visible level; with `card_level` alone, the visible level above it. A level below the card level is refused. |
+| `project` | Project name (any case) or id, as tracked in the app. Default: the project the app currently shows. |
+| `refresh` | Fetch fresh data instead of reading the app's cache. Default: `false`. |
+| `card_level` | Level name for cards (for example `Stories`). Dependencies, waves, readiness, and sprints are computed between cards. Default: the second visible level of the profile. |
+| `group_level` | Level name for groups. Default: the first visible level, or the visible level above `card_level` when only `card_level` is given. Must not be below `card_level`. |
 
-The app remembers the levels picked in its toolbar; the package does not see that choice, so pass `card_level` to match it. The pace tools count the card level, as the Pace panel does: when its items have no story points and another level's do, the points tools (`get_sprint_burndown`, `get_cumulative_flow`, `get_velocity`, `get_forecast`) answer a `note` naming the level to pass instead.
+The server does not read the levels you picked in the app toolbar, so pass `card_level` if you want another level. When the card level has no story points and another level does, the points-based pace tools (`get_sprint_burndown`, `get_cumulative_flow`, `get_velocity`, `get_forecast`) return a `note` naming the level to pass.
 
-Lists are capped by `limit` (default per tool); counts and `more` always cover everything.
+List outputs are capped by `limit` (with a per-tool default). Totals and `more` counts always cover all items.
 
-The pace tools compute what the Sprint view's Pace panel draws, with the same code (`src/domain/pace/`) and no filter: every card counts. `sprint` is a name or iteration path (default: the current sprint, else the last started). Each pace tool answers with a one-line `summary` in plain English; when its chart would show a note instead (no points field, no dates, too few finished sprints), the answer has that `note` and no numbers.
+The pace tools compute the same numbers as the Sprint view's Pace panel, with no filters applied. `sprint` takes a sprint name or iteration path (default: the current sprint, or the last started). Each pace tool includes a plain-English `summary`. When a chart has no data (such as no points field, no dates, or too few finished sprints), it returns a `note` instead of numbers.
 
-The pace tools also take:
+The pace tools (`get_sprint_burndown` through `get_critical_path`) also accept these image arguments:
 
 | Argument | Meaning |
 |---|---|
-| `image` | Also return the chart as a PNG image (an MCP `image` content item, after the JSON). Default false. |
-| `theme` | `light` (default) or `dark`: the app's two palettes. |
-| `width` | Width of the image in px, default 900, clamped to 480 to 1600. The height follows the chart. |
+| `image` | Also return the chart as a PNG image after the JSON. Default: `false`. |
+| `theme` | `light` (default) or `dark`. |
+| `width` | Image width in pixels. Default: `900`, clamped to `480`–`1600`. Height follows the chart. |
 
-The image is the Pace panel's own chart, drawn by the same code with the same data, without the tooltips and the table: a title, the project, sprint and as-of date, the legend, the plot, and the chart's notes (the forecast's sentence, the critical path's verdict). `get_cycle_time` has no chart in the app: its image is a summary card drawn for the MCP server only.
+Each image shows the Pace panel's chart with a title, project, sprint, as-of date, legend, plot, and notes (without tooltips or tables). `get_cycle_time` has no chart in the app, so its image is a summary card built for MCP.
 
-| Tool | Arguments | Answers |
+| Tool | Arguments | What it returns |
 |---|---|---|
-| `get_project_summary` | | Profile, levels with progress, cards (done, in progress, points, ready), blocked, late, card links and cycles, current sprint, forecast, fetch warnings |
-| `get_rollup` | `id`, `include_done`, `limit` | Per group: done/total, points, blocked, open external dependencies, late, sprint span, forecast. With `id`: that item and each direct child |
-| `get_waves` | `cap_unit` (`none`, `cards`, `points`), `cap_limit`, `include_done`, `include_unlinked`, `max_waves`, `limit` | Open cards per wave (wave 1 can start now), ready cards, cycles, cards behind a cycle; with a limit, `ready_in_wave` for cards it deferred |
-| `get_blockers` | `limit` | Blocked items with age, reason and how much open work they hold up; open external dependencies with the cards waiting on them; open cards waiting on open predecessors |
-| `get_attention` | `stale_days` (default 14), `rules`, `limit` | Each attention rule with its hits, or `off` when the profile lacks the data |
-| `get_dependency_chain` | `id` (required), `limit` | Lineage (parents up to the top), item-level links, the card it rolls up to, wave, direct and transitive predecessors and successors |
-| `get_sprint_review` | `sprint` (name or path), `limit` | Committed, done, done late, in progress, blocked, not started, removed (count and points), per group, the items, velocity of finished sprints, planned against the recent average |
-| `get_sprint_burndown` | `sprint`, `days_mode` (`all`, `working`), `overlays` (a list of `usual`, `scope`, `per_day`; the image only) | Per day: ready, in progress and blocked-or-waiting points, remaining, the ideal line, `non_working` days (or, with `working`, `non_working_after` folded into the day before), `so_far` for the working day still running, `reached: false` for days to come, the ids completed, added or newly blocked or waiting. Also `usual` (the median and range of the last finished sprints at each point, in points, and the status against the usual pace, or a `note`), `scope` (per point: the sprint's `total`, the points `added`, `removed` and `reestimated` since the point before, with the `added_items`, `removed_items` and `reestimated_items` cards) and `per_day` (points `completed` and `added` each day). The JSON always has all of them; `overlays` only chooses what the image draws besides the layers, the ideal line and the non-working days (none by default, as in the app) |
-| `get_cumulative_flow` | `sprint`, `days_mode` (`all`, `working`) | Per day, as the burndown's days: points completed, resolved, in progress and not started (removed items left out), `total`, `work_in_progress` (in progress plus resolved), `non_working` / `non_working_after`, `so_far`, `reached: false`; the summary gives the work in progress trend and its peak |
-| `get_velocity` | `sprint`, `last` (default 8) | Points (or items) done in each of the last finished sprints, the running sprint so far, the average of the last 3 finished before `sprint` |
-| `get_forecast` | `sprint` | Remaining points of the whole backlog at each of the last 8 sprint starts and now, the velocities drawn from, `runs` and `seed`, `done_50` and `done_85` (sprint, last day, whether extrapolated), the median and 15% to 85% range after each forecast sprint |
-| `get_cycle_time` | `sprint`, `limit` | Time to finish: `unit` (`days`, or `working days` with a team calendar), finished items of the last 6 sprints with their cycle time (activated to closed), the 85th percentile and median (null below 5 finished items); `trend`: the 85th percentile against the 6 sprints before (`same` within 20% or a day, else `faster` or `slower`; null without 5 finished items on both sides); `outliers`: items over 1.5 times the 85th percentile. The image is a summary card (the app shows no cycle time view) |
-| `get_critical_path` | `sprint` | The longest open dependency chain of the sprint (most points) with each item's estimate, the estimate's basis (median cycle time, else pace), days left, `verdict` (`on-track`, `at-risk`, `late`) and its reason |
-| `search_items` | `query`, `type`, `state`, `open_only`, `limit` | Items whose title holds `query` or whose id matches |
-| `get_item` | `id` (required) | The item's fields, parent, children, links, card, wave, readiness |
+| `get_project_summary` | | Profile, level progress, card totals (done, in progress, points, ready), blocked, late, card links and cycles, current sprint, forecast, and fetch warnings |
+| `get_rollup` | `id`, `include_done`, `limit` | Per group: done/total, points, blocked, open external dependencies, late, sprint span, and forecast. With `id`: that item and each direct child |
+| `get_waves` | `cap_unit` (`none`, `cards`, `points`), `cap_limit`, `include_done`, `include_unlinked`, `max_waves`, `limit` | Open cards per wave (wave 1 can start now), ready cards, cycles, and cards behind a cycle. With a limit, `ready_in_wave` shows deferred cards |
+| `get_blockers` | `limit` | Blocked items with age, reason, and downstream work held up; open external dependencies and waiting cards; open cards waiting on open predecessors |
+| `get_attention` | `stale_days` (default 14), `rules`, `limit` | Hits for each attention rule, or `off` when the profile lacks the needed data |
+| `get_dependency_chain` | `id` (required), `limit` | Parent lineage, item-level links, rolled-up card, wave, and direct and transitive predecessors and successors |
+| `get_sprint_review` | `sprint`, `limit` | Committed, done, done late, in progress, blocked, not started, and removed counts and points, per group, items, finished sprint velocity, and planned work versus recent average |
+| `get_sprint_burndown` | `sprint`, `days_mode` (`all`, `working`), `overlays` (`usual`, `scope`, `per_day`; image only) | Daily open points (ready, in progress, blocked or waiting) against the ideal line, non-working days, and daily events. Also returns `usual` (median and range of recent sprints), `scope` (added, removed, and re-estimated points and cards), and `per_day` (completed and added points). `overlays` picks extra layers for the image only (none by default) |
+| `get_cumulative_flow` | `sprint`, `days_mode` (`all`, `working`) | Daily points by state category (completed, resolved, in progress, not started), `total`, `work_in_progress`, non-working days, and work-in-progress trend |
+| `get_velocity` | `sprint`, `last` (default 8) | Points or items done in each finished sprint, the running sprint so far, and the average of the last 3 finished sprints before `sprint` |
+| `get_forecast` | `sprint` | Remaining backlog points at recent sprint starts and now, sampled velocities, `runs`, `seed`, `done_50` and `done_85` sprints and dates, and median with 15%–85% forecast range |
+| `get_cycle_time` | `sprint`, `limit` | Finished items of the last 6 sprints with cycle time (activated to closed), 85th percentile and median (requires at least 5 finished items), `trend` against the prior 6 sprints, and `outliers` over 1.5x the 85th percentile |
+| `get_critical_path` | `sprint` | Longest open dependency chain in the sprint by points, item estimates (median cycle time or pace), days left, `verdict` (`on-track`, `at-risk`, `late`), and reason |
+| `search_items` | `query`, `type`, `state`, `open_only`, `limit` | Work items matching `query` in title or id, filtered by type, state, or open status |
+| `get_item` | `id` (required) | Item fields, parent, children, dependency links, rolled-up card, wave, and readiness |
 
-Example (`get_blockers` with `card_level: "Stories"`, `limit: 1`, synthetic data, shortened):
+Example response (`get_blockers` with `card_level: "Stories"`, `limit: 1`, synthetic data, shortened):
 
 ```json
 {
@@ -170,38 +170,38 @@ A failed call returns an MCP tool error with one message:
 |---|---|
 | `adomap-cli not found (looked in ...)` | Install the desktop app, or set `ADOMAP_BIN`. |
 | `ADOMAP_BIN is "...", which is not a file` | Fix or unset `ADOMAP_BIN`. |
-| `adomap-cli: <message> [<code>].` | The error `adomap-cli` reported, with its code ([cli.md](cli.md#errors)). For no cached data, it adds: call again with `refresh: true`. |
-| `adomap-cli printed snapshot format N ...` | The app and the package are different versions. Use the package version it names. |
-| `adomap-cli refused its arguments` | Same cause: an app too old or too new for this package (for the pace tools: an app without `adomap-cli history`). |
-| `adomap-cli did not finish within N s` | With `refresh: true`: refresh the project in the app, then call without `refresh`. |
-| `No sprint named ...`, `no level named ...`, `Work item N is not in the data ...` | The message lists the valid names. |
-| `Input validation error: ...` | An argument of the wrong type or range, a missing `id`, or an unknown argument. Checked before `adomap-cli` runs. |
+| `adomap-cli: <message> [<code>].` | Check the `adomap-cli` error code in [cli.md](cli.md#errors). If there is no cached data, call again with `refresh: true`. |
+| `adomap-cli printed snapshot format N ...` | Your desktop app and `adomap-mcp` versions do not match. Use the package version named in the message. |
+| `adomap-cli refused its arguments` | Same version mismatch (for pace tools, an app too old for `adomap-cli history`). |
+| `adomap-cli did not finish within N s` | Refresh the project in the desktop app, then call without `refresh`. |
+| `No sprint named ...`, `no level named ...`, `Work item N is not in the data ...` | Pick one of the valid names listed in the message. |
+| `Input validation error: ...` | Fix the argument type, range, missing `id`, or unknown argument name. |
 
 ## Security
 
-- Read-only. The only program the server starts is `adomap-cli`: `snapshot`, with `--project=<name>` (one argument, so a name starting with `-` works) and `--refresh`; and for the pace tools `history`, with `--project=<id>`, `--instants=<instants>` and `--iteration=<path>`. It writes no file and opens no network connection itself. Every tool is marked `readOnlyHint`.
-- No credential reaches Node. The token, the keyring, TLS and Windows sign-in stay in `adomap-cli`, which never prints a token, an `Authorization` header or a URL with credentials, on stdout or stderr. The server passes on `adomap-cli`'s one-line error.
-- Images are drawn in the server's process, in memory: no file is written, no browser or other program started.
-- stdout carries only the MCP protocol. The server writes to stderr only for an unexpected internal error.
+- Read-only. The server runs only `adomap-cli` (`snapshot` with `--project=<name>` and optional `--refresh`, and `history` with `--project=<id>`, `--instants=<instants>`, and `--iteration=<path>`). It writes no files and opens no network connections itself. Every tool sets `readOnlyHint`.
+- No credential reaches Node. The token, keyring, TLS, and Windows sign-in stay in `adomap-cli`, which never prints a token, `Authorization` header, or URL with credentials.
+- Chart images render in memory inside the server process. No file is written and no browser is launched.
+- `stdout` carries only the MCP protocol. `stderr` is used only for unexpected internal errors.
 
 ## Building and testing
 
-The package has its own `package.json` and lock file in `mcp/`; Vite, Vitest, TypeScript, ESLint and Prettier come from the repository root.
+The package has its own `package.json` and lock file in `mcp/`. Vite, Vitest, TypeScript, ESLint, and Prettier come from the repository root.
 
 ```sh
 npm ci && npm ci --prefix mcp
-npm run --prefix mcp check    # lint, typecheck, tests, then the bundle in mcp/dist/
+npm run --prefix mcp check    # lint, typecheck, tests, and bundle in mcp/dist/
 ```
 
-`mcp/dist/adomap-mcp.js` is one ES module with no runtime dependencies: the MCP SDK, [linkedom](https://github.com/WebReflection/linkedom) and [`@resvg/resvg-wasm`](https://github.com/yisibl/resvg-js) are bundled. Next to it: `resvg.wasm` (resvg in WebAssembly, so no native binary and the same package on Linux, macOS and Windows), `LICENSE` and `THIRD_PARTY_LICENSES.txt`, the licences of the bundled packages (the MPL-2.0 text for `@resvg/resvg-wasm`, which ships without one, comes from `mcp/licenses/`). `licenses/resvg-wasm-crates.txt`, also in the package, lists the Rust crates compiled into `resvg.wasm` with their licences: `mcp/licenses/resvg-wasm-crates.py` writes it from resvg-js's `Cargo.toml` at the release tag, with each crate at the version the wasm names in its own panic paths, else the newest compatible one published before the npm release (resvg-js keeps no `Cargo.lock`). Run it again when `@resvg/resvg-wasm` changes version. Beside `dist/`, `fonts/` holds the images' only font, Noto Sans (regular and bold, cut down to Latin characters), with its licence, `OFL.txt`.
+`mcp/dist/adomap-mcp.js` is a single ES module with no runtime dependencies. It bundles the MCP SDK, [linkedom](https://github.com/WebReflection/linkedom), and [`@resvg/resvg-wasm`](https://github.com/yisibl/resvg-js). Beside it live `resvg.wasm` (WebAssembly, so one package works on Linux, macOS, and Windows), `LICENSE`, and `THIRD_PARTY_LICENSES.txt` (with MPL-2.0 text for `@resvg/resvg-wasm` from `mcp/licenses/`). `licenses/resvg-wasm-crates.txt` lists the Rust crates compiled into `resvg.wasm`; regenerate it with `mcp/licenses/resvg-wasm-crates.py` when `@resvg/resvg-wasm` changes version. `fonts/` holds Noto Sans (regular and bold, Latin subset) and `OFL.txt`.
 
-How an image is drawn (`mcp/src/render.ts`): linkedom provides `document` while the chart's `render` runs (set for that call only, then restored; one render at a time). The chart gets a fixed width instead of its container's (`PaceContext.headless`, `mountChart`'s `width`), so no `ResizeObserver` is needed. resvg reads no CSS custom property, so the app's sheets (`src/styles/chart.css`, `burndown.css`, `sprint.css`, bundled as text) are applied to the SVG as style attributes, with the theme's colours read from `src/styles/index.css`; then resvg renders it with Noto Sans as its only font. To try it against the mock server, point `ADOMAP_BIN` at a built `adomap-cli` (`cargo build -p adomap-cli`) set up as in [cli.md](cli.md), and run `node mcp/dist/adomap-mcp.js` from an MCP client.
+In `mcp/src/render.ts`, linkedom provides `document` during each chart render, with a fixed width so no `ResizeObserver` is needed. Because resvg ignores CSS custom properties, the app's stylesheets (`src/styles/chart.css`, `burndown.css`, `sprint.css`) and theme colours from `src/styles/index.css` are inlined onto the SVG before rendering with Noto Sans. To test against the mock server, build `adomap-cli` (`cargo build -p adomap-cli`), point `ADOMAP_BIN` at it as in [cli.md](cli.md), and run `node mcp/dist/adomap-mcp.js` from an MCP client.
 
-The package's version is the app's: `scripts/check-version.sh` checks `mcp/package.json` and `mcp/package-lock.json`, `scripts/bump-version.sh` sets them. The release workflow publishes it to npm ([release.md](release.md#npm)).
+The package shares the app's version. `scripts/check-version.sh` checks `mcp/package.json` and `mcp/package-lock.json`, and `scripts/bump-version.sh` updates them. The release workflow publishes it to npm ([release.md](release.md#npm)).
 
 ## Not verified
 
-- The client setup above: written from each client's documentation, not run in each client.
-- macOS and Windows: the default locations above, and Node starting `adomap-cli.exe` from a per-user install. Tested on Linux only.
+- Client setup commands: written from each client's documentation, not tested in every client.
+- macOS and Windows: default `adomap-cli` locations and spawning `adomap-cli.exe` from a per-user install. Tested on Linux only.
 - A real Azure DevOps Server: tested against the mock server only.
-- The images on macOS and Windows: drawn and looked at on Linux only (resvg runs as WebAssembly, the same on each system).
+- Chart images on macOS and Windows: verified on Linux only (resvg runs as WebAssembly, the same on each OS).

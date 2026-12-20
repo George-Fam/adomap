@@ -17,9 +17,9 @@ Supported versions: the latest release only. adomap is an early release.
 - Token use. It is sent as HTTP Basic with an empty user name, once per request. A 401 answer is not retried.
 - TLS. Certificates are always verified. The app trusts the OS store and an optional PEM file. There is no option to ignore certificate errors. Plain HTTP works only when "Allow plain HTTP" is set. The settings dialog warns that the token is then sent unencrypted.
 - Redirects are not followed.
-- Windows integrated sign-in is not implemented. It fails with a clear error.
+- Windows integrated sign-in (experimental). Uses Negotiate or NTLM through SSPI on Windows and Kerberos (SPNEGO) through GSSAPI on Linux, with TLS channel binding and mutual authentication. Not supported on macOS.
 - Desktop surface. The page can call a fixed set of app commands. It has no file system, shell or opener access. The CSP is strict. Navigation is limited to the app. On Unix the app data folder is mode 0700 and its files are mode 0600.
-- Releases. The release workflow builds them. Actions are pinned by commit SHA and permissions are minimal. Packages carry build provenance attestations. Windows packages are signed with Azure Artifact Signing through GitHub OIDC, with no long-lived secret. Only the Windows build jobs can request an OIDC token, and Azure accepts it only from the protected `release` environment. See "Install" in [README.md](README.md) to verify a download.
+- Releases. The release workflow builds them. Actions are pinned by commit SHA and permissions are minimal. Packages carry build provenance attestations. Windows packages are signed with Azure Artifact Signing through GitHub OIDC, with no long-lived secret. Only the Windows build jobs can request an OIDC token, and Azure accepts it only from the protected `release` environment. See [docs/setup.md](docs/setup.md#verify-a-download) to verify a download.
 
 ## Known limitations
 

@@ -14,26 +14,7 @@ It ships with the desktop app:
 | AppImage | Inside the image only. Not reachable from outside it. |
 | macOS `.dmg` | `adomap.app/Contents/MacOS/adomap-cli` |
 
-Signed Windows builds sign `adomap-cli.exe` too.
-
-### Build it
-
-`adomap-cli` is its own crate, `crates/adomap-cli`. It uses the app's code from `crates/adomap-app`, not Tauri, so building it needs no GTK or WebKitGTK:
-
-```sh
-cargo build -p adomap-cli --release    # target/release/adomap-cli
-```
-
-On Linux it still needs the krb5 headers, libclang and pkg-config, for Kerberos sign-in (`libgssapi`, as `scripts/install-linux-deps.sh` installs them).
-
-For a Windows target, `crates/adomap-cli/build.rs` embeds the app's icon and version info in `adomap-cli.exe`. Cross-compiling to Windows needs a resource compiler: `llvm-rc` for `*-msvc`, `*-w64-mingw32-windres` for `*-gnu`.
-
-The release builds it the same way (`scripts/release/build-cli.sh`) and bundles it next to the app through `src-tauri/tauri.adomap-cli.conf.json` ([release.md](release.md)). A plain `npm run tauri build` leaves it out of the packages; to include it in a local package build:
-
-```sh
-scripts/release/build-cli.sh <target triple>    # e.g. x86_64-unknown-linux-gnu
-npm run tauri build -- --target <target triple> --config src-tauri/tauri.adomap-cli.conf.json
-```
+Signed Windows builds sign `adomap-cli.exe` too. To build `adomap-cli` from source, see [CONTRIBUTING.md](../CONTRIBUTING.md#build-adomap-cli).
 
 ## What it reads
 
@@ -135,6 +116,7 @@ Common cases:
 | `no_token`, `auth` | Save a valid token in the app's settings, or run `adomap-cli login`. |
 | `forbidden` or `auth` from the shared profiles | Give the token the Extension Data (Read) scope. |
 | `server`: the web extension is likely not installed under that id | Check that the extension is installed in the collection, or give its id with `--extension`. |
+| `server`: The server is throttling requests; try again in N s. | adomap already waited as asked and retried. Wait the suggested time and run the command again. |
 | `not_found`: no team named ... | Use a team from the list in the message. |
 
 ## `adomap-cli history`

@@ -1,5 +1,7 @@
 # Releasing
 
+For the maintainer: how to cut and publish a release of adomap.
+
 A release is one manual run of the `release` workflow (`.github/workflows/release.yml`). It bumps the version, builds every package (the desktop app and the web extension), then creates the tag and publishes the GitHub Release. Optionally it then uploads the extension to the Visual Studio Marketplace.
 
 ## Cut a release
@@ -187,13 +189,13 @@ The extension is `<publisher>.ado-map` (display name "adomap"), with the publish
 
 `publish-marketplace` uses trusted publishing: no PAT and no secret. The Marketplace policy trusts GitHub Actions, repository `<owner>/adomap`, workflow `release.yml`, environment `marketplace`. That is why the job is in `release.yml` itself and not in `build.yml`. Only this job uses the `marketplace` environment. It runs only when the repository variable `MARKETPLACE_PUBLISH` is `true`, after `release` passed. It has only `contents: read` and `id-token: write`, checks out only `scripts/release`, and runs `scripts/release/publish-marketplace.sh`: plain `curl` and `jq`, no npm or `tfx`:
 
-It uploads the **unsigned** `.vsix`. The Marketplace accepts the upload of the signed one (HTTP 200), but its validation then refuses it with "Invalid Signature" (v0.3.0, and again v0.3.2 in #82): the OPC signature that `sign` (Artifact Signing) adds is not one it accepts. The signed `.vsix` stays in the GitHub Release for Azure DevOps Server, whose gallery accepts it.
-
 1. Downloads the `extension-unsigned` artifact and stops unless its SHA-256 equals the one `build-extension` output. `attest` attests this file too, although it is not a release asset.
 2. Reads the publisher, id and version from `extension.vsixmanifest` inside that file, checks each against a strict pattern, and stops unless the version is the release version. The workflow holds no publisher or extension name. Nothing is sent before these checks pass.
 3. Requests a GitHub OIDC token with audience `marketplace.visualstudio.com`.
 4. Exchanges it: `POST https://marketplace.visualstudio.com/_apis/gallery/token?api-version=7.2-preview.1` with `Authorization: FederatedToken <token>` and `{"publisherName":"<publisher>"}`. The answer's `credential` is valid 15 minutes.
 5. Uploads the `.vsix` as a new version: `PUT https://marketplace.visualstudio.com/_apis/gallery/publishers/<publisher>/extensions/<id>?api-version=7.2-preview.2`, `Content-Type: application/octet-stream`, `Authorization: Basic base64("OAuth:<credential>")`.
+
+It uploads the **unsigned** `.vsix`. The Marketplace accepts the upload of the signed one (HTTP 200), but its validation then refuses it with "Invalid Signature" (v0.3.0, and again v0.3.2 in #82): the OPC signature that `sign` (Artifact Signing) adds is not one it accepts. The signed `.vsix` stays in the GitHub Release for Azure DevOps Server, whose gallery accepts it.
 
 Every token is masked as soon as it is read, and headers go to `curl` on stdin, not on its command line. The log shows only the package identity, HTTP status codes and the error type of a failed call. The Marketplace validates the package after it accepts the upload: the new version shows on the manage page a few minutes later. `curl` allows HTTPS only and verifies TLS.
 

@@ -28,7 +28,7 @@ Dependencies point inwards: `commands -> services -> domain`, and `infra` implem
 | `azure_devops/` | `crates/adomap-core/src/azure_devops/` | The `Transport` trait, `request.rs` (URLs, read-only allowlist, `api-version` probe, status mapping, redaction), `wire.rs` (REST bodies), `fetch.rs` (team settings, WIQL + `workitemsbatch`), `discovery.rs` (process discovery). No I/O of its own. |
 | presets | `crates/adomap-core/presets/` | Bundled JSON presets, compiled in by `presets.rs`. |
 | `services/` | `crates/adomap-app/src/services/` | `AppService` use cases and port traits (`WorkItemSource`, `ProcessSource`, `Authenticator`, `AuthExchange`, `AuthFactory`, `SecretStore`, `SettingsStore`, `ProfileStore`, `CacheStore`, `PresetCatalog`). |
-| `infra/` | `crates/adomap-app/src/infra/` | Native adapters: `azure_devops/http.rs` (the `Transport`: TLS, auth handshake), `auth/` (PAT Basic), `secret_store.rs` (OS keyring), `file_store.rs` (0700/0600 JSON), `presets.rs` (exposes the core presets as `PresetCatalog`). |
+| `infra/` | `crates/adomap-app/src/infra/` | Native adapters: `azure_devops/http.rs` (the `Transport`: TLS, auth handshake), `auth/` (PAT Basic, and Negotiate: SSPI on Windows, GSSAPI on Linux; not supported elsewhere), `secret_store.rs` (OS keyring), `file_store.rs` (0700/0600 JSON), `presets.rs` (exposes the core presets as `PresetCatalog`). |
 | `commands/` | `src-tauri/src/commands/` | Thin Tauri command handles wired in `lib.rs`. No business logic. |
 
 ### Frontend (`src/`)
@@ -54,6 +54,10 @@ Each layer knows only the layers below it: `views -> state / domain -> api`.
 **Snapshot cache.** The extension keeps its last snapshot in IndexedDB (`src/ext/snapshotCache.ts`), so a new page load shows data at once. Each entry holds the snapshot, its fetch time and key metadata only, never a token or header. The key is the collection, project, team, and a hash of the profile and the project overlay; saving a profile drops the entries of that scope, and a changed team or profile is another key. At most 5 keys are kept, least recently used evicted first. On load the cached snapshot is shown with its fetch time marked "(cached)"; if it is older than 15 minutes the shell refreshes in the background (the page stays usable, and the view updates in place when the fetch lands). With no cache, or a missing, corrupt or failing IndexedDB, the page fetches as before (one console warning at most). Past history snapshots stay in memory for the page load.
 
 A failure before the shell is up shows a redacted error in the page. The bridge sends requests to its own origin only. The dev page (`extension/dev.html`) swaps the SDK for a fake host.
+
+### MCP server (`mcp/`)
+
+`adomap-mcp` ([mcp.md](mcp.md)) is the npm package for AI assistants. Its source is in `mcp/`. It bundles the page's own TypeScript analysis as it is: `src/domain/` (`mapModel.ts`, `workspace.ts`, `sprints.ts`, `sprintReview.ts`, and `pace/`, the calculations of the Pace panel's charts) and the view models (`views/rollup/model.ts`, `views/waves/schedule.ts`, `views/blockers/model.ts`, `views/attention/model.ts`). Its answers match the desktop app's views for the same data and levels.
 
 ## Security boundaries
 
