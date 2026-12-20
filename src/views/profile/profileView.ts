@@ -151,15 +151,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
         pick.id = 'preset-pick';
         box.append(
           field('Preset', pick),
-          button('Use preset', () => {
-            const p = presets?.[Number(pick.value)];
-            if (p) {
-              notes = [];
-              apply(p);
-              fresh = true;
-              render();
-            }
-          }),
+          button('Use preset', () => void usePreset(presets?.[Number(pick.value)])),
         );
       }
     }
@@ -171,6 +163,16 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     const n = profileNotice(store.get().snapshot);
     if (n?.kind !== 'unknown_process') return [];
     return [button('Use the collection default', () => void keepCollectionDefault(n.templateId, n.profileId))];
+  }
+
+  /** The preset, plus the states the server has and the preset lacks, when the server answers. */
+  async function usePreset(p: Profile | undefined): Promise<void> {
+    if (!p) return;
+    const d = await store.detectQuiet();
+    notes = [];
+    apply('profile' in d ? edit.addServerStates(p, d.profile) : p);
+    fresh = true;
+    render();
   }
 
   async function detect(): Promise<void> {
