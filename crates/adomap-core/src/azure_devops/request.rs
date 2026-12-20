@@ -18,12 +18,13 @@
 //!   receives an `AllowedRequest` built by `execute`; `get`, `post`, the allowlist check and
 //!   the probe are here.
 //! - Throttling (`super::throttle`): `execute` waits and sends again after a `429` (or a `503`
-//!   with `Retry-After`), and pauses after a `2xx` the server delayed. The host gives the clock
-//!   and the sleep (`SendAuthenticated::now_unix_ms`, `sleep`).
+//!   with `Retry-After`); after a `2xx` that signals throttling it sends the collection's
+//!   requests one at a time (`throttle::Gate`) and waits as asked, within bounds. The host gives
+//!   the clock and the sleep (`SendAuthenticated::now_unix_ms`, `sleep`).
 //! - Status mapping (`map_status`) and redaction (`redact`, `scrub_sent`, `network_error`):
 //!   never let a token, an `Authorization` value or a URL with credentials reach an error message.
 use std::future::Future;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD;
@@ -336,6 +337,12 @@ pub trait SendAuthenticated: MaybeSend + MaybeSync {
     /// The current time, Unix milliseconds (`Retry-After` dates and the backoff jitter).
     fn now_unix_ms(&self) -> u64;
 
+    /// The throttling state this host's requests share. Default: the collection's, one per
+    /// collection URL in the process (`throttle::gate_for`).
+    fn throttle_gate(&self) -> Arc<throttle::Gate> {
+        throttle::gate_for(self.roots().collection().as_str())
+    }
+
     /// Called before `execute` waits `wait` after a response with `status` to `request`: a
     /// throttled answer (`retry` is the attempt about to be sent) or a paced `2xx` (`retry`
     /// is `None`). For diagnostics only. Default: nothing.
@@ -441,28 +448,46 @@ async fn execute_probing<S: SendAuthenticated>(
 /// One request through the host's send loop, honouring throttling (`super::throttle`): after
 /// a throttled answer, waits as asked (or a backoff) and sends again, up to
 /// `throttle::MAX_ATTEMPTS` sends; then, or when the server asks for a wait over
-/// `throttle::MAX_RETRY_WAIT`, fails with `throttle::throttled_error`. After a `2xx` the
-/// server delayed, pauses (`throttle::pace`) before returning.
+/// `throttle::MAX_RETRY_WAIT`, fails with `throttle::throttled_error`. While the collection's
+/// gate is serial, waits for its slot and its `not_before` instant before sending. A `2xx` that
+/// signals throttling (`throttle::signalled`) makes the gate serial and sets that instant; a
+/// `2xx` without a signal ends serial mode and pauses on a low `X-RateLimit-Remaining`
+/// (`throttle::pace`).
 async fn send_throttled<S: SendAuthenticated>(
     host: &S,
     allowed: &AllowedRequest,
     body: Option<&[u8]>,
     sent: &mut Vec<Secret>,
 ) -> Result<Reply, AppError> {
+    let gate = host.throttle_gate();
+    let mut slot = None;
     let mut attempt = 1;
     loop {
+        if slot.is_none() {
+            slot = take_slot(host, &gate, allowed, sent).await;
+        }
         let reply = host.send_authenticated(allowed, body, sent).await?;
         let now = host.now_unix_ms();
         let asked = throttle::retry_after(reply.rate.retry_after.as_deref(), now);
         if !throttle::is_throttled(reply.status, asked) {
             if is_success(reply.status) {
-                if let Some(pause) = throttle::pace(&reply.rate) {
-                    host.waiting(allowed, reply.status, pause, None, sent);
-                    host.sleep(pause).await;
+                match throttle::signalled(&reply.rate, now) {
+                    Some(wanted) => {
+                        gate.throttled(wanted, now);
+                    }
+                    None => {
+                        gate.clear();
+                        if let Some(pause) = throttle::pace(&reply.rate) {
+                            host.waiting(allowed, reply.status, pause, None, sent);
+                            host.sleep(pause).await;
+                        }
+                    }
                 }
             }
+            drop(slot);
             return Ok(reply);
         }
+        gate.enter_serial();
         let wait = asked.unwrap_or_else(|| throttle::backoff(attempt, now));
         if !throttle::retryable(allowed.method())
             || attempt >= throttle::MAX_ATTEMPTS
@@ -474,6 +499,28 @@ async fn send_throttled<S: SendAuthenticated>(
         host.waiting(allowed, reply.status, wait, Some(attempt), sent);
         host.sleep(wait).await;
     }
+}
+
+/// The slot of `gate` while it is serial, once the request holding it is done and the gate's
+/// `not_before` instant is past (that wait is told to `waiting` as a paced `200`); `None`
+/// when the gate is (or becomes) normal.
+async fn take_slot<'g, S: SendAuthenticated>(
+    host: &S,
+    gate: &'g throttle::Gate,
+    allowed: &AllowedRequest,
+    sent: &[Secret],
+) -> Option<throttle::Slot<'g>> {
+    while gate.is_serial() {
+        if let Some((slot, wait)) = gate.try_take(host.now_unix_ms()) {
+            if !wait.is_zero() {
+                host.waiting(allowed, 200, wait, None, sent);
+                host.sleep(wait).await;
+            }
+            return Some(slot);
+        }
+        host.sleep(throttle::SLOT_POLL).await;
+    }
+    None
 }
 
 /// How a send failed before any response, for `network_error`.
@@ -1299,6 +1346,26 @@ mod tests {
         sends: Mutex<Vec<SentRequest>>,
         sleeps: Mutex<Vec<Duration>>,
         waits: Mutex<Vec<(u16, Duration, Option<usize>)>>,
+        /// Its own, so the tests do not share the collection's.
+        gate: Arc<throttle::Gate>,
+        /// Unix milliseconds; each sleep moves it on.
+        clock: std::sync::atomic::AtomicU64,
+        in_flight: std::sync::atomic::AtomicUsize,
+        most_in_flight: std::sync::atomic::AtomicUsize,
+    }
+
+    /// Ready on the second poll: lets the other futures of a `join_all` run.
+    async fn yield_once() {
+        let mut yielded = false;
+        std::future::poll_fn(|_| {
+            if yielded {
+                std::task::Poll::Ready(())
+            } else {
+                yielded = true;
+                std::task::Poll::Pending
+            }
+        })
+        .await
     }
 
     /// 2026-12-19 12:00:00 UTC.
@@ -1322,6 +1389,10 @@ mod tests {
             sends: Mutex::default(),
             sleeps: Mutex::default(),
             waits: Mutex::default(),
+            gate: Arc::new(throttle::Gate::new()),
+            clock: NOW_MS.into(),
+            in_flight: Default::default(),
+            most_in_flight: Default::default(),
         }
     }
 
@@ -1347,18 +1418,30 @@ mod tests {
             body: Option<&[u8]>,
             _sent: &mut Vec<Secret>,
         ) -> Result<Reply, AppError> {
+            use std::sync::atomic::Ordering::SeqCst;
             self.sends
                 .lock()
                 .unwrap()
                 .push((request.method(), body.map(|b| b.to_vec())));
             let next = self.replies.lock().unwrap().pop_front();
+            let now = self.in_flight.fetch_add(1, SeqCst) + 1;
+            self.most_in_flight.fetch_max(now, SeqCst);
+            yield_once().await;
+            self.in_flight.fetch_sub(1, SeqCst);
             Ok(next.unwrap_or_else(|| Reply::new(200, b"{}".to_vec())))
         }
         async fn sleep(&self, duration: Duration) {
             self.sleeps.lock().unwrap().push(duration);
+            let ms = u64::try_from(duration.as_millis()).unwrap();
+            self.clock
+                .fetch_add(ms, std::sync::atomic::Ordering::SeqCst);
+            yield_once().await;
         }
         fn now_unix_ms(&self) -> u64 {
-            NOW_MS
+            self.clock.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn throttle_gate(&self) -> Arc<throttle::Gate> {
+            self.gate.clone()
         }
         fn waiting(
             &self,
@@ -1505,7 +1588,10 @@ mod tests {
 
     #[test]
     fn delayed_successes_are_paced() {
+        // The next request waits.
         let h = host(vec![reply(200, &[("X-RateLimit-Delay", "0.500")])]);
+        assert!(get_projects(&h).is_ok());
+        assert!(h.sleeps().is_empty());
         assert!(get_projects(&h).is_ok());
         assert_eq!(h.sleeps(), [Duration::from_millis(500)]);
         assert_eq!(
@@ -1523,5 +1609,59 @@ mod tests {
         let h = host(vec![reply(200, &plenty)]);
         assert!(get_projects(&h).is_ok());
         assert!(h.sleeps().is_empty());
+    }
+
+    #[test]
+    fn throttled_successes_send_one_at_a_time_until_the_signals_stop() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let delayed = || {
+            reply(
+                200,
+                &[("X-RateLimit-Remaining", "0"), ("X-RateLimit-Delay", "2")],
+            )
+        };
+        let h = host(vec![
+            reply(
+                200,
+                &[("X-RateLimit-Remaining", "0"), ("Retry-After", "90")],
+            ),
+            delayed(),
+            delayed(),
+            delayed(),
+            delayed(),
+            reply(200, &[]),
+        ]);
+        let many = |n: usize| {
+            block_on(futures::future::join_all(
+                (0..n).map(|_| get(&h, &Scope::Collection, "projects", &[])),
+            ))
+        };
+        let waits = || -> Vec<Duration> {
+            h.sleeps()
+                .into_iter()
+                .filter(|d| *d != throttle::SLOT_POLL)
+                .collect()
+        };
+        // `Retry-After` on a 200: serial mode, and the next request waits, at most
+        // `MAX_GATE_WAIT`.
+        assert!(get_projects(&h).is_ok());
+        assert!(h.gate.is_serial() && h.sleeps().is_empty());
+        // Four at once go one at a time, each after the wait the one before asked for.
+        assert!(many(4).iter().all(Result::is_ok));
+        assert_eq!(h.most_in_flight.load(SeqCst), 1);
+        let two = Duration::from_secs(2);
+        assert_eq!(waits(), [throttle::MAX_GATE_WAIT, two, two, two]);
+        // The next one waits too; its 200 has no signal and ends serial mode.
+        assert!(get_projects(&h).is_ok());
+        assert_eq!(waits().last(), Some(&two));
+        assert!(!h.gate.is_serial());
+        // Concurrency is back.
+        assert!(many(3).iter().all(Result::is_ok));
+        assert_eq!(h.most_in_flight.load(SeqCst), 3);
+
+        // A 429 starts serial mode too; a signalled 200 after its retry keeps it.
+        let h = host(vec![reply(429, &[("Retry-After", "1")]), delayed()]);
+        assert!(get_projects(&h).is_ok());
+        assert!(h.gate.is_serial());
     }
 }

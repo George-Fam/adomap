@@ -6,6 +6,7 @@ import {
   burndownDays,
   burndownPlan,
   burndownSeries,
+  idealLine,
   burndownTotal as total,
   type BurndownMini as Mini,
   type BurndownPoint as Point,
@@ -34,6 +35,7 @@ import { daysControls, drawDayAxis, onWorkingOnlyChange, workingOnlyChoice } fro
 import { onOverlaysChange, overlaysChoice, toggleOverlay, type Overlay } from './overlays';
 import { countsIn } from '../../../domain/pace/input';
 import { pointsElsewhere } from './points-note';
+import { historyLine, loadSprintHistory } from './sprint-history';
 import { paceInput, type PaceChart, type PaceChartView, type PaceContext } from './types';
 
 const READY = 'var(--s-proposed)';
@@ -129,20 +131,13 @@ export const burndown: PaceChart = {
       past = res.map((r) => (isAppError(r) ? null : r.snapshots));
       mount(null);
     });
-    void ctx.history(plan.request).then((res) => {
+    void loadSprintHistory(ctx, plan).then((loaded) => {
       if (dead) return;
       state?.remove();
-      state = null;
-      if (isAppError(res)) {
-        state = h(
-          'p',
-          { class: 'burndown-state sprint-muted', role: 'status' },
-          `Could not load the history: ${res.message}`,
-        );
-        host.append(state);
-        return;
-      }
-      snaps = res.snapshots;
+      state = historyLine(loaded);
+      if (state) host.append(state);
+      if (!loaded.snapshots) return;
+      snaps = loaded.snapshots;
       mount(null);
       // The cumulative flow shares the choice.
       stop = onWorkingOnlyChange((source) => mount(source !== null && host.contains(source) ? '.burndown-days' : null));
@@ -196,8 +191,9 @@ function mountBurndown(
   const shaded = !view.only && offDays > 0 && offDays < view.working.length;
   const reached = points.filter((p) => p.remaining !== null);
   const first = points[0];
-  const start = first ? total(first) : 0;
-  const ideal = (p: Point): number => start * p.ideal;
+  // From the first point with data: a mid-sprint import has none before it.
+  const { start, at: idealAt } = idealLine(points);
+  const ideal = (p: Point): number => idealAt(p) ?? 0;
   const scope = scopeSeries(plan, snaps, counts, points);
   const scopeOf = (p: Point): ScopePoint | undefined => scope[p.x];
   const scopeTotal = (p: Point): number => scopeOf(p)?.total ?? 0;
@@ -468,7 +464,17 @@ function mountBurndown(
               ...scopeCells,
               ...dayCells,
             ]
-          : [rowLabel(p), '–', '–', '–', '–', fmt(ideal(p)), ...usualCells, ...scopeCells, ...dayCells];
+          : [
+              rowLabel(p),
+              '–',
+              '–',
+              '–',
+              '–',
+              idealAt(p) === null ? '–' : fmt(ideal(p)),
+              ...usualCells,
+              ...scopeCells,
+              ...dayCells,
+            ];
       }),
     },
     draw({ g, width, height: full, tooltip }) {
@@ -536,7 +542,7 @@ function mountBurndown(
       // Flat over non-working days (all days), straight over working days (working days only).
       drawLine(
         g,
-        points.map((p) => ({ x: x(p.x), y: y(ideal(p)) })),
+        points.filter((p) => idealAt(p) !== null).map((p) => ({ x: x(p.x), y: y(ideal(p)) })),
         { color: IDEAL, dashed: true, width: 1.25 },
       );
       // The total scope over the stack: flat through a day, a step at its end where it changed.

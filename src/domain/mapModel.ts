@@ -103,6 +103,27 @@ export function highestLevelWithCards(
   return candidates.find(has(planned)) ?? candidates.find(has(any)) ?? null;
 }
 
+/**
+ * `model` without the iteration columns that have neither dates nor cards (#159): a server's default
+ * iterations nobody uses (Azure DevOps Services creates three) would show as empty columns in the
+ * Roadmap and Map. Unplanned stays. `model` itself when nothing is left out.
+ */
+export function withoutIdleColumns(model: MapModel): MapModel {
+  const keep = model.columns.map(
+    (c, i) =>
+      c.path === null ||
+      c.start !== null ||
+      c.finish !== null ||
+      model.groups.some((g) => (g.cells[i]?.length ?? 0) > 0),
+  );
+  if (keep.every(Boolean)) return model;
+  return {
+    ...model,
+    columns: model.columns.filter((_, i) => keep[i]),
+    groups: model.groups.map((g) => ({ ...g, cells: g.cells.filter((_, i) => keep[i]) })),
+  };
+}
+
 export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptions = {}): MapModel {
   const [d0, d1] = visibleLevels(profile);
   const groupLevel = options.groupLevel ?? d0 ?? 0;

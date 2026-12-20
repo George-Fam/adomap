@@ -363,22 +363,49 @@ pub(crate) async fn team_areas<T: Transport>(
     base_len: usize,
     warnings: &mut Vec<String>,
 ) -> Result<Option<String>, AppError> {
+    let read = read_team_areas(transport, team, profile).await?;
+    Ok(team_area_filter(team, read, base_len, warnings))
+}
+
+/// What reading the team's area paths gave: the condition (`team_area_clause`) and the number
+/// of values, or why the server would not serve them (`falls_back`), as a message.
+pub(crate) type TeamRead = Result<(String, usize), String>;
+
+/// Reads the team's area paths (one `GET`). Network, TLS and allowlist errors are returned.
+pub(crate) async fn read_team_areas<T: Transport>(
+    transport: &T,
+    team: &TeamScope,
+    profile: &Profile,
+) -> Result<TeamRead, AppError> {
     let read = async {
         let bytes = transport.get(&team.scope, TEAM_FIELD_VALUES, &[]).await?;
         let values: TeamFieldValues = decode(&bytes, TEAM_FIELD_VALUES)?;
         let clause = team_area_clause(&values, area_field(profile).as_deref())?;
         Ok::<_, AppError>((clause, values.values.len()))
     };
-    let (clause, count) = match read.await {
+    match read.await {
+        Ok(found) => Ok(Ok(found)),
+        Err(e) if falls_back(&e) => Ok(Err(e.message)),
+        Err(e) => Err(e),
+    }
+}
+
+/// `team_areas` from what `read_team_areas` gave.
+pub(crate) fn team_area_filter(
+    team: &TeamScope,
+    read: TeamRead,
+    base_len: usize,
+    warnings: &mut Vec<String>,
+) -> Option<String> {
+    let (clause, count) = match read {
         Ok(found) => found,
-        Err(e) if falls_back(&e) => {
+        Err(message) => {
             warnings.push(format!(
-                "The area paths of {} are unavailable ({}); showing the whole project's work items.",
-                team.label, e.message
+                "The area paths of {} are unavailable ({message}); showing the whole project's work items.",
+                team.label
             ));
-            return Ok(None);
+            return None;
         }
-        Err(e) => return Err(e),
     };
     if count > MAX_TEAM_AREAS || base_len + " AND ".len() + clause.chars().count() > MAX_WIQL_CHARS
     {
@@ -386,9 +413,9 @@ pub(crate) async fn team_areas<T: Transport>(
             "{} has too many area paths to filter by; showing the whole project's work items.",
             capitalized(&team.label)
         ));
-        return Ok(None);
+        return None;
     }
-    Ok(Some(clause))
+    Some(clause)
 }
 
 /// `([field] UNDER 'a' OR [field] = 'b')`: `UNDER` for a value that includes its children,

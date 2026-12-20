@@ -1,7 +1,7 @@
 import type { AppError } from '../../../api/generated/AppError';
 import type { HistoryRequest } from '../../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../../api/generated/HistoryResult';
-import { isAppError } from '../../../api/client';
+import { shareHistory } from '../../../domain/pace/share';
 import { chartRegion } from '../../shared/chart';
 import { h } from '../../shared/dom';
 import { pointsBanner } from './points-note';
@@ -27,25 +27,13 @@ export function setPaceOpen(open: boolean): void {
 }
 
 /**
- * `load` with answers shared per request (same instants and iteration, same order) until the
- * returned function is dropped. A failure is not kept: the next ask tries again.
+ * `load` with answers shared per request until the returned function is dropped, and the instants a
+ * whole-backlog request asks for too answered from it (`shareHistory`). A failure is not kept.
  */
 export function sharedHistory(
   load: (request: HistoryRequest) => Promise<HistoryResult | AppError>,
 ): (request: HistoryRequest) => Promise<HistoryResult | AppError> {
-  const answers = new Map<string, Promise<HistoryResult | AppError>>();
-  return (request) => {
-    const key = JSON.stringify([request.iteration, request.instants]);
-    let answer = answers.get(key);
-    if (!answer) {
-      answer = load(request).then((r) => {
-        if (isAppError(r)) answers.delete(key);
-        return r;
-      });
-      answers.set(key, answer);
-    }
-    return answer;
-  };
+  return shareHistory(load);
 }
 
 /**

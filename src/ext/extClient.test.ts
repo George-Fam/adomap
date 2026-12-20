@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HistoryRequest } from '../api/generated/HistoryRequest';
 import type { Profile } from '../api/generated/Profile';
+import type { Settings } from '../api/generated/Settings';
 import { EMPTY_OVERLAY } from '../domain/settings';
 import { createStore } from '../state/store';
 import type { WasmBridge } from './bridge';
@@ -505,6 +506,50 @@ describe('extClient history', () => {
     await client.saveProfile(profile('Mine'), { ...EMPTY_OVERLAY, wiql_filter: '[x] = 1' });
     await client.history(request);
     expect(asked[3]).toEqual(request.instants);
+  });
+
+  it('keeps the past snapshots of each team scope across team switches', async () => {
+    const asked: { team: string; instants: string[] }[] = [];
+    const { client } = setup(
+      {},
+      {
+        async fetch_history(settings_json: string, _p: string, request_json: string) {
+          const { instants } = JSON.parse(request_json) as HistoryRequest;
+          const team = (JSON.parse(settings_json) as Settings).projects[0]?.team ?? '';
+          asked.push({ team, instants });
+          const snapshots = instants.map((instant) => ({
+            instant,
+            past: instant < '2030',
+            items: [],
+            predecessors: [],
+            dependencies: [],
+          }));
+          return JSON.stringify({ snapshots, future: [], warnings: [] });
+        },
+      },
+    );
+    await client.getState();
+    await client.saveProfile(profile('Mine'));
+    const request: HistoryRequest = { instants: ['2026-04-14T00:00:00Z', '2031-01-01T00:00:00Z'], iteration: null };
+    const pick = async (team: string) => {
+      const snap = await client.getState();
+      const projects = snap.settings!.projects.map((p) => ({ ...p, team }));
+      await client.saveSettings({ settings: { ...snap.settings!, projects }, token: '' });
+    };
+    await client.history(request);
+    await pick('Team A');
+    await client.history(request);
+    await pick('');
+    await client.history(request);
+    await pick('Team A');
+    await client.history(request);
+    // Each scope asks for the past instant once; the instant not past yet every time.
+    expect(asked).toEqual([
+      { team: '', instants: request.instants },
+      { team: 'Team A', instants: request.instants },
+      { team: '', instants: ['2031-01-01T00:00:00Z'] },
+      { team: 'Team A', instants: ['2031-01-01T00:00:00Z'] },
+    ]);
   });
 
   it('checks every request with the core rule, also when the cache holds all of it', async () => {

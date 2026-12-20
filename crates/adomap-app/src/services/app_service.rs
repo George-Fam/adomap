@@ -9,7 +9,7 @@ use crate::domain::dto::{
     AppSnapshot, ProfileSummary, ProjectInfo, Refreshed, SettingsForm, TeamInfo,
 };
 use crate::domain::error::{AppError, ErrorCode};
-use crate::domain::history::{plan, HistoryRequest, HistoryResult};
+use crate::domain::history::{plan, HistoryCache, HistoryRequest, HistoryResult};
 use crate::domain::profile::{new_profile_id, Detection, Profile};
 use crate::domain::profile_rules::{
     adopt_profiles, check_delete, fill_defaults, fill_new_fields, filled_notice, needs_new_fields,
@@ -48,8 +48,31 @@ pub struct AppService<S, A, K, F, Q> {
     /// The field list of each process (`field_key`) read this session by `fill_profile`, so it
     /// is asked once. Memory only.
     field_lists: Mutex<HashMap<String, BTreeSet<String>>>,
+    /// The past history snapshots of the project caches a settings save dropped, by the scope
+    /// they were drawn with (`history_scope`), so switching a project's team and back does not
+    /// fetch them again (#159): the next refresh of that scope starts its cache with them.
+    /// Memory only, the last `PARKED_SCOPES`, oldest first. Snapshots only: no token or header.
+    parked_history: Mutex<Vec<(String, HistoryCache)>>,
     /// Shown to the page in every `AppSnapshot` (`with_warnings`).
     warnings: Vec<String>,
+}
+
+/// How many dropped caches' history `AppService::parked_history` keeps.
+const PARKED_SCOPES: usize = 4;
+
+/// What history snapshots depend on: the target (server, collection, project, trimmed team),
+/// the overlay and the profile (`HistorySource::fetch_history`). Equal scopes draw the same
+/// snapshots. Holds no token.
+fn history_scope(target: &Target, overlay: &ProjectOverlay, profile: &Profile) -> String {
+    serde_json::to_string(&(
+        &target.connection.server_url,
+        &target.connection.collection,
+        &target.project,
+        target.team.trim(),
+        overlay,
+        profile,
+    ))
+    .unwrap_or_default()
 }
 
 fn now() -> u64 {
@@ -153,6 +176,7 @@ where
             failed_lookups: Mutex::new(HashSet::new()),
             migrated: Mutex::new(HashSet::new()),
             field_lists: Mutex::new(HashMap::new()),
+            parked_history: Mutex::new(Vec::new()),
             warnings: Vec::new(),
         }
     }
@@ -211,6 +235,32 @@ where
         self.failed_lookups
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn parked_history(&self) -> MutexGuard<'_, Vec<(String, HistoryCache)>> {
+        self.parked_history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Keeps `history` for `scope` (`parked_history`), replacing what that scope had; the
+    /// oldest scope goes beyond `PARKED_SCOPES`. Nothing for an empty history.
+    fn park_history(&self, scope: String, history: HistoryCache) {
+        if history.entries.is_empty() {
+            return;
+        }
+        let mut parked = self.parked_history();
+        parked.retain(|(s, _)| *s != scope);
+        parked.push((scope, history));
+        let extra = parked.len().saturating_sub(PARKED_SCOPES);
+        parked.drain(..extra);
+    }
+
+    /// Takes the history parked for `scope`, if any.
+    fn take_parked_history(&self, scope: &str) -> Option<HistoryCache> {
+        let mut parked = self.parked_history();
+        let at = parked.iter().position(|(s, _)| s == scope)?;
+        Some(parked.remove(at).1)
     }
 
     fn field_lists(&self) -> MutexGuard<'_, HashMap<String, BTreeSet<String>>> {
@@ -521,6 +571,7 @@ where
         let project = active(&settings)?;
         let (profile, _) = resolve(&settings, project, &profiles).ok_or_else(no_profile)?;
         let target = settings.target(project);
+        let scope = history_scope(&target, &project.overlay, &profile);
         let (profile, notice) = self
             .fill_profile(&settings, project, &target, profile, auth.as_ref())
             .await;
@@ -529,10 +580,12 @@ where
             .fetch_all(&target, &profile, &project.overlay, auth.as_ref())
             .await?;
         let fetched_at = now();
-        // Past snapshots stay valid across refreshes of the same target.
+        // Past snapshots stay valid across refreshes of the same target, and come back with
+        // the scope a settings save dropped (a team switched back).
         let history = CacheStore::load(&self.files, &project.id)
             .filter(|c| c.is_for(&target))
             .map(|c| c.history)
+            .or_else(|| self.take_parked_history(&scope))
             .unwrap_or_default();
         CacheStore::save(
             &self.files,
@@ -817,6 +870,14 @@ where
                         || n.team.trim() != p.team.trim()
                         || uses(&settings, n) != uses(o, p)
                 }) {
+                    // Its history stays valid for the scope it was drawn with.
+                    let target = o.target(p);
+                    let cache = CacheStore::load(&self.files, &p.id).filter(|c| c.is_for(&target));
+                    let profile = resolve(o, p, &profiles).map(|(r, _)| r);
+                    if let (true, Some(cache), Some(profile)) = (kept.is_some(), cache, profile) {
+                        let scope = history_scope(&target, &p.overlay, &profile);
+                        self.park_history(scope, cache.history);
+                    }
                     CacheStore::clear(&self.files, &p.id);
                 }
             }

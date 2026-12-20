@@ -1132,6 +1132,30 @@ async fn history_is_kept_with_the_project_cache() {
         ..request.clone()
     };
     assert_ne!(app.history(other).await.unwrap(), fetched);
+    // Another team is another scope; switching back finds the project's past snapshots again.
+    let pick = |team: &str| {
+        let mut settings = app.load_state().settings.unwrap();
+        settings.projects[0].team = team.into();
+        let token = String::new();
+        app.save_settings(SettingsForm { settings, token }).unwrap();
+    };
+    pick(s(&scenario()["teams"][1]["name"]));
+    app.refresh().await.unwrap();
+    let before = posts();
+    let team = app.history(request.clone()).await.unwrap();
+    assert!(posts() > before);
+    pick("");
+    app.refresh().await.unwrap();
+    let before = posts();
+    assert_eq!(app.history(request.clone()).await.unwrap(), fetched);
+    assert_eq!(posts(), before);
+    pick(s(&scenario()["teams"][1]["name"]));
+    app.refresh().await.unwrap();
+    let before = posts();
+    assert_eq!(app.history(request.clone()).await.unwrap(), team);
+    assert_eq!(posts(), before);
+    pick("");
+    app.refresh().await.unwrap();
     // A changed overlay drops the project's cache, history included.
     let overlay = ProjectOverlay {
         wiql_filter: "[System.Title] <> ''".into(),

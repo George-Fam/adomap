@@ -61,6 +61,8 @@ export const THEME_KEY = 'adomap.ext.theme';
 export const TEAM_KEY_PREFIX = 'adomap.ext.team.';
 /** Both navigation services are looked up at once, so a click waits at most this long. */
 const NAV_SERVICE_TIMEOUT_MS = 5_000;
+/** How many history scopes (team, overlay, profile) keep their past snapshots for the page load. */
+const HISTORY_SCOPES = 4;
 
 type ThemeStorage = Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem'>>;
 
@@ -244,12 +246,12 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
    */
   let shownDefaults: CollectionDefaults = { default_profile_id: null, process_defaults: {} };
   /**
-   * Past history snapshots for this page load (#57 may keep them longer), by `[iteration,
-   * instant]`, drawn with `historyScope` (connection, project entry and profile): another scope
-   * drops them.
+   * Past history snapshots for this page load (#57 may keep them longer): by the scope they were
+   * drawn with (connection, project entry with its team and overlay, and profile), then by
+   * `[iteration, instant]`. Switching the team and back asks again only for what the other scope
+   * lacks (#159). The last `HISTORY_SCOPES` scopes used are kept. Snapshots only: no token or header.
    */
-  const pastHistory = new Map<string, HistorySnapshot>();
-  let historyScope = '';
+  const pastHistory = new Map<string, Map<string, HistorySnapshot>>();
   /** The project's field references by process, read this page load by `fillProfile`, so asked once. */
   const fieldLists = new Map<string, string[]>();
 
@@ -435,9 +437,13 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       const p = JSON.stringify(stored.profile);
       // The profile, the overlay and the team (the active entry) the snapshots were drawn with.
       const scope = JSON.stringify([current.connection, current.projects, p]);
-      if (scope !== historyScope) {
-        historyScope = scope;
-        pastHistory.clear();
+      const past = pastHistory.get(scope) ?? new Map<string, HistorySnapshot>();
+      // Most recently used last; the oldest scope goes beyond the bound.
+      pastHistory.delete(scope);
+      pastHistory.set(scope, past);
+      for (const old of pastHistory.keys()) {
+        if (pastHistory.size <= HISTORY_SCOPES) break;
+        pastHistory.delete(old);
       }
       // The core's check (`plan`) runs for every request, also when the cache holds all of it.
       try {
@@ -446,22 +452,20 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
         throw bridgeError(e);
       }
       const key = (instant: string) => JSON.stringify([request.iteration ?? null, canonicalInstant(instant)]);
-      const missing = request.instants.filter((i) => !pastHistory.has(key(i)));
+      const missing = request.instants.filter((i) => !past.has(key(i)));
       let fetched: HistoryResult = { snapshots: [], future: [], warnings: [] };
       if (missing.length) {
         const r = JSON.stringify({ ...request, instants: missing });
         fetched = await bridgeCall(() => bridge.fetch_history(s, p, r, getToken), isHistoryResult, 'history');
-        // Kept only if the scope did not change during the fetch.
-        if (historyScope === scope) {
-          for (const snap of fetched.snapshots) if (snap.past) pastHistory.set(key(snap.instant), snap);
-        }
+        // Kept under the scope they were drawn with, also if the page switched scope meanwhile.
+        for (const snap of fetched.snapshots) if (snap.past) past.set(key(snap.instant), snap);
       }
       const byInstant = new Map(fetched.snapshots.map((snap) => [key(snap.instant), snap]));
       const snapshots: HistorySnapshot[] = [];
       const seen = new Set<string>();
       for (const instant of request.instants) {
         const k = key(instant);
-        const snap = byInstant.get(k) ?? pastHistory.get(k);
+        const snap = byInstant.get(k) ?? past.get(k);
         if (snap && !seen.has(k)) {
           seen.add(k);
           snapshots.push(snap);

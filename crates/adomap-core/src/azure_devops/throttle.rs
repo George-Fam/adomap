@@ -7,11 +7,20 @@
 //!   made: the request fails at once with the server's figure (`throttled_error`).
 //! - Every request a transport may send is safe to repeat: `GET`, `OPTIONS`, and `POST` only to
 //!   the WIQL and `workitemsbatch` queries (`check_allowed`). `retryable` says so explicitly.
-//! - A `2xx` with `X-RateLimit-Delay` (the server delayed it) or a low `X-RateLimit-Remaining`
-//!   is followed by a short pause (`pace`) before the next request of that caller.
+//! - A `2xx` that signals throttling (`signalled`: `X-RateLimit-Remaining: 0`, an
+//!   `X-RateLimit-Delay`, or a `Retry-After`; Azure DevOps Services delays successful answers
+//!   rather than answering `429`) puts the collection's `Gate` in serial mode: its requests go
+//!   one at a time, and the next one waits until the instant the signal asked for (`now` plus
+//!   the wait, at most `MAX_GATE_WAIT` after it; answers that arrive together do not add up
+//!   their waits), `MAX_GATE_BUDGET` in all until the signals stop. The first `2xx` without a
+//!   signal ends serial mode. A throttled answer (`429`, `503`) also starts it. Requests
+//!   already sent when the signal came are not recalled.
+//! - A `2xx` with only a low `X-RateLimit-Remaining` is followed by a short pause (`pace`)
+//!   before the next request of that caller.
 //! - No clock or timer here: the host gives the current time and the sleep
 //!   (`SendAuthenticated::now_unix_ms` and `sleep`), so the tests never wait.
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::domain::error::{AppError, ErrorCode};
@@ -26,6 +35,13 @@ const BASE_BACKOFF: Duration = Duration::from_secs(2);
 const MAX_JITTER_MS: u64 = 1000;
 /// The longest pause after a delayed `2xx` (`X-RateLimit-Delay`).
 const MAX_PACE: Duration = Duration::from_secs(5);
+/// The longest wait after one `2xx` that signals throttling (`signalled`).
+pub const MAX_GATE_WAIT: Duration = Duration::from_secs(30);
+/// The most a `Gate` waits in all while the signals last; then its requests still go one at a
+/// time, without waits.
+pub const MAX_GATE_BUDGET: Duration = Duration::from_secs(120);
+/// How often a request waiting for a serial `Gate`'s slot looks again.
+pub const SLOT_POLL: Duration = Duration::from_millis(100);
 /// The pause after a `2xx` with a low `X-RateLimit-Remaining`.
 const LOW_REMAINING_PACE: Duration = Duration::from_secs(1);
 /// Without `X-RateLimit-Limit`: "low" is at most this many units left (10% of the 200 TSTU
@@ -164,6 +180,129 @@ pub fn pace(rate: &RateHeaders) -> Option<Duration> {
     });
     let low = low.then_some(LOW_REMAINING_PACE);
     delayed.max(low)
+}
+
+/// Whether a successful response with `rate` signals throttling, and the wait it asks for at
+/// `now_ms`: `X-RateLimit-Remaining` at 0, an `X-RateLimit-Delay` over 0, or a `Retry-After`
+/// (seconds or a date). The wait is the larger of the delay and `Retry-After` (zero when only
+/// `Remaining` signals); the caller bounds it (`Gate::throttled`). `None`: no signal.
+pub fn signalled(rate: &RateHeaders, now_ms: u64) -> Option<Duration> {
+    let number = |v: &Option<String>| {
+        v.as_deref()
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .filter(|n| n.is_finite() && *n >= 0.0)
+    };
+    let delay = number(&rate.delay)
+        .filter(|d| *d > 0.0)
+        .map(|d| Duration::from_secs_f64(d.min(MAX_RETRY_WAIT.as_secs_f64())));
+    let asked = retry_after(rate.retry_after.as_deref(), now_ms);
+    let empty = number(&rate.remaining).is_some_and(|left| left <= 0.0);
+    match (delay, asked) {
+        (None, None) if !empty => None,
+        _ => Some(delay.unwrap_or_default().max(asked.unwrap_or_default())),
+    }
+}
+
+/// The throttling state of one collection, shared by every request to it (`gate_for`): normal
+/// (requests go at once, as many as the callers send) or serial (one request at a time, none
+/// before `not_before`).
+#[derive(Debug, Default)]
+pub struct Gate {
+    state: Mutex<GateState>,
+}
+
+#[derive(Debug, Default)]
+struct GateState {
+    serial: bool,
+    /// A request holds the slot (serial mode).
+    busy: bool,
+    /// Unix milliseconds: no send before this instant (serial mode).
+    not_before: u64,
+    /// Waits added since serial mode began (`MAX_GATE_BUDGET`).
+    spent: Duration,
+}
+
+/// The slot of a serial `Gate`, held while one request is sent; freed on drop.
+#[derive(Debug)]
+pub struct Slot<'a>(&'a Gate);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.lock().busy = false;
+    }
+}
+
+impl Gate {
+    pub fn new() -> Self {
+        Gate::default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, GateState> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Whether requests go one at a time.
+    pub fn is_serial(&self) -> bool {
+        self.lock().serial
+    }
+
+    /// The slot, when the gate is serial and no request holds it, with the wait before sending
+    /// at `now_ms` (zero once `not_before` is past). `None` otherwise.
+    pub fn try_take(&self, now_ms: u64) -> Option<(Slot<'_>, Duration)> {
+        let mut state = self.lock();
+        if !state.serial || state.busy {
+            return None;
+        }
+        state.busy = true;
+        let wait = Duration::from_millis(state.not_before.saturating_sub(now_ms));
+        Some((Slot(self), wait))
+    }
+
+    /// A throttled answer (`429`, `503`): serial mode, no wait of its own (the retry waits).
+    pub fn enter_serial(&self) {
+        self.lock().serial = true;
+    }
+
+    /// A `2xx` at `now_ms` that signalled throttling and asked for `wanted`: serial mode, and
+    /// no send before `now_ms` plus `wanted` (at most `MAX_GATE_WAIT`), as far as what is left
+    /// of `MAX_GATE_BUDGET` allows. Returns the wait added.
+    pub fn throttled(&self, wanted: Duration, now_ms: u64) -> Duration {
+        let mut state = self.lock();
+        state.serial = true;
+        let from = state.not_before.max(now_ms);
+        let target = now_ms.saturating_add(millis(wanted.min(MAX_GATE_WAIT)));
+        let left = MAX_GATE_BUDGET.saturating_sub(state.spent);
+        let added = Duration::from_millis(target.saturating_sub(from)).min(left);
+        state.not_before = from + millis(added);
+        state.spent += added;
+        added
+    }
+
+    /// A `2xx` without a signal: back to normal, the budget restored.
+    pub fn clear(&self) {
+        let mut state = self.lock();
+        state.serial = false;
+        state.spent = Duration::ZERO;
+        state.not_before = 0;
+    }
+}
+
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The `Gate` of the collection at `collection` (its URL): one per collection in the process,
+/// as the server counts a user's requests per organization or collection, whichever transport
+/// sends them.
+pub fn gate_for(collection: &str) -> Arc<Gate> {
+    static GATES: Mutex<Vec<(String, Arc<Gate>)>> = Mutex::new(Vec::new());
+    let mut gates = GATES.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((_, gate)) = gates.iter().find(|(c, _)| c == collection) {
+        return gate.clone();
+    }
+    let gate = Arc::new(Gate::new());
+    gates.push((collection.to_string(), gate.clone()));
+    gate
 }
 
 /// The error of a request the server still throttles: wait `wait`, rounded up to whole
@@ -322,5 +461,74 @@ mod tests {
         );
         assert!(message(Duration::ZERO).contains("in 1 s"));
         assert_eq!(throttled_error(Duration::ZERO).code, ErrorCode::Server);
+    }
+
+    #[test]
+    fn signals_on_a_success_and_the_gate() {
+        let rate =
+            |remaining: Option<&str>, delay: Option<&str>, retry: Option<&str>| RateHeaders {
+                remaining: remaining.map(String::from),
+                limit: Some("200".into()),
+                delay: delay.map(String::from),
+                retry_after: retry.map(String::from),
+            };
+        let at = |r: &RateHeaders| signalled(r, NOW_MS);
+        assert_eq!(at(&RateHeaders::default()), None);
+        assert_eq!(at(&rate(Some("3"), None, None)), None);
+        assert_eq!(at(&rate(Some("0"), None, None)), Some(Duration::ZERO));
+        assert_eq!(
+            at(&rate(None, Some("11.6"), None)),
+            Some(Duration::from_millis(11_600))
+        );
+        assert_eq!(
+            at(&rate(Some("0"), Some("2"), Some("90"))),
+            Some(Duration::from_secs(90))
+        );
+        assert_eq!(
+            at(&rate(None, None, Some("Sat, 19 Dec 2026 12:00:07 GMT"))),
+            Some(Duration::from_secs(7))
+        );
+        assert_eq!(at(&rate(Some("x"), Some("0"), Some("soon"))), None);
+
+        let gate = Gate::new();
+        let ms = |n: u64| NOW_MS + n * 1000;
+        assert!(!gate.is_serial() && gate.try_take(NOW_MS).is_none());
+        // A wait within `MAX_GATE_WAIT`; answers at the same time do not add up their waits.
+        assert_eq!(gate.throttled(Duration::from_secs(90), ms(0)).as_secs(), 30);
+        assert_eq!(gate.throttled(Duration::from_secs(90), ms(0)).as_secs(), 0);
+        assert_eq!(gate.throttled(Duration::from_secs(2), ms(1)).as_secs(), 0);
+        assert!(gate.is_serial());
+        let (slot, wait) = gate.try_take(ms(10)).expect("free");
+        assert_eq!(wait, Duration::from_secs(20));
+        assert!(gate.try_take(ms(10)).is_none());
+        drop(slot);
+        assert_eq!(gate.try_take(ms(40)).map(|t| t.1), Some(Duration::ZERO));
+        // `MAX_GATE_BUDGET` in all: 30 s so far, three more of 30 s, then none.
+        let waits: Vec<u64> = (1..=5)
+            .map(|k| {
+                gate.throttled(Duration::from_secs(30), ms(30 * k))
+                    .as_secs()
+            })
+            .collect();
+        assert_eq!(waits, [30, 30, 30, 0, 0]);
+        gate.clear();
+        assert!(!gate.is_serial() && gate.try_take(NOW_MS).is_none());
+        assert_eq!(
+            gate.throttled(Duration::from_secs(5), NOW_MS),
+            Duration::from_secs(5)
+        );
+        gate.clear();
+        gate.enter_serial();
+        assert_eq!(gate.try_take(NOW_MS).map(|t| t.1), Some(Duration::ZERO));
+        // One gate per collection.
+        let a = gate_for("https://devops.example.com/tfs/Gate1");
+        assert!(Arc::ptr_eq(
+            &a,
+            &gate_for("https://devops.example.com/tfs/Gate1")
+        ));
+        assert!(!Arc::ptr_eq(
+            &a,
+            &gate_for("https://devops.example.com/tfs/Gate2")
+        ));
     }
 }

@@ -8,9 +8,13 @@
 //! Checked as a Reader on Server 25H2 (#95): `ASOF` filters on past values, `asOf` returns the
 //! values of that instant. Relations at an instant are NOT verified yet.
 //!
-//! Caching is the hosts' job (`domain::history::HistoryCache`): this module fetches what it is
-//! asked for.
+//! Caching snapshots is the hosts' job (`domain::history::HistoryCache`): this module fetches
+//! what it is asked for. Only the team's area paths are kept, for `TEAM_AREAS_TTL_SECS`: the
+//! pace charts send several history calls at once, and each would read them otherwise.
 use std::collections::HashSet;
+use std::future::Future;
+use std::sync::Mutex;
+use std::task::{Poll, Waker};
 
 use futures::stream::{self, StreamExt, TryStreamExt};
 
@@ -23,8 +27,8 @@ use crate::domain::settings::{ProjectOverlay, Target};
 use crate::domain::work_item::WorkItem;
 
 use super::fetch::{
-    build_wiql, check_query_len, falls_back, hidden_type, map_items, query_ids, str_field,
-    target_id, team_areas, TeamScope,
+    build_wiql, check_query_len, falls_back, hidden_type, map_items, query_ids, read_team_areas,
+    str_field, target_id, team_area_filter, TeamRead, TeamScope,
 };
 use super::transport::Transport;
 use super::wiql::{self, field as wiql_field, quote as wiql_quote};
@@ -32,6 +36,10 @@ use super::wire::{BatchRequest, WorkItem as WireItem};
 
 /// Most instants fetched at once. Each instant is a WIQL query then its batches, in order.
 const HISTORY_CONCURRENCY: usize = 4;
+
+/// How long the team's area paths read by one history call serve the next ones (seconds).
+/// Team settings have no history: every call reads them as they are now.
+const TEAM_AREAS_TTL_SECS: u64 = 120;
 
 /// Length of ` ASOF 'YYYY-MM-DDTHH:MM:SSZ'`, for the WIQL length limit.
 const AS_OF_LEN: usize = " ASOF ''".len() + "YYYY-MM-DDTHH:MM:SSZ".len();
@@ -65,8 +73,9 @@ pub fn batch_as_of(ids: Vec<u32>, instant: &str) -> BatchRequest {
 ///
 /// Per instant: one WIQL query, one `workitemsbatch` per 200 items, and one per 200
 /// predecessors outside the result. Up to `HISTORY_CONCURRENCY` instants at once. The team's
-/// area paths are read once, as they are now (team settings have no history), and the
-/// parents outside the team's areas that `fetch_all` adds as context are not fetched.
+/// area paths are read as they are now (team settings have no history), once for the calls
+/// of the same team within `TEAM_AREAS_TTL_SECS` (`shared_team_areas`), and the parents
+/// outside the team's areas that `fetch_all` adds as context are not fetched.
 ///
 /// Errors as `fetch_all`'s (query too large, network, TLS and allowlist errors returned). A
 /// team settings fallback, or predecessors the server refuses, are warnings.
@@ -96,7 +105,11 @@ pub async fn fetch_history<T: Transport>(
             // The overlay's area path replaces the team's areas: no need to read them.
             let areas = match TeamScope::of(target) {
                 Some(t) if overlay.area_path.trim().is_empty() => {
-                    team_areas(transport, &t, profile, base_len, &mut warnings).await?
+                    let read = shared_team_areas(team_key(target, profile), now, || {
+                        read_team_areas(transport, &t, profile)
+                    })
+                    .await?;
+                    team_area_filter(&t, read, base_len, &mut warnings)
                 }
                 _ => None,
             };
@@ -136,6 +149,117 @@ pub async fn fetch_history<T: Transport>(
         future: planned.future,
         warnings,
     })
+}
+
+/// The key of a team's area paths in `shared_team_areas`: the collection, project, team and
+/// the profile's area field (it decides `UNDER` or `=`).
+fn team_key(target: &Target, profile: &Profile) -> String {
+    let c = &target.connection;
+    let area = profile.fields.area_path.as_deref().unwrap_or_default();
+    [
+        c.server_url.trim_end_matches('/'),
+        &c.collection,
+        &target.project,
+        target.team.trim(),
+        area,
+    ]
+    .join("\n")
+}
+
+enum TeamEntry {
+    /// A call is reading them; the wakers of the calls waiting for it.
+    Reading(Vec<Waker>),
+    /// Read at `at` (Unix seconds).
+    Read { at: u64, read: TeamRead },
+}
+
+static TEAM_AREAS: Mutex<Vec<(String, TeamEntry)>> = Mutex::new(Vec::new());
+
+fn team_areas_lock() -> std::sync::MutexGuard<'static, Vec<(String, TeamEntry)>> {
+    TEAM_AREAS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Removes `key`'s reading entry and wakes its waiters, unless the read completed (`done`):
+/// a call dropped or failed mid-read lets the next one read.
+struct ReadingGuard {
+    key: String,
+    done: bool,
+}
+
+impl Drop for ReadingGuard {
+    fn drop(&mut self) {
+        if self.done {
+            return;
+        }
+        let mut entries = team_areas_lock();
+        if let Some(n) = entries.iter().position(|(k, _)| *k == self.key) {
+            if let (_, TeamEntry::Reading(wakers)) = entries.remove(n) {
+                wakers.into_iter().for_each(Waker::wake);
+            }
+        }
+    }
+}
+
+/// What `read` gives for `key`, read once for the calls within `TEAM_AREAS_TTL_SECS` of `now`
+/// (Unix seconds): a call that finds it being read waits for that read. Errors (network, TLS,
+/// allowlist) are not kept.
+async fn shared_team_areas<F, Fut>(key: String, now: u64, read: F) -> Result<TeamRead, AppError>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<TeamRead, AppError>>,
+{
+    loop {
+        let reading = {
+            let mut entries = team_areas_lock();
+            entries.retain(|(_, e)| match e {
+                TeamEntry::Read { at, .. } => now >= *at && now - at < TEAM_AREAS_TTL_SECS,
+                TeamEntry::Reading(_) => true,
+            });
+            match entries.iter().find(|(k, _)| *k == key) {
+                Some((_, TeamEntry::Read { read, .. })) => return Ok(read.clone()),
+                Some((_, TeamEntry::Reading(_))) => true,
+                None => {
+                    entries.push((key.clone(), TeamEntry::Reading(Vec::new())));
+                    false
+                }
+            }
+        };
+        if !reading {
+            break;
+        }
+        // Until that read ends (its entry is no longer `Reading`).
+        std::future::poll_fn(|cx| {
+            let mut entries = team_areas_lock();
+            match entries.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, TeamEntry::Reading(wakers))) => {
+                    wakers.push(cx.waker().clone());
+                    Poll::Pending
+                }
+                _ => Poll::Ready(()),
+            }
+        })
+        .await;
+    }
+    let mut guard = ReadingGuard {
+        key: key.clone(),
+        done: false,
+    };
+    let found = read().await?;
+    let mut entries = team_areas_lock();
+    if let Some((_, entry)) = entries.iter_mut().find(|(k, _)| *k == key) {
+        let previous = std::mem::replace(
+            entry,
+            TeamEntry::Read {
+                at: now,
+                read: found.clone(),
+            },
+        );
+        if let TeamEntry::Reading(wakers) = previous {
+            wakers.into_iter().for_each(Waker::wake);
+        }
+    }
+    guard.done = true;
+    Ok(found)
 }
 
 /// The snapshot at `instant` (canonical) of `query` (the WIQL text without `ASOF`; `None`:
@@ -246,10 +370,33 @@ mod tests {
         item: fn(u32) -> Option<Value>,
         refused: Option<(u32, AppError)>,
         posts: Mutex<Vec<(PostEndpoint, Value)>>,
+        /// The team settings `GET`s (answered `404` after a pause).
+        gets: Mutex<Vec<String>>,
     }
 
     impl Transport for Fake {
-        async fn get(&self, _: &Scope, _: &str, _: &[(&str, &str)]) -> Result<Vec<u8>, AppError> {
+        async fn get(
+            &self,
+            scope: &Scope,
+            resource: &str,
+            _: &[(&str, &str)],
+        ) -> Result<Vec<u8>, AppError> {
+            self.gets
+                .lock()
+                .unwrap()
+                .push(format!("{scope:?} {resource}"));
+            // Lets a concurrent call find the read under way.
+            let mut yielded = false;
+            std::future::poll_fn(|cx| {
+                if yielded {
+                    Poll::Ready(())
+                } else {
+                    yielded = true;
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                }
+            })
+            .await;
             Err(AppError::new(ErrorCode::NotFound, "Not found."))
         }
 
@@ -279,6 +426,7 @@ mod tests {
             item,
             refused: None,
             posts: Mutex::new(Vec::new()),
+            gets: Mutex::new(Vec::new()),
         }
     }
 
@@ -460,5 +608,35 @@ mod tests {
         );
         f.refused = Some((3, AppError::new(ErrorCode::Network, "unreachable")));
         assert_eq!(run(&f, &request, NOW).unwrap_err().code, ErrorCode::Network);
+    }
+
+    #[test]
+    fn team_areas_are_read_once_for_the_calls_within_the_ttl() {
+        let f = fake(vec![1], |id| Some(story(id, vec![])));
+        let mut team = target();
+        team.team = "Areas Once".into();
+        let request = HistoryRequest {
+            instants: vec!["2026-04-14T00:00:00Z".into()],
+            iteration: None,
+        };
+        let (p, overlay) = (profile(), ProjectOverlay::default());
+        let call = |now: u64| fetch_history(&f, &team, &p, &overlay, &request, now);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        // Three calls at once: one read; each answer carries its fallback warning.
+        let (a, b, c) = rt.block_on(futures::future::join3(call(NOW), call(NOW), call(NOW + 5)));
+        let warning = "The area paths of team Areas Once are unavailable (Not found.); \
+                       showing the whole project's work items.";
+        for r in [a, b, c] {
+            assert_eq!(r.unwrap().warnings, vec![warning.to_string()]);
+        }
+        assert_eq!(
+            *f.gets.lock().unwrap(),
+            ["Team(\"Areas Once\") work/teamsettings/teamfieldvalues"]
+        );
+        // Read again once the time is up.
+        rt.block_on(call(NOW + TEAM_AREAS_TTL_SECS)).unwrap();
+        assert_eq!(f.gets.lock().unwrap().len(), 2);
     }
 }

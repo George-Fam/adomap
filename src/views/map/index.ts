@@ -1,5 +1,6 @@
 import type { ContentView, MapViewState, ViewActions, ViewContext } from '../contract';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { withoutIdleColumns } from '../../domain/mapModel';
 import { isBlocked } from '../../domain/workspace';
 import '../../styles/map.css';
 import { arrowPath, dependencyChain, hexColor, type Box, type Edge } from '../shared/helpers';
@@ -16,7 +17,8 @@ export function renderMap(
 ): ContentView {
   container.replaceChildren();
 
-  const { model: m, profile } = ctx;
+  const { profile } = ctx;
+  const m = withoutIdleColumns(ctx.model);
   const stateChip = (it: WorkItem): HTMLElement =>
     h(
       'span',
