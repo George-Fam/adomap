@@ -1,0 +1,132 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createStore } from '../state/store';
+import { isSnapshot } from './bridge';
+import { createExtClient } from './extClient';
+import { CACHE_FRESH_SECS, CACHE_MAX_KEYS, createSnapshotCache, memoryCacheStorage } from './snapshotCache';
+import { fakeBridge, fakeSdk, HOST, memoryStorage, profile, SNAPSHOT, TOKEN } from './testing';
+
+const T0 = 1_800_000_000_000;
+
+/** One page load over the same extension data and cache storage, at `nowMs`. */
+function load(sdk: ReturnType<typeof fakeSdk>, cache: ReturnType<typeof memoryCacheStorage>, nowMs: number) {
+  const { bridge, seen } = fakeBridge();
+  const client = createExtClient({
+    sdk: sdk.sdk,
+    bridge,
+    host: HOST,
+    themeStorage: memoryStorage(),
+    now: () => nowMs,
+    pageProtocol: 'https:',
+    cache,
+  });
+  return { client, seen, store: createStore(client) };
+}
+
+describe('extension snapshot cache', () => {
+  it('shows the cached snapshot at once on a new page load, and asks to refresh it when stale', async () => {
+    const sdk = fakeSdk();
+    const cache = memoryCacheStorage();
+    const first = load(sdk, cache, T0);
+    await first.client.saveProfile(profile('Mine'));
+    await first.client.refresh();
+    expect(cache.entries.size).toBe(1);
+
+    const later = T0 + (CACHE_FRESH_SECS + 60) * 1000;
+    const second = load(sdk, cache, later);
+    const snap = await second.client.getState();
+    expect(snap.data).toEqual(SNAPSHOT);
+    expect(snap.fetched_at).toBe(T0 / 1000);
+    expect(second.client.cacheState()).toEqual({ cached: true, stale: true });
+    expect(second.seen.profiles).toEqual([]);
+
+    // The refresh lands in place and clears the marker.
+    await second.store.load();
+    expect(await second.store.refresh()).toBe(true);
+    expect(second.client.cacheState()).toEqual({ cached: false, stale: false });
+    expect(second.store.get().snapshot?.fetched_at).toBe(later / 1000);
+  });
+
+  it('does not ask to refresh a fresh cache', async () => {
+    const sdk = fakeSdk();
+    const cache = memoryCacheStorage();
+    const first = load(sdk, cache, T0);
+    await first.client.saveProfile(profile('Mine'));
+    await first.client.refresh();
+
+    const second = load(sdk, cache, T0 + (CACHE_FRESH_SECS - 1) * 1000);
+    expect((await second.client.getState()).data).toEqual(SNAPSHOT);
+    expect(second.client.cacheState()).toEqual({ cached: true, stale: false });
+  });
+
+  it('drops the entry when the profile changes, and misses for another profile', async () => {
+    const sdk = fakeSdk();
+    const cache = memoryCacheStorage();
+    const first = load(sdk, cache, T0);
+    const saved = await first.client.saveProfile(profile('Mine'));
+    await first.client.refresh();
+    expect(cache.entries.size).toBe(1);
+
+    await first.client.saveProfile({ ...saved.profile!, name: 'Mine, renamed' });
+    expect(cache.entries.size).toBe(0);
+    await first.client.refresh();
+    expect(cache.entries.size).toBe(1);
+
+    // The same scope under another profile is another key: no cached data for it.
+    const [entry] = [...cache.entries.values()];
+    cache.entries.set(`${entry!.scope}|other`, { ...entry!, key: `${entry!.scope}|other` });
+    cache.entries.delete(entry!.key);
+    expect((await load(sdk, cache, T0).client.getState()).data).toBeNull();
+  });
+
+  it('keeps the last keys only, evicting the least recently used', async () => {
+    const storage = memoryCacheStorage();
+    let t = 1;
+    const cache = createSnapshotCache(storage, () => t++, isSnapshot);
+    const entry = (n: number) => ({ key: `k${n}`, scope: `s${n}`, snapshot: SNAPSHOT, fetched_at: n });
+    for (let n = 0; n < CACHE_MAX_KEYS; n++) await cache.write(entry(n));
+    // k0 is the oldest, but a read makes it the newest, so k1 goes.
+    expect((await cache.read('k0'))?.fetched_at).toBe(0);
+    await cache.write(entry(99));
+    expect([...storage.entries.keys()].sort()).toEqual(['k0', 'k2', 'k3', 'k4', 'k99']);
+  });
+
+  it('keeps no token or credential in the stored entries', async () => {
+    const sdk = fakeSdk();
+    const cache = memoryCacheStorage();
+    const first = load(sdk, cache, T0);
+    await first.client.saveProfile(profile('Mine'));
+    await first.client.refresh();
+    expect(first.seen.tokens.length).toBeGreaterThan(0);
+    const stored = [...cache.entries.values()];
+    const text = JSON.stringify(stored);
+    expect(text).not.toContain(TOKEN);
+    expect(text.toLowerCase()).not.toContain('authorization');
+    expect(Object.keys(stored[0]!).sort()).toEqual(['fetched_at', 'key', 'scope', 'snapshot', 'used_at']);
+  });
+
+  it('falls back to a plain fetch, with one warning, when an entry is corrupt or the storage fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const sdk = fakeSdk();
+    const cache = memoryCacheStorage();
+    const first = load(sdk, cache, T0);
+    await first.client.saveProfile(profile('Mine'));
+    await first.client.refresh();
+    const [entry] = [...cache.entries.values()];
+    cache.entries.set(entry!.key, { ...entry!, snapshot: { nope: 1 } as never });
+
+    expect((await load(sdk, cache, T0).client.getState()).data).toBeNull();
+    expect(cache.entries.size).toBe(0);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    const broken = { ...memoryCacheStorage(), get: () => Promise.reject(new Error('quota')) };
+    const client = createExtClient({
+      sdk: sdk.sdk,
+      bridge: fakeBridge().bridge,
+      host: HOST,
+      themeStorage: null,
+      cache: broken,
+    });
+    expect((await client.getState()).data).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+});

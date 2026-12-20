@@ -51,6 +51,8 @@ Each layer knows only the layers below it: `views -> state / domain -> api`.
 3. Follow the host theme.
 4. Mount the shared shell in `extension` mode, with the workspace and a background refresh every 5 minutes.
 
+**Snapshot cache.** The extension keeps its last snapshot in IndexedDB (`src/ext/snapshotCache.ts`), so a new page load shows data at once. Each entry holds the snapshot, its fetch time and key metadata only, never a token or header. The key is the collection, project, team, and a hash of the profile and the project overlay; saving a profile drops the entries of that scope, and a changed team or profile is another key. At most 5 keys are kept, least recently used evicted first. On load the cached snapshot is shown with its fetch time marked "(cached)"; if it is older than 15 minutes the shell refreshes in the background (the page stays usable, and the view updates in place when the fetch lands). With no cache, or a missing, corrupt or failing IndexedDB, the page fetches as before (one console warning at most). Past history snapshots stay in memory for the page load.
+
 A failure before the shell is up shows a redacted error in the page. The bridge sends requests to its own origin only. The dev page (`extension/dev.html`) swaps the SDK for a fake host.
 
 ## Security boundaries

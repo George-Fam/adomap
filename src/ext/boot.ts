@@ -20,7 +20,7 @@ export interface BootOptions {
   /** Where the shell mounts (`#app`). */
   root: HTMLElement;
   /** Overrides for the client (the dev page sets `pageProtocol`). */
-  client?: Pick<ExtClientDeps, 'themeStorage' | 'now' | 'pageProtocol'>;
+  client?: Pick<ExtClientDeps, 'themeStorage' | 'now' | 'pageProtocol' | 'cache'>;
 }
 
 function fatal(root: HTMLElement, text: string): void {
@@ -56,7 +56,12 @@ export async function bootExtension(opts: BootOptions): Promise<void> {
   const client = createExtClient({ sdk, bridge, host, ...opts.client });
   followHostTheme(browserThemeEnv(), client.theme);
   const store = createStore(client);
-  const shell: ShellOptions = { store, mode: 'extension', profileMeta: () => client.profileMeta() };
+  const shell: ShellOptions = {
+    store,
+    mode: 'extension',
+    profileMeta: () => client.profileMeta(),
+    cacheState: () => client.cacheState(),
+  };
 
   mountShell(root, shell);
   let workspace: Workspace | null = null;

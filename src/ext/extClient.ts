@@ -37,6 +37,14 @@ import {
 import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry } from '../domain/settings';
 import { redact, withTimeout } from './safety';
 import {
+  CACHE_FRESH_SECS,
+  createSnapshotCache,
+  hashText,
+  indexedDbStorage,
+  type CacheStorage,
+  type SnapshotCache,
+} from './snapshotCache';
+import {
   SERVICE,
   type ExtSdk,
   type HostContext,
@@ -72,6 +80,11 @@ export interface ExtClientDeps {
    * (once per page load), else '' when that fails.
    */
   projectProcess?: () => Promise<string>;
+  /**
+   * Where the last snapshot is cached across page loads. Default IndexedDB; null (or no
+   * IndexedDB) keeps no cache.
+   */
+  cache?: CacheStorage | null;
 }
 
 /** The web extension `Client`, plus what the extension entry and views need on top. */
@@ -80,6 +93,11 @@ export interface ExtClient extends Client {
   profileMeta(): ProfileMeta | null;
   /** The theme the user chose, for `followHostTheme`. */
   theme(): Theme;
+  /**
+   * Whether the data shown came from the cache (until a fetch lands), and whether it is old
+   * enough that the page should refresh it at once (`CACHE_FRESH_SECS`).
+   */
+  cacheState(): { cached: boolean; stale: boolean };
 }
 
 const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
@@ -165,8 +183,9 @@ function defaultProtocol(): string {
  * The extension host's `Client`: the wasm bridge for Azure DevOps requests, the SDK for the
  * context, the token, profile storage and the work item dialog.
  *
- * - No snapshot cache: the last fetch, and the past history snapshots, are kept in memory for
- *   this page only (#57 may add one).
+ * - The last snapshot is cached in IndexedDB (`snapshotCache.ts`, #57), by collection, project,
+ *   team, profile and overlay: `getState` returns it once per page load, marked cached. The past
+ *   history snapshots are kept in memory for this page only.
  * - The token is asked for on each use (`sdk.getAccessToken()`) and handed to the bridge or the
  *   extension data service; it is never stored, returned or logged. Error messages from the
  *   bridge, the SDK and extension data are redacted.
@@ -191,6 +210,16 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     () => ({ saved_by: host.userName, saved_at: Math.floor(now() / 1000) }),
   );
   const getToken: GetToken = () => sdk.getAccessToken();
+  const cacheStorage = ((): CacheStorage | null => {
+    try {
+      return deps.cache === undefined ? indexedDbStorage() : deps.cache;
+    } catch {
+      return null;
+    }
+  })();
+  const cache: SnapshotCache | null = cacheStorage ? createSnapshotCache(cacheStorage, now, isSnapshot) : null;
+  let cached = false;
+  let cacheRead = false;
 
   let theme: Theme = readTheme();
   const teamKey = `${TEAM_KEY_PREFIX}${host.projectId}`;
@@ -248,6 +277,31 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     const id = host.projectId.toLowerCase();
     const list = await client.listProjects();
     return list.find((p) => p.id.toLowerCase() === id)?.process_template_id ?? '';
+  }
+
+  /** Collection, project and team: what a cache entry is for. */
+  function cacheScope(): string {
+    const c = settings().connection;
+    return JSON.stringify([c.server_url, c.collection, host.projectId, team]);
+  }
+
+  /** The scope plus the profile and the project overlay it was drawn with. */
+  function cacheKey(profile: Profile): string {
+    const overlay = settings().projects[0]?.overlay ?? EMPTY_OVERLAY;
+    return `${cacheScope()}|${hashText(JSON.stringify([profile, overlay]))}`;
+  }
+
+  /** Once per page load, after the profile loaded: takes the cached snapshot for this key, if any. */
+  async function loadCache(): Promise<void> {
+    if (cacheRead || !cache) return;
+    const profile = profiles.current()?.profile;
+    if (!profile) return;
+    cacheRead = true;
+    const entry = await cache.read(cacheKey(profile));
+    if (!entry || data) return;
+    data = entry.snapshot;
+    fetchedAt = entry.fetched_at;
+    cached = true;
   }
 
   function settings(): Settings {
@@ -333,6 +387,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   const client: ExtClient = {
     async getState() {
       await loadProfile();
+      await loadCache();
       return snapshot();
     },
 
@@ -352,6 +407,10 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       const snap = await bridgeCall(() => bridge.fetch_snapshot(s, p, getToken), isSnapshot, 'snapshot');
       data = snap;
       fetchedAt = Math.floor(now() / 1000);
+      cached = false;
+      cacheRead = true;
+      // Keyed by the profile the fetch used, as the next load will see it.
+      await cache?.write({ key: cacheKey(profile), scope: cacheScope(), snapshot: snap, fetched_at: fetchedAt });
       return { data: snap, fetched_at: fetchedAt, profile: notice ? profile : null, notice };
     },
 
@@ -422,6 +481,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
         // The last fetch was for the other scope.
         data = null;
         fetchedAt = null;
+        cached = false;
       }
       return snapshot();
     },
@@ -442,6 +502,8 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       }
       await profiles.save(profile, overlay ?? null);
       loadError = null;
+      // The cached snapshot was drawn with the old profile or overlay.
+      await cache?.dropScope(cacheScope());
       return snapshot();
     },
 
@@ -497,6 +559,10 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
 
     profileMeta: () => profiles.meta(),
     theme: () => theme,
+    cacheState: () => ({
+      cached,
+      stale: cached && fetchedAt !== null && Math.floor(now() / 1000) - fetchedAt > CACHE_FRESH_SECS,
+    }),
   };
   return client;
 }
