@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { NoteTarget } from '../../api/generated/NoteTarget';
 import type { Profile } from '../../api/generated/Profile';
-import { reviewTarget, sortNotes, summaryLine, unsetRows } from './detectionNotes';
+import { reasonSuggestions, reviewTarget, sortNotes, summaryLine, unsetRows } from './detectionNotes';
 
 const profile = (o: Partial<Profile> = {}, fields: Partial<Profile['fields']> = {}): Profile => ({
   format: 2,
@@ -30,6 +30,7 @@ const profile = (o: Partial<Profile> = {}, fields: Partial<Profile['fields']> = 
     priority: null,
     points: null,
     blocked_reason: null,
+    blocked_flag: null,
     external_owner: null,
     changed_date: null,
     state_change_date: null,
@@ -90,6 +91,31 @@ describe('unsetRows', () => {
     expect(t.dependency_types).toEqual({ section: 'types', column: 'external' });
     expect(t.points).toEqual({ section: 'fields', field: 'points' });
   });
+
+  it('has no row for an unset blocked flag field', () => {
+    expect(unsetRows(profile()).map((r) => r.id)).not.toContain('blocked_flag');
+  });
+
+  it('offers the custom text fields on the blocked reason row, choosing none', () => {
+    const p = profile();
+    const row = unsetRows(p, ['Custom.Why', 'Custom.Notes']).find((r) => r.id === 'blocked_reason');
+    expect(row?.suggestions).toEqual(['Custom.Why', 'Custom.Notes']);
+    expect(p.fields.blocked_reason).toBeNull();
+    expect(unsetRows(p).find((r) => r.id === 'blocked_reason')?.suggestions).toEqual([]);
+  });
+});
+
+describe('reasonSuggestions', () => {
+  it('keeps the order and leaves out fields the profile maps elsewhere', () => {
+    const p = profile(
+      {},
+      { external_owner: 'Custom.Owner', blocked_flag: 'Custom.Stuck', blocked_reason: 'Custom.Why' },
+    );
+    expect(reasonSuggestions(p, ['Custom.Why', 'Custom.Owner', 'Custom.Notes', 'Custom.Stuck', 'Custom.Why'])).toEqual([
+      'Custom.Why',
+      'Custom.Notes',
+    ]);
+  });
 });
 
 describe('sortNotes', () => {
@@ -111,6 +137,7 @@ describe('sortNotes', () => {
         { part: 'links' },
       ]),
       note('not_detected', 'A note about nothing in particular.'),
+      note('not_detected', 'No known Yes/No blocked field on the server.', [field('blocked_flag')]),
     ];
     const s = sortNotes(notes);
     expect(s.warnings.map((n) => n.message)).toEqual(['1 parent link(s) skip a level: X under Y.']);
@@ -119,6 +146,7 @@ describe('sortNotes', () => {
       'No known field on the server for: target date; set them by hand if needed.',
       'No dependency links between items on the levels, so no dependency link type is set.',
       'A note about nothing in particular.',
+      'No known Yes/No blocked field on the server.',
     ]);
   });
 

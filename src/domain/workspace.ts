@@ -185,9 +185,17 @@ export function priorities(items: readonly WorkItem[]): number[] {
   return [...new Set(items.map((i) => i.priority).filter((p): p is number => p !== null))].sort((a, b) => a - b);
 }
 
-/** In one of the profile's blocked states. */
-export function isBlocked(it: Pick<WorkItem, 'state'>, profile: Profile): boolean {
-  return profile.blocked_states.includes(it.state);
+/**
+ * In one of the profile's blocked states, or flagged blocked by the profile's blocked flag field.
+ * Work items and history items alike, so the burndown's blocked layer counts what Blockers does.
+ */
+export function isBlocked(it: Pick<WorkItem, 'state' | 'blocked_flag'>, profile: Profile): boolean {
+  return profile.blocked_states.includes(it.state) || (it.blocked_flag === true && profile.fields.blocked_flag != null);
+}
+
+/** The profile tells blocked items apart: it names blocked states or a blocked flag field. */
+export function tellsBlocked(profile: Profile): boolean {
+  return profile.blocked_states.length > 0 || profile.fields.blocked_flag != null;
 }
 
 /** Of a type the profile marks as an external dependency. */

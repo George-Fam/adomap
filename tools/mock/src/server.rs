@@ -129,6 +129,17 @@ struct FieldDef {
     name: String,
     #[serde(rename = "type")]
     kind: String,
+    /// The type names that have the field; `None`: every type.
+    #[serde(default)]
+    types: Option<Vec<String>>,
+}
+
+impl FieldDef {
+    fn on(&self, type_name: &str) -> bool {
+        self.types
+            .as_ref()
+            .is_none_or(|ts| ts.iter().any(|t| t == type_name))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -227,6 +238,9 @@ struct Item {
     assignee: Option<String>,
     #[serde(default, rename = "blockedReason")]
     blocked_reason: Option<String>,
+    /// `Yes` or `No`, served in `BLOCKED_FLAG`.
+    #[serde(default)]
+    blocked: Option<String>,
     #[serde(default, rename = "externalOwner")]
     external_owner: Option<String>,
     #[serde(default, rename = "changedDate")]
@@ -259,6 +273,7 @@ const PRIORITY: &str = "Microsoft.VSTS.Common.Priority";
 // Where the scenario's optional item values are stored (see tools/scenario/README.md).
 const BLOCKED_REASON: &str = "Custom.BlockingReason";
 const EXTERNAL_OWNER: &str = "Custom.ExternalOwner";
+const BLOCKED_FLAG: &str = "Microsoft.VSTS.CMMI.Blocked";
 const CHANGED_DATE: &str = "System.ChangedDate";
 const STATE_CHANGE_DATE: &str = "Microsoft.VSTS.Common.StateChangeDate";
 const ACTIVATED_DATE: &str = "Microsoft.VSTS.Common.ActivatedDate";
@@ -808,15 +823,28 @@ fn route(
                 .types
                 .iter()
                 .map(|t| {
+                    // The scenario fields the type has (`process.fields[].types`).
+                    let fields: Vec<Value> = sc
+                        .process
+                        .fields
+                        .iter()
+                        .filter(|f| f.on(&t.name))
+                        .map(|f| json!({ "referenceName": f.reference_name, "name": f.name }))
+                        .collect();
                     json!({
                         "name": t.name, "referenceName": t.reference_name, "color": t.color,
-                        "isDisabled": false, "states": states_json(t),
+                        "isDisabled": false, "states": states_json(t), "fields": fields,
                     })
                 })
                 .collect(),
         ),
         (["wit", "workitemtypes", name, "states"], false) => {
-            match sc.process.types.iter().find(|t| t.name.eq_ignore_ascii_case(name)) {
+            match sc
+                .process
+                .types
+                .iter()
+                .find(|t| t.name.eq_ignore_ascii_case(name))
+            {
                 Some(t) => list(states_json(t)),
                 None => not_found(),
             }
@@ -860,7 +888,8 @@ fn route(
         // UNVERIFIED like the routes above; only `workingDays` (and a few constant keys) served.
         (["work", "teamsettings"], false) if prefix.len() >= 2 => {
             let settings = sc.teams.iter().find(|t| t.name.eq_ignore_ascii_case(team));
-            let mut body = json!({ "bugsBehavior": "off", "defaultIterationMacro": "@currentIteration" });
+            let mut body =
+                json!({ "bugsBehavior": "off", "defaultIterationMacro": "@currentIteration" });
             if let Some(days) = settings.and_then(|t| t.working_days.as_ref()) {
                 body["workingDays"] = json!(days);
             }
@@ -1014,6 +1043,7 @@ impl Shared {
             iteration: it.iteration.clone(),
             parent: self.parents[idx],
             blocked_reason: it.blocked_reason.clone(),
+            blocked: it.blocked.clone(),
             assignee: it.assignee.clone(),
             changed_date: it.changed_date.clone(),
             state_change_date: it.state_change_date.clone(),
@@ -1042,6 +1072,7 @@ impl Shared {
                     "iteration" => v.iteration = text(x).unwrap_or_default(),
                     "parent" => v.parent = x.as_str().and_then(|k| self.ids.get(k).copied()),
                     "blockedReason" => v.blocked_reason = text(x),
+                    "blocked" => v.blocked = text(x),
                     "assignee" => v.assignee = text(x),
                     _ => {}
                 }
@@ -1086,6 +1117,7 @@ struct ItemValues {
     iteration: String,
     parent: Option<u32>,
     blocked_reason: Option<String>,
+    blocked: Option<String>,
     assignee: Option<String>,
     changed_date: Option<String>,
     state_change_date: Option<String>,
@@ -1587,6 +1619,7 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
         // Absent values are left out, as the server leaves out empty fields.
         for (name, value) in [
             (BLOCKED_REASON, &v.blocked_reason),
+            (BLOCKED_FLAG, &v.blocked),
             (EXTERNAL_OWNER, &it.external_owner),
             (CHANGED_DATE, &v.changed_date),
             (STATE_CHANGE_DATE, &v.state_change_date),

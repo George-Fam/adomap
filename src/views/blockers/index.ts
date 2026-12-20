@@ -1,5 +1,5 @@
 import '../../styles/blockers.css';
-import { cardRows } from '../../domain/workspace';
+import { cardRows, tellsBlocked } from '../../domain/workspace';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import { blockedRows, dependencyRows, summary, type BlockedRow, type DependencyRow } from './model';
 import { h } from '../shared/dom';
@@ -18,7 +18,7 @@ function days(n: number | null): string {
 export function renderBlockers(container: HTMLElement, ctx: ViewContext, actions: ViewActions): ContentView {
   const cardIds = new Set(cardRows(ctx.model).map((r) => r.item.id));
   const inp = { byId: ctx.byId, profile: ctx.profile, links: ctx.links, asOf: ctx.asOf, cardIds };
-  const haveBlocked = ctx.profile.blocked_states.length > 0;
+  const haveBlocked = tellsBlocked(ctx.profile);
   const haveDeps = ctx.profile.dependency_types.length > 0;
   const blockedAll = haveBlocked ? blockedRows(inp) : [];
   const deps = haveDeps ? dependencyRows(inp) : { open: [], closed: [] };

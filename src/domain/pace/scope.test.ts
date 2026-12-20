@@ -23,6 +23,7 @@ const story = (id: number, points: number | null, category: 'proposed' | 'comple
   points,
   iteration: 'P\\Sprint 1',
   parent: null,
+  blocked_flag: false,
 });
 /**
  * The sprint at the end of day `k` (0: its start). Story 1 (3 pts) done on Fri; 2 (5 pts) added Sat;

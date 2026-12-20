@@ -4,4 +4,4 @@
  * The `FieldMap` entries that may be empty (`None`), by their key (as in
  * `Profile::declined_fields`).
  */
-export type OptionalField = "priority" | "points" | "blocked_reason" | "external_owner" | "changed_date" | "state_change_date" | "activated_date" | "closed_date" | "target_date" | "backlog_rank" | "area_path";
+export type OptionalField = "priority" | "points" | "blocked_reason" | "blocked_flag" | "external_owner" | "changed_date" | "state_change_date" | "activated_date" | "closed_date" | "target_date" | "backlog_rank" | "area_path";

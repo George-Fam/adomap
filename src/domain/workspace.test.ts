@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { workItem } from '../testing/workItem';
 import type { MapColumn } from './mapModel';
 import { currentIndex } from './sprints';
-import { asOfDate, daysSince, isLate } from './workspace';
+import type { Profile } from '../api/generated/Profile';
+import { asOfDate, daysSince, isBlocked, isLate, tellsBlocked } from './workspace';
 
 const columns: MapColumn[] = [
   { path: 'P\\S1', name: 'S1', start: '2026-01-01T00:00:00Z', finish: '2026-01-14T00:00:00Z' },
@@ -42,5 +43,24 @@ describe('asOfDate', () => {
 
   it('falls back to now with neither', () => {
     expect(asOfDate([], null, new Date('2026-03-01T00:00:00Z'))).toBe('2026-03-01T00:00:00.000Z');
+  });
+});
+
+describe('isBlocked', () => {
+  /** Only the parts `isBlocked` reads. */
+  const profile = (flag: string | null, states: string[] = []): Profile =>
+    ({ blocked_states: states, fields: { blocked_flag: flag } }) as unknown as Profile;
+
+  it('is blocked by a blocked state or by the blocked flag field', () => {
+    const p = profile('Custom.Stuck', ['Waiting']);
+    expect(isBlocked(workItem(1, { state: 'Waiting' }), p)).toBe(true);
+    expect(isBlocked(workItem(2, { state: 'Active', blocked_flag: true }), p)).toBe(true);
+    expect(isBlocked(workItem(3, { state: 'Active' }), p)).toBe(false);
+    expect(tellsBlocked(profile('Custom.Stuck'))).toBe(true);
+  });
+
+  it('ignores the flag when the profile names no flag field', () => {
+    expect(isBlocked(workItem(1, { blocked_flag: true }), profile(null))).toBe(false);
+    expect(tellsBlocked(profile(null))).toBe(false);
   });
 });

@@ -10,4 +10,10 @@ export type Detection = { profile: Profile, notes: Array<DetectionNote>,
  * Short name ("Agile") of the preset sharing the most types with the server, which the system
  * fields and the parent link came from. `None` when no preset shares a type. Added in 0.6.
  */
-closest_preset: string | null, };
+closest_preset: string | null, 
+/**
+ * Reference names of the project's custom text fields (a text type, outside the `System.`
+ * and `Microsoft.` namespaces), by display name: suggestions for the blocked reason field,
+ * never chosen. Empty when the fields could not be listed. Added in 0.7.
+ */
+custom_text_fields: Array<string>, };

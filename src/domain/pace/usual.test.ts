@@ -158,6 +158,7 @@ describe('usualPlan and usualFrom', () => {
           points: 10,
           iteration: `P\\Sprint ${k}`,
           parent: null,
+          blocked_flag: false,
         },
       ],
       predecessors: [],

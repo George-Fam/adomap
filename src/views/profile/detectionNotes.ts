@@ -26,6 +26,8 @@ export interface UnsetRow {
   id: string;
   label: string;
   target: Target;
+  /** Reference names to offer for the field (`reasonSuggestions`), never chosen for the user. */
+  suggestions?: string[];
 }
 
 /** A note's kind; a note from an older host without one reads as `info`. */
@@ -54,11 +56,27 @@ export function toTarget(t: NoteTarget): Target {
 const fieldUnset = (p: Profile, key: OptionalField): boolean => p.fields[key] === null && !isDeclined(p, key);
 
 /**
+ * The custom text fields of the project (`Detection.custom_text_fields`, decided by the host from
+ * the field metadata) to suggest for the blocked reason: in their order, without those the profile
+ * already maps to another field.
+ */
+export function reasonSuggestions(p: Profile, customText: readonly string[]): string[] {
+  const used = new Set(
+    Object.entries(p.fields)
+      .filter(([k, v]) => k !== 'blocked_reason' && typeof v === 'string')
+      .map(([, v]) => v as string),
+  );
+  return [...new Set(customText)].filter((r) => !used.has(r));
+}
+
+/**
  * What the profile leaves empty that the user sets by hand: the blocked states, the blocked reason
  * and external owner fields, the dependency types, and the points and priority fields. Each row
- * goes once it is set (a field left empty on purpose counts as set).
+ * goes once it is set (a field left empty on purpose counts as set). The blocked reason row offers
+ * the project's custom text fields (`customText`, see `reasonSuggestions`). The blocked flag field
+ * has no row: most processes have none, and detection sets it when the server has the stock one.
  */
-export function unsetRows(p: Profile): UnsetRow[] {
+export function unsetRows(p: Profile, customText: readonly string[] = []): UnsetRow[] {
   const rows: UnsetRow[] = [];
   const hasStates = p.types.some((t) => t.states.length > 0);
   if (hasStates && p.blocked_states.length === 0)
@@ -72,6 +90,7 @@ export function unsetRows(p: Profile): UnsetRow[] {
       id: 'blocked_reason',
       label: 'The field that holds the blocked reason',
       target: { section: 'fields', field: 'blocked_reason' },
+      suggestions: reasonSuggestions(p, customText),
     });
   if (fieldUnset(p, 'external_owner'))
     rows.push({

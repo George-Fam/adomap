@@ -122,6 +122,11 @@ pub struct WorkItemType {
     /// Present in recent versions; otherwise use `wit/workitemtypes/{type}/states`.
     #[serde(default)]
     pub states: Vec<WorkItemStateColor>,
+    /// The fields the type uses. UNVERIFIED that every server version fills it in the list:
+    /// empty when absent. Each entry is a
+    /// `WorkItemTypeFieldInstance`; only its reference name is read.
+    #[serde(default)]
+    pub fields: Vec<FieldRef>,
 }
 
 /// `category` is one of `Proposed`, `InProgress`, `Resolved`, `Completed`, `Removed`.

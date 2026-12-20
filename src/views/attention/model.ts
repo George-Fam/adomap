@@ -11,7 +11,7 @@ import {
   localDayEnd,
   time,
 } from '../../domain/sprints';
-import { daysSince, descendants, isBlocked, isDone, isInProgress, isLate } from '../../domain/workspace';
+import { daysSince, descendants, isBlocked, isDone, isInProgress, isLate, tellsBlocked } from '../../domain/workspace';
 import { plural } from '../shared/format';
 
 /** Days without a change before an item in progress is stale, when the Attention view opens. */
@@ -220,7 +220,7 @@ export function runRules(inp: AttentionInput): RuleResult[] {
     [
       'blockedNoReason',
       'Blocked without a reason',
-      f.blocked_reason && inp.profile.blocked_states.length > 0 ? null : 'blocked reason or blocked states',
+      f.blocked_reason && tellsBlocked(inp.profile) ? null : 'blocked reason or blocked states',
       ruleBlockedNoReason,
     ],
     ['next', "What's next", null, (i) => ruleNext(i)],

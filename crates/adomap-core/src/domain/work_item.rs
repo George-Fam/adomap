@@ -36,6 +36,10 @@ pub struct WorkItem {
     /// profile names no such field or the item has no value.
     #[serde(default)]
     pub blocked_reason: Option<String>,
+    /// The profile's `blocked_flag` field says Yes. `false` when the profile names no such
+    /// field or the item has no value. Added in 0.7.
+    #[serde(default)]
+    pub blocked_flag: bool,
     /// Display name (identity) or text of the owner outside the team, from `external_owner`.
     #[serde(default)]
     pub external_owner: Option<String>,

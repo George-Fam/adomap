@@ -65,6 +65,7 @@ const answer = (k: number, closedDay: number | null, instants: readonly string[]
         points: 10,
         iteration: `P\\Sprint ${k}`,
         parent: null,
+        blocked_flag: false,
       },
     ],
     predecessors: [],

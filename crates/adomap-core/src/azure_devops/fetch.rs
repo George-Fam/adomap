@@ -691,6 +691,19 @@ fn opt_f64(item: &WireItem, name: Option<&String>) -> Option<f64> {
     .filter(|v: &f64| v.is_finite())
 }
 
+/// A Yes/No field says yes: the stock "Blocked" field is a string holding `Yes` or `No`
+/// (Microsoft's field reference); a boolean field (`true`) counts too. Anything else is no.
+fn opt_flag(item: &WireItem, name: Option<&String>) -> bool {
+    match opt_field(item, name) {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => {
+            let s = s.trim();
+            s.eq_ignore_ascii_case("yes") || s.eq_ignore_ascii_case("true")
+        }
+        _ => false,
+    }
+}
+
 /// Identity fields: an object with `displayName` (recent servers) or a plain string.
 fn assignee(item: &WireItem, name: &str) -> Option<String> {
     match item.fields.get(name)? {
@@ -805,6 +818,7 @@ pub(crate) fn map_items(
             assignee: assignee(w, &f.assignee),
             url: target.item_url(w.id),
             blocked_reason: opt_str(w, f.blocked_reason.as_ref()),
+            blocked_flag: opt_flag(w, f.blocked_flag.as_ref()),
             external_owner: f.external_owner.as_ref().and_then(|n| assignee(w, n)),
             changed: opt_str(w, f.changed_date.as_ref()),
             state_changed: opt_str(w, f.state_change_date.as_ref()),
@@ -1312,11 +1326,11 @@ mod tests {
                     "F.Why": "Waiting on a partner", "F.Owner": { "displayName": "Partner Team" },
                     "F.Changed": "2026-01-02T10:00:00Z", "F.StateChanged": "2026-01-01T09:00:00Z",
                     "F.Closed": "2026-01-03T00:00:00Z", "F.Target": "2026-03-01T00:00:00Z",
-                    "F.Rank": 1500.5 } },
+                    "F.Rank": 1500.5, "F.Stuck": "Yes" } },
                 { "id": 2, "fields": {
                     "F.Type": "Big", "F.State": "Doing",
                     "F.Why": 42, "F.Owner": "Vendor Desk", "F.Changed": "  ",
-                    "F.Closed": { "x": 1 }, "F.Rank": "7" } }
+                    "F.Closed": { "x": 1 }, "F.Rank": "7", "F.Stuck": "No" } }
             ]})
         });
         let mut p = profile();
@@ -1328,8 +1342,9 @@ mod tests {
         assert_eq!(one.state_changed.as_deref(), Some("2026-01-01T09:00:00Z"));
         assert_eq!(one.closed.as_deref(), Some("2026-01-03T00:00:00Z"));
         assert_eq!(one.target.as_deref(), Some("2026-03-01T00:00:00Z"));
-        // The profile names no rank field: the value is not read.
+        // The profile names no rank or blocked flag field: the values are not read.
         assert_eq!(one.rank, None);
+        assert!(!one.blocked_flag);
         // Wrong types and blank text become `None`; a plain string identity is kept.
         assert_eq!(two.blocked_reason, None);
         assert_eq!(two.external_owner.as_deref(), Some("Vendor Desk"));
@@ -1338,9 +1353,13 @@ mod tests {
         assert_eq!(two.target, None);
 
         p.fields.backlog_rank = Some("F.Rank".into());
+        p.fields.blocked_flag = Some("F.Stuck".into());
         let snap = run(&f, &p);
         assert_eq!(snap.items[0].rank, Some(1500.5));
         assert_eq!(snap.items[1].rank, Some(7.0));
+        // The stock Yes/No field holds text.
+        assert!(snap.items[0].blocked_flag);
+        assert!(!snap.items[1].blocked_flag);
     }
 
     #[test]

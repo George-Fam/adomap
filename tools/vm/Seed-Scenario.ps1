@@ -205,26 +205,42 @@ foreach ($tn in $s.process.backlogs.requirement.types) {
 # they are NOT seeded; see README.md.
 $optionalFields = [ordered]@{
   blockedReason = 'Custom.BlockingReason'
+  blocked       = 'Microsoft.VSTS.CMMI.Blocked'
   externalOwner = 'Custom.ExternalOwner'
   targetDate    = 'Microsoft.VSTS.Scheduling.TargetDate'
   rank          = 'Microsoft.VSTS.Common.StackRank'
 }
 
 # Custom fields (reference names starting with Custom.), created if missing, then added to
-# every type of the scenario, as are the system fields holding optional values.
+# the types of the scenario, as are the system fields holding optional values: the types the
+# scenario field's `types` names, else every type. A system field is never created: one the
+# collection does not list is skipped with a warning. The stock Blocked field
+# (Microsoft.VSTS.CMMI.Blocked) belongs to the CMMI and Scrum processes; an Agile process has it
+# on no type, so it is added to the inherited types as an existing field. UNVERIFIED on a server:
+# that the collection lists it and that an Agile-inherited type takes it.
 $serverFields = (Invoke-Ado GET "$base/_apis/wit/fields").value
 $typeFields = @{}   # type name -> field reference names, read before adding (and again below)
 $customFields = @($s.process.fields | Where-Object { $_.referenceName -like 'Custom.*' })
-$systemOptional = @($optionalFields.Values | Where-Object { $_ -notlike 'Custom.*' } |
-  ForEach-Object { [pscustomobject]@{ referenceName = $_ } })
+$systemOptional = @($optionalFields.Values | Where-Object { $_ -notlike 'Custom.*' } | ForEach-Object {
+  $ref = $_
+  $def = @($s.process.fields | Where-Object { $_.referenceName -eq $ref })
+  if ($def.Count) { $def[0] } else { [pscustomobject]@{ referenceName = $ref } }
+})
 foreach ($f in ($customFields + $systemOptional)) {
-  if ($f.referenceName -like 'Custom.*' -and -not ($serverFields | Where-Object { $_.referenceName -eq $f.referenceName })) {
+  $listed = [bool]($serverFields | Where-Object { $_.referenceName -eq $f.referenceName })
+  if ($f.referenceName -like 'Custom.*' -and -not $listed) {
     Write-Host "Creating field $($f.referenceName)"
     [void](Invoke-Ado POST "$base/_apis/wit/fields" @{
       name = $f.name; referenceName = $f.referenceName; type = $f.type; usage = 'workItem'
     })
   }
+  elseif (-not $listed) {
+    Write-Warning "Field $($f.referenceName) is not on the server; not added to any type."
+    continue
+  }
+  $onTypes = if ($f.PSObject.Properties['types'] -and $null -ne $f.types) { @($f.types) } else { $null }
   foreach ($t in $s.process.types) {
+    if ($null -ne $onTypes -and $onTypes -notcontains $t.name) { continue }
     $ty = Find-Type $allTypes $t.name
     if (-not $ty) { continue }
     if (-not $typeFields.ContainsKey($t.name)) {

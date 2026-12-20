@@ -64,6 +64,20 @@
 .pn-row > button {
   flex: none;
 }
+/* Custom text fields offered for a field: small buttons after the row's text. */
+.pn-suggest {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  margin-left: 0.3rem;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+.pn-pick {
+  font-size: var(--fs-caption);
+  padding: 0.05rem 0.4rem;
+}
 .pn-details {
   color: var(--muted);
 }
