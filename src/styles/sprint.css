@@ -3,13 +3,17 @@
   min-height: 0;
   overflow: auto;
   padding: 0.75rem;
-  font-size: 0.8125rem;
 }
 .sprint-head {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   margin-bottom: 0.75rem;
+}
+/* The previous / next sprint arrows: square controls. */
+.sprint-nav {
+  width: var(--control-h);
+  padding: 0;
 }
 .sprint-range,
 .sprint-status,
@@ -32,42 +36,64 @@
 .sprint-tile {
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--line);
-  border-left-width: 4px;
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: var(--bg-alt);
 }
 .sprint-tile-n {
-  font-size: 1.25rem;
+  font-size: var(--fs-display);
   font-weight: 600;
 }
 .sprint-tile-l,
 .sprint-tile-sub {
   color: var(--muted);
 }
-.sprint-tile-done {
-  border-left-color: var(--s-completed);
+/* Status is a small square before the label (tiles) or the line (items): the left stripe means a
+   work item type only. `--sq` is the bucket's colour. */
+.sprint-tile-done,
+.sprint-item[data-bucket='done'] {
+  --sq: var(--s-completed);
 }
-.sprint-tile-late {
-  border-left-color: var(--late);
+.sprint-tile-late,
+.sprint-item[data-bucket='late'] {
+  --sq: var(--late);
 }
-.sprint-tile-inProgress {
-  border-left-color: var(--s-in_progress);
+.sprint-tile-inProgress,
+.sprint-item[data-bucket='inProgress'] {
+  --sq: var(--s-in_progress);
 }
-.sprint-tile-blocked {
-  border-left-color: var(--crit);
+.sprint-tile-blocked,
+.sprint-item[data-bucket='blocked'] {
+  --sq: var(--blocked);
 }
 .sprint-tile-notStarted {
-  border-left-color: var(--todo);
+  --sq: var(--todo);
+}
+:is(.sprint-tile-done, .sprint-tile-late, .sprint-tile-inProgress, .sprint-tile-blocked, .sprint-tile-notStarted)
+  .sprint-tile-l::before,
+.sprint-item::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 0.65em;
+  height: 0.65em;
+  margin-right: 0.45em;
+  border-radius: var(--radius-sm);
+  background: var(--sq, var(--todo));
+}
+.sprint-item::before {
+  align-self: center;
+  margin-right: 0;
 }
 .sprint-section {
   margin-bottom: 1.25rem;
 }
 .sprint-section h3 {
   margin: 0 0 0.4rem;
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
 }
 .sprint-group-head {
   display: grid;
+  height: auto;
   grid-template-columns: 1rem minmax(8rem, 18rem) minmax(8rem, 1fr) 8rem;
   align-items: center;
   gap: 0.5rem;
@@ -95,7 +121,7 @@
 .sprint-bar {
   display: flex;
   height: 0.6rem;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   background: var(--line);
   overflow: hidden;
 }
@@ -112,7 +138,7 @@
   background: var(--s-in_progress);
 }
 .sprint-seg-blocked {
-  background: var(--crit);
+  background: var(--blocked);
 }
 .sprint-seg-notStarted {
   background: var(--todo);
@@ -126,9 +152,10 @@
   display: flex;
   gap: 0.6rem;
   align-items: baseline;
+  height: auto;
   padding: 0.2rem 0.4rem;
   border: 0;
-  border-left: 3px solid var(--todo);
+  border-radius: 0;
   background: none;
   color: inherit;
   font: inherit;
@@ -142,23 +169,16 @@
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.sprint-item[data-bucket='done'] {
-  border-left-color: var(--s-completed);
-}
-.sprint-item[data-bucket='late'] {
-  border-left-color: var(--late);
-}
-.sprint-item[data-bucket='inProgress'] {
-  border-left-color: var(--s-in_progress);
-}
-.sprint-item[data-bucket='blocked'] {
-  border-left-color: var(--crit);
-}
 .sprint-item-id,
 .sprint-item-state,
 .sprint-item-pts {
   color: var(--muted);
   white-space: nowrap;
+}
+/* A blocked item's state reads as blocked, not as active. */
+.sprint-item[data-bucket='blocked'] .sprint-item-state {
+  color: var(--blocked);
+  font-weight: 600;
 }
 .sprint-item-title {
   flex: 1;
@@ -168,12 +188,12 @@
   white-space: nowrap;
 }
 .sprint-plan-over {
-  color: var(--crit);
+  color: var(--behind);
 }
 .pace {
   margin-bottom: 1.25rem;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: var(--surface);
   /* The two-column rule below follows the panel's width, not the window's: in Azure DevOps the
      extension frame is narrower than the browser window. */
@@ -210,14 +230,13 @@
 }
 .chart-title {
   margin: 0 0 0.5rem;
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
 }
 .pace-note {
   margin: 0;
 }
 .pace-forecast-line {
   margin: 0.5rem 0 0;
-  font-size: 0.8125rem;
 }
 /* The running sprint's bar: a light fill and a dashed edge, both strong enough on a dark surface.
    With `.chart-bar` in the selector: chart.css loads later and its `.chart-bar` has no stroke. */
@@ -233,22 +252,19 @@
 }
 .pace-verdict {
   margin: 0 0 0.6rem;
-  font-size: 0.8125rem;
 }
+/* The verdict is a chip (index.css); its colour is the verdict's. */
 .pace-verdict-label {
   margin-right: 0.15rem;
-  padding: 0.05rem 0.45rem;
-  border-radius: 999px;
-  color: var(--accent-fg);
 }
 .pace-verdict-on-track .pace-verdict-label {
-  background: var(--s-completed);
+  --chip: var(--s-completed);
 }
 .pace-verdict-at-risk .pace-verdict-label {
-  background: var(--behind);
+  --chip: var(--late);
 }
 .pace-verdict-late .pace-verdict-label {
-  background: var(--crit);
+  --chip: var(--behind);
 }
 .chart-capacity {
   fill-opacity: 0.22;
@@ -261,7 +277,7 @@
 }
 .chart-bar-label {
   fill: var(--fg);
-  font-size: 0.6875rem;
+  font-size: var(--fs-caption);
   font-weight: 600;
   pointer-events: none;
 }
@@ -275,6 +291,6 @@
 .pace-points {
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: var(--bg-alt);
 }

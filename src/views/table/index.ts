@@ -1,5 +1,5 @@
 import '../../styles/table.css';
-import { cardRows, isDone } from '../../domain/workspace';
+import { cardRows, isBlocked, isDone } from '../../domain/workspace';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import { nextSort, sortRows, type ColumnKey, type SortState, type TableRow } from './rows';
 import { h } from '../shared/dom';
@@ -119,6 +119,7 @@ export function renderTable(container: HTMLElement, ctx: ViewContext, actions: V
         td.append(link);
       } else if (col.key === 'state') {
         td.classList.add(`s-${r.item.state_category}`);
+        if (isBlocked(r.item, profile)) td.classList.add('is-blocked');
         td.textContent = r.item.state;
       } else {
         td.textContent = cellText(r, col.key);

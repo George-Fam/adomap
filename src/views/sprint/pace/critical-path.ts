@@ -10,10 +10,10 @@ import type { Tip } from '../../shared/chart/tooltip';
 import { paceInput, type PaceChart } from './types';
 
 const OPEN = 'var(--accent)';
-const LATE = 'var(--crit)';
+const LATE = 'var(--behind)';
 const CAPACITY = 'var(--s-completed)';
-/** About how wide a label character is, in px. */
-const CHAR = 6.5;
+/** About how wide a label character is (12px caption), in px. */
+const CHAR = 7.2;
 
 function note(host: HTMLElement, text: string): { destroy(): void } {
   const p = h('p', { class: 'sprint-muted pace-note' }, text);
@@ -36,7 +36,7 @@ export const criticalPath: PaceChart = {
     const status = h(
       'p',
       { class: `pace-verdict pace-verdict-${verdict}` },
-      h('strong', { class: 'pace-verdict-label' }, label),
+      h('strong', { class: 'chip pace-verdict-label' }, label),
       ` ${reason}.`,
     );
     host.append(status);

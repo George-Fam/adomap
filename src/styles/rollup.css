@@ -3,7 +3,6 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  font-size: 0.8125rem;
 }
 
 .ru-bar {
@@ -75,6 +74,7 @@
   cursor: pointer;
 }
 .ru-title {
+  height: auto;
   padding: 0;
   border: 0;
   background: none;
@@ -106,19 +106,13 @@
 }
 .ru-state {
   flex: none;
-  padding: 0 0.4rem;
-  border: 1px solid var(--chip, var(--line));
-  border-radius: 999px;
-  color: var(--chip, var(--muted));
-  font-size: 0.75rem;
-  font-weight: 400;
 }
 .ru-prog {
   position: relative;
   display: flex;
   height: 0.5rem;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: var(--track);
 }
 .ru-fill-done {
@@ -142,20 +136,17 @@
   align-items: center;
 }
 .ru-badge {
-  padding: 0 0.4rem;
-  border-radius: 4px;
-  border: 1px solid currentColor;
-  font-size: 0.75rem;
-  font-weight: 500;
-  white-space: nowrap;
+  --chip: var(--muted);
 }
-.ru-blocked,
+.ru-blocked {
+  --chip: var(--blocked);
+}
 .ru-late {
-  color: var(--danger);
+  --chip: var(--behind);
 }
 .ru-dep,
 .ru-unplanned {
-  color: var(--warn);
+  --chip: var(--behind);
 }
 .ru-fold .ru-chev + .ru-chev-gap,
 .ru-fold .ru-title-plain,

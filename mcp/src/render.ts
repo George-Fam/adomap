@@ -45,6 +45,16 @@ export function palette(theme: Theme): Map<string, string> {
   return new Map([...light, ...declarations(indexCss, ":root[data-theme='dark']")]);
 }
 
+/** A size token of index.css (`--fs-caption: 12px`), in px; the same in both themes. */
+function sizeToken(name: string, fallback: number): number {
+  const v = Number.parseFloat(palette('light').get(name) ?? '');
+  return Number.isFinite(v) ? v : fallback;
+}
+/** The caption size: chart labels, ticks and legends. */
+const CAPTION = sizeToken('--fs-caption', 12);
+/** The chip's corner radius (a verdict's label). */
+const RADIUS = sizeToken('--radius', 6);
+
 interface Rule {
   selector: string;
   specificity: number;
@@ -83,7 +93,8 @@ function parseRules(css: string, base: number): Rule[] {
   return rules;
 }
 
-const RULES = [chartCss, burndownCss, sprintCss].flatMap((css, i) => parseRules(css, i * 10_000));
+// index.css first: the shared chip (a verdict's label) and the colour each state gives it.
+const RULES = [indexCss, chartCss, burndownCss, sprintCss].flatMap((css, i) => parseRules(css, i * 10_000));
 
 /** The SVG properties resvg reads that the chart CSS sets; the others (cursor, transition...) are dropped. */
 const PROPS = new Set([
@@ -109,17 +120,35 @@ function rgb(hex: string): [number, number, number] | null {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-/** A CSS value with the theme's variables, `color-mix(… transparent)` and `rem` resolved. */
+const hex2 = (n: number): string => Math.round(n).toString(16).padStart(2, '0');
+
+/**
+ * A CSS value with the theme's variables (with or without a fallback), `color-mix(… transparent)`,
+ * `color-mix` of two colours and `rem` resolved.
+ */
 export function resolve(value: string, pal: ReadonlyMap<string, string>): string {
   let v = value;
+  // Innermost first: `var(--a, var(--b))` resolves `--b`, then `--a` with it as the fallback.
   for (let i = 0; i < 5 && v.includes('var('); i++) {
-    v = v.replace(/var\((--[\w-]+)\)/g, (_, name: string) => pal.get(name) ?? '#000000');
+    v = v.replace(
+      /var\((--[\w-]+)(?:\s*,\s*([^()]*))?\)/g,
+      (_, name: string, fallback?: string) => pal.get(name) ?? fallback?.trim() ?? '#000000',
+    );
   }
   v = v.replace(
     /color-mix\(in srgb,\s*(#[0-9a-f]{6})\s+([\d.]+)%,\s*transparent\)/gi,
     (all, hex: string, pct: string) => {
       const c = rgb(hex);
       return c ? `rgba(${c.join(',')},${Number(pct) / 100})` : all;
+    },
+  );
+  v = v.replace(
+    /color-mix\(in srgb,\s*(#[0-9a-f]{6})\s+([\d.]+)%,\s*(#[0-9a-f]{6})\)/gi,
+    (all, a: string, pct: string, b: string) => {
+      const ca = rgb(a);
+      const cb = rgb(b);
+      const p = Number(pct) / 100;
+      return ca && cb ? `#${ca.map((x, k) => hex2(x * p + (cb[k] as number) * (1 - p))).join('')}` : all;
     },
   );
   return v.replace(/([\d.]+)rem\b/g, (_, n: string) => `${Number(n) * REM}px`);
@@ -148,9 +177,16 @@ function cascade(el: Element, pal: ReadonlyMap<string, string>, props: ReadonlyS
   const matched = RULES.filter((r) => el.matches(r.selector)).sort(
     (a, b) => a.specificity - b.specificity || a.order - b.order,
   );
-  for (const r of matched) for (const [p, v] of r.decls) if (props.has(p)) out.set(p, v);
+  // The custom properties the element's own rules set (a chip's `--chip`), over the theme's.
+  const vars = new Map(pal);
+  for (const r of matched) {
+    for (const [p, v] of r.decls) {
+      if (props.has(p)) out.set(p, v);
+      else if (p.startsWith('--')) vars.set(p, resolve(v, vars));
+    }
+  }
   for (const [p, v] of styleOf(el)) if (props.has(p)) out.set(p, v);
-  for (const [p, v] of out) out.set(p, resolve(v, pal));
+  for (const [p, v] of out) out.set(p, resolve(v, vars));
   return out;
 }
 
@@ -197,7 +233,7 @@ interface Run {
 
 interface Paragraph {
   text: string;
-  /** A verdict's label, drawn as a pill before the text. */
+  /** A verdict's label, drawn as a chip before the text. */
   pill?: { label: string; color: string; fg: string };
   /** Drawn inside the summary card (`.pace-card`), from its runs. */
   card?: boolean;
@@ -334,7 +370,7 @@ function overflow(host: Element): { left: number; right: number } {
   let right = 0;
   for (const t of svg.querySelectorAll('text')) {
     const x = offsetX(t, svg) + Number(t.getAttribute('x') ?? 0);
-    const w = textWidth(t.textContent ?? '', 0.6875 * REM);
+    const w = textWidth(t.textContent ?? '', CAPTION);
     const anchor = t.getAttribute('text-anchor') ?? 'start';
     const x0 = anchor === 'end' ? x - w : anchor === 'middle' ? x - w / 2 : x;
     left = Math.max(left, -x0);
@@ -367,7 +403,7 @@ function compose(
     let indent = 0;
     if (p.pill) {
       const w = textWidth(p.pill.label, size, true) + 14;
-      parts.push(`<rect x="${PAD}" y="${y + 4}" width="${w}" height="18" rx="9" fill="${p.pill.color}"/>`);
+      parts.push(`<rect x="${PAD}" y="${y + 4}" width="${w}" height="18" rx="${RADIUS}" fill="${p.pill.color}"/>`);
       parts.push(
         `<text x="${PAD + 7}" y="${y + 17}" font-size="${size}" font-weight="700" fill="${p.pill.fg}">${esc(p.pill.label)}</text>`,
       );
@@ -460,7 +496,7 @@ function compose(
   block(before);
   const legend = legendOf(host, pal);
   if (legend.length > 0) {
-    const size = 0.75 * REM;
+    const size = CAPTION;
     let x = PAD;
     y += 16;
     let row = legend[0]?.row ?? 0;
@@ -500,7 +536,7 @@ function compose(
   const bg = resolve('var(--surface)', pal);
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" ` +
-    `font-family="${FONT}" font-size="${0.75 * REM}"><rect width="${width}" height="${height}" fill="${bg}"/>${parts.join('')}</svg>`;
+    `font-family="${FONT}" font-size="${CAPTION}"><rect width="${width}" height="${height}" fill="${bg}"/>${parts.join('')}</svg>`;
   return { svg, width, height };
 }
 
