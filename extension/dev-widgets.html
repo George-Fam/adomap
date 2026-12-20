@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- Dev only (npm run ext:dev): a fake dashboard of the widgets against adomap-mock. Not built or packaged. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>adomap widgets (dev, fake dashboard)</title>
+    <style>
+      .dev-dashboard {
+        display: grid;
+        gap: 16px;
+        padding: 16px;
+        min-height: 100vh;
+        box-sizing: border-box;
+        background: var(--bg-alt);
+      }
+      .dev-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        gap: 16px;
+      }
+      .dev-cell {
+        margin: 0;
+      }
+      .dev-cell iframe {
+        display: block;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        background: var(--surface);
+      }
+      .dev-cell figcaption {
+        color: var(--muted);
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="./dev-widgets.ts"></script>
+  </body>
+</html>

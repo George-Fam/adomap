@@ -23,10 +23,84 @@
         "name": "adomap",
         "uri": "hub.html"
       }
+    },
+    {
+      "id": "adomap-widget-burndown",
+      "type": "ms.vss-dashboards-web.widget",
+      "targets": ["ms.vss-dashboards-web.widget-catalog", ".adomap-widget-config"],
+      "properties": {
+        "name": "adomap: Sprint burndown",
+        "description": "The current sprint's burndown, with its pace against the usual sprint. Read-only.",
+        "catalogIconUrl": "images/icon.png",
+        "previewImageUrl": "images/preview-burndown.png",
+        "uri": "widget-burndown.html",
+        "supportedSizes": [
+          { "rowSpan": 2, "columnSpan": 3 },
+          { "rowSpan": 2, "columnSpan": 4 },
+          { "rowSpan": 3, "columnSpan": 4 }
+        ],
+        "supportedScopes": ["project_team"],
+        "isNameConfigurable": true
+      }
+    },
+    {
+      "id": "adomap-widget-summary",
+      "type": "ms.vss-dashboards-web.widget",
+      "targets": ["ms.vss-dashboards-web.widget-catalog", ".adomap-widget-config"],
+      "properties": {
+        "name": "adomap: Sprint summary",
+        "description": "The current sprint's committed work by status, in one bar. Read-only.",
+        "catalogIconUrl": "images/icon.png",
+        "previewImageUrl": "images/preview-summary.png",
+        "uri": "widget-summary.html",
+        "supportedSizes": [
+          { "rowSpan": 1, "columnSpan": 2 },
+          { "rowSpan": 1, "columnSpan": 3 },
+          { "rowSpan": 1, "columnSpan": 4 }
+        ],
+        "supportedScopes": ["project_team"],
+        "isNameConfigurable": true
+      }
+    },
+    {
+      "id": "adomap-widget-heldup",
+      "type": "ms.vss-dashboards-web.widget",
+      "targets": ["ms.vss-dashboards-web.widget-catalog", ".adomap-widget-config"],
+      "properties": {
+        "name": "adomap: Held up",
+        "description": "Blocked items and open external dependencies, and the one holding up the most work. Read-only.",
+        "catalogIconUrl": "images/icon.png",
+        "previewImageUrl": "images/preview-heldup.png",
+        "uri": "widget-heldup.html",
+        "supportedSizes": [
+          { "rowSpan": 1, "columnSpan": 1 },
+          { "rowSpan": 1, "columnSpan": 2 }
+        ],
+        "supportedScopes": ["project_team"],
+        "isNameConfigurable": true
+      }
+    },
+    {
+      "id": "adomap-widget-config",
+      "type": "ms.vss-dashboards-web.widget-configuration",
+      "targets": ["ms.vss-dashboards-web.widget-configuration"],
+      "properties": {
+        "name": "adomap widget settings",
+        "description": "The team an adomap widget shows.",
+        "uri": "widget-config.html"
+      }
     }
   ],
   "files": [
     { "path": "../dist-ext/hub.html", "packagePath": "hub.html", "addressable": true },
+    {
+      "path": "../dist-ext/widget-burndown.html",
+      "packagePath": "widget-burndown.html",
+      "addressable": true
+    },
+    { "path": "../dist-ext/widget-summary.html", "packagePath": "widget-summary.html", "addressable": true },
+    { "path": "../dist-ext/widget-heldup.html", "packagePath": "widget-heldup.html", "addressable": true },
+    { "path": "../dist-ext/widget-config.html", "packagePath": "widget-config.html", "addressable": true },
     { "path": "../dist-ext/theme.js", "packagePath": "theme.js", "addressable": true },
     { "path": "../dist-ext/assets", "packagePath": "assets", "addressable": true },
     {
@@ -34,6 +108,18 @@
       "packagePath": "wasm/adomap_wasm_bg.wasm",
       "addressable": true,
       "contentType": "application/wasm"
-    }
+    },
+    { "path": "images/icon.png", "packagePath": "images/icon.png", "addressable": true },
+    {
+      "path": "images/preview-burndown.png",
+      "packagePath": "images/preview-burndown.png",
+      "addressable": true
+    },
+    {
+      "path": "images/preview-summary.png",
+      "packagePath": "images/preview-summary.png",
+      "addressable": true
+    },
+    { "path": "images/preview-heldup.png", "packagePath": "images/preview-heldup.png", "addressable": true }
   ]
 }

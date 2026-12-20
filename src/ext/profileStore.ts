@@ -268,6 +268,10 @@ interface Entry<T> {
  * The data manager is created per operation with a fresh token, so no token outlives a call.
  * `processOf` gives the host project's process template id ('' when unknown); it must not reject.
  * `stamp` gives who saves now and when, written next to each document.
+ *
+ * `readOnly` (the dashboard widgets): the documents are only read. A load sets nothing up: a
+ * legacy document not moved yet is used as it is, a project without its document resolves through
+ * the defaults, a pinned profile is not adopted; and every write or delete is refused.
  */
 export function createProfileStore(
   sdk: ExtSdk,
@@ -275,6 +279,7 @@ export function createProfileStore(
   host: HostProject,
   processOf: () => Promise<string>,
   stamp: () => ProfileMeta,
+  readOnly = false,
 ) {
   const legacyId = profileDocumentId(host.id);
   if (host.id.length > MAX_DOC_ID) throw storageError('The project id does not fit an extension data document id.');
@@ -321,8 +326,14 @@ export function createProfileStore(
     }
   }
 
+  /** Refuses any write or delete of a read-only store. */
+  function writable(what: string): void {
+    if (readOnly) throw storageError(`${what} is read-only here: open Boards → adomap to change it.`);
+  }
+
   /** Creates the document if `etag` is undefined, else updates it. */
   function write(what: string, collection: string, doc: ExtDocument, etag: ExtDocument['__etag']) {
+    writable(what);
     return op(what, 'saved', (m) =>
       etag === undefined ? m.createDocument(collection, doc) : m.updateDocument(collection, { ...doc, __etag: etag }),
     );
@@ -575,7 +586,11 @@ export function createProfileStore(
     if (!mine) {
       const legacy = await read('The shared profile of this project', LEGACY_COLLECTION, legacyId);
       const legacyProfile = legacy ? sharedProfile(legacy.profile) : null;
-      if (legacy && legacyProfile) {
+      if (legacy && legacyProfile && readOnly) {
+        // Moved by the next hub load; used as it is until then.
+        const { profile, overlay } = upgrade(legacyProfile, legacy.overlay);
+        legacyInUse = { profile: { ...profile, id: '' }, overlay, meta: metaOf(legacy) };
+      } else if (legacy && legacyProfile) {
         try {
           await migrate(legacy, legacyProfile);
         } catch (e) {
@@ -592,16 +607,16 @@ export function createProfileStore(
           );
         }
         // So that other projects count this one. Best effort: the page works without it.
-        await writeProject((cur) => (cur ? null : hostState()), now).catch(() => undefined);
+        if (!readOnly) await writeProject((cur) => (cur ? null : hostState()), now).catch(() => undefined);
       }
-    } else if (hostProcess && mine.value.process_template_id !== hostProcess) {
+    } else if (!readOnly && hostProcess && mine.value.process_template_id !== hostProcess) {
       await writeProject((cur) => (cur ? { ...cur, process_template_id: hostProcess } : null), now).catch(
         () => undefined,
       );
     }
     fallback = legacyInUse;
     warnings = notes;
-    if (!fallback) await adoptPinned(now).catch(() => undefined);
+    if (!fallback && !readOnly) await adoptPinned(now).catch(() => undefined);
     loaded = true;
   }
 
@@ -681,6 +696,7 @@ export function createProfileStore(
    */
   async function remove(id: string): Promise<void> {
     if (!isValidProfileId(id)) throw appError('invalid_input', 'The profile id is not valid.');
+    writable('The shared profile');
     checkUnused(id, defaults.value, projects, exists);
     const now = await fetchAll();
     const entry = now.profiles.get(id);

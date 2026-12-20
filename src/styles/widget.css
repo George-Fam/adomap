@@ -1,0 +1,224 @@
+/*
+ * The dashboard widgets (src/ext/widgets/): a fixed-size frame the dashboard sizes in cells
+ * (`data-cols` / `data-rows` on the root). The page tokens apply; the light or dark palette follows
+ * the Azure DevOps theme (`followHostTheme`). Nothing scrolls: what does not fit is cut, so each
+ * size shows a layout chosen for it.
+ */
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+.adomap-widget {
+  box-sizing: border-box;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 10px 12px 8px;
+  overflow: hidden;
+  gap: 4px;
+}
+.aw-title {
+  margin: 0;
+  font-size: var(--fs-heading);
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.aw-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+}
+.aw-foot {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.aw-foot:empty,
+.adomap-widget[data-rows='1'] .aw-foot {
+  display: none;
+}
+/* Nothing in the body shrinks but the chart: what does not fit is cut at the bottom. */
+.aw-body > * {
+  flex-shrink: 0;
+}
+.aw-message {
+  margin: 0;
+  color: var(--muted);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+}
+.adomap-widget[data-cols='1'] .aw-message {
+  font-size: var(--fs-caption);
+}
+.aw-error {
+  color: var(--crit);
+}
+.aw-sprint {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.aw-sprint-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.aw-sprint-range {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+
+/* Sprint summary: the Sprint view's card without its border, as the widget is the card. */
+.adomap-widget .sprint-sum {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  gap: 6px;
+}
+.adomap-widget .sprint-sum-legend {
+  gap: 0.1rem 0.9rem;
+  font-size: var(--fs-caption);
+}
+/* Two cells wide: the item counts of the legend and the chips do not fit; their titles keep them. */
+.adomap-widget[data-cols='2'] .sprint-sum-n,
+.adomap-widget[data-cols='2'] .sprint-sum-chips,
+.adomap-widget[data-cols='2'] .aw-sprint-range {
+  display: none;
+}
+
+/* Sprint burndown: the chart without its table, its switches or its day list (the hub has them). */
+.adomap-widget .aw-chart {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.adomap-widget .chart-actions,
+.adomap-widget .chart-table-wrap,
+.adomap-widget .burndown-day {
+  display: none;
+}
+.adomap-widget .chart-bar-top {
+  margin-bottom: 0.2rem;
+  min-height: 0;
+}
+.adomap-widget .chart-legend {
+  gap: 0.1rem 0.75rem;
+}
+.adomap-widget .chart-legend li {
+  white-space: nowrap;
+}
+.adomap-widget .burndown-usual-line,
+.adomap-widget .burndown-state {
+  margin: 0 0 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-caption);
+}
+
+/* Held up: the count, its split, and the worst item. */
+.aw-count {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  margin: 0;
+}
+.aw-count-n {
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1;
+}
+.aw-count-label {
+  font-weight: 600;
+  color: var(--muted);
+}
+.aw-split {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+.aw-worst {
+  display: grid;
+  gap: 2px;
+  margin-top: 2px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--blocked);
+  border-radius: var(--radius);
+  background: var(--bg-alt);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.aw-worst:hover,
+.aw-worst:focus-visible {
+  border-color: var(--accent);
+}
+.aw-worst-lead {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+.aw-worst-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.aw-worst-meta {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* One row high: the worst item in two lines, its kind in its tooltip. */
+.adomap-widget[data-rows='1'] .aw-worst-lead {
+  display: none;
+}
+/* One cell: the count and its split only. */
+.adomap-widget[data-cols='1'] .aw-worst,
+.adomap-widget[data-cols='1'] .aw-foot {
+  display: none;
+}
+
+/* The configuration page, inside the dashboard's configuration panel. */
+.adomap-widget-config {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  background: transparent;
+}
+.adomap-widget-config .field {
+  display: grid;
+  gap: 0.25rem;
+}
+.adomap-widget-config label {
+  font-weight: 600;
+}
+.adomap-widget-config select,
+.adomap-widget-config input {
+  height: var(--control-h);
+  font: inherit;
+}
+.adomap-widget-config .hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}

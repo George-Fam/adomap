@@ -4,8 +4,9 @@ import { redact } from './safety';
 
 /**
  * The part of `azure-devops-extension-sdk` 5.x the extension uses. The real module satisfies it
- * (see `hostSdk.ts`); tests pass an in-memory fake. `azure-devops-extension-api` is not used (its
- * peer range excludes SDK 5), so the service interfaces below are declared here.
+ * (see `hostSdk.ts`); tests pass an in-memory fake. Of `azure-devops-extension-api` (its peer range
+ * excludes SDK 5) only the dashboard widget types are used (`widgets/contracts.ts`), so the
+ * service interfaces below are declared here.
  */
 export interface ExtSdk {
   init(options?: { loaded?: boolean; applyTheme?: boolean }): Promise<void>;
@@ -90,11 +91,14 @@ export interface HostContext {
  * sent as soon as that context is known, before any profile or work item request, so the host
  * does not show its slow-load banner (#30). On failure the host is told and the error is thrown.
  *
+ * `beforeLoaded` runs just before that (a widget registers its object under its full contribution
+ * id, known only after the handshake).
+ *
  * The team is not read here: `getTeamContext()` throws in a hub, and discovery in the wasm
  * bridge already takes the project's default team from REST (`projects/{id}` `defaultTeam`).
  * The fetch sends no team either: an empty team fetches the whole project.
  */
-export async function connectHost(sdk: ExtSdk): Promise<HostContext> {
+export async function connectHost(sdk: ExtSdk, beforeLoaded?: () => void): Promise<HostContext> {
   await sdk.init({ loaded: false, applyTheme: true });
   await sdk.ready();
   try {
@@ -112,6 +116,7 @@ export async function connectHost(sdk: ExtSdk): Promise<HostContext> {
       userName: user.displayName || user.name,
       extensionId: sdk.getExtensionContext().id,
     };
+    beforeLoaded?.();
     await sdk.notifyLoadSucceeded();
     return ctx;
   } catch (e) {

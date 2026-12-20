@@ -19,7 +19,40 @@ export default tseslint.config(
   {
     files: ['src/**/*.ts'],
     languageOptions: { globals: { ...globals.browser } },
-    rules: { '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }] },
+    rules: {
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+      // azure-devops-extension-api: its types only (the widget contracts, #150). Its REST clients
+      // default to an api-version Azure DevOps Server refuses, and it is a dev dependency.
+      // The core rule counts type imports too: not even the REST clients' types.
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                'azure-devops-extension-api/*/*Client',
+                'azure-devops-extension-api/Common',
+                'azure-devops-extension-api/Common/*',
+              ],
+              message:
+                'The REST clients of azure-devops-extension-api are not used: requests go through the wasm bridge.',
+            },
+          ],
+        },
+      ],
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['azure-devops-extension-api', 'azure-devops-extension-api/*'],
+              allowTypeImports: true,
+              message: 'Import only types from azure-devops-extension-api (`import type`).',
+            },
+          ],
+        },
+      ],
+    },
   },
   {
     files: ['src/**/*.test.ts', 'src/domain/testData.ts'],
