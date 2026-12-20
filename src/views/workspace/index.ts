@@ -38,12 +38,14 @@ import { renderSprint } from '../sprint';
 import { renderTable } from '../table';
 import { renderWaves } from '../waves';
 import { renamedProjects, type ProjectMemoryStore } from './memory';
+import { filtersPopover } from './filtersPopover';
 import { viewTabs } from './tabs';
 import { CONTROLS, PURPOSE } from './views';
 
 /**
- * The area under the header: toolbar (view tabs, purpose line, levels, filters, rows menu,
- * totals), the content view and the detail panel. Survives data refreshes: filters, selection and
+ * The area under the header: toolbar (view tabs, purpose line, search, levels and filters (one
+ * popover at narrow widths), the Map's expanded-rows menu, totals), the content view and the
+ * detail panel. Survives data refreshes: filters, selection and
  * scroll position stay. On a project switch it opens that project as it was left (#58).
  */
 export interface Workspace {
@@ -108,8 +110,9 @@ export function mountWorkspace(
     'Ready only',
   );
   const prio = h('select', { 'aria-label': 'Priority' });
+  // The Map's menu of which rows are expanded. "Rows" is the level filter.
   const rowsMenu = h('details', { class: 'ws-menu' });
-  const rowsSummary = h('summary', {}, 'Rows');
+  const rowsSummary = h('summary', {}, 'Expanded rows');
   const rowsList = h('div', { class: 'ws-menu-body' });
   rowsMenu.append(rowsSummary, rowsList);
   const totals = h('div', { class: 'ws-totals' });
@@ -118,16 +121,9 @@ export function mountWorkspace(
   const purpose = h('p', { class: 'ws-purpose' });
   const rowsField = h('label', { class: 'ws-field' }, 'Rows', rowsSel);
   const cardsField = h('label', { class: 'ws-field' }, 'Cards', cardsSel);
-  // The filters together, so that they can move into one popover.
-  const filterBox = h(
-    'div',
-    { class: 'ws-filters', role: 'group', 'aria-label': 'Filters' },
-    search,
-    status,
-    readyLabel,
-    prio,
-  );
-  const controls = h('div', { class: 'ws-controls' }, rowsField, cardsField, filterBox, rowsMenu);
+  // Inline when wide; one Filters button and popover at narrow widths (#138). Search stays out.
+  const filterPop = filtersPopover([rowsField, cardsField, status, readyLabel, prio], () => clearFilters());
+  const controls = h('div', { class: 'ws-controls' }, search, filterPop.el, rowsMenu);
 
   const toolbar = h(
     'div',
@@ -154,13 +150,15 @@ export function mountWorkspace(
       renderContent();
       renderRowsMenu();
     },
-    clearFilters: () => {
-      filters = { ...noFilters };
-      syncFilterControls();
-      rememberFilters();
-      applyFilters();
-    },
+    clearFilters: () => clearFilters(),
   };
+
+  function clearFilters(): void {
+    filters = { ...noFilters };
+    syncFilterControls();
+    rememberFilters();
+    applyFilters();
+  }
 
   /** Merges `patch` into what the active project remembers. */
   function remember(patch: ProjectMemory): void {
@@ -181,6 +179,13 @@ export function mountWorkspace(
     status.value = filters.status;
     ready.checked = filters.readyOnly;
     prio.value = filters.priority === null ? '' : String(filters.priority);
+    showFilterCount();
+  }
+
+  /** The Filters button's badge: how many of Status, Ready only and Priority are set. */
+  function showFilterCount(): void {
+    const set = [filters.status !== noFilters.status, filters.readyOnly, filters.priority !== null];
+    filterPop.setCount(set.filter(Boolean).length, filters.query !== '');
   }
 
   /** Follows provisional project ids to the GUIDs they took, their memory with them. */
@@ -276,7 +281,13 @@ export function mountWorkspace(
     const use = CONTROLS[view];
     rowsField.hidden = !use.has('rows');
     cardsField.hidden = !use.has('cards');
-    filterBox.hidden = !use.has('filters');
+    const filtering = use.has('filters');
+    search.hidden = !filtering;
+    status.hidden = !filtering;
+    readyLabel.hidden = !filtering;
+    // The first option is "any": without priorities the select stays hidden.
+    prio.hidden = !filtering || prio.options.length < 2;
+    filterPop.el.hidden = !filtering && !use.has('rows') && !use.has('cards');
     rowsMenu.hidden = !use.has('rowsMenu');
     totals.hidden = !use.has('totals');
     controls.hidden = use.size === 0;
@@ -314,6 +325,7 @@ export function mountWorkspace(
   }
 
   function applyFilters(): void {
+    showFilterCount();
     content?.setFilter(visible());
   }
 
@@ -380,7 +392,7 @@ export function mountWorkspace(
     if (!ctx) return;
     const groups = ctx.model.groups;
     const shown = groups.filter((g) => !collapsed.has(g.item?.id ?? null)).length;
-    rowsSummary.textContent = `Rows (${shown}/${groups.length})`;
+    rowsSummary.textContent = `Expanded rows (${shown}/${groups.length})`;
     const setAll = (open: boolean): void => {
       for (const g of groups) {
         const key = g.item?.id ?? null;
@@ -431,6 +443,7 @@ export function mountWorkspace(
     if (filters.priority !== null && !values.includes(filters.priority)) filters = { ...filters, priority: null };
     prio.value = filters.priority === null ? '' : String(filters.priority);
     prio.hidden = values.length === 0;
+    showFilterCount();
   }
 
   /**

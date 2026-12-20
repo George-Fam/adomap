@@ -10,6 +10,7 @@ import { scopeSwitch } from '../projects/scope';
 import { projectSwitcher } from '../projects/switcher';
 import { openSettings } from '../settings/settingsDialog';
 import { banner, button, h } from '../shared/dom';
+import { fetchedLabel } from './fetched';
 
 /**
  * Where the page runs. `desktop`: the Tauri app, which owns the connection and the token.
@@ -87,13 +88,15 @@ function hint(e: AppError, mode: HostMode): string {
 export function mountShell(root: HTMLElement, options: ShellOptions): void {
   const { store } = options;
   const desktop = (options.mode ?? 'desktop') === 'desktop';
-  const title = h('h1', {}, 'adomap');
-  const project = h('span', { class: 'project' });
+  // The extension sits under Azure DevOps's breadcrumb, which names the project: no visible title (#138).
+  // The breadcrumb is in Azure DevOps's page, not in this frame, so the frame keeps a heading for screen readers.
+  const title = desktop ? h('h1', {}, 'adomap') : h('h1', { class: 'sr-only' }, 'adomap');
+  const project = h('span', { class: 'project', hidden: !desktop });
   // Desktop: several projects are tracked, one is shown. The web extension stays on its own.
   const switcher = desktop ? projectSwitcher(store) : null;
   // The active project's scope, the whole project or one team (the extension keeps it per user).
   const scope = scopeSwitch(store);
-  const fetched = h('span', { class: 'muted fetched' });
+  const fetched = fetchedLabel();
   const refreshBtn = button('Refresh', () => void doRefresh(), 'primary');
   const header = h(
     'header',
@@ -102,7 +105,7 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
     project,
     switcher?.el,
     scope.el,
-    fetched,
+    fetched.el,
     h(
       'div',
       { class: 'bar-actions' },
@@ -141,12 +144,14 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
 
   function render(st: AppState): void {
     const snap = st.snapshot;
-    project.textContent = activeProject(snap?.settings)?.name ?? '';
+    const name = activeProject(snap?.settings)?.name ?? '';
+    project.textContent = name;
+    if (!desktop) title.textContent = name ? `adomap – ${name}` : 'adomap';
     switcher?.update(st);
     scope.update(st);
     // The switcher names the active project itself.
-    project.hidden = !!switcher && !switcher.el.hidden;
-    fetched.textContent = snap?.fetched_at ? `Fetched ${new Date(snap.fetched_at * 1000).toLocaleString()}` : '';
+    project.hidden = !desktop || (!!switcher && !switcher.el.hidden);
+    fetched.set(snap?.fetched_at ?? null);
     refreshBtn.disabled = st.busy || !snap?.settings;
     refreshBtn.textContent = st.busy ? 'Working…' : 'Refresh';
 
