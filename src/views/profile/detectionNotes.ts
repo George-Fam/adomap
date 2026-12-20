@@ -85,10 +85,10 @@ const fieldUnset = (p: Profile, key: OptionalField): boolean => p.fields[key] ==
  * the field metadata) to suggest for the blocked reason: in their order, without those the profile
  * already maps to another field.
  */
-export function reasonSuggestions(p: Profile, customText: readonly string[]): string[] {
+export function reasonSuggestions(p: Profile, customText: readonly string[], key: string = 'blocked_reason'): string[] {
   const used = new Set(
     Object.entries(p.fields)
-      .filter(([k, v]) => k !== 'blocked_reason' && typeof v === 'string')
+      .filter(([k, v]) => k !== key && typeof v === 'string')
       .map(([, v]) => v as string),
   );
   return [...new Set(customText)].filter((r) => !used.has(r));
@@ -128,6 +128,7 @@ export function unsetRows(
       id: 'external_owner',
       label: 'The field that holds the external owner',
       target: { section: 'fields', field: 'external_owner' },
+      suggestions: reasonSuggestions(p, customText, 'external_owner'),
     });
   if (p.types.length > 0 && p.dependency_types.length === 0)
     rows.push({

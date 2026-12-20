@@ -102,3 +102,49 @@ export function pointedInput(input: PaceInput, items: Iterable<WorkItem>): PaceI
     visible: (id) => input.visible(shownBy.get(id) ?? id),
   };
 }
+
+/**
+ * The items of the level below the cards that carries the story points (`pointedBelow`) whose
+ * nearest card ancestor is one of `cards`, the profile's hidden types and states left out: the
+ * points the toolbar's totals count when the cards have none. Null when the cards carry the points
+ * (or nothing does).
+ */
+export function pointedWork(
+  profile: Profile,
+  model: Pick<MapModel, 'groupLevel' | 'cardLevel'>,
+  items: Iterable<WorkItem>,
+  cards: ReadonlySet<number>,
+): { level: number; items: WorkItem[] } | null {
+  const all = [...items];
+  const level = pointedBelow(profile, model, all);
+  if (level === null) return null;
+  const types = new Set(profile.levels[level]?.types ?? []);
+  const cardTypes = new Set(profile.levels[model.cardLevel]?.types ?? []);
+  const hiddenTypes = new Set(profile.hidden_types);
+  const hiddenStates = new Set(profile.hidden_states);
+  const byId = new Map(all.map((it) => [it.id, it]));
+  const under = (it: WorkItem): boolean => {
+    const seen = new Set([it.id]);
+    for (let p = it.parent === null ? undefined : byId.get(it.parent); p && !seen.has(p.id);) {
+      if (cardTypes.has(p.item_type)) return cards.has(p.id);
+      seen.add(p.id);
+      p = p.parent === null ? undefined : byId.get(p.parent);
+    }
+    return false;
+  };
+  const out = all.filter(
+    (it) => types.has(it.item_type) && !hiddenTypes.has(it.item_type) && !hiddenStates.has(it.state) && under(it),
+  );
+  return { level, items: out };
+}
+
+/**
+ * What `n` items of `level` are called: the level's name (the profile's, a plural such as
+ * "Stories"), or its one type's name for a single item.
+ */
+export function levelNoun(profile: Profile, level: number, n: number): string {
+  const l = profile.levels[level];
+  if (!l) return n === 1 ? 'item' : 'items';
+  const only = l.types.length === 1 ? l.types[0] : undefined;
+  return n === 1 && only !== undefined ? only : l.name;
+}

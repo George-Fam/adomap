@@ -27,9 +27,10 @@ export function conflictText(
   if (c.kind === 'unplanned' || !ps)
     return `${title(c.pred)} has no sprint, but ${title(c.succ)} is planned in ${sName}`;
   const pName = cols[ps.last]?.name ?? '?';
-  return c.kind === 'same'
-    ? `${title(c.succ)} starts in ${sName}, the sprint ${title(c.pred)} ends`
-    : `${title(c.succ)} starts in ${sName}, before ${title(c.pred)} ends in ${pName}`;
+  if (c.kind === 'same') return `${title(c.succ)} starts in ${sName}, the sprint ${title(c.pred)} ends`;
+  // On the whole project's axis, another team's sprints share columns: judged by their dates.
+  if (sName === pName) return `${title(c.succ)} starts before ${title(c.pred)} ends, both in ${pName}`;
+  return `${title(c.succ)} starts in ${sName}, before ${title(c.pred)} ends in ${pName}`;
 }
 
 /** The mark of a conflicting bar: a warning sign and a count. Soft (orange): only "no sprint yet" conflicts. */
@@ -226,9 +227,15 @@ export function attachDeps(host: DepsHost): Deps {
       }
       if (c) {
         const pill = h('span', { class: `${NS}-pill ${NS}-${c.kind}` }, `⚠ ${KIND_LABEL[c.kind]}`);
-        pill.style.left = `${back ? Math.min(a.x, z.x) - 18 : Math.max(a.x, z.x) + 8}px`;
-        if (back) pill.style.transform = 'translateX(-100%)';
-        pill.style.top = `${(a.y + z.y) / 2 - 9}px`;
+        if (back) {
+          // Right of both bars, on the predecessor's row: clear of the bracket and the row borders.
+          const ends = [point(p, 'out'), point(s, 'out')].map((e) => e?.x ?? 0);
+          pill.style.left = `${Math.max(...ends) + 8}px`;
+          pill.style.top = `${a.y - 9}px`;
+        } else {
+          pill.style.left = `${Math.max(a.x, z.x) + 8}px`;
+          pill.style.top = `${(a.y + z.y) / 2 - 9}px`;
+        }
         pills.append(pill);
       }
     }

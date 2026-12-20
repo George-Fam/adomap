@@ -1,11 +1,12 @@
 import type { ContentView, MapViewState, ViewActions, ViewContext } from '../contract';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { withoutIdleColumns } from '../../domain/mapModel';
+import { defaultTeamAxis } from '../../domain/teamAxis';
 import { isBlocked } from '../../domain/workspace';
 import '../../styles/map.css';
 import { arrowPath, dependencyChain, hexColor, type Box, type Edge } from '../shared/helpers';
 import { h } from '../shared/dom';
-import { shortDate, waveLabel } from '../shared/format';
+import { shortRange, waveLabel } from '../shared/format';
 import { noCardsState, noMatchState } from '../shared/emptyState';
 import { SVG_NS, arrowMarker, highlightChain } from '../shared/graph';
 
@@ -18,7 +19,10 @@ export function renderMap(
   container.replaceChildren();
 
   const { profile } = ctx;
-  const m = withoutIdleColumns(ctx.model);
+  // The whole project: the default team's sprints; a card of another team's sprint sits in the
+  // first one its dates overlap.
+  const axis = defaultTeamAxis(ctx.model, ctx.forecastTeams);
+  const m = withoutIdleColumns(axis?.model ?? ctx.model);
   const stateChip = (it: WorkItem): HTMLElement =>
     h(
       'span',
@@ -43,6 +47,16 @@ export function renderMap(
     root.append(h('p', { class: 'map-note' }, 'The project has no iterations; every card is in the Unplanned column.'));
   }
 
+  if (axis) {
+    root.append(
+      h(
+        'p',
+        { class: 'map-note' },
+        `The columns are ${axis.team}'s sprints. A card in another team's sprint sits in the first of them its dates overlap.`,
+      ),
+    );
+  }
+
   const scroll = h('div', { class: 'map-scroll' });
   scroll.tabIndex = 0;
   scroll.setAttribute('aria-label', 'Planning map');
@@ -57,7 +71,7 @@ export function renderMap(
   for (const c of m.columns) {
     const head = h('div', { class: 'map-colhead map-head' });
     head.append(h('div', { class: 'map-colname' }, c.name));
-    const dates = [shortDate(c.start), shortDate(c.finish)].filter((s) => s !== '').join(' - ');
+    const dates = shortRange(c.start, c.finish);
     if (dates) head.append(h('div', { class: 'map-dates' }, dates));
     grid.append(head);
   }

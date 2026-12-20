@@ -5,9 +5,17 @@ import '../../styles/lanes.css';
 import { s as svg } from '../shared/chart/svg';
 import { h } from '../shared/dom';
 import { emptyState, noCardsState } from '../shared/emptyState';
-import { shortDate } from '../shared/format';
+import { shortDate, shortRange } from '../shared/format';
 import { blockedMark } from './marks';
-import { buildLanes, type Lane, type LaneCard, type LaneLink, type LaneSprint, type LanesModel } from './lanes';
+import {
+  buildLanes,
+  type Lane,
+  type LaneCard,
+  type LaneExtra,
+  type LaneLink,
+  type LaneSprint,
+  type LanesModel,
+} from './lanes';
 
 const DAY = 86_400_000;
 
@@ -19,7 +27,7 @@ export interface LanesInput {
 }
 
 const fmtRange = (a: number, b: number): string =>
-  `${shortDate(new Date(a).toISOString())} - ${shortDate(new Date(b - DAY).toISOString())}`;
+  shortRange(new Date(a).toISOString(), new Date(b - DAY).toISOString());
 
 const laneName = (l: Lane): string => (l.other ? 'Other' : l.team);
 
@@ -58,7 +66,8 @@ export function renderLanes(
     return none;
   }
 
-  const span = axis;
+  const last = data.extras[data.extras.length - 1];
+  const span = last ? { start: axis.start, end: last.end } : axis;
   let showDone = false;
   const off = new Set<number>();
   let visible: (id: number) => boolean = () => true;
@@ -176,7 +185,7 @@ function monthAxis(p: Paint): HTMLElement {
   const d = new Date(p.axis.start);
   d.setDate(1);
   d.setHours(0, 0, 0, 0);
-  for (; d.getTime() < p.axis.end; d.setMonth(d.getMonth() + 1)) {
+  for (; d.getTime() < (p.data.axis?.end ?? p.axis.end); d.setMonth(d.getMonth() + 1)) {
     const tick = h(
       'span',
       { class: 'ln-month' },
@@ -196,14 +205,24 @@ function sprintCells(p: Paint, l: Lane): HTMLElement {
       'div',
       { class: `ln-sprint${cur ? ' ln-cur' : ''}` },
       h('b', {}, s.name),
-      h('span', {}, fmtRange(s.start, s.end)),
+      h('span', { 'data-from': shortDate(new Date(s.start).toISOString()) }, fmtRange(s.start, s.end)),
     );
     c.style.left = `${X(p, s.start)}px`;
     c.style.width = `${X(p, s.end) - X(p, s.start)}px`;
     c.title = `${l.team}: ${s.name}, ${fmtRange(s.start, s.end)}`;
     track.append(c);
   }
+  for (const x of p.data.extras) track.append(extraCell(p, x));
   return track;
+}
+
+/** The header of a Later or Unplanned column, after the lane's sprints. */
+function extraCell(p: Paint, x: LaneExtra): HTMLElement {
+  const c = h('div', { class: 'ln-sprint ln-extra' }, h('b', {}, x.name));
+  c.style.left = `${X(p, x.start)}px`;
+  c.style.width = `${X(p, x.end) - X(p, x.start)}px`;
+  c.title = x.name;
+  return c;
 }
 
 /** Faint sprint boundaries of a lane (and its current sprint's tint) behind its rows. */
@@ -213,6 +232,12 @@ function bands(p: Paint, l: Lane): HTMLElement {
     const c = h('i', { class: p.data.now >= s.start && p.data.now < s.end ? 'ln-curband' : '' });
     c.style.left = `${X(p, s.start)}px`;
     c.style.width = `${X(p, s.end) - X(p, s.start)}px`;
+    b.append(c);
+  }
+  for (const x of p.data.extras) {
+    const c = h('i', { class: 'ln-extraband' });
+    c.style.left = `${X(p, x.start)}px`;
+    c.style.width = `${X(p, x.end) - X(p, x.start)}px`;
     b.append(c);
   }
   return b;
@@ -233,6 +258,12 @@ function cardBar(c: LaneCard, p: Paint): HTMLElement {
       'unplanned',
     );
     hatch.addEventListener('click', () => p.actions.select(c.card.id));
+    const col = p.data.extras.find((x) => x.path === null);
+    if (col) {
+      hatch.style.right = 'auto';
+      hatch.style.left = `${X(p, col.start) + 1}px`;
+      hatch.style.width = `${X(p, col.end) - X(p, col.start) - 2}px`;
+    }
     track.append(hatch);
     return track;
   }
@@ -406,6 +437,9 @@ function paint(host: HTMLElement, p: Paint): number {
     body.append(lane);
   }
   host.append(body);
+  // A sprint too narrow for its dates shows its first day; the cell's title has both.
+  for (const e of body.querySelectorAll<HTMLElement>('.ln-sprint span[data-from]'))
+    if (e.scrollWidth > e.clientWidth) e.textContent = e.dataset['from'] ?? '';
   const today = h('div', { class: 'ln-today', title: `As of ${shortDate(new Date(p.data.now).toISOString())}` });
   today.style.left = `${p.label + X(p, p.data.now)}px`;
   body.append(today);

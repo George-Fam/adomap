@@ -6,6 +6,7 @@
 import type { AppError } from '../../api/generated/AppError';
 import type { HistoryRequest } from '../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../api/generated/HistoryResult';
+import { levelNoun } from '../../domain/pace/points';
 import { isFinished } from '../../domain/sprints';
 import { h } from '../../views/shared/dom';
 import { isoDay, plural } from '../../views/shared/format';
@@ -114,7 +115,9 @@ export function renderBody(f: WidgetFrame, kind: WidgetKind, view: WidgetView, d
     return none;
   }
   if (kind === 'summary') {
-    f.body.replaceChildren(sprintLine(view, cur.sprint), renderSummaryBar(cur.summary, view.usePoints));
+    const level = view.pointedLevel;
+    const noun = level === null ? undefined : (n: number): string => levelNoun(view.ctx.profile, level, n);
+    f.body.replaceChildren(sprintLine(view, cur.sprint), renderSummaryBar(cur.summary, view.usePoints, noun));
     return none;
   }
   const host = h('div', { class: 'aw-chart' });

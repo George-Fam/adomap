@@ -5,7 +5,8 @@ import type { Profile } from '../../api/generated/Profile';
 import type { Settings } from '../../api/generated/Settings';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { visibleLevels } from '../../domain/mapModel';
+import { visibleLevels, type MapModel } from '../../domain/mapModel';
+import { pointedWork } from '../../domain/pace/points';
 import { activeProject } from '../../domain/settings';
 import { hasLanes, primaryOnly } from '../../domain/teams';
 import {
@@ -430,7 +431,7 @@ export function mountWorkspace(
     }
   }
 
-  function renderTotals(items: WorkItem[]): void {
+  function renderTotals(items: WorkItem[], model: MapModel, all: Iterable<WorkItem>): void {
     const t = tally(items);
     const pct = t.count ? Math.round((100 * t.done) / t.count) : 0;
     const bar = h('span', { class: 'ws-progress', role: 'img', 'aria-label': `${pct}% done` });
@@ -438,10 +439,19 @@ export function mountWorkspace(
     fill.style.setProperty('--pct', `${pct}%`);
     bar.append(fill);
     const parts = [`${t.done}/${t.count} done`];
-    if (data?.profile.fields.points) parts.push(`${t.donePoints}/${t.points} pts`);
+    let title = 'Cards at the current card level, removed items left out';
+    const profile = data?.profile;
+    if (profile?.fields.points) {
+      // The cards carry no points but a level below them does: its points, as the Sprint view counts them.
+      const below = pointedWork(profile, model, all, new Set(items.map((it) => it.id)));
+      const p = below ? tally(below.items) : t;
+      const on = below ? ` (${profile.levels[below.level]?.name ?? ''})` : '';
+      parts.push(`${p.donePoints}/${p.points} pts${on}`);
+      if (below) title += `; points from their ${profile.levels[below.level]?.name ?? ''}`;
+    }
     if (t.inProgress) parts.push(`${t.inProgress} in progress`);
     totals.replaceChildren(bar, h('span', {}, parts.join(' · ')));
-    totals.title = 'Cards at the current card level, removed items left out';
+    totals.title = title;
   }
 
   function renderPriorities(items: WorkItem[], profile: Profile): void {
@@ -481,7 +491,7 @@ export function mountWorkspace(
       : ctx;
     fillLevels(profile, model.groupLevel, model.cardLevel);
     renderPriorities(cards, profile);
-    renderTotals(cards);
+    renderTotals(cards, model, snapshot.items);
     renderRowsMenu();
     if (selected !== null && !fullCtx.byId.has(selected)) selected = null;
     renderContent();

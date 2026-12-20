@@ -14,6 +14,7 @@ import {
   type Summary,
 } from '../../domain/sprintReview';
 import { h } from '../shared/dom';
+import { levelNoun, pointedInput, pointedWork } from '../../domain/pace/points';
 import { renderPace, setPaceOpen, sharedHistory } from './pace';
 import { setVelocityTeamsOpen } from './pace/velocity';
 import { onWorkingOnlyChange, setWorkingOnlyChoice, workingOnlyChoice } from './pace/days';
@@ -53,6 +54,64 @@ export function renderSprint(
       for (const it of g.cells[col] ?? []) if (visible(it.id)) out.push(it);
     });
     return out;
+  };
+  // The summary counts the level below the cards that carries the story points when the cards have
+  // none, as the pace charts and the dashboard widget do (`pointedInput`).
+  const pointed = usePoints
+    ? pointedInput(
+        {
+          model,
+          profile,
+          links: ctx.links,
+          asOf: ctx.asOf,
+          calendar: ctx.calendar,
+          sprint: 0,
+          usePoints,
+          visible: (id) => visible(id),
+        },
+        ctx.byId.values(),
+      )
+    : null;
+  const pointedLevel = pointed && pointed.model.cardLevel !== model.cardLevel ? pointed : null;
+  /** The summary's items in column `col` and what they are called. */
+  const summaryWork = (col: number): { items: WorkItem[]; noun?: (n: number) => string } => {
+    if (!pointedLevel) return { items: cardsIn(col) };
+    const items = (pointedLevel.model.groups[0]?.cells[col] ?? []).filter((it) => pointedLevel.visible(it.id));
+    const level = pointedLevel.model.cardLevel;
+    return { items, noun: (n) => levelNoun(profile, level, n) };
+  };
+  /**
+   * The By group rows' work in column `col`: each group's cards, and what its summary counts (the
+   * cards, or their items of the pointed level as the summary counts them, `pointedWork`). Pointed
+   * items with no card ancestor in any group go to the Ungrouped row, so the rows add up to the summary.
+   */
+  const groupWork = (col: number): { gi: number | null; cards: WorkItem[]; work: WorkItem[] }[] => {
+    const rows = model.groups.map((_, gi) => ({
+      gi: gi as number | null,
+      cards: cardsIn(col, gi),
+      work: [] as WorkItem[],
+    }));
+    if (!pointedLevel) {
+      for (const r of rows) r.work = r.cards;
+      return rows;
+    }
+    const inCol = summaryWork(col).items;
+    const placed = new Set<number>();
+    model.groups.forEach((g, gi) => {
+      const cards = new Set(g.cells.flatMap((c) => c.map((it) => it.id)));
+      const under = new Set((pointedWork(profile, model, ctx.byId.values(), cards)?.items ?? []).map((it) => it.id));
+      const row = rows[gi];
+      if (!row) return;
+      row.work = inCol.filter((it) => under.has(it.id) && !placed.has(it.id));
+      for (const it of row.work) placed.add(it.id);
+    });
+    const rest = inCol.filter((it) => !placed.has(it.id));
+    if (rest.length > 0) {
+      const ungrouped = rows.find((r) => r.gi !== null && model.groups[r.gi]?.item === null);
+      if (ungrouped) ungrouped.work.push(...rest);
+      else rows.push({ gi: null, cards: [], work: rest });
+    }
+    return rows;
   };
   const openIn = (): boolean[] =>
     model.columns.map((_, i) =>
@@ -164,7 +223,6 @@ export function renderSprint(
     root.append(head);
 
     const items = cardsIn(chosen);
-    const sum = summarize(items, finish, profile);
     if (items.length === 0) {
       const planned = sprints.some((i) => model.groups.some((g) => (g.cells[i]?.length ?? 0) > 0));
       const level = profile.levels[model.cardLevel]?.name;
@@ -180,7 +238,8 @@ export function renderSprint(
     }
 
     // Summary: the committed total and a bar of it by status.
-    root.append(renderSummaryBar(sum, usePoints));
+    const work = summaryWork(cur);
+    root.append(renderSummaryBar(summarize(work.items, finish, profile), usePoints, work.noun));
 
     // Pace charts.
     pace = renderPace(root, {
@@ -199,22 +258,24 @@ export function renderSprint(
     // Groups.
     const gsec = h('section', { class: 'sprint-section' });
     gsec.append(h('h3', {}, 'By group'));
-    model.groups.forEach((g, gi) => {
-      const gi_items = cardsIn(cur, gi);
-      if (gi_items.length === 0) return;
-      const gs = summarize(gi_items, finish, profile);
-      const key = g.item?.id ?? null;
+    for (const { gi, cards: gi_items, work: gi_work } of groupWork(cur)) {
+      if (gi_items.length === 0 && gi_work.length === 0) continue;
+      const g = gi === null ? undefined : model.groups[gi];
+      const gs = summarize(gi_work, finish, profile);
+      const key = g?.item?.id ?? null;
       const open = expanded.has(key);
       const row = h('div', { class: 'sprint-group' });
       const btn = h('button', { class: 'sprint-group-head' });
       btn.type = 'button';
       btn.setAttribute('aria-expanded', String(open));
       const gc = committed(gs);
+      const n = h('span', { class: 'sprint-group-n' }, `${fmt(val(gs.done) + val(gs.late))} / ${fmt(val(gc))} ${unit}`);
+      if (pointedLevel) n.title = `Points of ${levelNoun(profile, pointedLevel.model.cardLevel, 2)}`;
       btn.append(
         h('span', { class: 'sprint-caret' }, open ? '▾' : '▸'),
-        h('span', { class: 'sprint-group-name' }, g.item ? `#${g.item.id} ${g.item.title}` : 'Ungrouped'),
+        h('span', { class: 'sprint-group-name' }, g?.item ? `#${g.item.id} ${g.item.title}` : 'Ungrouped'),
         bar(gs),
-        h('span', { class: 'sprint-group-n' }, `${fmt(val(gs.done) + val(gs.late))} / ${fmt(val(gc))} ${unit}`),
+        n,
       );
       btn.addEventListener('click', () => {
         if (expanded.has(key)) expanded.delete(key);
@@ -224,11 +285,11 @@ export function renderSprint(
       row.append(btn);
       if (open) {
         const list = h('div', { class: 'sprint-list' });
-        for (const it of gi_items) list.append(itemRow(it, finish));
+        for (const it of gi_items.length > 0 ? gi_items : gi_work) list.append(itemRow(it, finish));
         row.append(list);
       }
       gsec.append(row);
-    });
+    }
     root.append(gsec);
 
     // Carry-over.
@@ -249,7 +310,9 @@ export function renderSprint(
 
     // Velocity.
     const perSprint = new Map<number, Summary>();
-    for (const i of sprints) perSprint.set(i, summarize(cardsIn(i), model.columns[i]?.finish ?? null, profile));
+    // On the level the summary counts (`summaryWork`): the cards, or their items that carry the points.
+    for (const i of sprints)
+      perSprint.set(i, summarize(summaryWork(i).items, model.columns[i]?.finish ?? null, profile));
     const vel = velocities(model.columns, perSprint, ctx.asOf, cur, usePoints);
     const vsec = h('section', { class: 'sprint-section' });
     vsec.append(h('h3', {}, 'Plan'));

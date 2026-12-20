@@ -1,13 +1,14 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { withoutIdleColumns, type MapColumn } from '../../domain/mapModel';
-import { findConflicts, type Conflict } from '../../domain/roadmapConflicts';
+import { findConflicts, timeConflict, type Conflict, type TimeSpan } from '../../domain/roadmapConflicts';
+import { defaultTeamAxis } from '../../domain/teamAxis';
 import { childrenIndex, isDone } from '../../domain/workspace';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
-import { columnTiming, computeCard, type RoadmapCard } from './model';
+import { cardTimeSpan, columnTiming, computeCard, type RoadmapCard } from './model';
 import { h } from '../shared/dom';
 import { attachDeps, conflictMark, conflictText, type Deps } from './deps';
-import { shortDate } from '../shared/format';
+import { shortDate, shortRange } from '../shared/format';
 import { dragToPan } from '../shared/pan';
 import { emptyState, noCardsState, noMatchState } from '../shared/emptyState';
 import { renderLanes } from './lanesView';
@@ -27,6 +28,22 @@ function place(e: HTMLElement, first: number, last: number): void {
   e.style.setProperty('grid-column', `${first + 2} / ${last + 3}`);
 }
 
+/** `findConflicts` on a date axis: `timeConflict` for each edge between two shown cards. */
+function timeConflicts(
+  edges: ReadonlyArray<readonly [number, number]>,
+  shown: ReadonlyMap<number, unknown>,
+  span: (id: number) => TimeSpan | null,
+  isOpen: (id: number) => boolean,
+): Conflict[] {
+  const out: Conflict[] = [];
+  for (const [pred, succ] of edges) {
+    if (!shown.has(pred) || !shown.has(succ)) continue;
+    const kind = timeConflict(span(pred), span(succ), isOpen(pred));
+    if (kind) out.push({ pred, succ, kind });
+  }
+  return out;
+}
+
 interface Row {
   card: WorkItem;
   data: RoadmapCard;
@@ -39,7 +56,10 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
   if (ctx.lanes) return renderLanes(container, ctx, actions, ctx.lanes);
   container.replaceChildren();
   const { profile, asOf } = ctx;
-  const model = withoutIdleColumns(ctx.model);
+  // The whole project: the default team's sprints, others' placed by their dates.
+  const axis = defaultTeamAxis(ctx.model, ctx.forecastTeams);
+  const model = withoutIdleColumns(axis?.model ?? ctx.model);
+  const placeOf = axis?.placeOn(model.columns);
   const root = h('div', { class: 'rm-root' });
   container.append(root);
 
@@ -116,11 +136,17 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
   // Header row.
   const head = h('div', { class: 'rm-row rm-headrow' });
   // The label column lists the cards: named by their level, from the profile.
-  head.append(h('div', { class: 'rm-label rm-headcell' }, profile.levels[model.cardLevel]?.name ?? 'Cards'));
+  const corner = h('div', { class: 'rm-label rm-headcell' }, profile.levels[model.cardLevel]?.name ?? 'Cards');
+  if (axis) {
+    const note = h('div', { class: 'rm-axisnote' }, `${axis.team}'s sprints`);
+    note.title = `The columns are ${axis.team}'s sprints. Work in another team's sprint spans the columns its dates overlap.`;
+    corner.append(note);
+  }
+  head.append(corner);
   cols.forEach((c, i) => {
     const cell = h('div', { class: `rm-headcell rm-${columnTiming(cols, i, asOf)}` });
     cell.append(h('div', { class: 'rm-colname' }, c.name));
-    const dates = [shortDate(c.start), shortDate(c.finish)].filter((s) => s !== '').join(' - ');
+    const dates = shortRange(c.start, c.finish);
     if (dates) cell.append(h('div', { class: 'rm-coldates' }, dates));
     cell.title = c.name + (dates ? ` (${dates})` : '');
     head.append(cell);
@@ -130,16 +156,25 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
   // Every card is computed first: the planning conflicts must be known before the bars are built.
   const dataById = new Map<number, RoadmapCard>();
   for (const g of model.groups)
-    for (const c of g.cells.flat()) dataById.set(c.id, computeCard(c, kids, cols, profile, asOf));
+    for (const c of g.cells.flat()) dataById.set(c.id, computeCard(c, kids, cols, profile, asOf, placeOf));
   const ttl = (id: number): string => `#${id} ${ctx.byId.get(id)?.title ?? ''}`.trim();
-  const conflicts: Conflict[] = findConflicts(
-    model.edges,
-    new Map([...dataById].map(([id, d]) => [id, d.span])),
-    (id) => {
-      const it = ctx.byId.get(id);
-      return !!it && !isDone(it);
-    },
-  );
+  const isOpen = (id: number): boolean => {
+    const it = ctx.byId.get(id);
+    return !!it && !isDone(it);
+  };
+  // On the default team's axis, another team's sprint can share a column without overlapping in
+  // time: the conflicts are judged by the sprints' dates, as between team lanes.
+  const conflicts: Conflict[] = axis
+    ? timeConflicts(
+        model.edges,
+        dataById,
+        (id) => {
+          const it = ctx.byId.get(id);
+          return it ? cardTimeSpan(it, kids, axis.timeOf) : null;
+        },
+        isOpen,
+      )
+    : findConflicts(model.edges, new Map([...dataById].map(([id, d]) => [id, d.span])), isOpen);
   const spanOf = (id: number): { first: number; last: number } | null => dataById.get(id)?.span ?? null;
   const conflictsOf = new Map<number, Conflict[]>();
   for (const c of conflicts)
