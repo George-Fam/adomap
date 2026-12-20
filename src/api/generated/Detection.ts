@@ -5,4 +5,9 @@ import type { Profile } from "./Profile";
 /**
  * Result of "Detect process": a profile to review, and what the user should know about it.
  */
-export type Detection = { profile: Profile, notes: Array<DetectionNote>, };
+export type Detection = { profile: Profile, notes: Array<DetectionNote>, 
+/**
+ * Short name ("Agile") of the preset sharing the most types with the server, which the system
+ * fields and the parent link came from. `None` when no preset shares a type. Added in 0.6.
+ */
+closest_preset: string | null, };

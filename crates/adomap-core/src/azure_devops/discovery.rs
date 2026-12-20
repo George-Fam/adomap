@@ -21,8 +21,8 @@ use crate::domain::dto::{ProjectInfo, TeamInfo};
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::infer::{check_levels, infer_levels, ParentPair};
 use crate::domain::profile::{
-    DependencyLink, Detection, DetectionNote, FieldMap, Level, LinkMap, NoteSeverity, Profile,
-    ProfileOrigin, StateDef, TypeDef, PROFILE_FORMAT,
+    DependencyLink, Detection, DetectionNote, FieldMap, Level, LinkMap, NoteKind, NoteSeverity,
+    NoteTarget, OptionalField, Profile, ProfileOrigin, StateDef, TypeDef, PROFILE_FORMAT,
 };
 use crate::domain::settings::{encode_segment, Target};
 use crate::domain::work_item::StateCategory;
@@ -78,8 +78,14 @@ pub async fn detect<T: Transport>(
         .iter()
         .filter(|t| known.contains(&t.name))
         .count();
+    // The summary says "closest to Agile": the preset's display name without its " (preset)" suffix,
+    // which only marks a profile's origin in its name.
+    let closest = (overlap > 0).then(|| {
+        let name = preset.name.as_str();
+        name.strip_suffix(" (preset)").unwrap_or(name).to_owned()
+    });
     if overlap == 0 {
-        notes.warn(format!(
+        notes.warn(&[NoteTarget::Fields, NoteTarget::Links], format!(
             "No preset shares a type with the server; system fields and the parent link are taken from {} unverified.",
             preset.name
         ));
@@ -93,7 +99,7 @@ pub async fn detect<T: Transport>(
     let server_fields = match soft(field_names(transport)).await? {
         Ok(names) => Some(names),
         Err(e) => {
-            notes.warn(format!(
+            notes.warn(&[NoteTarget::Fields], format!(
                 "Fields could not be listed ({}); points, priority and the optional date and rank fields are left unset.",
                 e.message
             ));
@@ -111,10 +117,13 @@ pub async fn detect<T: Transport>(
     {
         Ok(list) => Some(list.value),
         Err(e) => {
-            notes.warn(format!(
-                "Link types could not be listed ({}); links are taken from {} unverified.",
-                e.message, preset.name
-            ));
+            notes.warn(
+                &[NoteTarget::Links],
+                format!(
+                    "Link types could not be listed ({}); links are taken from {} unverified.",
+                    e.message, preset.name
+                ),
+            );
             None
         }
     };
@@ -141,7 +150,7 @@ pub async fn detect<T: Transport>(
             Some(pairs)
         }
         Err(e) => {
-            notes.warn(format!(
+            notes.warn(&[NoteTarget::Levels], format!(
                 "Parent links could not be sampled ({}); levels are not cross-checked with the data.",
                 e.message
             ));
@@ -155,7 +164,10 @@ pub async fn detect<T: Transport>(
     if let Some(cfg) = &backlog {
         levels = backlog_levels(cfg, &known, &mut notes);
         if levels.is_empty() {
-            notes.warn("The backlog configuration has no visible level with a known type.");
+            notes.warn(
+                &[NoteTarget::Levels],
+                "The backlog configuration has no visible level with a known type.",
+            );
         } else {
             notes.info("Levels from the backlog configuration.");
         }
@@ -167,18 +179,24 @@ pub async fn detect<T: Transport>(
     if levels.is_empty() {
         levels = keep_known(infer_levels(pairs), &known);
         if !levels.is_empty() {
-            notes.warn("Levels inferred from parent links in the data; review them.");
+            notes.warn(
+                &[NoteTarget::Levels],
+                "Levels inferred from parent links in the data; review them.",
+            );
         }
     }
     if levels.is_empty() {
         levels = keep_known(preset.levels.clone(), &known);
         if levels.is_empty() {
-            notes.warn(format!(
-                "No levels could be determined, not even from {}; add them by hand.",
-                preset.name
-            ));
+            notes.warn(
+                &[NoteTarget::Levels],
+                format!(
+                    "No levels could be determined, not even from {}; add them by hand.",
+                    preset.name
+                ),
+            );
         } else {
-            notes.warn(format!(
+            notes.warn(&[NoteTarget::Levels], format!(
                 "Levels taken from {}: the server gave no backlog configuration, type categories or parent links.",
                 preset.name
             ));
@@ -251,6 +269,7 @@ pub async fn detect<T: Transport>(
             declined_fields: Vec::new(),
         },
         notes: notes.0,
+        closest_preset: closest,
     })
 }
 
@@ -258,15 +277,52 @@ pub async fn detect<T: Transport>(
 struct Notes(Vec<DetectionNote>);
 
 impl Notes {
+    /// What was used or found; about no part of the profile to review.
     fn info(&mut self, message: impl Into<String>) {
-        self.push(NoteSeverity::Info, message.into());
+        self.push(
+            NoteSeverity::Info,
+            NoteKind::Info,
+            Vec::new(),
+            message.into(),
+        );
     }
-    fn warn(&mut self, message: impl Into<String>) {
-        self.push(NoteSeverity::Warning, message.into());
+    /// A fallback or a mismatch, about the parts of the profile in `targets` (first: where to look).
+    fn warn(&mut self, targets: &[NoteTarget], message: impl Into<String>) {
+        self.push(
+            NoteSeverity::Warning,
+            NoteKind::Warning,
+            targets.to_vec(),
+            message.into(),
+        );
     }
-    fn push(&mut self, severity: NoteSeverity, message: String) {
-        self.0.push(DetectionNote { severity, message });
+    /// Something left for the user to set by hand, at `severity`: the parts in `targets`.
+    fn not_detected(
+        &mut self,
+        severity: NoteSeverity,
+        targets: Vec<NoteTarget>,
+        message: impl Into<String>,
+    ) {
+        self.push(severity, NoteKind::NotDetected, targets, message.into());
     }
+    fn push(
+        &mut self,
+        severity: NoteSeverity,
+        kind: NoteKind,
+        targets: Vec<NoteTarget>,
+        message: String,
+    ) {
+        self.0.push(DetectionNote {
+            severity,
+            kind,
+            message,
+            targets,
+        });
+    }
+}
+
+/// The target of one optional field.
+const fn field(field: OptionalField) -> NoteTarget {
+    NoteTarget::Field { field }
 }
 
 /// Errors worth falling back from: the server answered but would not or could not serve this
@@ -340,10 +396,13 @@ async fn load_types<T: Transport>(
             .await?
             {
                 Ok(l) => states = l.value,
-                Err(e) => notes.warn(format!(
-                    "States of {} could not be read ({}); add them by hand.",
-                    wt.name, e.message
-                )),
+                Err(e) => notes.warn(
+                    &[NoteTarget::States],
+                    format!(
+                        "States of {} could not be read ({}); add them by hand.",
+                        wt.name, e.message
+                    ),
+                ),
             }
         }
         let states = states
@@ -370,10 +429,13 @@ async fn load_types<T: Transport>(
         notes.info(format!("{disabled} disabled type(s) left out."));
     }
     if !unknown.is_empty() {
-        notes.warn(format!(
-            "States without a known category, set to proposed: {}.",
-            unknown.into_iter().collect::<Vec<_>>().join(", ")
-        ));
+        notes.warn(
+            &[NoteTarget::States],
+            format!(
+                "States without a known category, set to proposed: {}.",
+                unknown.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+        );
     }
     if types.is_empty() {
         return Err(AppError::new(
@@ -435,7 +497,7 @@ async fn load_backlog<T: Transport>(
         {
             Ok(p) => p.default_team.map(|t| t.name),
             Err(e) => {
-                notes.warn(format!(
+                notes.warn(&[NoteTarget::Levels], format!(
                     "The project could not be read ({}); trying the backlog configuration without a team.",
                     e.message
                 ));
@@ -471,7 +533,7 @@ async fn load_backlog<T: Transport>(
                 target.team
             ));
         }
-        notes.warn(note);
+        notes.warn(&[NoteTarget::Levels], note);
         result = backlog(Scope::Project).await?;
         source = Some("the project's default team".into());
     }
@@ -483,10 +545,13 @@ async fn load_backlog<T: Transport>(
             Ok(Some(cfg))
         }
         Err(e) => {
-            notes.warn(format!(
+            notes.warn(
+                &[NoteTarget::Levels],
+                format!(
                 "The backlog configuration is unavailable ({}); falling back to type categories.",
                 e.message
-            ));
+            ),
+            );
             Ok(None)
         }
     }
@@ -533,10 +598,13 @@ fn backlog_levels(
         notes.info(format!("Hidden backlogs left out: {}.", hidden.join(", ")));
     }
     if !unknown.is_empty() {
-        notes.warn(format!(
-            "Backlog types that are disabled or not listed, left out: {}.",
-            unknown.into_iter().collect::<Vec<_>>().join(", ")
-        ));
+        notes.warn(
+            &[NoteTarget::Types],
+            format!(
+                "Backlog types that are disabled or not listed, left out: {}.",
+                unknown.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+        );
     }
     levels
 }
@@ -568,10 +636,13 @@ fn apply_mapped_states(
         }
     }
     if !unknown.is_empty() {
-        notes.warn(format!(
-            "Unknown state categories in the backlog configuration, ignored: {}.",
-            unknown.into_iter().collect::<Vec<_>>().join(", ")
-        ));
+        notes.warn(
+            &[NoteTarget::States],
+            format!(
+                "Unknown state categories in the backlog configuration, ignored: {}.",
+                unknown.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+        );
     }
 }
 
@@ -594,10 +665,13 @@ async fn category_levels<T: Transport>(
     {
         Ok(l) => l.value,
         Err(e) => {
-            notes.warn(format!(
-                "Type categories are unavailable ({}); falling back to parent links.",
-                e.message
-            ));
+            notes.warn(
+                &[NoteTarget::Levels],
+                format!(
+                    "Type categories are unavailable ({}); falling back to parent links.",
+                    e.message
+                ),
+            );
             return Ok(Vec::new());
         }
     };
@@ -663,14 +737,23 @@ async fn category_levels<T: Transport>(
         ranked.into_iter().map(|(_, l)| l).collect()
     };
     if levels.is_empty() {
-        notes.warn("Type categories give no levels; falling back to parent links.");
+        notes.warn(
+            &[NoteTarget::Levels],
+            "Type categories give no levels; falling back to parent links.",
+        );
     } else if cat_pairs.is_empty() {
-        notes.warn(format!(
-            "Levels from type categories, ordered like {}; review them.",
-            preset.name
-        ));
+        notes.warn(
+            &[NoteTarget::Levels],
+            format!(
+                "Levels from type categories, ordered like {}; review them.",
+                preset.name
+            ),
+        );
     } else {
-        notes.warn("Levels from type categories, ordered by parent links; review them.");
+        notes.warn(
+            &[NoteTarget::Levels],
+            "Levels from type categories, ordered by parent links; review them.",
+        );
     }
     Ok(levels)
 }
@@ -749,10 +832,13 @@ fn link_map(
     let exists = |name: &str| rels.iter().any(|r| r.reference_name == name);
     let parent = preset.links.parent.clone();
     if !exists(&parent) {
-        notes.warn(format!(
-            "The parent link {parent} from {} is not among the server's link types.",
-            preset.name
-        ));
+        notes.warn(
+            &[NoteTarget::Links],
+            format!(
+                "The parent link {parent} from {} is not among the server's link types.",
+                preset.name
+            ),
+        );
     }
     let dependencies = match server_dependency_pairs(rels) {
         Some(d) => {
@@ -776,7 +862,7 @@ fn link_map(
                     out.push(d.clone());
                 }
             }
-            notes.warn(format!(
+            notes.warn(&[NoteTarget::Links], format!(
                 "The server's dependency link types cannot be paired; using {} preset pair(s) that exist on the server.",
                 out.len()
             ));
@@ -826,7 +912,7 @@ async fn used_dependencies<T: Transport>(
             let (kept, left): (Vec<_>, Vec<_>) = candidates
                 .into_iter()
                 .partition(|d| presets.iter().any(|p| p.links.dependencies.contains(d)));
-            notes.warn(format!(
+            notes.warn(&[NoteTarget::Links], format!(
                 "Dependency links could not be counted ({}); kept the link types a preset lists: {}; left out: {}. Review them in the profile.",
                 e.message,
                 forward_names(&kept),
@@ -840,7 +926,9 @@ async fn used_dependencies<T: Transport>(
         .zip(counts)
         .partition(|(_, n)| *n > 0);
     if used.is_empty() {
-        notes.info(
+        notes.not_detected(
+            NoteSeverity::Info,
+            vec![NoteTarget::Links],
             "No dependency links between items on the levels, so no dependency link type is set; set one in the profile if needed.",
         );
     } else {
@@ -996,33 +1084,60 @@ fn field_map(
     };
     f.blocked_reason = None;
     f.external_owner = None;
-    notes.info(
+    notes.not_detected(
+        NoteSeverity::Info,
+        vec![
+            field(OptionalField::BlockedReason),
+            field(OptionalField::ExternalOwner),
+            NoteTarget::BlockedStates,
+            NoteTarget::DependencyTypes,
+        ],
         "Blocked reason, external owner, blocked states and dependency types are not detected; set them in the profile if the process has them.",
     );
     if server.is_some() {
-        let unset: Vec<&str> = [
-            ("changed date", &f.changed_date),
-            ("state change date", &f.state_change_date),
-            ("activated date", &f.activated_date),
-            ("closed date", &f.closed_date),
-            ("target date", &f.target_date),
-            ("rank", &f.backlog_rank),
+        let (labels, targets): (Vec<&str>, Vec<NoteTarget>) = [
+            ("changed date", OptionalField::ChangedDate, &f.changed_date),
+            (
+                "state change date",
+                OptionalField::StateChangeDate,
+                &f.state_change_date,
+            ),
+            (
+                "activated date",
+                OptionalField::ActivatedDate,
+                &f.activated_date,
+            ),
+            ("closed date", OptionalField::ClosedDate, &f.closed_date),
+            ("target date", OptionalField::TargetDate, &f.target_date),
+            ("rank", OptionalField::BacklogRank, &f.backlog_rank),
         ]
         .into_iter()
-        .filter(|(_, v)| v.is_none())
-        .map(|(label, _)| label)
-        .collect();
-        if !unset.is_empty() {
-            notes.info(format!(
-                "No known field on the server for: {}; set them by hand if needed.",
-                unset.join(", ")
-            ));
+        .filter(|(_, _, v)| v.is_none())
+        .map(|(label, key, _)| (label, field(key)))
+        .unzip();
+        if !labels.is_empty() {
+            notes.not_detected(
+                NoteSeverity::Info,
+                targets,
+                format!(
+                    "No known field on the server for: {}; set them by hand if needed.",
+                    labels.join(", ")
+                ),
+            );
         }
         if f.points.is_none() {
-            notes.warn("No known points field exists on the server; set it by hand if needed.");
+            notes.not_detected(
+                NoteSeverity::Warning,
+                vec![field(OptionalField::Points)],
+                "No known points field exists on the server; set it by hand if needed.",
+            );
         }
         if f.priority.is_none() {
-            notes.warn("No known priority field exists on the server; set it by hand if needed.");
+            notes.not_detected(
+                NoteSeverity::Warning,
+                vec![field(OptionalField::Priority)],
+                "No known priority field exists on the server; set it by hand if needed.",
+            );
         }
     }
     if let Some(server) = server {
@@ -1041,11 +1156,14 @@ fn field_map(
         .map(String::as_str)
         .collect();
         if !missing.is_empty() {
-            notes.warn(format!(
-                "System fields from {} not listed by the server: {}.",
-                preset.name,
-                missing.join(", ")
-            ));
+            notes.warn(
+                &[NoteTarget::Fields],
+                format!(
+                    "System fields from {} not listed by the server: {}.",
+                    preset.name,
+                    missing.join(", ")
+                ),
+            );
         }
     }
     f
@@ -1674,6 +1792,38 @@ mod tests {
             NoteSeverity::Warning,
             "skip a level: Gamma under Alpha (1 link)"
         ));
+        // Kinds: the page groups notes by them.
+        let kind = |text: &str| {
+            d.notes
+                .iter()
+                .find(|n| n.message.contains(text))
+                .map(|n| n.kind)
+        };
+        assert_eq!(
+            kind("Blocked reason, external owner"),
+            Some(NoteKind::NotDetected)
+        );
+        assert_eq!(kind("skip a level"), Some(NoteKind::Warning));
+        assert_eq!(kind("Closest preset"), Some(NoteKind::Info));
+        assert_eq!(d.closest_preset.as_deref(), Some("close"));
+        // Targets: the page leads from a note to these parts of the profile.
+        let targets = |text: &str| {
+            d.notes
+                .iter()
+                .find(|n| n.message.contains(text))
+                .map(|n| n.targets.clone())
+        };
+        assert_eq!(
+            targets("Blocked reason, external owner"),
+            Some(vec![
+                field(OptionalField::BlockedReason),
+                field(OptionalField::ExternalOwner),
+                NoteTarget::BlockedStates,
+                NoteTarget::DependencyTypes,
+            ])
+        );
+        assert_eq!(targets("skip a level"), Some(vec![NoteTarget::Levels]));
+        assert_eq!(targets("Closest preset"), Some(vec![]));
     }
 
     #[tokio::test]

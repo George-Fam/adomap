@@ -15,6 +15,8 @@ import {
 import { projectNames } from '../../domain/projects';
 import type { Store } from '../../state/store';
 import { banner, button, field, h, select, uid } from '../shared/dom';
+import '../../styles/profile.css';
+import { noteKind, reviewTarget, sortNotes, summaryLine, unsetRows, type Target } from './detectionNotes';
 import * as edit from './profileEdit';
 
 /** Who saved the shared profile last, and when (Unix seconds). */
@@ -51,11 +53,16 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   /** The active project's overlay: the area path and WIQL filter are edited here, saved with the profile. */
   let overlay: ProjectOverlay = activeProject(store.get().snapshot?.settings)?.overlay ?? EMPTY_OVERLAY;
   let notes: DetectionNote[] = [];
+  /** The preset the last detection found closest, for the summary line. */
+  let closestPreset: string | null = null;
   let presets: Profile[] | null = null;
   let message: { kind: 'error' | 'info'; text: string } | null = null;
   let ioText = '';
   /** View state kept across re-renders: folded sections and whether categories show per type. */
-  const ui = { advanced: false, io: false, profiles: false, perType: false };
+  const ui = { advanced: false, io: false, profiles: false, perType: false, details: false };
+  /** Warnings of the detection notes opened with Review (by index), and the notes panel drawn. */
+  const openNotes = new Set<number>();
+  let notesPanel: HTMLElement | null = null;
   /** Saving over a profile other projects use: ask whether to change it for all or fork it. */
   let askShared = false;
   /** The draft was detected, picked from the presets or imported, not edited from the saved one. */
@@ -170,6 +177,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     const d = await store.detectProfile();
     if (d) {
       notes = d.notes;
+      closestPreset = (d.closest_preset as string | null | undefined) ?? null;
       apply(d.profile);
       fresh = true;
     }
@@ -183,7 +191,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
 
   /** Level names and order. Which type sits on which level is set in the types table. */
   function levelsSection(p: Profile): HTMLElement {
-    const sec = h('section', { class: 'group' }, h('h3', {}, 'Levels (top-down)'));
+    const sec = h('section', { class: 'group', 'data-section': 'levels' }, h('h3', {}, 'Levels (top-down)'));
     const list = h('div', { class: 'levels' });
     p.levels.forEach((lv, i) => {
       const name = h('input', { type: 'text', 'aria-label': `Name of level ${i + 1}` });
@@ -221,8 +229,13 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     return sec;
   }
 
-  function checkbox(label: string, checked: boolean, on: (v: boolean) => Profile): HTMLInputElement {
-    const cb = h('input', { type: 'checkbox', 'aria-label': label });
+  function checkbox(
+    label: string,
+    checked: boolean,
+    on: (v: boolean) => Profile,
+    column?: Target['column'],
+  ): HTMLInputElement {
+    const cb = h('input', { type: 'checkbox', 'aria-label': label, 'data-col': column });
     cb.checked = checked;
     cb.addEventListener('change', () => {
       apply(on(cb.checked));
@@ -268,15 +281,18 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
         h(
           'td',
           { class: 'c' },
-          checkbox(`${t.name} is an external dependency`, p.dependency_types.includes(t.name), (v) =>
-            edit.setDependencyType(P(), t.name, v),
+          checkbox(
+            `${t.name} is an external dependency`,
+            p.dependency_types.includes(t.name),
+            (v) => edit.setDependencyType(P(), t.name, v),
+            'external',
           ),
         ),
       );
     });
     return h(
       'section',
-      { class: 'group' },
+      { class: 'group', 'data-section': 'types' },
       h('h3', {}, 'Types'),
       h(
         'p',
@@ -356,7 +372,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     });
     return h(
       'section',
-      { class: 'group' },
+      { class: 'group', 'data-section': 'links' },
       h('h3', {}, 'Link types'),
       h('p', { class: 'hint' }, 'Reference names, as on the server.'),
       h('div', { class: 'kv' }, ...kvRow('Parent', parent)),
@@ -428,8 +444,11 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
           h(
             'td',
             { class: 'c' },
-            checkbox(`${row.name} means blocked`, p.blocked_states.includes(row.name), (v) =>
-              edit.setBlockedState(P(), row.name, v),
+            checkbox(
+              `${row.name} means blocked`,
+              p.blocked_states.includes(row.name),
+              (v) => edit.setBlockedState(P(), row.name, v),
+              'blocked',
             ),
           ),
         ),
@@ -448,7 +467,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     }
     return h(
       'section',
-      { class: 'group' },
+      { class: 'group', 'data-section': 'states' },
       h('h3', {}, 'States'),
       h(
         'p',
@@ -479,7 +498,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
 
   /** A folded section whose open state survives re-renders. */
   function fold(key: 'advanced' | 'io' | 'profiles', title: string, ...content: HTMLElement[]): HTMLElement {
-    const d = h('details', { class: 'group' }, h('summary', {}, title), ...content);
+    const d = h('details', { class: 'group', 'data-fold': key }, h('summary', {}, title), ...content);
     d.open = ui[key];
     d.addEventListener('toggle', () => (ui[key] = d.open));
     return d;
@@ -504,17 +523,19 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     const rows = optionalFields.flatMap(([key, label, example]) => {
       // Left empty on purpose: "Not used", and never filled from the server.
       const placeholder = (q: Profile) => (edit.isDeclined(q, key) ? 'Not used' : example);
-      const input = h('input', { type: 'text', autocomplete: 'off', placeholder: placeholder(p) });
+      const input = h('input', { type: 'text', autocomplete: 'off', placeholder: placeholder(p), 'data-field': key });
       input.value = p.fields[key] ?? '';
       input.addEventListener('input', () => {
         apply(edit.setField(P(), key, input.value));
         input.placeholder = placeholder(P());
       });
+      // Once the field is set (on leaving it), its "set by hand" row goes.
+      input.addEventListener('change', syncNotes);
       return kvRow(label, input);
     });
     return h(
       'section',
-      { class: 'group' },
+      { class: 'group', 'data-section': 'fields' },
       h('h3', {}, 'Fields'),
       h(
         'p',
@@ -731,6 +752,114 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     render();
   }
 
+  /**
+   * Scrolls to the part of the editor `t` names, opens the fold it is in, and marks it for a moment;
+   * a field or a checkbox column takes the focus. False when it is not on the page.
+   */
+  function jump(t: Target): boolean {
+    if (t.section === 'links' || t.section === 'fields') {
+      ui.advanced = true;
+      const fold = body.querySelector<HTMLDetailsElement>('details[data-fold="advanced"]');
+      if (fold) fold.open = true;
+    }
+    const section = body.querySelector<HTMLElement>(`[data-section="${t.section}"]`);
+    const input = t.field ? body.querySelector<HTMLElement>(`[data-field="${t.field}"]`) : null;
+    const mark = input ?? section;
+    if (!mark) return false;
+    mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    flash(mark);
+    const focus =
+      input ?? (t.column ? section?.querySelector<HTMLElement>(`input[data-col="${t.column}"]`) : null) ?? null;
+    if (t.column && section)
+      for (const c of section.querySelectorAll<HTMLElement>(`input[data-col="${t.column}"]`)) flash(c);
+    focus?.focus({ preventScroll: true });
+    return true;
+  }
+
+  function flash(el: HTMLElement): void {
+    el.classList.remove('pn-flash');
+    void el.offsetWidth;
+    el.classList.add('pn-flash');
+    el.addEventListener('animationend', () => el.classList.remove('pn-flash'), { once: true });
+  }
+
+  /** Redraws the notes panel after an edit that did not re-render the dialog. */
+  function syncNotes(): void {
+    if (!notesPanel || !draft) return;
+    const next = notesSection(draft);
+    notesPanel.replaceWith(next);
+    notesPanel = next;
+  }
+
+  /**
+   * The notes of "Detect process": a summary line, the warnings to check (each with Review), what
+   * is left to set by hand (each with Set, gone once set), and the other notes folded.
+   */
+  function notesSection(p: Profile): HTMLElement {
+    const sorted = sortNotes(notes);
+    const panel = h('section', { class: 'pn', 'aria-label': 'Detection' });
+    panel.append(
+      h(
+        'p',
+        { class: 'pn-summary' },
+        h('span', { class: 'pn-tick', 'aria-hidden': 'true' }, '✓'),
+        summaryLine(p, closestPreset),
+      ),
+    );
+    if (sorted.warnings.length > 0) {
+      const list = h('ul', { class: 'pn-list' });
+      sorted.warnings.forEach((n, i) => {
+        const target = reviewTarget(n);
+        const text = h('span', { class: 'pn-text', id: uid('pn') }, n.message);
+        const li = h('li', { class: 'pn-row pn-warn' }, text);
+        const opened = (): boolean => openNotes.has(i);
+        li.classList.toggle('open', opened());
+        // Review goes to the part of the profile the warning is about, and shows all of its text;
+        // when no part can be told, it only shows or hides the text.
+        const review = button('Review', () => {
+          if (target) openNotes.add(i);
+          else if (opened()) openNotes.delete(i);
+          else openNotes.add(i);
+          li.classList.toggle('open', opened());
+          if (!target) review.setAttribute('aria-expanded', String(opened()));
+          if (target && !jump(target)) review.title = 'That part of the profile is not shown.';
+        });
+        review.setAttribute('aria-describedby', text.id);
+        if (!target) review.setAttribute('aria-expanded', String(opened()));
+        li.append(review);
+        list.append(li);
+      });
+      panel.append(h('div', { class: 'pn-block' }, h('h3', {}, 'Check'), list));
+    }
+    const rows = unsetRows(p);
+    if (rows.length > 0) {
+      const list = h('ul', { class: 'pn-list' });
+      for (const r of rows) {
+        const text = h('span', { class: 'pn-text', id: uid('pn') }, r.label);
+        const set = button('Set', () => jump(r.target));
+        set.setAttribute('aria-describedby', text.id);
+        list.append(h('li', { class: 'pn-row pn-todo', 'data-row': r.id }, text, set));
+      }
+      panel.append(h('div', { class: 'pn-block' }, h('h3', {}, 'Not detected: set by hand'), list));
+    }
+    if (sorted.details.length > 0) {
+      const d = h(
+        'details',
+        { class: 'pn-details' },
+        h('summary', {}, `Detection details (${sorted.details.length})`),
+        h(
+          'ul',
+          {},
+          ...sorted.details.map((n) => h('li', { class: noteKind(n) === 'not_detected' ? 'pn-nd' : '' }, n.message)),
+        ),
+      );
+      d.open = ui.details;
+      d.addEventListener('toggle', () => (ui.details = d.open));
+      panel.append(d);
+    }
+    return panel;
+  }
+
   function editor(p: Profile): HTMLElement[] {
     const name = h('input', { type: 'text' });
     name.value = p.name;
@@ -866,7 +995,8 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     const err = store.get().error;
     if (err) kids.push(banner('error', err.message));
     if (message) kids.push(banner(message.kind, message.text));
-    for (const n of notes) kids.push(banner(n.severity === 'warning' ? 'warning' : 'info', n.message));
+    notesPanel = draft && notes.length > 0 ? notesSection(draft) : null;
+    kids.push(notesPanel);
     kids.push(...(draft ? editor(draft) : guide()));
     const profiles = profilesSection();
     if (profiles) kids.push(profiles);

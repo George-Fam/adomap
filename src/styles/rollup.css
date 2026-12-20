@@ -161,3 +161,16 @@
   margin: 1rem;
   color: var(--muted);
 }
+/* A group's header row folds the group: a click anywhere but on the title, or Enter / Space. */
+.ru-toggles {
+  cursor: pointer;
+}
+.ru-toggles:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.ru-toggles .ru-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}

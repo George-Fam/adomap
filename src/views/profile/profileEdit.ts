@@ -1,3 +1,4 @@
+import type { OptionalField } from '../../api/generated/OptionalField';
 import type { Profile } from '../../api/generated/Profile';
 import type { StateCategory } from '../../api/generated/StateCategory';
 import { isStr, strings, tidyDeclined, upgradeProfile } from '../../domain/profileUpgrade';
@@ -60,18 +61,7 @@ export function setDependencyType(p: Profile, type: string, on: boolean): Profil
 }
 
 /** Field map entries the user may leave empty (`null`). */
-export type OptionalField =
-  | 'priority'
-  | 'points'
-  | 'blocked_reason'
-  | 'external_owner'
-  | 'changed_date'
-  | 'state_change_date'
-  | 'activated_date'
-  | 'closed_date'
-  | 'target_date'
-  | 'backlog_rank'
-  | 'area_path';
+export type { OptionalField };
 
 export const OPTIONAL_FIELDS: readonly OptionalField[] = [
   'priority',

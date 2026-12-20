@@ -126,6 +126,11 @@ export function renderRollup(container: HTMLElement, ctx: ViewContext, actions: 
     onToggle?: () => void;
     dim?: boolean;
     note?: string;
+    /**
+     * A group's header: a click anywhere on the row (but on the title, which opens the item) and
+     * Enter or Space on the focused row fold or unfold it. `key` names the row to focus again.
+     */
+    rowToggles?: string;
   }
 
   const row = (o: RowOpts): HTMLElement => {
@@ -136,7 +141,23 @@ export function renderRollup(container: HTMLElement, ctx: ViewContext, actions: 
       if (o.item.id === selected) el.classList.add('ru-selected');
     }
     const name = h('div', { class: 'ru-name' });
-    if (o.expanded !== undefined && o.onToggle) {
+    const label = o.item ? `${o.item.title} #${o.item.id}` : o.title;
+    if (o.expanded !== undefined && o.onToggle && o.rowToggles !== undefined) {
+      // The row is the control: one tab stop, its state on the row. The arrow only shows it.
+      const onToggle = o.onToggle;
+      el.classList.add('ru-toggles');
+      el.tabIndex = 0;
+      el.dataset.toggle = o.rowToggles;
+      el.setAttribute('aria-expanded', String(o.expanded));
+      el.setAttribute('aria-label', `${o.expanded ? 'Collapse' : 'Expand'} ${label}`);
+      el.addEventListener('click', onToggle);
+      el.addEventListener('keydown', (e) => {
+        if (e.target !== el || (e.key !== 'Enter' && e.key !== ' ')) return;
+        e.preventDefault();
+        onToggle();
+      });
+      name.append(h('span', { class: 'ru-chev', 'aria-hidden': 'true' }, o.expanded ? '▾' : '▸'));
+    } else if (o.expanded !== undefined && o.onToggle) {
       const toggle = h('button', {
         type: 'button',
         class: 'ru-chev',
@@ -152,7 +173,12 @@ export function renderRollup(container: HTMLElement, ctx: ViewContext, actions: 
     if (o.item) {
       const it = o.item;
       const t = h('button', { type: 'button', class: 'ru-title', title: it.title }, it.title);
-      t.addEventListener('click', () => actions.select(it.id));
+      t.addEventListener('click', (e) => {
+        // On a group's row the title opens the item; the rest of the row folds it.
+        e.stopPropagation();
+        actions.select(it.id);
+      });
+      t.addEventListener('keydown', (e) => e.stopPropagation());
       name.append(t, h('span', { class: 'ru-id' }, `#${it.id}`), chip(it));
     } else {
       name.append(h('span', { class: 'ru-title-plain' }, o.title));
@@ -297,11 +323,13 @@ export function renderRollup(container: HTMLElement, ctx: ViewContext, actions: 
           expanded: open,
           dim: empty,
           note: empty ? (all.length === 0 ? '(no cards)' : '(no matching cards)') : undefined,
+          rowToggles: key,
           onToggle: () => {
-            // `open` means not in collapsedGroups: collapsing adds the key, expanding removes it.
+            // `open` is "not in collapsedGroups": folding adds the key, unfolding removes it.
             if (open) collapsedGroups.add(key);
             else collapsedGroups.delete(key);
             render();
+            list.querySelector<HTMLElement>(`[data-toggle="${key}"]`)?.focus({ preventScroll: true });
           },
         }),
       );
