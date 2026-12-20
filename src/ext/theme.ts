@@ -71,10 +71,16 @@ export function browserThemeEnv(): ThemeEnv {
  */
 export function followHostTheme(env: ThemeEnv, userTheme: () => Theme): () => void {
   function sync(): void {
-    if (userTheme() !== 'system') return;
+    if (userTheme() !== 'system') {
+      delete env.root.dataset.host;
+      return;
+    }
     const derived = themeFromColor(env.backgroundColor());
     // Writing the same value again would only wake the observer: skip it.
     if (derived && env.root.dataset.theme !== derived) env.root.dataset.theme = derived;
+    // Set `data-host='ado'` while following a detected host theme so `src/styles/index.css` applies its tokens.
+    if (derived) env.root.dataset.host = 'ado';
+    else delete env.root.dataset.host;
   }
   // `themeApplied` is dispatched by the SDK after it has written the new variables.
   const offs = [env.on('themeChanged', sync), env.on('themeApplied', sync), env.observeTheme(sync)];
