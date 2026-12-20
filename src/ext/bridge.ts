@@ -1,12 +1,8 @@
 import { appError, errorText, isAppError } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
-import type { Detection } from '../api/generated/Detection';
-import type { HistoryResult } from '../api/generated/HistoryResult';
 import type { Profile } from '../api/generated/Profile';
-import type { ProfileFill } from '../api/generated/ProfileFill';
-import type { ProjectInfo } from '../api/generated/ProjectInfo';
+import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
 import type { Snapshot } from '../api/generated/Snapshot';
-import type { TeamInfo } from '../api/generated/TeamInfo';
 import { redact } from './safety';
 
 /** Called by the bridge before each request; returns a fresh host token. */
@@ -25,6 +21,12 @@ export interface WasmBridge {
    * format version, at least one level). Returns nothing; throws a JSON string of `AppError`.
    */
   validate_profile(profile_json: string): void;
+  /**
+   * A profile as the extension stored it (any version), read by the core as `adomap-cli` reads it
+   * (`extension_data::upgrade_profile`): serde defaults filled, a format-1 profile upgraded, then
+   * checked. `StoredProfileRead` JSON, or `null` if it is no valid profile.
+   */
+  read_stored_profile(profile_json: string): string;
   /**
    * Checks a `HistoryRequest` (JSON) as `fetch_history` does (`domain::history::plan`), without
    * fetching. Returns nothing; throws a JSON string of `AppError`.
@@ -81,124 +83,41 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const arrays = (v: Obj, keys: string[]) => keys.every((k) => Array.isArray(v[k]));
 
-/** Minimal shape check of a `Profile`: the fields the page walks first. */
-export function isProfile(v: unknown): v is Profile {
-  return isObj(v) && typeof v.name === 'string' && arrays(v, ['levels', 'types']) && isObj(v.links) && isObj(v.fields);
+/** A stored profile as the core reads it: `overlay` holds a format-1 profile's WIQL filter, else null. */
+export interface StoredProfileRead {
+  profile: Profile;
+  overlay: ProjectOverlay | null;
 }
-
-const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
-/** Absent (a serde default on the desktop) or a list of strings. */
-const optStrings = (v: Obj, k: string) => v[k] === undefined || isStrings(v[k]);
-const optString = (v: Obj, k: string) => v[k] === undefined || typeof v[k] === 'string';
 
 /**
- * A profile from a shared document (written by any user, any version): the field types the
- * page relies on are checked, and fields the desktop defaults when absent get that default.
- * Extra fields (a format-1 `wiql_filter`) are kept. Null if it is not a profile.
+ * A profile from a shared document (written by any user, any version), through the bridge
+ * (`read_stored_profile`): the core fills its serde defaults and upgrades it, so no field list is
+ * kept here. Null if it is not a valid profile.
  */
-export function sharedProfile(v: unknown): Profile | null {
-  if (!isObj(v) || !isProfile(v) || typeof v.format !== 'number' || !isObj(v.origin)) return null;
-  const o = v as unknown as Obj;
-  const lists = ['hidden_types', 'hidden_states', 'blocked_states', 'dependency_types', 'declined_fields'];
-  if (!optString(o, 'id') || !optString(o, 'process_template_id') || !lists.every((k) => optStrings(o, k))) return null;
-  const levelsOk = v.levels.every((l) => isObj(l) && typeof l.name === 'string' && isStrings(l.types));
-  const typesOk = v.types.every(
-    (t) =>
-      isObj(t) &&
-      typeof t.name === 'string' &&
-      optString(t as unknown as Obj, 'color') &&
-      Array.isArray(t.states) &&
-      t.states.every((s) => isObj(s) && typeof s.name === 'string' && optString(s as unknown as Obj, 'color')),
-  );
-  const links = v.links as unknown as Obj;
-  const linksOk =
-    typeof links.parent === 'string' &&
-    (links.dependencies === undefined ||
-      (Array.isArray(links.dependencies) &&
-        links.dependencies.every((d) => isObj(d) && strings(d, ['forward', 'reverse']))));
-  const fieldsOk = Object.values(v.fields).every((f) => f === null || typeof f === 'string');
-  if (!levelsOk || !typesOk || !linksOk || !fieldsOk) return null;
-  return {
-    ...v,
-    id: v.id ?? '',
-    types: v.types.map((t) => ({
-      ...t,
-      color: t.color ?? '',
-      states: t.states.map((s) => ({ ...s, color: s.color ?? '' })),
-    })),
-    links: { ...v.links, dependencies: v.links.dependencies ?? [] },
-    // Added in 0.5 and 0.7: a profile shared by an older version has none.
-    fields: {
-      ...v.fields,
-      activated_date: v.fields.activated_date ?? null,
-      blocked_flag: v.fields.blocked_flag ?? null,
-    },
-    process_template_id: v.process_template_id ?? '',
-    hidden_types: v.hidden_types ?? [],
-    hidden_states: v.hidden_states ?? [],
-    blocked_states: v.blocked_states ?? [],
-    dependency_types: v.dependency_types ?? [],
-    // Added in 0.5: none in a profile shared by an older version. Repeats are dropped.
-    declined_fields: [...new Set(v.declined_fields ?? [])],
-  };
+export function readStoredProfile(
+  bridge: Pick<WasmBridge, 'read_stored_profile'>,
+  raw: unknown,
+): StoredProfileRead | null {
+  try {
+    return JSON.parse(bridge.read_stored_profile(JSON.stringify(raw ?? null))) as StoredProfileRead | null;
+  } catch {
+    return null;
+  }
 }
 
-export function isDetection(v: unknown): v is Detection {
-  return isObj(v) && isProfile(v.profile) && Array.isArray(v.notes);
-}
-
+/** Minimal shape check of a cached `Snapshot` (IndexedDB, written by any version): its lists. */
 export function isSnapshot(v: unknown): v is Snapshot {
   return isObj(v) && arrays(v, ['items', 'dependencies', 'iterations', 'warnings']);
 }
 
-/** Minimal shape check of a `HistoryResult`: its lists, and each snapshot's. */
-export function isHistoryResult(v: unknown): v is HistoryResult {
-  return (
-    isObj(v) &&
-    arrays(v, ['snapshots', 'future', 'warnings']) &&
-    (v.snapshots as unknown[]).every(
-      (s) => isObj(s) && typeof s.instant === 'string' && arrays(s, ['items', 'predecessors', 'dependencies']),
-    )
-  );
-}
-
-export function isProfileFill(v: unknown): v is ProfileFill {
-  return (
-    isObj(v) &&
-    (v.profile === null || isProfile(v.profile)) &&
-    (v.notice === null || typeof v.notice === 'string') &&
-    (v.fields === null || isStrings(v.fields))
-  );
-}
-
-export function isProfileList(v: unknown): v is Profile[] {
-  return Array.isArray(v) && v.every(isProfile);
-}
-
-const strings = (v: Obj, keys: string[]) => keys.every((k) => typeof v[k] === 'string');
-
-export function isProjectList(v: unknown): v is ProjectInfo[] {
-  return (
-    Array.isArray(v) && v.every((p) => isObj(p) && strings(p, ['id', 'name', 'process_template_id', 'process_name']))
-  );
-}
-
-export function isTeamList(v: unknown): v is TeamInfo[] {
-  return (
-    Array.isArray(v) && v.every((t) => isObj(t) && strings(t, ['id', 'name']) && typeof t.is_default === 'boolean')
-  );
-}
-
-/** Parses and checks a JSON string the bridge returned. A malformed answer is a fixed `unexpected` error. */
-export function parseBridgeJson<T>(json: string, check: (v: unknown) => v is T, what: string): T {
-  let v: unknown;
+/**
+ * Parses a JSON string the bridge returned: the types of `src/api/generated/`, from the same
+ * build, so they are not checked again. Unreadable JSON is a fixed `unexpected` error.
+ */
+export function parseBridgeJson<T>(json: string, what: string): T {
   try {
-    v = JSON.parse(json);
+    return JSON.parse(json) as T;
   } catch {
-    v = undefined;
-  }
-  if (!check(v)) {
     throw appError('unexpected', `The wasm bridge returned an unreadable ${what}.`);
   }
-  return v;
 }

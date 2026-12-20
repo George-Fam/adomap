@@ -6,6 +6,7 @@ import type { HistoryRequest } from '../api/generated/HistoryRequest';
 import type { HistoryResult } from '../api/generated/HistoryResult';
 import type { HistorySnapshot } from '../api/generated/HistorySnapshot';
 import type { Profile } from '../api/generated/Profile';
+import type { ProfileFill } from '../api/generated/ProfileFill';
 import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
 import type { Refreshed } from '../api/generated/Refreshed';
@@ -14,19 +15,7 @@ import type { TeamInfo } from '../api/generated/TeamInfo';
 import type { SettingsForm } from '../api/generated/SettingsForm';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { Theme } from '../api/generated/Theme';
-import {
-  bridgeError,
-  isDetection,
-  isHistoryResult,
-  isProfileFill,
-  isProfileList,
-  isProjectList,
-  isSnapshot,
-  isTeamList,
-  parseBridgeJson,
-  type GetToken,
-  type WasmBridge,
-} from './bridge';
+import { bridgeError, isSnapshot, parseBridgeJson, readStoredProfile, type GetToken, type WasmBridge } from './bridge';
 import {
   createProfileStore,
   type CollectionDefaults,
@@ -240,6 +229,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     { id: host.projectId, name: host.projectName },
     projectProcess,
     () => ({ saved_by: host.userName, saved_at: Math.floor(now() / 1000) }),
+    (raw) => readStoredProfile(bridge, raw),
     deps.readOnly ?? false,
   );
   const getToken: GetToken = () => sdk.getAccessToken();
@@ -411,9 +401,8 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     try {
       const known = JSON.stringify(fieldLists.get(key) ?? null);
       const p = JSON.stringify(profile);
-      const fill = await bridgeCall(
+      const fill = await bridgeCall<ProfileFill>(
         () => bridge.fill_profile_fields(s, p, known, getToken),
-        isProfileFill,
         'profile fill',
       );
       if (fill.fields) fieldLists.set(key, fill.fields);
@@ -425,14 +414,14 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     }
   }
 
-  async function bridgeCall<T>(fn: () => Promise<string>, check: (v: unknown) => v is T, what: string): Promise<T> {
+  async function bridgeCall<T>(fn: () => Promise<string>, what: string): Promise<T> {
     let json: string;
     try {
       json = await fn();
     } catch (e) {
       throw bridgeError(e);
     }
-    return parseBridgeJson(json, check, what);
+    return parseBridgeJson<T>(json, what);
   }
 
   /** A host service, or undefined if it is missing, fails or does not answer in time. */
@@ -467,7 +456,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       const s = JSON.stringify(settings());
       const { profile, notice } = await fillProfile(stored, s);
       const p = JSON.stringify(profile);
-      const snap = await bridgeCall(() => bridge.fetch_snapshot(s, p, getToken), isSnapshot, 'snapshot');
+      const snap = await bridgeCall<Snapshot>(() => bridge.fetch_snapshot(s, p, getToken), 'snapshot');
       data = snap;
       fetchedAt = Math.floor(now() / 1000);
       cached = false;
@@ -519,7 +508,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       let fetched: HistoryResult = { snapshots: [], future: [], warnings: [] };
       if (missing.length) {
         const r = JSON.stringify({ ...request, instants: missing });
-        fetched = await bridgeCall(() => bridge.fetch_history(s, p, r, getToken), isHistoryResult, 'history');
+        fetched = await bridgeCall<HistoryResult>(() => bridge.fetch_history(s, p, r, getToken), 'history');
         // Kept under the scope they were drawn with, also if the page switched scope meanwhile.
         for (const snap of fetched.snapshots) if (snap.past) past.set(key(snap.instant), snap);
         // "Now" is never kept: only what `past` says will not change.
@@ -573,7 +562,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
 
     async detectProfile(): Promise<Detection> {
       const s = JSON.stringify(settings());
-      return bridgeCall(() => bridge.detect_profile(s, getToken), isDetection, 'detection');
+      return bridgeCall<Detection>(() => bridge.detect_profile(s, getToken), 'detection');
     },
 
     async saveProfile(profile: Profile, overlay?: ProjectOverlay | null, projectId?: string | null) {
@@ -599,17 +588,17 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     },
 
     async listPresets(): Promise<Profile[]> {
-      return bridgeCall(async () => bridge.list_presets(), isProfileList, 'preset list');
+      return bridgeCall<Profile[]>(async () => bridge.list_presets(), 'preset list');
     },
 
     async listProjects(): Promise<ProjectInfo[]> {
       const s = JSON.stringify(settings());
-      return bridgeCall(() => bridge.list_projects(s, getToken), isProjectList, 'project list');
+      return bridgeCall<ProjectInfo[]>(() => bridge.list_projects(s, getToken), 'project list');
     },
 
     async listTeams(projectId: string): Promise<TeamInfo[]> {
       const s = JSON.stringify(settings());
-      return bridgeCall(() => bridge.list_teams(s, projectId, getToken), isTeamList, 'team list');
+      return bridgeCall<TeamInfo[]>(() => bridge.list_teams(s, projectId, getToken), 'team list');
     },
 
     async revealTrace(): Promise<null> {

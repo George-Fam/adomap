@@ -7,6 +7,7 @@ import init, {
   list_presets,
   list_projects,
   list_teams,
+  read_stored_profile,
   validate_profile,
 } from 'adomap-wasm-pkg/adomap_wasm.js';
 import wasmUrl from 'adomap-wasm-pkg/adomap_wasm_bg.wasm?url';
@@ -26,6 +27,7 @@ export async function loadBridge(): Promise<WasmBridge> {
   return {
     list_presets,
     validate_profile,
+    read_stored_profile,
     check_history_request,
     detect_profile,
     fetch_snapshot,

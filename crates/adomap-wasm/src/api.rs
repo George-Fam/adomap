@@ -1,15 +1,18 @@
 //! The entry points behind the `wasm-bindgen` exports, independent of the browser: JSON in,
 //! JSON out, errors as the JSON of an `AppError`. Each calls the same core function as the
 //! desktop app (`discovery::detect`, `discovery::list_projects`, `discovery::list_teams`,
-//! `fetch::fetch_teams`, `history::fetch_history`, `presets::builtin`, `profile_rules`).
-use adomap_core::azure_devops::{discovery, fetch, history};
+//! `fetch::fetch_teams`, `history::fetch_history`, `presets::builtin`, `profile_rules`,
+//! `extension_data::upgrade_profile`).
+use adomap_core::azure_devops::{discovery, extension_data, fetch, history};
 use std::collections::BTreeSet;
 
 use adomap_core::domain::dto::ProfileFill;
 use adomap_core::domain::error::{AppError, ErrorCode};
 use adomap_core::domain::history::{plan, HistoryRequest};
 use adomap_core::domain::profile::Profile;
-use adomap_core::domain::profile_rules::{fill_new_fields, filled_notice, needs_new_fields};
+use adomap_core::domain::profile_rules::{
+    fill_new_fields, filled_notice, needs_new_fields, tidy_declined,
+};
 use adomap_core::domain::settings::{ProjectOverlay, Settings, Target};
 use adomap_core::presets;
 use serde::de::DeserializeOwned;
@@ -74,6 +77,26 @@ pub fn validate_profile(profile_json: &str) -> Result<(), String> {
     parse::<Profile>(profile_json, "The profile is not valid")
         .and_then(|p| p.validate())
         .map_err(|e| error_json(&e))
+}
+
+/// A profile as the extension stored it (any version), read as `adomap-cli` reads it
+/// (`extension_data::upgrade_profile`): serde defaults filled, a format-1 profile upgraded, then
+/// checked (`Profile::validate`, the id aside); `declined_fields` tidied as a save does
+/// (`tidy_declined`). Returns `{ "profile": Profile, "overlay":
+/// ProjectOverlay | null }`, the overlay holding a format-1 profile's WIQL filter, or `null` if it
+/// is no valid profile.
+pub fn read_stored_profile(profile_json: &str) -> String {
+    let read = serde_json::from_str::<serde_json::Value>(profile_json)
+        .ok()
+        .and_then(|v| extension_data::upgrade_profile(&v));
+    match read {
+        Some((mut profile, overlay)) => {
+            tidy_declined(&mut profile);
+            to_json(&serde_json::json!({ "profile": profile, "overlay": overlay }))
+                .unwrap_or_else(|_| "null".to_string())
+        }
+        None => "null".to_string(),
+    }
 }
 
 /// Checks a history request as `fetch_history` does (`domain::history::plan`: at most

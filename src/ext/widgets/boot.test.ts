@@ -31,7 +31,7 @@ function frame(shared: { cache: ReturnType<typeof memoryCacheStorage>; store: Re
       readOnly: true,
       team: 'Team A',
     });
-  const lock = createSharedLock({ store: shared.store, channel: null, pollMs: 1 });
+  const lock = createSharedLock({ locks: null, store: shared.store, channel: null, pollMs: 1 });
   return {
     ...fake,
     seen,

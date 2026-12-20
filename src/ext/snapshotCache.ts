@@ -1,5 +1,6 @@
 import type { HistorySnapshot } from '../api/generated/HistorySnapshot';
 import type { Snapshot } from '../api/generated/Snapshot';
+import { done, openDb, wrap } from './idb';
 
 /** A cached snapshot older than this is shown at once, then refreshed in the background. */
 export const CACHE_FRESH_SECS = 15 * 60;
@@ -227,43 +228,17 @@ export function memoryCacheStorage(): CacheStorage & {
   };
 }
 
-function wrap<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('indexeddb'));
-  });
-}
-
-function done(tx: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('indexeddb'));
-    tx.onabort = () => reject(tx.error ?? new Error('indexeddb'));
-  });
-}
-
 /**
  * The IndexedDB storage: `entries` holds the full entries, `meta` the small records the LRU
  * and scope rules read without loading the snapshots. Null when IndexedDB is missing.
  */
 export function indexedDbStorage(factory: IDBFactory | undefined = globalThis.indexedDB): CacheStorage | null {
-  if (!factory) return null;
-  let opened: Promise<IDBDatabase> | null = null;
-  const db = (): Promise<IDBDatabase> =>
-    (opened ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const req = factory.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = () => {
-        req.result.createObjectStore(ENTRIES, { keyPath: 'key' });
-        req.result.createObjectStore(META, { keyPath: 'key' });
-        req.result.createObjectStore(HISTORY, { keyPath: 'key' });
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error ?? new Error('indexeddb'));
-      req.onblocked = () => reject(new Error('indexeddb blocked'));
-    }).catch((e) => {
-      opened = null;
-      throw e;
-    }));
+  const db = openDb(factory, DB_NAME, DB_VERSION, (d) => {
+    d.createObjectStore(ENTRIES, { keyPath: 'key' });
+    d.createObjectStore(META, { keyPath: 'key' });
+    d.createObjectStore(HISTORY, { keyPath: 'key' });
+  });
+  if (!db) return null;
   return {
     async get(key) {
       const d = await db();

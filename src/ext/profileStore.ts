@@ -5,9 +5,9 @@ import type { ProfileSource } from '../api/generated/ProfileSource';
 import type { ProfileSummary } from '../api/generated/ProfileSummary';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
 import { adoptProfiles, checkDelete, fillDefaults, isInUse, prepareSave, resolveProfile } from '../domain/profileRules';
-import { str, strings, tidyDeclined, upgradeProfile } from '../domain/profileUpgrade';
+import { str, strings, tidyDeclined } from '../domain/profileUpgrade';
 import { EMPTY_OVERLAY } from '../domain/settings';
-import { sharedProfile } from './bridge';
+import type { StoredProfileRead } from './bridge';
 import { redact, withTimeout } from './safety';
 import { SERVICE, type ExtDocument, type ExtSdk, type IExtensionDataManager, type IExtensionDataService } from './sdk';
 
@@ -26,8 +26,8 @@ import { SERVICE, type ExtDocument, type ExtSdk, type IExtensionDataManager, typ
  * delete, are the core's (`domain::profile_rules`), mirrored in `src/domain/profileRules.ts`.
  *
  * Before #83 each project had one document in `LEGACY_COLLECTION` holding its profile and
- * overlay. On a project's first load in the new layout, that document is moved (`migrate`);
- * the old document is kept as it was, never written or deleted.
+ * overlay. It is used as it is until the project's first profile save in the new layout moves
+ * it (`save`); the old document is kept as it was, never written or deleted.
  */
 export const LEGACY_COLLECTION = 'adomap-profiles';
 export const PROFILES_COLLECTION = 'adomap-process-profiles';
@@ -182,18 +182,6 @@ function overlayOf(v: unknown): ProjectOverlay {
   };
 }
 
-/**
- * The stored profile and overlay in the current shape: a format-1 profile's WIQL filter becomes
- * the overlay (`upgradeProfile`).
- */
-function upgrade(profile: Profile, overlay: unknown): { profile: Profile; overlay: ProjectOverlay } {
-  const { profile: current, wiqlFilter } = upgradeProfile(profile);
-  return {
-    profile: current,
-    overlay: wiqlFilter === null ? overlayOf(overlay) : { ...EMPTY_OVERLAY, wiql_filter: wiqlFilter },
-  };
-}
-
 function metaOf(doc: ExtDocument | null): ProfileMeta | null {
   return doc && typeof doc.saved_by === 'string' && typeof doc.saved_at === 'number'
     ? { saved_by: doc.saved_by, saved_at: doc.saved_at }
@@ -260,18 +248,20 @@ interface Entry<T> {
  * collection defaults and a project's document are merged instead: re-read, the change applied
  * again, written again.
  *
- * Loading writes only to set up the host project: its first load moves its legacy document,
- * or creates its project document so other projects count it; a changed process template id is
- * recorded. Those writes are best effort, except that a failed move keeps the legacy profile in
- * use, with a warning.
+ * Loading writes no profile and no defaults. A legacy document not moved yet is used as it is,
+ * and a pinned profile adopts the project's process in memory only (`adoptPinned`): the next save
+ * writes what the page shows. Loading writes only the host project's own document, best effort:
+ * created when missing, its process template id updated when it changed. The project documents
+ * are the list of the projects that use adomap, which other users' pages count ("shared with N
+ * other projects"), so a project must be on it once it uses a shared profile, saved or not.
  *
  * The data manager is created per operation with a fresh token, so no token outlives a call.
  * `processOf` gives the host project's process template id ('' when unknown); it must not reject.
- * `stamp` gives who saves now and when, written next to each document.
+ * `stamp` gives who saves now and when, written next to each document. `readProfile` reads the
+ * profile of a document in the current shape (`readStoredProfile`, the core's reading through the
+ * wasm bridge); null if it is not a valid profile.
  *
- * `readOnly` (the dashboard widgets): the documents are only read. A load sets nothing up: a
- * legacy document not moved yet is used as it is, a project without its document resolves through
- * the defaults, a pinned profile is not adopted; and every write or delete is refused.
+ * `readOnly` (the dashboard widgets): every write or delete is refused.
  */
 export function createProfileStore(
   sdk: ExtSdk,
@@ -279,6 +269,7 @@ export function createProfileStore(
   host: HostProject,
   processOf: () => Promise<string>,
   stamp: () => ProfileMeta,
+  readProfile: (raw: unknown) => StoredProfileRead | null,
   readOnly = false,
 ) {
   const legacyId = profileDocumentId(host.id);
@@ -291,6 +282,8 @@ export function createProfileStore(
   let hostProcess = '';
   /** The legacy profile, used while it could not be moved. Its id is empty: a save makes it new. */
   let fallback: StoredProfile | null = null;
+  /** The process default the pinned profile adopted (`adoptPinned`): shown, and written by the next defaults write. */
+  let adoptedDefault: { template: string; id: string } | null = null;
   let warnings: string[] = [];
   /** False until a load succeeded: a save must not write over documents never seen. */
   let loaded = false;
@@ -394,6 +387,17 @@ export function createProfileStore(
     return { format: 1, ...p, ...by, ...extra, id: p.id };
   }
 
+  /** `d` with `adoptedDefault`, while its process names no saved default. */
+  function withAdopted(d: CollectionDefaults, reread = false): CollectionDefaults {
+    const a = adoptedDefault;
+    const cur = a ? d.process_defaults[a.template] : undefined;
+    if (!a || (cur && saved(reread)(cur))) return d;
+    return { ...d, process_defaults: { ...d.process_defaults, [a.template]: a.id } };
+  }
+
+  /** The defaults the page shows and decides on: as read, with `adoptedDefault`. */
+  const effective = (): CollectionDefaults => withAdopted(defaults.value);
+
   async function writeDefaults(
     build: (d: CollectionDefaults, reread: boolean) => CollectionDefaults | null,
     by: ProfileMeta,
@@ -405,10 +409,13 @@ export function createProfileStore(
       defaults,
       defaultsOf,
       (cur, reread) => {
-        const next = build(cur ?? defaultsOf(null), reread);
+        const base = cur ?? defaultsOf(null);
+        const adopted = withAdopted(base, reread);
+        const next = build(adopted, reread) ?? (adopted === base ? null : adopted);
         return next ? settingsDoc(next, by) : null;
       },
     );
+    adoptedDefault = null;
   }
 
   /** The host project in `projs`; while the legacy profile is used, its overlay. */
@@ -449,16 +456,12 @@ export function createProfileStore(
 
   /** A shared profile document as the page keeps it; null if it is not a profile. */
   function profileEntry(d: ExtDocument, id: string): Entry<{ profile: Profile; meta: ProfileMeta | null }> | null {
-    const p = sharedProfile(d.profile);
-    return p ? { value: { profile: { ...upgrade(p, null).profile, id }, meta: metaOf(d) }, etag: d.__etag } : null;
+    const stored = readProfile(d.profile);
+    return stored ? { value: { profile: { ...stored.profile, id }, meta: metaOf(d) }, etag: d.__etag } : null;
   }
 
-  /**
-   * Creates a profile document; a new id is taken if another session took this one meanwhile.
-   * `reuse`: if the document that took the id holds the same profile, it is used instead (two
-   * pages moving the same legacy profile at once).
-   */
-  async function createProfile(profile: Profile, meta: ProfileMeta, fresh: boolean, reuse = false): Promise<Profile> {
+  /** Creates a profile document; a new id is taken if another session took this one meanwhile. */
+  async function createProfile(profile: Profile, meta: ProfileMeta, fresh: boolean): Promise<Profile> {
     let p = profile;
     const taken = new Set(profiles.keys());
     for (let attempt = 1; ; attempt++) {
@@ -473,59 +476,10 @@ export function createProfileStore(
         return p;
       } catch (e) {
         if (!fresh || attempt >= MERGE_ATTEMPTS || !isConflict(e)) throw e;
-        if (reuse) {
-          const doc = await read('The shared profile', PROFILES_COLLECTION, p.id);
-          const there = doc ? profileEntry(doc, p.id) : null;
-          if (there && sameProfile(there.value.profile, p)) {
-            profiles.set(p.id, there);
-            return there.value.profile;
-          }
-        }
         taken.add(p.id);
         p = { ...p, id: newProfileId(p.name, taken) };
       }
     }
-  }
-
-  /**
-   * Moves the legacy document of the host project: its profile (or an identical saved one) is
-   * shared, becomes its process's default and the collection default where they name none, and
-   * is pinned on the project only if the project would not resolve to it anyway. The project
-   * document is written last, so a move cut short runs again on the next load, and reuses the
-   * profile it already wrote.
-   */
-  async function migrate(doc: ExtDocument, raw: Profile): Promise<void> {
-    const { profile: p0, overlay } = upgrade(raw, doc.overlay);
-    const meta = metaOf(doc) ?? stamp();
-    const template = (p0.process_template_id || hostProcess).trim().toLowerCase();
-    const candidate: Profile = { ...p0, id: '', process_template_id: template };
-    let id = [...profiles].find(([, e]) => sameProfile(e.value.profile, candidate))?.[0];
-    if (!id) {
-      const made = await createProfile(
-        { ...candidate, id: newProfileId(candidate.name, profiles.keys()) },
-        meta,
-        true,
-        true,
-      );
-      id = made.id;
-    }
-    const profileId = id;
-    await writeDefaults((d, reread) => fill(d, profileId, template, reread), stamp());
-    await writeProject(
-      (cur) => {
-        // Another session moved it meanwhile: keep theirs.
-        if (cur) return null;
-        // Unpinned only if the project resolves to it for sure: its process is known (else a
-        // later process default could displace it), and a default this page does not know (made
-        // since it loaded) counts as saved.
-        const follows = hostProcess
-          ? resolveProfile(defaults.value, { profile_id: null, process_template_id: hostProcess }, () => true)
-          : null;
-        return { ...hostState(), profile_id: follows?.profileId === profileId ? null : profileId, overlay };
-      },
-      stamp(),
-      { migrated_from: LEGACY_COLLECTION },
-    );
   }
 
   const projectsOf = (docs: ExtDocument[]) =>
@@ -571,8 +525,9 @@ export function createProfileStore(
   }
 
   /**
-   * Reads the shared documents and sets up the host project. The legacy profile in use and the
-   * warnings are replaced only once the documents were read: a failed reload keeps them.
+   * Reads the shared documents, and puts the host project on the project list (see above). The
+   * legacy profile in use and the warnings are replaced only once the documents were read: a
+   * failed reload keeps them.
    */
   async function load(): Promise<void> {
     loaded = false;
@@ -580,26 +535,16 @@ export function createProfileStore(
     const notes = unreadable;
     let legacyInUse: StoredProfile | null = null;
     hostProcess = process.trim().toLowerCase();
-    const now = stamp();
 
     const mine = projects.get(host.id);
     if (!mine) {
       const legacy = await read('The shared profile of this project', LEGACY_COLLECTION, legacyId);
-      const legacyProfile = legacy ? sharedProfile(legacy.profile) : null;
-      if (legacy && legacyProfile && readOnly) {
-        // Moved by the next hub load; used as it is until then.
-        const { profile, overlay } = upgrade(legacyProfile, legacy.overlay);
-        legacyInUse = { profile: { ...profile, id: '' }, overlay, meta: metaOf(legacy) };
-      } else if (legacy && legacyProfile) {
-        try {
-          await migrate(legacy, legacyProfile);
-        } catch (e) {
-          const { profile, overlay } = upgrade(legacyProfile, legacy.overlay);
-          legacyInUse = { profile: { ...profile, id: '' }, overlay, meta: metaOf(legacy) };
-          notes.push(
-            `The profile of this project could not be moved to the shared profiles, so it is used as it was. ${failure('It', 'moved', e).message}`,
-          );
-        }
+      const old = legacy ? readProfile(legacy.profile) : null;
+      if (legacy && old) {
+        // Moved by the first save (`save`); used as it is until then. A format-1 profile's WIQL
+        // filter is the overlay.
+        const overlay = old.overlay ?? overlayOf(legacy.overlay);
+        legacyInUse = { profile: { ...old.profile, id: '' }, overlay, meta: metaOf(legacy) };
       } else {
         if (legacy) {
           notes.push(
@@ -607,66 +552,38 @@ export function createProfileStore(
           );
         }
         // So that other projects count this one. Best effort: the page works without it.
-        if (!readOnly) await writeProject((cur) => (cur ? null : hostState()), now).catch(() => undefined);
+        if (!readOnly) await writeProject((cur) => (cur ? null : hostState()), stamp()).catch(() => undefined);
       }
     } else if (!readOnly && hostProcess && mine.value.process_template_id !== hostProcess) {
-      await writeProject((cur) => (cur ? { ...cur, process_template_id: hostProcess } : null), now).catch(
+      await writeProject((cur) => (cur ? { ...cur, process_template_id: hostProcess } : null), stamp()).catch(
         () => undefined,
       );
     }
     fallback = legacyInUse;
     warnings = notes;
-    if (!fallback && !readOnly) await adoptPinned(now).catch(() => undefined);
+    adoptedDefault = null;
+    if (!fallback) adoptPinned();
     loaded = true;
   }
 
   /**
-   * As `adopt_pinned_profiles` on the desktop: a profile pinned on the host project while its
-   * process was unknown has no process template id, so it never became that process's default.
-   * Once the process is known, the profile takes it, and becomes the process's default if the
-   * process has none. The profile document is re-read and the change re-applied after a
-   * concurrent change; if someone else gave it a process meanwhile, it is left as it is.
+   * As `adopt_pinned_profiles` on the desktop, in this page's copy only: a profile pinned on the
+   * host project while its process was unknown has no process template id, so it never became
+   * that process's default. Once the process is known, the profile takes it, and becomes the
+   * process's default if the process has none. Written by the next save of the profile or of the
+   * defaults, never by a load.
    */
-  async function adoptPinned(by: ProfileMeta): Promise<void> {
+  function adoptPinned(): void {
     const project = hostState();
     const id = project.profile_id;
     const entry = id ? profiles.get(id) : undefined;
     if (!id || !entry) return;
-    const before = entry.value.profile;
-    const adoption = (d: CollectionDefaults, reread: boolean) =>
-      adoptProfiles(d, [project], [before], [], saved(reread));
-    const template = adoption(defaults.value, false).adopted.find((a) => a.id === id)?.process_template_id;
-    if (!template) return;
-    type Value = { profile: Profile; meta: ProfileMeta | null } | null;
-    let adopted = false;
-    const written = await merge<Value>(
-      'The shared profile',
-      PROFILES_COLLECTION,
-      id,
-      entry,
-      (d) => (d ? (profileEntry(d, id)?.value ?? null) : null),
-      // Who saved it last stays: opening the hub is not an edit.
-      (cur) => {
-        adopted = !!cur && !cur.profile.process_template_id;
-        return cur && adopted
-          ? { id, format: 2, profile: { ...cur.profile, process_template_id: template }, ...(cur.meta ?? {}) }
-          : null;
-      },
-    );
-    const value = written.value;
-    if (!value) {
-      // Deleted meanwhile.
-      profiles.delete(id);
-      return;
-    }
-    profiles.set(id, { value, etag: written.etag });
-    if (!adopted) return;
-    await writeDefaults((d, reread) => {
-      const { processDefaults } = adoption(d, reread);
-      return processDefaults[template] === d.process_defaults[template]
-        ? null
-        : { ...d, process_defaults: processDefaults };
-    }, by);
+    const { processDefaults, adopted } = adoptProfiles(defaults.value, [project], [entry.value.profile], [], exists);
+    const profile = adopted.find((a) => a.id === id);
+    if (!profile) return;
+    profiles.set(id, { ...entry, value: { ...entry.value, profile } });
+    const template = profile.process_template_id;
+    if (processDefaults[template] !== defaults.value.process_defaults[template]) adoptedDefault = { template, id };
   }
 
   /**
@@ -697,7 +614,7 @@ export function createProfileStore(
   async function remove(id: string): Promise<void> {
     if (!isValidProfileId(id)) throw appError('invalid_input', 'The profile id is not valid.');
     writable('The shared profile');
-    checkUnused(id, defaults.value, projects, exists);
+    checkUnused(id, effective(), projects, exists);
     const now = await fetchAll();
     const entry = now.profiles.get(id);
     if (!entry) {
@@ -764,6 +681,10 @@ export function createProfileStore(
    * Unlike the desktop: a saved profile given with no process template id (a detected or preset
    * draft saved over it) keeps the one stored, so the projects sharing it by process default
    * keep it; and a save from a stale copy is refused (see `refused`).
+   *
+   * While the legacy profile is used, the save moves it: the profile saved becomes a shared one
+   * (an identical shared profile, moved from another project, is used instead), and the legacy
+   * overlay goes to the project document unless `overlay` replaces it.
    */
   async function save(profile: Profile, overlay: ProjectOverlay | null): Promise<void> {
     // A failed load: documents may exist that this user never saw. Read them first.
@@ -776,7 +697,7 @@ export function createProfileStore(
     // While the legacy profile is used, the project resolves to no shared profile.
     const decided = fallback
       ? prepareSave(NO_DEFAULTS, { ...hostState(), profile_id: null }, profile, exists)
-      : prepareSave(defaults.value, hostState(), profile, exists);
+      : prepareSave(effective(), hostState(), profile, exists);
     let p = isNew
       ? {
           ...profile,
@@ -788,8 +709,12 @@ export function createProfileStore(
     const stored = known?.value.profile.process_template_id;
     if (!p.process_template_id && stored) p = { ...p, process_template_id: stored };
     p = { ...p, declined_fields: tidyDeclined(p.declined_fields, p.fields) };
+    // As the other pages read it back (`readProfile`): the same JSON, so the same cache keys.
+    p = { ...(readProfile(p)?.profile ?? p), id: p.id };
+    const twin = fallback && isNew ? [...profiles.values()].find((e) => sameProfile(e.value.profile, p)) : undefined;
     try {
-      if (!known) p = await createProfile(p, meta, isNew);
+      if (twin) p = twin.value.profile;
+      else if (!known) p = await createProfile(p, meta, isNew);
       else {
         const doc = { id: p.id, format: 2, profile: p, ...meta };
         let saved: ExtDocument;
@@ -834,7 +759,7 @@ export function createProfileStore(
    * what differs from them is a change: a page showing older defaults clears or resets nothing it
    * did not touch.
    */
-  async function saveDefaults(next: CollectionDefaults, seen: CollectionDefaults = defaults.value): Promise<void> {
+  async function saveDefaults(next: CollectionDefaults, seen: CollectionDefaults = effective()): Promise<void> {
     const changedDefault = (next.default_profile_id ?? null) !== seen.default_profile_id;
     const keys = new Set([...Object.keys(seen.process_defaults), ...Object.keys(next.process_defaults)]);
     const changed = [...keys].filter((k) => seen.process_defaults[k] !== next.process_defaults[k]);
@@ -858,7 +783,8 @@ export function createProfileStore(
 
   function view(): ProfileView {
     const project = hostState();
-    const resolved = fallback ? null : resolveProfile(defaults.value, project, exists);
+    const shown = effective();
+    const resolved = fallback ? null : resolveProfile(shown, project, exists);
     const entry = resolved ? profiles.get(resolved.profileId) : undefined;
     const stored: StoredProfile | null = fallback
       ? fallback
@@ -871,16 +797,14 @@ export function createProfileStore(
         id: profile.id,
         name: profile.name,
         process_template_id: profile.process_template_id,
-        projects: all
-          .filter((p) => resolveProfile(defaults.value, p, exists)?.profileId === profile.id)
-          .map((p) => p.id),
+        projects: all.filter((p) => resolveProfile(shown, p, exists)?.profileId === profile.id).map((p) => p.id),
       }))
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     return {
       stored,
       source: fallback ? 'pinned' : (resolved?.source ?? null),
       project,
-      defaults: defaults.value,
+      defaults: shown,
       summaries,
       warnings,
     };

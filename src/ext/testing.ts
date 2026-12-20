@@ -2,6 +2,8 @@
 // `src/ext/`. Synthetic values only.
 import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
+import { tidyDeclined, upgradeProfile } from '../domain/profileUpgrade';
+import { EMPTY_OVERLAY } from '../domain/settings';
 import type { GetToken, WasmBridge } from './bridge';
 import { SERVICE, type ExtDocument, type ExtSdk, type HostContext, type IExtensionDataManager } from './sdk';
 
@@ -215,6 +217,21 @@ export function fakeBridge() {
       seen.validated.push(profile_json);
     },
     check_history_request() {},
+    // The core's reading (serde defaults, `Profile::validate`) is tested in Rust and end to end:
+    // here a format-1 profile is upgraded, an absent optional field is null, declined fields are
+    // tidied, and anything without a name and a level list is no profile.
+    read_stored_profile(profile_json: string) {
+      const v = JSON.parse(profile_json) as Partial<Profile> | null;
+      if (typeof v?.name !== 'string' || !Array.isArray(v.levels)) return 'null';
+      const optional = Object.entries(profile().fields).filter(([, f]) => f === null);
+      const fields = { ...Object.fromEntries(optional), ...v.fields } as Profile['fields'];
+      const declined = tidyDeclined(v.declined_fields ?? [], fields);
+      const { profile: p, wiqlFilter } = upgradeProfile({ ...v, fields, declined_fields: declined } as Profile);
+      return JSON.stringify({
+        profile: p,
+        overlay: wiqlFilter === null ? null : { ...EMPTY_OVERLAY, wiql_filter: wiqlFilter },
+      });
+    },
     async detect_profile(settings_json: string, get_token: GetToken) {
       seen.settings.push(settings_json);
       seen.tokens.push(await get_token());
