@@ -55,6 +55,7 @@ export const criticalPath: PaceChart = {
 
     const chart = mountChart(host, {
       width: ctx.headless?.width,
+      exportProject: ctx.view.projectName,
       summary:
         `The longest open dependency chain of the sprint: ${plural(chain.length, 'item')}, ` +
         (inDays

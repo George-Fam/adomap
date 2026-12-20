@@ -59,6 +59,13 @@ export interface Client {
   openItem(id: number): Promise<null>;
   /** Shows this session's diagnose trace in the file manager. Desktop only. */
   revealTrace(): Promise<null>;
+  /**
+   * Saves `text` where the user chooses in the host's own "Save as" dialog, which suggests `name`
+   * and filters by `mime` (`text/csv` or `application/json`). Resolves to the saved file's name, or
+   * null when the user cancels. The page never gives a path. Optional: a host without it (the web
+   * extension) lets the browser download a Blob.
+   */
+  saveTextFile?(name: string, mime: string, text: string): Promise<string | null>;
 }
 
 /** An `AppError`. */

@@ -34,7 +34,8 @@ async function call(tool: Tool, args: Record<string, unknown>): Promise<CallTool
     const doc = await load(source);
     // The history of the project the snapshot is of, whatever the app shows now.
     const env = { history: historyOf(runHistoryOf, doc.project) };
-    const text = JSON.stringify(await runTool(tool, doc, args, env));
+    const result = await runTool(tool, doc, args, env);
+    const text = tool.text ? tool.text(result) : JSON.stringify(result);
     return { content: [{ type: 'text', text }, ...(await toolImages(tool, doc, args, env))] };
   } catch (e) {
     if (e instanceof ToolError) return fail(e.message);

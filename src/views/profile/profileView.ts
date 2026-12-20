@@ -15,6 +15,7 @@ import {
 import { projectNames } from '../../domain/projects';
 import type { Store } from '../../state/store';
 import { banner, button, field, h, select, uid } from '../shared/dom';
+import { saveText } from '../shared/exportActions';
 import '../../styles/profile.css';
 import {
   customNames,
@@ -723,12 +724,9 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       );
     });
     const dl = button('Download', () => {
-      const url = URL.createObjectURL(new Blob([JSON.stringify(P(), null, 2)], { type: 'application/json' }));
-      const a = h('a', { href: url, download: 'adomap-profile.json' });
-      document.body.append(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      void saveText('adomap-profile.json', 'application/json', JSON.stringify(P(), null, 2)).then((r) =>
+        note(r.failed ? 'error' : 'info', r.line),
+      );
     });
     const imp = button('Import pasted JSON', () => {
       try {

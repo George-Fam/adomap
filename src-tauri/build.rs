@@ -14,6 +14,7 @@ const COMMANDS: &[&str] = &[
     "entra_sign_in",
     "open_item",
     "reveal_trace",
+    "save_text_file",
 ];
 
 fn main() {

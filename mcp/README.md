@@ -42,6 +42,7 @@ Every tool accepts optional `project`, `refresh`, `card_level`, and `group_level
 | `get_critical_path` | Longest open dependency chain in a sprint against the days left |
 | `search_items` | Work items matching a title query, id, type, or state |
 | `get_item` | Fields, parent, children, dependency links, wave, and readiness for one item |
+| `export_table` | The Table view as CSV text |
 
 The pace tools (`get_sprint_burndown` through `get_critical_path`) can also return a PNG chart image when you pass `image: true` (with optional `theme` and `width`).
 

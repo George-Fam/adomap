@@ -1,6 +1,8 @@
 import '../../../styles/chart.css';
 import { h, uid } from '../dom';
 import { legend, type LegendItem } from './legend';
+import { exportFileName } from '../../../domain/export/files';
+import { exportActions } from '../exportActions';
 import { s } from './svg';
 import { dataTable, type TableData } from './table';
 import { createTooltip, type Tooltip } from './tooltip';
@@ -36,6 +38,8 @@ export interface ChartOptions {
    * ResizeObserver then. Absent: the width of the container, followed as it changes.
    */
   width?: number;
+  /** The project's name for the "Export CSV" file name; the export comes with the table (not when `width` is set). */
+  exportProject?: string;
   /** Draws the marks into `plot.g`. Runs again, on an emptied group, whenever the width changes. */
   draw(plot: Plot): void;
 }
@@ -74,7 +78,21 @@ export function mountChart(host: HTMLElement, opts: ChartOptions): ChartHandle {
   let toggle: HTMLButtonElement | null = null;
   if (opts.table) {
     const table = dataTable(opts.table);
-    const wrap = h('div', { class: 'chart-table-wrap', id: uid('chart-table'), hidden: true }, table);
+    const wrap = h('div', { class: 'chart-table-wrap', id: uid('chart-table'), hidden: true });
+    if (opts.width === undefined) {
+      const data = opts.table;
+      wrap.append(
+        h(
+          'div',
+          { class: 'chart-export' },
+          exportActions({
+            table: () => ({ columns: data.columns, rows: data.rows }),
+            fileName: () => exportFileName(opts.exportProject, data.caption, new Date()),
+          }),
+        ),
+      );
+    }
+    wrap.append(table);
     toggle = h(
       'button',
       { type: 'button', class: 'chart-toggle', 'aria-pressed': 'false', 'aria-controls': wrap.id },

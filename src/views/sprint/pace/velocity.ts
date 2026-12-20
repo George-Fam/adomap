@@ -58,6 +58,7 @@ export const velocity: PaceChart = {
 
     const chart = mountChart(host, {
       width: ctx.headless?.width,
+      exportProject: ctx.view.projectName,
       summary:
         `Story points done in each of the last ${finished.length} finished sprints` +
         (avg ? `, ${averageLabel}` : '') +
@@ -155,6 +156,7 @@ function mountPanels(
   return mountChart(host, {
     ...opts,
     width: ctx.headless?.width,
+    exportProject: ctx.view.projectName,
     // The margins (22 above, 30 below) hold the first title's top and the last axis' labels.
     height: panels.length * PANEL + (panels.length - 1) * PANEL_GAP + 22,
     draw({ g, width, tooltip }) {
