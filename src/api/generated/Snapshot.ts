@@ -2,6 +2,7 @@
 import type { Dependency } from "./Dependency";
 import type { Iteration } from "./Iteration";
 import type { TeamCalendar } from "./TeamCalendar";
+import type { TeamLane } from "./TeamLane";
 import type { WorkItem } from "./WorkItem";
 
 /**
@@ -20,4 +21,15 @@ warnings: Array<string>,
  * The team's working days and days off. `None` when the server gave none (or refused
  * them): then every day counts as a working day.
  */
-calendar: TeamCalendar | null, };
+calendar: TeamCalendar | null, 
+/**
+ * The named teams fetched, the primary team first, then the lane teams
+ * (`ProjectEntry::lane_teams`) in their order. Empty for a whole-project fetch without lanes.
+ * `iterations` and `calendar` stay the primary team's (or the project's).
+ */
+teams: Array<TeamLane>, 
+/**
+ * Dependency links with exactly one end in `items`: the other end is in an unselected team,
+ * another project, or left out by the filters (hidden type or state, WIQL filter). Ids only.
+ */
+outside_dependencies: Array<Dependency>, };

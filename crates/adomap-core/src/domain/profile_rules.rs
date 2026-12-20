@@ -288,6 +288,7 @@ mod tests {
                     id: p.id.clone(),
                     name: p.id.clone(),
                     team: String::new(),
+                    lane_teams: Vec::new(),
                     profile_id: p.profile_id.clone(),
                     process_template_id: p.process_template_id.clone(),
                     overlay: ProjectOverlay::default(),

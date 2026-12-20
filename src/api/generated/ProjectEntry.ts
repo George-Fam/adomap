@@ -24,6 +24,12 @@ name: string,
  */
 team: string, 
 /**
+ * More teams fetched with `team`, one Roadmap lane each (`Snapshot::teams`), in the order
+ * picked. Never holds `team`; at most `MAX_LANE_TEAMS` (`Settings::normalized`). Empty: only
+ * `team`.
+ */
+lane_teams: Array<string>, 
+/**
  * Process profile pinned on this project. `None`: see `resolve_profile`.
  */
 profile_id: string | null, 

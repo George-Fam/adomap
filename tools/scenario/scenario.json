@@ -182,9 +182,15 @@
     { "path": "Atlas\\Sprint 6", "start": "2026-03-16T00:00:00Z", "finish": "2026-03-27T00:00:00Z" },
     { "path": "Atlas\\Sprint 7", "start": "2026-03-30T00:00:00Z", "finish": "2026-04-10T00:00:00Z" },
     { "path": "Atlas\\Sprint 8", "start": "2026-04-13T00:00:00Z", "finish": "2026-04-24T00:00:00Z" },
-    { "path": "Atlas\\Later", "start": null, "finish": null }
+    { "path": "Atlas\\Later", "start": null, "finish": null },
+    { "path": "Atlas\\Platform 1", "start": "2026-01-12T00:00:00Z", "finish": "2026-01-30T00:00:00Z" },
+    { "path": "Atlas\\Platform 2", "start": "2026-02-02T00:00:00Z", "finish": "2026-02-20T00:00:00Z" },
+    { "path": "Atlas\\Platform 3", "start": "2026-02-23T00:00:00Z", "finish": "2026-03-13T00:00:00Z" },
+    { "path": "Atlas\\Platform 4", "start": "2026-03-16T00:00:00Z", "finish": "2026-04-03T00:00:00Z" },
+    { "path": "Atlas\\Platform 5", "start": "2026-04-06T00:00:00Z", "finish": "2026-04-24T00:00:00Z" },
+    { "path": "Atlas\\Platform 6", "start": "2026-04-27T00:00:00Z", "finish": "2026-05-15T00:00:00Z" }
   ],
-  "areas": ["Atlas\\Data", "Atlas\\Data\\Warehouse", "Atlas\\Reporting", "Atlas\\Reporting\\Dashboards"],
+  "areas": ["Atlas\\Data", "Atlas\\Data\\Warehouse", "Atlas\\Reporting", "Atlas\\Reporting\\Dashboards", "Atlas\\Platform"],
   "teams": [
     {
       "name": "Atlas Team",
@@ -197,6 +203,12 @@
       "name": "Atlas Data",
       "iterations": ["Atlas\\Sprint 3", "Atlas\\Sprint 4"],
       "areas": [{ "path": "Atlas\\Data\\Warehouse", "includeChildren": true }, { "path": "Atlas\\Reporting", "includeChildren": false }]
+    },
+    {
+      "name": "Atlas Platform",
+      "iterations": ["Atlas\\Platform 1", "Atlas\\Platform 2", "Atlas\\Platform 3", "Atlas\\Platform 4", "Atlas\\Platform 5", "Atlas\\Platform 6"],
+      "areas": [{ "path": "Atlas\\Platform", "includeChildren": true }],
+      "workingDays": ["monday", "tuesday", "wednesday", "thursday", "friday"]
     }
   ],
   "items": [
@@ -263,7 +275,12 @@
     { "key": "S38", "type": "User Story", "title": "Notification template store", "state": "Active", "parent": "F10", "iteration": "Atlas\\Sprint 8", "tags": [], "points": 5, "priority": 2, "assignee": "Jordan Dummy", "changedDate": "2026-04-14T09:00:00Z", "stateChangeDate": "2026-04-14T09:00:00Z", "activatedDate": "2026-04-14T09:00:00Z", "rank": 1158 },
     { "key": "S39", "type": "User Story", "title": "Template rendering service", "state": "Ready for Work", "parent": "F10", "iteration": "Atlas\\Sprint 8", "tags": [], "points": 3, "priority": 2, "assignee": null, "changedDate": "2026-04-09T10:00:00Z", "stateChangeDate": "2026-04-09T10:00:00Z", "rank": 1159 },
     { "key": "S40", "type": "User Story", "title": "Template preview in settings", "state": "New", "parent": "F10", "iteration": "Atlas\\Sprint 8", "tags": [], "points": 2, "priority": 2, "assignee": null, "changedDate": "2026-04-06T09:00:00Z", "stateChangeDate": "2026-04-06T09:00:00Z", "rank": 1160 },
-    { "key": "S41", "type": "User Story", "title": "SMS notifications", "state": "New", "parent": "F10", "iteration": "Atlas\\Later", "tags": [], "points": 5, "priority": 2, "assignee": null, "changedDate": "2026-04-14T16:00:00Z", "stateChangeDate": "2026-04-06T09:00:00Z", "rank": 1161 }
+    { "key": "S41", "type": "User Story", "title": "SMS notifications", "state": "New", "parent": "F10", "iteration": "Atlas\\Later", "tags": [], "points": 5, "priority": 2, "assignee": null, "changedDate": "2026-04-14T16:00:00Z", "stateChangeDate": "2026-04-06T09:00:00Z", "rank": 1161 },
+    { "key": "F11", "type": "Feature", "title": "Shared notification service", "state": "Active", "parent": "E1", "iteration": "Atlas\\Platform 5", "area": "Atlas\\Platform", "tags": [], "points": null, "priority": 2, "assignee": "Casey Placeholder", "changedDate": "2026-04-06T09:00:00Z", "stateChangeDate": "2026-04-06T09:00:00Z", "activatedDate": "2026-04-06T09:00:00Z", "targetDate": "2030-06-30T00:00:00Z", "rank": 1170 },
+    { "key": "S42", "type": "User Story", "title": "Event schema registry", "state": "Completed", "parent": "F11", "iteration": "Atlas\\Platform 2", "area": "Atlas\\Platform", "tags": [], "points": 3, "priority": 2, "assignee": "Casey Placeholder", "changedDate": "2026-02-19T15:00:00Z", "stateChangeDate": "2026-02-19T15:00:00Z", "activatedDate": "2026-02-03T09:00:00Z", "closedDate": "2026-02-19T15:00:00Z", "rank": 1171 },
+    { "key": "S43", "type": "User Story", "title": "Delivery queue API", "state": "Active", "parent": "F11", "iteration": "Atlas\\Platform 5", "area": "Atlas\\Platform", "tags": [], "points": 5, "priority": 2, "assignee": "Casey Placeholder", "changedDate": "2026-04-15T10:00:00Z", "stateChangeDate": "2026-04-07T09:00:00Z", "activatedDate": "2026-04-07T09:00:00Z", "rank": 1172 },
+    { "key": "S44", "type": "User Story", "title": "Template engine API", "state": "Completed", "parent": "F11", "iteration": "Atlas\\Platform 4", "area": "Atlas\\Platform", "tags": [], "points": 3, "priority": 2, "assignee": "Casey Placeholder", "changedDate": "2026-04-02T15:00:00Z", "stateChangeDate": "2026-04-02T15:00:00Z", "activatedDate": "2026-03-17T09:00:00Z", "closedDate": "2026-04-02T15:00:00Z", "rank": 1173 },
+    { "key": "S45", "type": "User Story", "title": "Rate limits per channel", "state": "New", "parent": "F11", "iteration": "Atlas\\Platform 6", "area": "Atlas\\Platform", "tags": [], "points": 2, "priority": 3, "assignee": null, "changedDate": "2026-04-10T10:00:00Z", "stateChangeDate": "2026-04-10T10:00:00Z", "rank": 1174 }
   ],
   "dependencies": [
     { "predecessor": "F3", "successor": "F4" },
@@ -272,7 +289,10 @@
     { "predecessor": "S17", "successor": "S10" },
     { "predecessor": "S34", "successor": "S33", "added": "2026-04-14T11:00:00Z" },
     { "predecessor": "S38", "successor": "S39" },
-    { "predecessor": "S39", "successor": "S40" }
+    { "predecessor": "S39", "successor": "S40" },
+    { "predecessor": "S42", "successor": "F6" },
+    { "predecessor": "S44", "successor": "S39" },
+    { "predecessor": "S43", "successor": "S37" }
   ],
   "revisions": [
     { "item": "E1", "date": "2026-01-02T09:00:00Z", "state": "New" },
@@ -332,6 +352,7 @@
     { "item": "S12", "date": "2026-01-26T10:00:00Z", "state": "Removed" },
     { "item": "S14", "date": "2026-01-26T10:00:00Z", "state": "Active" },
     { "item": "S19", "date": "2026-01-27T10:00:00Z", "state": "Active" },
+    { "item": "S42", "date": "2026-01-28T09:00:00Z", "state": "New", "points": 3 },
     { "item": "T1", "date": "2026-01-28T10:00:00Z", "state": "Closed" },
     { "item": "S16", "date": "2026-01-29T10:00:00Z", "state": "Completed" },
     { "item": "S19", "date": "2026-01-30T10:00:00Z", "state": "Completed" },
@@ -340,6 +361,7 @@
     { "item": "F5", "date": "2026-02-02T10:00:00Z", "state": "Active" },
     { "item": "S17", "date": "2026-02-02T10:00:00Z", "state": "New" },
     { "item": "S15", "date": "2026-02-02T14:00:00Z", "state": "Active" },
+    { "item": "S42", "date": "2026-02-03T09:00:00Z", "state": "Active" },
     { "item": "S15", "date": "2026-02-03T10:00:00Z", "state": "Blocked", "blockedReason": "Mail relay change request pending", "blocked": "Yes" },
     { "item": "S8", "date": "2026-02-03T10:00:00Z", "state": "Active" },
     { "item": "S9", "date": "2026-02-03T10:00:00Z", "state": "Active" },
@@ -355,6 +377,7 @@
     { "item": "F9", "date": "2026-02-16T09:00:00Z", "state": "Active" },
     { "item": "S20", "date": "2026-02-16T10:00:00Z", "state": "Active" },
     { "item": "S21", "date": "2026-02-17T10:00:00Z", "state": "Active" },
+    { "item": "S42", "date": "2026-02-19T15:00:00Z", "state": "Completed" },
     { "item": "S20", "date": "2026-02-20T15:00:00Z", "state": "Completed" },
     { "item": "S23", "date": "2026-02-23T09:00:00Z", "state": "New", "points": 5, "iteration": "Atlas\\Sprint 5" },
     { "item": "S24", "date": "2026-02-23T09:00:00Z", "state": "New", "points": 3, "iteration": "Atlas\\Sprint 5" },
@@ -370,8 +393,10 @@
     { "item": "S27", "date": "2026-03-09T09:00:00Z", "state": "New", "points": 3, "iteration": "Atlas\\Sprint 6" },
     { "item": "S28", "date": "2026-03-09T09:00:00Z", "state": "New", "points": 5, "iteration": "Atlas\\Sprint 6" },
     { "item": "S24", "date": "2026-03-11T15:00:00Z", "state": "Completed" },
+    { "item": "S44", "date": "2026-03-12T09:00:00Z", "state": "New", "points": 3 },
     { "item": "S25", "date": "2026-03-12T15:00:00Z", "state": "Completed" },
     { "item": "S26", "date": "2026-03-16T10:00:00Z", "state": "Active" },
+    { "item": "S44", "date": "2026-03-17T09:00:00Z", "state": "Active" },
     { "item": "S26", "date": "2026-03-17T11:00:00Z", "points": 5 },
     { "item": "S27", "date": "2026-03-18T10:00:00Z", "state": "Active" },
     { "item": "S37", "date": "2026-03-20T09:00:00Z", "state": "New", "points": 3, "iteration": "Atlas\\Later" },
@@ -382,9 +407,12 @@
     { "item": "S27", "date": "2026-03-26T15:00:00Z", "state": "Completed" },
     { "item": "S28", "date": "2026-03-27T17:00:00Z", "iteration": "Atlas\\Sprint 7" },
     { "item": "F10", "date": "2026-03-30T09:00:00Z", "state": "New", "iteration": "Atlas\\Sprint 8" },
+    { "item": "F11", "date": "2026-03-30T09:00:00Z", "state": "New" },
+    { "item": "S43", "date": "2026-03-30T09:00:00Z", "state": "New", "points": 5 },
     { "item": "S29", "date": "2026-03-31T10:00:00Z", "state": "Active" },
     { "item": "S30", "date": "2026-04-01T10:00:00Z", "state": "Active" },
     { "item": "S28", "date": "2026-04-02T15:00:00Z", "state": "Completed" },
+    { "item": "S44", "date": "2026-04-02T15:00:00Z", "state": "Completed" },
     { "item": "S31", "date": "2026-04-06T09:00:00Z", "state": "New", "points": 5, "iteration": "Atlas\\Sprint 8" },
     { "item": "S32", "date": "2026-04-06T09:00:00Z", "state": "New", "points": 3, "iteration": "Atlas\\Sprint 8" },
     { "item": "S33", "date": "2026-04-06T09:00:00Z", "state": "New", "points": 5, "iteration": "Atlas\\Sprint 8", "blockedReason": null, "blocked": null },
@@ -393,11 +421,14 @@
     { "item": "S39", "date": "2026-04-06T09:00:00Z", "state": "New", "points": 3, "iteration": "Atlas\\Sprint 8" },
     { "item": "S40", "date": "2026-04-06T09:00:00Z", "state": "New", "points": 2, "iteration": "Atlas\\Sprint 8" },
     { "item": "S41", "date": "2026-04-06T09:00:00Z", "state": "New", "points": 5, "iteration": "Atlas\\Sprint 8" },
+    { "item": "F11", "date": "2026-04-06T09:00:00Z", "state": "Active" },
+    { "item": "S43", "date": "2026-04-07T09:00:00Z", "state": "Active" },
     { "item": "S29", "date": "2026-04-07T15:00:00Z", "state": "Completed" },
     { "item": "S35", "date": "2026-04-08T10:00:00Z", "state": "Ready for Work" },
     { "item": "S39", "date": "2026-04-09T10:00:00Z", "state": "Ready for Work" },
     { "item": "S30", "date": "2026-04-09T12:00:00Z", "state": "Completed" },
     { "item": "F9", "date": "2026-04-09T16:00:00Z", "state": "Completed" },
+    { "item": "S45", "date": "2026-04-10T10:00:00Z", "state": "New", "points": 2 },
     { "item": "F10", "date": "2026-04-13T09:00:00Z", "state": "Active" },
     { "item": "S31", "date": "2026-04-13T10:00:00Z", "state": "Active" },
     { "item": "S32", "date": "2026-04-13T11:00:00Z", "state": "Active" },

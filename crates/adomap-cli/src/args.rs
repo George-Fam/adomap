@@ -3,7 +3,8 @@ use std::ffi::OsString;
 
 pub const USAGE: &str = "\
 usage: adomap-cli snapshot [--project <name or id>] [--refresh] [--team <name>]
-                           [--extension <publisher>.<id>] [<connection> [--entra]]
+                           [--lane-team <name>]... [--extension <publisher>.<id>]
+                           [<connection> [--entra]]
        adomap-cli history --instants <t1,t2,...> [--iteration <path>] [--project <name or id>]
                           [--extension <publisher>.<id>]
        adomap-cli login [--project <name or id>] [--entra] [<connection>]
@@ -35,6 +36,8 @@ Options:
   --team <name>            With --refresh: that team's area paths and sprints, parents shown
                            as context; --team \"\" for the whole project. Absent: the team saved
                            in the app (with --server: the whole project).
+  --lane-team <name>       With --server: another team fetched with --team, one Roadmap lane
+                           each (repeat it, at most 5). Without --server: the app's saved lanes.
   --instants <t1,t2,...>   history: UTC instants, YYYY-MM-DDTHH:MM:SSZ, comma-separated (at most 60).
   --iteration <path>       history: only items in this iteration path or below it (one sprint).
                            Absent: every item of the project's query (the whole backlog).
@@ -88,6 +91,8 @@ pub struct SnapshotArgs {
     /// The team for this run: `Some("")` for the whole project, `None` for the saved scope
     /// (with `--server`: the whole project).
     pub team: Option<String>,
+    /// `--lane-team`, in the order given (with `--server` only): more teams, one lane each.
+    pub lane_teams: Vec<String>,
     /// `publisher.id` of the web extension, `None` for the published one.
     pub extension: Option<String>,
 }
@@ -125,6 +130,7 @@ struct Values {
     extension: Option<String>,
     instants: Option<String>,
     iteration: Option<String>,
+    lane_teams: Vec<String>,
     refresh: bool,
     entra: bool,
 }
@@ -171,6 +177,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             "--collection",
             "--ca-file",
             "--team",
+            "--lane-team",
             "--extension",
             "--entra",
         ],
@@ -220,6 +227,14 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                 .ok_or_else(|| format!("{name} needs a value"))?,
         };
         let value = value.trim();
+        // Repeatable.
+        if name == "--lane-team" {
+            if value.is_empty() {
+                return Err("--lane-team needs a value".into());
+            }
+            v.lane_teams.push(value.to_string());
+            continue;
+        }
         // `--team ""` is the whole project.
         if value.is_empty() && name != "--team" {
             return Err(format!("{name} needs a value"));
@@ -261,6 +276,12 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                     "--entra needs --server (the app's settings say how it signs in)".into(),
                 );
             }
+            if connection.server.is_none() && !v.lane_teams.is_empty() {
+                return Err(
+                    "--lane-team needs --server (without it, the lanes saved in the app are used)"
+                        .into(),
+                );
+            }
             if connection.server.is_none() && v.team.is_some() && !v.refresh {
                 return Err(
                     "--team needs --refresh (the app's cached data is of its saved team)".into(),
@@ -272,6 +293,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                 connection,
                 entra: v.entra,
                 team: v.team,
+                lane_teams: v.lane_teams,
                 extension: v.extension,
             })
         }
@@ -333,6 +355,7 @@ mod tests {
             connection: ConnectionArgs::default(),
             team: None,
             entra: false,
+            lane_teams: Vec::new(),
             extension: None,
         });
         assert_eq!(
@@ -364,6 +387,9 @@ mod tests {
                 "--project",
                 "Atlas",
                 "--team=Atlas Team",
+                "--lane-team",
+                "Atlas Data",
+                "--lane-team=Atlas Platform",
                 "--extension",
                 "Test.ado-map"
             ]),
@@ -372,6 +398,7 @@ mod tests {
                 refresh: false,
                 team: Some("Atlas Team".into()),
                 entra: false,
+                lane_teams: vec!["Atlas Data".into(), "Atlas Platform".into()],
                 extension: Some("Test.ado-map".into()),
                 connection: cli(
                     "https://tfs.example.com/tfs",
@@ -536,6 +563,9 @@ mod tests {
             );
         }
         assert!(p(&["snapshot", "--refresh", "--team", ""]).is_ok());
+        // Lanes on the command line need --server; the app's saved lanes apply otherwise.
+        assert!(p(&["snapshot", "--refresh", "--lane-team", "T"]).is_err());
+        assert!(p(&["history", "--instants", "x", "--lane-team", "T"]).is_err());
         assert!(p(&["snapshot", "--refresh", "--project="]).is_err());
         assert!(p(&["login", "--team", "T"]).is_err());
         assert!(p(&["login", "--extension", "a.b"]).is_err());

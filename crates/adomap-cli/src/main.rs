@@ -33,8 +33,9 @@ use adomap_app::domain::history::HistoryRequest;
 use adomap_app::domain::profile::Profile;
 use adomap_app::domain::secret::Secret;
 use adomap_app::domain::settings::{
-    is_provisional_id, resolve_profile, validate_segment, validate_server_url, AuthKind,
-    Connection, ProjectEntry, ProjectOverlay, Settings, Target,
+    is_provisional_id, lane_teams as lane_teams_of, resolve_profile, validate_segment,
+    validate_server_url, AuthKind, Connection, ProjectEntry, ProjectOverlay, Settings, Target,
+    MAX_LANE_TEAMS,
 };
 use adomap_app::infra::auth::entra;
 use adomap_app::infra::auth::DefaultAuthFactory;
@@ -243,7 +244,14 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
         None => ExtensionId::default(),
     };
     if let (Some(c), Some(project)) = (&a.connection.server, &a.project) {
-        return detached_snapshot(c, a.entra, project, a.team.as_deref(), &extension);
+        return detached_snapshot(
+            c,
+            a.entra,
+            project,
+            a.team.as_deref(),
+            &a.lane_teams,
+            &extension,
+        );
     }
     let (files, settings) = desktop_settings()?;
     let selected = match &a.project {
@@ -316,6 +324,8 @@ fn history(a: &HistoryArgs) -> Result<String, AppError> {
             id: &project.id,
             name: &project.name,
             team: &project.team,
+            // History ignores lane teams: it is the primary team's.
+            lane_teams: &[],
         },
         result: &result,
     };
@@ -477,6 +487,7 @@ fn detached_snapshot(
     entra: bool,
     query: &str,
     team: Option<&str>,
+    lanes: &[String],
     extension: &ExtensionId,
 ) -> Result<String, AppError> {
     let connection = cli_connection(c, entra)?;
@@ -493,12 +504,23 @@ fn detached_snapshot(
         let info = lookup.info;
         // No team (or `--team ""`): the whole project.
         let team = match team.map(str::trim).filter(|t| !t.is_empty()) {
-            Some(t) => shared::find_team(&connection, Some(token), &info.id, t).await?,
+            Some(t) => shared::find_team(&connection, Some(token.clone()), &info.id, t).await?,
             None => String::new(),
         };
+        let mut lane_teams = Vec::new();
+        for lane in lanes {
+            lane_teams
+                .push(shared::find_team(&connection, Some(token.clone()), &info.id, lane).await?);
+        }
+        if lanes.len() > MAX_LANE_TEAMS {
+            warn(&format!(
+                "only the first {MAX_LANE_TEAMS} lane teams are fetched."
+            ));
+        }
         let entry = ProjectEntry {
             id: info.id.clone(),
             name: info.name.clone(),
+            lane_teams: lane_teams_of(&team, &lane_teams),
             team,
             profile_id: None,
             process_template_id: String::new(),
@@ -752,6 +774,7 @@ fn render(store: &SelectedProject, refreshed: bool) -> Result<String, AppError> 
             id: &project.id,
             name: &project.name,
             team: &project.team,
+            lane_teams: &project.lane_teams,
         },
         profile,
         profile_source,

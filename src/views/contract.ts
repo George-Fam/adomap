@@ -2,6 +2,7 @@ import type { AppError } from '../api/generated/AppError';
 import type { HistoryRequest } from '../api/generated/HistoryRequest';
 import type { HistoryResult } from '../api/generated/HistoryResult';
 import type { Profile } from '../api/generated/Profile';
+import type { Snapshot } from '../api/generated/Snapshot';
 import type { TeamCalendar } from '../api/generated/TeamCalendar';
 import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapModel } from '../domain/mapModel';
@@ -31,6 +32,11 @@ export interface ViewContext {
    * then every day counts as a working day.
    */
   calendar: TeamCalendar | null;
+  /**
+   * Team lanes (#153), when the snapshot holds more than the primary team: the Roadmap draws one
+   * lane per team. Then `model` and `byId` hold every team's items. Absent otherwise.
+   */
+  lanes?: { snapshot: Snapshot; wholeProject: boolean };
 }
 
 export interface ViewActions {

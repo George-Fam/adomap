@@ -4,13 +4,14 @@ import { findConflicts, type Conflict } from '../../domain/roadmapConflicts';
 import { childrenIndex, isDone } from '../../domain/workspace';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
-import { s as svg } from '../shared/chart/svg';
 import { columnTiming, computeCard, type RoadmapCard } from './model';
 import { h } from '../shared/dom';
 import { attachDeps, conflictMark, conflictText, type Deps } from './deps';
 import { shortDate } from '../shared/format';
 import { dragToPan } from '../shared/pan';
 import { emptyState, noCardsState, noMatchState } from '../shared/emptyState';
+import { renderLanes } from './lanesView';
+import { blockedMark } from './marks';
 
 const BASE_COL = 150;
 const LABEL_W = 260;
@@ -33,21 +34,9 @@ interface Row {
   el: HTMLElement;
 }
 
-/** The blocked mark of a bar: a small stop sign in the app's critical colour, labelled for screen readers. */
-function blockedMark(): SVGSVGElement {
-  const mark = svg(
-    'svg',
-    { class: 'rm-blocked-icon', viewBox: '0 0 12 12', width: 14, height: 14, role: 'img', 'aria-label': 'blocked' },
-    svg('polygon', {
-      class: 'rm-blocked-sign',
-      points: '3.5,0.5 8.5,0.5 11.5,3.5 11.5,8.5 8.5,11.5 3.5,11.5 0.5,8.5 0.5,3.5',
-    }),
-    svg('rect', { class: 'rm-blocked-bar', x: 3, y: 5, width: 6, height: 2, rx: 0.5 }),
-  );
-  return mark;
-}
-
 export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions: ViewActions): ContentView {
+  // Several teams fetched: one lane per team (#153).
+  if (ctx.lanes) return renderLanes(container, ctx, actions, ctx.lanes);
   container.replaceChildren();
   const { profile, asOf } = ctx;
   const model = withoutIdleColumns(ctx.model);

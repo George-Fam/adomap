@@ -14,7 +14,12 @@ use adomap_app::domain::work_item::Snapshot;
 /// Version of this JSON shape. Bumped on any change a reader must know about (a field removed,
 /// renamed or changing meaning); a new field does not bump it. Readers refuse a format they do
 /// not know.
-pub const FORMAT: u32 = 1;
+///
+/// 2 (0.7): with lane teams (`project.lane_teams`), `snapshot.items` also holds the other teams'
+/// items; `WorkItem::teams` says whose they are, and `snapshot.teams` lists the teams, the
+/// primary one first. Without lanes the content is format 1's plus the new fields. `history`
+/// shares the number and did not change.
+pub const FORMAT: u32 = 2;
 
 #[derive(Debug, Serialize)]
 pub struct SnapshotOutput<'a> {
@@ -56,6 +61,8 @@ pub struct ProjectRef<'a> {
     pub name: &'a str,
     /// The team detection reads; empty for the project's default team.
     pub team: &'a str,
+    /// The lane teams fetched with `team`, in order; empty for none.
+    pub lane_teams: &'a [String],
 }
 
 #[cfg(test)]
@@ -74,6 +81,7 @@ mod tests {
                 id: "local-demo",
                 name: "Demo",
                 team: "",
+                lane_teams: &[],
             },
             profile: &profile,
             profile_source: ProfileSource::Pinned,
@@ -99,7 +107,8 @@ mod tests {
                 "snapshot"
             ]
         );
-        assert_eq!(v["format"], 1);
+        assert_eq!(v["format"], 2);
+        assert_eq!(v["project"]["lane_teams"], serde_json::json!([]));
         assert_eq!(v["project"]["id"], "local-demo");
         assert_eq!(v["profile_source"], "pinned");
         assert!(v["snapshot"]["items"].is_array());
@@ -117,6 +126,7 @@ mod tests {
                 id: "local-demo",
                 name: "Demo",
                 team: "",
+                lane_teams: &[],
             },
             result: &result,
         };

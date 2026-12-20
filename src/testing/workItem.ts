@@ -24,6 +24,7 @@ export function workItem(id: number, over: Partial<WorkItem> = {}): WorkItem {
     closed: null,
     target: null,
     rank: null,
+    teams: [],
     ...over,
   };
 }

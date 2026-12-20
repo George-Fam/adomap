@@ -287,7 +287,7 @@ async fn snapshot_at<T: Transport>(
     };
     let ids = query_ids(transport, Some(with_as_of(query, &instant)?)).await?;
     let mut wire = wiql::work_items(transport, &ids, |ids| batch_as_of(ids, &instant)).await?;
-    let (items, _) = map_items(target, profile, overlay, &wire);
+    let (items, _, _) = map_items(target, profile, overlay, &wire);
     let kept: HashSet<u32> = items.iter().map(|i| i.id).collect();
     let wanted = outside_predecessors(profile, &wire, &kept);
     if !wanted.is_empty() {
@@ -304,7 +304,7 @@ async fn snapshot_at<T: Transport>(
         }
     }
     // Mapped again with the predecessors: the links between both sides are kept.
-    let (all, dependencies) = map_items(target, profile, overlay, &wire);
+    let (all, dependencies, _) = map_items(target, profile, overlay, &wire);
     let (inside, outside): (Vec<WorkItem>, Vec<WorkItem>) =
         all.into_iter().partition(|i| kept.contains(&i.id));
     let snapshot = HistorySnapshot {

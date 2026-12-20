@@ -34,7 +34,15 @@ const snap = (over: Partial<AppSnapshot> = {}): AppSnapshot => ({
   ...over,
 });
 
-const EMPTY_ENTRY = { id: '', name: '', team: '', profile_id: null, process_template_id: '', overlay: EMPTY_OVERLAY };
+const EMPTY_ENTRY = {
+  id: '',
+  name: '',
+  team: '',
+  lane_teams: [],
+  profile_id: null,
+  process_template_id: '',
+  overlay: EMPTY_OVERLAY,
+};
 
 describe('store', () => {
   beforeEach(() => vi.resetAllMocks());

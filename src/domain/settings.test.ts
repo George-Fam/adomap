@@ -8,6 +8,7 @@ const project = (id: string, template: string) => ({
   id,
   name: id.toUpperCase(),
   team: '',
+  lane_teams: [],
   profile_id: null,
   process_template_id: template,
   overlay: EMPTY_OVERLAY,

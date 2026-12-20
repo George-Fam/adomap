@@ -47,10 +47,32 @@ describe('parseResult', () => {
   });
 
   it('refuses a snapshot format it does not know', () => {
-    const stdout = JSON.stringify({ format: 2, app_version: '9.0.0' });
+    const stdout = JSON.stringify({ format: 3, app_version: '9.0.0' });
     expect(() => parseResult({ exitCode: 0, stdout, stderr: '' }, false)).toThrow(
-      /format 2 \(adomap 9\.0\.0\); this adomap-mcp reads format 1 only/,
+      /format 3 \(adomap 9\.0\.0\); this adomap-mcp reads formats 1 and 2 only/,
     );
+  });
+
+  it("reads formats 1 and 2, and keeps the primary team's items of a snapshot with lanes", () => {
+    const item = (id: number, teams: string[]) => ({ id, parent: null, teams });
+    const doc = (format: number) => ({
+      format,
+      app_version: '0.7.0',
+      project: { id: 'p', name: 'P', team: 'A', lane_teams: format === 2 ? ['B'] : undefined },
+      profile: { levels: [] },
+      snapshot: {
+        items: [item(1, ['A']), item(2, ['B']), item(3, ['A', 'B'])],
+        dependencies: [{ predecessor: 2, successor: 1 }],
+        iterations: [],
+        teams: format === 2 ? [{ team: 'A' }, { team: 'B' }] : undefined,
+      },
+    });
+    const ids = (format: number) =>
+      parseResult({ exitCode: 0, stdout: JSON.stringify(doc(format)), stderr: '' }, false).snapshot.items.map(
+        (i) => i.id,
+      );
+    expect(ids(1)).toEqual([1, 2, 3]);
+    expect(ids(2)).toEqual([1, 3]);
   });
 });
 

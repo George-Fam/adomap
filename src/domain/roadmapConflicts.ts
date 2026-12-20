@@ -38,3 +38,27 @@ export function findConflicts(
   }
   return out;
 }
+
+/**
+ * A card's plan on a date axis, for lanes whose teams keep different sprints: the first instant
+ * of its first sprint, the first instant of its last sprint, and the first instant after it.
+ */
+export interface TimeSpan {
+  readonly from: number;
+  readonly lastFrom: number;
+  readonly to: number;
+}
+
+/**
+ * `findConflicts`'s rules for one edge on a date axis (the Roadmap's team lanes, #153): `same`
+ * when the successor starts during the predecessor's last sprint, `before` when it starts
+ * earlier, `unplanned` when only the successor has dates. Null when the predecessor is not open
+ * or the successor has no dates.
+ */
+export function timeConflict(pred: TimeSpan | null, succ: TimeSpan | null, predOpen: boolean): ConflictKind | null {
+  if (!predOpen || !succ) return null;
+  if (!pred) return 'unplanned';
+  if (succ.from < pred.lastFrom) return 'before';
+  if (succ.from < pred.to) return 'same';
+  return null;
+}
