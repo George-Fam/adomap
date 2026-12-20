@@ -37,3 +37,48 @@ export function tidyDeclined(declined: readonly string[], fields: Profile['field
   const named = fields as unknown as Record<string, unknown>;
   return declined.filter((k, i) => declined.indexOf(k) === i && typeof named[k] !== 'string');
 }
+
+/**
+ * The optional fields "Detect process" fills from the presets' names when the server lists the
+ * field (`azure_devops::discovery`: `field_map`, `blocked_flag`), by `FieldMap` key, with the
+ * name the page gives them. The order is the one the re-detect prompt names them in.
+ */
+const DETECTED_FIELDS: ReadonlyArray<readonly [keyof Profile['fields'], string]> = [
+  ['target_date', 'target date'],
+  ['changed_date', 'changed date'],
+  ['blocked_flag', 'Blocked flag'],
+  ['state_change_date', 'state change date'],
+  ['activated_date', 'activated date'],
+  ['closed_date', 'closed date'],
+  ['backlog_rank', 'backlog rank'],
+  ['priority', 'priority'],
+  ['points', 'points'],
+];
+
+/**
+ * The fields a new "Detect process" would look for that `profile` lacks, for the prompt to
+ * re-detect a profile saved by an older version; none when there is no reason to prompt.
+ *
+ * Neither the format (2 since 0.4) nor the origin says which version saved a profile, so the
+ * test is on the fields: the profile has unset, and not declined (`declined_fields`), a field
+ * that every preset names. Any process has those, and detection fills them whenever the server
+ * lists them, so a profile without one was most likely saved before its detection existed or
+ * before the field was added. Fields only some presets name (such as the Blocked flag) are named
+ * with them, but never prompt on their own: many processes lack them. No preset: no prompt.
+ */
+export function redetectFields(profile: Profile, presets: readonly Profile[]): string[] {
+  const named = (p: Profile, k: keyof Profile['fields']): boolean => {
+    const v = (p.fields as unknown as Record<string, unknown>)[k];
+    return isStr(v) && v.trim() !== '';
+  };
+  const declined = strings(profile.declined_fields);
+  const missing = DETECTED_FIELDS.filter(([k]) => !named(profile, k) && !declined.includes(k));
+  const prompt = presets.length > 0 && missing.some(([k]) => presets.every((p) => named(p, k)));
+  return prompt ? missing.filter(([k]) => presets.some((p) => named(p, k))).map(([, label]) => label) : [];
+}
+
+/** The re-detect prompt's text for `fields` (from `redetectFields`, not empty). */
+export function redetectText(fields: readonly string[]): string {
+  const them = fields.length === 1 ? 'it' : 'them';
+  return `This profile may be from an older version of adomap: no field is set for ${fields.join(', ')}. Detect process to look for ${them} on the server.`;
+}

@@ -2,7 +2,9 @@ import type { AppError } from '../../api/generated/AppError';
 import type { AppSnapshot } from '../../api/generated/AppSnapshot';
 import type { Profile } from '../../api/generated/Profile';
 import type { Theme } from '../../api/generated/Theme';
+import { redetectFields, redetectText } from '../../domain/profileUpgrade';
 import { activeProject } from '../../domain/settings';
+import { createRedetectMemory } from '../../state/projectPrefs';
 import type { AppState, Store } from '../../state/store';
 import { openProfile, type ProfileOptions, type SavedInfo } from '../profile/profileView';
 import { openProjects } from '../projects/projectsDialog';
@@ -133,11 +135,15 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
             openProjects(store, { onActiveChanged: () => void afterSwitch(), onSaved: () => scope.forgetTeams() });
           else openSettings(store, { required: false });
         }),
-      button('Profile', () => openProfile(store, profileOptions(options))),
+      button('Profile', () => openProfile(store, profileOptions(options, afterProfileSave))),
       button('Settings', () => openSettings(store, { required: false, connection: desktop })),
     ),
   );
   const banners = h('div', { class: 'banners' });
+  const redetect = createRedetectMemory();
+  /** The presets, for the re-detect prompt: asked once, when there is a profile. Null until then or on failure. */
+  let presets: Profile[] | null = null;
+  let presetsAsked = false;
   const empty = h('p', { class: 'empty muted' });
   const mapRoot = h('section', { id: 'map-root', 'aria-label': 'Work item map' });
   root.append(header, banners, empty, mapRoot);
@@ -154,7 +160,66 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
     // Entra ID: the banner says how to sign in and offers the browser sign-in; Settings would hide it.
     if (e?.code === 'no_token' && desktop && !signsInWithEntra(store.get().snapshot))
       openSettings(store, { required: false });
-    else if (e?.code === 'no_profile') openProfile(store, profileOptions(options));
+    else if (e?.code === 'no_profile') openProfile(store, profileOptions(options, afterProfileSave));
+  }
+
+  /**
+   * After "Save profile": the Refresh button's refresh, since the profile names what is fetched
+   * (fields such as the blocked flag come from the server). Only with a profile and a token.
+   */
+  function afterProfileSave(): void {
+    const snap = store.get().snapshot;
+    if (snap?.profile && snap.has_token) void doRefresh();
+  }
+
+  /**
+   * The prompt to re-detect a profile from an older version (`redetectFields`), unless dismissed
+   * for this profile in this project. Its button opens the profile with a detection to review;
+   * the profile changes only when the user saves it.
+   */
+  function redetectBanner(st: AppState): HTMLElement | null {
+    const profile = st.snapshot?.profile;
+    const projectId = activeProject(st.snapshot?.settings)?.id;
+    if (!profile || !projectId) return null;
+    if (!presetsAsked) {
+      presetsAsked = true;
+      void store.presets().then((p) => {
+        if (!Array.isArray(p)) return;
+        presets = p;
+        render(store.get());
+      });
+    }
+    if (!presets || redetect.isDismissed(projectId, profile.id)) return null;
+    const fields = redetectFields(profile, presets);
+    if (fields.length === 0) return null;
+    const shown = banner('info', redetectText(fields));
+    shown.classList.add('redetect');
+    const detect = button('Detect process', () =>
+      openProfile(store, {
+        ...profileOptions(options, () => {
+          // Saved after a detection from the prompt: a field still unset is one the server lacks
+          // (or the user left out), so the prompt is not shown again for this profile.
+          const after = store.get().snapshot;
+          const pid = activeProject(after?.settings)?.id;
+          if (after?.profile && pid && presets && redetectFields(after.profile, presets).length > 0)
+            redetect.dismiss(pid, after.profile.id);
+          if (after?.profile && after.has_token) void store.refresh();
+        }),
+        detect: true,
+      }),
+    );
+    detect.disabled = st.busy;
+    const close = h(
+      'button',
+      { type: 'button', class: 'banner-close', 'aria-label': 'Dismiss', title: 'Dismiss' },
+      '×',
+    );
+    close.addEventListener('click', () => {
+      redetect.dismiss(projectId, profile.id);
+      render(store.get());
+    });
+    shown.append(' ', detect, close);
+    return shown;
   }
 
   let lastData: unknown;
@@ -194,6 +259,8 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
     }
     for (const w of [...(snap?.warnings ?? []), ...(snap?.data?.warnings ?? [])]) banners.append(banner('warning', w));
     if (st.notice) banners.append(banner('info', st.notice));
+    const old = redetectBanner(st);
+    if (old) banners.append(old);
 
     if (snap?.settings && snap.settings.theme !== lastTheme) {
       lastTheme = snap.settings.theme;

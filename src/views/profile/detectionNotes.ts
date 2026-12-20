@@ -28,6 +28,31 @@ export interface UnsetRow {
   target: Target;
   /** Reference names to offer for the field (`reasonSuggestions`), never chosen for the user. */
   suggestions?: string[];
+  /** State or type names to offer for the checkbox column (`customNames`), never ticked for the user. */
+  picks?: string[];
+}
+
+/** The custom states and types of the project, to offer for the blocked and external columns. */
+export interface CustomNames {
+  states: string[];
+  types: string[];
+}
+
+/**
+ * The states and types of `p` that no preset knows (presets are data: the stock processes), in
+ * profile order, without the hidden ones: a custom state such as a "Blocked" one, a custom type
+ * standing for outside work. Offered for the blocked states and the dependency types, never
+ * chosen. None when the presets could not be read (`presets` empty).
+ */
+export function customNames(p: Profile, presets: readonly Profile[]): CustomNames {
+  if (presets.length === 0) return { states: [], types: [] };
+  const stockTypes = new Set(presets.flatMap((x) => x.types.map((t) => t.name)));
+  const stockStates = new Set(presets.flatMap((x) => x.types.flatMap((t) => t.states.map((s) => s.name))));
+  const states = [...new Set(p.types.flatMap((t) => t.states.map((s) => s.name)))].filter(
+    (s) => !stockStates.has(s) && !p.hidden_states.includes(s),
+  );
+  const types = p.types.map((t) => t.name).filter((t) => !stockTypes.has(t) && !p.hidden_types.includes(t));
+  return { states, types };
 }
 
 /** A note's kind; a note from an older host without one reads as `info`. */
@@ -73,10 +98,15 @@ export function reasonSuggestions(p: Profile, customText: readonly string[]): st
  * What the profile leaves empty that the user sets by hand: the blocked states, the blocked reason
  * and external owner fields, the dependency types, and the points and priority fields. Each row
  * goes once it is set (a field left empty on purpose counts as set). The blocked reason row offers
- * the project's custom text fields (`customText`, see `reasonSuggestions`). The blocked flag field
+ * the project's custom text fields (`customText`, see `reasonSuggestions`); the blocked states and
+ * dependency types rows offer the custom states and types (`custom`, see `customNames`). The blocked flag field
  * has no row: most processes have none, and detection sets it when the server has the stock one.
  */
-export function unsetRows(p: Profile, customText: readonly string[] = []): UnsetRow[] {
+export function unsetRows(
+  p: Profile,
+  customText: readonly string[] = [],
+  custom: CustomNames = { states: [], types: [] },
+): UnsetRow[] {
   const rows: UnsetRow[] = [];
   const hasStates = p.types.some((t) => t.states.length > 0);
   if (hasStates && p.blocked_states.length === 0)
@@ -84,6 +114,7 @@ export function unsetRows(p: Profile, customText: readonly string[] = []): Unset
       id: 'blocked_states',
       label: 'Which states mean blocked',
       target: { section: 'states', column: 'blocked' },
+      picks: custom.states,
     });
   if (fieldUnset(p, 'blocked_reason'))
     rows.push({
@@ -103,6 +134,7 @@ export function unsetRows(p: Profile, customText: readonly string[] = []): Unset
       id: 'dependency_types',
       label: 'Which types stand for work outside the team',
       target: { section: 'types', column: 'external' },
+      picks: custom.types,
     });
   if (fieldUnset(p, 'points'))
     rows.push({ id: 'points', label: 'The points field', target: { section: 'fields', field: 'points' } });

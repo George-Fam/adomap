@@ -17,15 +17,18 @@ import type { Store } from '../../state/store';
 import { banner, button, field, h, select, uid } from '../shared/dom';
 import '../../styles/profile.css';
 import {
+  customNames,
   noteKind,
   reasonSuggestions,
   reviewTarget,
   sortNotes,
   summaryLine,
   unsetRows,
+  type CustomNames,
   type Target,
 } from './detectionNotes';
 import * as edit from './profileEdit';
+import { mergeDetected, mergeLine } from './profileMerge';
 
 /** Who saved the shared profile last, and when (Unix seconds). */
 export interface SavedInfo {
@@ -42,6 +45,11 @@ export interface ProfileOptions {
   savedInfo?: () => SavedInfo | null;
   /** Open on the "Detect process" / "Load preset" step even when the project has a profile. */
   guide?: boolean;
+  /**
+   * Run "Detect process" on opening (the shell's re-detect prompt). The result is a draft to
+   * review; the saved profile stays until it is saved.
+   */
+  detect?: boolean;
 }
 
 /** Longest author name shown; longer ones are cut. */
@@ -67,6 +75,15 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   let closestPreset: string | null = null;
   /** The project's custom text fields from the last detection: blocked reason suggestions. */
   let customText: string[] = [];
+  /** The project's custom states and types from the last detection: blocked and external suggestions. */
+  let custom: CustomNames = { states: [], types: [] };
+  /** What the last detection kept of the profile and added to it, and what it changed against it. */
+  let merged: { line: string | null; notes: string[] } | null = null;
+  /**
+   * The profile "Detect or preset…" left (the draft then): a detection merges into it, so the
+   * settings set by hand stay. A preset or an import replaces it.
+   */
+  let left: Profile | null = null;
   let presets: Profile[] | null = null;
   let message: { kind: 'error' | 'info'; text: string } | null = null;
   let ioText = '';
@@ -182,20 +199,44 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
     if (!p) return;
     const d = await store.detectQuiet();
     notes = [];
+    merged = null;
+    left = null;
     apply('profile' in d ? edit.addServerStates(p, d.profile) : p);
     fresh = true;
     render();
   }
 
+  /**
+   * The profile a detection merges into: the one being edited, else the one "Detect or preset…"
+   * left. None (detection replaces) for a project on a profile of another process (the
+   * collection default it falls back to).
+   */
+  function mergeBase(): Profile | null {
+    if (profileNotice(store.get().snapshot)?.kind === 'unknown_process') return null;
+    return draft ?? left;
+  }
+
   async function detect(): Promise<void> {
+    const base = mergeBase();
     const d = await store.detectProfile();
     if (d) {
       notes = d.notes;
       closestPreset = (d.closest_preset as string | null | undefined) ?? null;
-      // Added in 0.7: a host without it suggests nothing.
+      // Added in 0.7: a host without them suggests nothing, and keeps the fields unchecked.
       customText = (d.custom_text_fields as string[] | undefined) ?? [];
-      apply(d.profile);
+      const serverFields = (d.server_fields as string[] | undefined) ?? [];
+      if (base) {
+        const r = mergeDetected(base, d.profile, serverFields);
+        merged = { line: mergeLine(r), notes: r.notes };
+        apply(r.profile);
+      } else {
+        merged = null;
+        apply(d.profile);
+      }
+      left = null;
       fresh = true;
+      const presets = await presetsForFields();
+      custom = Array.isArray(presets) ? customNames(P(), presets) : { states: [], types: [] };
     }
     render();
   }
@@ -696,6 +737,8 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
         fresh = true;
         if (parsed.wiqlFilter !== null) overlay = { ...overlay, wiql_filter: parsed.wiqlFilter };
         notes = [];
+        merged = null;
+        left = null;
         render();
       } catch (e) {
         note('error', e instanceof Error ? e.message : String(e));
@@ -836,6 +879,9 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
         summaryLine(p, closestPreset),
       ),
     );
+    if (merged?.line) panel.append(h('p', { class: 'pn-merge' }, merged.line));
+    if (merged && merged.notes.length > 0)
+      panel.append(h('ul', { class: 'pn-list' }, ...merged.notes.map((t) => h('li', { class: 'pn-row pn-warn' }, t))));
     if (sorted.warnings.length > 0) {
       const list = h('ul', { class: 'pn-list' });
       sorted.warnings.forEach((n, i) => {
@@ -861,7 +907,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       });
       panel.append(h('div', { class: 'pn-block' }, h('h3', {}, 'Check'), list));
     }
-    const rows = unsetRows(p, customText);
+    const rows = unsetRows(p, customText, custom);
     if (rows.length > 0) {
       const list = h('ul', { class: 'pn-list' });
       for (const r of rows) {
@@ -881,6 +927,23 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
             ),
           );
           text.append(h('span', { class: 'pn-suggest' }, ' Custom text fields: ', ...picks));
+        }
+        const names = r.picks ?? [];
+        if (names.length > 0 && r.target.column) {
+          // Offered, never ticked for the user: a click ticks the box, like ticking it in the table.
+          const column = r.target.column;
+          const picks = names.slice(0, MAX_ROW_SUGGESTIONS).map((n) =>
+            button(
+              n,
+              () => {
+                apply(column === 'blocked' ? edit.setBlockedState(P(), n, true) : edit.setDependencyType(P(), n, true));
+                renderKeepingFocus();
+              },
+              'pn-pick',
+            ),
+          );
+          const label = column === 'blocked' ? ' Custom states: ' : ' Custom types: ';
+          text.append(h('span', { class: 'pn-suggest' }, label, ...picks));
         }
         const set = button('Set', () => jump(r.target));
         set.setAttribute('aria-describedby', text.id);
@@ -1029,6 +1092,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
           'div',
           { class: 'row' },
           button('Detect or pick a preset…', () => {
+            left = draft;
             draft = null;
             notes = [];
             askShared = false;
@@ -1100,6 +1164,7 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
       // process). The saved profile stays until a new one is saved.
       actions.append(
         button('Detect or preset…', () => {
+          left = draft;
           draft = null;
           notes = [];
           render();
@@ -1119,4 +1184,5 @@ export function openProfile(store: Store, opts: ProfileOptions = {}): void {
   document.body.append(dlg);
   render();
   dlg.showModal();
+  if (opts.detect) void detect();
 }
