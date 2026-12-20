@@ -8,7 +8,7 @@ import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../..
 import { cumulativeFlowSeries, flowTotal, flowWip } from '../../src/domain/pace/cumulativeFlow';
 import { criticalPath } from '../../src/domain/pace/criticalPath';
 import { timeToFinish, timeToFinishSentence } from '../../src/domain/pace/cycleTime';
-import { forecastFrom, forecastPlan } from '../../src/domain/pace/forecast';
+import { forecastFrom, forecastItem, forecastPlan } from '../../src/domain/pace/forecast';
 import { perDayFlow } from '../../src/domain/pace/perDay';
 import { scopeSentence, scopeSeries, scopeSums } from '../../src/domain/pace/scope';
 import { sprintStart as startOf, usualFrom, usualPlan, usualSentence } from '../../src/domain/pace/usual';
@@ -347,6 +347,42 @@ describe('pace tools give the numbers of the shared domain functions', () => {
     expect([out.runs, out.seed]).toEqual([2000, 98]);
   });
 
+  it('get_forecast with an item forecasts that item, with the numbers of forecastItem', async () => {
+    const out = (await run('get_forecast', { item: 1 })) as {
+      item: number;
+      item_label: string;
+      notes: string[];
+      remaining: Array<{ remaining: number }>;
+      left: number;
+      done_50: { after_sprints: number; sprint: string; ends: string };
+      done_85: { after_sprints: number };
+      summary: string;
+    };
+    const i = input();
+    const plan = forecastPlan(i);
+    const h = await history({ instants: plan.boundaries.map((b) => b.instant), iteration: null });
+    const scope = { id: 1, label: 'Feature #1 Feature one', state: 'New', category: 'proposed' as const };
+    const d = forecastItem(i, plan, h, scope);
+    if ('note' in d) throw new Error(d.note);
+    const sim = must(d.sim);
+    expect(out.item).toBe(1);
+    expect(out.item_label).toBe(scope.label);
+    expect(out.remaining.map((r) => r.remaining)).toEqual(d.points.map((p) => p.remaining));
+    expect(out.left).toBe(d.points.at(-1)?.remaining);
+    expect(out.done_50.after_sprints).toBe(sim.done50);
+    expect(out.done_85.after_sprints).toBe(sim.done85);
+    expect(out.done_50.sprint).toBe(must(d.future[must(sim.done50) - 1]).name);
+    expect(out.notes).toEqual(d.notes);
+    expect(out.summary).toMatch(/^Feature #1 Feature one: .* pts left\. .*50% likely done by /);
+    // Every story is under feature 1: the item's numbers are the whole backlog's.
+    const whole = (await run('get_forecast')) as { left: number };
+    expect(out.left).toBe(whole.left);
+  });
+
+  it('get_forecast with an unknown item is a ToolError', async () => {
+    await expect(run('get_forecast', { item: 9999 })).rejects.toThrow(/Work item 9999 is not in the data/);
+  });
+
   it('get_cycle_time', async () => {
     const out = (await run('get_cycle_time')) as {
       unit: string;
@@ -418,6 +454,15 @@ describe('pace tools draw their charts as PNG images', () => {
       }
     });
   }
+
+  it('the forecast image of an item is titled for the item', async () => {
+    const tool = must(TOOLS.find((t) => t.name === 'get_forecast'));
+    const images = await toolImages(tool, doc, { image: true, item: 1, width: 640 }, { history });
+    expect(images).toHaveLength(1);
+    expect(pngSize(Buffer.from(must(images[0]).data, 'base64')).width).toBe(640);
+    expect(tool.charts?.(buildContext(doc), { item: 1 }).charts[0]?.title).toBe('Forecast: Feature #1 Feature one');
+    await expect(toolImages(tool, doc, { image: true, item: 9999 }, { history })).rejects.toThrow(/9999/);
+  });
 
   it('the burndown image draws the overlays asked for, none by default', async () => {
     const tool = must(TOOLS.find((t) => t.name === 'get_sprint_burndown'));

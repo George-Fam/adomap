@@ -1,9 +1,6 @@
-import type { AppError } from '../../../api/generated/AppError';
-import type { HistoryRequest } from '../../../api/generated/HistoryRequest';
-import type { HistoryResult } from '../../../api/generated/HistoryResult';
-import { shareHistory } from '../../../domain/pace/share';
 import { chartRegion } from '../../shared/chart';
 import { h } from '../../shared/dom';
+import { sharedHistory } from '../../shared/history';
 import { pointsBanner } from './points-note';
 import type { PaceChart, PaceChartView, PaceContext } from './types';
 import { burndown } from './burndown';
@@ -26,15 +23,7 @@ export function setPaceOpen(open: boolean): void {
   paceOpen = open;
 }
 
-/**
- * `load` with answers shared per request until the returned function is dropped, and the instants a
- * whole-backlog request asks for too answered from it (`shareHistory`). A failure is not kept.
- */
-export function sharedHistory(
-  load: (request: HistoryRequest) => Promise<HistoryResult | AppError>,
-): (request: HistoryRequest) => Promise<HistoryResult | AppError> {
-  return shareHistory(load);
-}
+export { sharedHistory };
 
 /**
  * The collapsible "Pace" panel of the Sprint view: one titled region per chart of `CHARTS`. The

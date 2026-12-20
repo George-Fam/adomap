@@ -3,12 +3,14 @@ import {
   day,
   forecastEnd,
   forecastFrom,
+  forecastItem,
   forecastNow,
   forecastOutcome,
   forecastPlan,
   forecastPrecheck,
   forecastSentence,
   lastDay,
+  type ItemScope,
   type Forecast as Drawn,
 } from '../../../domain/pace/forecast';
 import type { FutureSprint } from '../../../domain/pace/monteCarlo';
@@ -49,7 +51,7 @@ function render(host: HTMLElement, ctx: PaceContext, d: Drawn): ChartHandle {
   // The one-line answer, under the chart (beside velocity, the two plots stay aligned).
   const sentence = forecastSentence(d);
   const line = h('p', { class: 'pace-forecast-line' }, sentence);
-  const notes = d.warnings.map((w) => h('p', { class: 'sprint-muted pace-note' }, w));
+  const notes = [...d.notes, ...d.warnings].map((w) => h('p', { class: 'sprint-muted pace-note' }, w));
   const tipOf = (p: Drawn['points'][number], i: number): Tip => {
     const prev = points[i - 1];
     const rows: Tip['rows'][number][] = [{ label: 'Remaining', value: `${fmt(p.remaining)} pts`, color: REMAINING }];
@@ -90,12 +92,19 @@ function render(host: HTMLElement, ctx: PaceContext, d: Drawn): ChartHandle {
   const chart = mountChart(host, {
     width: ctx.headless?.width,
     summary:
-      `Remaining story points of ${d.filtered ? 'the backlog with the current filters' : 'the whole backlog'} at the start of each of the last ${points.length - 1} sprints and now` +
+      `Remaining story points of ${d.item ? d.item.label : d.filtered ? 'the backlog with the current filters' : 'the whole backlog'} at the start of each of the last ${points.length - 1} sprints and now` +
       (sim ? `, then the forecast: ${sentence}` : `. ${sentence}`),
     height: 260,
     margin: { right: 20 },
     legend: [
-      { label: d.filtered ? 'Remaining, with the current filters' : 'Remaining, whole backlog', color: REMAINING },
+      {
+        label: d.item
+          ? `Remaining, ${d.item.label}`
+          : d.filtered
+            ? 'Remaining, with the current filters'
+            : 'Remaining, whole backlog',
+        color: REMAINING,
+      },
       ...(sim
         ? [
             { label: 'Forecast, median of runs', color: FORECAST, kind: 'dashed' as const },
@@ -187,7 +196,7 @@ function render(host: HTMLElement, ctx: PaceContext, d: Drawn): ChartHandle {
         tooltip.bind(
           dot,
           tipOf(p, i),
-          sprint === null
+          sprint === null || d.item
             ? {}
             : {
                 onActivate: () => ctx.selectSprint(sprint),
@@ -208,37 +217,44 @@ function render(host: HTMLElement, ctx: PaceContext, d: Drawn): ChartHandle {
   };
 }
 
-export const forecast: PaceChart = {
-  id: 'forecast',
-  title: 'Full burndown and forecast',
-  points: true,
-  render(host, ctx) {
-    const input = paceInput(ctx);
-    const plan = forecastPlan(input);
-    const why = forecastPrecheck(input, plan);
-    if (why) return note(host, why);
-    const off = pointsElsewhere(host, ctx);
-    if (off) return off;
-    const loading = h('p', { class: 'sprint-muted pace-note' }, 'Loading the backlog history…');
-    host.append(loading);
-    let view: { destroy(): void } | null = null;
-    let alive = true;
-    void ctx.history({ instants: plan.boundaries.map((b) => b.instant), iteration: null }).then((result) => {
-      if (!alive) return;
+/** The forecast chart of the whole backlog, or of one work item's descendants (`item`). */
+export function forecastChart(item?: ItemScope): PaceChart {
+  return {
+    id: 'forecast',
+    title: item ? `Forecast: ${item.label}` : 'Full burndown and forecast',
+    points: true,
+    render: (host, ctx) => renderForecast(host, ctx, item),
+  };
+}
+
+export const forecast: PaceChart = forecastChart();
+
+function renderForecast(host: HTMLElement, ctx: PaceContext, item?: ItemScope): PaceChartView {
+  const input = paceInput(ctx);
+  const plan = forecastPlan(input);
+  const why = forecastPrecheck(input, plan);
+  if (why) return note(host, why);
+  const off = pointsElsewhere(host, ctx);
+  if (off) return off;
+  const loading = h('p', { class: 'sprint-muted pace-note' }, 'Loading the backlog history…');
+  host.append(loading);
+  let view: { destroy(): void } | null = null;
+  let alive = true;
+  void ctx.history({ instants: plan.boundaries.map((b) => b.instant), iteration: null }).then((result) => {
+    if (!alive) return;
+    loading.remove();
+    if (isAppError(result)) {
+      view = note(host, `Could not load the backlog history: ${result.message}`);
+      return;
+    }
+    const d = item ? forecastItem(input, plan, result, item) : forecastFrom(input, plan, result);
+    view = 'note' in d ? note(host, d.note) : render(host, ctx, d);
+  });
+  return {
+    destroy() {
+      alive = false;
       loading.remove();
-      if (isAppError(result)) {
-        view = note(host, `Could not load the backlog history: ${result.message}`);
-        return;
-      }
-      const d = forecastFrom(input, plan, result);
-      view = 'note' in d ? note(host, d.note) : render(host, ctx, d);
-    });
-    return {
-      destroy() {
-        alive = false;
-        loading.remove();
-        view?.destroy();
-      },
-    };
-  },
-};
+      view?.destroy();
+    },
+  };
+}

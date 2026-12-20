@@ -2,7 +2,9 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { childrenIndex, isBlocked, isDone, isLate } from '../../domain/workspace';
 import '../../styles/rollup.css';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
+import { forecastHint } from '../../domain/pace/itemForecast';
 import { h } from '../shared/dom';
+import { canForecast, itemForecast } from '../shared/itemForecast';
 import { columnLookup, descendantsOf, forecast, summarize, type Summary } from './model';
 
 interface CardInfo {
@@ -104,7 +106,41 @@ export function renderRollup(container: HTMLElement, ctx: ViewContext, actions: 
     return el;
   };
 
-  const span = (s: Summary): HTMLElement => {
+  /**
+   * A group's forecast hint (`≈ Sprint 14 (50%)`), on demand: a button per group row, never history for
+   * every group on load. The history request is the same for every item and shared (panel, Pace), so
+   * the first click loads it and the next ones only compute.
+   */
+  const hints = new Map<number, { text: string; title: string } | 'loading'>();
+  const fillHint = (el: HTMLElement, it: WorkItem): void => {
+    const state = hints.get(it.id);
+    if (state === undefined) {
+      const b = h('button', { type: 'button', class: 'ru-hint-btn' }, 'Forecast');
+      b.title = 'When will this be done? Loads the backlog history, once for all rows.';
+      b.setAttribute('aria-label', `Forecast ${it.title}`);
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        hints.set(it.id, 'loading');
+        refreshHints(it);
+        void itemForecast(ctx, actions, it).then((r) => {
+          hints.set(it.id, 'note' in r ? { text: 'no forecast', title: r.note } : forecastHint(r));
+          refreshHints(it);
+        });
+      });
+      b.addEventListener('keydown', (e) => e.stopPropagation());
+      el.replaceChildren(b);
+    } else if (state === 'loading') {
+      el.replaceChildren('Forecasting…');
+    } else {
+      el.title = state.title;
+      el.replaceChildren(state.text);
+    }
+  };
+  const refreshHints = (it: WorkItem): void => {
+    for (const el of list.querySelectorAll<HTMLElement>(`[data-id="${it.id}"] .ru-hint`)) fillHint(el, it);
+  };
+
+  const span = (s: Summary, forecastOf: WorkItem | null = null): HTMLElement => {
     const el = h('div', { class: 'ru-span' });
     if (s.first !== null && s.last !== null) {
       const a = model.columns[s.first]?.name ?? '';
@@ -112,6 +148,11 @@ export function renderRollup(container: HTMLElement, ctx: ViewContext, actions: 
       el.append(a === b ? a : `${a} → ${b}`);
     }
     if (s.unplanned) el.append(badge('unplanned', 'unplanned', 'Open work with no sprint'));
+    if (forecastOf && canForecast(ctx, forecastOf)) {
+      const hint = h('span', { class: 'ru-hint', 'aria-live': 'polite' });
+      fillHint(hint, forecastOf);
+      el.append(hint);
+    }
     return el;
   };
 
@@ -186,7 +227,12 @@ export function renderRollup(container: HTMLElement, ctx: ViewContext, actions: 
     if (o.note) name.append(h('span', { class: 'ru-note' }, o.note));
     el.append(name);
     if (o.summary) {
-      el.append(progress(o.summary), counts(o.summary), flags(o.summary, o.item), span(o.summary));
+      el.append(
+        progress(o.summary),
+        counts(o.summary),
+        flags(o.summary, o.item),
+        span(o.summary, o.kind === 'group' ? o.item : null),
+      );
     }
     return el;
   };

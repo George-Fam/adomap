@@ -116,3 +116,16 @@
   color: var(--behind);
   font-weight: 600;
 }
+.panel-forecast h3 {
+  font-size: var(--fs-body);
+  margin: 1rem 0 0.3rem;
+}
+/* The chart is drawn at the panel's width; its notes read as the panel's muted text. */
+.panel-forecast-body {
+  margin-top: 0.5rem;
+}
+.panel-forecast-body .pace-note,
+.panel-forecast-body .pace-forecast-line {
+  margin: 0.5rem 0 0;
+  overflow-wrap: anywhere;
+}
