@@ -2,6 +2,7 @@ import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { NoteKind } from '../../api/generated/NoteKind';
 import type { NoteTarget } from '../../api/generated/NoteTarget';
 import type { Profile } from '../../api/generated/Profile';
+import { plural } from '../shared/format';
 import { isDeclined, type OptionalField } from './profileEdit';
 
 /**
@@ -186,8 +187,6 @@ export function sortNotes(notes: readonly DetectionNote[]): SortedNotes {
   return { warnings, details };
 }
 
-const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
-
 /**
  * "Detected from the server, closest to Agile: 4 levels, 9 types, a points field, 1 dependency
  * link type." From the detected profile and the closest preset's name, in plain words (no
@@ -196,12 +195,12 @@ const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n ==
 export function summaryLine(p: Profile, closestPreset: string | null = null): string {
   const shown = p.types.filter((t) => !p.hidden_types.includes(t.name)).length;
   const types =
-    shown === p.types.length ? count(p.types.length, 'type') : `${count(shown, 'type')} shown of ${p.types.length}`;
+    shown === p.types.length ? plural(p.types.length, 'type') : `${plural(shown, 'type')} shown of ${p.types.length}`;
   const parts = [
-    count(p.levels.length, 'level'),
+    plural(p.levels.length, 'level'),
     types,
     p.fields.points ? 'a points field' : 'no points field',
-    count(p.links.dependencies.length, 'dependency link type'),
+    plural(p.links.dependencies.length, 'dependency link type'),
   ];
   const closest = closestPreset ? `, closest to ${closestPreset}` : '';
   return `Detected from the server${closest}: ${parts.join(', ')}.`;
