@@ -1,6 +1,6 @@
 [package]
 name = "adomap-app"
-version = "0.6.0"
+version = "0.6.1"
 description = "Native part of adomap without Tauri: use cases, ports and the OS adapters shared by the desktop app and adomap-cli"
 license = "GPL-3.0-or-later"
 edition = "2021"

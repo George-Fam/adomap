@@ -1,6 +1,6 @@
 [package]
 name = "adomap-cli"
-version = "0.6.0"
+version = "0.6.1"
 description = "Console program that prints the adomap desktop app's data as JSON, for scripts and the MCP package"
 license = "GPL-3.0-or-later"
 edition = "2021"
