@@ -11,8 +11,9 @@
   bypassRules does not move WIQL ASOF or workitemsbatch asOf. So this script replays
   tools/scenario/scenario.json's `revisions` in date order, setting the clock to each
   revision's date first:
-  1. Copies the scenario with the project renamed (-Project, default Meridian; paths and
-     team names that start with the scenario project's name follow), every date shifted by
+  1. Copies the scenario with the project renamed (-Project, default Meridian; paths, team
+     days off included, and team names that start with the scenario project's name follow),
+     every date shifted by
      -ShiftDays, and no other projects, then sets the clock to one day before the first
      revision and runs Seed-Scenario.ps1 -SetupOnly on it (project, teams, iterations, areas,
      team settings).
@@ -29,6 +30,11 @@
 
   Progress (shift, ids, values, links) is saved to -StatePath after every step; a re-run
   with the same state file resumes where it stopped and never creates an item twice.
+  A create whose answer was lost (a transport error after the server made the item, or a stop
+  before the state was saved) leaves an item with no saved id. So before each create, and again
+  when a create fails, the item is looked up by its marker: its work item type and title in the
+  project, unique in the scenario (checked at the start), with one read-only WIQL query. One match
+  is adopted as the item instead of creating it; more than one stops the script.
   Authentication is the Windows sign-in of the current user (-UseDefaultCredentials): a PAT
   made at real time is not yet valid at a past server time.
 
@@ -195,6 +201,13 @@ function Save-State { $state | ConvertTo-Json -Depth 10 | Set-Content -Path $Sta
 
 $items = @{}
 foreach ($i in $s.items) { $items[$i.key] = $i }
+# The marker an item is found by when its create answer was lost (Find-ScenarioItem): type and title.
+$markers = @{}
+foreach ($i in $s.items) {
+  $m = "$($i.type)|$($i.title)"
+  if ($markers.ContainsKey($m)) { throw "Items $($markers[$m]) and $($i.key) share type and title '$m': a lost create could not be told apart." }
+  $markers[$m] = $i.key
+}
 $category = @{}
 foreach ($t in $s.process.types) { foreach ($st in $t.states) { $category["$($t.name)|$($st.name)"] = $st.category } }
 
@@ -242,6 +255,12 @@ if (-not $state.setupDone) {
     $t.name = Rename-Team $t.name
     $t.iterations = @($t.iterations | ForEach-Object { Rename-Path $_ })
     foreach ($a in $t.areas) { $a.path = Rename-Path $a.path }
+    # Days off name a sprint of the renamed project and fall on shifted dates, as the sprints do.
+    foreach ($d in @($t.daysOff | Where-Object { $_ })) {
+      $d.iteration = Rename-Path $d.iteration
+      $d.start = (Get-Shifted $d.start).ToString('yyyy-MM-dd', $inv)
+      $d.end = (Get-Shifted $d.end).ToString('yyyy-MM-dd', $inv)
+    }
   }
   $tmp = Join-Path ([IO.Path]::GetTempPath()) "scenario-$Project.json"
   $copy | ConvertTo-Json -Depth 30 | Set-Content -Path $tmp -Encoding UTF8
@@ -295,6 +314,17 @@ function Invoke-Patch([int] $id, $ops) {
   Invoke-Ado PATCH "$base/_apis/wit/workitems/$($id)?bypassRules=true" ([object[]]$ops) 'application/json-patch+json'
 }
 
+# The id of the project's work item of scenario item $i (by type and title, unique in the
+# scenario), or $null when there is none. A read-only WIQL query; two matches or more stop the script.
+function Find-ScenarioItem($i) {
+  $q = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project" +
+    " AND [System.WorkItemType] = '$($i.type -replace "'", "''")' AND [System.Title] = '$($i.title -replace "'", "''")'"
+  $found = @((Invoke-Ado POST "$pjBase/_apis/wit/wiql" @{ query = $q }).workItems | Where-Object { $_ })
+  if ($found.Count -gt 1) { throw "$($i.key): $($found.Count) work items match its type and title ($(($found | ForEach-Object { $_.id }) -join ', ')); keep one and retry." }
+  if ($found.Count -eq 1) { return [int]$found[0].id }
+  return $null
+}
+
 function New-ScenarioItem($r, [string] $at) {
   $i = $items[$r.item]
   $cur = [pscustomobject]@{}
@@ -313,11 +343,27 @@ function New-ScenarioItem($r, [string] $at) {
   if ($i.targetDate) { $ops.Add(@{ op = 'add'; path = '/fields/Microsoft.VSTS.Scheduling.TargetDate'; value = (Format-Utc (Get-Shifted $i.targetDate)) }) }
   if ($null -ne $i.rank) { $ops.Add(@{ op = 'add'; path = '/fields/Microsoft.VSTS.Common.StackRank'; value = $i.rank }) }
   Add-StateDateOps $ops $cur $i.type $cur.state $at
-  $type = [uri]::EscapeDataString($i.type)
-  $wi = Invoke-Ado POST "$pjBase/_apis/wit/workitems/`$${type}?bypassRules=true" $ops.ToArray() 'application/json-patch+json'
-  Set-Prop $state.map $r.item $wi.id
+  # Made by an earlier run whose answer was lost: adopted, with the values this create sets.
+  $id = Find-ScenarioItem $i
+  $how = 'adopted'
+  if ($null -eq $id) {
+    $type = [uri]::EscapeDataString($i.type)
+    try {
+      $id = [int](Invoke-Ado POST "$pjBase/_apis/wit/workitems/`$${type}?bypassRules=true" $ops.ToArray() 'application/json-patch+json').id
+      $how = 'created'
+    }
+    catch {
+      # The server may have made it before the connection failed ("connection that was expected
+      # to be kept alive was closed"): adopt it if so, else stop with the error (a re-run resumes).
+      $err = $_
+      $id = Find-ScenarioItem $i
+      if ($null -eq $id) { throw $err }
+      Write-Warning "$($r.item): the create failed ($($err.Exception.Message)) but the server made the item; adopting it."
+    }
+  }
+  Set-Prop $state.map $r.item $id
   Set-Prop $state.cur $r.item $cur
-  Write-Host "  created $($r.item) -> $($wi.id) ($($cur.state))"
+  Write-Host "  $how $($r.item) -> $id ($($cur.state))"
 }
 
 function Update-ScenarioItem($r, [string] $at) {
