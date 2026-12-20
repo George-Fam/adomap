@@ -389,7 +389,7 @@ jobs:
             marketplace/*
 
   release:
-    needs: [prepare, build-windows, build-other, sign-extension, attest]
+    needs: [prepare, sign-extension, attest]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -467,7 +467,7 @@ jobs:
   # Off until the repository variable MARKETPLACE_PUBLISH is `true`.
   # Updates the extension only: the first version is uploaded by hand (docs/release.md).
   publish-marketplace:
-    needs: [prepare, build-extension, attest, release]
+    needs: [prepare, build-extension, release]
     if: ${{ !inputs.dry_run && vars.MARKETPLACE_PUBLISH == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
