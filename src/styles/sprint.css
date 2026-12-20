@@ -95,23 +95,29 @@
 }
 /* Status is a small square before the label (legend, chips) or the line (items): the left stripe
    means a work item type only. `--sq` is the bucket's colour. */
-.sprint-root [data-bucket='done'] {
+.sprint-root [data-bucket='done'],
+.sprint-sum [data-bucket='done'] {
   --sq: var(--s-completed);
 }
-.sprint-root [data-bucket='late'] {
+.sprint-root [data-bucket='late'],
+.sprint-sum [data-bucket='late'] {
   --sq: var(--late);
   --chip: var(--late);
 }
-.sprint-root [data-bucket='inProgress'] {
+.sprint-root [data-bucket='inProgress'],
+.sprint-sum [data-bucket='inProgress'] {
   --sq: var(--s-in_progress);
 }
-.sprint-root [data-bucket='blocked'] {
+.sprint-root [data-bucket='blocked'],
+.sprint-sum [data-bucket='blocked'] {
   --sq: var(--blocked);
 }
-.sprint-root [data-bucket='notStarted'] {
+.sprint-root [data-bucket='notStarted'],
+.sprint-sum [data-bucket='notStarted'] {
   --sq: var(--todo);
 }
-.sprint-root [data-bucket='removed'] {
+.sprint-root [data-bucket='removed'],
+.sprint-sum [data-bucket='removed'] {
   --sq: var(--s-removed);
   --chip: var(--s-removed);
 }

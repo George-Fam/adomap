@@ -11,6 +11,10 @@ import { childrenIndex, descendantsIn, isDone } from '../../domain/workspace';
 import { computeCard, type RoadmapCard } from './model';
 
 /** A sprint of a lane, with its dates as instants: `end` is the first instant after it. */
+const DAY = 86_400_000;
+/** The width of a Later or Unplanned column on the axis, in days. */
+const EXTRA_DAYS = 21;
+
 export interface LaneSprint {
   name: string;
   path: string;
@@ -27,6 +31,18 @@ export interface Lane {
   other: boolean;
   /** The team's sprints with dates, in the server's order. None for the Other lane. */
   sprints: LaneSprint[];
+}
+
+/**
+ * A column after the dated axis, shared by every lane: an iteration without dates (a backlog
+ * "Later") or, with `path` null, "Unplanned". Its `start` and `end` are synthetic, after the axis.
+ */
+export interface LaneExtra {
+  name: string;
+  /** Iteration path; null for Unplanned. */
+  path: string | null;
+  start: number;
+  end: number;
 }
 
 export interface LaneCard {
@@ -64,6 +80,8 @@ export interface LanesModel {
   links: LaneLink[];
   /** The shared date axis: first and last instant. Null when nothing has dates. */
   axis: { start: number; end: number } | null;
+  /** The Later and Unplanned columns after the axis, in order; only those a card sits in. */
+  extras: LaneExtra[];
   now: number;
 }
 
@@ -128,6 +146,22 @@ export function buildLanes(
     const s = dated(it);
     if (s && !byPath.has(s.path)) byPath.set(s.path, s);
   }
+  // Iterations without dates (a "Later" backlog iteration) get a column after the dated axis, when a card sits in one.
+  const datedEnd = Math.max(...[...byPath.values()].map((s) => s.end));
+  const later = new Map<string, LaneSprint>();
+  const spansOf = new Map<LaneCard, LaneSprint[]>();
+  const place = (path: string): LaneSprint | undefined => {
+    const dated = byPath.get(path);
+    if (dated) return dated;
+    const name = undated.get(path);
+    if (name === undefined || !Number.isFinite(datedEnd)) return undefined;
+    const known = later.get(path) ?? { name, path, start: NaN, end: NaN };
+    later.set(path, known);
+    return known;
+  };
+  const undated = new Map<string, string>();
+  for (const it of [...snapshot.iterations, ...teams.flatMap((t) => t.iterations)])
+    if (!byPath.has(it.path) && !undated.has(it.path)) undated.set(it.path, it.name);
   const sprintPaths = new Map(teams.map((t) => [t.team, new Set(t.iterations.map((i) => i.path))]));
   const size = new Map<string, number>(names.map((n) => [n, 0]));
   for (const it of snapshot.items) for (const t of itemTeams(it)) if (size.has(t)) size.set(t, (size.get(t) ?? 0) + 1);
@@ -148,34 +182,53 @@ export function buildLanes(
       const owner = owningTeam(candidates, held, size);
       const lane = (owner === null ? (other ?? lanes[0]) : lanes.find((l) => l.team === owner)) ?? lanes[0];
       if (!lane) continue;
-      let from: number | null = null;
-      let to: number | null = null;
-      let lastFrom: number | null = null;
-      const spans = work.map((w) => byPath.get(w.iteration)).filter((s): s is LaneSprint => s !== undefined);
+      const spans = work.map((w) => place(w.iteration)).filter((x): x is LaneSprint => x !== undefined);
       if (spans.length === 0) {
-        const own = byPath.get(card.iteration);
+        const own = place(card.iteration);
         if (own) spans.push(own);
       }
-      for (const s of spans) {
-        from = from === null ? s.start : Math.min(from, s.start);
-        if (to === null || s.end > to || (s.end === to && lastFrom !== null && s.start > lastFrom)) lastFrom = s.start;
-        to = to === null ? s.end : Math.max(to, s.end);
-      }
-      cards.push({
+      const entry: LaneCard = {
         card,
         d: computeCard(card, kids, model.columns, profile, asOf),
         lane,
         alsoIn: candidates.filter((n) => n !== lane.team),
         group,
-        from,
-        to,
-        lastFrom,
+        from: null,
+        to: null,
+        lastFrom: null,
         open: !isDone(card),
         waitsOn: [],
         blocks: [],
-      });
+      };
+      cards.push(entry);
+      spansOf.set(entry, spans);
     }
   });
+
+  // Later columns follow the dated axis, in the server's order, then Unplanned when a card has no sprint.
+  const extras: LaneExtra[] = [];
+  let at = datedEnd;
+  for (const path of undated.keys()) {
+    const sprint = later.get(path);
+    if (!sprint) continue;
+    sprint.start = at;
+    sprint.end = at + EXTRA_DAYS * DAY;
+    at = sprint.end;
+    extras.push({ name: sprint.name, path, start: sprint.start, end: sprint.end });
+  }
+  if (Number.isFinite(datedEnd) && cards.some((c) => (spansOf.get(c) ?? []).length === 0)) {
+    extras.push({ name: 'Unplanned', path: null, start: at, end: at + EXTRA_DAYS * DAY });
+  }
+  for (const c of cards) {
+    let lastFrom: number | null = null;
+    for (const s of spansOf.get(c) ?? []) {
+      c.from = c.from === null ? s.start : Math.min(c.from, s.start);
+      if (c.to === null || s.end > c.to || (s.end === c.to && lastFrom !== null && s.start > lastFrom))
+        lastFrom = s.start;
+      c.to = c.to === null ? s.end : Math.max(c.to, s.end);
+    }
+    c.lastFrom = lastFrom;
+  }
 
   const byCard = new Map(cards.map((c) => [c.card.id, c]));
   const links: LaneLink[] = [];
@@ -195,10 +248,17 @@ export function buildLanes(
     if (!list.includes(otherId)) list.push(otherId);
   }
 
-  const starts = [...lanes.flatMap((l) => l.sprints.map((s) => s.start)), ...cards.flatMap((c) => c.from ?? [])];
-  const ends = [...lanes.flatMap((l) => l.sprints.map((s) => s.end)), ...cards.flatMap((c) => c.to ?? [])];
+  const dates = (c: LaneCard): boolean => c.from !== null && c.to !== null && c.to <= datedEnd;
+  const starts = [
+    ...lanes.flatMap((l) => l.sprints.map((s) => s.start)),
+    ...cards.filter(dates).flatMap((c) => c.from ?? []),
+  ];
+  const ends = [
+    ...lanes.flatMap((l) => l.sprints.map((s) => s.end)),
+    ...cards.filter(dates).flatMap((c) => c.to ?? []),
+  ];
   const axis = starts.length && ends.length ? { start: Math.min(...starts), end: Math.max(...ends) } : null;
-  return { lanes, cards, links, axis, now: time(asOf) ?? Date.now() };
+  return { lanes, cards, links, axis, extras, now: time(asOf) ?? Date.now() };
 }
 
 function timeSpan(c: LaneCard): { from: number; lastFrom: number; to: number } | null {

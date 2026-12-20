@@ -1,6 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, type MapColumn } from '../../domain/mapModel';
+import type { TimeSpan } from '../../domain/roadmapConflicts';
 import { columnEnd, columnStart, currentIndex, isFinished, localDayStart } from '../../domain/sprints';
 import { descendantsIn, isBlocked, isDependencyItem, isDone, isLate, tally } from '../../domain/workspace';
 
@@ -46,16 +47,32 @@ export function targetPlace(iso: string, columns: readonly MapColumn[]): { colum
   return null;
 }
 
+/** The columns an iteration path covers; undefined: none (Unplanned). */
+export type Placer = (path: string) => { first: number; last: number } | undefined;
+
+/** `columns`' own placement: an iteration sits in its one column. */
+function columnPlacer(columns: readonly MapColumn[]): Placer {
+  const columnOf = columnIndex(columns);
+  return (path) => {
+    const i = columnOf.get(path);
+    return i === undefined ? undefined : { first: i, last: i };
+  };
+}
+
+/**
+ * `place`: where an iteration sits, when it is not simply its column (the whole project's axis on
+ * the default team's sprints, where another team's sprint covers the columns its dates overlap).
+ */
 export function computeCard(
   card: WorkItem,
   kids: Map<number, WorkItem[]>,
   columns: readonly MapColumn[],
   profile: Profile,
   asOf: string,
+  place: Placer = columnPlacer(columns),
 ): RoadmapCard {
   const below = descendantsIn(card.id, kids);
   const work = below.length > 0 ? below : [card];
-  const columnOf = columnIndex(columns);
 
   let first = Infinity;
   let last = -Infinity;
@@ -69,19 +86,19 @@ export function computeCard(
   }
   for (const it of work) {
     if (it.state_category === 'removed') continue;
-    const col = columnOf.get(it.iteration);
-    if (col === undefined) {
+    const at = place(it.iteration);
+    if (at === undefined) {
       if (!isDone(it)) openUnplanned += 1;
     } else {
-      first = Math.min(first, col);
-      last = Math.max(last, col);
+      first = Math.min(first, at.first);
+      last = Math.max(last, at.last);
     }
   }
   if (first === Infinity) {
-    const own = columnOf.get(card.iteration);
+    const own = place(card.iteration);
     if (own !== undefined) {
-      first = own;
-      last = own;
+      first = own.first;
+      last = own.last;
     }
   }
 
@@ -110,6 +127,35 @@ export function computeCard(
     openDeps,
     target,
   };
+}
+
+/**
+ * A card's plan on a date axis (`TimeSpan`), from the iterations of its work (itself when it has
+ * none below, its own iteration when none of them is placed), as `computeCard` reads them. Null
+ * when nothing of it has dates. `timeOf`: an iteration's dates, `end` the first instant after it.
+ */
+export function cardTimeSpan(
+  card: WorkItem,
+  kids: Map<number, WorkItem[]>,
+  timeOf: (path: string) => { start: number; end: number } | undefined,
+): TimeSpan | null {
+  const below = descendantsIn(card.id, kids);
+  const work = (below.length > 0 ? below : [card]).filter((it) => it.state_category !== 'removed');
+  let spans = work.map((it) => timeOf(it.iteration)).filter((t) => t !== undefined);
+  if (spans.length === 0) {
+    const own = timeOf(card.iteration);
+    spans = own ? [own] : [];
+  }
+  if (spans.length === 0) return null;
+  let from = Infinity;
+  let to = -Infinity;
+  let lastFrom = -Infinity;
+  for (const s of spans) {
+    from = Math.min(from, s.start);
+    if (s.end > to || (s.end === to && s.start > lastFrom)) lastFrom = s.start;
+    to = Math.max(to, s.end);
+  }
+  return { from, lastFrom, to };
 }
 
 /** Current sprint: see currentIndex. Past: that day is over. */

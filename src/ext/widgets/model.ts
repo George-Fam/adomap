@@ -6,9 +6,9 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { pointsLevel } from '../../domain/pace/points';
+import { pointedBelow } from '../../domain/pace/points';
 import { defaultSprint, summarize, type Summary } from '../../domain/sprintReview';
-import { cardRows, isDone } from '../../domain/workspace';
+import { cardRows, isDone, tellsBlocked } from '../../domain/workspace';
 import { blockedRows, dependencyRows } from '../../views/blockers/model';
 import type { ViewContext } from '../../views/contract';
 import { mapOptionsFor, viewContext } from '../../views/context';
@@ -17,20 +17,26 @@ export interface WidgetView {
   ctx: ViewContext;
   /** Story points when the profile names a points field, else item counts (as the Sprint view). */
   usePoints: boolean;
+  /** The level counted instead of the default cards, which carry no points (`pointedBelow`); else null. */
+  pointedLevel: number | null;
 }
 
 /**
  * The context with the levels the workspace starts with when nothing is chosen; when the cards
- * there carry no story points but another level's do, that level (as the Pace panel's "Show"
- * button would set), so the points widgets count something.
+ * there carry no story points but a level below them does, that level, as the Sprint view's summary
+ * and pace charts count it (`pointedBelow`), so the points widgets count something.
  */
 export function widgetView(snapshot: Snapshot, profile: Profile, fetchedAt: number | null): WidgetView {
   const usePoints = profile.fields.points !== null;
   const options = mapOptionsFor(snapshot, profile);
   const ctx = viewContext(snapshot, profile, fetchedAt, options);
-  const at = usePoints ? pointsLevel(profile, ctx.model, snapshot.items) : { kind: 'here' as const };
-  if (at.kind === 'here') return { ctx, usePoints };
-  return { ctx: viewContext(snapshot, profile, fetchedAt, { ...options, cardLevel: at.level }), usePoints };
+  const level = usePoints ? pointedBelow(profile, ctx.model, snapshot.items) : null;
+  if (level === null) return { ctx, usePoints, pointedLevel: null };
+  return {
+    ctx: viewContext(snapshot, profile, fetchedAt, { ...options, cardLevel: level }),
+    usePoints,
+    pointedLevel: level,
+  };
 }
 
 /** The cards in column `col` of the model. */
@@ -76,7 +82,7 @@ export interface HeldUp {
 export function heldUp(ctx: ViewContext): HeldUp {
   const cardIds = new Set(cardRows(ctx.model).map((r) => r.item.id));
   const inp = { byId: ctx.byId, profile: ctx.profile, links: ctx.links, asOf: ctx.asOf, cardIds };
-  const hasBlocked = ctx.profile.blocked_states.length > 0;
+  const hasBlocked = tellsBlocked(ctx.profile);
   const hasDeps = ctx.profile.dependency_types.length > 0;
   const blocked = hasBlocked ? blockedRows(inp) : [];
   const deps = hasDeps ? dependencyRows(inp).open : [];

@@ -103,9 +103,27 @@ export const burndown: PaceChart = {
     let snaps: readonly HistorySnapshot[] | null = null;
     const { calendar } = ctx.view;
 
+    /** What stands in for the chart of a sprint with no history at all: the message, then why there is no usual sprint. */
+    let empty: HTMLElement[] = [];
     /** Draws the chart; `focus` is the control to give the focus back to after the redraw. */
     const mount = (focus: string | null): void => {
       if (!snaps) return;
+      for (const e of empty) e.remove();
+      empty = [];
+      if (snaps.every((x) => x.items.length === 0)) {
+        // Every instant holds nothing: a chart would be an empty 0 to 1 plot.
+        chart?.destroy();
+        chart = null;
+        setDetail(null);
+        const answers = past;
+        const why = answers ? usualFrom(input, sources, answers, [], false, 0) : null;
+        empty = [
+          h('p', { class: 'burndown-state sprint-muted', role: 'status' }, 'No history for this sprint yet.'),
+          ...(why && 'note' in why ? [h('p', { class: 'sprint-muted pace-note burndown-usual-line' }, why.note)] : []),
+        ];
+        host.append(...empty);
+        return;
+      }
       const table = host.querySelector('.chart-toggle[aria-controls]')?.getAttribute('aria-pressed') === 'true';
       chart?.destroy();
       setDetail(null);
@@ -152,6 +170,7 @@ export const burndown: PaceChart = {
         chart?.destroy();
         state?.remove();
         detail?.remove();
+        for (const e of empty) e.remove();
       },
     };
   },
