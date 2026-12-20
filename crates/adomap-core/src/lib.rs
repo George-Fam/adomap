@@ -7,6 +7,7 @@
 //! - `azure_devops`: REST logic over a `Transport`, and the request rules every transport
 //!   applies (read-only allowlist, `api-version` probe, status mapping, redaction).
 pub mod azure_devops;
+pub(crate) mod civil;
 pub mod domain;
 pub mod presets;
 
