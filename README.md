@@ -17,7 +17,7 @@ For scripts and AI assistants, `adomap-cli` ([docs/cli.md](docs/cli.md)) prints 
 
 | Target | How |
 |---|---|
-| Desktop app (Windows, Linux, macOS) | Download from the Releases page of this repository (see [docs/release.md](docs/release.md#packages) for the file list). |
+| Desktop app (Windows, Linux, macOS) | Download the installer or package for your OS from the Releases page of this repository. |
 | Azure Boards extension (Services) | Install from the Visual Studio Marketplace if it is shared with your organization (**Organization settings -> Extensions -> Shared**). |
 | Azure Boards extension (Server) | A collection administrator uploads `adomap-extension.vsix` from Releases under **Collection settings -> Extensions**. |
 | AI assistants (MCP) | Run `npx -y adomap-mcp` (see [docs/mcp.md](docs/mcp.md#setup)). |
@@ -40,5 +40,5 @@ See [docs/setup.md](docs/setup.md) for sign-in options, token scopes, internal C
 - [Setup](docs/setup.md): desktop and extension install, sign-in (PAT, Entra ID, Windows), process profiles, internal CAs, and download verification.
 - [adomap-cli](docs/cli.md) and [adomap-mcp](docs/mcp.md): JSON output and MCP tools for scripts and AI assistants.
 - [Diagnose mode](docs/diagnose.md): common server issues (Public URL mismatch, throttling) and redacted request traces.
-- [Architecture](docs/architecture.md) and [Releasing](docs/release.md) (for the maintainer).
+- [Architecture](docs/architecture.md): layers, data flow, and security boundaries.
 - [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), and [Licence](LICENSE) (GPL-3.0-or-later).

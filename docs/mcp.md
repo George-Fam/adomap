@@ -83,11 +83,9 @@ Set `ADOMAP_BIN` for the Windows portable zip or a custom path. The Linux AppIma
 
 ## Data and caching
 
-Each tool call runs `adomap-cli snapshot`. Without `refresh`, it reads the desktop app's cache with no network request and no keyring access (120 s timeout). With `refresh: true`, it fetches fresh read-only data (300 s timeout) and keeps that snapshot in memory while the app's cache is older. For very large projects, refresh in the desktop app first and call tools without `refresh`.
+Tool calls run `adomap-cli snapshot`. Without `refresh`, it reads the desktop app's cache with no network request or keyring access (120 s timeout). With `refresh: true`, it fetches fresh read-only data (300 s timeout) and keeps that snapshot in memory while the disk cache is older. For very large projects, refresh in the desktop app first and call tools without `refresh`.
 
-History-based pace tools (`get_sprint_burndown`, `get_cumulative_flow`, `get_forecast`) also run `adomap-cli history` (300 s timeout). Cached past instants come from disk; missing instants and "now" are fetched read-only from the server.
-
-Every answer includes `project`, `fetched_at`, `refreshed`, `as_of`, and `levels`.
+History-based pace tools (`get_sprint_burndown`, `get_cumulative_flow`, `get_forecast`) also run `adomap-cli history` (300 s timeout), reading cached past instants from disk and fetching missing ones read-only. Every answer includes `project`, `fetched_at`, `refreshed`, `as_of`, and `levels`.
 
 ## Tools
 
@@ -146,25 +144,20 @@ Pace tools (`get_sprint_burndown` through `get_critical_path`) also accept:
 
 ## Security
 
-- **Read-only**: runs only `adomap-cli` (`snapshot` and `history`). Writes no files and opens no network connections itself. Every tool sets `readOnlyHint`.
-- **No credentials in Node**: tokens, keyring, TLS, Entra ID, and Windows sign-in stay in `adomap-cli`.
-- **In-memory images**: chart PNGs render in memory; no file is written and no browser is launched.
-- **Clean stdio**: `stdout` carries only the MCP protocol; `stderr` is used only for internal errors.
+- **Read-only:** spawns only `adomap-cli` (`snapshot` and `history`). Writes no files, opens no network connections, and sets `readOnlyHint` on every tool.
+- **No credentials in Node:** tokens, keyring, TLS, Entra ID, and Windows sign-in stay in `adomap-cli`.
+- **In-memory images and clean stdio:** chart PNGs render in memory (no browser or temp files). `stdout` carries MCP only; `stderr` is for internal errors.
 
 ## Building and testing
-
-The package has its own `package.json` and lock file in `mcp/`. Vite, Vitest, TypeScript, ESLint, and Prettier come from the repository root:
 
 ```sh
 npm ci && npm ci --prefix mcp
 npm run --prefix mcp check    # lint, typecheck, tests, and bundle in mcp/dist/
 ```
 
-`mcp/dist/adomap-mcp.js` is a single ES module with no runtime dependencies, bundling the MCP SDK, [linkedom](https://github.com/WebReflection/linkedom), and [`@resvg/resvg-wasm`](https://github.com/yisibl/resvg-js). Beside it live `resvg.wasm`, `LICENSE`, `THIRD_PARTY_LICENSES.txt`, `licenses/resvg-wasm-crates.txt`, and `fonts/` (Noto Sans).
+The bundle (`mcp/dist/adomap-mcp.js`) has no runtime dependencies. To test against the mock server, build `adomap-cli` (`cargo build -p adomap-cli`), set `ADOMAP_BIN`, and run `node mcp/dist/adomap-mcp.js` from an MCP client.
 
-To test against the mock server, build `adomap-cli` (`cargo build -p adomap-cli`), set `ADOMAP_BIN`, and run `node mcp/dist/adomap-mcp.js` from an MCP client.
-
-The package shares the app's version (`scripts/check-version.sh` and `scripts/bump-version.sh`). The release workflow publishes it to npm ([release.md](release.md#npm)).
+The package shares the app's version (`scripts/check-version.sh`, `scripts/bump-version.sh`) and is published to npm by the release workflow.
 
 ## Not verified
 

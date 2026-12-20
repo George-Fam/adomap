@@ -113,38 +113,13 @@ On Linux, it needs the krb5 headers, `libclang`, and `pkg-config` for Kerberos s
 
 For Windows targets, `crates/adomap-cli/build.rs` embeds the app icon and version info in `adomap-cli.exe`. Cross-compiling needs a resource compiler (`llvm-rc` for `*-msvc`, or `*-w64-mingw32-windres` for `*-gnu`).
 
-The release workflow builds `adomap-cli` with `scripts/release/build-cli.sh` and bundles it next to the app via `src-tauri/tauri.adomap-cli.conf.json` ([docs/release.md](docs/release.md)). To include it in a local package build:
+The release workflow bundles `adomap-cli` next to the app via `scripts/release/build-cli.sh` and `src-tauri/tauri.adomap-cli.conf.json`. To include it in a local package build:
 
 ```sh
 scripts/release/build-cli.sh <target triple>    # e.g. x86_64-unknown-linux-gnu
 npm run tauri build -- --target <target triple> --config src-tauri/tauri.adomap-cli.conf.json
 ```
 
-## Architecture
+## Rules and conventions
 
-See [docs/architecture.md](docs/architecture.md) for the full diagram and layer rules. Key rules:
-
-- Dependencies go one way: `commands -> services -> domain`, with `infra` implementing `services/ports.rs`. Adapters never import each other.
-- Frontend layers (`src/{api,domain,state,views}`) know only the layers below them.
-- Never hard-code a work item type, state, field, or link name. Read them from the profile.
-
-## Bindings
-
-Types in `src/api/generated/` are generated from Rust. Do not edit them by hand. After changing a Rust type that crosses IPC, run `npm run bindings` and commit the generated files.
-
-## Never commit real data
-
-Use synthetic fixtures only. Never commit exports, `*.csv` (`*.csv` is git-ignored), hostnames, user names, text from a real server, or `.env`. Use `example.com` for hosts. Never log a token or store it outside the keyring.
-
-## Commits
-
-Use one English line in Conventional Commits style:
-
-```text
-fix(app): skip saved window size that no screen can hold
-feat(ui): optional per-wave capacity limit in the Waves view
-```
-
-## Releases
-
-Only the maintainer releases. See [docs/release.md](docs/release.md).
+See [AGENTS.md](AGENTS.md) and [docs/architecture.md](docs/architecture.md) for architecture rules, IPC binding regeneration (`npm run bindings`), synthetic-data rules, Conventional Commits style, and the maintainer release process.

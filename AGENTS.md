@@ -28,7 +28,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 - Rust only (Cargo workspace at the root: `crates/adomap-core`, `crates/adomap-app`, `crates/adomap-cli`, `crates/adomap-wasm`, `src-tauri`, `tools/mock`): `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`.
 - Page only: `npm run lint && npm run typecheck && npm run test:ui`.
 - `adomap-cli` alone, without Tauri, GTK or WebKitGTK: `cargo build -p adomap-cli` (`--release` for an optimized one).
-- Release: the `release` workflow, run by the maintainer only. See [docs/release.md](docs/release.md). `scripts/check-version.sh` checks the version files; `scripts/bump-version.sh` sets them.
+- Release (maintainer only): `gh workflow run release.yml --ref main -f bump=patch|minor|major` (or `-f bump=exact -f version=X.Y.Z`). Dry run on any branch: `-f dry_run=true` (artifacts kept 7 days). On failure: re-run the failed job; if `release` failed after creating the tag, delete the GitHub release and tag first; re-run a failed `publish-marketplace` or `publish-npm` alone. The GitHub Release ships the signed `.vsix`; the Marketplace gets the unsigned `.vsix` (it rejects the signed one). `scripts/check-version.sh` checks the version files; `scripts/bump-version.sh` sets them.
 - After changing a Rust type that crosses IPC: `npm run bindings`, then commit the generated files.
 
 ## Always
@@ -91,4 +91,4 @@ Agents are in `.claude/agents/`. `CLAUDE.md` imports this file. Model names in a
 | `docs-writer` | sonnet | `docs/`, README, this file. |
 | `coordinator` | sonnet | Split tasks and assign workers. Writes no code. |
 
-Model choices and the reasons are in [docs/agents.md](docs/agents.md). Fable is not used by default; ask the maintainer.
+Do not override agent models without maintainer approval; escalate one level after two failures on the same task. Fable is not used by default; ask the maintainer.

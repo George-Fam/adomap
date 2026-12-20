@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Release workflow, `publish-marketplace` job: uploads the released .vsix to the Visual Studio Marketplace
 # with trusted publishing (a GitHub OIDC token exchanged for a Marketplace credential, no PAT).
-# Updates an existing extension only: the first version is uploaded by hand (docs/release.md).
+# Updates an existing extension only: upload the first version by hand on the Marketplace manage page, using the unsigned .vsix.
 # Uploads the unsigned package: the Marketplace refuses the signed one ("Invalid Signature").
 # Env: VSIX (path), EXPECTED_SHA256 (from build-extension), VERSION (the release), MARKETPLACE_URL,
 #   ACTIONS_ID_TOKEN_REQUEST_URL and _TOKEN (set by the runner).
@@ -98,7 +98,7 @@ case "$status" in
   200 | 201) ;;
   404)
     why "$tmp/extension.json"
-    echo "::error::$PUBLISHER.$EXTENSION is not on the Marketplace. Upload the first version by hand (docs/release.md)."
+    echo "::error::$PUBLISHER.$EXTENSION is not on the Marketplace. Upload the first version by hand on the Marketplace manage page, using the unsigned .vsix."
     exit 1
     ;;
   *)

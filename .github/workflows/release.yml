@@ -2,7 +2,7 @@ name: release
 run-name: ${{ inputs.dry_run && format('Dry run ({0})', github.ref_name) || format('Release ({0})', inputs.bump == 'exact' && inputs.version || inputs.bump) }}
 
 # Manual release: bump the version, build every package, then tag and publish.
-# The tag is created with the release, after all builds passed. See docs/release.md.
+# The tag is created with the release, after all builds passed.
 #
 # Jobs that run dependency code (check, build-*) hold no write token.
 # Jobs that hold one (prepare, attest, release, publish-marketplace, publish-npm) run no dependency code.
@@ -350,7 +350,7 @@ jobs:
             if ($dir -and (Test-Path $dir)) { Remove-Item -Recurse -Force $dir }
           }
           $global:LASTEXITCODE = 0
-      # publish-marketplace uploads only a file with this hash.
+      # release checks the signed .vsix against this hash (publish-marketplace checks build-extension's unsigned hash).
       - name: SHA-256
         id: hash
         shell: bash
@@ -427,7 +427,7 @@ jobs:
             diff <(echo "$expected") <(echo "$actual") || true
             exit 1
           fi
-          # The .vsix that sign-extension produced, which publish-marketplace checks against the same hash.
+          # The signed .vsix that sign-extension produced (publish-marketplace checks build-extension's unsigned hash).
           actual_sha=$(sha256sum assets/adomap-extension.vsix | cut -d ' ' -f 1)
           if [[ ! "$EXTENSION_SHA256" =~ ^[0-9a-f]{64}$ || "$actual_sha" != "$EXTENSION_SHA256" ]]; then
             echo "::error::adomap-extension.vsix has SHA-256 $actual_sha, expected '$EXTENSION_SHA256'."
@@ -465,7 +465,7 @@ jobs:
   # so the jobs that run dependency code (and hold an OIDC token in `release`) cannot publish.
   # Checks out only scripts/release and runs plain curl, no npm or tfx (scripts/release/publish-marketplace.sh).
   # Off until the repository variable MARKETPLACE_PUBLISH is `true`.
-  # Updates the extension only: the first version is uploaded by hand (docs/release.md).
+  # Updates the extension only: the first version is uploaded by hand on the Marketplace manage page, using the unsigned .vsix.
   publish-marketplace:
     needs: [prepare, build-extension, release]
     if: ${{ !inputs.dry_run && vars.MARKETPLACE_PUBLISH == 'true' }}
