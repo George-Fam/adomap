@@ -59,6 +59,11 @@ export const THEME_KEY = 'adomap.ext.theme';
  * for this browser only (never written to the server). Absent or empty: the whole project.
  */
 export const TEAM_KEY_PREFIX = 'adomap.ext.team.';
+/**
+ * Local key prefix of a project's lane teams (#153), then the project id: the other teams the
+ * user picked, a JSON array of names, for this browser only. Absent: none.
+ */
+export const LANES_KEY_PREFIX = 'adomap.ext.lanes.';
 /** Both navigation services are looked up at once, so a click waits at most this long. */
 const NAV_SERVICE_TIMEOUT_MS = 5_000;
 /** How many history scopes (team, overlay, profile) keep their past snapshots for the page load. */
@@ -107,7 +112,7 @@ const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
 /**
  * `Settings` from the host context: one project, the host's, active, with its pin, process and
  * overlay, and the collection defaults, from `view` (extension data), and `team`, the scope this
- * user picked ('' for the whole project). The location service gives the collection URL
+ * user picked ('' for the whole project), with `lanes`, the other teams fetched with it. The location service gives the collection URL
  * (`https://<server>[/<vdir>]/<Collection>/`): its last path segment is the collection, the
  * rest is the server root. On Azure DevOps Services it is `https://dev.azure.com/<org>/`, or
  * `https://<org>.visualstudio.com/` for a legacy organization (no collection segment): both give
@@ -121,6 +126,7 @@ export function settingsFromHost(
   pageProtocol: string,
   view?: Pick<ProfileView, 'project' | 'defaults'>,
   team = '',
+  lanes: readonly string[] = [],
 ): Settings {
   let url: URL;
   try {
@@ -158,6 +164,7 @@ export function settingsFromHost(
     projects: [
       projectEntry(host.projectId, host.projectName, {
         team,
+        lane_teams: [...lanes],
         profile_id: view?.project.profile_id ?? null,
         process_template_id: view?.project.process_template_id ?? '',
         overlay: view?.project.overlay ?? EMPTY_OVERLAY,
@@ -236,6 +243,8 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   let theme: Theme = readTheme();
   const teamKey = `${TEAM_KEY_PREFIX}${host.projectId}`;
   let team: string = readTeam();
+  const lanesKey = `${LANES_KEY_PREFIX}${host.projectId}`;
+  let lanes: string[] = readLanes();
   let data: Snapshot | null = null;
   let fetchedAt: number | null = null;
   /** Why the last profile load failed; null after a good load. */
@@ -272,6 +281,27 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     }
   }
 
+  function readLanes(): string[] {
+    try {
+      const v: unknown = JSON.parse(storage?.getItem(lanesKey) ?? '[]');
+      return Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string' && t.trim() !== '') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Keeps the user's lane teams for the host project in this browser. Empty: none. */
+  function writeLanes(next: string[]): void {
+    lanes = next;
+    try {
+      if (next.length) storage?.setItem(lanesKey, JSON.stringify(next));
+      else if (storage?.removeItem) storage.removeItem(lanesKey);
+      else storage?.setItem(lanesKey, '[]');
+    } catch {
+      /* storage unavailable: the choice holds for this session */
+    }
+  }
+
   /** Keeps the user's scope for the host project in this browser. Empty: the whole project. */
   function writeTeam(next: string): void {
     team = next;
@@ -291,10 +321,12 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     return list.find((p) => p.id.toLowerCase() === id)?.process_template_id ?? '';
   }
 
-  /** Collection, project and team: what a cache entry is for. */
+  /** Collection, project, team and lane teams: what a cache entry is for. */
   function cacheScope(): string {
     const c = settings().connection;
-    return JSON.stringify([c.server_url, c.collection, host.projectId, team]);
+    // Without lanes, the key of the versions before them, so their cache still reads.
+    const scope = [c.server_url, c.collection, host.projectId, team];
+    return JSON.stringify(lanes.length ? [...scope, lanes] : scope);
   }
 
   /** The scope plus the profile and the project overlay it was drawn with. */
@@ -317,14 +349,14 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   }
 
   function settings(): Settings {
-    return settingsFromHost(host, theme, pageProtocol, profiles.view(), team);
+    return settingsFromHost(host, theme, pageProtocol, profiles.view(), team, lanes);
   }
 
   function snapshot(): AppSnapshot {
     const view = profiles.view();
     shownDefaults = { ...view.defaults, process_defaults: { ...view.defaults.process_defaults } };
     return {
-      settings: settingsFromHost(host, theme, pageProtocol, view, team),
+      settings: settingsFromHost(host, theme, pageProtocol, view, team, lanes),
       // The host issues a token on demand while the page is open.
       has_token: true,
       profile: view.stored?.profile ?? null,
@@ -479,7 +511,9 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       // kept, in this browser. The shell still sends the connection fields (and an empty
       // token); they are ignored.
       if (!THEMES.includes(form.settings.theme)) throw appError('invalid_input', 'Unknown theme.');
-      const picked = form.settings.projects.find((p) => p.id === host.projectId)?.team.trim() ?? team;
+      const entry = form.settings.projects.find((p) => p.id === host.projectId);
+      const picked = entry?.team.trim() ?? team;
+      const pickedLanes = (entry?.lane_teams ?? lanes).map((t) => t.trim()).filter((t) => t !== '');
       theme = form.settings.theme;
       try {
         storage?.setItem(THEME_KEY, theme);
@@ -490,8 +524,9 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       const { default_profile_id, process_defaults } = form.settings;
       await profiles.saveDefaults({ default_profile_id, process_defaults: { ...process_defaults } }, shownDefaults);
       // Only once the shared save went through, so a failed save changes nothing of the scope.
-      if (picked !== team) {
+      if (picked !== team || JSON.stringify(pickedLanes) !== JSON.stringify(lanes)) {
         writeTeam(picked);
+        writeLanes(pickedLanes);
         // The last fetch was for the other scope.
         data = null;
         fetchedAt = null;

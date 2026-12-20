@@ -477,6 +477,162 @@ async fn plain_http_detect_then_fetch_is_read_only() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn lane_teams_come_in_one_fetch() {
+    let mock = mock(Options::default()).await;
+    let project = settings(&mock);
+    let auth = pat_auth(&project, PAT);
+    let profile = detect(&project, auth.as_ref()).await.profile;
+    let sc = scenario();
+    let ids = key_ids(&sc);
+    let visible =
+        |t: &str| profile.level_of(t).is_some() && !profile.hidden_types.iter().any(|h| h == t);
+    let fetch = |target: Target| {
+        let (profile, auth) = (profile.clone(), auth.as_ref());
+        async move {
+            AzureDevOpsSource
+                .fetch_all(&target, &profile, &ProjectOverlay::default(), auth)
+                .await
+                .unwrap_or_else(|e| panic!("fetch: {e}"))
+        }
+    };
+    // The keys of the scenario items a team's query returns: in its areas, of a fetched type.
+    let members = |name: &str| -> Vec<u32> {
+        let team = scenario_team(&sc, name);
+        let mut v: Vec<u32> = sc["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|it| visible(s(&it["type"])) && in_team_areas(&sc, &team, it))
+            .map(|it| ids[s(&it["key"])])
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    let with_team = |snap: &adomap_app::domain::work_item::Snapshot, name: &str| -> Vec<u32> {
+        let mut v: Vec<u32> = snap
+            .items
+            .iter()
+            .filter(|i| i.teams.iter().any(|t| t == name))
+            .map(|i| i.id)
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    let sprints = |name: &str| -> Vec<String> { strings(&scenario_team(&sc, name)["iterations"]) };
+    let lane_paths =
+        |snap: &adomap_app::domain::work_item::Snapshot| -> Vec<(String, Vec<String>)> {
+            snap.teams
+                .iter()
+                .map(|l| {
+                    assert_eq!(l.project, s(&sc["project"]));
+                    (
+                        l.team.clone(),
+                        l.iterations.iter().map(|i| i.path.clone()).collect(),
+                    )
+                })
+                .collect()
+        };
+
+    // Atlas Data, plus Atlas Platform (its own three-week sprints) as a lane.
+    let (data, platform) = ("Atlas Data", "Atlas Platform");
+    let start = mock.requests().len();
+    let snap = fetch(Target {
+        team: data.into(),
+        lane_teams: vec![platform.into()],
+        ..project.clone()
+    })
+    .await;
+    assert!(snap.warnings.is_empty(), "warnings: {:?}", snap.warnings);
+    assert_eq!(
+        lane_paths(&snap),
+        vec![
+            (data.to_string(), sprints(data)),
+            (platform.to_string(), sprints(platform)),
+        ]
+    );
+    // The primary team's sprints stay the columns.
+    let columns: Vec<String> = snap.iterations.iter().map(|i| i.path.clone()).collect();
+    assert_eq!(columns, sprints(data));
+    assert_eq!(with_team(&snap, data), members(data));
+    assert_eq!(with_team(&snap, platform), members(platform));
+    // A parent outside both teams' areas came as context, with no team.
+    let e1 = snap.items.iter().find(|i| i.id == ids["E1"]).unwrap();
+    assert!(e1.teams.is_empty());
+    // S42 (Platform) before F6 (Data) links the two lanes; S43 and S44 wait on nothing here
+    // but come before items of an unselected team: outside dependencies, ids only.
+    let dep = |p: &str, q: &str| Dependency {
+        predecessor: ids[p],
+        successor: ids[q],
+    };
+    assert!(snap.dependencies.contains(&dep("S42", "F6")));
+    let mut outside = snap.outside_dependencies.clone();
+    outside.sort_by_key(|d| (d.predecessor, d.successor));
+    assert_eq!(outside, vec![dep("S43", "S37"), dep("S44", "S39")]);
+    // Per team: its area paths and its sprints; the calendar of the primary team only. One
+    // WIQL query each, then the union in one batch (and the context parents).
+    let log: Vec<_> = mock.requests()[start..].to_vec();
+    let team_gets = |name: &str| -> Vec<String> {
+        let prefix = format!(
+            "/{}/{}/{}/_apis/",
+            s(&sc["collection"]),
+            s(&sc["project"]),
+            name.replace(' ', "%20")
+        );
+        log.iter()
+            .filter(|r| r.path_and_query.starts_with(&prefix))
+            .map(|r| {
+                let path = r.path_and_query.split('?').next().unwrap();
+                path[prefix.len()..].to_string()
+            })
+            .collect()
+    };
+    assert_eq!(
+        team_gets(data),
+        [
+            "work/teamsettings/teamfieldvalues",
+            "work/teamsettings/iterations",
+            "work/teamsettings",
+        ]
+    );
+    assert_eq!(
+        team_gets(platform),
+        [
+            "work/teamsettings/teamfieldvalues",
+            "work/teamsettings/iterations",
+        ]
+    );
+    let posts = |end: &str| {
+        log.iter()
+            .filter(|r| r.method == "POST" && r.path_and_query.contains(end))
+            .count()
+    };
+    assert_eq!(posts("/wiql"), 2);
+    assert!(posts("/workitemsbatch") >= 2, "the union, then the parents");
+
+    // The whole project with both teams as lanes: every item, the teams' members marked, and
+    // items in no selected team (the "Other" lane) unmarked.
+    let all = fetch(Target {
+        lane_teams: vec![data.into(), platform.into()],
+        ..project.clone()
+    })
+    .await;
+    assert!(all.warnings.is_empty(), "warnings: {:?}", all.warnings);
+    check_snapshot_of(&all, &profile, true, None);
+    assert_eq!(
+        lane_paths(&all),
+        vec![
+            (data.to_string(), sprints(data)),
+            (platform.to_string(), sprints(platform)),
+        ]
+    );
+    assert_eq!(with_team(&all, data), members(data));
+    assert_eq!(with_team(&all, platform), members(platform));
+    assert!(all.items.iter().any(|i| i.teams.is_empty()));
+    assert!(all.outside_dependencies.is_empty());
+    check_read_only(&mock);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn team_scoped_fetch_and_fallback() {
     let mock = mock(Options::default()).await;
     let default_team = settings(&mock);
@@ -533,7 +689,8 @@ async fn team_scoped_fetch_and_fallback() {
     assert_eq!(names, working(&sc["teams"][0]));
     assert!(calendar.days_off.is_empty());
 
-    // The default team by name: its areas cover every item, its sprints every iteration.
+    // The default team by name: its areas cover every item; its sprints are its own (the
+    // project also holds another team's iterations).
     let first = s(&sc["teams"][0]["name"]).to_string();
     assert_eq!(first, s(&sc["team"]));
     let snap = fetch(Target {
@@ -541,13 +698,20 @@ async fn team_scoped_fetch_and_fallback() {
         ..default_team.clone()
     })
     .await;
-    check_snapshot(&snap, &profile, true);
-    // Areas, sprints, and the team days off of each sprint with dates.
-    let dated = sc["iterations"]
+    assert!(snap.warnings.is_empty(), "warnings: {:?}", snap.warnings);
+    check_snapshot_of(&snap, &profile, true, Some(&sc["teams"][0]));
+    assert_eq!(snap.items.len(), all.items.len());
+    // Areas, sprints, and the team days off of each of its sprints with dates.
+    let iterations = sc["iterations"].as_array().unwrap();
+    let dated = sc["teams"][0]["iterations"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|i| !i["start"].is_null())
+        .filter(|p| {
+            iterations
+                .iter()
+                .any(|i| i["path"] == **p && !i["start"].is_null())
+        })
         .count();
     let requests = team_requests(&settings_of(&first.replace(' ', "%20")));
     assert_eq!(requests.len(), 2 + dated, "{requests:?}");
@@ -866,6 +1030,7 @@ fn with_project(settings: Settings, name: &str) -> SettingsForm {
             id: String::new(),
             name: name.into(),
             team: String::new(),
+            lane_teams: Vec::new(),
             profile_id: None,
             process_template_id: String::new(),
             overlay: ProjectOverlay::default(),
@@ -1057,13 +1222,20 @@ async fn sprint_history_follows_the_revisions() {
         (state(7, "S33"), state(8, "S33")),
         (Some("Active"), Some("Completed"))
     );
-    // Inside one sprint: no predecessor outside it. The parent link is read.
-    assert!(at.iter().all(|s| s.predecessors.is_empty()));
+    // Inside one sprint, the only predecessors outside it are the other team's: S44 before
+    // S39, and S43 before S37 once S37 moved in (day 4). The parent link is read.
+    let outside_of = |day: usize| -> Vec<u32> {
+        let mut v: Vec<u32> = at[day - 1].predecessors.iter().map(|i| i.id).collect();
+        v.sort_unstable();
+        v
+    };
+    assert_eq!(outside_of(3), vec![ids["S44"]]);
+    assert_eq!(outside_of(4), vec![ids["S43"], ids["S44"]]);
     let parent = s(&sc["items"][ids["S31"] as usize - 1]["parent"]);
     assert_eq!(item(1, "S31").unwrap().parent, Some(ids[parent]));
 
-    // Sprint 4: S10 waits on S17 and F6 on F5, both in Sprint 3: predecessors outside the
-    // sprint.
+    // Sprint 4: S10 waits on S17 and F6 on F5, both in Sprint 3, and F6 on S42 (the other
+    // team's Platform 2): predecessors outside the sprint.
     let result = history(HistoryRequest {
         instants: vec!["2026-02-20T00:00:00Z".into()],
         iteration: Some(r"Atlas\Sprint 4".into()),
@@ -1073,7 +1245,7 @@ async fn sprint_history_follows_the_revisions() {
     assert!(history_item(snap, &ids, "S10").is_some());
     let mut outside: Vec<u32> = snap.predecessors.iter().map(|i| i.id).collect();
     outside.sort_unstable();
-    assert_eq!(outside, vec![ids["F5"], ids["S17"]]);
+    assert_eq!(outside, vec![ids["F5"], ids["S17"], ids["S42"]]);
     assert!(snap.dependencies.contains(&Dependency {
         predecessor: ids["S17"],
         successor: ids["S10"],
@@ -1139,8 +1311,9 @@ async fn history_is_kept_with_the_project_cache() {
     assert_eq!(result.snapshots[0].instant, now);
     assert!(!result.snapshots[0].past);
     assert_eq!(result.snapshots[1..], fetched.snapshots[..]);
-    // One instant: one WIQL query and one batch.
-    assert_eq!(posts(), refreshed + 2);
+    // One instant: one WIQL query, one batch, and one batch of the predecessors outside the
+    // sprint (the other team's S43 and S44).
+    assert_eq!(posts(), refreshed + 3);
     // Another iteration filter is another cache key.
     let other = HistoryRequest {
         iteration: Some(r"Atlas\Sprint 7".into()),

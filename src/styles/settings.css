@@ -315,3 +315,32 @@ details.group > .group h4 {
   opacity: 0.5;
   cursor: progress;
 }
+/* The scope switch's lane teams (#153): beside the team select. */
+.bar .switcher.scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.lanes-menu[hidden] {
+  display: none;
+}
+.lanes-body {
+  min-width: 16rem;
+}
+.lanes-head,
+.lanes-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+.lanes-note:empty {
+  display: none;
+}
+.lanes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.bar .switcher.scope[hidden] {
+  display: none;
+}

@@ -26,7 +26,7 @@
 //! The batch asks for relations, so it cannot also list `fields` (see `wire::BatchRequest`):
 //! the server returns every field, and optional values are read only when the profile names
 //! their field. An absent or wrongly typed optional value becomes `None`, never an error.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use futures::stream::{self, StreamExt};
 use serde_json::Value;
@@ -35,7 +35,8 @@ use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::profile::Profile;
 use crate::domain::settings::{ProjectOverlay, Target};
 use crate::domain::work_item::{
-    DayRange, Dependency, Iteration, Snapshot, StateCategory, TeamCalendar, Weekday, WorkItem,
+    DayRange, Dependency, Iteration, Snapshot, StateCategory, TeamCalendar, TeamLane, Weekday,
+    WorkItem,
 };
 use crate::presets;
 
@@ -62,71 +63,204 @@ const DAYS_OFF_FUTURE: usize = 4;
 const DAYS_OFF_CONCURRENCY: usize = 4;
 
 /// The items of `target`'s project that `profile`, the team and `overlay` select, their
-/// links, and the team's sprints (or the project's iterations).
+/// links, and the team's sprints (or the project's iterations), plus a lane per lane team
+/// (`Target::lane_teams`, see `fetch_teams`). Without lane teams, the one-team fetch.
 pub async fn fetch_all<T: Transport>(
     transport: &T,
     target: &Target,
     profile: &Profile,
     overlay: &ProjectOverlay,
 ) -> Result<Snapshot, AppError> {
-    let team = TeamScope::of(target);
+    fetch_teams(transport, target, profile, overlay).await
+}
+
+/// The primary team's fetch (`target.team`, or the whole project) plus one lane per lane team
+/// (`target.lane_teams`), in one refresh. For each named team: its area paths
+/// (`teamfieldvalues`) and one ids-only WIQL query; then the union of the ids is fetched once
+/// through `workitemsbatch`, the parents outside the teams' areas once, and each team's sprints.
+/// Membership (`WorkItem::teams`) is "the team's query returned the id", the server's own rule.
+/// The calendar is read for the primary team only. Without lane teams this is the one-team
+/// fetch, request for request.
+///
+/// A lane team takes the overlay's hidden types and states and its WIQL filter, but not its
+/// area path, which narrows the primary team only (a lane is a team's own scope). Each team
+/// falls back as the primary team does (area paths or sprints refused, too many areas), with
+/// a warning naming it.
+pub async fn fetch_teams<T: Transport>(
+    transport: &T,
+    target: &Target,
+    profile: &Profile,
+    overlay: &ProjectOverlay,
+) -> Result<Snapshot, AppError> {
+    let primary = TeamScope::of(target);
+    let lanes: Vec<TeamScope> = target
+        .lane_teams
+        .iter()
+        .filter_map(|t| TeamScope::named(t))
+        .collect();
     let mut warnings = Vec::new();
     let base = build_wiql(profile, overlay, None)?;
-    let base_len = base.as_ref().map_or(0, |q| q.chars().count());
-    check_query_len(base_len)?;
-    // The overlay's area path replaces the team's areas: no need to read them.
-    let areas = match &team {
-        Some(t) if overlay.area_path.trim().is_empty() => {
-            team_areas(transport, t, profile, base_len, &mut warnings).await?
+    check_query_len(base.as_ref().map_or(0, |q| q.chars().count()))?;
+    let mut members: HashMap<u32, Vec<String>> = HashMap::new();
+    let (query, mut scoped) = team_query(
+        transport,
+        primary.as_ref(),
+        profile,
+        overlay,
+        base,
+        &mut warnings,
+    )
+    .await?;
+    let mut ids = query_ids(transport, query).await?;
+    if let Some(p) = &primary {
+        for id in &ids {
+            members.entry(*id).or_default().push(p.name.clone());
         }
-        _ => None,
-    };
-    let query = match &areas {
-        Some(clause) => build_wiql(profile, overlay, Some(clause))?,
-        None => base,
-    };
-    let ids = query_ids(transport, query).await?;
+    }
+    if !lanes.is_empty() {
+        let lane_overlay = ProjectOverlay {
+            area_path: String::new(),
+            ..overlay.clone()
+        };
+        let mut known: HashSet<u32> = ids.iter().copied().collect();
+        for lane in &lanes {
+            let lane_base = build_wiql(profile, &lane_overlay, None)?;
+            let (query, lane_scoped) = team_query(
+                transport,
+                Some(lane),
+                profile,
+                &lane_overlay,
+                lane_base,
+                &mut warnings,
+            )
+            .await?;
+            scoped |= lane_scoped;
+            for id in query_ids(transport, query).await? {
+                let teams = members.entry(id).or_default();
+                if !teams.contains(&lane.name) {
+                    teams.push(lane.name.clone());
+                }
+                if known.insert(id) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
     let mut wire_items = fetch_batches(transport, &ids).await?;
-    if areas.is_some() {
+    if scoped {
         add_ancestors(transport, target, profile, overlay, &mut wire_items).await?;
     }
-    let (items, dependencies) = map_items(target, profile, overlay, &wire_items);
+    let (mut items, dependencies, outside_dependencies) =
+        map_items(target, profile, overlay, &wire_items);
+    for item in &mut items {
+        if let Some(teams) = members.remove(&item.id) {
+            item.teams = teams;
+        }
+    }
     // Items are the point of a refresh: the project's iterations, or a refused team settings
     // call, degrade the columns, not the fetch. Network, TLS and allowlist errors still stop it.
-    let mut sprints = Vec::new();
-    let iterations = match &team {
-        None => project_iterations(transport, &mut warnings).await,
-        Some(t) => match team_iterations(transport, &t.scope).await {
-            Ok(found) if !found.is_empty() => {
-                let iterations = found.iter().map(|s| s.iteration.clone()).collect();
-                sprints = found;
-                iterations
-            }
-            Ok(_) => {
-                warnings.push(format!(
-                    "{} has no sprints selected; showing the project's iterations.",
-                    capitalized(&t.label)
-                ));
-                project_iterations(transport, &mut warnings).await
-            }
-            Err(e) if falls_back(&e) => {
-                warnings.push(format!(
-                    "The sprints of {} are unavailable ({}); showing the project's iterations.",
-                    t.label, e.message
-                ));
-                project_iterations(transport, &mut warnings).await
-            }
-            Err(e) => return Err(e),
-        },
+    let mut project_cache = None;
+    let (iterations, sprints) = match &primary {
+        None => (
+            project_iterations_once(transport, &mut project_cache, &mut warnings).await,
+            Vec::new(),
+        ),
+        Some(t) => team_columns(transport, t, &mut project_cache, &mut warnings).await?,
     };
-    let calendar = team_calendar(transport, team.as_ref(), &sprints, &mut warnings).await?;
+    let mut teams = Vec::new();
+    if let Some(p) = &primary {
+        teams.push(TeamLane {
+            project: target.project.clone(),
+            team: p.name.clone(),
+            iterations: iterations.clone(),
+        });
+    }
+    for lane in &lanes {
+        let (lane_iterations, _) =
+            team_columns(transport, lane, &mut project_cache, &mut warnings).await?;
+        teams.push(TeamLane {
+            project: target.project.clone(),
+            team: lane.name.clone(),
+            iterations: lane_iterations,
+        });
+    }
+    let calendar = team_calendar(transport, primary.as_ref(), &sprints, &mut warnings).await?;
     Ok(Snapshot {
         items,
         dependencies,
         iterations,
         warnings,
         calendar,
+        teams,
+        outside_dependencies,
     })
+}
+
+/// The WIQL query of `team` (`None`: the whole project, `base`), and whether it is scoped by
+/// the team's area paths (then the parents outside them are fetched as context). The overlay's
+/// area path replaces the team's areas: they are not read then.
+async fn team_query<T: Transport>(
+    transport: &T,
+    team: Option<&TeamScope>,
+    profile: &Profile,
+    overlay: &ProjectOverlay,
+    base: Option<String>,
+    warnings: &mut Vec<String>,
+) -> Result<(Option<String>, bool), AppError> {
+    let base_len = base.as_ref().map_or(0, |q| q.chars().count());
+    let areas = match team {
+        Some(t) if overlay.area_path.trim().is_empty() => {
+            team_areas(transport, t, profile, base_len, warnings).await?
+        }
+        _ => None,
+    };
+    Ok(match &areas {
+        Some(clause) => (build_wiql(profile, overlay, Some(clause))?, true),
+        None => (base, false),
+    })
+}
+
+/// The sprints of `t` as columns, and the sprints with what the days off need. A team without
+/// sprints, or whose sprints are refused, gets the project's iterations (read once per refresh,
+/// `cache`) and a warning. Network, TLS and allowlist errors are returned.
+async fn team_columns<T: Transport>(
+    transport: &T,
+    t: &TeamScope,
+    cache: &mut Option<Vec<Iteration>>,
+    warnings: &mut Vec<String>,
+) -> Result<(Vec<Iteration>, Vec<TeamSprint>), AppError> {
+    let why = match team_iterations(transport, &t.scope).await {
+        Ok(found) if !found.is_empty() => {
+            let iterations = found.iter().map(|s| s.iteration.clone()).collect();
+            return Ok((iterations, found));
+        }
+        Ok(_) => format!(
+            "{} has no sprints selected; showing the project's iterations.",
+            capitalized(&t.label)
+        ),
+        Err(e) if falls_back(&e) => format!(
+            "The sprints of {} are unavailable ({}); showing the project's iterations.",
+            t.label, e.message
+        ),
+        Err(e) => return Err(e),
+    };
+    warnings.push(why);
+    let iterations = project_iterations_once(transport, cache, warnings).await;
+    Ok((iterations, Vec::new()))
+}
+
+/// `project_iterations`, read on the first call of a refresh only.
+async fn project_iterations_once<T: Transport>(
+    transport: &T,
+    cache: &mut Option<Vec<Iteration>>,
+    warnings: &mut Vec<String>,
+) -> Vec<Iteration> {
+    if let Some(found) = cache {
+        return found.clone();
+    }
+    let found = project_iterations(transport, warnings).await;
+    *cache = Some(found.clone());
+    found
 }
 
 /// The working days of `team` (`None`: the project's default team) and, for a named team, the
@@ -291,8 +425,9 @@ async fn project_iterations<T: Transport>(
     })
 }
 
-/// A named team: where its settings are read, and how the warnings name it.
+/// A named team: its name, where its settings are read, and how the warnings name it.
 pub(crate) struct TeamScope {
+    pub(crate) name: String,
     pub(crate) scope: Scope,
     pub(crate) label: String,
 }
@@ -300,9 +435,15 @@ pub(crate) struct TeamScope {
 impl TeamScope {
     /// `None` for an empty team: the whole project.
     pub(crate) fn of(target: &Target) -> Option<Self> {
-        match target.team.trim() {
+        Self::named(&target.team)
+    }
+
+    /// `None` for an empty name.
+    pub(crate) fn named(team: &str) -> Option<Self> {
+        match team.trim() {
             "" => None,
             t => Some(TeamScope {
+                name: t.to_string(),
                 scope: Scope::Team(t.to_string()),
                 label: format!("team {t}"),
             }),
@@ -780,12 +921,14 @@ async fn add_ancestors<T: Transport>(
     Ok(())
 }
 
+/// The items `wire` maps to (hidden states left out), the dependency links between them, and
+/// the dependency links with only one end among them (`Snapshot::outside_dependencies`).
 pub(crate) fn map_items(
     target: &Target,
     profile: &Profile,
     overlay: &ProjectOverlay,
     wire: &[WireItem],
-) -> (Vec<WorkItem>, Vec<Dependency>) {
+) -> (Vec<WorkItem>, Vec<Dependency>, Vec<Dependency>) {
     let f = &profile.fields;
     let mut items = Vec::new();
     let mut kept: Vec<&WireItem> = Vec::new();
@@ -826,6 +969,7 @@ pub(crate) fn map_items(
             closed: opt_str(w, f.closed_date.as_ref()),
             target: opt_str(w, f.target_date.as_ref()),
             rank: opt_f64(w, f.backlog_rank.as_ref()),
+            teams: Vec::new(),
         });
         kept.push(w);
     }
@@ -833,14 +977,13 @@ pub(crate) fn map_items(
     let ids: HashSet<u32> = items.iter().map(|i| i.id).collect();
     let mut seen = HashSet::new();
     let mut deps = Vec::new();
+    let mut outside = Vec::new();
     for w in kept {
         for r in &w.relations {
             let Some(other) = target_id(&r.url) else {
                 continue;
             };
-            if !ids.contains(&other) {
-                continue;
-            }
+            let inside = ids.contains(&other);
             for link in &profile.links.dependencies {
                 let dep = if r.rel == link.forward {
                     Dependency {
@@ -856,12 +999,16 @@ pub(crate) fn map_items(
                     continue;
                 };
                 if seen.insert((dep.predecessor, dep.successor)) {
-                    deps.push(dep);
+                    if inside {
+                        deps.push(dep);
+                    } else {
+                        outside.push(dep);
+                    }
                 }
             }
         }
     }
-    (items, deps)
+    (items, deps, outside)
 }
 
 async fn fetch_iterations<T: Transport>(transport: &T) -> Result<Vec<Iteration>, AppError> {

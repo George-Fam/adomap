@@ -188,7 +188,15 @@ export function fakeSdk(opts: FakeSdkOptions = {}) {
   return { sdk, calls, data };
 }
 
-export const SNAPSHOT: Snapshot = { items: [], dependencies: [], iterations: [], warnings: [], calendar: null };
+export const SNAPSHOT: Snapshot = {
+  items: [],
+  dependencies: [],
+  iterations: [],
+  warnings: [],
+  calendar: null,
+  teams: [],
+  outside_dependencies: [],
+};
 
 /** The wasm bridge in memory. It calls `get_token` like the real one, and records what it got. */
 export function fakeBridge() {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findConflicts, type Span } from './roadmapConflicts';
+import { findConflicts, timeConflict, type Span } from './roadmapConflicts';
 
 const spans = (o: Record<number, Span>): Map<number, Span> =>
   new Map(Object.entries(o).map(([k, v]) => [Number(k), v]));
@@ -60,5 +60,17 @@ describe('findConflicts', () => {
         open,
       ),
     ).toEqual([]);
+  });
+});
+
+describe('timeConflict', () => {
+  const span = (from: number, lastFrom: number, to: number) => ({ from, lastFrom, to });
+  it('applies the column rules on a date axis', () => {
+    expect(timeConflict(span(0, 10, 20), span(15, 15, 30), true)).toBe('same');
+    expect(timeConflict(span(0, 10, 20), span(5, 5, 30), true)).toBe('before');
+    expect(timeConflict(span(0, 10, 20), span(20, 20, 30), true)).toBeNull();
+    expect(timeConflict(null, span(20, 20, 30), true)).toBe('unplanned');
+    expect(timeConflict(span(0, 10, 20), null, true)).toBeNull();
+    expect(timeConflict(span(0, 10, 20), span(5, 5, 30), false)).toBeNull();
   });
 });

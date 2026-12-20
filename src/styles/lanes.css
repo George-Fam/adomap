@@ -1,0 +1,300 @@
+/* Roadmap team lanes (#153). Foundation tokens only; a lane's colour is --team. */
+.ln-t0 {
+  --team: var(--accent);
+}
+.ln-t1 {
+  --team: var(--forecast);
+}
+.ln-t2 {
+  --team: var(--s-resolved);
+}
+.ln-t3 {
+  --team: var(--behind);
+}
+.ln-t4 {
+  --team: var(--s-completed);
+}
+.ln-t5 {
+  --team: var(--late);
+}
+.ln-other {
+  --team: var(--muted);
+}
+.ln-toolbar {
+  flex-wrap: wrap;
+  row-gap: 0.35rem;
+}
+.ln-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ln-sub {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  font-weight: 400;
+  white-space: nowrap;
+}
+.ln-swatch,
+.ln-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--team);
+}
+.ln-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.ln-body {
+  position: relative;
+  width: calc(var(--ln-label) + var(--ln-w));
+}
+.ln-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  height: 28px;
+  border-bottom: 1px solid var(--line);
+}
+.ln-labelcell {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  flex: none;
+  box-sizing: border-box;
+  width: var(--ln-label);
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0 0.5rem;
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+  overflow: hidden;
+  min-width: 0;
+}
+.ln-labelcell .rm-title {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.ln-track {
+  position: relative;
+  flex: none;
+  width: var(--ln-w);
+  height: 100%;
+}
+.ln-stickyhead {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  height: 24px;
+  background: var(--head);
+}
+.ln-stickyhead .ln-labelcell,
+.ln-lanehead .ln-labelcell {
+  background: var(--head);
+}
+.ln-headlabel {
+  font-weight: 600;
+}
+.ln-month {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding: 0.25rem 0.4rem;
+  border-left: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+}
+.ln-today {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--accent);
+  opacity: 0.7;
+  z-index: 2;
+  pointer-events: none;
+}
+.ln-rows {
+  position: relative;
+}
+.ln-bands {
+  position: absolute;
+  left: var(--ln-label);
+  top: 0;
+  bottom: 0;
+  width: var(--ln-w);
+  pointer-events: none;
+  z-index: 0;
+}
+.ln-bands i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--line);
+}
+.ln-bands i.ln-curband {
+  background: var(--current);
+}
+
+.ln-lanehead {
+  height: 40px;
+  background: var(--head);
+  border-top: 2px solid var(--team);
+}
+.ln-lanetitle {
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 0 0.5rem;
+}
+.ln-lanetitle b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: calc(var(--ln-label) - 2.5rem);
+}
+.ln-othernote {
+  display: flex;
+  align-items: center;
+  padding-left: 0.5rem;
+}
+.ln-sprint {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  padding: 0.2rem 0.4rem;
+  border-left: 1px solid var(--line);
+  font-size: var(--fs-caption);
+  line-height: 1.3;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.ln-sprint b,
+.ln-sprint span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ln-sprint span {
+  color: var(--muted);
+}
+.ln-sprint.ln-cur {
+  box-shadow: inset 0 -3px 0 var(--team);
+  background: var(--current);
+}
+.ln-card.ln-sel .ln-labelcell {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+}
+.ln-card.ln-sel .ln-bar {
+  outline: 2px solid var(--accent);
+}
+.ln-also {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.ln-outside {
+  flex: none;
+  padding: 0 0.3rem;
+  min-height: 0;
+  height: 18px;
+  border: 1px dashed var(--muted);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ln-cardtrack {
+  z-index: 1;
+}
+.ln-bar {
+  position: absolute;
+  top: 4px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--bar);
+  border-left: 3px solid var(--team);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bar) 22%, transparent);
+  overflow: hidden;
+  cursor: pointer;
+  min-width: 0;
+  min-height: 0;
+}
+.ln-bar[data-cat='proposed'] {
+  --bar: var(--s-proposed);
+}
+.ln-bar[data-cat='in_progress'] {
+  --bar: var(--s-in_progress);
+}
+.ln-bar[data-cat='resolved'] {
+  --bar: var(--s-resolved);
+}
+.ln-bar[data-cat='completed'] {
+  --bar: var(--s-completed);
+}
+.ln-bar .rm-marks {
+  gap: 0.3rem;
+  padding: 0 0.25rem;
+}
+.ln-dep {
+  font-size: 11px;
+}
+.ln-clash {
+  color: var(--crit);
+  font-weight: 600;
+}
+.ln-hatch {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  height: 20px;
+  margin: 0;
+}
+.ln-arrows {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 3;
+  overflow: visible;
+}
+.ln-arrow {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+.ln-arrow-clash {
+  stroke: var(--crit);
+  stroke-dasharray: none;
+  stroke-width: 2;
+}
+.ln-ah-ok {
+  fill: var(--muted);
+}
+.ln-ah-clash {
+  fill: var(--crit);
+}

@@ -47,4 +47,10 @@ target: string | null,
 /**
  * Backlog order from the profile's `backlog_rank` field; lower comes first.
  */
-rank: number | null, };
+rank: number | null, 
+/**
+ * The selected teams (`Snapshot::teams`) whose scope matched the item: their WIQL query
+ * returned it. Empty for a whole-project fetch without lanes and for parents fetched only
+ * as context.
+ */
+teams: Array<string>, };

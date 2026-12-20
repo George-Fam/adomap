@@ -99,6 +99,8 @@ const doc: SnapshotDoc = {
     })),
     warnings: [],
     calendar: { working_days: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'], days_off: [] },
+    teams: [],
+    outside_dependencies: [],
   },
 };
 

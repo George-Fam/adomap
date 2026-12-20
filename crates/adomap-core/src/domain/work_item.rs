@@ -61,6 +61,11 @@ pub struct WorkItem {
     /// Backlog order from the profile's `backlog_rank` field; lower comes first.
     #[serde(default)]
     pub rank: Option<f64>,
+    /// The selected teams (`Snapshot::teams`) whose scope matched the item: their WIQL query
+    /// returned it. Empty for a whole-project fetch without lanes and for parents fetched only
+    /// as context.
+    #[serde(default)]
+    pub teams: Vec<String>,
 }
 
 /// A dependency link: `predecessor` must finish before `successor`.
@@ -96,6 +101,26 @@ pub struct Snapshot {
     /// them): then every day counts as a working day.
     #[serde(default)]
     pub calendar: Option<TeamCalendar>,
+    /// The named teams fetched, the primary team first, then the lane teams
+    /// (`ProjectEntry::lane_teams`) in their order. Empty for a whole-project fetch without lanes.
+    /// `iterations` and `calendar` stay the primary team's (or the project's).
+    #[serde(default)]
+    pub teams: Vec<TeamLane>,
+    /// Dependency links with exactly one end in `items`: the other end is in an unselected team,
+    /// another project, or left out by the filters (hidden type or state, WIQL filter). Ids only.
+    #[serde(default)]
+    pub outside_dependencies: Vec<Dependency>,
+}
+
+/// One team's lane on the Roadmap: the team and its sprints. `project` is always filled, so lanes
+/// of several projects can sit side by side.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+pub struct TeamLane {
+    pub project: String,
+    pub team: String,
+    /// The team's sprints, in the server's order; the project's iterations when the team has none
+    /// or they were refused (`Snapshot::warnings` says so).
+    pub iterations: Vec<Iteration>,
 }
 
 /// A day of the week, as Azure DevOps team settings name it (`workingDays`).

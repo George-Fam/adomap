@@ -462,6 +462,7 @@ mod tests {
             collection: "c".into(),
             project: "p".into(),
             team: String::new(),
+            lane_teams: Vec::new(),
             fetched_at: 42,
             data: Snapshot::default(),
             history: Default::default(),

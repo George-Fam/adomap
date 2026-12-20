@@ -40,6 +40,8 @@ const doc: SnapshotDoc = {
     iterations: [],
     warnings: [],
     calendar: null,
+    teams: [],
+    outside_dependencies: [],
   },
 };
 

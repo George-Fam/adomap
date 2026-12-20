@@ -192,6 +192,11 @@ pub struct ProjectEntry {
     /// project's default team.
     #[serde(default)]
     pub team: String,
+    /// More teams fetched with `team`, one Roadmap lane each (`Snapshot::teams`), in the order
+    /// picked. Never holds `team`; at most `MAX_LANE_TEAMS` (`Settings::normalized`). Empty: only
+    /// `team`.
+    #[serde(default)]
+    pub lane_teams: Vec<String>,
     /// Process profile pinned on this project. `None`: see `resolve_profile`.
     #[serde(default)]
     pub profile_id: Option<String>,
@@ -297,15 +302,22 @@ pub fn resolve_profile(
     })
 }
 
+/// Most lane teams of a project besides its primary team (`ProjectEntry::lane_teams`): six
+/// lanes in all.
+pub const MAX_LANE_TEAMS: usize = 5;
+
 /// What a transport, a fetch or a detection is scoped to: the connection and one project.
 /// Built from the settings for each call, never stored.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Target {
     pub connection: Connection,
     /// Project name (URL segment). Empty: the collection only, e.g. to list its projects.
     pub project: String,
     /// Team name, trimmed. Empty: the whole project (detection reads the default team).
     pub team: String,
+    /// More teams a fetch reads, one lane each (`lane_teams`: trimmed, once each, never `team`,
+    /// at most `MAX_LANE_TEAMS`). Detection and history ignore them.
+    pub lane_teams: Vec<String>,
 }
 
 impl Target {
@@ -315,6 +327,7 @@ impl Target {
             connection,
             project: project.into(),
             team: String::new(),
+            lane_teams: Vec::new(),
         }
     }
 
@@ -347,6 +360,7 @@ impl Settings {
             project: project.name.clone(),
             // Trimmed once here, so detection and fetch name the same team.
             team: project.team.trim().to_string(),
+            lane_teams: lane_teams(&project.team, &project.lane_teams),
         }
     }
 
@@ -382,6 +396,12 @@ impl Settings {
                 "" => String::new(),
                 t => validate_segment(t, "team")?,
             };
+            for t in &p.lane_teams {
+                if !t.trim().is_empty() {
+                    validate_segment(t, "team")?;
+                }
+            }
+            p.lane_teams = lane_teams(&p.team, &p.lane_teams);
             p.profile_id = normalize_profile_id(p.profile_id.take())?;
             p.process_template_id = p.process_template_id.trim().to_ascii_lowercase();
         }
@@ -404,6 +424,20 @@ impl Settings {
         }
         Ok(self)
     }
+}
+
+/// `lanes` trimmed, without empty names, `primary` or repeats (team names are compared in any
+/// case, as the server does), the first `MAX_LANE_TEAMS` kept in order.
+pub fn lane_teams(primary: &str, lanes: &[String]) -> Vec<String> {
+    let primary = primary.trim().to_lowercase();
+    let mut seen = BTreeSet::new();
+    lanes
+        .iter()
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty() && t.to_lowercase() != primary && seen.insert(t.to_lowercase()))
+        .take(MAX_LANE_TEAMS)
+        .map(str::to_string)
+        .collect()
 }
 
 fn normalize_profile_id(id: Option<String>) -> Result<Option<String>, ValidationError> {
@@ -621,11 +655,36 @@ mod tests {
         assert_ne!(c.entra_token_key(), c.token_key());
     }
 
+    #[test]
+    fn lane_teams_load_empty_and_are_normalized() {
+        // Settings written before 0.7 have no lane teams.
+        let s: Settings = serde_json::from_str(
+            r#"{"format":2,"connection":{"server_url":"https://x.org"},
+                "projects":[{"id":"p","name":"P","team":"Team A"}],"active_project":"p"}"#,
+        )
+        .unwrap();
+        assert!(s.active().unwrap().lane_teams.is_empty());
+        assert!(s.target(s.active().unwrap()).lane_teams.is_empty());
+        let mut s = s;
+        s.projects[0].lane_teams = [" Team B ", "team a", "", "TEAM B", "C", "D", "E", "F", "G"]
+            .map(str::to_string)
+            .to_vec();
+        let s = s.normalized().unwrap();
+        let p = s.active().unwrap();
+        // Trimmed, no primary team, once each in any case, at most MAX_LANE_TEAMS, in order.
+        assert_eq!(p.lane_teams, ["Team B", "C", "D", "E", "F"]);
+        assert_eq!(s.target(p).lane_teams, p.lane_teams);
+        let mut bad = s.clone();
+        bad.projects[0].lane_teams = vec!["a/b".into()];
+        assert!(bad.normalized().is_err());
+    }
+
     fn project(pinned: Option<&str>, template: &str) -> ProjectEntry {
         ProjectEntry {
             id: "p".into(),
             name: "P".into(),
             team: String::new(),
+            lane_teams: Vec::new(),
             profile_id: pinned.map(str::to_string),
             process_template_id: template.into(),
             overlay: ProjectOverlay::default(),

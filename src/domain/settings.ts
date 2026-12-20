@@ -31,7 +31,16 @@ export function projectEntry(
   name: string,
   over: Partial<Omit<ProjectEntry, 'id' | 'name'>> = {},
 ): ProjectEntry {
-  return { id, name, team: '', profile_id: null, process_template_id: '', overlay: EMPTY_OVERLAY, ...over };
+  return {
+    id,
+    name,
+    team: '',
+    lane_teams: [],
+    profile_id: null,
+    process_template_id: '',
+    overlay: EMPTY_OVERLAY,
+    ...over,
+  };
 }
 
 /** The project the app shows, or null. */

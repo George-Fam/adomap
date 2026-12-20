@@ -17,6 +17,10 @@ pub struct Cache {
     /// written before a team scoped the fetch).
     #[serde(default)]
     pub team: String,
+    /// Lane teams fetched with `team` (`Target::lane_teams`). Empty: none (and every cache
+    /// written before 0.7).
+    #[serde(default)]
+    pub lane_teams: Vec<String>,
     pub fetched_at: u64,
     pub data: Snapshot,
     /// Past history snapshots of the same target, profile and overlay (`HistoryCache`): a
@@ -27,12 +31,13 @@ pub struct Cache {
 
 impl Cache {
     /// Whether this is `target`'s data: the same server, collection, project name and
-    /// (trimmed) team. Anything else is treated as no cache.
+    /// (trimmed) team and lane teams. Anything else is treated as no cache.
     pub fn is_for(&self, target: &Target) -> bool {
         self.server_url == target.connection.server_url
             && self.collection == target.connection.collection
             && self.project == target.project
             && self.team == target.team.trim()
+            && self.lane_teams == target.lane_teams
     }
 }
 
@@ -64,5 +69,14 @@ mod tests {
             ..old
         };
         assert!(team.is_for(&target));
+        // Lanes are part of the key; a cache written before them has none.
+        assert!(team.lane_teams.is_empty());
+        target.lane_teams = vec!["Team B".into()];
+        assert!(!team.is_for(&target));
+        let lanes = Cache {
+            lane_teams: vec!["Team B".into()],
+            ..team
+        };
+        assert!(lanes.is_for(&target));
     }
 }

@@ -7,6 +7,7 @@ import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { buildMap, highestLevelWithCards, visibleLevels, type MapOptions } from '../../domain/mapModel';
 import { activeProject } from '../../domain/settings';
+import { hasLanes, primaryOnly } from '../../domain/teams';
 import {
   asOfDate,
   cardRows,
@@ -89,6 +90,11 @@ export function mountWorkspace(
   let selected: number | null = null;
   let data: { snapshot: Snapshot; profile: Profile; fetchedAt: number | null } | null = null;
   let ctx: ViewContext | null = null;
+  /**
+   * With team lanes (#153): every fetched team's items, for the Roadmap, Blockers and the detail
+   * panel. Otherwise `ctx`, which holds the primary team's items only.
+   */
+  let fullCtx: ViewContext | null = null;
   let content: ContentView | null = null;
 
   // Toolbar controls
@@ -241,9 +247,9 @@ export function mountWorkspace(
   }
 
   function select(id: number | null): void {
-    selected = id !== null && ctx?.byId.has(id) ? id : null;
+    selected = id !== null && fullCtx?.byId.has(id) ? id : null;
     content?.setSelected(selected);
-    if (ctx) renderPanel(panel, ctx, selected, actions);
+    if (fullCtx) renderPanel(panel, fullCtx, selected, actions);
     else panel.hidden = true;
   }
 
@@ -261,8 +267,13 @@ export function mountWorkspace(
     if (anchor) document.getElementById(anchor)?.scrollIntoView({ block: 'start' });
   }
 
+  /** The context `v` draws: every team's items for the Roadmap and Blockers, else the primary team's. */
+  function ctxOf(v: ViewMode): ViewContext | null {
+    return v === 'roadmap' || v === 'blockers' ? fullCtx : ctx;
+  }
+
   function visible(): (id: number) => boolean {
-    const c = ctx;
+    const c = ctxOf(view);
     if (!c) return () => true;
     return (id) => {
       const it = c.byId.get(id);
@@ -301,6 +312,7 @@ export function mountWorkspace(
         if (projectId !== null) memory.setCardLevel(projectId, name);
       }
     }
+    const full = fullCtx ?? c;
     const host = h('div', { class: 'ws-view' });
     main.append(host);
     const renderers: Record<ViewMode, () => ContentView> = {
@@ -310,11 +322,11 @@ export function mountWorkspace(
           workingOnly: recall().pace?.workingOnly ?? false,
         }),
       rollup: () => renderRollup(host, c, actions),
-      roadmap: () => renderRoadmap(host, c, actions),
+      roadmap: () => renderRoadmap(host, full, actions),
       waves: () => renderWaves(host, c, actions),
       map: () => renderMap(host, c, { collapsed }, actions),
       table: () => renderTable(host, c, actions),
-      blockers: () => renderBlockers(host, c, actions),
+      blockers: () => renderBlockers(host, full, actions),
       attention: () => renderAttention(host, c, actions),
       sprint: () => renderSprint(host, c, actions, recall()),
     };
@@ -458,29 +470,42 @@ export function mountWorkspace(
     return card === null ? opts : { ...opts, cardLevel: card };
   }
 
-  function rebuild(): void {
-    if (!data) return;
-    const { snapshot, profile, fetchedAt } = data;
+  /** The view context of `snapshot`, with the levels of the active project. */
+  function contextOf(snapshot: Snapshot, profile: Profile, fetchedAt: number | null, asOf?: string): ViewContext {
     const model = buildMap(snapshot, profile, mapOptions(snapshot, profile));
     const byId = new Map(snapshot.items.map((it) => [it.id, it]));
     const l = links(model);
     const cards = cardRows(model).map((r) => r.item);
     const readySet = new Set(cards.filter((c) => isReady(c.id, l, byId)).map((c) => c.id));
-    ctx = {
+    return {
       model,
       profile,
       byId,
       links: l,
       ready: readySet,
-      asOf: asOfDate(snapshot.items, fetchedAt),
+      asOf: asOf ?? asOfDate(snapshot.items, fetchedAt),
       // Absent from a snapshot cached by an older version (the extension's, say).
       calendar: snapshot.calendar ?? null,
     };
+  }
+
+  function rebuild(): void {
+    if (!data) return;
+    const { snapshot: all, profile, fetchedAt } = data;
+    // Team lanes (#153): the views stay on the primary team, but the Roadmap and Blockers.
+    const wholeProject = (activeProject(store.get().snapshot?.settings)?.team ?? '').trim() === '';
+    const snapshot = primaryOnly(all, wholeProject);
+    ctx = contextOf(snapshot, profile, fetchedAt);
+    const model = ctx.model;
+    const cards = cardRows(model).map((r) => r.item);
+    fullCtx = hasLanes(all, wholeProject)
+      ? { ...contextOf(all, profile, fetchedAt, ctx.asOf), lanes: { snapshot: all, wholeProject } }
+      : ctx;
     fillLevels(profile, model.groupLevel, model.cardLevel);
     renderPriorities(cards, profile);
     renderTotals(cards);
     renderRowsMenu();
-    if (selected !== null && !byId.has(selected)) selected = null;
+    if (selected !== null && !fullCtx.byId.has(selected)) selected = null;
     renderContent();
     select(selected);
   }

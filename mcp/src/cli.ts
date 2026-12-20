@@ -10,9 +10,14 @@ import type { Profile } from '../../src/api/generated/Profile';
 import type { ProfileSource } from '../../src/api/generated/ProfileSource';
 import type { ProjectOverlay } from '../../src/api/generated/ProjectOverlay';
 import type { Snapshot } from '../../src/api/generated/Snapshot';
+import { primaryOnly } from '../../src/domain/teams';
 
-/** The only `format` of `adomap-cli snapshot` and `history` this package reads (docs/cli.md). */
-export const SNAPSHOT_FORMAT = 1;
+/**
+ * The `format`s of `adomap-cli snapshot` and `history` this package reads (docs/cli.md). Format 2
+ * (adomap 0.7) may hold lane teams' items besides the primary team's (#153); `checkDoc` keeps
+ * the primary team's.
+ */
+export const SNAPSHOT_FORMATS: readonly number[] = [1, 2];
 
 /** An error whose message is shown to the MCP client as the tool error. */
 export class ToolError extends Error {}
@@ -21,7 +26,8 @@ export class ToolError extends Error {}
 export interface SnapshotDoc {
   format: number;
   app_version: string;
-  project: { id: string; name: string; team: string };
+  /** `lane_teams` from format 2 on. */
+  project: { id: string; name: string; team: string; lane_teams?: string[] };
   profile: Profile;
   profile_source: ProfileSource;
   overlay: ProjectOverlay;
@@ -118,18 +124,22 @@ export function parseResult(result: CliResult, refresh: boolean): SnapshotDoc {
   return checkDoc(parseOutput(result, refresh));
 }
 
-/** Refuses a `format` other than SNAPSHOT_FORMAT, naming the version of adomap-mcp to use. */
+/** Refuses a `format` not in SNAPSHOT_FORMATS, naming the version of adomap-mcp to use. */
 function checkFormat(d: { format?: unknown; app_version?: unknown }, what: string): void {
-  if (d.format === SNAPSHOT_FORMAT) return;
+  if (typeof d.format === 'number' && SNAPSHOT_FORMATS.includes(d.format)) return;
   const app = typeof d.app_version === 'string' && /^\d+\.\d+\.\d+$/.test(d.app_version) ? d.app_version : null;
   throw new ToolError(
     `adomap-cli printed ${what} format ${JSON.stringify(d.format)}${app ? ` (adomap ${app})` : ''}; ` +
-      `this adomap-mcp reads format ${SNAPSHOT_FORMAT} only. Use the adomap-mcp version that matches the installed ` +
+      `this adomap-mcp reads formats ${SNAPSHOT_FORMATS.join(' and ')} only. Use the adomap-mcp version that matches the installed ` +
       `adomap app${app ? `: npx -y adomap-mcp@${app}` : ''}.`,
   );
 }
 
-/** Refuses any `format` but SNAPSHOT_FORMAT, and a shape missing what the tools read. */
+/**
+ * Refuses a `format` not in SNAPSHOT_FORMATS, and a shape missing what the tools read. With lane
+ * teams (format 2), the snapshot is narrowed to the primary team's items and their parents, as
+ * the app's views other than the Roadmap and Blockers show it.
+ */
 export function checkDoc(doc: unknown): SnapshotDoc {
   if (typeof doc !== 'object' || doc === null) throw new ToolError('adomap-cli printed no JSON object.');
   const d = doc as Partial<SnapshotDoc>;
@@ -143,9 +153,10 @@ export function checkDoc(doc: unknown): SnapshotDoc {
     !Array.isArray(s.dependencies) ||
     !Array.isArray(s.iterations)
   ) {
-    throw new ToolError('adomap-cli printed format 1 without a profile or snapshot.');
+    throw new ToolError(`adomap-cli printed format ${String(d.format)} without a profile or snapshot.`);
   }
-  return d as SnapshotDoc;
+  const full = d as SnapshotDoc;
+  return { ...full, snapshot: primaryOnly(full.snapshot, (full.project?.team ?? '').trim() === '') };
 }
 
 export interface SnapshotRequest {
@@ -216,13 +227,13 @@ export function historyArgs(project: string, req: HistoryRequest): string[] {
   return args;
 }
 
-/** Refuses any `format` but SNAPSHOT_FORMAT, and a shape without the history answer. */
+/** Refuses a `format` not in SNAPSHOT_FORMATS, and a shape without the history answer. */
 export function checkHistory(doc: unknown): HistoryResult {
   if (typeof doc !== 'object' || doc === null) throw new ToolError('adomap-cli printed no JSON object.');
   const d = doc as Partial<HistoryResult> & { format?: unknown; app_version?: unknown };
   checkFormat(d, 'history');
   if (!Array.isArray(d.snapshots) || !Array.isArray(d.future) || !Array.isArray(d.warnings)) {
-    throw new ToolError('adomap-cli printed history format 1 without its snapshots.');
+    throw new ToolError(`adomap-cli printed history format ${String(d.format)} without its snapshots.`);
   }
   return { snapshots: d.snapshots, future: d.future, warnings: d.warnings };
 }

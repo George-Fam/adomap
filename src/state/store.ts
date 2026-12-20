@@ -152,7 +152,29 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       const settings = state.snapshot?.settings;
       const project = activeProject(settings);
       if (!settings || !project || state.busy || project.team === team) return false;
-      const projects = settings.projects.map((p) => (p === project ? { ...p, team } : p));
+      // A lane team picked as the primary team leaves the lanes.
+      const lane_teams = (project.lane_teams ?? []).filter((t) => t.toLowerCase() !== team.trim().toLowerCase());
+      const projects = settings.projects.map((p) => (p === project ? { ...p, team, lane_teams } : p));
+      return saveThenRefresh({ ...settings, projects });
+    },
+    /**
+     * Sets the teams fetched with the active project's team, one Roadmap lane each (#153): saved
+     * with the settings (the web extension keeps them in this browser), then refreshed. The
+     * primary team and repeats are left out.
+     */
+    async switchLanes(lanes: string[]): Promise<boolean> {
+      const settings = state.snapshot?.settings;
+      const project = activeProject(settings);
+      if (!settings || !project || state.busy) return false;
+      const primary = project.team.trim().toLowerCase();
+      const next = lanes
+        .map((t) => t.trim())
+        .filter(
+          (t, i, all) =>
+            t !== '' && t.toLowerCase() !== primary && all.findIndex((x) => x.toLowerCase() === t.toLowerCase()) === i,
+        );
+      if (JSON.stringify(next) === JSON.stringify(project.lane_teams ?? [])) return true;
+      const projects = settings.projects.map((p) => (p === project ? { ...p, lane_teams: next } : p));
       return saveThenRefresh({ ...settings, projects });
     },
     /**
