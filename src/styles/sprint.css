@@ -21,68 +21,110 @@
 .sprint-empty {
   color: var(--muted);
 }
-/* Tiles share the row in equal columns, each 8rem to 220 px wide: the row is at most as wide as
-   `--tiles` tiles of 220 px (set by the view), so on a very wide window they stop growing instead of
-   stretching across it; on a narrow one they wrap, every tile the width of the others. Not an
-   auto-fill grid with a 220 px maximum: it counts its columns at that maximum, so it would wrap a
-   tile while the row still had room for all of them at a smaller width. */
-.sprint-tiles {
+/* The summary bar: one card, the committed total, a bar of it by status, a legend. */
+.sprint-sum {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
   gap: 0.5rem;
-  max-width: calc(var(--tiles, 7) * 220px + (var(--tiles, 7) - 1) * 0.5rem);
   margin-bottom: 1rem;
-}
-.sprint-tile {
-  padding: 0.5rem 0.75rem;
+  padding: 0.7rem 0.9rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--bg-alt);
+  background: var(--surface);
 }
-.sprint-tile-n {
+.sprint-sum-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
+}
+.sprint-sum-total {
   font-size: var(--fs-display);
   font-weight: 600;
+  line-height: 1.1;
 }
-.sprint-tile-l,
-.sprint-tile-sub {
+.sprint-sum-unit {
+  font-weight: 600;
+}
+.sprint-sum-sub,
+.sprint-sum-n {
   color: var(--muted);
 }
-/* Status is a small square before the label (tiles) or the line (items): the left stripe means a
-   work item type only. `--sq` is the bucket's colour. */
-.sprint-tile-done,
-.sprint-item[data-bucket='done'] {
+.sprint-sum-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+.sprint-sum-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+}
+.sprint-sum-chip b {
+  font-weight: 600;
+}
+.sprint-sum-bar {
+  height: 0.9rem;
+  gap: 2px;
+  background: var(--track);
+}
+.sprint-sum-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+}
+.sprint-sum-key {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+.sprint-sum-key b {
+  color: var(--fg);
+  font-weight: 600;
+}
+.sprint-sum-key.zero {
+  opacity: 0.55;
+}
+.sprint-sum-key.zero b {
+  color: var(--muted);
+}
+/* Status is a small square before the label (legend, chips) or the line (items): the left stripe
+   means a work item type only. `--sq` is the bucket's colour. */
+.sprint-root [data-bucket='done'] {
   --sq: var(--s-completed);
 }
-.sprint-tile-late,
-.sprint-item[data-bucket='late'] {
+.sprint-root [data-bucket='late'] {
   --sq: var(--late);
+  --chip: var(--late);
 }
-.sprint-tile-inProgress,
-.sprint-item[data-bucket='inProgress'] {
+.sprint-root [data-bucket='inProgress'] {
   --sq: var(--s-in_progress);
 }
-.sprint-tile-blocked,
-.sprint-item[data-bucket='blocked'] {
+.sprint-root [data-bucket='blocked'] {
   --sq: var(--blocked);
 }
-.sprint-tile-notStarted {
+.sprint-root [data-bucket='notStarted'] {
   --sq: var(--todo);
 }
-:is(.sprint-tile-done, .sprint-tile-late, .sprint-tile-inProgress, .sprint-tile-blocked, .sprint-tile-notStarted)
-  .sprint-tile-l::before,
+.sprint-root [data-bucket='removed'] {
+  --sq: var(--s-removed);
+  --chip: var(--s-removed);
+}
+.sprint-sum-sq,
 .sprint-item::before {
   content: '';
   display: inline-block;
   flex: none;
+  align-self: center;
   width: 0.65em;
   height: 0.65em;
-  margin-right: 0.45em;
   border-radius: var(--radius-sm);
   background: var(--sq, var(--todo));
-}
-.sprint-item::before {
-  align-self: center;
-  margin-right: 0;
 }
 .sprint-section {
   margin-bottom: 1.25rem;

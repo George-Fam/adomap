@@ -3,7 +3,6 @@ import { isFinished } from '../../domain/sprints';
 import '../../styles/sprint.css';
 import type { ContentView, SprintViewState, ViewActions, ViewContext } from '../contract';
 import {
-  BUCKETS,
   classify,
   committed,
   defaultSprint,
@@ -12,24 +11,15 @@ import {
   summarize,
   velocities,
   type Amount,
-  type Bucket,
   type Summary,
 } from '../../domain/sprintReview';
 import { h } from '../shared/dom';
 import { renderPace, setPaceOpen, sharedHistory } from './pace';
 import { onWorkingOnlyChange, setWorkingOnlyChoice, workingOnlyChoice } from './pace/days';
 import { onOverlaysChange, overlaysChoice, setOverlaysChoice } from './pace/overlays';
+import { BAR_BUCKETS, BUCKET_LABEL as LABEL, renderSummaryBar } from './summaryBar';
 import type { PaceChartView } from './pace/types';
 import { isoDay, plural } from '../shared/format';
-
-const LABEL: Record<Bucket, string> = {
-  done: 'Done',
-  late: 'Done late',
-  inProgress: 'In progress',
-  blocked: 'Blocked',
-  notStarted: 'Not started',
-  removed: 'Removed',
-};
 
 function fmt(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
@@ -100,19 +90,11 @@ export function renderSprint(
   }
 
   function bar(s: Summary): HTMLElement {
-    const total = (['done', 'late', 'inProgress', 'blocked', 'notStarted'] as Bucket[]).reduce(
-      (n, k) => n + val(s[k]),
-      0,
-    );
+    const total = BAR_BUCKETS.reduce((n, k) => n + val(s[k]), 0);
     const wrap = h('div', { class: 'sprint-bar' });
     wrap.setAttribute('role', 'img');
-    wrap.setAttribute(
-      'aria-label',
-      (['done', 'late', 'inProgress', 'blocked', 'notStarted'] as Bucket[])
-        .map((k) => `${LABEL[k]} ${fmt(val(s[k]))}`)
-        .join(', '),
-    );
-    for (const k of ['done', 'late', 'inProgress', 'blocked', 'notStarted'] as Bucket[]) {
+    wrap.setAttribute('aria-label', BAR_BUCKETS.map((k) => `${LABEL[k]} ${fmt(val(s[k]))}`).join(', '));
+    for (const k of BAR_BUCKETS) {
       const v = val(s[k]);
       if (v <= 0 || total <= 0) continue;
       const seg = h('span', { class: `sprint-seg sprint-seg-${k}` });
@@ -195,20 +177,8 @@ export function renderSprint(
       );
     }
 
-    // Tiles.
-    const com = committed(sum);
-    const tiles = h('div', { class: 'sprint-tiles' });
-    const tile = (label: string, a: Amount, cls: string): void => {
-      const t = h('div', { class: `sprint-tile ${cls}` });
-      t.append(h('div', { class: 'sprint-tile-n' }, fmt(val(a))), h('div', { class: 'sprint-tile-l' }, label));
-      const sub = usePoints ? plural(a.count, 'item') : '';
-      if (sub) t.append(h('div', { class: 'sprint-tile-sub' }, sub));
-      tiles.append(t);
-    };
-    tile('Committed', com, 'sprint-tile-committed');
-    for (const b of BUCKETS) tile(LABEL[b], sum[b], `sprint-tile-${b}`);
-    tiles.style.setProperty('--tiles', String(tiles.childElementCount));
-    root.append(tiles);
+    // Summary: the committed total and a bar of it by status.
+    root.append(renderSummaryBar(sum, usePoints));
 
     // Pace charts.
     pace = renderPace(root, {

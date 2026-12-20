@@ -199,12 +199,76 @@ pub struct FieldMap {
 pub struct Detection {
     pub profile: Profile,
     pub notes: Vec<DetectionNote>,
+    /// Short name ("Agile") of the preset sharing the most types with the server, which the system
+    /// fields and the parent link came from. `None` when no preset shares a type. Added in 0.6.
+    #[serde(default)]
+    pub closest_preset: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct DetectionNote {
     pub severity: NoteSeverity,
+    /// Where the page shows the note. Added in 0.6; a note without one reads as `info`.
+    #[serde(default)]
+    pub kind: NoteKind,
     pub message: String,
+    /// The parts of the profile the note is about, for the page to lead to; empty when it is
+    /// about none (e.g. a source used). Added in 0.6.
+    #[serde(default)]
+    pub targets: Vec<NoteTarget>,
+}
+
+/// A part of the profile editor a detection note is about: a section, a checkbox column of the
+/// types or states table, or one optional field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "part", rename_all = "snake_case")]
+pub enum NoteTarget {
+    Levels,
+    Types,
+    States,
+    /// The parent and dependency link types.
+    Links,
+    /// The field map as a whole (e.g. system fields).
+    Fields,
+    /// `Profile::blocked_states`: which states mean blocked.
+    BlockedStates,
+    /// `Profile::dependency_types`: which types stand for work outside the team.
+    DependencyTypes,
+    /// One optional field of the field map.
+    Field {
+        field: OptionalField,
+    },
+}
+
+/// The `FieldMap` entries that may be empty (`None`), by their key (as in
+/// `Profile::declined_fields`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum OptionalField {
+    Priority,
+    Points,
+    BlockedReason,
+    ExternalOwner,
+    ChangedDate,
+    StateChangeDate,
+    ActivatedDate,
+    ClosedDate,
+    TargetDate,
+    BacklogRank,
+    AreaPath,
+}
+
+/// What a detection note asks of the user, for the page to group notes by.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteKind {
+    /// What was used or found; nothing to do. Shown with the detection details.
+    #[default]
+    Info,
+    /// A fallback or a mismatch to review.
+    Warning,
+    /// Something detection could not fill: the user sets it in the profile if the process has it.
+    NotDetected,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

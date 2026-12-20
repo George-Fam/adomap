@@ -3,7 +3,7 @@
 //! detected levels against actual parent links.
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::profile::{DetectionNote, Level, NoteSeverity};
+use super::profile::{DetectionNote, Level, NoteKind, NoteSeverity, NoteTarget};
 
 /// One parent link seen in the data, by type name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,24 +132,33 @@ pub fn check_levels(levels: &[Level], pairs: &[ParentPair]) -> Vec<DetectionNote
         examples(m.iter().map(|(&(c, p), &n)| (format!("{c} under {p}"), n)))
     };
     if !inverted.is_empty() {
-        notes.push(warning(format!(
-            "{} parent link(s) put a child at the same level as or above its parent: {}.",
-            inverted.values().sum::<usize>(),
-            pair_list(&inverted)
-        )));
+        notes.push(warning(
+            NoteTarget::Levels,
+            format!(
+                "{} parent link(s) put a child at the same level as or above its parent: {}.",
+                inverted.values().sum::<usize>(),
+                pair_list(&inverted)
+            ),
+        ));
     }
     if !skipped.is_empty() {
-        notes.push(warning(format!(
-            "{} parent link(s) skip a level: {}.",
-            skipped.values().sum::<usize>(),
-            pair_list(&skipped)
-        )));
+        notes.push(warning(
+            NoteTarget::Levels,
+            format!(
+                "{} parent link(s) skip a level: {}.",
+                skipped.values().sum::<usize>(),
+                pair_list(&skipped)
+            ),
+        ));
     }
     if !outside.is_empty() {
-        notes.push(warning(format!(
-            "Types in parent links but in no level: {}.",
-            examples(outside.iter().map(|(&t, &n)| (t.to_string(), n)))
-        )));
+        notes.push(warning(
+            NoteTarget::Levels,
+            format!(
+                "Types in parent links but in no level: {}.",
+                examples(outside.iter().map(|(&t, &n)| (t.to_string(), n)))
+            ),
+        ));
     }
     notes
 }
@@ -170,10 +179,12 @@ fn examples(items: impl Iterator<Item = (String, usize)>) -> String {
     text
 }
 
-fn warning(message: String) -> DetectionNote {
+fn warning(target: NoteTarget, message: String) -> DetectionNote {
     DetectionNote {
         severity: NoteSeverity::Warning,
+        kind: NoteKind::Warning,
         message,
+        targets: vec![target],
     }
 }
 

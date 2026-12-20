@@ -138,6 +138,10 @@ button.primary {
   background: var(--bg);
   border-top: 1px solid var(--line);
 }
+/* No error: no empty row (and gap) under the heading. */
+.dialog-error:empty {
+  display: none;
+}
 .group {
   border-top: 1px solid var(--line);
   padding-top: 0.6rem;

@@ -890,6 +890,7 @@ mod tests {
             Ok(Detection {
                 profile: presets[0].clone(),
                 notes: vec![],
+                closest_preset: None,
             })
         }
         async fn field_names(

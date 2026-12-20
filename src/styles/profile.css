@@ -1,0 +1,105 @@
+/* The Profile dialog's detection notes: summary, Check, Not detected, details. */
+.pn {
+  display: grid;
+  gap: 0.75rem;
+}
+.pn-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.pn-tick {
+  color: var(--s-completed);
+  font-weight: 700;
+}
+.pn-block h3 {
+  margin: 0 0 0.3rem;
+}
+.pn-list {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Severity is a soft tint and a square, as on the banners: the left stripe means a work item type only. */
+.pn-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.3rem 0.4rem 0.3rem 0.65rem;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--sev) 9%, var(--bg));
+}
+.pn-row::before {
+  content: '';
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: var(--radius-sm);
+  background: var(--sev);
+}
+.pn-warn {
+  --sev: var(--behind);
+}
+.pn-todo {
+  --sev: var(--accent);
+}
+.pn-text {
+  flex: 1;
+  min-width: 0;
+}
+/* A long warning shows two lines until Review opens it. */
+.pn-warn:not(.open) .pn-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.pn-row > button {
+  flex: none;
+}
+.pn-details {
+  color: var(--muted);
+}
+.pn-details > summary {
+  cursor: pointer;
+}
+.pn-details[open] > summary {
+  color: var(--fg);
+}
+.pn-details ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.2rem;
+  font-size: var(--fs-caption);
+}
+.pn-details li {
+  margin-bottom: 0.2rem;
+  overflow-wrap: anywhere;
+}
+/* Set and Review mark the part of the profile they lead to for a moment. */
+.pn-flash {
+  animation: pn-flash 1.6s ease-out;
+}
+@keyframes pn-flash {
+  0%,
+  45% {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+  }
+  100% {
+    outline: 2px solid transparent;
+    outline-offset: 3px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pn-flash {
+    animation-duration: 2.4s;
+    animation-timing-function: steps(1, end);
+  }
+}
