@@ -84,17 +84,17 @@ export function renderBlockers(container: HTMLElement, ctx: ViewContext, actions
   }
 
   const idCell = (id: number): HTMLElement => link(id, `#${id}`);
-  const under = (t: string | null): string => (t ? `under ${t}` : '—');
+  const under = (t: string | null): string => (t ? `under ${t}` : 'None');
 
   function blockedRow(r: BlockedRow): HTMLTableRowElement {
     return row(r.item.id, [
       idCell(r.item.id),
       r.item.title,
       r.item.item_type,
-      r.item.blocked_reason || '—',
+      r.item.blocked_reason || 'None',
       days(r.age),
       under(r.parentTitle),
-      r.holdsUp > 0 ? `${r.holdsUp} open` : '—',
+      r.holdsUp > 0 ? `${r.holdsUp} open` : '',
     ]);
   }
 
@@ -112,17 +112,17 @@ export function renderBlockers(container: HTMLElement, ctx: ViewContext, actions
     }
     if (r.affects > 0)
       d.append(h('div', { class: 'blk-muted' }, `affects ${r.affects} open item${r.affects === 1 ? '' : 's'}`));
-    if (!d.hasChildNodes()) d.append('—');
+    if (!d.hasChildNodes()) d.append('None');
     return d;
   }
 
   function depRow(r: DependencyRow): HTMLTableRowElement {
-    const target = h('span', { class: r.late ? 'blk-late' : undefined }, isoDay(r.item.target, '—'));
+    const target = h('span', { class: r.late ? 'blk-late' : undefined }, isoDay(r.item.target, ''));
     if (r.late) target.title = 'Past its target date';
     return row(r.item.id, [
       idCell(r.item.id),
       r.item.title,
-      r.item.external_owner || '—',
+      r.item.external_owner || 'None',
       r.item.state,
       days(r.age),
       target,

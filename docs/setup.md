@@ -1,39 +1,31 @@
 # Setup
 
-How to connect the adomap desktop app to your Azure DevOps Server, set up a process profile, and verify a download.
+How to connect adomap to Azure DevOps Server or Azure DevOps Services, install the web extension, set up a process profile, and verify a download.
 
-## First run
+## Desktop app: first run
 
-On first launch, adomap opens the **Connect to Azure DevOps Server** dialog. You can open it again later from **Settings** in the toolbar.
+On first launch, adomap opens the **Connect to Azure DevOps** dialog. You can open it again later from **Settings** in the toolbar.
 
-1. Enter **Server URL**, including any virtual directory, such as `https://tfs.example.com/tfs`.
-2. Enter **Collection** (default `DefaultCollection`) and **Project**.
-3. Choose **Authentication**: **Personal access token** or **Windows integrated (experimental)**.
+1. Enter **Server or organization URL**:
+   - **Azure DevOps Services**: enter `https://dev.azure.com/<organization>` (or a legacy `https://<organization>.visualstudio.com` address, which adomap normalizes to `https://dev.azure.com` with **Collection** set to `<organization>`).
+   - **Azure DevOps Server**: enter your server root including any virtual directory, such as `https://tfs.example.com/tfs`.
+2. Enter **Collection** (`DefaultCollection` on Server by default, or your organization name on Services) and **Project**.
+3. Choose **Authentication**:
+   - **Personal access token** (Server and Services)
+   - **Microsoft Entra ID** (Services only)
+   - **Windows integrated (experimental)** (Server only)
 4. Leave **API version** at `7.1`, or enter the version your server supports. adomap probes lower versions (`7.0`, `6.0`, `5.0`) if the server rejects it.
-5. If you use a token, paste it into **Token**.
-6. Choose **Save**.
+5. Complete sign-in: paste your token into **Token** and choose **Save**, or choose **Sign in with Microsoft** for Entra ID.
 
-Plain HTTP requires **Allow plain HTTP**. It sends your token unencrypted, so use it only on a network you trust.
+Plain HTTP (Server only) requires **Allow plain HTTP**. It sends your token unencrypted, so use it only on a network you trust.
 
 After you connect, adomap opens **Profile** so you can set up the process profile. You can add more projects later from **Projects** in the toolbar.
 
-## Process profile
+## Sign in
 
-The profile tells adomap which work item types, states, fields, and links your project uses.
+### Personal access token (Server and Services)
 
-- Choose **Detect process** to read them from the server.
-- Or choose **Load preset**, pick a bundled preset, and choose **Use preset**.
-- Review the levels, types, and states, make any edits, and choose **Save profile**.
-
-After **Detect process**, the dialog shows a one-line summary (such as the closest preset and counts of levels and types). It lists items to inspect under **Check** (with **Review** buttons), missing settings under **Not detected: set by hand** (with **Set** buttons), and collapsed **Detection details**.
-
-When a new version of adomap adds an optional profile field (such as **Activated date**), a refresh fills it in from the server if the server has it, saves the profile, and shows a notice once. A field you set is never overwritten, and a field you empty is not filled again.
-
-You can edit the profile, set a collection default, or export and import profile JSON from **Profile** in the toolbar.
-
-## Personal access token
-
-Create a personal access token in the web portal of your Azure DevOps Server under your user settings. adomap never needs write scopes.
+Create a personal access token (PAT) in your Azure DevOps user settings. adomap never needs write scopes.
 
 Give the token these scopes:
 
@@ -41,23 +33,72 @@ Give the token these scopes:
 - **Project and Team (Read)**: needed for the project list in **Projects** and the team switcher (**Scope**).
 - **Extension Data (Read)**: needed only by `adomap-cli` when it reads shared profiles saved by the web extension ([cli.md](cli.md)).
 
-The desktop app stores the token in the operating system keyring only, never in a file, cache, or log. Choose **Forget token** in **Settings** to remove it.
+The desktop app stores the token in the OS keyring only, never in a file, cache, or log. Choose **Forget token** in **Settings** to remove it.
 
-## Windows integrated sign-in
+### Microsoft Entra ID (Services only)
 
-Choose **Windows integrated (experimental)** under **Authentication** in **Settings** to sign in without a token.
+Choose **Microsoft Entra ID** under **Authentication** in **Settings**, then select **Sign in with Microsoft**.
+
+- adomap opens your browser to sign in with a work or school account, then returns to the app. Personal Microsoft accounts are not supported by Azure DevOps for this sign-in; use a personal access token instead.
+- If browser sign-in cannot work on your machine, select **Use a code instead** (the device-code fallback, also used by `adomap-cli login --entra`). Some organizations block device-code sign-in.
+- adomap stores the refresh token in the OS keyring only. Choose **Forget token** in **Settings** to sign out.
+
+### Windows integrated sign-in (Server only)
+
+Choose **Windows integrated (experimental)** under **Authentication** in **Settings** to sign in without a token. Requires HTTPS.
 
 - **Windows**: uses SSPI (`Negotiate`, or `NTLM` if the server offers only NTLM) with your Windows session.
 - **Linux**: uses GSSAPI (Kerberos over SPNEGO) with your `kinit` ticket cache.
 - **macOS**: not supported.
 
+## Web extension install
+
+The web extension runs as a hub under **Boards -> adomap** and provides dashboard widgets. It uses your browser session, stores no token, and sends requests only to your server or organization.
+
+### Azure DevOps Services
+
+Install the extension from the Visual Studio Marketplace if it is shared with your organization:
+
+1. Open **Organization settings -> Extensions -> Shared**.
+2. Select **adomap** and choose **Install**.
+3. Open any project's **Boards** menu and choose **adomap**.
+
+### Azure DevOps Server
+
+A collection administrator installs the extension once per collection:
+
+1. Download `adomap-extension.vsix` from the Releases page of this repository.
+2. Open **Collection settings -> Extensions** (or **Manage extensions -> Browse local extensions**).
+3. Upload `adomap-extension.vsix` to the local gallery and install it into the collections that need it.
+4. Open any project's **Boards** menu and choose **adomap**.
+
+## Process profile
+
+The profile tells adomap which work item types, states, fields, and links your project uses.
+
+- Choose **Detect process** to read them from the server.
+- Or choose **Load preset**, pick a bundled preset, and choose **Use preset**.
+- Review the levels, types, and states, make any edits, and choose **Save profile**. Saving refreshes project data automatically.
+
+After **Detect process**, the dialog shows a one-line summary (closest preset and counts of levels and types). It lists items to inspect under **Check** (with **Review** buttons), missing settings under **Not detected: set by hand** (with **Set** buttons), and collapsed **Detection details**.
+
+When you run **Detect process** on an existing profile, adomap fills what is unset and keeps your choices (name, levels, hidden types, external types, blocked states, and field mappings). It shows a summary line ("Kept your settings: ... Added: ...") and notes anything cleared or unticked because the server no longer has it. **Load preset** and **Use the collection default** still replace the profile.
+
+Under **Not detected: set by hand**, adomap offers quick-pick chips for custom items (names not in any built-in preset): **Custom states:** for **Which states mean blocked**, **Custom types:** for **Which types stand for work outside the team**, and **Custom text fields:** for **The field that holds the blocked reason** and **The field that holds the external owner**.
+
+Detection also finds the **Blocked flag (Yes/No)** field (`Microsoft.VSTS.CMMI.Blocked`, used by CMMI and Scrum tasks). If a saved profile looks like it is from an older version (a field every built-in preset names is unset), adomap shows a banner: "This profile may be from an older version of adomap: no field is set for `<fields>`. Detect process to look for them on the server." Choose **Detect process** to review the detected fields, or dismiss the banner for that project.
+
+When a new version of adomap adds an optional profile field (such as **Activated date**), a refresh fills it in from the server if the server has it, saves the profile, and shows a notice once. A field you set is never overwritten, and a field you empty is not filled again.
+
+From **Profile**, you can also set a collection default, export or download profile JSON (**Export JSON**, **Download**), or paste JSON to import (**Import pasted JSON**).
+
 ## Internal CA certificate
 
 adomap always verifies TLS certificates. There is no option to ignore certificate errors.
 
-If your server uses an internal certificate authority (CA), use either option:
+If your Azure DevOps Server uses an internal certificate authority (CA), use either option:
 
-- Install the CA certificate in your operating system trust store. adomap uses that store by default.
+- Install the CA certificate in your OS trust store. adomap uses that store by default.
 - Save the CA certificate as a PEM file and enter its path in **Settings** under **CA certificate (PEM file path)**. adomap trusts it in addition to the OS store.
 
 ## First-launch OS warnings
@@ -87,4 +128,4 @@ sha256sum -c --ignore-missing SHA256SUMS
 
 ## Troubleshooting
 
-If adomap does not work with your server, turn on **Diagnose mode** in **Settings** or start the app with `--diagnose`. adomap writes a redacted trace of every request and response. See [diagnose.md](diagnose.md).
+See [diagnose.md](diagnose.md) for common server and extension issues (Public URL mismatch, throttling) and how to capture a redacted Diagnose mode trace.

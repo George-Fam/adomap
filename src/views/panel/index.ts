@@ -157,7 +157,7 @@ export function renderPanel(container: HTMLElement, ctx: ViewContext, id: number
     const it = ctx.byId.get(p);
     return it && !isDone(it);
   }).length;
-  row(dl, 'Ready', isReady(id, ctx.links, ctx.byId) ? 'Yes' : `No — waiting on ${open} open predecessor(s)`);
+  row(dl, 'Ready', isReady(id, ctx.links, ctx.byId) ? 'Yes' : `No: waiting on ${open} open predecessor(s)`);
   container.append(dl);
 
   container.append(button('panel-open', 'Open in browser', () => actions.openItem(id)));

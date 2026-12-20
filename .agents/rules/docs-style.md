@@ -5,7 +5,7 @@ globs: README.md, docs/**/*.md, mcp/README.md, extension/overview.md, CONTRIBUTI
 
 # Docs style for adomap
 
-Readers: team leads and developers using Azure DevOps Server. Many read English as a second language. Write for them.
+Readers: team leads and developers using Azure DevOps Server or Azure DevOps Services. Many read English as a second language. Write for them.
 
 ## Language
 - Plain words. Short sentences (aim for under 20 words). One idea per sentence.
@@ -13,6 +13,7 @@ Readers: team leads and developers using Azure DevOps Server. Many read English 
 - Say what the reader sees and does, not how the code works. Leave internals to docs/architecture.md.
 - Explain a term the first time, or don't use it. Avoid: "leverage", "seamless", "robust", "powerful", "simply", "just", "easily".
 - No marketing tone, no emoji, no exclamation marks.
+- No em dashes (—). Use a colon, comma, period or parentheses instead. En dashes only in number ranges (1–3).
 
 ## Shape
 - Lead with what the reader needs most. Each page starts with one line saying what it is for.

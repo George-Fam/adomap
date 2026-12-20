@@ -1,23 +1,23 @@
 # adomap-mcp
 
-Read-only [Model Context Protocol](https://modelcontextprotocol.io) server that lets AI assistants query adomap's views of an Azure DevOps Server project.
+Read-only [Model Context Protocol](https://modelcontextprotocol.io) server that lets AI assistants query adomap's views of an Azure DevOps Server or Azure DevOps Services project.
 
-`adomap-mcp` never writes to Azure DevOps and never sees your credentials. It reads data through `adomap-cli`, which ships with the adomap desktop app and keeps the token, TLS, and sign-in to itself.
+`adomap-mcp` never writes to Azure DevOps and never sees your credentials. It reads data through `adomap-cli`, which ships with the adomap desktop app and keeps tokens, TLS, and sign-in to itself.
 
 ## Requirements
 
 - Node.js 20 or later.
-- The adomap desktop app, set up with a project (connection, token, and profile). Refresh the project once in the app, or pass `refresh: true`.
+- The adomap desktop app set up with a project (connection, sign-in, and profile). Refresh the project once in the app, or pass `refresh: true`.
 
 ## Setup
 
-Add `adomap-mcp` to your MCP client using the latest package:
+Add `adomap-mcp` to your MCP client:
 
 ```json
 { "command": "npx", "args": ["-y", "adomap-mcp"] }
 ```
 
-If your desktop app is older, the server stops with an error naming the package version to use. In that case, use `adomap-mcp@<version>`.
+If your desktop app is older, the server stops with an error naming the version to use (`adomap-mcp@<version>`).
 
 `adomap-mcp` looks for `adomap-cli` in `ADOMAP_BIN`, then on `PATH`, then in the default desktop installer locations (see [docs/cli.md](../docs/cli.md)). For the Windows portable zip or a custom path, set `ADOMAP_BIN`. The Linux AppImage is not supported because it keeps `adomap-cli` inside the image.
 
@@ -28,26 +28,26 @@ Every tool accepts optional `project`, `refresh`, `card_level`, and `group_level
 | Tool | What it returns |
 |---|---|
 | `get_project_summary` | Profile, level progress, card totals, ready, blocked, late, cycles, current sprint, and forecast |
-| `get_rollup` | Progress per group, or per direct child of one `id` |
+| `get_rollup` | Progress per group (with per-team forecast in whole-project scope), or per direct child of one `id` |
 | `get_waves` | Dependency waves, ready cards, cycles, and optional per-wave limits |
-| `get_blockers` | Blocked items and downstream impact, open external dependencies, and cards waiting on predecessors |
+| `get_blockers` | Blocked items (by state or blocked flag) and downstream impact, open external dependencies, and cards waiting on predecessors |
 | `get_attention` | Attention rule hits (stale, carry-over, missing estimate, and others) |
 | `get_dependency_chain` | Upstream, downstream, and parent lineage of an `id` |
 | `get_sprint_review` | Committed versus done per sprint, by group, and velocity |
 | `get_sprint_burndown` | Daily open points by status against the ideal line, usual sprint band, scope changes, and daily flow |
 | `get_cumulative_flow` | Daily points by state category, total, work in progress, and trend |
 | `get_velocity` | Points or items done per finished sprint, running sprint, and average of the last 3 |
-| `get_forecast` | Backlog burndown and the sprints by which it is 50% and 85% likely done |
+| `get_forecast` | Backlog or item burndown and 50% / 85% likely completion sprints and dates (per team in whole-project scope) |
 | `get_cycle_time` | Cycle time of finished items, 85th percentile, median, trend, and outliers |
 | `get_critical_path` | Longest open dependency chain in a sprint against the days left |
-| `search_items` | Work items matching a title query, id, type, or state |
+| `search_items` | Work items matching a title query, ID, type, or state |
 | `get_item` | Fields, parent, children, dependency links, wave, and readiness for one item |
 | `export_table` | The Table view as CSV text |
 
-The pace tools (`get_sprint_burndown` through `get_critical_path`) can also return a PNG chart image when you pass `image: true` (with optional `theme` and `width`).
+The pace tools (`get_sprint_burndown` through `get_critical_path`) also return a PNG chart image when you pass `image: true` (with optional `theme` and `width`).
 
 ## More information
 
-See [docs/mcp.md](../docs/mcp.md) in the adomap repository for setup snippets (Claude Code, Codex, VS Code, Cursor), tool arguments, error messages, and security details.
+See [docs/mcp.md](../docs/mcp.md) for client setup snippets (Claude Code, Codex, VS Code, Cursor), tool arguments, error messages, and security details.
 
 Licence: GPL-3.0-or-later. Bundled package licences are in `dist/THIRD_PARTY_LICENSES.txt`, the Noto Sans font licence (SIL Open Font License 1.1) is in `fonts/OFL.txt`, and the Rust crate licences compiled into `dist/resvg.wasm` are in `licenses/resvg-wasm-crates.txt`.

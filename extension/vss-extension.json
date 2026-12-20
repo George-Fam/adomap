@@ -10,6 +10,12 @@
   "targets": [{ "id": "Microsoft.VisualStudio.Services" }],
   "scopes": ["vso.work"],
   "icons": { "default": "images/icon.png" },
+  "screenshots": [
+    { "path": "images/overview.png" },
+    { "path": "images/roadmap-lanes.png" },
+    { "path": "images/forecast.png" },
+    { "path": "images/widgets.png" }
+  ],
   "content": {
     "details": { "path": "overview.md" },
     "license": { "path": "LICENSE" }
@@ -120,6 +126,10 @@
       "packagePath": "images/preview-summary.png",
       "addressable": true
     },
-    { "path": "images/preview-heldup.png", "packagePath": "images/preview-heldup.png", "addressable": true }
+    { "path": "images/preview-heldup.png", "packagePath": "images/preview-heldup.png", "addressable": true },
+    { "path": "images/overview.png", "packagePath": "images/overview.png", "addressable": true },
+    { "path": "images/roadmap-lanes.png", "packagePath": "images/roadmap-lanes.png", "addressable": true },
+    { "path": "images/forecast.png", "packagePath": "images/forecast.png", "addressable": true },
+    { "path": "images/widgets.png", "packagePath": "images/widgets.png", "addressable": true }
   ]
 }
