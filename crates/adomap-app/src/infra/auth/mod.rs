@@ -13,11 +13,26 @@ mod sspi;
 use crate::domain::error::AppError;
 use crate::domain::secret::Secret;
 use crate::domain::settings::{AuthKind, Connection};
-use crate::services::ports::{AuthFactory, Authenticator};
+use crate::services::ports::{AuthExchange, AuthFactory, Authenticator};
 
 use self::entra::EntraAuthenticator;
 use self::negotiate::NegotiateAuthenticator;
 use self::pat::PatAuthenticator;
+
+/// Gives a single `Authorization` header once, then stops on any challenge.
+struct SingleHeaderExchange(Option<Secret>);
+
+impl SingleHeaderExchange {
+    fn new(header: Secret) -> Self {
+        SingleHeaderExchange(Some(header))
+    }
+}
+
+impl AuthExchange for SingleHeaderExchange {
+    fn next(&mut self, _challenge: Option<&str>) -> Result<Option<Secret>, AppError> {
+        Ok(self.0.take())
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct DefaultAuthFactory;

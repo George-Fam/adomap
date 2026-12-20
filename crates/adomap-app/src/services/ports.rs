@@ -12,8 +12,9 @@ use crate::domain::secret::Secret;
 use crate::domain::settings::{Connection, ProjectOverlay, Settings, Target};
 use crate::domain::work_item::Snapshot;
 
-/// Where work items come from. Renders from the saved profile only, never re-detects.
-pub trait WorkItemSource {
+/// Where Azure DevOps Server data comes from (work items, history, process discovery,
+/// projects and teams).
+pub trait AzureDevOpsClient {
     /// Items of `target`'s project matching the profile and the overlay (levels, hidden types
     /// and states of both, area path, WIQL filter), their parent and dependency links, and the
     /// project's iterations.
@@ -24,10 +25,7 @@ pub trait WorkItemSource {
         overlay: &ProjectOverlay,
         auth: &dyn Authenticator,
     ) -> impl Future<Output = Result<Snapshot, AppError>> + Send;
-}
 
-/// Where history snapshots come from (pace charts). Same scope as `WorkItemSource::fetch_all`.
-pub trait HistorySource {
     /// The items `fetch_all` would select at each instant of `request` that is not in the
     /// future, with their values then (`adomap_core::azure_devops::history::fetch_history`).
     /// Fetches every instant it is given: the caller keeps the past ones (`HistoryCache`)
@@ -40,10 +38,7 @@ pub trait HistorySource {
         request: &HistoryRequest,
         auth: &dyn Authenticator,
     ) -> impl Future<Output = Result<HistoryResult, AppError>> + Send;
-}
 
-/// Builds a profile from what the server says about a project's process (on demand only).
-pub trait ProcessSource {
     /// Fallback chain: backlog configuration (of `target.team`, else the project's default
     /// team), type categories, levels inferred from parent links, then the closest of
     /// `presets`. Each fallback and each mismatch is reported in `Detection::notes`.
@@ -62,10 +57,7 @@ pub trait ProcessSource {
         target: &Target,
         auth: &dyn Authenticator,
     ) -> impl Future<Output = Result<BTreeSet<String>, AppError>> + Send;
-}
 
-/// The projects of a collection.
-pub trait ProjectSource {
     /// Every project of the connection's collection, with its process when the server says.
     /// `GET` only.
     fn list_projects(
@@ -227,11 +219,6 @@ pub trait ProfileStore {
     fn save(&self, profile: &Profile) -> Result<(), AppError>;
     /// Deletes the profile with this id (a local file only). No profile with it is not an error.
     fn delete(&self, id: &str) -> Result<(), AppError>;
-}
-
-/// Built-in presets (Agile, Scrum, CMMI, Basic), the last fallback.
-pub trait PresetCatalog {
-    fn presets(&self) -> Vec<Profile>;
 }
 
 /// The last data of each project, by project id.

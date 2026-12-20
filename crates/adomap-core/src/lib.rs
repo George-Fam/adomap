@@ -9,3 +9,8 @@
 pub mod azure_devops;
 pub mod domain;
 pub mod presets;
+
+/// Locks `m`, recovering the inner value if a thread panicked while holding it.
+pub fn lock_unpoisoned<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}

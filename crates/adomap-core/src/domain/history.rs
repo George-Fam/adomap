@@ -63,7 +63,7 @@ pub struct HistorySnapshot {
     /// hosts cache it. `false` for "now" (and the last `PAST_MARGIN_SECS`), fetched each time.
     pub past: bool,
     /// The items matching the profile's query, the project overlay and the team (as
-    /// `fetch::fetch_all` selects them), and `HistoryRequest::iteration`, at the instant.
+    /// `fetch::fetch_teams` selects them), and `HistoryRequest::iteration`, at the instant.
     /// Hidden states are left out, as in a `Snapshot`.
     pub items: Vec<HistoryItem>,
     /// The predecessors (by the profile's dependency links) of `items` that are not in

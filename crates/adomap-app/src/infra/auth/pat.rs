@@ -6,6 +6,8 @@ use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::secret::Secret;
 use crate::services::ports::{AuthExchange, Authenticator};
 
+use super::SingleHeaderExchange;
+
 pub struct PatAuthenticator {
     header: Secret,
 }
@@ -29,20 +31,7 @@ impl PatAuthenticator {
 
 impl Authenticator for PatAuthenticator {
     fn begin(&self, _host: &str) -> Result<Box<dyn AuthExchange>, AppError> {
-        Ok(Box::new(PatExchange {
-            header: Some(self.header.clone()),
-        }))
-    }
-}
-
-/// Gives the header once. A challenge after it means the token was rejected: nothing more to send.
-struct PatExchange {
-    header: Option<Secret>,
-}
-
-impl AuthExchange for PatExchange {
-    fn next(&mut self, _challenge: Option<&str>) -> Result<Option<Secret>, AppError> {
-        Ok(self.header.take())
+        Ok(Box::new(SingleHeaderExchange::new(self.header.clone())))
     }
 }
 

@@ -24,10 +24,11 @@ pub mod identity;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll as TaskPoll, Waker};
 use std::time::{Duration, Instant};
 
+use adomap_core::lock_unpoisoned as lock;
 use sha2::{Digest, Sha256};
 
 use crate::domain::error::{AppError, ErrorCode};
@@ -36,6 +37,7 @@ use crate::domain::settings::is_services_host;
 use crate::services::ports::{AuthExchange, Authenticator, BoxFuture};
 
 use self::identity::{DeviceCode, Http, Poll, Tokens, SLOW_DOWN_STEP};
+use super::SingleHeaderExchange;
 
 /// The desktop app's answer to a request with no sign-in and no device code sign-in asked for.
 pub const DESKTOP_SIGN_IN_PROMPT: &str =
@@ -73,10 +75,6 @@ struct Pending {
     expires_at: Instant,
     interval: Duration,
     next_poll: Instant,
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Access tokens of this process, by `Connection::entra_token_key`. Process-wide, so the
@@ -220,9 +218,7 @@ impl Authenticator for EntraAuthenticator {
                 "No Entra ID access token is available. Sign in again.",
             )
         })?;
-        Ok(Box::new(BearerExchange {
-            header: Some(header),
-        }))
+        Ok(Box::new(SingleHeaderExchange::new(header)))
     }
 
     fn renew<'a>(&'a self, rejected: Option<&'a Secret>) -> BoxFuture<'a, Result<bool, AppError>> {
@@ -235,18 +231,6 @@ impl Authenticator for EntraAuthenticator {
 
     fn services_https_only(&self) -> bool {
         true
-    }
-}
-
-/// Gives the header once. A challenge after it means the token was refused: the transport
-/// renews it (`Authenticator::renew`) and starts again.
-struct BearerExchange {
-    header: Option<Secret>,
-}
-
-impl AuthExchange for BearerExchange {
-    fn next(&mut self, _challenge: Option<&str>) -> Result<Option<Secret>, AppError> {
-        Ok(self.header.take())
     }
 }
 

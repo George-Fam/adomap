@@ -16,7 +16,7 @@ use std::future::Future;
 use std::sync::Mutex;
 use std::task::{Poll, Waker};
 
-use futures::stream::{self, StreamExt, TryStreamExt};
+use futures_util::stream::{self, StreamExt, TryStreamExt};
 
 use crate::domain::error::AppError;
 use crate::domain::history::{
@@ -64,7 +64,7 @@ pub fn batch_as_of(ids: Vec<u32>, instant: &str) -> BatchRequest {
 }
 
 /// The history `request` asks for: `domain::history::plan` (checked, canonical, future
-/// instants set apart), then for each remaining instant the items `fetch::fetch_all` would
+/// instants set apart), then for each remaining instant the items `fetch::fetch_teams` would
 /// select at that instant (same WIQL, team areas and overlay; hidden states left out),
 /// restricted to `request.iteration` (`[<profile iteration field>] UNDER '<path>'`), their
 /// predecessors outside the result, and the dependency links between them, each mapped with
@@ -75,9 +75,9 @@ pub fn batch_as_of(ids: Vec<u32>, instant: &str) -> BatchRequest {
 /// predecessors outside the result. Up to `HISTORY_CONCURRENCY` instants at once. The team's
 /// area paths are read as they are now (team settings have no history), once for the calls
 /// of the same team within `TEAM_AREAS_TTL_SECS` (`shared_team_areas`), and the parents
-/// outside the team's areas that `fetch_all` adds as context are not fetched.
+/// outside the team's areas that `fetch_teams` adds as context are not fetched.
 ///
-/// Errors as `fetch_all`'s (query too large, network, TLS and allowlist errors returned). A
+/// Errors as `fetch_teams`'s (query too large, network, TLS and allowlist errors returned). A
 /// team settings fallback, or predecessors the server refuses, are warnings.
 pub async fn fetch_history<T: Transport>(
     transport: &T,
@@ -176,7 +176,7 @@ enum TeamEntry {
 static TEAM_AREAS: Mutex<Vec<(String, TeamEntry)>> = Mutex::new(Vec::new());
 
 fn team_areas_lock() -> std::sync::MutexGuard<'static, Vec<(String, TeamEntry)>> {
-    TEAM_AREAS.lock().unwrap_or_else(|p| p.into_inner())
+    crate::lock_unpoisoned(&TEAM_AREAS)
 }
 
 /// Removes `key`'s reading entry and wakes its waiters, unless the read completed (`done`):
@@ -626,7 +626,11 @@ mod tests {
             .build()
             .unwrap();
         // Three calls at once: one read; each answer carries its fallback warning.
-        let (a, b, c) = rt.block_on(futures::future::join3(call(NOW), call(NOW), call(NOW + 5)));
+        let (a, b, c) = rt.block_on(futures_util::future::join3(
+            call(NOW),
+            call(NOW),
+            call(NOW + 5),
+        ));
         let warning = "The area paths of team Areas Once are unavailable (Not found.); \
                        showing the whole project's work items.";
         for r in [a, b, c] {

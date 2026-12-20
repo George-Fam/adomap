@@ -161,22 +161,25 @@ fn jitter_ms(now_ms: u64) -> u64 {
     (z ^ (z >> 31)) % MAX_JITTER_MS
 }
 
+fn parse_rate_number(v: &Option<String>) -> Option<f64> {
+    v.as_deref()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|n| n.is_finite() && *n >= 0.0)
+}
+
 /// The pause after a successful response with `rate`, if any: the server's
 /// `X-RateLimit-Delay` (at most `MAX_PACE`), and at least `LOW_REMAINING_PACE` when
 /// `X-RateLimit-Remaining` is at or below 10% of `X-RateLimit-Limit` (or `LOW_REMAINING`
 /// without a limit).
 pub fn pace(rate: &RateHeaders) -> Option<Duration> {
-    let number = |v: &Option<String>| {
-        v.as_deref()
-            .and_then(|s| s.trim().parse::<f64>().ok())
-            .filter(|n| n.is_finite() && *n >= 0.0)
-    };
-    let delayed = number(&rate.delay)
+    let delayed = parse_rate_number(&rate.delay)
         .filter(|d| *d > 0.0)
         .map(|d| Duration::from_secs_f64(d).min(MAX_PACE));
-    let low = number(&rate.remaining).is_some_and(|left| match number(&rate.limit) {
-        Some(limit) if limit > 0.0 => left <= limit / 10.0,
-        _ => left <= LOW_REMAINING,
+    let low = parse_rate_number(&rate.remaining).is_some_and(|left| {
+        match parse_rate_number(&rate.limit) {
+            Some(limit) if limit > 0.0 => left <= limit / 10.0,
+            _ => left <= LOW_REMAINING,
+        }
     });
     let low = low.then_some(LOW_REMAINING_PACE);
     delayed.max(low)
@@ -187,16 +190,11 @@ pub fn pace(rate: &RateHeaders) -> Option<Duration> {
 /// (seconds or a date). The wait is the larger of the delay and `Retry-After` (zero when only
 /// `Remaining` signals); the caller bounds it (`Gate::throttled`). `None`: no signal.
 pub fn signalled(rate: &RateHeaders, now_ms: u64) -> Option<Duration> {
-    let number = |v: &Option<String>| {
-        v.as_deref()
-            .and_then(|s| s.trim().parse::<f64>().ok())
-            .filter(|n| n.is_finite() && *n >= 0.0)
-    };
-    let delay = number(&rate.delay)
+    let delay = parse_rate_number(&rate.delay)
         .filter(|d| *d > 0.0)
         .map(|d| Duration::from_secs_f64(d.min(MAX_RETRY_WAIT.as_secs_f64())));
     let asked = retry_after(rate.retry_after.as_deref(), now_ms);
-    let empty = number(&rate.remaining).is_some_and(|left| left <= 0.0);
+    let empty = parse_rate_number(&rate.remaining).is_some_and(|left| left <= 0.0);
     match (delay, asked) {
         (None, None) if !empty => None,
         _ => Some(delay.unwrap_or_default().max(asked.unwrap_or_default())),
@@ -238,7 +236,7 @@ impl Gate {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, GateState> {
-        self.state.lock().unwrap_or_else(|p| p.into_inner())
+        crate::lock_unpoisoned(&self.state)
     }
 
     /// Whether requests go one at a time.
@@ -296,7 +294,7 @@ fn millis(d: Duration) -> u64 {
 /// sends them.
 pub fn gate_for(collection: &str) -> Arc<Gate> {
     static GATES: Mutex<Vec<(String, Arc<Gate>)>> = Mutex::new(Vec::new());
-    let mut gates = GATES.lock().unwrap_or_else(|p| p.into_inner());
+    let mut gates = crate::lock_unpoisoned(&GATES);
     if let Some((_, gate)) = gates.iter().find(|(c, _)| c == collection) {
         return gate.clone();
     }

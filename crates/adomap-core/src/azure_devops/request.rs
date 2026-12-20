@@ -296,14 +296,11 @@ impl ApiVersion {
 
     /// The version the server accepted, once known.
     pub fn decided(&self) -> Option<String> {
-        self.decided
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+        crate::lock_unpoisoned(&self.decided).clone()
     }
 
     fn decide(&self, version: &str) {
-        let mut guard = self.decided.lock().unwrap_or_else(|p| p.into_inner());
+        let mut guard = crate::lock_unpoisoned(&self.decided);
         if guard.is_none() {
             *guard = Some(version.to_string());
         }
@@ -1633,7 +1630,7 @@ mod tests {
             reply(200, &[]),
         ]);
         let many = |n: usize| {
-            block_on(futures::future::join_all(
+            block_on(futures_util::future::join_all(
                 (0..n).map(|_| get(&h, &Scope::Collection, "projects", &[])),
             ))
         };

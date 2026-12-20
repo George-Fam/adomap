@@ -8,9 +8,8 @@ use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::history::{HistoryRequest, HistoryResult};
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::settings::ProjectOverlay;
-use crate::services::trace_file::TraceFile;
 use crate::text_file;
-use crate::App;
+use crate::{App, TraceFile};
 
 #[tauri::command]
 pub fn get_state(app: State<'_, App>) -> AppSnapshot {
@@ -126,9 +125,15 @@ pub fn open_item(id: u32, handle: AppHandle, app: State<'_, App>) -> Result<(), 
 /// request was traced.
 #[tauri::command]
 pub fn reveal_trace(handle: AppHandle, file: State<'_, TraceFile>) -> Result<(), AppError> {
+    if !file.0.is_file() {
+        return Err(AppError::new(
+            ErrorCode::NotFound,
+            "No trace in this session yet. Turn on diagnose mode, save, then refresh or detect the process.",
+        ));
+    }
     handle
         .opener()
-        .reveal_item_in_dir(file.existing()?)
+        .reveal_item_in_dir(&file.0)
         .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not show the trace file."))
 }
 

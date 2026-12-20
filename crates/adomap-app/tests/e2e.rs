@@ -15,12 +15,8 @@ use adomap_app::domain::work_item::{Dependency, StateCategory};
 use adomap_app::infra::auth::DefaultAuthFactory;
 use adomap_app::infra::azure_devops::AzureDevOpsSource;
 use adomap_app::infra::file_store::FileStore;
-use adomap_app::infra::presets::BuiltinPresets;
 use adomap_app::services::app_service::AppService;
-use adomap_app::services::ports::{
-    AuthFactory, Authenticator, HistorySource, PresetCatalog, ProcessSource, ProjectSource,
-    SecretStore, WorkItemSource,
-};
+use adomap_app::services::ports::{AuthFactory, Authenticator, AzureDevOpsClient, SecretStore};
 use adomap_mock::{MockServer, Options, SCENARIO};
 use serde_json::Value;
 
@@ -84,7 +80,7 @@ async fn mock(options: Options) -> MockServer {
 
 async fn detect(settings: &Target, auth: &dyn Authenticator) -> Detection {
     AzureDevOpsSource
-        .detect(settings, auth, &BuiltinPresets.presets())
+        .detect(settings, auth, &adomap_core::presets::builtin())
         .await
         .unwrap_or_else(|e| panic!("detect: {e}"))
 }
@@ -829,7 +825,7 @@ async fn tls_with_the_ca_file_and_without_it() {
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Tls, "{}", err.message);
     let err = AzureDevOpsSource
-        .detect(&without_ca, auth.as_ref(), &BuiltinPresets.presets())
+        .detect(&without_ca, auth.as_ref(), &adomap_core::presets::builtin())
         .await
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Tls, "{}", err.message);
@@ -841,7 +837,7 @@ async fn wrong_pat_is_an_auth_error() {
     let settings = settings(&mock);
     let auth = pat_auth(&settings, "not-the-synthetic-pat");
     let err = AzureDevOpsSource
-        .detect(&settings, auth.as_ref(), &BuiltinPresets.presets())
+        .detect(&settings, auth.as_ref(), &adomap_core::presets::builtin())
         .await
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Auth, "{}", err.message);
@@ -1054,8 +1050,7 @@ fn with_project(settings: Settings, name: &str) -> SettingsForm {
     }
 }
 
-type DesktopApp =
-    AppService<AzureDevOpsSource, DefaultAuthFactory, MemSecrets, FileStore, BuiltinPresets>;
+type DesktopApp = AppService<AzureDevOpsSource, DefaultAuthFactory, MemSecrets, FileStore>;
 
 /// The desktop app's use cases on files in `dir`, with the scenario's project typed in by name
 /// (no GUID, no process yet) and the PAT saved.
@@ -1065,7 +1060,6 @@ fn desktop_app(mock: &MockServer, dir: &std::path::Path) -> DesktopApp {
         DefaultAuthFactory,
         MemSecrets::default(),
         FileStore::new(dir.to_path_buf()),
-        BuiltinPresets,
     );
     let first = Settings {
         connection: settings(mock).connection,

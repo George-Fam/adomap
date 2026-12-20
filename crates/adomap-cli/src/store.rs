@@ -99,9 +99,7 @@ impl SelectedProject {
     }
 
     fn memory(&self) -> MutexGuard<'_, Memory> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        adomap_core::lock_unpoisoned(&self.state)
     }
 }
 
@@ -212,9 +210,7 @@ impl<K: SecretStore> ReadOnlySecrets<K> {
     }
 
     fn changed(&self) -> MutexGuard<'_, BTreeMap<String, Option<Secret>>> {
-        self.changed
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        adomap_core::lock_unpoisoned(&self.changed)
     }
 }
 
