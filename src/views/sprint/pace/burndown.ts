@@ -411,7 +411,7 @@ function mountBurndown(
     width: ctx.headless?.width,
     exportProject: ctx.view.projectName,
     summary: `${summary}${usualSummary}${scopeSummary}${barsSummary}${running ? ` The last point is as of now, as ${view.only ? 'the next working day has not started' : 'today is not over'}.` : ''} Select a day to list what was completed, added, removed, re-estimated or became blocked or waiting.`,
-    height: 260 + below,
+    height: (ctx.headless?.height ?? 260) + below,
     // In rows, so ten entries stay readable: the stack and the day marks, the lines over it, the bars under it.
     legend: [
       { label: 'Ready', color: READY },

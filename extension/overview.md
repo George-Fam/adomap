@@ -24,6 +24,14 @@ Use the toolbar to switch between the whole project and a single team (**Scope**
 - **Act — Blockers**: blocked items with age and downstream impact, plus open external dependencies.
 - **Items — Table**: sortable list of all matching cards with status, iteration, assignee, points, priority, wave, and dependencies.
 
+## Dashboard widgets
+
+Add them from a project dashboard's widget catalog. Each shows the dashboard's team, or the team picked in its settings, and its current sprint. They read the profile saved in the hub and write nothing; until a profile is saved they ask you to set adomap up first. Data under 15 minutes old is reused, and the widgets of a dashboard share one fetch.
+
+- **Sprint burndown** (3×2, 4×2, 4×3): the hub's burndown, with the pace against the usual sprint.
+- **Sprint summary** (2×1, 3×1, 4×1): the committed work by status, in one bar.
+- **Held up** (1×1, 2×1): blocked items and open external dependencies, and the one holding up the most work.
+
 ## Install on Azure DevOps Server
 
 A collection administrator installs the extension once for each collection:

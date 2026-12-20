@@ -13,9 +13,9 @@ const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 // typechecker.
 //
 // `npm run ext:dev` serves extension/dev.html: the shell with a fake SDK host, against a running
-// adomap-mock. Requests to `/<collection>/.../_apis/...` are proxied to it, so the page and the
+// adomap-mock; extension/dev-widgets.html is a fake dashboard showing each widget at each of its sizes. Requests to `/<collection>/.../_apis/...` are proxied to it, so the page and the
 // server share one origin, as in the hub (the wasm bridge only talks to its own origin). The
-// dev page is not part of the build.
+// dev pages are not part of the build.
 const mock = process.env.ADOMAP_MOCK_URL ?? 'http://127.0.0.1:8095';
 const wasmPkg = process.env.ADOMAP_WASM_PKG ?? here('extension/pkg');
 
@@ -32,7 +32,8 @@ export default defineConfig({
     strictPort: true,
     // Only what the dev page loads: its sources in ../src are outside the Vite root.
     fs: { allow: [here('extension'), here('src'), here('public'), here('node_modules'), wasmPkg] },
-    proxy: { '^/[^/]+/(?:[^/]+/)?_apis/': { target: mock, changeOrigin: true } },
+    // Collection, project and team routes.
+    proxy: { '^/[^/]+/(?:[^/]+/){0,2}_apis/': { target: mock, changeOrigin: true } },
   },
   build: {
     outDir: '../dist-ext',
@@ -41,7 +42,14 @@ export default defineConfig({
     modulePreload: false,
     assetsInlineLimit: 0,
     rollupOptions: {
-      input: 'extension/hub.html',
+      // The hub, the three dashboard widgets (#150) and their configuration page.
+      input: [
+        'hub.html',
+        'widget-burndown.html',
+        'widget-summary.html',
+        'widget-heldup.html',
+        'widget-config.html',
+      ].map((page) => here(`extension/${page}`)),
       output: {
         assetFileNames: (info) =>
           info.names.some((n) => n.endsWith('.wasm')) ? 'wasm/[name][extname]' : 'assets/[name]-[hash][extname]',

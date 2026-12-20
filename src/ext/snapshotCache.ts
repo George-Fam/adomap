@@ -1,14 +1,18 @@
+import type { HistorySnapshot } from '../api/generated/HistorySnapshot';
 import type { Snapshot } from '../api/generated/Snapshot';
 
 /** A cached snapshot older than this is shown at once, then refreshed in the background. */
 export const CACHE_FRESH_SECS = 15 * 60;
 /** Keys kept; the least recently used is evicted first. */
 export const CACHE_MAX_KEYS = 5;
+/** Past history snapshots kept (all scopes); the least recently used is evicted first. */
+export const HISTORY_MAX_ENTRIES = 240;
 
 const DB_NAME = 'adomap.ext.cache';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const ENTRIES = 'entries';
 const META = 'meta';
+const HISTORY = 'history';
 
 /** What is kept per key: the snapshot and when it was fetched. Never a token or a header. */
 export interface CacheEntry {
@@ -22,6 +26,19 @@ export interface CacheEntry {
   used_at: number;
 }
 
+/**
+ * A past history snapshot (#150): its data never changes, so it has no age. Kept under the
+ * scope (connection, project entry and profile, hashed), the iteration and the instant. Never a
+ * token or a header.
+ */
+export interface HistoryEntry {
+  key: string;
+  scope: string;
+  snapshot: HistorySnapshot;
+  /** Milliseconds since the epoch of the last read or write, for LRU eviction. */
+  used_at: number;
+}
+
 export type CacheMeta = Pick<CacheEntry, 'key' | 'scope' | 'used_at'>;
 
 /** The storage under the cache: IndexedDB in the browser, a map in tests. */
@@ -30,6 +47,11 @@ export interface CacheStorage {
   put(entry: CacheEntry): Promise<void>;
   remove(keys: string[]): Promise<void>;
   list(): Promise<CacheMeta[]>;
+  /** The history entries for `keys` (absent ones are left out). */
+  getHistory(keys: string[]): Promise<unknown[]>;
+  putHistory(entries: HistoryEntry[]): Promise<void>;
+  removeHistory(keys: string[]): Promise<void>;
+  listHistory(): Promise<Pick<HistoryEntry, 'key' | 'used_at'>[]>;
 }
 
 /** FNV-1a, 32 bits, as hex: identifies a profile and overlay in a key without storing them. */
@@ -121,11 +143,83 @@ export function createSnapshotCache(
   };
 }
 
+/** The scope as a key part: two 32-bit hashes (of the text and of its reverse), so a clash is unlikely. */
+export function hashScope(text: string): string {
+  return hashText(text) + hashText([...text].reverse().join(''));
+}
+
+export interface HistoryCache {
+  /** The cached snapshots among `keys`, marked as used; empty when the storage fails. */
+  read(keys: string[]): Promise<Map<string, HistorySnapshot>>;
+  /** Saves past snapshots, then keeps the last `HISTORY_MAX_ENTRIES`. */
+  write(scope: string, snapshots: Map<string, HistorySnapshot>): Promise<void>;
+}
+
+/** The past history cache over `storage`. Best effort, like the snapshot cache. */
+export function createHistoryCache(storage: CacheStorage, now: () => number): HistoryCache {
+  const guard = async <T>(fallback: T, fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch {
+      return fallback;
+    }
+  };
+  return {
+    read: (keys) =>
+      guard(new Map<string, HistorySnapshot>(), async () => {
+        const found = new Map<string, HistorySnapshot>();
+        const touched: HistoryEntry[] = [];
+        const bad: string[] = [];
+        for (const raw of await storage.getHistory(keys)) {
+          const e = raw as Partial<HistoryEntry> | null;
+          const snap = e?.snapshot as Partial<HistorySnapshot> | undefined;
+          if (
+            e &&
+            typeof e.key === 'string' &&
+            keys.includes(e.key) &&
+            typeof e.scope === 'string' &&
+            snap &&
+            snap.past === true &&
+            typeof snap.instant === 'string' &&
+            Array.isArray(snap.items) &&
+            Array.isArray(snap.predecessors) &&
+            Array.isArray(snap.dependencies)
+          ) {
+            found.set(e.key, e.snapshot as HistorySnapshot);
+            touched.push({ key: e.key, scope: e.scope, snapshot: e.snapshot as HistorySnapshot, used_at: now() });
+          } else if (e && typeof e.key === 'string') bad.push(e.key);
+        }
+        if (bad.length) await storage.removeHistory(bad);
+        if (touched.length) await storage.putHistory(touched);
+        return found;
+      }),
+    write: (scope, snapshots) =>
+      guard<undefined>(undefined, async () => {
+        if (snapshots.size === 0) return undefined;
+        const at = now();
+        await storage.putHistory([...snapshots].map(([key, snapshot]) => ({ key, scope, snapshot, used_at: at })));
+        const all = (await storage.listHistory()).sort((a, b) => a.used_at - b.used_at);
+        const evict = all.slice(0, Math.max(0, all.length - HISTORY_MAX_ENTRIES)).map((m) => m.key);
+        if (evict.length) await storage.removeHistory(evict);
+        return undefined;
+      }),
+  };
+}
+
 /** An in-memory `CacheStorage` (tests). */
-export function memoryCacheStorage(): CacheStorage & { entries: Map<string, CacheEntry> } {
+export function memoryCacheStorage(): CacheStorage & {
+  entries: Map<string, CacheEntry>;
+  history: Map<string, HistoryEntry>;
+} {
   const entries = new Map<string, CacheEntry>();
+  const history = new Map<string, HistoryEntry>();
   return {
     entries,
+    history,
+    getHistory: async (keys) => keys.flatMap((k) => (history.has(k) ? [structuredClone(history.get(k))] : [])),
+    putHistory: async (list) => void list.forEach((e) => history.set(e.key, structuredClone(e))),
+    removeHistory: async (keys) => void keys.forEach((k) => history.delete(k)),
+    listHistory: async () => [...history.values()].map(({ key, used_at }) => ({ key, used_at })),
     get: async (key) => entries.get(key),
     put: async (entry) => void entries.set(entry.key, structuredClone(entry)),
     remove: async (keys) => void keys.forEach((k) => entries.delete(k)),
@@ -161,6 +255,7 @@ export function indexedDbStorage(factory: IDBFactory | undefined = globalThis.in
       req.onupgradeneeded = () => {
         req.result.createObjectStore(ENTRIES, { keyPath: 'key' });
         req.result.createObjectStore(META, { keyPath: 'key' });
+        req.result.createObjectStore(HISTORY, { keyPath: 'key' });
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error ?? new Error('indexeddb'));
@@ -190,6 +285,31 @@ export function indexedDbStorage(factory: IDBFactory | undefined = globalThis.in
         tx.objectStore(META).delete(k);
       }
       await done(tx);
+    },
+    async getHistory(keys) {
+      const d = await db();
+      const store = d.transaction(HISTORY, 'readonly').objectStore(HISTORY);
+      const got = await Promise.all(keys.map((k) => wrap(store.get(k))));
+      return got.filter((e) => e !== undefined);
+    },
+    async putHistory(entries) {
+      const d = await db();
+      const tx = d.transaction(HISTORY, 'readwrite');
+      for (const e of entries) tx.objectStore(HISTORY).put(e);
+      await done(tx);
+    },
+    async removeHistory(keys) {
+      const d = await db();
+      const tx = d.transaction(HISTORY, 'readwrite');
+      for (const k of keys) tx.objectStore(HISTORY).delete(k);
+      await done(tx);
+    },
+    async listHistory() {
+      const d = await db();
+      const all = await wrap(
+        d.transaction(HISTORY, 'readonly').objectStore(HISTORY).getAll() as IDBRequest<HistoryEntry[]>,
+      );
+      return all.map(({ key, used_at }) => ({ key, used_at }));
     },
     async list() {
       const d = await db();

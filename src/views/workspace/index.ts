@@ -5,17 +5,13 @@ import type { Profile } from '../../api/generated/Profile';
 import type { Settings } from '../../api/generated/Settings';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { buildMap, highestLevelWithCards, visibleLevels, type MapOptions } from '../../domain/mapModel';
-import { forecastTeams, snapshotTeam } from '../../domain/pace/teamPace';
+import { visibleLevels } from '../../domain/mapModel';
 import { activeProject } from '../../domain/settings';
 import { hasLanes, primaryOnly } from '../../domain/teams';
 import {
-  asOfDate,
   cardRows,
   DEFAULT_VIEW,
   VIEWS,
-  isReady,
-  links,
   matchesFilters,
   noFilters,
   priorities,
@@ -28,6 +24,7 @@ import { levelOptions, loadCollapsed, saveCollapsed, type LevelPrefs } from '../
 import { createProjectMemory, type ProjectMemory } from '../../state/projectPrefs';
 import '../../styles/workspace.css';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
+import { mapOptionsFor, viewContext } from '../context';
 import { renderAttention } from '../attention';
 import { renderBlockers } from '../blockers';
 import { renderMap } from '../map';
@@ -459,38 +456,15 @@ export function mountWorkspace(
     showFilterCount();
   }
 
-  /**
-   * The project's levels. Without a Cards choice, the highest level under the rows that has cards
-   * (#140), not an empty grid.
-   */
-  function mapOptions(snapshot: Snapshot, profile: Profile): MapOptions {
-    const opts = levelOptions(profile, levels);
-    if (opts.cardLevel !== undefined) return opts;
-    const group = opts.groupLevel ?? visibleLevels(profile)[0] ?? 0;
-    const card = highestLevelWithCards(snapshot, profile, group);
-    return card === null ? opts : { ...opts, cardLevel: card };
-  }
-
   /** The view context of `snapshot`, with the levels of the active project. */
   function contextOf(snapshot: Snapshot, profile: Profile, fetchedAt: number | null, asOf?: string): ViewContext {
-    const model = buildMap(snapshot, profile, mapOptions(snapshot, profile));
-    const byId = new Map(snapshot.items.map((it) => [it.id, it]));
-    const l = links(model);
-    const cards = cardRows(model).map((r) => r.item);
-    const readySet = new Set(cards.filter((c) => isReady(c.id, l, byId)).map((c) => c.id));
-    return {
-      model,
+    const c = viewContext(
+      snapshot,
       profile,
-      byId,
-      links: l,
-      ready: readySet,
-      asOf: asOf ?? asOfDate(snapshot.items, fetchedAt),
-      // Absent from a snapshot cached by an older version (the extension's, say).
-      calendar: snapshot.calendar ?? null,
-      forecastTeams: forecastTeams(snapshot) ?? undefined,
-      team: snapshotTeam(snapshot),
-      projectName: known.find((p) => p.id === projectId)?.name,
-    };
+      fetchedAt,
+      mapOptionsFor(snapshot, profile, levelOptions(profile, levels)),
+    );
+    return { ...c, asOf: asOf ?? c.asOf, projectName: known.find((p) => p.id === projectId)?.name };
   }
 
   function rebuild(): void {

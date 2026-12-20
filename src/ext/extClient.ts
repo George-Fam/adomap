@@ -38,7 +38,9 @@ import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry, servicesOrganization } f
 import { redact, withTimeout } from './safety';
 import {
   CACHE_FRESH_SECS,
+  createHistoryCache,
   createSnapshotCache,
+  hashScope,
   hashText,
   indexedDbStorage,
   type CacheStorage,
@@ -92,6 +94,16 @@ export interface ExtClientDeps {
    * IndexedDB) keeps no cache.
    */
   cache?: CacheStorage | null;
+  /**
+   * Read only (the dashboard widgets): the shared profile is read and never written (no set-up of
+   * the project, no fill of new fields on a refresh), and every save or delete is refused.
+   */
+  readOnly?: boolean;
+  /**
+   * The team to fetch, by name ('' for the whole project), instead of the one this browser keeps
+   * for the project; then the kept one is neither read nor written.
+   */
+  team?: string;
 }
 
 /** The web extension `Client`, plus what the extension entry and views need on top. */
@@ -204,7 +216,8 @@ function defaultProtocol(): string {
  *
  * - The last snapshot is cached in IndexedDB (`snapshotCache.ts`, #57), by collection, project,
  *   team, profile and overlay: `getState` returns it once per page load, marked cached. The past
- *   history snapshots are kept in memory for this page only.
+ *   history snapshots are kept in memory and in IndexedDB too (#150), so the widget frames of a
+ *   dashboard fetch each past instant once.
  * - The token is asked for on each use (`sdk.getAccessToken()`) and handed to the bridge or the
  *   extension data service; it is never stored, returned or logged. Error messages from the
  *   bridge, the SDK and extension data are redacted.
@@ -227,6 +240,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     { id: host.projectId, name: host.projectName },
     projectProcess,
     () => ({ saved_by: host.userName, saved_at: Math.floor(now() / 1000) }),
+    deps.readOnly ?? false,
   );
   const getToken: GetToken = () => sdk.getAccessToken();
   const cacheStorage = ((): CacheStorage | null => {
@@ -237,14 +251,16 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     }
   })();
   const cache: SnapshotCache | null = cacheStorage ? createSnapshotCache(cacheStorage, now, isSnapshot) : null;
+  const historyCache = cacheStorage ? createHistoryCache(cacheStorage, now) : null;
   let cached = false;
   let cacheRead = false;
 
   let theme: Theme = readTheme();
   const teamKey = `${TEAM_KEY_PREFIX}${host.projectId}`;
-  let team: string = readTeam();
+  let team: string = deps.team ?? readTeam();
   const lanesKey = `${LANES_KEY_PREFIX}${host.projectId}`;
-  let lanes: string[] = readLanes();
+  // A widget (a team given) draws one team: no lanes, and the kept ones are neither read nor written.
+  let lanes: string[] = deps.team !== undefined ? [] : readLanes();
   let data: Snapshot | null = null;
   let fetchedAt: number | null = null;
   /** Why the last profile load failed; null after a good load. */
@@ -255,10 +271,11 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
    */
   let shownDefaults: CollectionDefaults = { default_profile_id: null, process_defaults: {} };
   /**
-   * Past history snapshots for this page load (#57 may keep them longer): by the scope they were
-   * drawn with (connection, project entry with its team and overlay, and profile), then by
-   * `[iteration, instant]`. Switching the team and back asks again only for what the other scope
-   * lacks (#159). The last `HISTORY_SCOPES` scopes used are kept. Snapshots only: no token or header.
+   * Past history snapshots for this page load: by the scope they were drawn with (connection,
+   * project entry with its team and overlay, and profile), then by `[iteration, instant]`.
+   * Switching the team and back asks again only for what the other scope lacks (#159). The last
+   * `HISTORY_SCOPES` scopes used are kept. In front of `historyCache` (IndexedDB, same scope
+   * keys, #150). Snapshots only: no token or header.
    */
   const pastHistory = new Map<string, Map<string, HistorySnapshot>>();
   /** The project's field references by process, read this page load by `fillProfile`, so asked once. */
@@ -293,6 +310,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   /** Keeps the user's lane teams for the host project in this browser. Empty: none. */
   function writeLanes(next: string[]): void {
     lanes = next;
+    if (deps.team !== undefined) return;
     try {
       if (next.length) storage?.setItem(lanesKey, JSON.stringify(next));
       else if (storage?.removeItem) storage.removeItem(lanesKey);
@@ -305,6 +323,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   /** Keeps the user's scope for the host project in this browser. Empty: the whole project. */
   function writeTeam(next: string): void {
     team = next;
+    if (deps.team !== undefined) return;
     try {
       if (next) storage?.setItem(teamKey, next);
       else if (storage?.removeItem) storage.removeItem(teamKey);
@@ -387,7 +406,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
    */
   async function fillProfile(stored: StoredProfile, s: string): Promise<{ profile: Profile; notice: string | null }> {
     const { profile } = stored;
-    if (!profile.id) return { profile, notice: null };
+    if (!profile.id || deps.readOnly) return { profile, notice: null };
     const key = settings().projects[0]?.process_template_id || host.projectId;
     try {
       const known = JSON.stringify(fieldLists.get(key) ?? null);
@@ -484,6 +503,18 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
         throw bridgeError(e);
       }
       const key = (instant: string) => JSON.stringify([request.iteration ?? null, canonicalInstant(instant)]);
+      // Then the persistent copy (IndexedDB, shared by the frames of one origin, #150), keyed by the
+      // scope too: one history cache, this page's scopes in memory in front of it.
+      const scopeHash = hashScope(scope);
+      const storedKey = (instant: string) => `${scopeHash}${key(instant)}`;
+      const unseen = request.instants.filter((i) => !past.has(key(i)));
+      if (historyCache && unseen.length) {
+        const found = await historyCache.read(unseen.map(storedKey));
+        for (const i of unseen) {
+          const snap = found.get(storedKey(i));
+          if (snap) past.set(key(i), snap);
+        }
+      }
       const missing = request.instants.filter((i) => !past.has(key(i)));
       let fetched: HistoryResult = { snapshots: [], future: [], warnings: [] };
       if (missing.length) {
@@ -491,6 +522,11 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
         fetched = await bridgeCall(() => bridge.fetch_history(s, p, r, getToken), isHistoryResult, 'history');
         // Kept under the scope they were drawn with, also if the page switched scope meanwhile.
         for (const snap of fetched.snapshots) if (snap.past) past.set(key(snap.instant), snap);
+        // "Now" is never kept: only what `past` says will not change.
+        await historyCache?.write(
+          scopeHash,
+          new Map(fetched.snapshots.filter((snap) => snap.past).map((snap) => [storedKey(snap.instant), snap])),
+        );
       }
       const byInstant = new Map(fetched.snapshots.map((snap) => [key(snap.instant), snap]));
       const snapshots: HistorySnapshot[] = [];

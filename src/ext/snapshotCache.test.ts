@@ -1,8 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { HistoryRequest } from '../api/generated/HistoryRequest';
+import type { HistorySnapshot } from '../api/generated/HistorySnapshot';
 import { createStore } from '../state/store';
 import { isSnapshot } from './bridge';
 import { createExtClient } from './extClient';
-import { CACHE_FRESH_SECS, CACHE_MAX_KEYS, createSnapshotCache, memoryCacheStorage } from './snapshotCache';
+import {
+  CACHE_FRESH_SECS,
+  CACHE_MAX_KEYS,
+  createHistoryCache,
+  createSnapshotCache,
+  HISTORY_MAX_ENTRIES,
+  memoryCacheStorage,
+} from './snapshotCache';
 import { fakeBridge, fakeSdk, HOST, memoryStorage, profile, SNAPSHOT, TOKEN } from './testing';
 
 const T0 = 1_800_000_000_000;
@@ -128,5 +137,111 @@ describe('extension snapshot cache', () => {
     });
     expect((await client.getState()).data).toBeNull();
     expect(warn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('extension past history cache', () => {
+  /** A bridge whose history answers every instant, past before 2030; `asked` lists what it was sent. */
+  function historyLoad(sdk: ReturnType<typeof fakeSdk>, cache: ReturnType<typeof memoryCacheStorage>) {
+    const asked: string[][] = [];
+    const { bridge } = fakeBridge();
+    const client = createExtClient({
+      sdk: sdk.sdk,
+      bridge: {
+        ...bridge,
+        async fetch_history(_s: string, _p: string, request_json: string) {
+          const { instants } = JSON.parse(request_json) as HistoryRequest;
+          asked.push(instants);
+          const snapshots = instants.map((instant) => ({
+            instant,
+            past: instant < '2030',
+            items: [],
+            predecessors: [],
+            dependencies: [],
+          }));
+          return JSON.stringify({ snapshots, future: [], warnings: [] });
+        },
+      },
+      host: HOST,
+      themeStorage: memoryStorage(),
+      now: () => T0,
+      pageProtocol: 'https:',
+      cache,
+    });
+    return { client, asked };
+  }
+
+  it('lets another frame find the past instants, but fetches "now" again; another scope or iteration misses', async () => {
+    const sdk = fakeSdk();
+    const cache = memoryCacheStorage();
+    const request: HistoryRequest = {
+      instants: ['2026-04-14T00:00:00Z', '2031-01-01T00:00:00Z'],
+      iteration: 'Atlas\\Sprint 8',
+    };
+    const a = historyLoad(sdk, cache);
+    await a.client.saveProfile(profile('Mine'));
+    await a.client.history(request);
+    expect(a.asked).toEqual([request.instants]);
+    // Only the past one is stored, and no token or header is in it.
+    expect(cache.history.size).toBe(1);
+    expect(JSON.stringify([...cache.history.values()])).not.toContain(TOKEN);
+
+    // A second frame over the same storage fetches only the not-past instant.
+    const b = historyLoad(sdk, cache);
+    await b.client.getState();
+    const answer = await b.client.history(request);
+    expect(b.asked).toEqual([['2031-01-01T00:00:00Z']]);
+    expect(answer.snapshots.map((snap) => snap.instant)).toEqual(request.instants);
+
+    // Another iteration is another key.
+    await b.client.history({ ...request, iteration: null });
+    expect(b.asked[1]).toEqual(request.instants);
+
+    // Another profile is another scope.
+    const c = historyLoad(sdk, cache);
+    await c.client.getState();
+    await c.client.saveProfile({ ...profile('Mine'), blocked_states: ['Stuck'] });
+    await c.client.history(request);
+    expect(c.asked[0]).toEqual(request.instants);
+  });
+
+  it('keeps the last entries used, drops a corrupt one, and survives a failing storage', async () => {
+    const storage = memoryCacheStorage();
+    let clock = 1;
+    const history = createHistoryCache(storage, () => clock++);
+    const snap = (i: number): HistorySnapshot => ({
+      instant: `2026-01-01T00:00:${String(i % 60).padStart(2, '0')}Z`,
+      past: true,
+      items: [],
+      predecessors: [],
+      dependencies: [],
+    });
+    const many = new Map<string, HistorySnapshot>();
+    for (let i = 0; i < HISTORY_MAX_ENTRIES + 3; i++) many.set(`k${i}`, snap(i));
+    await history.write('s', many);
+    expect(storage.history.size).toBe(HISTORY_MAX_ENTRIES);
+    expect(storage.history.has('k0')).toBe(false);
+    expect(storage.history.has(`k${HISTORY_MAX_ENTRIES + 2}`)).toBe(true);
+
+    // A read marks the entry as used, so the next eviction takes another.
+    expect([...(await history.read(['k3'])).keys()]).toEqual(['k3']);
+    await history.write('s', new Map([['new', snap(1)]]));
+    expect(storage.history.has('k3')).toBe(true);
+    expect(storage.history.has('k4')).toBe(false);
+
+    storage.history.set('k3', { ...storage.history.get('k3')!, snapshot: { nope: 1 } as never });
+    expect((await history.read(['k3'])).size).toBe(0);
+    expect(storage.history.has('k3')).toBe(false);
+
+    const broken = createHistoryCache(
+      {
+        ...storage,
+        getHistory: () => Promise.reject(new Error('quota')),
+        putHistory: () => Promise.reject(new Error('quota')),
+      },
+      () => 0,
+    );
+    expect((await broken.read(['k5'])).size).toBe(0);
+    await expect(broken.write('s', new Map([['x', snap(2)]]))).resolves.toBeUndefined();
   });
 });

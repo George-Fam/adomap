@@ -39,8 +39,10 @@ export interface PaceContext {
   /**
    * Drawing without a page layout (the MCP server's images): each chart's outer width in px
    * instead of its container's, the burndown's "Working days only" switch and its overlays. Absent in the app.
+   * The dashboard widgets draw this way too, in their fixed size: `height` is then the burndown's plot
+   * height in px (default 260).
    */
-  headless?: { width: number; workingOnly: boolean; overlays?: readonly Overlay[] };
+  headless?: { width: number; workingOnly: boolean; overlays?: readonly Overlay[]; height?: number };
 }
 
 /** The pure part of the context, for the calculations in `domain/pace/`. */
