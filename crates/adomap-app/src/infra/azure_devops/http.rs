@@ -21,15 +21,12 @@
 //!   is sent; `request::execute` builds it, which runs `check_allowed`, and traces a refusal
 //!   through `SendAuthenticated::refused`. Redirects are not followed.
 //! - Throttling: `request::execute` (core) waits and retries after a `429` (or a `503` with
-//!   `Retry-After`); this module reads the headers (`RateHeaders`) and sleeps (`ThreadSleep`).
+//!   `Retry-After`); this module reads the headers (`RateHeaders`) and sleeps (`tokio::time::sleep`).
 //! - Never log a token, an `Authorization` header or a URL with credentials.
 //! - Diagnose mode: when `trace::active()` gives a tracer, every response (each auth round,
 //!   each `api-version` probe), every failed send and every throttling wait is written to it,
 //!   redacted there.
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll, Waker};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::header::{HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
@@ -169,57 +166,6 @@ fn read_ca_file(path: &std::path::Path) -> Result<Vec<u8>, AppError> {
         return Err(too_big());
     }
     Ok(pem)
-}
-
-/// Done flag and waker of a `ThreadSleep`.
-type SleepState = std::sync::Mutex<(bool, Option<Waker>)>;
-
-/// A wait that works on whichever runtime polls it (this crate does not name one): a thread
-/// sleeps, then wakes the task. Used only for throttling waits, which are rare and short.
-struct ThreadSleep {
-    duration: Duration,
-    /// Done flag and the waker to call, shared with the thread once it is started.
-    state: Option<Arc<SleepState>>,
-}
-
-impl ThreadSleep {
-    fn new(duration: Duration) -> Self {
-        ThreadSleep {
-            duration,
-            state: None,
-        }
-    }
-}
-
-impl Future for ThreadSleep {
-    type Output = ();
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        if self.duration.is_zero() {
-            return Poll::Ready(());
-        }
-        let duration = self.duration;
-        let state = self.state.get_or_insert_with(|| {
-            let state = Arc::new(SleepState::new((false, None)));
-            let shared = state.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(duration);
-                let mut guard = shared.lock().unwrap_or_else(|p| p.into_inner());
-                guard.0 = true;
-                if let Some(waker) = guard.1.take() {
-                    waker.wake();
-                }
-            });
-            state
-        });
-        let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
-        if guard.0 {
-            Poll::Ready(())
-        } else {
-            guard.1 = Some(cx.waker().clone());
-            Poll::Pending
-        }
-    }
 }
 
 fn header_value(secret: &Secret) -> Result<HeaderValue, AppError> {
@@ -462,7 +408,7 @@ impl SendAuthenticated for HttpTransport<'_> {
     }
 
     async fn sleep(&self, duration: Duration) {
-        ThreadSleep::new(duration).await;
+        tokio::time::sleep(duration).await;
     }
 
     fn now_unix_ms(&self) -> u64 {

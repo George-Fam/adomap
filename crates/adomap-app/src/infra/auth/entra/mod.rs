@@ -22,10 +22,7 @@ pub mod browser;
 pub mod identity;
 
 use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::task::{Context, Poll as TaskPoll, Waker};
 use std::time::{Duration, Instant};
 
 use adomap_core::lock_unpoisoned as lock;
@@ -369,64 +366,25 @@ where
     keep(key, None, tokens, Instant::now()).ok_or_else(no_refresh_token)
 }
 
-/// What a thread of `on_thread` hands back, and who waits for it.
-struct Handoff<T> {
-    value: Option<T>,
-    waker: Option<Waker>,
-}
-
-/// Runs blocking `work` on a thread of its own; the future resolves with its result (an
-/// error if it panicked), without blocking the async runtime.
-fn on_thread<T, W>(work: W) -> impl Future<Output = Result<T, AppError>>
+/// Runs blocking `work` on tokio's blocking pool; resolves with its result (an error if it
+/// panicked, or if no tokio runtime runs this), without blocking the async runtime.
+async fn on_thread<T, W>(work: W) -> Result<T, AppError>
 where
     T: Send + 'static,
     W: FnOnce() -> Result<T, AppError> + Send + 'static,
 {
-    let shared = Arc::new(Mutex::new(Handoff {
-        value: None,
-        waker: None,
-    }));
-    let theirs = shared.clone();
-    let spawned = std::thread::Builder::new()
-        .name("adomap-entra-sign-in".into())
-        .spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
-                .unwrap_or_else(|_| {
-                    Err(AppError::new(
-                        ErrorCode::Unexpected,
-                        "The browser sign-in stopped unexpectedly.",
-                    ))
-                });
-            let mut handoff = lock(&theirs);
-            handoff.value = Some(result);
-            if let Some(waker) = handoff.waker.take() {
-                waker.wake();
-            }
-        });
-    if spawned.is_err() {
-        lock(&shared).value = Some(Err(AppError::new(
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return Err(AppError::new(
             ErrorCode::Unexpected,
             "Could not start the browser sign-in.",
-        )));
-    }
-    OnThread(shared)
-}
-
-struct OnThread<T>(Arc<Mutex<Handoff<Result<T, AppError>>>>);
-
-impl<T> Future for OnThread<T> {
-    type Output = Result<T, AppError>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> TaskPoll<Self::Output> {
-        let mut handoff = lock(&self.0);
-        match handoff.value.take() {
-            Some(result) => TaskPoll::Ready(result),
-            None => {
-                handoff.waker = Some(cx.waker().clone());
-                TaskPoll::Pending
-            }
-        }
-    }
+        ));
+    };
+    runtime.spawn_blocking(work).await.unwrap_or_else(|_| {
+        Err(AppError::new(
+            ErrorCode::Unexpected,
+            "The browser sign-in stopped unexpectedly.",
+        ))
+    })
 }
 
 #[cfg(test)]
