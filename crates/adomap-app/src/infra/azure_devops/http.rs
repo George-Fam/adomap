@@ -15,11 +15,17 @@
 //! - Read-only allowlist: only an `AllowedRequest` (from `adomap_core::azure_devops::request`)
 //!   is sent; `request::execute` builds it, which runs `check_allowed`, and traces a refusal
 //!   through `SendAuthenticated::refused`. Redirects are not followed.
+//! - Throttling: `request::execute` (core) waits and retries after a `429` (or a `503` with
+//!   `Retry-After`); this module reads the headers (`RateHeaders`) and sleeps (`ThreadSleep`).
 //! - Never log a token, an `Authorization` header or a URL with credentials.
 //! - Diagnose mode: when `trace::active()` gives a tracer, every response (each auth round,
-//!   each `api-version` probe) and every failed send is written to it, redacted there.
+//!   each `api-version` probe), every failed send and every throttling wait is written to it,
+//!   redacted there.
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::task::{Context, Poll, Waker};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::header::{HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
 use reqwest::{Method, StatusCode, Url};
@@ -36,6 +42,7 @@ use super::request::{
     Roots, SendAuthenticated,
 };
 use super::transport::{PostEndpoint, Scope, Transport};
+use adomap_core::azure_devops::throttle::{RateHeaders, Reply};
 
 /// Challenge/response rounds after the first request (NTLM needs two).
 const MAX_AUTH_ROUNDS: usize = 3;
@@ -157,6 +164,57 @@ fn read_ca_file(path: &std::path::Path) -> Result<Vec<u8>, AppError> {
         return Err(too_big());
     }
     Ok(pem)
+}
+
+/// Done flag and waker of a `ThreadSleep`.
+type SleepState = std::sync::Mutex<(bool, Option<Waker>)>;
+
+/// A wait that works on whichever runtime polls it (this crate does not name one): a thread
+/// sleeps, then wakes the task. Used only for throttling waits, which are rare and short.
+struct ThreadSleep {
+    duration: Duration,
+    /// Done flag and the waker to call, shared with the thread once it is started.
+    state: Option<Arc<SleepState>>,
+}
+
+impl ThreadSleep {
+    fn new(duration: Duration) -> Self {
+        ThreadSleep {
+            duration,
+            state: None,
+        }
+    }
+}
+
+impl Future for ThreadSleep {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if self.duration.is_zero() {
+            return Poll::Ready(());
+        }
+        let duration = self.duration;
+        let state = self.state.get_or_insert_with(|| {
+            let state = Arc::new(SleepState::new((false, None)));
+            let shared = state.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(duration);
+                let mut guard = shared.lock().unwrap_or_else(|p| p.into_inner());
+                guard.0 = true;
+                if let Some(waker) = guard.1.take() {
+                    waker.wake();
+                }
+            });
+            state
+        });
+        let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.0 {
+            Poll::Ready(())
+        } else {
+            guard.1 = Some(cx.waker().clone());
+            Poll::Pending
+        }
+    }
 }
 
 fn header_value(secret: &Secret) -> Result<HeaderValue, AppError> {
@@ -346,7 +404,7 @@ impl SendAuthenticated for HttpTransport<'_> {
         allowed: &AllowedRequest,
         body: Option<&[u8]>,
         sent: &mut Vec<Secret>,
-    ) -> Result<(u16, Vec<u8>), AppError> {
+    ) -> Result<Reply, AppError> {
         // Only what the allowlist admitted is sent, on every leg.
         // A failure before any response: written to the trace as an error line.
         let failed = |round: usize, err: AppError, sent: &[Secret]| {
@@ -401,6 +459,13 @@ impl SendAuthenticated for HttpTransport<'_> {
                 .await
                 .map_err(|e| failed(round, map_reqwest_error(e), sent))?;
             let status = response.status();
+            let rate = RateHeaders::from_lookup(|name| {
+                response
+                    .headers()
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string)
+            });
             let headers = self.trace.as_ref().map(|_| response.headers().clone());
             // Writes this round's response to the trace, if diagnose mode is on, with the
             // error that rejects it, if any.
@@ -464,7 +529,7 @@ impl SendAuthenticated for HttpTransport<'_> {
                     }
                 };
                 traced(Some(&bytes[..]), None, sent);
-                return Ok((status.as_u16(), bytes.to_vec()));
+                return Ok(Reply::new(status.as_u16(), bytes.to_vec()).with_rate(rate));
             }
             // Read the body so the connection can be reused (connection-bound schemes).
             let body = response.bytes().await.unwrap_or_default();
@@ -495,6 +560,30 @@ impl SendAuthenticated for HttpTransport<'_> {
             ),
             sent,
         ))
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        ThreadSleep::new(duration).await;
+    }
+
+    fn now_unix_ms(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    /// Diagnose mode: the wait is written to the trace (the response is there already).
+    fn waiting(
+        &self,
+        request: &AllowedRequest,
+        status: u16,
+        wait: Duration,
+        retry: Option<usize>,
+        sent: &[Secret],
+    ) {
+        if let Some(t) = &self.trace {
+            t.record_wait(request.method(), request.url(), status, wait, retry, sent);
+        }
     }
 }
 

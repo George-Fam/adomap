@@ -45,6 +45,9 @@ pub struct Options {
     /// (see `shift_dates`). `Options::default()` sets it, so tests see the file's literal dates;
     /// the binary clears it unless given `--fixed-dates`.
     pub fixed_dates: bool,
+    /// Answer the first this many authorized requests with `429 Too Many Requests` and
+    /// `Retry-After: 1`, as a throttling server does. 0 (the default): never. Dev and test only.
+    pub throttle_first: usize,
 }
 
 impl Default for Options {
@@ -58,6 +61,7 @@ impl Default for Options {
             cors_origin: None,
             print_requests: false,
             fixed_dates: true,
+            throttle_first: 0,
         }
     }
 }

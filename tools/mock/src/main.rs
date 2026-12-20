@@ -1,7 +1,8 @@
 //! `cargo run -p adomap-mock -- [--tls] [--pat TOKEN] [--bearer TOKEN] [--cors-origin ORIGIN]
-//! [--print-requests] [--fixed-dates] [--port N] [--scenario FILE]`: serve the scenario (the bundled one, or a
+//! [--print-requests] [--fixed-dates] [--throttle-first N] [--port N] [--scenario FILE]`: serve the scenario (the bundled one, or a
 //! scenario JSON file of the same format) for manual runs and the extension's end-to-end test.
-//! `--bearer`, `--cors-origin` and `--print-requests` are dev and test options, off by default.
+//! `--bearer`, `--cors-origin`, `--print-requests` and `--throttle-first` (answer the first N
+//! requests with a 429 and `Retry-After: 1`) are dev and test options, off by default.
 //! The scenario's dates are shifted so its newest change is today; `--fixed-dates` serves them
 //! as written.
 use adomap_mock::{MockServer, Options, SCENARIO};
@@ -10,7 +11,7 @@ use std::io::Write;
 fn usage() -> ! {
     eprintln!(
         "usage: adomap-mock [--tls] [--pat TOKEN] [--bearer TOKEN] [--cors-origin ORIGIN] \
-         [--print-requests] [--fixed-dates] [--port N] [--scenario FILE]"
+         [--print-requests] [--fixed-dates] [--throttle-first N] [--port N] [--scenario FILE]"
     );
     std::process::exit(2);
 }
@@ -54,6 +55,12 @@ async fn main() {
             }
             "--print-requests" => options.print_requests = true,
             "--fixed-dates" => options.fixed_dates = true,
+            "--throttle-first" => {
+                options.throttle_first = args
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or_else(|| usage())
+            }
             "--port" => {
                 port = args
                     .next()

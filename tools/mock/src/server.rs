@@ -287,6 +287,8 @@ struct Shared {
     /// Every project of the collection, the scenario's first.
     projects: Vec<MockProject>,
     log: Arc<Mutex<Vec<Recorded>>>,
+    /// Requests answered with a 429 so far (`Options::throttle_first`).
+    throttled: std::sync::atomic::AtomicUsize,
 }
 
 /// A project of the collection as the mock serves it.
@@ -449,6 +451,7 @@ pub async fn start(scenario: &str, options: Options, port: u16) -> MockServer {
         revisions,
         projects,
         log: log.clone(),
+        throttled: std::sync::atomic::AtomicUsize::new(0),
     });
 
     let app = Router::new().fallback(move |req: Request<Body>| {
@@ -646,6 +649,22 @@ async fn serve(sh: &Shared, req: Request<Body>) -> Response<Body> {
         && !bearer.is_some_and(|b| bearer_authorized(&req, b))
     {
         return unauthorized(sh, &req);
+    }
+    if sh.options.throttle_first > 0 {
+        use std::sync::atomic::Ordering;
+        let n = sh.throttled.fetch_add(1, Ordering::Relaxed);
+        if n < sh.options.throttle_first {
+            // UNVERIFIED: body modelled on the error envelope; the rate-limit doc names only
+            // the status and `Retry-After`.
+            let mut res = error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "RequestBlockedException",
+                "Request was blocked due to exceeding usage of resource.",
+            );
+            res.headers_mut()
+                .insert(header::RETRY_AFTER, "1".parse().unwrap());
+            return res;
+        }
     }
     if method != Method::GET && method != Method::POST {
         return error(

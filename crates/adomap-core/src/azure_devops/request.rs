@@ -15,10 +15,14 @@
 //!   `execute`). Each host gives only its authenticated send loop (`SendAuthenticated`), which
 //!   receives an `AllowedRequest` built by `execute`; `get`, `post`, the allowlist check and
 //!   the probe are here.
+//! - Throttling (`super::throttle`): `execute` waits and sends again after a `429` (or a `503`
+//!   with `Retry-After`), and pauses after a `2xx` the server delayed. The host gives the clock
+//!   and the sleep (`SendAuthenticated::now_unix_ms`, `sleep`).
 //! - Status mapping (`map_status`) and redaction (`redact`, `scrub_sent`, `network_error`):
 //!   never let a token, an `Authorization` value or a URL with credentials reach an error message.
 use std::future::Future;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -28,6 +32,7 @@ use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::secret::Secret;
 use crate::domain::settings::{validate_segment, validate_server_url, Connection, Target};
 
+use super::throttle::{self, Reply};
 use super::transport::{MaybeSend, MaybeSync, PostEndpoint, Scope};
 
 /// Known `api-version` values, highest first. The probe walks down this list.
@@ -313,14 +318,35 @@ pub trait SendAuthenticated: MaybeSend + MaybeSync {
     /// Sends `request` (`api-version` included) with `body`, answering auth challenges.
     /// `execute` builds the `AllowedRequest` (`AllowedRequest::new` runs the allowlist), so no
     /// host can send an unchecked request.
-    /// Returns the status and body of the first non-401 response. Every credential sent (and
-    /// every token received) is added to `sent`, so `execute` can remove it from the error.
+    /// Returns the first non-401 response: status, body and throttling headers
+    /// (`throttle::RateHeaders::NAMES`). Every credential sent (and every token received) is
+    /// added to `sent`, so `execute` can remove it from the error.
     fn send_authenticated(
         &self,
         request: &AllowedRequest,
         body: Option<&[u8]>,
         sent: &mut Vec<Secret>,
-    ) -> impl Future<Output = Result<(u16, Vec<u8>), AppError>> + MaybeSend;
+    ) -> impl Future<Output = Result<Reply, AppError>> + MaybeSend;
+
+    /// Waits `duration` without blocking the runtime (the throttling waits of `execute`).
+    fn sleep(&self, duration: Duration) -> impl Future<Output = ()> + MaybeSend;
+
+    /// The current time, Unix milliseconds (`Retry-After` dates and the backoff jitter).
+    fn now_unix_ms(&self) -> u64;
+
+    /// Called before `execute` waits `wait` after a response with `status` to `request`: a
+    /// throttled answer (`retry` is the attempt about to be sent) or a paced `2xx` (`retry`
+    /// is `None`). For diagnostics only. Default: nothing.
+    fn waiting(
+        &self,
+        request: &AllowedRequest,
+        status: u16,
+        wait: Duration,
+        retry: Option<usize>,
+        sent: &[Secret],
+    ) {
+        let _ = (request, status, wait, retry, sent);
+    }
 
     /// Called when the allowlist refuses `method` `url` (`api-version` included), before
     /// anything is sent. `err` is the `Blocked` error `execute` returns. Default: nothing.
@@ -389,7 +415,7 @@ async fn execute_probing<S: SendAuthenticated>(
                 return Err(err);
             }
         };
-        let (status, bytes) = host.send_authenticated(&allowed, body, sent).await?;
+        let (status, bytes) = send_throttled(host, &allowed, body, sent).await?;
         if is_version_error(status, &bytes) {
             if probing {
                 if let Some(lower) = next_version(&version) {
@@ -406,6 +432,44 @@ async fn execute_probing<S: SendAuthenticated>(
             versions.decide(&version);
         }
         return map_status(status, bytes);
+    }
+}
+
+/// One request through the host's send loop, honouring throttling (`super::throttle`): after
+/// a throttled answer, waits as asked (or a backoff) and sends again, up to
+/// `throttle::MAX_ATTEMPTS` sends; then, or when the server asks for a wait over
+/// `throttle::MAX_RETRY_WAIT`, fails with `throttle::throttled_error`. After a `2xx` the
+/// server delayed, pauses (`throttle::pace`) before returning.
+async fn send_throttled<S: SendAuthenticated>(
+    host: &S,
+    allowed: &AllowedRequest,
+    body: Option<&[u8]>,
+    sent: &mut Vec<Secret>,
+) -> Result<(u16, Vec<u8>), AppError> {
+    let mut attempt = 1;
+    loop {
+        let reply = host.send_authenticated(allowed, body, sent).await?;
+        let now = host.now_unix_ms();
+        let asked = throttle::retry_after(reply.rate.retry_after.as_deref(), now);
+        if !throttle::is_throttled(reply.status, asked) {
+            if is_success(reply.status) {
+                if let Some(pause) = throttle::pace(&reply.rate) {
+                    host.waiting(allowed, reply.status, pause, None, sent);
+                    host.sleep(pause).await;
+                }
+            }
+            return Ok((reply.status, reply.body));
+        }
+        let wait = asked.unwrap_or_else(|| throttle::backoff(attempt, now));
+        if !throttle::retryable(allowed.method())
+            || attempt >= throttle::MAX_ATTEMPTS
+            || wait > throttle::MAX_RETRY_WAIT
+        {
+            return Err(throttle::throttled_error(wait));
+        }
+        attempt += 1;
+        host.waiting(allowed, reply.status, wait, Some(attempt), sent);
+        host.sleep(wait).await;
     }
 }
 
@@ -1199,5 +1263,213 @@ mod tests {
             scrub_sent(err, &sent).message,
             "a <redacted> b <redacted> c <redacted> d <redacted> e <redacted> f <redacted>"
         );
+    }
+
+    /// Method and body of one send.
+    type SentRequest = (&'static str, Option<Vec<u8>>);
+
+    /// A host answering from a queue (then `200 {}`), recording every send and every wait.
+    /// Its sleep returns at once.
+    struct ThrottleHost {
+        roots: Roots,
+        version: ApiVersion,
+        replies: Mutex<std::collections::VecDeque<Reply>>,
+        sends: Mutex<Vec<SentRequest>>,
+        sleeps: Mutex<Vec<Duration>>,
+        waits: Mutex<Vec<(u16, Duration, Option<usize>)>>,
+    }
+
+    /// 2026-12-19 12:00:00 UTC.
+    const NOW_MS: u64 = 1_797_681_600_000;
+
+    fn reply(status: u16, headers: &[(&str, &str)]) -> Reply {
+        let rate = throttle::RateHeaders::from_lookup(|name| {
+            headers
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.to_string())
+        });
+        Reply::new(status, br#"{"message":"synthetic"}"#.to_vec()).with_rate(rate)
+    }
+
+    fn host(replies: Vec<Reply>) -> ThrottleHost {
+        ThrottleHost {
+            roots: roots(),
+            version: ApiVersion::new(&target().connection),
+            replies: Mutex::new(replies.into()),
+            sends: Mutex::default(),
+            sleeps: Mutex::default(),
+            waits: Mutex::default(),
+        }
+    }
+
+    impl ThrottleHost {
+        fn sends(&self) -> usize {
+            self.sends.lock().unwrap().len()
+        }
+        fn sleeps(&self) -> Vec<Duration> {
+            self.sleeps.lock().unwrap().clone()
+        }
+    }
+
+    impl SendAuthenticated for ThrottleHost {
+        fn roots(&self) -> &Roots {
+            &self.roots
+        }
+        fn api_version(&self) -> &ApiVersion {
+            &self.version
+        }
+        async fn send_authenticated(
+            &self,
+            request: &AllowedRequest,
+            body: Option<&[u8]>,
+            _sent: &mut Vec<Secret>,
+        ) -> Result<Reply, AppError> {
+            self.sends
+                .lock()
+                .unwrap()
+                .push((request.method(), body.map(|b| b.to_vec())));
+            let next = self.replies.lock().unwrap().pop_front();
+            Ok(next.unwrap_or_else(|| Reply::new(200, b"{}".to_vec())))
+        }
+        async fn sleep(&self, duration: Duration) {
+            self.sleeps.lock().unwrap().push(duration);
+        }
+        fn now_unix_ms(&self) -> u64 {
+            NOW_MS
+        }
+        fn waiting(
+            &self,
+            _request: &AllowedRequest,
+            status: u16,
+            wait: Duration,
+            retry: Option<usize>,
+            _sent: &[Secret],
+        ) {
+            self.waits.lock().unwrap().push((status, wait, retry));
+        }
+    }
+
+    /// Runs a future that never waits (the fake host answers at once).
+    fn block_on<F: Future>(future: F) -> F::Output {
+        let mut future = std::pin::pin!(future);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
+                return out;
+            }
+        }
+    }
+
+    fn get_projects(h: &ThrottleHost) -> Result<Vec<u8>, AppError> {
+        block_on(get(h, &Scope::Collection, "projects", &[]))
+    }
+
+    #[test]
+    fn throttled_requests_wait_as_asked_then_succeed() {
+        // `Retry-After` in seconds, then a 200: one wait, two sends.
+        let h = host(vec![reply(429, &[("Retry-After", "2")])]);
+        assert_eq!(get_projects(&h).unwrap(), b"{}");
+        assert_eq!(h.sends(), 2);
+        assert_eq!(h.sleeps(), [Duration::from_secs(2)]);
+        assert_eq!(
+            *h.waits.lock().unwrap(),
+            [(429, Duration::from_secs(2), Some(2))]
+        );
+        // A 429 does not decide the api-version; the 200 after it does.
+        assert!(h.version.decided().is_some());
+
+        // As an HTTP date, against the host's clock; a 503 with `Retry-After` too.
+        let h = host(vec![
+            reply(429, &[("retry-after", "Sat, 19 Dec 2026 12:00:05 GMT")]),
+            reply(503, &[("Retry-After", "1")]),
+        ]);
+        assert!(get_projects(&h).is_ok());
+        assert_eq!(h.sends(), 3);
+        assert_eq!(h.sleeps(), [Duration::from_secs(5), Duration::from_secs(1)]);
+
+        // No `Retry-After`: a backoff with jitter.
+        let h = host(vec![reply(429, &[])]);
+        assert!(get_projects(&h).is_ok());
+        let wait = h.sleeps()[0];
+        assert!(
+            wait >= Duration::from_secs(2) && wait < Duration::from_secs(3),
+            "{wait:?}"
+        );
+
+        // The read-only POST queries are sent again, with the same body.
+        let h = host(vec![reply(429, &[("Retry-After", "1")])]);
+        let query = serde_json::json!({"query": "q"});
+        assert!(block_on(post(&h, PostEndpoint::Wiql, &query)).is_ok());
+        let sends = h.sends.lock().unwrap().clone();
+        let body = br#"{"query":"q"}"#.to_vec();
+        assert_eq!(sends, [("POST", Some(body.clone())), ("POST", Some(body))]);
+    }
+
+    #[test]
+    fn throttling_gives_up_with_a_clear_error() {
+        // At most `MAX_ATTEMPTS` sends, then the server's last figure.
+        let h = host(vec![
+            reply(429, &[("Retry-After", "3")]),
+            reply(429, &[("Retry-After", "3")]),
+            reply(429, &[("Retry-After", "4")]),
+        ]);
+        let err = get_projects(&h).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Server);
+        assert_eq!(
+            err.message,
+            "The server is throttling requests; try again in 4 s."
+        );
+        assert_eq!(h.sends(), throttle::MAX_ATTEMPTS);
+        assert_eq!(h.sleeps().len(), throttle::MAX_ATTEMPTS - 1);
+
+        // A wait over the maximum is not made.
+        let h = host(vec![reply(429, &[("Retry-After", "120")])]);
+        let err = get_projects(&h).unwrap_err();
+        assert!(
+            err.message.ends_with("try again in 120 s."),
+            "{}",
+            err.message
+        );
+        assert_eq!((h.sends(), h.sleeps().len()), (1, 0));
+
+        // A 503 without `Retry-After` and other 4xx (with one) are not retried.
+        for (status, code) in [
+            (503, ErrorCode::Server),
+            (400, ErrorCode::Unexpected),
+            (403, ErrorCode::Forbidden),
+            (404, ErrorCode::NotFound),
+        ] {
+            let headers: &[(&str, &str)] = if status == 503 {
+                &[]
+            } else {
+                &[("Retry-After", "1")]
+            };
+            let h = host(vec![reply(status, headers)]);
+            assert_eq!(get_projects(&h).unwrap_err().code, code, "{status}");
+            assert_eq!((h.sends(), h.sleeps().len()), (1, 0), "{status}");
+        }
+    }
+
+    #[test]
+    fn delayed_successes_are_paced() {
+        let h = host(vec![reply(200, &[("X-RateLimit-Delay", "0.500")])]);
+        assert!(get_projects(&h).is_ok());
+        assert_eq!(h.sleeps(), [Duration::from_millis(500)]);
+        assert_eq!(
+            *h.waits.lock().unwrap(),
+            [(200, Duration::from_millis(500), None)]
+        );
+        let low = [("X-RateLimit-Remaining", "3"), ("X-RateLimit-Limit", "200")];
+        let h = host(vec![reply(200, &low)]);
+        assert!(get_projects(&h).is_ok());
+        assert_eq!(h.sleeps(), [Duration::from_secs(1)]);
+        let plenty = [
+            ("X-RateLimit-Remaining", "180"),
+            ("X-RateLimit-Limit", "200"),
+        ];
+        let h = host(vec![reply(200, &plenty)]);
+        assert!(get_projects(&h).is_ok());
+        assert!(h.sleeps().is_empty());
     }
 }
