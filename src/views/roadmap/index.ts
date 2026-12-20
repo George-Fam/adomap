@@ -148,9 +148,13 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
     t.addEventListener('click', () => actions.select(card.id));
     label.append(t);
     r.append(label);
-    cols.forEach((_c, i) =>
-      r.append(h('div', { class: `rm-cell rm-${columnTiming(cols, i, asOf)}${i === n - 1 ? ' rm-last' : ''}` })),
-    );
+    // Each background cell sits in its own column: auto-placed cells would skip the columns a bar
+    // occupies and spill into extra columns past the last sprint.
+    cols.forEach((_c, i) => {
+      const cell = h('div', { class: `rm-cell rm-${columnTiming(cols, i, asOf)}${i === n - 1 ? ' rm-last' : ''}` });
+      place(cell, i, i);
+      r.append(cell);
+    });
 
     const pctText = `${Math.round(d.pct * 100)}%`;
     const summary =

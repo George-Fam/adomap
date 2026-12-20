@@ -297,8 +297,9 @@ export function renderRollup(container: HTMLElement, ctx: ViewContext, actions: 
           dim: empty,
           note: empty ? (all.length === 0 ? '(no cards)' : '(no matching cards)') : undefined,
           onToggle: () => {
-            if (open) collapsedGroups.delete(key);
-            else collapsedGroups.add(key);
+            // `open` means not in collapsedGroups: collapsing adds the key, expanding removes it.
+            if (open) collapsedGroups.add(key);
+            else collapsedGroups.delete(key);
             render();
           },
         }),
