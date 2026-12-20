@@ -5,7 +5,15 @@ import type { ContentView, ViewActions, ViewContext } from '../contract';
 import { forecastHint } from '../../domain/pace/itemForecast';
 import { h } from '../shared/dom';
 import { canForecast, itemForecast } from '../shared/itemForecast';
-import { columnLookup, descendantsOf, forecast, summarize, type Summary } from './model';
+import {
+  columnLookup,
+  descendantsOf,
+  forecast,
+  summarize,
+  teamsForecast,
+  teamsForecastText,
+  type Summary,
+} from './model';
 
 interface CardInfo {
   desc: WorkItem[];
@@ -320,19 +328,22 @@ export function renderRollup(container: HTMLElement, ctx: ViewContext, actions: 
     return out;
   };
 
-  const forecastLine = (work: WorkItem[], depth: number): HTMLElement | null => {
+  const forecastText = (work: WorkItem[]): string | null => {
+    // The whole project with its teams: each team at its own pace, on its own sprints.
+    if (ctx.forecastTeams) {
+      const t = teamsForecast(work, ctx.forecastTeams, asOf);
+      return t && teamsForecastText(t, asOf);
+    }
     const f = forecast(work, model.columns, asOf);
     if (!f) return null;
     const avg = Math.round(f.perSprint * 10) / 10;
-    const el = h(
-      'div',
-      { class: 'ru-row ru-forecast' },
-      h(
-        'div',
-        { class: 'ru-name' },
-        `≈ ${f.sprints} sprint${f.sprints === 1 ? '' : 's'} left (${f.remaining} ${f.unit} remaining, avg ${avg} ${f.unit}/sprint)`,
-      ),
-    );
+    return `≈ ${f.sprints} sprint${f.sprints === 1 ? '' : 's'} left (${f.remaining} ${f.unit} remaining, avg ${avg} ${f.unit}/sprint)`;
+  };
+
+  const forecastLine = (work: WorkItem[], depth: number): HTMLElement | null => {
+    const text = forecastText(work);
+    if (!text) return null;
+    const el = h('div', { class: 'ru-row ru-forecast' }, h('div', { class: 'ru-name' }, text));
     el.style.setProperty('--depth', String(depth));
     return el;
   };

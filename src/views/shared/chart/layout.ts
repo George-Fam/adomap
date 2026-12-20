@@ -21,6 +21,19 @@ export const SERIES_COLORS: readonly string[] = [
   'var(--muted)',
 ];
 
+/**
+ * A team's colour: the Roadmap lanes' (`.ln-t0`..`.ln-t5` in lanes.css), by the team's position
+ * in the snapshot's teams, so a team has the same colour in every view.
+ */
+export const TEAM_COLORS: readonly string[] = [
+  'var(--accent)',
+  'var(--forecast)',
+  'var(--s-resolved)',
+  'var(--behind)',
+  'var(--s-completed)',
+  'var(--late)',
+];
+
 /** A value axis from 0 (or `min`) up to `max`, rounded to nice ticks; `size` px, zero at the bottom. */
 export function linearScale(max: number, size: number, min = 0): ScaleLinear<number, number> {
   return scaleLinear()

@@ -22,7 +22,7 @@ import { drawArea, drawDots, drawLine, drawVRule } from '../../shared/chart/mark
 import { s } from '../../shared/chart/svg';
 import type { Tip } from '../../shared/chart/tooltip';
 import { pointsElsewhere } from './points-note';
-import { paceInput, type PaceChart, type PaceChartView, type PaceContext } from './types';
+import { pointsInput, type PaceChart, type PaceChartView, type PaceContext } from './types';
 
 /** Past this many forecast sprints the median line has no per-sprint markers. */
 const MAX_MARKED = 16;
@@ -74,6 +74,8 @@ function render(host: HTMLElement, ctx: PaceContext, d: Drawn): ChartHandle {
     };
   };
 
+  // The whole project with its teams: the past points are the default team's sprint starts.
+  const sprintsOf = d.sprintsOf ? ` of ${d.sprintsOf}` : '';
   const historyRows = points.map((p) => [p.b.label, day(p.b.at, now), fmt(p.remaining), '', '']);
   const forecastRows = sim
     ? sim.bands.slice(1).map((b, i) => {
@@ -92,17 +94,18 @@ function render(host: HTMLElement, ctx: PaceContext, d: Drawn): ChartHandle {
   const chart = mountChart(host, {
     width: ctx.headless?.width,
     summary:
-      `Remaining story points of ${d.item ? d.item.label : d.filtered ? 'the backlog with the current filters' : 'the whole backlog'} at the start of each of the last ${points.length - 1} sprints and now` +
+      `Remaining story points of ${d.item ? d.item.label : d.filtered ? 'the backlog with the current filters' : 'the whole backlog'} at the start of each of the last ${points.length - 1} sprints${sprintsOf} and now` +
       (sim ? `, then the forecast: ${sentence}` : `. ${sentence}`),
     height: 260,
     margin: { right: 20 },
     legend: [
       {
-        label: d.item
-          ? `Remaining, ${d.item.label}`
-          : d.filtered
-            ? 'Remaining, with the current filters'
-            : 'Remaining, whole backlog',
+        label:
+          (d.item
+            ? `Remaining, ${d.item.label}`
+            : d.filtered
+              ? 'Remaining, with the current filters'
+              : 'Remaining, whole backlog') + (d.sprintsOf ? `, at ${d.sprintsOf}'s sprint starts` : ''),
         color: REMAINING,
       },
       ...(sim
@@ -230,7 +233,7 @@ export function forecastChart(item?: ItemScope): PaceChart {
 export const forecast: PaceChart = forecastChart();
 
 function renderForecast(host: HTMLElement, ctx: PaceContext, item?: ItemScope): PaceChartView {
-  const input = paceInput(ctx);
+  const input = pointsInput(ctx);
   const plan = forecastPlan(input);
   const why = forecastPrecheck(input, plan);
   if (why) return note(host, why);

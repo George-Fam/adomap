@@ -196,6 +196,8 @@ export const SNAPSHOT: Snapshot = {
   calendar: null,
   teams: [],
   outside_dependencies: [],
+  default_team: null,
+  forecast_teams: [],
 };
 
 /** The wasm bridge in memory. It calls `get_token` like the real one, and records what it got. */

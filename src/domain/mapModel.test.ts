@@ -30,6 +30,8 @@ const snap = (items: WorkItem[], dependencies: Snapshot['dependencies'] = []): S
   calendar: null,
   teams: [],
   outside_dependencies: [],
+  default_team: null,
+  forecast_teams: [],
 });
 
 const items = [

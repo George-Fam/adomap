@@ -24,6 +24,7 @@ const base = {
   links: { before: new Map(), after: new Map() },
   asOf,
   calendar: null,
+  byId: new Map<number, WorkItem>(),
 };
 const wi = (id: number, type: string, parent: number | null): WorkItem =>
   ({ id, title: `T${id}`, item_type: type, state: 'Active', state_category: 'in_progress', parent }) as WorkItem;

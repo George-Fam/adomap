@@ -6,6 +6,7 @@ import type { Snapshot } from '../api/generated/Snapshot';
 import type { TeamCalendar } from '../api/generated/TeamCalendar';
 import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapModel } from '../domain/mapModel';
+import type { ForecastTeams } from '../domain/pace/teamPace';
 import type { Links } from '../domain/workspace';
 import type { ProjectMemory } from '../state/projectPrefs';
 
@@ -37,6 +38,13 @@ export interface ViewContext {
    * lane per team. Then `model` and `byId` hold every team's items. Absent otherwise.
    */
   lanes?: { snapshot: Snapshot; wholeProject: boolean };
+  /**
+   * The whole project's teams (`Snapshot.forecast_teams`): the forecasts run each team at its own
+   * pace. Absent for a team's snapshot and for one cached without them.
+   */
+  forecastTeams?: ForecastTeams;
+  /** The named team of a team's snapshot (`snapshotTeam`): the forecast's seed. Absent for the whole project. */
+  team?: string;
 }
 
 export interface ViewActions {

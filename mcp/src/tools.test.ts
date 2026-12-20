@@ -42,6 +42,8 @@ const doc: SnapshotDoc = {
     calendar: null,
     teams: [],
     outside_dependencies: [],
+    default_team: null,
+    forecast_teams: [],
   },
 };
 

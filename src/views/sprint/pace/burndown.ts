@@ -36,7 +36,7 @@ import { onOverlaysChange, overlaysChoice, toggleOverlay, type Overlay } from '.
 import { countsIn } from '../../../domain/pace/input';
 import { pointsElsewhere } from './points-note';
 import { historyLine, loadSprintHistory } from './sprint-history';
-import { paceInput, type PaceChart, type PaceChartView, type PaceContext } from './types';
+import { pointsInput, type PaceChart, type PaceChartView, type PaceContext } from './types';
 
 const READY = 'var(--s-proposed)';
 const PROGRESS = 'var(--s-in_progress)';
@@ -74,7 +74,7 @@ export const burndown: PaceChart = {
   wide: true,
   points: true,
   render(host, ctx) {
-    const input = paceInput(ctx);
+    const input = pointsInput(ctx);
     const plan = burndownPlan(input);
     if ('note' in plan) return note(host, plan.note);
     const off = pointsElsewhere(host, ctx);
@@ -174,7 +174,7 @@ function mountBurndown(
   },
 ): ChartHandle {
   const fmt = formatNumber;
-  const counts = countsIn(paceInput(ctx));
+  const counts = countsIn(pointsInput(ctx));
   const points = burndownSeries(plan, snaps, ctx.view.profile, counts, view);
   const usual = view.usual(points);
   const flow = perDayFlow(points);

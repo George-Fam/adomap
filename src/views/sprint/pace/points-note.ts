@@ -4,7 +4,10 @@ import type { PaceChartView, PaceContext } from './types';
 
 /** Where the story points are, for the panel and its points charts (`pointsLevel`). */
 export function pointsAt(ctx: PaceContext): PointsLevel {
-  return ctx.usePoints ? pointsLevel(ctx.view.profile, ctx.view.model, ctx.view.byId.values()) : { kind: 'here' };
+  if (!ctx.usePoints) return { kind: 'here' };
+  const at = pointsLevel(ctx.view.profile, ctx.view.model, ctx.view.byId.values());
+  // Points below the cards: the points charts count there (`pointsInput`).
+  return at.kind === 'elsewhere' && at.level > ctx.view.model.cardLevel ? { kind: 'here' } : at;
 }
 
 /**

@@ -45,6 +45,8 @@ function snapshot(items: WorkItem[], over: Partial<Snapshot> = {}): Snapshot {
       { project: 'P', team: 'B', iterations: b },
     ],
     outside_dependencies: [],
+    default_team: null,
+    forecast_teams: [],
     ...over,
   };
 }
