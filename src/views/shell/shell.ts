@@ -72,8 +72,9 @@ export function applyTheme(theme: Theme): void {
 }
 
 function hint(e: AppError, mode: HostMode): string {
-  // The token, certificate and credentials hints point to desktop-only settings.
-  if (mode === 'extension' && e.code !== 'no_profile' && e.code !== 'blocked') return '';
+  // The token, certificate and credentials hints point to desktop-only settings. The extension's
+  // `blocked` errors (origin check, allowlist) say what happened themselves: shown as they are.
+  if (mode === 'extension' && e.code !== 'no_profile') return '';
   switch (e.code) {
     case 'no_token':
       return 'No token stored. Open Settings to add one.';

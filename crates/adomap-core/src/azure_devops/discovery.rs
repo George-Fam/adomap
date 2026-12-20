@@ -6,8 +6,10 @@
 //!
 //! Dependency links: every enabled work item link pair with the `dependency` topology is a
 //! candidate (a server has several, e.g. for test cases), and only the candidates that link at
-//! least two items of the levels' types in the project are kept. When that cannot be checked,
-//! the candidates a preset lists are kept.
+//! least two items of the levels' types in the project are kept. Remote (cross-organization)
+//! link types, which Services lists and WIQL link queries reject, are never candidates. When
+//! the count query is refused for one link type it names, it is retried without that type (a
+//! few times); when the links cannot be counted, the candidates a preset lists are kept.
 //!
 //! Type, state, field and link names come from the server or from the presets (data). The only
 //! literals are REST API vocabulary: state category names, the `Effort` and `Order` backlog
@@ -31,6 +33,8 @@ use super::transport::{Scope, Transport};
 use super::wiql::{self, decode, field as wiql_field, quote as wiql_quote};
 use super::wire;
 
+/// Most dependency link types left out of the counting query after the server refused them.
+const MAX_SKIPPED_LINK_TYPES: usize = 3;
 /// Most parent links read to infer or cross-check levels.
 const LINK_SAMPLE_CAP: usize = 2000;
 /// `backlogFields.typeFields` role of the field the backlog uses as effort (points).
@@ -899,28 +903,41 @@ async fn used_dependencies<T: Transport>(
     if candidates.is_empty() {
         return Ok(candidates);
     }
-    let counts = match soft(count_dependency_links(
-        transport,
-        fields,
-        &candidates,
-        levels,
-    ))
-    .await?
-    {
-        Ok(c) => c,
-        Err(e) => {
-            let (kept, left): (Vec<_>, Vec<_>) = candidates
-                .into_iter()
-                .partition(|d| presets.iter().any(|p| p.links.dependencies.contains(d)));
-            notes.warn(&[NoteTarget::Links], format!(
-                "Dependency links could not be counted ({}); kept the link types a preset lists: {}; left out: {}. Review them in the profile.",
-                e.message,
-                forward_names(&kept),
-                forward_names(&left)
-            ));
-            return Ok(kept);
+    let mut candidates = candidates;
+    let mut skipped: Vec<DependencyLink> = Vec::new();
+    let counts = loop {
+        let e = match soft(count_dependency_links(
+            transport,
+            fields,
+            &candidates,
+            levels,
+        ))
+        .await?
+        {
+            Ok(c) => break c,
+            Err(e) => e,
+        };
+        // Refused for one link type it names (Services lists some that WIQL rejects): retry
+        // without that type, a bounded number of times.
+        if skipped.len() < MAX_SKIPPED_LINK_TYPES && candidates.len() > 1 {
+            if let Some(i) = refused_link_type(&e, &candidates) {
+                skipped.push(candidates.remove(i));
+                continue;
+            }
         }
+        let (kept, left): (Vec<_>, Vec<_>) = candidates
+            .into_iter()
+            .partition(|d| presets.iter().any(|p| p.links.dependencies.contains(d)));
+        notes.warn(&[NoteTarget::Links], format!(
+            "Dependency links could not be counted ({}); kept the link types a preset lists: {}; left out: {}. Review them in the profile.",
+            e.message,
+            forward_names(&kept),
+            forward_names(&left)
+        ));
+        skipped_note(&skipped, notes);
+        return Ok(kept);
     };
+    skipped_note(&skipped, notes);
     let (used, unused): (Vec<_>, Vec<_>) = candidates
         .into_iter()
         .zip(counts)
@@ -947,6 +964,39 @@ async fn used_dependencies<T: Transport>(
         }
     }
     Ok(used.into_iter().map(|(d, _)| d).collect())
+}
+
+/// The candidate whose link type a refused query names: a 400-class refusal whose server
+/// message quotes exactly one candidate end's reference name (e.g. Services' "not a valid name
+/// of Link Type ... «'<name>'»"). `None` otherwise.
+fn refused_link_type(e: &AppError, candidates: &[DependencyLink]) -> Option<usize> {
+    if e.code != ErrorCode::Unexpected {
+        return None;
+    }
+    let message = e.message.to_ascii_lowercase();
+    let quoted = |name: &str| message.contains(&format!("'{}'", name.to_ascii_lowercase()));
+    let mut named = candidates
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| quoted(&d.forward) || quoted(&d.reverse))
+        .map(|(i, _)| i);
+    match (named.next(), named.next()) {
+        (Some(i), None) => Some(i),
+        _ => None,
+    }
+}
+
+/// Says which link types the server refused in the counting query and were left out.
+fn skipped_note(skipped: &[DependencyLink], notes: &mut Notes) {
+    if !skipped.is_empty() {
+        notes.warn(
+            &[NoteTarget::Links],
+            format!(
+                "The server refused to count links of these dependency link types, left out: {}.",
+                forward_names(skipped)
+            ),
+        );
+    }
 }
 
 /// Links per candidate pair (either end) between items of the levels' types, from one WIQL
@@ -997,8 +1047,9 @@ async fn count_dependency_links<T: Transport>(
     Ok(counts)
 }
 
-/// Pairs dependency-topology link types through their opposite end and forward flag. `None`
-/// when any of them cannot be paired from the server's data.
+/// Pairs dependency-topology link types through their opposite end and forward flag, leaving
+/// out remote (cross-organization) ones. `None` when any of them cannot be paired from the
+/// server's data.
 fn server_dependency_pairs(rels: &[wire::RelationType]) -> Option<Vec<DependencyLink>> {
     let deps: Vec<&wire::RelationType> = rels
         .iter()
@@ -1007,6 +1058,8 @@ fn server_dependency_pairs(rels: &[wire::RelationType]) -> Option<Vec<Dependency
             a.topology.as_deref() == Some(DEPENDENCY_TOPOLOGY)
                 && a.usage.as_deref().is_none_or(|u| u == WORK_ITEM_LINK_USAGE)
                 && a.enabled != Some(false)
+                // Links to another organization (Services): WIQL link queries reject them.
+                && a.remote != Some(true)
         })
         .collect();
     let mut seen = BTreeSet::new();
@@ -1412,6 +1465,8 @@ mod tests {
         item_types: HashMap<u32, String>,
         /// Failures with a message, checked before `gets`.
         errors: HashMap<(String, String), AppError>,
+        /// Link types the dependency count query is refused for (400 naming the first).
+        refused: Vec<&'static str>,
     }
 
     fn scope_key(s: &Scope) -> String {
@@ -1470,6 +1525,13 @@ mod tests {
                     if !q.contains(&format!("'{PARENT}'")) {
                         // The dependency count: link types ORed, both ends on the levels.
                         assert!(q.contains(&format!("[Source].[{TYPE_FIELD}] IN (")), "{q}");
+                        if let Some(r) = self.refused.iter().find(|r| q.contains(&format!("'{r}'")))
+                        {
+                            return Err(AppError::new(
+                                ErrorCode::Unexpected,
+                                format!("The server refused the request (HTTP 400): The value is not a valid name of Link Type. The error is caused by «'{r}'»."),
+                            ));
+                        }
                         let Some(deps) = &self.deps else {
                             return Err(AppError::new(ErrorCode::Server, "synthetic failure"));
                         };
@@ -1996,5 +2058,74 @@ mod tests {
             NoteSeverity::Warning,
             "kept the link types a preset lists: Ex.Links.After; left out: Ex.Check.By."
         ));
+    }
+
+    /// The base relation types plus a synthetic dependency pair `Ex.Far.*`, flagged remote
+    /// when `remote`.
+    fn with_far_pair(t: FakeTransport, remote: bool) -> FakeTransport {
+        let mut rels = t.gets[&(
+            "collection".to_string(),
+            "wit/workitemrelationtypes".to_string(),
+        )]
+            .clone()
+            .unwrap();
+        let far = |name: &str, r: &str, fwd: bool, opp: &str| {
+            let mut a = json!({ "usage": "workItemLink", "topology": "dependency", "isForward": fwd, "oppositeEndReferenceName": opp });
+            if remote {
+                a["remote"] = json!(true);
+            }
+            json!({ "name": name, "referenceName": r, "attributes": a })
+        };
+        let list = rels["value"].as_array_mut().unwrap();
+        list.push(far("Feeds", "Ex.Far.Ahead", true, "Ex.Far.Back"));
+        list.push(far("Fed by", "Ex.Far.Back", false, "Ex.Far.Ahead"));
+        t.with(Scope::Collection, "wit/workitemrelationtypes", Ok(rels))
+    }
+
+    #[tokio::test]
+    async fn remote_link_types_are_not_dependency_candidates() {
+        let mut t = with_far_pair(with_backlog(base()), true);
+        // The server would refuse them in the count query.
+        t.refused = vec!["Ex.Far.Ahead", "Ex.Far.Back"];
+        let d = detect(&t, &target(), &presets(), || NOW).await.unwrap();
+        assert_eq!(
+            d.profile.links.dependencies,
+            vec![DependencyLink {
+                forward: "Ex.Dep.Ahead".into(),
+                reverse: "Ex.Dep.Back".into()
+            }]
+        );
+        assert!(has_note(
+            &d,
+            NoteSeverity::Info,
+            "2 dependency link type pair(s) on the server."
+        ));
+        assert!(!d.notes.iter().any(|n| n.message.contains("Ex.Far")));
+    }
+
+    #[tokio::test]
+    async fn a_link_type_the_count_query_is_refused_for_is_skipped() {
+        // Not flagged remote, yet refused: retried without it, the others still counted.
+        let mut t = with_far_pair(with_backlog(base()), false);
+        t.refused = vec!["Ex.Far.Ahead"];
+        let d = detect(&t, &target(), &presets(), || NOW).await.unwrap();
+        assert_eq!(
+            d.profile.links.dependencies,
+            vec![DependencyLink {
+                forward: "Ex.Dep.Ahead".into(),
+                reverse: "Ex.Dep.Back".into()
+            }]
+        );
+        assert!(has_note(
+            &d,
+            NoteSeverity::Warning,
+            "The server refused to count links of these dependency link types, left out: Ex.Far.Ahead."
+        ));
+        assert!(has_note(
+            &d,
+            NoteSeverity::Info,
+            "in use between items on the levels: Ex.Dep.Ahead (1)"
+        ));
+        assert!(!has_note(&d, NoteSeverity::Warning, "could not be counted"));
     }
 }

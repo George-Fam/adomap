@@ -67,12 +67,16 @@ impl RateHeaders {
     }
 }
 
-/// One response from a host's send loop: status, body and throttling headers.
+/// One response from a host's send loop: status, body, throttling headers and whether it
+/// carried a `WWW-Authenticate` challenge.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reply {
     pub status: u16,
     pub body: Vec<u8>,
     pub rate: RateHeaders,
+    /// The response carried `WWW-Authenticate`. Azure DevOps Services answers a missing or
+    /// wrong token with a `302` to sign-in that carries one (`request::map_reply`).
+    pub challenged: bool,
 }
 
 impl Reply {
@@ -81,11 +85,17 @@ impl Reply {
             status,
             body,
             rate: RateHeaders::default(),
+            challenged: false,
         }
     }
 
     pub fn with_rate(mut self, rate: RateHeaders) -> Self {
         self.rate = rate;
+        self
+    }
+
+    pub fn with_challenge(mut self, challenged: bool) -> Self {
+        self.challenged = challenged;
         self
     }
 }

@@ -1,14 +1,17 @@
 //! The browser side (`wasm32` only): `fetch` as a `Backend`, and the `wasm-bindgen` exports.
 //!
 //! `fetch` gets exactly `AllowedRequest::method()` and `AllowedRequest::url()`, with
-//! `mode: "same-origin"`, `redirect: "manual"`, `credentials: "omit"`, `cache: "no-store"`, no
+//! `mode: "same-origin"` (`mode: "cors"` only from a Marketplace CDN page to Azure DevOps
+//! Services, `transport::fetch_mode`), `redirect: "manual"`, `credentials: "omit"`, `cache: "no-store"`, no
 //! referrer and a timeout where `AbortSignal.timeout` exists. The token comes from the host's
 //! `get_token` callback for each request and is never stored, logged or put in an error.
 //!
 //! Throttling waits (`request::execute`) use `setTimeout` through a `Promise`; the
-//! `Retry-After` and `X-RateLimit-*` headers are read from the same-origin response.
+//! `Retry-After` and `X-RateLimit-*` headers are read from the response (on a cross-origin one,
+//! only where the server exposes them).
 //!
-//! Origin check (`page_origin`): in a page or worker the server must be `location.origin`.
+//! Origin check (`page_origin`): in a page or worker the server must be `location.origin`, or
+//! Azure DevOps Services from a Marketplace CDN page (`transport::check_page_origin`).
 //! Only where there is no `location` and `process.versions.node` is set (Node, for tests) is
 //! there no page origin to compare with; any other case fails closed.
 use std::time::Duration;
@@ -27,7 +30,7 @@ use web_sys::{
 };
 
 use crate::api;
-use crate::transport::{request_headers, Backend, PageOrigin};
+use crate::transport::{fetch_mode, request_headers, Backend, FetchMode, PageOrigin};
 
 /// Same bound as the desktop transport's whole-request timeout.
 const REQUEST_TIMEOUT_MS: u32 = 60_000;
@@ -35,6 +38,8 @@ const REQUEST_TIMEOUT_MS: u32 = 60_000;
 /// Calls the host for tokens and `fetch` for requests.
 struct BrowserBackend {
     get_token: Function,
+    /// `location.origin` (`page_origin`), for `fetch_mode`.
+    page: Option<String>,
 }
 
 /// The message of `err`, raw (`network_error` redacts it), if it is an `Error`.
@@ -140,7 +145,14 @@ impl Backend for BrowserBackend {
         let init = RequestInit::new();
         init.set_method(request.method());
         init.set_headers(&headers);
-        init.set_mode(RequestMode::SameOrigin);
+        let mode = match fetch_mode(
+            page(&self.page),
+            &request.url().origin().ascii_serialization(),
+        ) {
+            FetchMode::SameOrigin => RequestMode::SameOrigin,
+            FetchMode::Cors => RequestMode::Cors,
+        };
+        init.set_mode(mode);
         init.set_redirect(RequestRedirect::Manual);
         init.set_credentials(RequestCredentials::Omit);
         init.set_cache(RequestCache::NoStore);
@@ -164,11 +176,16 @@ impl Backend for BrowserBackend {
         let status = response.status();
         let response_headers = response.headers();
         let rate = RateHeaders::from_lookup(|name| response_headers.get(name).ok().flatten());
+        // Readable on a same-origin answer (and on a real 3xx in Node); hidden on the browser's
+        // opaque redirect (status 0) and, unless exposed, on a cross-origin answer.
+        let challenged = response_headers.has("WWW-Authenticate").unwrap_or(false);
         let read_failed = |e: JsValue| network(NetworkFailure::Broken, &e);
         let buffer = JsFuture::from(response.array_buffer().map_err(read_failed)?)
             .await
             .map_err(read_failed)?;
-        Ok(Reply::new(status, Uint8Array::new(&buffer).to_vec()).with_rate(rate))
+        Ok(Reply::new(status, Uint8Array::new(&buffer).to_vec())
+            .with_rate(rate)
+            .with_challenge(challenged))
     }
 
     /// `setTimeout` in a `Promise`. Should the timer be missing, the wait is skipped (the
@@ -222,7 +239,10 @@ pub async fn detect_profile(
     let origin = page_origin()?;
     api::detect_profile(
         &settings_json,
-        BrowserBackend { get_token },
+        BrowserBackend {
+            get_token,
+            page: origin.clone(),
+        },
         page(&origin),
         now,
     )
@@ -244,7 +264,10 @@ pub async fn fetch_snapshot(
     api::fetch_snapshot(
         &settings_json,
         &profile_json,
-        BrowserBackend { get_token },
+        BrowserBackend {
+            get_token,
+            page: origin.clone(),
+        },
         page(&origin),
     )
     .await
@@ -268,7 +291,10 @@ pub async fn fill_profile_fields(
         &settings_json,
         &profile_json,
         &fields_json,
-        BrowserBackend { get_token },
+        BrowserBackend {
+            get_token,
+            page: origin.clone(),
+        },
         page(&origin),
     )
     .await
@@ -291,7 +317,10 @@ pub async fn fetch_history(
         &settings_json,
         &profile_json,
         &request_json,
-        BrowserBackend { get_token },
+        BrowserBackend {
+            get_token,
+            page: origin.clone(),
+        },
         page(&origin),
         now,
     )
@@ -308,10 +337,17 @@ pub async fn list_projects(
     #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
 ) -> Result<JsValue, JsValue> {
     let origin = page_origin()?;
-    api::list_projects(&settings_json, BrowserBackend { get_token }, page(&origin))
-        .await
-        .map(JsValue::from)
-        .map_err(JsValue::from)
+    api::list_projects(
+        &settings_json,
+        BrowserBackend {
+            get_token,
+            page: origin.clone(),
+        },
+        page(&origin),
+    )
+    .await
+    .map(JsValue::from)
+    .map_err(JsValue::from)
 }
 
 /// The teams of project `project_id` (its id) of the collection of `settings_json`.
@@ -326,7 +362,10 @@ pub async fn list_teams(
     api::list_teams(
         &settings_json,
         &project_id,
-        BrowserBackend { get_token },
+        BrowserBackend {
+            get_token,
+            page: origin.clone(),
+        },
         page(&origin),
     )
     .await

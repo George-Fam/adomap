@@ -140,3 +140,53 @@ export function profileNotice(snapshot: AppSnapshot | null | undefined): Profile
         : `Uses profile "${profile.name}".`,
   };
 }
+
+/** The Azure DevOps Services root an organization is the collection of. */
+export const SERVICES_ROOT = 'https://dev.azure.com';
+
+/**
+ * Whether `serverUrl` is on Azure DevOps Services (`dev.azure.com` or a legacy
+ * `<org>.visualstudio.com`), where Windows integrated sign-in does not apply.
+ */
+export function isServicesHost(serverUrl: string): boolean {
+  let host: string;
+  try {
+    host = new URL(serverUrl.trim()).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return host === 'dev.azure.com' || host.endsWith('.visualstudio.com');
+}
+
+/** An organization name: letters, digits and hyphens, not starting with a hyphen. */
+const ORGANIZATION = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+
+/**
+ * An Azure DevOps Services organization URL typed as the server address, split as the app
+ * stores it: server `https://dev.azure.com`, collection the organization. Takes
+ * `https://dev.azure.com/<org>` and the legacy `https://<org>.visualstudio.com` (optionally
+ * with `/DefaultCollection`, its legacy collection path). Anything else, a longer path (a
+ * project URL) included, gives null and is saved as typed.
+ */
+export function servicesOrganization(serverUrl: string): { server_url: string; collection: string } | null {
+  let url: URL;
+  try {
+    url = new URL(serverUrl.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.port || url.username || url.password || url.search || url.hash) return null;
+  const host = url.hostname.toLowerCase();
+  const segments = url.pathname.split('/').filter((s) => s !== '');
+  let org: string | undefined;
+  if (host === 'dev.azure.com') {
+    if (segments.length === 1) org = segments[0];
+  } else if (host.endsWith('.visualstudio.com')) {
+    const labels = host.split('.');
+    const legacyPath =
+      segments.length === 0 || (segments.length === 1 && segments[0]?.toLowerCase() === 'defaultcollection');
+    if (labels.length === 3 && legacyPath) org = labels[0];
+  }
+  if (!org || !ORGANIZATION.test(org)) return null;
+  return { server_url: SERVICES_ROOT, collection: org };
+}

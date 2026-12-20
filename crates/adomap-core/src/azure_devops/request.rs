@@ -9,7 +9,9 @@
 //!   auth round of that URL from it.
 //! - Redirects: never followed, so a `3xx` cannot lead a request outside the allowlist. The
 //!   native transport uses `reqwest::redirect::Policy::none()`; a browser `fetch` transport
-//!   must set `redirect: "manual"` or `"error"`. `map_status` turns a `3xx` into an error.
+//!   must set `redirect: "manual"` or `"error"`. `map_reply` turns a `3xx` into an error: an
+//!   auth error when it carries `WWW-Authenticate` (Azure DevOps Services sends a missing or
+//!   wrong token to sign-in with a `302`), a wrong-address error otherwise.
 //! - `api-version`: `connection.api_version` (the default when empty), probing downward (7.1,
 //!   7.0, 6.0, 5.0) when the server rejects it, decided once per transport (`ApiVersion`,
 //!   `execute`). Each host gives only its authenticated send loop (`SendAuthenticated`), which
@@ -415,8 +417,9 @@ async fn execute_probing<S: SendAuthenticated>(
                 return Err(err);
             }
         };
-        let (status, bytes) = send_throttled(host, &allowed, body, sent).await?;
-        if is_version_error(status, &bytes) {
+        let reply = send_throttled(host, &allowed, body, sent).await?;
+        let status = reply.status;
+        if is_version_error(status, &reply.body) {
             if probing {
                 if let Some(lower) = next_version(&version) {
                     version = lower.to_string();
@@ -431,7 +434,7 @@ async fn execute_probing<S: SendAuthenticated>(
         if probing && proves_version(status) {
             versions.decide(&version);
         }
-        return map_status(status, bytes);
+        return map_reply(reply);
     }
 }
 
@@ -445,7 +448,7 @@ async fn send_throttled<S: SendAuthenticated>(
     allowed: &AllowedRequest,
     body: Option<&[u8]>,
     sent: &mut Vec<Secret>,
-) -> Result<(u16, Vec<u8>), AppError> {
+) -> Result<Reply, AppError> {
     let mut attempt = 1;
     loop {
         let reply = host.send_authenticated(allowed, body, sent).await?;
@@ -458,7 +461,7 @@ async fn send_throttled<S: SendAuthenticated>(
                     host.sleep(pause).await;
                 }
             }
-            return Ok((reply.status, reply.body));
+            return Ok(reply);
         }
         let wait = asked.unwrap_or_else(|| throttle::backoff(attempt, now));
         if !throttle::retryable(allowed.method())
@@ -744,6 +747,25 @@ fn redact_schemes(text: &str) -> String {
         i += c.len_utf8();
     }
     out
+}
+
+/// The error of a redirect that carries `WWW-Authenticate`: Azure DevOps Services answers a
+/// missing or wrong token with a `302` to its sign-in page, not a `401`.
+pub fn sign_in_redirect_error() -> AppError {
+    AppError::new(
+        ErrorCode::Auth,
+        "The token is missing, invalid or expired: the server answered with a redirect to sign-in.",
+    )
+}
+
+/// Maps a final (non-401) reply to the body or an error: `map_status`, except that a `3xx`
+/// with a `WWW-Authenticate` challenge is an auth error (`sign_in_redirect_error`). The
+/// redirect is never followed either way.
+pub fn map_reply(reply: Reply) -> Result<Vec<u8>, AppError> {
+    if (300..400).contains(&reply.status) && reply.challenged {
+        return Err(sign_in_redirect_error());
+    }
+    map_status(reply.status, reply.body)
 }
 
 /// Maps a final (non-401) response to the body or an error.
@@ -1363,6 +1385,36 @@ mod tests {
 
     fn get_projects(h: &ThrottleHost) -> Result<Vec<u8>, AppError> {
         block_on(get(h, &Scope::Collection, "projects", &[]))
+    }
+
+    #[test]
+    fn redirect_with_a_challenge_is_an_auth_error() {
+        // Azure DevOps Services: a wrong or missing token gets a 302 to sign-in that carries
+        // `WWW-Authenticate`. One send, not followed, the auth error, no version decided.
+        let h = host(vec![reply(302, &[]).with_challenge(true)]);
+        let err = get_projects(&h).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Auth);
+        assert!(err
+            .message
+            .starts_with("The token is missing, invalid or expired"));
+        assert_eq!(h.sends(), 1);
+        assert!(h.version.decided().is_none());
+        // A redirect without a challenge still points at the address.
+        let h = host(vec![reply(301, &[])]);
+        let err = get_projects(&h).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Unexpected);
+        assert!(err.message.contains("Check the server address"));
+        // A challenge on any other status changes nothing.
+        let code = |r: Reply| map_reply(r).err().map(|e| e.code);
+        assert_eq!(code(reply(200, &[]).with_challenge(true)), None);
+        assert_eq!(
+            code(reply(403, &[]).with_challenge(true)),
+            Some(ErrorCode::Forbidden)
+        );
+        assert_eq!(
+            code(reply(307, &[]).with_challenge(true)),
+            Some(ErrorCode::Auth)
+        );
     }
 
     #[test]

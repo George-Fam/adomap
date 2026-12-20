@@ -223,6 +223,10 @@ pub struct RelationAttributes {
     /// Reference name of the other end of the pair.
     #[serde(default)]
     pub opposite_end_reference_name: Option<String>,
+    /// A link to a work item in another organization (Azure DevOps Services lists these, e.g.
+    /// remote dependency links; WIQL link queries reject them). Absent on Server.
+    #[serde(default)]
+    pub remote: Option<bool>,
 }
 
 /// `GET {project}/_apis/wit/classificationnodes/Iterations?$depth=N`. Not a `List`: a tree.
