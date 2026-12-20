@@ -31,6 +31,8 @@ export interface PaceContext {
    * update), so charts may ask for what they need without coordinating.
    */
   history(request: HistoryRequest): Promise<HistoryResult | AppError>;
+  /** Told when the user opens or closes the panel. Absent without a workspace. */
+  onOpenChange?(open: boolean): void;
   /**
    * Drawing without a page layout (the MCP server's images): each chart's outer width in px
    * instead of its container's, the burndown's "Working days only" switch and its overlays. Absent in the app.

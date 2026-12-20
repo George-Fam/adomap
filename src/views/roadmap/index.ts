@@ -8,11 +8,15 @@ import { columnTiming, computeCard, type RoadmapCard } from './model';
 import { h } from '../shared/dom';
 import { shortDate } from '../shared/format';
 import { dragToPan } from '../shared/pan';
+import { emptyState, noCardsState, noMatchState } from '../shared/emptyState';
 
 const BASE_COL = 150;
 const LABEL_W = 260;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2;
+/** A re-render this soon after the last one is a data refresh: keep the user's scroll. */
+const REFRESH_MS = 1500;
+let kept: { left: number; at: number } | null = null;
 
 function place(e: HTMLElement, first: number, last: number): void {
   e.style.setProperty('grid-column', `${first + 2} / ${last + 3}`);
@@ -47,7 +51,14 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
 
   const cardCount = model.groups.reduce((n, g) => n + g.cells.reduce((k, c) => k + c.length, 0), 0);
   if (cardCount === 0) {
-    root.append(h('p', { class: 'rm-empty' }, 'No cards at these levels with the current profile.'));
+    root.append(noCardsState(ctx, actions));
+    return { setFilter: () => undefined, setSelected: () => undefined, destroy: () => undefined };
+  }
+
+  if (model.columns.every((c) => !c.start && !c.finish)) {
+    root.append(
+      emptyState('No sprint has dates, so there is no timeline. Set start and finish dates on the iterations.'),
+    );
     return { setFilter: () => undefined, setSelected: () => undefined, destroy: () => undefined };
   }
 
@@ -83,7 +94,17 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
   const scroll = h('div', { class: 'rm-scroll' });
   scroll.tabIndex = 0;
   scroll.setAttribute('aria-label', 'Roadmap');
-  root.append(bar, scroll);
+  const none = noMatchState(actions);
+  none.hidden = true;
+  const doneOnly = emptyState('Every matching card is done.', {
+    label: 'Show done',
+    run: () => {
+      doneBox.checked = true;
+      doneBox.dispatchEvent(new Event('change'));
+    },
+  });
+  doneOnly.hidden = true;
+  root.append(bar, none, doneOnly, scroll);
   const grid = h('div', { class: 'rm-grid' });
   scroll.append(grid);
   grid.style.setProperty('--rm-n', String(n));
@@ -120,10 +141,12 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
     const title = g.item ? g.item.title : 'Ungrouped';
     const gt = h('span', { class: 'rm-grouptitle' }, title);
     gt.title = title;
-    gh.append(gt);
-    if (g.item) gh.append(h('span', { class: 'rm-id' }, `#${g.item.id}`));
+    const gin = h('div', { class: 'rm-groupin' });
+    gin.append(gt);
+    if (g.item) gin.append(h('span', { class: 'rm-id' }, `#${g.item.id}`));
     const progress = h('span', { class: 'rm-groupprogress' });
-    gh.append(progress);
+    gin.append(progress);
+    gh.append(gin);
     grid.append(gh);
     const mine: Row[] = [];
     const cards = g.cells.flat();
@@ -223,6 +246,9 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
       shown += vis;
     }
     count.textContent = `${shown} of ${cardCount}`;
+    const onlyDone = shown === 0 && !showDone && rows.some((r) => visible(r.card.id));
+    none.hidden = shown > 0 || onlyDone;
+    doneOnly.hidden = !onlyDone;
   };
   refresh();
 
@@ -233,6 +259,24 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
   out.addEventListener('click', () => zoomBy(1 / 1.25));
   inn.addEventListener('click', () => zoomBy(1.25));
   fit.addEventListener('click', () => applyWidth((scroll.clientWidth - LABEL_W - 2) / n));
+
+  // Open with the current sprint near the left and one past column before it. A refresh keeps the
+  // scroll the user left.
+  if (kept !== null && Date.now() - kept.at < REFRESH_MS) scroll.scrollLeft = kept.left;
+  else {
+    const cur = cols.findIndex((_c, i) => columnTiming(cols, i, asOf) === 'current');
+    if (cur > 0) {
+      // The columns start right after the pinned label: a whole number of columns, so the first
+      // visible sprint is never cut. The browser would clamp a larger scroll to a partial column.
+      const max = Math.max(0, scroll.scrollWidth - scroll.clientWidth);
+      scroll.scrollLeft = Math.floor(Math.min((cur - 1) * colW, max) / colW) * colW;
+    }
+  }
+  const onScroll = (): void => {
+    kept = { left: scroll.scrollLeft, at: Date.now() };
+  };
+  scroll.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
 
   // Drag to pan, ctrl+wheel to zoom.
   const stopPan = dragToPan(scroll, scroll, {
@@ -262,6 +306,8 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
       if (!r.el.hidden) r.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     },
     destroy() {
+      onScroll();
+      scroll.removeEventListener('scroll', onScroll);
       stopPan();
       scroll.removeEventListener('wheel', onWheel);
     },

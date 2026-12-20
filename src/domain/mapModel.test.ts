@@ -3,7 +3,7 @@ import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { WorkItem } from '../api/generated/WorkItem';
 import { workItem } from '../testing/workItem';
-import { buildMap, visibleLevels } from './mapModel';
+import { buildMap, highestLevelWithCards, visibleLevels } from './mapModel';
 
 const item = (id: number, item_type: string, parent: number | null, iteration = '', state = 'New'): WorkItem =>
   workItem(id, { title: `Item ${id}`, item_type, state, parent, iteration });
@@ -106,5 +106,25 @@ describe('buildMap', () => {
     expect(m.waves?.has(3)).toBe(false);
     expect(m.waves?.has(5)).toBe(false);
     expect(m.waves?.get(6)).toBe(0);
+  });
+});
+
+describe('highestLevelWithCards', () => {
+  const pick = (list: WorkItem[], group: number) => highestLevelWithCards(snap(list), profile, group);
+
+  it('takes the highest level below the rows that has a card in an iteration column', () => {
+    expect(pick(items, 1)).toBe(2);
+    // Epics only in Unplanned (the root iteration): Features, not an empty grid.
+    expect(pick(items, 0)).toBe(2);
+    // No planned feature: stories; hidden states do not count.
+    const noFeatures = [item(2, 'Epic', null), item(8, 'Feature', 2, 'P\\S1', 'Removed'), item(9, 'Story', 2, 'P\\S2')];
+    expect(pick(noFeatures, 1)).toBe(3);
+  });
+
+  it('falls back to unplanned cards, then to none', () => {
+    expect(pick([item(2, 'Epic', null), item(3, 'Feature', 2, 'P\\Other')], 0)).toBe(1);
+    expect(pick([item(2, 'Epic', null)], 1)).toBe(1);
+    // Hidden types are never cards.
+    expect(pick([item(1, 'Initiative', null)], 0)).toBeNull();
   });
 });

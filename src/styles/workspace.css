@@ -18,16 +18,105 @@ body {
   flex-direction: column;
   height: 100%;
 }
+/*
+ * Two rows: the view tabs (grouped under muted captions) with the totals; then the view's purpose
+ * line and the controls it uses. The tab row never wraps: at narrow widths it scrolls sideways.
+ */
 .ws-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.4rem 0.75rem 0.45rem;
+  border-bottom: 1px solid var(--line);
+  container: ws-toolbar / inline-size;
+}
+.ws-tabrow {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.9rem;
+  min-width: 0;
+}
+.ws-tabs {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  align-items: flex-end;
+  gap: 0.9rem;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  /* Room for the focus ring inside the scroll box. */
+  padding: 2px;
+  margin: -2px;
+}
+.ws-tabgroup {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+.ws-tabcap {
+  padding-left: 2px;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: 1.2;
+}
+.ws-ctlrow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.9rem;
-  padding: 0.45rem 0.75rem;
-  border-bottom: 1px solid var(--line);
+  min-height: var(--control-h);
+}
+/* Beside the controls while it has room for most of its text, else on a line of its own. */
+.ws-purpose {
+  flex: 1 1 16rem;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-controls,
+.ws-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+}
+.ws-controls {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.ws-filters {
+  gap: 0.4rem 0.6rem;
+}
+.ws-controls[hidden],
+.ws-filters[hidden],
+.ws-field[hidden],
+.ws-totals[hidden],
+.ws-menu[hidden] {
+  display: none;
 }
 .ws-toolbar input[type='search'] {
   width: 11rem;
+}
+.ws-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.35rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+}
+.ws-hint[hidden] {
+  display: none;
+}
+.ws-hint > span {
+  flex: 1 1 20rem;
 }
 .ws-field,
 .ws-check {
@@ -50,10 +139,17 @@ body {
 .ws-seg button:last-child {
   border-radius: 0 var(--radius) var(--radius) 0;
 }
-.ws-seg button[aria-pressed='true'] {
+.ws-seg button[aria-selected='true'] {
+  position: relative;
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-fg);
+}
+.ws-seg button:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .ws-menu {
@@ -106,7 +202,13 @@ body {
 
 .ws-totals {
   display: inline-flex;
+  /* Gives way to the tabs first. */
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
   align-items: center;
+  align-self: flex-end;
+  min-height: var(--control-h);
   gap: 0.5rem;
   margin-left: auto;
   color: var(--muted);
@@ -151,4 +253,17 @@ body {
 .ws-panel {
   flex: 0 0 22rem;
   min-height: 0;
+}
+
+@container ws-toolbar (max-width: 56rem) {
+  .ws-totals {
+    display: none;
+  }
+}
+.ws-totals > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ws-totals > .ws-progress {
+  flex: none;
 }

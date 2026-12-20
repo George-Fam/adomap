@@ -1,8 +1,5 @@
 import type { Profile } from '../api/generated/Profile';
 import type { MapOptions } from '../domain/mapModel';
-import { VIEWS, type ViewMode } from '../domain/workspace';
-
-const KEY = 'adomap.mapLevels';
 
 /** The stored object under `key`; empty when nothing usable is stored. */
 function readPrefs(key: string): Record<string, unknown> {
@@ -22,22 +19,13 @@ function writePrefs(key: string, prefs: object): void {
   }
 }
 
-/** The chosen row and card levels, by level name so a reordered or edited profile still resolves. */
+/**
+ * The chosen row and card levels, by level name so a reordered or edited profile still resolves.
+ * Remembered per project (`state/projectPrefs`).
+ */
 export interface LevelPrefs {
   group?: string;
   card?: string;
-}
-
-export function loadLevelPrefs(): LevelPrefs {
-  const { group, card } = readPrefs(KEY);
-  return {
-    group: typeof group === 'string' ? group : undefined,
-    card: typeof card === 'string' ? card : undefined,
-  };
-}
-
-export function saveLevelPrefs(prefs: LevelPrefs): void {
-  writePrefs(KEY, prefs);
 }
 
 /** Level indices for the names in `prefs`. A name the profile no longer has falls back to the default. */
@@ -50,26 +38,21 @@ export function levelOptions(profile: Profile, prefs: LevelPrefs): MapOptions {
   return { groupLevel: index(prefs.group), cardLevel: index(prefs.card) };
 }
 
-const VIEW_KEY = 'adomap.view';
+/**
+ * The collapsed map rows, kept between launches for every project (group item ids are unique in the
+ * collection; `null` is the "Ungrouped" row). Stored beside the 0.5 saved view, which stays as it is.
+ */
+const COLLAPSED_KEY = 'adomap.view';
 
-/** Display choices kept between launches: the open workspace view (any of `VIEWS`), and the collapsed map rows. */
-export interface ViewPrefs {
-  view: ViewMode;
-  /** Group item ids; `null` is the "Ungrouped" row. */
-  collapsed: Array<number | null>;
-}
-
-export function loadViewPrefs(): ViewPrefs {
-  const o = readPrefs(VIEW_KEY);
-  const collapsed = Array.isArray(o.collapsed)
+export function loadCollapsed(): Array<number | null> {
+  const o = readPrefs(COLLAPSED_KEY);
+  return Array.isArray(o.collapsed)
     ? o.collapsed.filter((x): x is number | null => x === null || typeof x === 'number')
     : [];
-  const view = VIEWS.find(([v]) => v === o.view)?.[0] ?? 'rollup';
-  return { view, collapsed };
 }
 
-export function saveViewPrefs(prefs: ViewPrefs): void {
-  writePrefs(VIEW_KEY, prefs);
+export function saveCollapsed(collapsed: Array<number | null>): void {
+  writePrefs(COLLAPSED_KEY, { ...readPrefs(COLLAPSED_KEY), collapsed });
 }
 
 const WAVES_KEY = 'adomap.waves';

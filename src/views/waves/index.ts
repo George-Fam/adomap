@@ -10,6 +10,7 @@ import { SVG_NS, arrowMarker, highlightChain } from '../shared/graph';
 import { dragToPan } from '../shared/pan';
 import { CARD_H, CARD_W, layoutWaves, linkedIds, type WaveLayout } from './layout';
 import { scheduleWaves, type Schedule } from './schedule';
+import { emptyState, noCardsState, noMatchState } from '../shared/emptyState';
 import { clampScale, fitScale, scrollAfterZoom } from './viewport';
 
 const DRAG_THRESHOLD = 3;
@@ -24,8 +25,8 @@ let scalePref = 1;
 
 const px = (n: number): string => `${Math.round(n * 100) / 100}px`;
 
-function message(container: HTMLElement, ...lines: string[]): ContentView {
-  container.replaceChildren(h('div', { class: 'wv-empty' }, ...lines.map((l) => h('p', {}, l))));
+function message(container: HTMLElement, ...nodes: HTMLElement[]): ContentView {
+  container.replaceChildren(...nodes);
   return { setFilter: () => undefined, setSelected: () => undefined, destroy: () => undefined };
 }
 
@@ -40,12 +41,13 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
   const lanesIn = model.groups.map((g) => ({ key: g.item?.id ?? null, item: g.item, cards: g.cells.flat() }));
   const allCards = lanesIn.flatMap((l) => l.cards);
   const total = allCards.length;
-  if (total === 0) return message(container, 'No cards at these levels with the current profile.');
+  if (total === 0) return message(container, noCardsState(ctx, actions));
   if (waves === null) {
     return message(
       container,
-      'Waves need dependency links (predecessor / successor) between work items, and this data has none.',
-      'The profile decides which link types count as dependencies. Check its link settings if the server has such links.',
+      emptyState(
+        'No dependencies between the cards shown, so there are no waves. Check the link types in Profile → Dependency types.',
+      ),
     );
   }
 
@@ -158,7 +160,9 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
   const labelInner = h('div', { class: 'wv-inner' });
   const headStrip = h('div', { class: 'wv-headstrip', 'aria-hidden': 'true' }, headInner);
   const labelStrip = h('div', { class: 'wv-labelstrip' }, labelInner);
-  const empty = h('p', { class: 'wv-none', hidden: true }, 'No card matches the filters.');
+  const empty = noMatchState(actions);
+  empty.classList.add('wv-none');
+  empty.hidden = true;
   const board = h('div', { class: 'wv-board' }, content, empty);
   const viewport = h(
     'div',
@@ -362,15 +366,28 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
     const l = layout;
     if (!l) return;
     const s = scale;
+    // When the waves fit, the columns share the spare width (cards keep their size).
+    const nCols = l.columns.length;
+    const extra = nCols > 0 ? Math.max(0, (board.clientWidth - l.width * s) / nCols) : 0;
+    const totalW = l.width * s + extra * nCols;
+    const colAt = (x: number): number => {
+      let k = 0;
+      l.columns.forEach((c, i) => {
+        if (x >= c.x) k = i;
+      });
+      return k;
+    };
     content.style.setProperty('--wz-font', px(BASE_FONT * s));
-    content.style.setProperty('--w', px(l.width * s));
+    content.style.setProperty('--w', px(totalW));
     content.style.setProperty('--h', px(l.height * s));
-    headInner.style.setProperty('--w', px(l.width * s));
+    headInner.style.setProperty('--w', px(totalW));
     labelInner.style.setProperty('--h', px(l.height * s));
+    let hi = 0;
     for (const el of headInner.children) {
       if (!(el instanceof HTMLElement)) continue;
-      el.style.setProperty('--x', px(Number(el.dataset.x) * s));
-      el.style.setProperty('--w', px(Number(el.dataset.w) * s));
+      el.style.setProperty('--x', px(Number(el.dataset.x) * s + hi * extra));
+      el.style.setProperty('--w', px(Number(el.dataset.w) * s + extra));
+      hi += 1;
     }
     lanesIn.forEach((_, i) => {
       const band = bandEls[i] as HTMLElement;
@@ -380,20 +397,20 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
       const hh = px(Number(band.dataset.h) * s);
       band.style.setProperty('--y', y);
       band.style.setProperty('--h', hh);
-      band.style.setProperty('--w', px(l.width * s));
+      band.style.setProperty('--w', px(totalW));
       lab?.style.setProperty('--y', y);
       lab?.style.setProperty('--h', hh);
     });
     for (const [id, card] of cardEls) {
       const p = l.cards.get(id);
       if (!p) continue;
-      card.style.setProperty('--x', px(p.x * s));
+      card.style.setProperty('--x', px(p.x * s + colAt(p.x) * extra));
       card.style.setProperty('--y', px(p.y * s));
     }
-    svg.setAttribute('width', String(Math.ceil(l.width * s)));
+    svg.setAttribute('width', String(Math.ceil(totalW)));
     svg.setAttribute('height', String(Math.ceil(l.height * s)));
     const box = (p: { x: number; y: number }): { left: number; top: number; width: number; height: number } => ({
-      left: p.x * s,
+      left: p.x * s + colAt(p.x) * extra,
       top: p.y * s,
       width: CARD_W * s,
       height: CARD_H * s,
@@ -518,6 +535,17 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
   });
 
   relayout();
+  // The spare width depends on the board: lay the columns out again when it changes.
+  let lastW = board.clientWidth;
+  const sizeObs =
+    typeof ResizeObserver === 'undefined'
+      ? null
+      : new ResizeObserver(() => {
+          if (board.clientWidth === lastW) return;
+          lastW = board.clientWidth;
+          draw();
+        });
+  sizeObs?.observe(board);
 
   return {
     setFilter(v) {
@@ -540,6 +568,7 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
       if (card && !card.hidden) card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     },
     destroy() {
+      sizeObs?.disconnect();
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
       stopPan();

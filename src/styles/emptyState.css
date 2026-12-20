@@ -1,0 +1,20 @@
+/* An empty view: one plain line saying why, and at most one action. */
+.es {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 1rem;
+  max-width: 48rem;
+  color: var(--muted);
+  font-size: var(--fs-body);
+}
+.es[hidden] {
+  display: none;
+}
+.es-text {
+  margin: 0;
+}
+.es button {
+  min-height: var(--control-h);
+}

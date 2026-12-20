@@ -3,19 +3,59 @@ import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapModel } from './mapModel';
 import { localDayEnd } from './sprints';
 
-export type ViewMode = 'rollup' | 'roadmap' | 'waves' | 'map' | 'table' | 'blockers' | 'attention' | 'sprint';
+export type ViewMode =
+  'overview' | 'rollup' | 'roadmap' | 'waves' | 'map' | 'table' | 'blockers' | 'attention' | 'sprint';
 
-/** Tab order and labels. */
-export const VIEWS: ReadonlyArray<readonly [ViewMode, string]> = [
-  ['rollup', 'Rollup'],
-  ['roadmap', 'Roadmap'],
-  ['waves', 'Waves'],
-  ['map', 'Map'],
-  ['table', 'Table'],
-  ['blockers', 'Blockers'],
-  ['attention', 'Attention'],
-  ['sprint', 'Sprint'],
+/** A set of views shown together in the toolbar under a muted caption. */
+export interface ViewGroup {
+  id: 'progress' | 'plan' | 'act' | 'items';
+  caption: string;
+  /** Member views in tab order, with their labels. */
+  views: ReadonlyArray<readonly [ViewMode, string]>;
+}
+
+/** The toolbar's view groups, in order. Every view is in exactly one. */
+export const VIEW_GROUPS: readonly ViewGroup[] = [
+  {
+    id: 'progress',
+    caption: 'Progress',
+    views: [
+      ['overview', 'Overview'],
+      ['sprint', 'Sprint'],
+      ['rollup', 'Rollup'],
+    ],
+  },
+  {
+    id: 'plan',
+    caption: 'Plan',
+    views: [
+      ['roadmap', 'Roadmap'],
+      ['map', 'Map'],
+      ['waves', 'Waves'],
+    ],
+  },
+  {
+    id: 'act',
+    caption: 'Act',
+    views: [
+      ['attention', 'Attention'],
+      ['blockers', 'Blockers'],
+    ],
+  },
+  { id: 'items', caption: 'Items', views: [['table', 'Table']] },
 ];
+
+/** Tab order and labels: the groups' views, in order. */
+export const VIEWS: ReadonlyArray<readonly [ViewMode, string]> = VIEW_GROUPS.flatMap((g) => g.views);
+
+/** The view shown for a new user and on the first open of a project. */
+export const DEFAULT_VIEW: ViewMode = 'overview';
+
+/** `value` when it names a view, else undefined (for values read from storage). */
+export function viewMode(value: unknown): ViewMode | undefined {
+  return VIEWS.find(([v]) => v === value)?.[0];
+}
+
 export type StatusFilter = 'all' | 'open' | 'done';
 
 /** What the user chose to narrow the cards shown. Applies to the map and the table alike. */

@@ -1,8 +1,9 @@
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import '../../styles/attention.css';
 import { cardRows, isBlocked } from '../../domain/workspace';
-import { runRules, type RuleResult } from './model';
+import { DEFAULT_STALE_DAYS, runRules, type RuleResult } from './model';
 import { h } from '../shared/dom';
+import { emptyState, noMatchState } from '../shared/emptyState';
 
 const THRESHOLDS = [7, 14, 30] as const;
 
@@ -11,7 +12,7 @@ export function renderAttention(container: HTMLElement, ctx: ViewContext, action
   const rows = cardRows(ctx.model);
   const cards = rows.map((r) => ({ item: r.item, column: r.column, grouped: r.group !== null }));
   const items = [...ctx.byId.values()];
-  let staleDays = 14;
+  let staleDays: number = DEFAULT_STALE_DAYS;
   let visible: (id: number) => boolean = () => true;
   let selected: number | null = null;
   const collapsed = new Set<string>();
@@ -120,7 +121,12 @@ export function renderAttention(container: HTMLElement, ctx: ViewContext, action
     }
     total.textContent = `${sum} to look at`;
     chips.replaceChildren(...chipEls);
-    body.replaceChildren(...groups);
+    const filtered = cards.some((c) => !visible(c.item.id));
+    body.replaceChildren(
+      ...(sum === 0 && results.some((r) => r.off === null)
+        ? [filtered ? noMatchState(actions) : emptyState('Nothing needs attention right now.')]
+        : groups),
+    );
     const off = results.filter((r) => r.off !== null);
     foot.hidden = off.length === 0;
     foot.textContent =
