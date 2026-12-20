@@ -39,6 +39,6 @@ See [docs/setup.md](docs/setup.md) for sign-in options, token scopes, internal C
 - [Views](docs/views.md): Progress (Overview, Sprint with Pace charts, Rollup), Plan (Roadmap with team lanes and dependency lines, Map, Waves), Act (Attention, Blockers), Items (Table), forecasts, export, and dashboard widgets.
 - [Setup](docs/setup.md): desktop and extension install, sign-in (PAT, Entra ID, Windows), process profiles, internal CAs, and download verification.
 - [adomap-cli](docs/cli.md) and [adomap-mcp](docs/mcp.md): JSON output and MCP tools for scripts and AI assistants.
-- [Diagnose mode](docs/diagnose.md): common server issues (Public URL mismatch, throttling) and redacted request traces.
+- [Diagnose mode](docs/diagnose.md): common server issues (Public URL mismatch, throttling) and metadata-only request traces.
 - [Architecture](docs/architecture.md): layers, data flow, and security boundaries.
 - [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), and [Licence](LICENSE) (GPL-3.0-or-later).

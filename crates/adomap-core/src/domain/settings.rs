@@ -225,7 +225,7 @@ pub struct Settings {
     pub default_profile_id: Option<String>,
     #[serde(default)]
     pub theme: Theme,
-    /// Write a redacted trace of every request and response (diagnose mode).
+    /// Write a metadata-only trace of every request and response (diagnose mode).
     #[serde(default)]
     pub diagnose: bool,
     /// Keyring account (the server URL) of a token saved by 0.3, one per server. Set only by the

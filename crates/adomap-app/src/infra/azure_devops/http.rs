@@ -25,18 +25,17 @@
 //! - Never log a token, an `Authorization` header or a URL with credentials.
 //! - Diagnose mode: when `trace::active()` gives a tracer, every response (each auth round,
 //!   each `api-version` probe), every failed send and every throttling wait is written to it,
-//!   redacted there.
+//!   as metadata only (`trace`).
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::header::{HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
 use reqwest::{Method, StatusCode, Url};
 
 use crate::domain::error::{AppError, ErrorCode};
-use crate::domain::profile::Profile;
 use crate::domain::secret::Secret;
 use crate::domain::settings::{is_services_host, AuthKind, Target};
-use crate::infra::trace::{self, DataFields, Exchange, Tracer};
+use crate::infra::trace::{self, Exchange, Names, Request, Tracer};
 use crate::services::ports::Authenticator;
 
 use super::request::{
@@ -268,8 +267,8 @@ pub struct HttpTransport<'a> {
     auth: &'a dyn Authenticator,
     /// Diagnose mode, if on when the transport was built.
     trace: Option<Arc<Tracer>>,
-    /// Profile fields the trace replaces with placeholders (titles, people).
-    trace_fields: DataFields,
+    /// The target's names, for the trace's path templates.
+    trace_names: Names,
 }
 
 impl<'a> HttpTransport<'a> {
@@ -325,6 +324,7 @@ impl<'a> HttpTransport<'a> {
             proxy: None,
         };
         let client = config.build()?;
+        let trace_names = Names::new(&roots, target);
         Ok(HttpTransport {
             client,
             config,
@@ -333,15 +333,17 @@ impl<'a> HttpTransport<'a> {
             version: ApiVersion::new(connection),
             auth,
             trace: trace::active(),
-            trace_fields: DataFields::default(),
+            trace_names,
         })
     }
 
-    /// Diagnose mode: the trace replaces the values of `profile`'s title and person fields
-    /// with placeholders.
-    pub fn with_profile(mut self, profile: &Profile) -> Self {
-        self.trace_fields = DataFields::from_profile(profile);
-        self
+    /// The request as the trace names it.
+    fn traced_request<'r>(&'r self, method: &'r str, url: &'r Url) -> Request<'r> {
+        Request {
+            method,
+            url,
+            names: &self.trace_names,
+        }
     }
 
     #[cfg(test)]
@@ -371,7 +373,7 @@ impl SendAuthenticated for HttpTransport<'_> {
     /// A refused request is traced as it was asked for (nothing was sent).
     fn refused(&self, method: &str, url: &Url, err: &AppError, sent: &[Secret]) {
         if let Some(t) = &self.trace {
-            t.record_error(method, url, 0, err, sent);
+            t.record_error(&self.traced_request(method, url), 0, None, err, sent);
         }
     }
 
@@ -386,7 +388,8 @@ impl SendAuthenticated for HttpTransport<'_> {
     ) -> Result<Reply, AppError> {
         let failed = |err: AppError, sent: &[Secret]| {
             if let Some(t) = &self.trace {
-                t.record_error(allowed.method(), allowed.url(), 0, &err, sent);
+                let request = self.traced_request(allowed.method(), allowed.url());
+                t.record_error(&request, 0, None, &err, sent);
             }
             err
         };
@@ -427,7 +430,8 @@ impl SendAuthenticated for HttpTransport<'_> {
         sent: &[Secret],
     ) {
         if let Some(t) = &self.trace {
-            t.record_wait(request.method(), request.url(), status, wait, retry, sent);
+            let request = self.traced_request(request.method(), request.url());
+            t.record_wait(&request, status, wait, retry, sent);
         }
     }
 }
@@ -445,10 +449,12 @@ impl HttpTransport<'_> {
         credential: &mut Option<Secret>,
     ) -> Result<Reply, AppError> {
         // Only what the allowlist admitted is sent, on every leg.
-        // A failure before any response: written to the trace as an error line.
+        // A failure before any response: written to the trace as an error event (a failed
+        // send is written where it happens, with its duration).
         let failed = |round: usize, err: AppError, sent: &[Secret]| {
             if let Some(t) = &self.trace {
-                t.record_error(allowed.method(), allowed.url(), round, &err, sent);
+                let request = self.traced_request(allowed.method(), allowed.url());
+                t.record_error(&request, round, None, &err, sent);
             }
             err
         };
@@ -494,10 +500,18 @@ impl HttpTransport<'_> {
                     .header(CONTENT_TYPE, "application/json")
                     .body(body.to_vec());
             }
-            let response = request
-                .send()
-                .await
-                .map_err(|e| failed(round, map_reqwest_error(e), sent))?;
+            let started = Instant::now();
+            let response = match request.send().await {
+                Ok(response) => response,
+                Err(e) => {
+                    let err = map_reqwest_error(e);
+                    if let Some(t) = &self.trace {
+                        let request = self.traced_request(allowed.method(), allowed.url());
+                        t.record_error(&request, round, Some(started.elapsed()), &err, sent);
+                    }
+                    return Err(err);
+                }
+            };
             let status = response.status();
             let rate = RateHeaders::from_lookup(|name| {
                 response
@@ -512,16 +526,18 @@ impl HttpTransport<'_> {
             let traced = |body: Option<&[u8]>, error: Option<&AppError>, sent: &[Secret]| {
                 if let (Some(t), Some(headers)) = (&self.trace, &headers) {
                     let exchange = Exchange {
-                        method: allowed.method(),
-                        url: allowed.url(),
                         round,
+                        duration: started.elapsed(),
                         status: status.as_u16(),
                         headers,
                         body,
                         error,
-                        fields: &self.trace_fields,
                     };
-                    t.record(&exchange, sent);
+                    t.record(
+                        &self.traced_request(allowed.method(), allowed.url()),
+                        &exchange,
+                        sent,
+                    );
                 }
             };
             let challenges = www_authenticate(&response);
@@ -868,7 +884,14 @@ mod tests {
         assert_eq!(server.await.unwrap().len(), 4);
         let trace = std::fs::read_to_string(tracer.path()).unwrap();
         assert_no_credentials(&trace, &["synthetic0bearer0old", "synthetic0bearer0new"]);
-        assert!(trace.contains("302"), "{trace}");
+        trace::assert_schema(&trace);
+        for expected in [
+            r#""status":302"#,
+            r#""authenticate":["Bearer"]"#,
+            r#""location":{"same_host":false,"scheme":"https"}"#,
+        ] {
+            assert!(trace.contains(expected), "missing {expected}:\n{trace}");
+        }
     }
 
     /// Entra ID: the Bearer token never reaches a server that is not Azure DevOps Services
@@ -1099,15 +1122,18 @@ mod tests {
     }
 
     /// Diagnose mode against the mock: detection (discovery responses, `api-version` probe),
-    /// a refresh, and a wrong token. Every exchange is traced, and no credential is.
+    /// a throttled refresh, and a wrong token. Every exchange is traced, as metadata only: the
+    /// format holds (`trace::assert_schema`), and no credential, host, name, title nor person
+    /// of the scenario is in it.
     #[tokio::test(flavor = "multi_thread")]
-    async fn diagnose_trace_of_detect_and_refresh_holds_no_credential() {
+    async fn diagnose_trace_of_detect_and_refresh_is_metadata_only() {
         use adomap_mock::{MockServer, Options, SCENARIO};
         const TOKEN: &str = "synthetic-trace-pat-0001";
         let mock = MockServer::start(
             SCENARIO,
             Options {
                 pat: Some(TOKEN.into()),
+                throttle_first: 1,
                 ..Options::default()
             },
         )
@@ -1131,13 +1157,8 @@ mod tests {
         let detection = super::super::discovery::detect(&transport, &target, &presets, || 0)
             .await
             .unwrap();
-        // As `AzureDevOpsSource::fetch_all` builds it: with the profile, for the placeholders.
-        let refresh = HttpTransport::new(&target, &auth)
-            .unwrap()
-            .with_trace(tracer.clone())
-            .with_profile(&detection.profile);
         super::super::fetch::fetch_teams(
-            &refresh,
+            &transport,
             &target,
             &detection.profile,
             &crate::domain::settings::ProjectOverlay::default(),
@@ -1154,31 +1175,48 @@ mod tests {
         assert_eq!(err.code, ErrorCode::Auth);
 
         let trace = std::fs::read_to_string(tracer.path()).unwrap();
+        trace::assert_schema(&trace);
         let basic = STANDARD.encode(format!(":{TOKEN}"));
         assert_no_credentials(&trace, &[TOKEN, &basic, "synthetic-wrong-pat"]);
         assert!(!trace.contains("127.0.0.1"), "host in the trace");
-        // No title nor person of the scenario; placeholders instead.
-        for item in scenario["items"].as_array().unwrap() {
-            let title = format!("\"{}\"", item["title"].as_str().unwrap());
-            assert!(!trace.contains(&title), "title {title} in the trace");
-            if let Some(person) = item["assignee"].as_str() {
-                assert!(!trace.contains(person), "{person} in the trace");
-            }
+        let s = |v: &serde_json::Value| v.as_str().map(str::to_string);
+        let mut words: Vec<String> = ["collection", "project", "team"]
+            .iter()
+            .filter_map(|k| s(&scenario[*k]))
+            .collect();
+        for team in scenario["teams"].as_array().unwrap() {
+            words.extend(s(&team["name"]));
         }
-        assert!(trace.contains("<title-1>") && trace.contains("<person-1>"));
-        // One response block per request; the wrong token's request ends with an error line.
-        let exchanges = trace.matches("\nstatus: ").count();
+        for other in scenario["otherProjects"].as_array().unwrap() {
+            words.extend(s(&other["name"]));
+            words.extend(s(&other["team"]));
+        }
+        for item in scenario["items"].as_array().unwrap() {
+            words.extend(s(&item["title"]));
+            words.extend(s(&item["assignee"]));
+        }
+        for (i, word) in words.iter().enumerate() {
+            assert!(
+                !trace.contains(word.as_str()),
+                "scenario word #{i} in the trace"
+            );
+        }
+        // One exchange per request; the throttled one waits; the wrong token's request ends
+        // with an error event.
+        let exchanges = trace.matches(r#""ev":"exchange""#).count();
         assert_eq!(exchanges, mock.requests().len(), "{trace}");
         for expected in [
-            "(auth round 0)\nerror: Auth The server did not accept the credentials.\n",
-            "api-version=7.2 (auth round 0)\nstatus: 400",
-            "api-version=7.1 (auth round 0)\nstatus: 200",
-            "/_apis/work/backlogconfiguration?api-version=7.1",
-            "POST ",
-            "/_apis/wit/workitemsbatch?api-version=7.1",
-            "status: 401",
+            r#""query":{"api-version":"7.2"}"#,
+            r#""type_key":"VssInvalidPreviewVersionException""#,
+            r#""ev":"wait""#,
+            r#""kind":"throttled""#,
+            r#""retry_after":"1""#,
+            r#""path":"/{collection: len 17}/{project: len 5}/_apis/wit/workitemsbatch""#,
+            r#""path":"/{collection: len 17}/{project: len 5}/{team: len 10, space}/_apis/work/teamsettings/iterations""#,
+            r#""error_code":"TF400813""#,
+            r#""error":{"code":"Auth","message":"The server did not accept the credentials"}"#,
         ] {
-            assert!(trace.contains(expected), "missing {expected:?}:\n{trace}");
+            assert!(trace.contains(expected), "missing {expected}:\n{trace}");
         }
     }
 
@@ -1358,8 +1396,9 @@ mod tests {
             assert!(message.contains("Rejected"), "{message}");
             // Diagnose mode: the challenges and the echo reach the trace without any token.
             let trace = std::fs::read_to_string(tracer.path()).unwrap();
+            trace::assert_schema(&trace);
             assert!(
-                trace.contains("www-authenticate: Negotiate <redacted>"),
+                trace.contains(r#""authenticate":["Negotiate","NTLM"]"#),
                 "{trace}"
             );
             let encoded: Vec<String> = [CLIENT_1, CLIENT_2, SERVER_1]

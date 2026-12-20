@@ -128,4 +128,4 @@ sha256sum -c --ignore-missing SHA256SUMS
 
 ## Troubleshooting
 
-See [diagnose.md](diagnose.md) for common server and extension issues (Public URL mismatch, throttling) and how to capture a redacted Diagnose mode trace.
+See [diagnose.md](diagnose.md) for common server and extension issues (Public URL mismatch, throttling) and how to capture a metadata-only Diagnose mode trace.
