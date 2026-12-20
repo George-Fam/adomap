@@ -1,5 +1,5 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
-import type { MapColumn } from '../../domain/mapModel';
+import { withoutIdleColumns, type MapColumn } from '../../domain/mapModel';
 import { childrenIndex, isDone } from '../../domain/workspace';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
@@ -45,7 +45,8 @@ function blockedMark(): SVGSVGElement {
 
 export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions: ViewActions): ContentView {
   container.replaceChildren();
-  const { model, profile, asOf } = ctx;
+  const { profile, asOf } = ctx;
+  const model = withoutIdleColumns(ctx.model);
   const root = h('div', { class: 'rm-root' });
   container.append(root);
 

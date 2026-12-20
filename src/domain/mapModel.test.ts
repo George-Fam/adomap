@@ -3,7 +3,7 @@ import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { WorkItem } from '../api/generated/WorkItem';
 import { workItem } from '../testing/workItem';
-import { buildMap, highestLevelWithCards, visibleLevels } from './mapModel';
+import { buildMap, highestLevelWithCards, visibleLevels, withoutIdleColumns } from './mapModel';
 
 const item = (id: number, item_type: string, parent: number | null, iteration = '', state = 'New'): WorkItem =>
   workItem(id, { title: `Item ${id}`, item_type, state, parent, iteration });
@@ -106,6 +106,23 @@ describe('buildMap', () => {
     expect(m.waves?.has(3)).toBe(false);
     expect(m.waves?.has(5)).toBe(false);
     expect(m.waves?.get(6)).toBe(0);
+  });
+});
+
+describe('withoutIdleColumns', () => {
+  it('leaves out iterations with neither dates nor cards, whatever their names', () => {
+    const s = snap(items);
+    s.iterations = [
+      { path: 'P\\S1', name: 'S1', start: null, finish: null },
+      { path: 'P\\Idle', name: 'Idle', start: null, finish: null },
+      { path: 'P\\Dated', name: 'Dated', start: '2026-01-05T00:00:00Z', finish: null },
+      { path: 'P\\S2', name: 'S2', start: null, finish: null },
+    ];
+    const m = withoutIdleColumns(buildMap(s, profile));
+    expect(m.columns.map((c) => c.name)).toEqual(['S1', 'Dated', 'S2', 'Unplanned']);
+    expect(m.groups[1]?.cells.map((c) => c.map((i) => i.id))).toEqual([[], [], [11], []]);
+    const full = buildMap(snap(items), profile);
+    expect(withoutIdleColumns(full)).toBe(full);
   });
 });
 

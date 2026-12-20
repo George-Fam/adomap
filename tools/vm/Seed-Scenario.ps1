@@ -5,7 +5,7 @@
 .DESCRIPTION
   WRITES to the server: creates inherited processes, projects (the scenario's one and
   its optional otherProjects, with their extra teams), the project's other teams, iterations,
-  areas, team settings (sprints and area paths) and work items. Use it only on a throw-away
+  areas, team settings (sprints, area paths and days off) and work items. Use it only on a throw-away
   test server (see README.md).
   It also refuses to run when the key -> id map file (-MapPath) already exists,
   because a re-run would create every work item again; pass -Force to run anyway
@@ -350,6 +350,8 @@ foreach ($a in @($s.areas | Where-Object { $_ })) {
 # 4. Sprints, when the scenario lists the team in `teams`. Sprints a team has that the
 #    scenario does not list (e.g. the process's default iterations) are removed from the team,
 #    not from the project.
+# 5. Days off (`daysOff`), per sprint: the scenario's ranges replace the team's days off in
+#    that sprint (teamdaysoff, PATCH).
 # Every step sets a value or skips what exists, so a re-run changes nothing.
 $tree = Invoke-Ado GET "$pjBase/_apis/wit/classificationnodes/iterations?`$depth=1"
 $iterationIds = @{}
@@ -382,6 +384,14 @@ foreach ($tn in @($s.team) + @($otherTeams | ForEach-Object { $_.name })) {
     [void](Invoke-Ado POST "$tb/iterations" @{ id = $iterationIds[$p] })
   }
   Write-Host "$($t.name): sprints $($t.iterations -join ', '); areas $(($t.areas | ForEach-Object { $_.path }) -join ', ')"
+  $daysOff = @($t.daysOff | Where-Object { $_ })
+  foreach ($p in @($daysOff | ForEach-Object { $_.iteration } | Select-Object -Unique)) {
+    if (-not $iterationIds.ContainsKey($p)) { throw "$($t.name): days off: iteration $p not found." }
+    $ranges = @($daysOff | Where-Object { $_.iteration -eq $p } |
+      ForEach-Object { @{ start = "$($_.start)T00:00:00Z"; end = "$($_.end)T00:00:00Z" } })
+    [void](Invoke-Ado PATCH "$tb/iterations/$($iterationIds[$p])/teamdaysoff" @{ daysOff = $ranges })
+    Write-Host "$($t.name): days off in $($p): $(($ranges | ForEach-Object { $_.start.Substring(0, 10) + '..' + $_.end.Substring(0, 10) }) -join ', ')"
+  }
 }
 
 if ($SetupOnly) {

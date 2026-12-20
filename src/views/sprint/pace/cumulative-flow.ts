@@ -1,6 +1,5 @@
 import { scaleLinear } from 'd3-scale';
 import '../../../styles/burndown.css';
-import { isAppError } from '../../../api/client';
 import type { HistorySnapshot } from '../../../api/generated/HistorySnapshot';
 import { burndownDays, burndownPlan } from '../../../domain/pace/burndown';
 import {
@@ -19,6 +18,7 @@ import { h } from '../../shared/dom';
 import { daysControls, drawDayAxis, onWorkingOnlyChange, workingOnlyChoice } from './days';
 import { countsIn } from '../../../domain/pace/input';
 import { pointsElsewhere } from './points-note';
+import { historyLine, loadSprintHistory } from './sprint-history';
 import { paceInput, type PaceChart, type PaceContext } from './types';
 
 /** What each category is called, and its colour (the state colours the rest of the app uses). */
@@ -61,19 +61,13 @@ export const cumulativeFlow: PaceChart = {
     );
     host.append(state);
 
-    void ctx.history(plan.request).then((res) => {
+    void loadSprintHistory(ctx, plan).then((loaded) => {
       if (dead) return;
       state?.remove();
-      state = null;
-      if (isAppError(res)) {
-        state = h(
-          'p',
-          { class: 'burndown-state sprint-muted', role: 'status' },
-          `Could not load the history: ${res.message}`,
-        );
-        host.append(state);
-        return;
-      }
+      state = historyLine(loaded);
+      if (state) host.append(state);
+      const { snapshots } = loaded;
+      if (!snapshots) return;
       const { calendar } = ctx.view;
       const mount = (focus: boolean): void => {
         const table = host.querySelector('.chart-toggle[aria-controls]')?.getAttribute('aria-pressed') === 'true';
@@ -84,7 +78,7 @@ export const cumulativeFlow: PaceChart = {
           ctx.headless?.workingOnly ?? workingOnlyChoice(),
         );
         const controls = daysControls(calendar, switchable, only);
-        chart = mountFlow(host, ctx, plan, res.snapshots, { working, only, controls });
+        chart = mountFlow(host, ctx, plan, snapshots, { working, only, controls });
         if (table) host.querySelector<HTMLButtonElement>('.chart-toggle[aria-controls]')?.click();
         if (focus) host.querySelector<HTMLButtonElement>('.burndown-days')?.focus();
       };

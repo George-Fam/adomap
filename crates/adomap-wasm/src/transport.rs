@@ -385,9 +385,16 @@ pub(crate) mod tests {
     }
 
     pub fn target() -> Target {
+        target_in("Default Collection")
+    }
+
+    /// A target in its own collection. The throttle gate is shared per collection across the
+    /// process (`throttle::gate_for`), so a test that throttles uses its own collection: other
+    /// tests running at the same time then cannot hold its serial slot.
+    pub fn target_in(collection: &str) -> Target {
         let connection = Connection {
             server_url: "https://tfs.example.com/tfs".into(),
-            collection: "Default Collection".into(),
+            collection: collection.into(),
             ..Connection::default()
         };
         Target::new(connection, "My Project")
@@ -794,7 +801,7 @@ pub(crate) mod tests {
             ..RateHeaders::default()
         }]
         .into();
-        let t = FetchTransport::new(&target(), &fake, PAGE).unwrap();
+        let t = FetchTransport::new(&target_in("Throttle Collection"), &fake, PAGE).unwrap();
         let body = block_on(t.get(&Scope::Collection, "projects", &[])).unwrap();
         assert_eq!(body, br#"{"value":[]}"#);
         assert_eq!(*fake.sleeps.lock().unwrap(), [Duration::from_secs(3)]);

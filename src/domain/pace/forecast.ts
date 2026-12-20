@@ -133,8 +133,25 @@ function remainingAt(input: PaceInput, result: HistoryResult, boundaries: Bounda
   return pointed ? out : null;
 }
 
+/**
+ * The note when the backlog has no past history (a new project): every boundary before the last one
+ * answered holds no item, and the last one does. The burndown would rise from 0 to the current total.
+ */
+function noPastHistory(result: HistoryResult, boundaries: Boundary[]): string | null {
+  const byInstant = new Map(result.snapshots.map((snap) => [snap.instant, snap]));
+  const reached = boundaries.flatMap((b) => {
+    const snap = byInstant.get(b.instant);
+    return snap ? [{ b, empty: snap.items.length === 0 }] : [];
+  });
+  const last = reached.at(-1);
+  if (!last || last.empty || reached.length < 2 || !reached.slice(0, -1).every((r) => r.empty)) return null;
+  return `No history before ${day(last.b.at, last.b.at)}: the forecast needs past sprints.`;
+}
+
 /** The burndown and the forecast from the history answer to `plan`'s boundaries, or why there is none. */
 export function forecastFrom(input: PaceInput, plan: ForecastPlan, result: HistoryResult): Forecast | { note: string } {
+  const missing = noPastHistory(result, plan.boundaries);
+  if (missing) return { note: missing };
   const points = remainingAt(input, result, plan.boundaries);
   if (!points || points.length < 2) return { note: 'No story points in the backlog history.' };
   const { sprints, firstFraction, lengthDays } = futureSprints(input.model.columns, input.asOf, MAX_SPRINTS);

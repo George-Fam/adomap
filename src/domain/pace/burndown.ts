@@ -302,3 +302,20 @@ export function burndownSeries(
 export function burndownTotal(p: BurndownPoint): number {
   return p.remaining ? p.remaining.ready + p.remaining.progress + p.remaining.blocked : 0;
 }
+
+/**
+ * The ideal line: down to zero from the open points at the first point with data (a mid-sprint
+ * import has none before it), as the share `ideal` of the sprint left there. `at` is null before that point.
+ */
+export function idealLine(points: readonly BurndownPoint[]): {
+  start: number;
+  at: (p: BurndownPoint) => number | null;
+} {
+  const base = points.find((p) => p.remaining !== null);
+  const start = base ? burndownTotal(base) : 0;
+  const share = base?.ideal ?? 0;
+  return {
+    start,
+    at: (p) => (!base || p.x < base.x ? null : share > 0 ? (start * p.ideal) / share : 0),
+  };
+}
