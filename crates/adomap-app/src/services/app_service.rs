@@ -824,6 +824,31 @@ where
         Ok(self.load_state())
     }
 
+    /// Entra ID: signs in in the system browser (`open` opens it at the address it is given)
+    /// and stores the refresh token in the keyring, replacing a previous sign-in. The saved
+    /// connection must use Entra ID. On failure nothing is stored; the device code sign-in
+    /// (`refresh_with`) stays available.
+    pub async fn entra_browser_sign_in<O>(&self, open: O) -> Result<AppSnapshot, AppError>
+    where
+        O: FnOnce(&str) -> Result<(), AppError> + Send,
+    {
+        let settings = self.settings()?;
+        let connection = &settings.connection;
+        if connection.auth != AuthKind::Entra {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Save the settings with Microsoft Entra ID as the authentication first.",
+            ));
+        }
+        let token = self.auth.browser_sign_in(connection, open).await?;
+        {
+            let _guard = self.lock_writes();
+            self.secrets
+                .set(&connection.entra_token_key(), token.expose())?;
+        }
+        Ok(self.load_state())
+    }
+
     /// Deletes the connection's token, its Entra ID sign-in, and a 0.3 token not moved yet.
     pub fn clear_token(&self) -> Result<AppSnapshot, AppError> {
         if let Some(s) = SettingsStore::load(&self.files) {

@@ -19,7 +19,12 @@ import type { SettingsForm } from './generated/SettingsForm';
  */
 export interface Client {
   getState(): Promise<AppSnapshot>;
-  refresh(): Promise<Refreshed>;
+  /**
+   * Fetches the active project. `codeSignIn` (desktop): the user asked to sign in to Entra ID with a
+   * code, so a connection without a sign-in starts the device code sign-in (its steps in a `no_token`
+   * error). Without it, such a connection rejects with `no_token` asking for the browser sign-in.
+   */
+  refresh(options?: { codeSignIn?: boolean }): Promise<Refreshed>;
   /**
    * History snapshots of the active project (pace charts): the items its profile, overlay and team
    * matched at each requested instant, with their values then. Read-only (WIQL `ASOF`,
@@ -45,6 +50,12 @@ export interface Client {
   /** The teams of a project, its default team marked. */
   listTeams(projectId: string): Promise<TeamInfo[]>;
   clearToken(): Promise<AppSnapshot>;
+  /**
+   * Entra ID: signs in in the system browser (the host opens it) and keeps the sign-in. Desktop
+   * only. Resolves once the user signed in, or rejects (the browser could not be opened, the
+   * sign-in failed or timed out); the code sign-in (`refresh` with `codeSignIn`) stays available.
+   */
+  entraSignIn?(): Promise<AppSnapshot>;
   openItem(id: number): Promise<null>;
   /** Shows this session's diagnose trace in the file manager. Desktop only. */
   revealTrace(): Promise<null>;

@@ -60,6 +60,24 @@ describe('store', () => {
     expect(s.get().error).toBeNull();
   });
 
+  it('refresh asks for the code sign-in only from codeSignIn, and keeps the no_token message', async () => {
+    vi.mocked(api.getState).mockResolvedValue(snap());
+    const browser = {
+      code: 'no_token',
+      message: 'Sign in with Microsoft to continue: Settings → Sign in with Microsoft.',
+    };
+    const code = { code: 'no_token', message: 'Open https://login.example.test/device and enter the code ABCD1234.' };
+    vi.mocked(api.refresh).mockRejectedValueOnce(browser).mockRejectedValueOnce(code);
+    const s = createStore(api);
+    await s.load();
+    expect(await s.refresh()).toBe(false);
+    expect(api.refresh).toHaveBeenLastCalledWith();
+    expect(s.get().error).toEqual(browser);
+    expect(await s.codeSignIn()).toBe(false);
+    expect(api.refresh).toHaveBeenLastCalledWith({ codeSignIn: true });
+    expect(s.get().error).toEqual(code);
+  });
+
   it('refresh merges data and fetched_at into the snapshot', async () => {
     vi.mocked(api.getState).mockResolvedValue(snap());
     const data = { items: [], dependencies: [], iterations: [], warnings: ['w'] };

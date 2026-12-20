@@ -71,13 +71,24 @@ export function applyTheme(theme: Theme): void {
   }
 }
 
-function hint(e: AppError, mode: HostMode): string {
+/** Whether the desktop app signs in with Entra ID: its `no_token` errors say how to sign in. */
+function signsInWithEntra(snap: AppSnapshot | null | undefined): boolean {
+  return snap?.settings?.connection.auth === 'entra';
+}
+
+/** Whether the desktop app signs in with Entra ID and has no sign-in kept: sign-in comes first. */
+function needsEntraSignIn(snap: AppSnapshot | null | undefined): boolean {
+  return signsInWithEntra(snap) && !snap?.has_token;
+}
+
+function hint(e: AppError, mode: HostMode, entra: boolean): string {
   // The token, certificate and credentials hints point to desktop-only settings. The extension's
   // `blocked` errors (origin check, allowlist) say what happened themselves: shown as they are.
   if (mode === 'extension' && e.code !== 'no_profile') return '';
   switch (e.code) {
     case 'no_token':
-      return 'No token stored. Open Settings to add one.';
+      // Entra ID: the message itself says how to sign in (the banner offers the browser sign-in).
+      return entra ? '' : 'No token stored. Open Settings to add one.';
     case 'no_profile':
       return 'No process profile yet. Open Profile to detect or load one.';
     case 'tls':
@@ -140,7 +151,9 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
   async function doRefresh(): Promise<void> {
     await store.refresh();
     const e = store.get().error;
-    if (e?.code === 'no_token' && desktop) openSettings(store, { required: false });
+    // Entra ID: the banner says how to sign in and offers the browser sign-in; Settings would hide it.
+    if (e?.code === 'no_token' && desktop && !signsInWithEntra(store.get().snapshot))
+      openSettings(store, { required: false });
     else if (e?.code === 'no_profile') openProfile(store, profileOptions(options));
   }
 
@@ -164,8 +177,20 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
     banners.replaceChildren();
     // While a dialog is open it shows the error itself.
     if (st.error && !document.querySelector('dialog[open]')) {
-      const extra = hint(st.error, desktop ? 'desktop' : 'extension');
-      banners.append(banner('error', extra ? `${st.error.message} ${extra}` : st.error.message));
+      const entra = signsInWithEntra(snap);
+      const extra = hint(st.error, desktop ? 'desktop' : 'extension', entra);
+      const shown = banner('error', extra ? `${st.error.message} ${extra}` : st.error.message);
+      // Entra ID with no sign-in (desktop): sign in in the browser from here, then the profile or the data.
+      if (st.error.code === 'no_token' && desktop && entra && store.browserSignIn) {
+        const signIn = button(
+          'Sign in with Microsoft',
+          () => void store.entraSignIn().then((ok) => (ok ? afterSettings(options) : undefined)),
+          'primary',
+        );
+        signIn.disabled = st.busy;
+        shown.append(' ', signIn);
+      }
+      banners.append(shown);
     }
     for (const w of [...(snap?.warnings ?? []), ...(snap?.data?.warnings ?? [])]) banners.append(banner('warning', w));
     if (st.notice) banners.append(banner('info', st.notice));
@@ -200,8 +225,8 @@ export function mountShell(root: HTMLElement, options: ShellOptions): void {
 }
 
 /**
- * First-launch flow: settings, then profile, then data. In extension mode the host provides
- * the settings, so the connection dialog is never forced open.
+ * First-launch flow: settings, then sign-in (Entra ID), then profile, then data. In extension
+ * mode the host provides the settings, so the connection dialog is never forced open.
  */
 export async function start(options: ShellOptions): Promise<void> {
   const { store } = options;
@@ -211,6 +236,11 @@ export async function start(options: ShellOptions): Promise<void> {
   if (!snap) return;
   if (!snap.settings) {
     if (desktop) openSettings(store, { required: true, onSaved: () => void afterSettings(options) });
+    return;
+  }
+  // Entra ID without a sign-in: Settings, where Sign in with Microsoft leads on to the profile.
+  if (desktop && needsEntraSignIn(snap)) {
+    openSettings(store, { required: false, onSaved: () => void afterSettings(options) });
     return;
   }
   if (!snap.profile)

@@ -43,6 +43,39 @@ impl AuthFactory for DefaultAuthFactory {
         }
     }
 
+    /// One step of the device code sign-in (`entra::sign_in_step`), started only when `start`.
+    fn sign_in(
+        &self,
+        connection: &Connection,
+        start: bool,
+    ) -> impl std::future::Future<Output = Result<Secret, AppError>> + Send {
+        let key = connection.entra_token_key();
+        let services = entra::check_services(&connection.server_url);
+        async move {
+            services?;
+            let http = entra::identity::shared_http()?;
+            entra::sign_in_step(http, &key, start).await
+        }
+    }
+
+    /// The browser sign-in (`entra::browser_sign_in`), Azure DevOps Services only.
+    fn browser_sign_in<O>(
+        &self,
+        connection: &Connection,
+        open: O,
+    ) -> impl std::future::Future<Output = Result<Secret, AppError>> + Send
+    where
+        O: FnOnce(&str) -> Result<(), AppError> + Send,
+    {
+        let key = connection.entra_token_key();
+        let services = entra::check_services(&connection.server_url);
+        async move {
+            services?;
+            let http = entra::identity::shared_http()?;
+            entra::browser_sign_in(http, &key, open).await
+        }
+    }
+
     /// Drops the connection's Entra ID access token and sign-in in progress from memory.
     fn sign_out(&self, connection: &Connection) {
         entra::forget(&connection.entra_token_key());

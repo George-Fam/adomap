@@ -15,9 +15,13 @@ pub fn get_state(app: State<'_, App>) -> AppSnapshot {
     app.load_state()
 }
 
+/// `code_sign_in`: the user asked to sign in to Entra ID with a code (the device code flow).
 #[tauri::command]
-pub async fn refresh(app: State<'_, App>) -> Result<Refreshed, AppError> {
-    app.refresh().await
+pub async fn refresh(
+    code_sign_in: Option<bool>,
+    app: State<'_, App>,
+) -> Result<Refreshed, AppError> {
+    app.refresh_with(code_sign_in.unwrap_or(false)).await
 }
 
 /// History snapshots of the active project, for the pace charts. Read-only: WIQL `ASOF` and
@@ -83,6 +87,23 @@ pub async fn list_teams(
     app: State<'_, App>,
 ) -> Result<Vec<TeamInfo>, AppError> {
     app.list_teams(&project_id).await
+}
+
+/// Entra ID: signs in in the system browser (authorization code with PKCE, a loopback
+/// redirect) and keeps the refresh token in the keyring. The browser is opened from here with
+/// an address the backend built and checked; the page has no opener access.
+#[tauri::command]
+pub async fn entra_sign_in(
+    handle: AppHandle,
+    app: State<'_, App>,
+) -> Result<AppSnapshot, AppError> {
+    app.entra_browser_sign_in(move |url| {
+        handle
+            .opener()
+            .open_url(url, None::<&str>)
+            .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not open the browser."))
+    })
+    .await
 }
 
 #[tauri::command]

@@ -23,7 +23,8 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 /** The desktop host: the Tauri commands of `src-tauri/src/commands/`. */
 export const tauriClient: Client = {
   getState: () => call<AppSnapshot>('get_state'),
-  refresh: () => call<Refreshed>('refresh'),
+  refresh: (options?: { codeSignIn?: boolean }) =>
+    call<Refreshed>('refresh', options?.codeSignIn ? { codeSignIn: true } : undefined),
   history: (request: HistoryRequest) => call<HistoryResult>('history', { request }),
   saveSettings: (form: SettingsForm) => call<AppSnapshot>('save_settings', { form }),
   learnProject: () => call<AppSnapshot>('learn_project'),
@@ -35,6 +36,7 @@ export const tauriClient: Client = {
   listProjects: () => call<ProjectInfo[]>('list_projects'),
   listTeams: (projectId: string) => call<TeamInfo[]>('list_teams', { projectId }),
   clearToken: () => call<AppSnapshot>('clear_token'),
+  entraSignIn: () => call<AppSnapshot>('entra_sign_in'),
   openItem: (id: number) => call<null>('open_item', { id }),
   revealTrace: () => call<null>('reveal_trace'),
 };

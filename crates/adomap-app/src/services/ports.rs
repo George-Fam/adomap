@@ -177,6 +177,25 @@ pub trait AuthFactory {
         }
     }
 
+    /// Entra ID: an interactive sign-in for `connection` in the system browser, which `open`
+    /// opens at the address it is given. Returns the refresh token, for the caller to store.
+    /// Default: not supported.
+    fn browser_sign_in<O>(
+        &self,
+        _connection: &Connection,
+        _open: O,
+    ) -> impl Future<Output = Result<Secret, AppError>> + Send
+    where
+        O: FnOnce(&str) -> Result<(), AppError> + Send,
+    {
+        async {
+            Err(AppError::new(
+                ErrorCode::NotImplemented,
+                "Browser sign-in is not available here.",
+            ))
+        }
+    }
+
     /// Forgets what the authenticators of `connection` hold in memory (Entra ID: the access
     /// token and a sign-in in progress), when its stored credentials are deleted. Default:
     /// nothing held.
