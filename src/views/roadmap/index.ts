@@ -1,11 +1,13 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { withoutIdleColumns, type MapColumn } from '../../domain/mapModel';
+import { findConflicts, type Conflict } from '../../domain/roadmapConflicts';
 import { childrenIndex, isDone } from '../../domain/workspace';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
 import { s as svg } from '../shared/chart/svg';
 import { columnTiming, computeCard, type RoadmapCard } from './model';
 import { h } from '../shared/dom';
+import { attachDeps, conflictMark, conflictText, type Deps } from './deps';
 import { shortDate } from '../shared/format';
 import { dragToPan } from '../shared/pan';
 import { emptyState, noCardsState, noMatchState } from '../shared/emptyState';
@@ -17,6 +19,8 @@ const MAX_ZOOM = 2;
 /** A re-render this soon after the last one is a data refresh: keep the user's scroll. */
 const REFRESH_MS = 1500;
 let kept: { left: number; at: number } | null = null;
+/** "All arrows" is kept while the app runs, as in the Waves. */
+let allArrowsPref = false;
 
 function place(e: HTMLElement, first: number, last: number): void {
   e.style.setProperty('grid-column', `${first + 2} / ${last + 3}`);
@@ -114,6 +118,7 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
   const applyWidth = (w: number): void => {
     colW = Math.max(30, w);
     grid.style.setProperty('--rm-col', `${colW}px`);
+    requestAnimationFrame(() => deps?.redraw());
   };
   const zoomBy = (f: number): void =>
     applyWidth(Math.min(BASE_COL * MAX_ZOOM, Math.max(BASE_COL * MIN_ZOOM, colW * f)));
@@ -133,6 +138,25 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
   });
   grid.append(head);
 
+  // Every card is computed first: the planning conflicts must be known before the bars are built.
+  const dataById = new Map<number, RoadmapCard>();
+  for (const g of model.groups)
+    for (const c of g.cells.flat()) dataById.set(c.id, computeCard(c, kids, cols, profile, asOf));
+  const ttl = (id: number): string => `#${id} ${ctx.byId.get(id)?.title ?? ''}`.trim();
+  const conflicts: Conflict[] = findConflicts(
+    model.edges,
+    new Map([...dataById].map(([id, d]) => [id, d.span])),
+    (id) => {
+      const it = ctx.byId.get(id);
+      return !!it && !isDone(it);
+    },
+  );
+  const spanOf = (id: number): { first: number; last: number } | null => dataById.get(id)?.span ?? null;
+  const conflictsOf = new Map<number, Conflict[]>();
+  for (const c of conflicts)
+    for (const id of [c.pred, c.succ]) conflictsOf.set(id, [...(conflictsOf.get(id) ?? []), c]);
+  let deps: Deps | null = null;
+
   const rows: Row[] = [];
   const rowById = new Map<number, Row>();
   const groups: Array<{ el: HTMLElement; progress: HTMLElement; rows: Row[] }> = [];
@@ -151,7 +175,7 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
     grid.append(gh);
     const mine: Row[] = [];
     const cards = g.cells.flat();
-    const computed = cards.map((card) => ({ card, data: computeCard(card, kids, cols, profile, asOf) }));
+    const computed = cards.map((card) => ({ card, data: dataById.get(card.id) as RoadmapCard }));
     computed.sort((a, b) => (a.data.span?.first ?? n) - (b.data.span?.first ?? n));
     for (const { card, data } of computed) {
       const row = buildRow(card, data, gi);
@@ -165,6 +189,7 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
 
   function buildRow(card: WorkItem, d: RoadmapCard, group: number): Row {
     const r = h('div', { class: 'rm-row rm-card' });
+    r.dataset['id'] = String(card.id);
     const label = h('div', { class: 'rm-label' });
     const t = h('button', { class: 'rm-title' }, card.title);
     t.type = 'button';
@@ -180,11 +205,13 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
       r.append(cell);
     });
 
+    const mine = conflictsOf.get(card.id) ?? [];
     const pctText = `${Math.round(d.pct * 100)}%`;
     const summary =
       `${card.title} (#${card.id}), ${card.state}, ${pctText} done` +
       (d.blocked > 0 ? `, ${d.blocked} blocked` : '') +
-      (d.openDeps > 0 ? `, ${d.openDeps} open external dependencies` : '');
+      (d.openDeps > 0 ? `, ${d.openDeps} open external dependencies` : '') +
+      mine.map((c) => `. Planning conflict: ${conflictText(c, cols, spanOf, ttl)}`).join('');
     if (d.span) {
       const b = h('button', { class: 'rm-bar' });
       b.type = 'button';
@@ -197,6 +224,14 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
       const marks = h('span', { class: 'rm-marks' });
       if (d.blocked > 0) marks.append(h('span', { class: 'rm-mark rm-blocked' }, blockedMark(), String(d.blocked)));
       if (d.openDeps > 0) marks.append(h('span', { class: 'rm-mark rm-dep' }, `⇄ ${d.openDeps}`));
+      if (mine.length > 0) {
+        marks.append(
+          conflictMark(
+            mine.length,
+            mine.every((c) => c.kind === 'unplanned'),
+          ),
+        );
+      }
       marks.append(h('span', { class: 'rm-pct' }, pctText));
       b.append(marks);
       b.addEventListener('click', () => actions.select(card.id));
@@ -247,10 +282,41 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
       shown += vis;
     }
     count.textContent = `${shown} of ${cardCount}`;
+    deps?.redraw();
     const onlyDone = shown === 0 && !showDone && rows.some((r) => visible(r.card.id));
     none.hidden = shown > 0 || onlyDone;
     doneOnly.hidden = !onlyDone;
   };
+  deps = attachDeps({
+    scroll,
+    grid,
+    toolbar: bar,
+    labelW: LABEL_W,
+    edges: model.edges,
+    links: ctx.links,
+    conflicts,
+    anchor: (id) => {
+      const r = rowById.get(id);
+      if (!r || r.el.hidden) return null;
+      return { bar: r.el.querySelector('.rm-bar'), row: r.el };
+    },
+    select: (id) => actions.select(id),
+    allArrows: allArrowsPref,
+    onAllArrows: (on) => {
+      allArrowsPref = on;
+    },
+  });
+  // Hover or keyboard focus on a card shows its chain, like a selection.
+  const cardAt = (e: Event): number | null => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>('.rm-card');
+    return row ? Number(row.dataset['id']) : null;
+  };
+  const onOver = (e: Event): void => deps?.hover(cardAt(e));
+  const onLeave = (): void => deps?.hover(null);
+  grid.addEventListener('mouseover', onOver);
+  grid.addEventListener('mouseleave', onLeave);
+  grid.addEventListener('focusin', onOver);
+  grid.addEventListener('focusout', onLeave);
   refresh();
 
   doneBox.addEventListener('change', () => {
@@ -301,12 +367,18 @@ export function renderRoadmap(container: HTMLElement, ctx: ViewContext, actions:
     setSelected(id) {
       if (selectedId !== null) rowById.get(selectedId)?.el.classList.remove('rm-selected');
       selectedId = id;
+      deps?.setSelected(id);
       const r = id === null ? undefined : rowById.get(id);
       if (!r) return;
       r.el.classList.add('rm-selected');
       if (!r.el.hidden) r.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     },
     destroy() {
+      grid.removeEventListener('mouseover', onOver);
+      grid.removeEventListener('mouseleave', onLeave);
+      grid.removeEventListener('focusin', onOver);
+      grid.removeEventListener('focusout', onLeave);
+      deps?.destroy();
       onScroll();
       scroll.removeEventListener('scroll', onScroll);
       stopPan();

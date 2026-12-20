@@ -38,6 +38,7 @@
   user-select: none;
 }
 .rm-grid {
+  position: relative;
   width: max-content;
   min-width: 100%;
 }
@@ -294,4 +295,103 @@
 }
 .rm-target.rm-late::after {
   background: var(--behind);
+}
+
+/* Dependency lines and planning conflicts. Drawn on demand, over the bars and under the pinned labels. */
+
+.rm-toolbar button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.rm-dep-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.rm-dep-layer {
+  position: absolute;
+  inset: 0 auto auto 0;
+  overflow: visible;
+}
+.rm-dep-pills {
+  position: absolute;
+  inset: 0 auto auto 0;
+}
+.rm-dep-line {
+  fill: none;
+  stroke: var(--rm-muted);
+  stroke-width: 1.5;
+  opacity: 0.8;
+}
+.rm-dep-line.rm-dep-all {
+  opacity: 0.45;
+}
+.rm-dep-line.rm-dep-direct {
+  stroke: var(--accent);
+  stroke-width: 2.25;
+  opacity: 1;
+}
+.rm-dep-line.rm-dep-dim {
+  opacity: 0.2;
+}
+.rm-dep-line.rm-dep-bad {
+  stroke: var(--crit);
+  stroke-width: 2.5;
+  stroke-dasharray: 6 3;
+  opacity: 1;
+}
+.rm-dep-line.rm-dep-unplanned {
+  stroke: var(--behind);
+}
+.rm-dep-open {
+  fill: var(--bg);
+  stroke: var(--rm-muted);
+  stroke-width: 1.5;
+}
+.rm-dep-open.rm-dep-bad {
+  stroke: var(--crit);
+}
+.rm-dep-open.rm-dep-unplanned {
+  stroke: var(--behind);
+}
+.rm-dep-pill {
+  position: absolute;
+  padding: 0 0.4rem;
+  height: 18px;
+  line-height: 16px;
+  border: 1px solid var(--crit);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--crit);
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.rm-dep-pill.rm-dep-unplanned {
+  border-color: var(--behind);
+  color: var(--behind);
+}
+/* The conflict mark: a warning triangle, not the blocked stop sign. Red; orange when only "no sprint yet". */
+.rm-conflict-glyph {
+  color: var(--crit);
+  font-size: 1.1em;
+}
+.rm-conflict-soft .rm-conflict-glyph {
+  color: var(--behind);
+}
+.rm-dep-chip {
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--crit);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--crit);
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  cursor: pointer;
+}
+.rm-dep-chip[hidden],
+.rm-arrows[hidden] {
+  display: none;
 }
