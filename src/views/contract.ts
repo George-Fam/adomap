@@ -45,6 +45,8 @@ export interface ViewContext {
   forecastTeams?: ForecastTeams;
   /** The named team of a team's snapshot (`snapshotTeam`): the forecast's seed. Absent for the whole project. */
   team?: string;
+  /** The active project's name, for file names (the exports). Absent when unknown. */
+  projectName?: string;
 }
 
 export interface ViewActions {

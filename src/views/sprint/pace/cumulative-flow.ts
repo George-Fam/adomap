@@ -126,6 +126,7 @@ function mountFlow(
     : `Story points of the sprint by state category (${split}), stacked, at its start and at the end of each of its ${last} days${shaded ? '; non-working days are shaded' : ''}.`;
   return mountChart(host, {
     width: ctx.headless?.width,
+    exportProject: ctx.view.projectName,
     summary: `${summary}${running ? ` The last point is as of now, as ${view.only ? 'the next working day has not started' : 'today is not over'}.` : ''}`,
     height: 260,
     // Top of the stack first, as the layers read.

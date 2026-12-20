@@ -31,6 +31,9 @@ import {
   timeToFinishSentence,
   type FinishedItem,
 } from '../../src/domain/pace/cycleTime';
+import { toCsv, tableToCsvTable } from '../../src/domain/export/csv';
+import { tableColumns, tableRows } from '../../src/domain/tableModel';
+import { sortRows } from '../../src/views/table/rows';
 import { plural } from '../../src/domain/pace/stats';
 import {
   forecastEnd,
@@ -119,6 +122,8 @@ export interface Tool {
   /** Arguments, a strict zod object: the SDK validates them and lists them as JSON Schema. */
   inputSchema: z.ZodObject;
   run(ctx: Context, args: Args, env: ToolEnv): unknown;
+  /** Answers as plain text (the string returned) instead of the JSON of `run`'s result. */
+  text?(result: object): string;
   /** Pace tools: the Pace panel's charts of the answer, drawn when `image` is true. */
   charts?(
     ctx: Context,
@@ -1574,6 +1579,38 @@ const getCriticalPath: Tool = {
   },
 };
 
+const exportTable: Tool = {
+  name: 'export_table',
+  description:
+    'The Table view as CSV text (RFC 4180, CRLF): one row per card with the same columns and order as the Table ' +
+    'view, in its default order. Filters as the page has them. Returns the CSV itself, nothing is written to a ' +
+    `file. ${REFRESH_NOTE}`,
+  inputSchema: schema({
+    query: optStr('Text in the title, or an id ("#123" or "123"). Empty: every card.'),
+    status: z.enum(['all', 'open', 'done']).optional().describe('Cards to keep (default all).'),
+    ready_only: optBool('Only open cards with no open predecessor (default false).'),
+    priority: z.number().int().optional().describe('Only cards with this priority.'),
+    bom: optBool('Start the CSV with a UTF-8 byte order mark, for Excel (default false).'),
+  }),
+  run(ctx, args) {
+    const filters = {
+      ...noFilters,
+      query: str(args, 'query') ?? '',
+      status: (str(args, 'status') ?? 'all') as 'all' | 'open' | 'done',
+      readyOnly: bool(args, 'ready_only', false),
+      priority: args.priority === undefined || args.priority === null ? null : int(args, 'priority', 0, -1e9, 1e9),
+    };
+    const rows = sortRows(tableRows(ctx.model, ctx.links), null).filter((r) =>
+      matchesFilters(r.item, filters, ctx.ready.has(r.item.id)),
+    );
+    const csv = toCsv(tableToCsvTable(tableColumns(ctx.model, ctx.doc.profile), rows), {
+      bom: bool(args, 'bom', false),
+    });
+    return { rows: rows.length, csv };
+  },
+  text: (result) => (result as { csv: string }).csv,
+};
+
 export const TOOLS: readonly Tool[] = [
   getProjectSummary,
   getRollup,
@@ -1590,6 +1627,7 @@ export const TOOLS: readonly Tool[] = [
   getCriticalPath,
   searchItems,
   getItem,
+  exportTable,
 ];
 
 /** Runs a tool on a snapshot. Adds where the data comes from to every answer. */

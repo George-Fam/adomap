@@ -6,6 +6,10 @@
   color: var(--fg);
 }
 .tbl-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
   flex: none;
   padding: 0.35rem 0.75rem;
   color: var(--muted);

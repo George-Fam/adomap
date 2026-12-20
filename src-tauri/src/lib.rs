@@ -5,6 +5,7 @@
 //! `adomap-app` (shared with `adomap-cli`). They are re-exported here, so `crate::domain`,
 //! `crate::services` and `crate::infra` keep their places below `commands`.
 pub mod commands;
+pub mod text_file;
 
 pub use adomap_app::{domain, infra, services};
 
@@ -40,6 +41,8 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
+        // Used from Rust only (`save_text_file`): the page has no dialog permission.
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let files = FileStore::new(data_dir.clone());
@@ -116,7 +119,8 @@ pub fn run() {
             commands::clear_token,
             commands::entra_sign_in,
             commands::open_item,
-            commands::reveal_trace
+            commands::reveal_trace,
+            commands::save_text_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

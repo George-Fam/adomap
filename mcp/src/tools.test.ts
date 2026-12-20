@@ -97,4 +97,22 @@ describe('tools on a synthetic snapshot', () => {
     ]);
     expect(out.external_dependencies.off).toMatch(/no dependency types/);
   });
+
+  it('export_table: the Table view as CSV, filtered, with the columns the view shows', async () => {
+    const tool = TOOLS.find((t) => t.name === 'export_table');
+    if (!tool) throw new Error('export_table');
+    const all = (await runTool(tool, doc, {})) as { rows: number; csv: string };
+    expect(tool.text?.(all)).toBe(all.csv);
+    expect(all.csv.split('\r\n')).toEqual([
+      'ID,Title,Type,Features,State,Iteration,Assignee,Points,Wave,Waits on',
+      '2,t2,Story,Feature one,Closed,Unplanned,,,W1,',
+      '3,t3,Story,Feature one,Blocked,Unplanned,,,W2,#2',
+      '4,t4,Story,Feature one,New,Unplanned,,3,W3,#3',
+      '',
+    ]);
+    const open = (await runTool(tool, doc, { status: 'open', bom: true })) as { rows: number; csv: string };
+    expect(open.rows).toBe(2);
+    expect(open.csv.startsWith('\uFEFFID,')).toBe(true);
+    expect(open.csv).not.toContain('Closed');
+  });
 });

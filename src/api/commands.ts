@@ -39,4 +39,6 @@ export const tauriClient: Client = {
   entraSignIn: () => call<AppSnapshot>('entra_sign_in'),
   openItem: (id: number) => call<null>('open_item', { id }),
   revealTrace: () => call<null>('reveal_trace'),
+  saveTextFile: (name: string, mime: string, text: string) =>
+    call<string | null>('save_text_file', { name, mime, text }),
 };

@@ -1,5 +1,6 @@
 //! Tauri commands: read arguments, call a use case, return its result. No logic.
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::domain::dto::{AppSnapshot, ProjectInfo, Refreshed, SettingsForm, TeamInfo};
@@ -8,6 +9,7 @@ use crate::domain::history::{HistoryRequest, HistoryResult};
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::settings::ProjectOverlay;
 use crate::services::trace_file::TraceFile;
+use crate::text_file;
 use crate::App;
 
 #[tauri::command]
@@ -128,4 +130,38 @@ pub fn reveal_trace(handle: AppHandle, file: State<'_, TraceFile>) -> Result<(),
         .opener()
         .reveal_item_in_dir(file.existing()?)
         .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not show the trace file."))
+}
+
+/// Saves `text` where the user chooses in the native "Save as" dialog, which suggests `name` and
+/// filters by `mime` (CSV or JSON). The page never gives a path. Returns the saved file's name,
+/// or `None` when the user cancels (nothing is written).
+#[tauri::command]
+pub async fn save_text_file(
+    name: String,
+    mime: String,
+    text: String,
+    handle: AppHandle,
+) -> Result<Option<String>, AppError> {
+    let request = text_file::check(&name, &mime, &text)?;
+    let (label, extension) = request.filter;
+    let mut dialog = handle
+        .dialog()
+        .file()
+        .set_file_name(request.name)
+        .add_filter(label, &[extension]);
+    if let Some(window) = handle.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    let unexpected = || AppError::new(ErrorCode::Unexpected, "Could not open the save dialog.");
+    // Off the main thread: the blocking dialog waits for the event loop.
+    let chosen = tauri::async_runtime::spawn_blocking(move || dialog.blocking_save_file())
+        .await
+        .map_err(|_| unexpected())?;
+    let Some(chosen) = chosen else {
+        return Ok(None);
+    };
+    let path = chosen.into_path().map_err(|_| unexpected())?;
+    std::fs::write(&path, text)
+        .map_err(|_| AppError::new(ErrorCode::Storage, "Could not write the file."))?;
+    Ok(Some(text_file::shown_name(&path)))
 }

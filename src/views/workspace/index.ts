@@ -489,6 +489,7 @@ export function mountWorkspace(
       calendar: snapshot.calendar ?? null,
       forecastTeams: forecastTeams(snapshot) ?? undefined,
       team: snapshotTeam(snapshot),
+      projectName: known.find((p) => p.id === projectId)?.name,
     };
   }
 

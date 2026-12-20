@@ -5,6 +5,7 @@ pub const USAGE: &str = "\
 usage: adomap-cli snapshot [--project <name or id>] [--refresh] [--team <name>]
                            [--lane-team <name>]... [--extension <publisher>.<id>]
                            [<connection> [--entra]]
+       adomap-cli export --format json [the snapshot options]
        adomap-cli history --instants <t1,t2,...> [--iteration <path>] [--project <name or id>]
                           [--extension <publisher>.<id>]
        adomap-cli login [--project <name or id>] [--entra] [<connection>]
@@ -14,6 +15,8 @@ usage: adomap-cli snapshot [--project <name or id>] [--refresh] [--team <name>]
 Commands:
   snapshot   Print a project's data as JSON on stdout, from the adomap desktop app's
              settings, profiles and cache. Read-only: changes no file and no server data.
+  export     --format json: the same document as snapshot (same options). CSV is not made
+             here: the MCP tool export_table and the app write it.
   history    Print a project's work items as they were at past instants (the pace charts'
              history), as JSON on stdout. Past instants the app cached are read from its
              cache; the others are fetched with the app's settings and token (read-only),
@@ -131,6 +134,7 @@ struct Values {
     instants: Option<String>,
     iteration: Option<String>,
     lane_teams: Vec<String>,
+    format: Option<String>,
     refresh: bool,
     entra: bool,
 }
@@ -171,6 +175,19 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             });
         }
         Some("snapshot") => &[
+            "--project",
+            "--refresh",
+            "--server",
+            "--collection",
+            "--ca-file",
+            "--team",
+            "--lane-team",
+            "--extension",
+            "--entra",
+        ],
+        // `snapshot` under another name, for `--format json`.
+        Some("export") => &[
+            "--format",
             "--project",
             "--refresh",
             "--server",
@@ -244,6 +261,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             "--server" => &mut v.server,
             "--collection" => &mut v.collection,
             "--team" => &mut v.team,
+            "--format" => &mut v.format,
             "--extension" => &mut v.extension,
             "--instants" => &mut v.instants,
             "--iteration" => &mut v.iteration,
@@ -267,9 +285,20 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
         _ => return Err("--collection and --ca-file need --server".into()),
     };
     Ok(match first.as_deref() {
-        Some("snapshot") => {
+        Some("snapshot" | "export") => {
+            let command = first.as_deref().unwrap_or("snapshot");
+            if command == "export" {
+                match v.format.as_deref() {
+                    Some("json") => {}
+                    Some("csv") => {
+                        return Err("export makes JSON only (--format json); CSV comes from the app's export and the MCP tool export_table".into())
+                    }
+                    Some(_) => return Err("--format must be json".into()),
+                    None => return Err("export needs --format json".into()),
+                }
+            }
             if connection.server.is_some() && v.project.is_none() {
-                return Err("with --server, snapshot needs --project".into());
+                return Err(format!("with --server, {command} needs --project"));
             }
             if connection.server.is_none() && v.entra {
                 return Err(
@@ -341,6 +370,28 @@ mod tests {
                 ca_file: ca.into(),
             }),
         }
+    }
+
+    #[test]
+    fn export_is_snapshot_in_json() {
+        assert_eq!(
+            p(&[
+                "export",
+                "--format",
+                "json",
+                "--project",
+                "Demo",
+                "--refresh"
+            ]),
+            p(&["snapshot", "--project", "Demo", "--refresh"])
+        );
+        assert!(p(&["export"]).is_err());
+        assert!(p(&["export", "--format", "csv", "--view", "table"]).is_err());
+        assert!(p(&["export", "--format", "csv"])
+            .unwrap_err()
+            .contains("export_table"));
+        assert!(p(&["export", "--format", "xml"]).is_err());
+        assert!(p(&["snapshot", "--format", "json"]).is_err());
     }
 
     #[test]

@@ -1,23 +1,6 @@
-import type { WorkItem } from '../../api/generated/WorkItem';
+import type { ColumnKey, TableRow } from '../../domain/tableModel';
 
-export type ColumnKey =
-  'id' | 'title' | 'type' | 'group' | 'state' | 'iteration' | 'assignee' | 'points' | 'priority' | 'wave' | 'waits';
-
-/** One table row with everything the columns show, resolved once. */
-export interface TableRow {
-  item: WorkItem;
-  groupTitle: string;
-  /** Position of the group in the model, for the default order. */
-  groupIndex: number;
-  column: number;
-  columnName: string;
-  /** 0-based wave; null for cards on or behind a cycle. */
-  wave: number | null;
-  /** True for a card that is part of a cycle (a null wave and not in a cycle means "after cycle"). */
-  inCycle: boolean;
-  /** Direct predecessor ids. */
-  waits: number[];
-}
+export type { ColumnKey, TableRow };
 
 export type SortDir = 'asc' | 'desc';
 export interface SortState {

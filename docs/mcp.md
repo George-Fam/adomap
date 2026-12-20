@@ -144,6 +144,7 @@ Each image shows the Pace panel's chart with a title, project, sprint, as-of dat
 | `get_critical_path` | `sprint` | Longest open dependency chain in the sprint by points, item estimates (median cycle time or pace), days left, `verdict` (`on-track`, `at-risk`, `late`), and reason |
 | `search_items` | `query`, `type`, `state`, `open_only`, `limit` | Work items matching `query` in title or id, filtered by type, state, or open status |
 | `get_item` | `id` (required) | Item fields, parent, children, dependency links, rolled-up card, wave, and readiness |
+| `export_table` | `query`, `status`, `ready_only`, `priority`, `bom` | The Table view as CSV text (RFC 4180, CRLF) instead of JSON: same columns and order as the view, filtered as asked. Nothing is written to a file |
 
 Example response (`get_blockers` with `card_level: "Stories"`, `limit: 1`, synthetic data, shortened):
 

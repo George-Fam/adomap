@@ -93,6 +93,7 @@ function render(host: HTMLElement, ctx: PaceContext, d: Drawn): ChartHandle {
 
   const chart = mountChart(host, {
     width: ctx.headless?.width,
+    exportProject: ctx.view.projectName,
     summary:
       `Remaining story points of ${d.item ? d.item.label : d.filtered ? 'the backlog with the current filters' : 'the whole backlog'} at the start of each of the last ${points.length - 1} sprints${sprintsOf} and now` +
       (sim ? `, then the forecast: ${sentence}` : `. ${sentence}`),

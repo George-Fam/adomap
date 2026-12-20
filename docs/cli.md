@@ -93,6 +93,16 @@ One JSON object on stdout:
 - `overlay` is already applied to the query, so to `snapshot`.
 - `fetched_at`: Unix seconds of the fetch the data comes from. `refreshed`: whether this run fetched it.
 
+### Export
+
+```text
+adomap-cli export --format json [the options of snapshot]
+```
+
+`export --format json` is `snapshot` under another name and prints the same document, with the same options. Redirect it to a file to keep it: the CLI never writes the file itself, and the document holds no token or credential.
+
+`export` makes JSON only. CSV is made in one place, the TypeScript code that builds the Table view's rows (`src/domain/export/csv.ts`), so the CLI does not repeat it: `--format csv` is refused with a pointer to the MCP tool `export_table`, which returns the Table view as CSV text (`status`, `query`, `ready_only`, `priority` filters, `card_level`/`group_level`, `bom` for Excel). The app's own export buttons use the same builder.
+
 ### Errors
 
 One line on stderr, and exit code 1:
