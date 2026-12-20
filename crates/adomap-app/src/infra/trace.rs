@@ -7,6 +7,7 @@
 //! - One file per session, `traces/trace-<unix seconds>-<pid>.log` in the app data directory,
 //!   owner-only on Unix, created at the first traced exchange. Older trace files are deleted
 //!   so that at most `KEEP` remain.
+//! - Each throttling wait (`record_wait`): the request line, then the status and the wait.
 //! - Each exchange: method, path and query (never the scheme, host or user information), auth
 //!   round, status, response headers, response body (JSON pretty-printed), truncated.
 //! - Redaction: the values of `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`
@@ -41,7 +42,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use adomap_core::azure_devops::request::{redact, scrub_sent};
 use reqwest::header::HeaderMap;
@@ -866,6 +867,33 @@ impl Tracer {
                 "{}\n{}",
                 request_line(self.elapsed(), method, url, round, sent, &mut ph),
                 error_line(err, sent, &mut ph)
+            )
+        };
+        self.write(&text);
+    }
+
+    /// Writes a wait of `request::execute` after a response with `status` (already written):
+    /// a throttled answer before attempt `retry`, or a pause after a delayed `2xx` (`None`).
+    pub fn record_wait(
+        &self,
+        method: &str,
+        url: &Url,
+        status: u16,
+        wait: Duration,
+        retry: Option<usize>,
+        sent: &[Secret],
+    ) {
+        let secs = wait.as_secs_f64();
+        let note = match retry {
+            Some(n) => format!("throttled: HTTP {status}, waiting {secs:.3}s before attempt {n}"),
+            None => format!("paced: HTTP {status} with rate-limit headers, pausing {secs:.3}s"),
+        };
+        let text = {
+            let mut ph = self.placeholders.lock().unwrap_or_else(|p| p.into_inner());
+            ph.note_server(url, "");
+            format!(
+                "{}\n{note}\n",
+                request_line(self.elapsed(), method, url, 0, sent, &mut ph)
             )
         };
         self.write(&text);

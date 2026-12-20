@@ -11,15 +11,19 @@
 //! - `api-version`: `connection.api_version` (the default when empty), probing downward (7.1,
 //!   7.0, 6.0, 5.0) when the server rejects it, decided once per transport: `request::execute` (core), shared with the
 //!   desktop transport. Only the send loop (`SendAuthenticated`) is this module's.
+//! - Throttling: `request::execute` (core) waits and retries after a `429` (or a `503` with
+//!   `Retry-After`); the backend gives the headers (`RateHeaders`), the clock and the timer.
 //! - Redirects: never followed (`redirect: "manual"`); the opaque answer is an error.
 //! - Origin: in a page, the server must be the page's own origin (`PageOrigin`), checked when
 //!   the transport is built, so a foreign `server_url` gets no token and no request. The
 //!   browser also sends with `mode: "same-origin"`.
 use std::future::Future;
+use std::time::Duration;
 
 use adomap_core::azure_devops::request::{
     self, AllowedRequest, ApiVersion, Roots, SendAuthenticated,
 };
+use adomap_core::azure_devops::throttle::Reply;
 use adomap_core::azure_devops::transport::{MaybeSend, MaybeSync, PostEndpoint, Scope, Transport};
 use adomap_core::domain::error::{AppError, ErrorCode};
 use adomap_core::domain::secret::Secret;
@@ -35,13 +39,20 @@ pub trait Backend: MaybeSend + MaybeSync {
     fn token(&self) -> impl Future<Output = Result<Secret, AppError>> + MaybeSend;
 
     /// Sends `request.method()` to `request.url()` with the headers of `request_headers` and
-    /// `body`, nothing else. Never follows a redirect. Returns the status and the body.
+    /// `body`, nothing else. Never follows a redirect. Returns the status, the body and the
+    /// throttling headers (`RateHeaders::NAMES`).
     fn send(
         &self,
         request: &AllowedRequest,
         authorization: &Secret,
         body: Option<&[u8]>,
-    ) -> impl Future<Output = Result<(u16, Vec<u8>), AppError>> + MaybeSend;
+    ) -> impl Future<Output = Result<Reply, AppError>> + MaybeSend;
+
+    /// Waits `duration` (a timer, never a busy wait).
+    fn sleep(&self, duration: Duration) -> impl Future<Output = ()> + MaybeSend;
+
+    /// The current time, Unix milliseconds.
+    fn now_unix_ms(&self) -> u64;
 }
 
 /// The headers of every request: `Authorization`, `Accept`, and `Content-Type` with a body.
@@ -127,14 +138,14 @@ impl<B: Backend> SendAuthenticated for FetchTransport<B> {
         allowed: &AllowedRequest,
         body: Option<&[u8]>,
         sent: &mut Vec<Secret>,
-    ) -> Result<(u16, Vec<u8>), AppError> {
+    ) -> Result<Reply, AppError> {
         for _ in 0..AUTH_ATTEMPTS {
             let authorization = bearer(&self.backend.token().await?)?;
             if !sent.contains(&authorization) {
                 sent.push(authorization.clone());
             }
-            let (status, bytes) = self.backend.send(allowed, &authorization, body).await?;
-            match status {
+            let reply = self.backend.send(allowed, &authorization, body).await?;
+            match reply.status {
                 401 => continue,
                 // The opaque answer `fetch` gives a redirect under `redirect: "manual"`.
                 0 => {
@@ -143,13 +154,21 @@ impl<B: Backend> SendAuthenticated for FetchTransport<B> {
                         "The server answered with a redirect, which is not followed. Check the server address.",
                     ))
                 }
-                _ => return Ok((status, bytes)),
+                _ => return Ok(reply),
             }
         }
         Err(AppError::new(
             ErrorCode::Auth,
             "The server did not accept the credentials.",
         ))
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        self.backend.sleep(duration).await;
+    }
+
+    fn now_unix_ms(&self) -> u64 {
+        self.backend.now_unix_ms()
     }
 }
 
@@ -181,6 +200,7 @@ pub(crate) mod tests {
     use std::task::{Context, Poll, Waker};
 
     use super::*;
+    use adomap_core::azure_devops::throttle::RateHeaders;
     use adomap_core::domain::settings::Connection;
     use url::Url;
 
@@ -218,6 +238,10 @@ pub(crate) mod tests {
         pub route: Option<Route>,
         pub sent: Mutex<Vec<Sent>>,
         pub tokens: Mutex<usize>,
+        /// Throttling headers of the answers, in order (then none).
+        pub rate: Mutex<VecDeque<RateHeaders>>,
+        /// Every wait asked for; the fake sleep returns at once.
+        pub sleeps: Mutex<Vec<Duration>>,
     }
 
     impl FakeBackend {
@@ -249,7 +273,7 @@ pub(crate) mod tests {
             request: &AllowedRequest,
             authorization: &Secret,
             body: Option<&[u8]>,
-        ) -> Result<(u16, Vec<u8>), AppError> {
+        ) -> Result<Reply, AppError> {
             self.sent.lock().unwrap().push(Sent {
                 method: request.method(),
                 url: request.url().to_string(),
@@ -265,7 +289,16 @@ pub(crate) mod tests {
                     .pop_front()
                     .unwrap_or((200, "{}".into())),
             };
-            Ok((status, body.into_bytes()))
+            let rate = self.rate.lock().unwrap().pop_front().unwrap_or_default();
+            Ok(Reply::new(status, body.into_bytes()).with_rate(rate))
+        }
+
+        async fn sleep(&self, duration: Duration) {
+            self.sleeps.lock().unwrap().push(duration);
+        }
+
+        fn now_unix_ms(&self) -> u64 {
+            1_797_681_600_000
         }
     }
 
@@ -497,5 +530,24 @@ pub(crate) mod tests {
             bearer(&Secret::new(" ab.c ")).unwrap().expose(),
             "Bearer ab.c"
         );
+    }
+
+    #[test]
+    fn throttled_answer_waits_on_the_backend_timer_then_retries() {
+        let fake = FakeBackend::answering(&[(429, "{}"), (200, r#"{"value":[]}"#)]);
+        *fake.rate.lock().unwrap() = [RateHeaders {
+            retry_after: Some("3".into()),
+            ..RateHeaders::default()
+        }]
+        .into();
+        let t = FetchTransport::new(&target(), &fake, PAGE).unwrap();
+        let body = block_on(t.get(&Scope::Collection, "projects", &[])).unwrap();
+        assert_eq!(body, br#"{"value":[]}"#);
+        assert_eq!(*fake.sleeps.lock().unwrap(), [Duration::from_secs(3)]);
+        // Each attempt is a new request, with a fresh token.
+        let sent = fake.sent();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].url, sent[1].url);
+        assert_ne!(sent[0].authorization, sent[1].authorization);
     }
 }

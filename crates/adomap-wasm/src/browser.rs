@@ -5,10 +5,16 @@
 //! referrer and a timeout where `AbortSignal.timeout` exists. The token comes from the host's
 //! `get_token` callback for each request and is never stored, logged or put in an error.
 //!
+//! Throttling waits (`request::execute`) use `setTimeout` through a `Promise`; the
+//! `Retry-After` and `X-RateLimit-*` headers are read from the same-origin response.
+//!
 //! Origin check (`page_origin`): in a page or worker the server must be `location.origin`.
 //! Only where there is no `location` and `process.versions.node` is set (Node, for tests) is
 //! there no page origin to compare with; any other case fails closed.
+use std::time::Duration;
+
 use adomap_core::azure_devops::request::{network_error, AllowedRequest, NetworkFailure};
+use adomap_core::azure_devops::throttle::{RateHeaders, Reply};
 use adomap_core::domain::error::{AppError, ErrorCode};
 use adomap_core::domain::secret::Secret;
 use js_sys::{Function, Promise, Reflect, Uint8Array};
@@ -61,6 +67,10 @@ extern "C" {
     /// `AbortSignal.timeout(ms)`. Throws (caught) where it does not exist (older browsers).
     #[wasm_bindgen(js_namespace = AbortSignal, js_name = timeout, catch)]
     fn abort_signal_timeout(milliseconds: u32) -> Result<AbortSignal, JsValue>;
+
+    /// The global `setTimeout` (page, worker or Node).
+    #[wasm_bindgen(js_name = setTimeout, catch)]
+    fn set_timeout(handler: &Function, milliseconds: i32) -> Result<JsValue, JsValue>;
 }
 
 /// `target[key]`, `undefined` if it cannot be read.
@@ -115,7 +125,7 @@ impl Backend for BrowserBackend {
         request: &AllowedRequest,
         authorization: &Secret,
         body: Option<&[u8]>,
-    ) -> Result<(u16, Vec<u8>), AppError> {
+    ) -> Result<Reply, AppError> {
         let headers = Headers::new()
             .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not build the request."))?;
         for (name, value) in request_headers(authorization, body.is_some()) {
@@ -152,11 +162,29 @@ impl Backend for BrowserBackend {
             .dyn_into()
             .map_err(|_| AppError::new(ErrorCode::Unexpected, "Unexpected fetch result."))?;
         let status = response.status();
+        let response_headers = response.headers();
+        let rate = RateHeaders::from_lookup(|name| response_headers.get(name).ok().flatten());
         let read_failed = |e: JsValue| network(NetworkFailure::Broken, &e);
         let buffer = JsFuture::from(response.array_buffer().map_err(read_failed)?)
             .await
             .map_err(read_failed)?;
-        Ok((status, Uint8Array::new(&buffer).to_vec()))
+        Ok(Reply::new(status, Uint8Array::new(&buffer).to_vec()).with_rate(rate))
+    }
+
+    /// `setTimeout` in a `Promise`. Should the timer be missing, the wait is skipped (the
+    /// attempts stay bounded by `throttle::MAX_ATTEMPTS`).
+    async fn sleep(&self, duration: Duration) {
+        let ms = i32::try_from(duration.as_millis()).unwrap_or(i32::MAX);
+        let promise = Promise::new(&mut |resolve, _reject| {
+            if set_timeout(&resolve, ms).is_err() {
+                let _ = resolve.call0(&JsValue::NULL);
+            }
+        });
+        let _ = JsFuture::from(promise).await;
+    }
+
+    fn now_unix_ms(&self) -> u64 {
+        js_sys::Date::now() as u64
     }
 }
 
