@@ -1,15 +1,37 @@
-# Diagnose mode
+# Troubleshooting and Diagnose mode
 
-Diagnose mode writes a trace of every request the desktop app sends to the server and of every response it gets. It covers process detection, refreshes, each `api-version` probe and each sign-in round. Use it when the app does not work with a server: detection is where server differences most likely show up.
+How to fix common server or extension errors and capture a redacted Diagnose mode trace.
+
+## Common issues
+
+### Public URL mismatch (web extension on Azure DevOps Server)
+
+If you open Azure DevOps Server at a different address than its configured Public URL, the web extension refuses requests and shows:
+
+> You opened Azure DevOps at {page}, but its Public URL is {public}. Open Azure DevOps at {public}, or ask an admin to update the Public URL.
+
+Fix: open Azure DevOps at `{public}` in your browser, or ask an administrator to update the Public URL in the Azure DevOps Server Administration Console.
+
+### Throttling (Azure DevOps Services and busy servers)
+
+When Azure DevOps asks adomap to slow down (`Retry-After`, `X-RateLimit-Remaining`, or `X-RateLimit-Delay` headers), adomap paces its requests and waits before retrying. If the server still refuses after retries, or asks for a long wait, adomap shows:
+
+> The server is throttling requests; try again in N s.
+
+Fix: wait the suggested number of seconds and refresh again.
+
+## Diagnose mode
+
+Diagnose mode writes a trace of every request the desktop app sends to the server and every response it gets. It covers process detection, refreshes, each `api-version` probe, each sign-in round, and throttling waits. Use it when the app does not work with a server.
 
 The web extension has no diagnose mode yet.
 
-## Turn it on
+### Turn it on
 
-- In **Settings**, check **Diagnose mode** and save. It applies from the next refresh or detection.
-- Or start the app with `--diagnose`, for that run only: `adomap --diagnose`. In development: `npm run dev -- -- -- --diagnose` (npm takes the first `--`, `tauri dev` the second, and passes what follows the third to the app).
+- In **Settings**, check **Diagnose mode** and choose **Save**. It applies from the next refresh or detection.
+- Or start the app with `--diagnose` for that run only: `adomap --diagnose`. In development: `npm run dev -- -- -- --diagnose`.
 
-## Where the trace is
+### Where the trace is
 
 One file per run of the app, created at the first traced request:
 
@@ -19,46 +41,41 @@ One file per run of the app, created at the first traced request:
 | macOS | `~/Library/Application Support/io.github.adomap/traces/` |
 | Windows | `%APPDATA%\io.github.adomap\traces\` |
 
-**Reveal trace**, next to the checkbox in **Settings**, shows this run's file in the file manager.
+Choose **Reveal trace** next to the checkbox in **Settings** to open the file in your file manager.
 
-The file is `trace-<start time>-<process id>.log`, readable by your user only on Linux and macOS. The app keeps the five newest trace files and deletes older ones.
+The file is named `trace-<start time>-<process id>.log`, readable by your user only on Linux and macOS. The app keeps the five newest trace files and deletes older ones.
 
-## What it holds
+### What it holds
 
-For each response: the method, the path and query (with `api-version`), the sign-in round, the status, the response headers and the response body. JSON bodies are pretty-printed. A body is cut after 64 KiB of text.
+For each response: the HTTP method, path and query (with `api-version`), sign-in round, status, response headers, and response body. JSON bodies are pretty-printed and cut after 64 KiB of text.
 
-A request that got no usable response is written with its error: a connection or TLS failure, a sign-in that failed before or between rounds, a server certificate that changed during sign-in, or a body that could not be read.
+Failed requests record their error (connection or TLS failure, sign-in failure, certificate change during sign-in, or unreadable body).
 
-Work item ids, project and node ids, types, states, area and iteration paths, field reference names, and collection, project and team names stay as the server sent them: they are what a trace is for.
+Work item IDs, project and node IDs, types, states, area and iteration paths, field reference names, and collection, project, and team names stay as the server sent them.
 
-## What it never holds
+### What it never holds
 
-- The token, the `Authorization` header, or any other credential the app sent. A server that echoes one back has it removed too, as sent and percent-encoded (`Basic%20…`).
-- `Cookie`, `Set-Cookie` and `X-VSS-UserData` values.
-- The tokens and parameters of sign-in challenges: in any header whose name ends in `-Authenticate` (`WWW-Authenticate`, `Proxy-Authenticate`, `LFS-Authenticate` …) only the scheme names (`Negotiate`, `NTLM`, `Basic`) remain.
-- User names and passwords in URLs, and `token=`, `pat=` and `password=` values.
-- Host names in URLs. In every absolute URL (`https://…`, percent-encoded `https%3A%2F%2F…`, scheme-relative `//host/…`, `https:\\host\…`) and UNC path (`\\host\share`), the server's host becomes `<server>` and any other host `<host-1>`, `<host-2>`, and so on; the path stays. The server is the host the app connects to, and any other name the server's own responses give it in an API URL (one under the same first path segment with `/_apis/`). Its names are also replaced where they appear as a bare word, in any case and in Unicode form.
-- Work item titles: each becomes `<title-1>`, `<title-2>`, and so on. The title field is the one your process profile names.
-- People: each person becomes `<person-1>`, `<person-2>`, and so on, the same number for the same person throughout the run. The app finds people:
-  - in identity objects (a `displayName` with a `uniqueName`, `descriptor` or `id`), in values shaped `Name <DOMAIN\user>` or `Name <email>`, and in the person fields of your profile (assigned to, external owner);
-  - by shape in any text, error messages and the percent-encoded `X-TFS-ServiceError` and `X-TFS-SoapException` headers included (decoded in the trace): email addresses and user principal names (`user@domain.example`), and account names `DOMAIN\user` when `DOMAIN` is a Windows domain name (letters, digits, `-` and `_`, at most 15), `user` has at least two characters, no `\` comes right before or after it, and one of these holds: it is quoted (`'DOMAIN\user'`, or `"DOMAIN\\user"` JSON-escaped), it is a whole JSON value, `DOMAIN` is in capitals, or `DOMAIN` is the domain of a person already seen. So `Atlas\Web`, `printf("hello\n")` and `C:\Program Files\…` stay;
-  - never in the value of a path field (`System.AreaPath`, `System.IterationPath`, any field or key whose name ends in `Path`, and the profile's project and iteration fields), and never for a `DOMAIN` that is a known path root: the first segment of a request path, of a path field, or of a `\Root\…` path, spaces included (`My Project`);
-  - by a name, account or id seen earlier in the run, replaced as a whole word only: not inside a longer word or a dotted name (`System` stays in `System.State`), not in JSON keys, not in the request path, and never inside another placeholder.
-- Identity ids and descriptors: an identity's `id` and `descriptor` (`win.<encoded SID>` and the like) get that person's placeholder, and so do the URLs that hold them (`url`, `imageUrl`, `_links`). Any value under a `descriptor` key, any subject descriptor (`win.`, `aad.`, `msa.`, `svc.`, `vssgp.` and other types) and any user SID (`S-1-5-21-…`) also becomes a placeholder, wherever it appears, query strings included. A group gets a `<person-N>` placeholder too.
+- Tokens, `Authorization` headers, or other credentials (including if echoed back by the server, raw or percent-encoded).
+- `Cookie`, `Set-Cookie`, and `X-VSS-UserData` values.
+- Sign-in challenge tokens: in `*-Authenticate` headers, only scheme names (`Negotiate`, `NTLM`, `Basic`) remain.
+- User names and passwords in URLs, and `token=`, `pat=`, or `password=` values.
+- Host names in URLs and UNC paths: your server's host becomes `<server>`, and other hosts become `<host-1>`, `<host-2>`, and so on. Paths stay.
+- Work item titles: each becomes `<title-1>`, `<title-2>`, and so on.
+- People: each person becomes `<person-1>`, `<person-2>`, and so on across the run, matched from identity objects, profile person fields, emails, UPNs, and `DOMAIN\user` accounts (path fields and path roots are left intact).
+- Identity IDs, descriptors (`win.`, `aad.`, `msa.`, `svc.`, `vssgp.`), and Windows SIDs (`S-1-5-21-...`).
 - Request headers and request bodies.
 
-All of this happens before a body is cut, so a cut never leaves part of a name, host or credential.
+Redaction runs before a body is cut, so truncation never leaves part of a secret or name.
 
-Words that look like a credential are replaced with `<redacted>`, even in work item text: the text after `Basic`, `Bearer`, `Negotiate` or `NTLM` and a blank (or `%20`), and everything after the word `Authorization` to the end of the line, or of the JSON value, so a description that starts with "Authorization flow" shows only `Authorization: <redacted>`.
+Words that look like credentials are replaced with `<redacted>` even in work item text (values after `Basic`, `Bearer`, `Negotiate`, or `NTLM`, and text after `Authorization` to the end of the line or JSON value).
 
-## Before you share a trace
+### Before you share a trace
 
-Placeholders are a best effort. Their rules are narrow, so that paths, field references, ids and code stay readable, and some names get through. Read the trace, and remove what you cannot share:
+Redaction is best effort. Read the trace before sharing it and remove anything sensitive:
 
-- A name the app never saw as an identity, an account, an address or a profile person field stays as it is, for example a first name alone in a description or a custom text field. An identity id (a GUID) is replaced only once it was seen in an identity object.
-- A known name is replaced wherever it stands as a word, so a person whose display name is an ordinary word (for example `Test`) also replaces that word in other text.
-- An account in lower case, unquoted, from a domain no person seen so far belongs to (`corp\kim` in a comment) stays. A two-part path in capitals that is not a known path root (`HKLM\Software`), or a quoted escape with a longer tail (`'abc\x41'`), may become a placeholder.
-- Host names other than the server's are replaced in URLs and UNC paths only, not as bare words. Hosts in less usual encodings stay: a half-encoded URL (`https%3A//host`), HTML entities (`https&#58;//host`), a bare `host:port`, and a UPN without a dot in its domain (`user@host`).
-- The server's other names are learnt only from API URLs in its responses (`/_apis/`). A name it is reached under that its responses never use in such a URL (a DNS alias, an address) is replaced in URLs as `<host-N>`, not as `<server>`, and stays as a bare word.
-- JSON keys are kept as the server sent them.
-- Work item fields other than titles and people also stay. Process detection runs before a profile exists, but it reads no titles or person fields.
+- Names the app never saw as an identity, address, account, or profile person field stay as written (for example, a first name in a description). An identity GUID is replaced only after it appears in an identity object.
+- A known display name is replaced wherever it appears as a whole word.
+- Lowercase unquoted accounts from an unseen domain (`corp\kim` in a comment) stay.
+- Host names other than the server's are replaced in URLs and UNC paths only, not as bare words. Unusual encodings (half-encoded URLs, HTML entities, bare `host:port`, UPNs without a dot) stay.
+- Server aliases that never appear in `/_apis/` URLs are replaced as `<host-N>` in URLs and stay as bare words.
+- JSON keys and work item fields other than titles and people stay as sent.

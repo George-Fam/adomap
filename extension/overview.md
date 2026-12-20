@@ -1,36 +1,55 @@
 # adomap
 
-Read-only map and planning workspace for Azure DevOps Server projects, inside Azure Boards.
+Read-only map and planning workspace for Azure DevOps Server and Azure DevOps Services, inside Azure Boards.
 
 adomap adds an **adomap** hub under **Boards** for your project. It reads your work items and links using your current browser session and works with custom processes. When you open it, it shows the last loaded data at once and refreshes in the background if that data is older than 15 minutes. While open, it refreshes every 5 minutes.
 
 ![adomap Overview showing six project status cards](images/overview.png)
 
-- **Read-only for work items**: adomap never changes work items. It saves only its own shared process profile documents in Azure DevOps extension data. Your theme and team scope choices stay in your browser.
+- **Read-only for work items**: adomap never changes work items. It saves only its own shared process profile documents in Azure DevOps extension data. Your theme, team scope, and lane choices stay in your browser.
 - **Minimal permission**: requests only the `vso.work` scope (read work items).
-- **Stays on your server**: all requests go to your Azure DevOps Server origin (on Azure DevOps Services, to your organization on `dev.azure.com` or `<org>.visualstudio.com`). No token is stored and no data leaves your server or organization.
+- **Stays on your server or organization**: on Azure DevOps Server, all requests go to your server origin. On Azure DevOps Services, all requests go to your organization (`dev.azure.com` or `<org>.visualstudio.com`). No token is stored and no data leaves your server or organization.
 
 ## Views
 
-Use the toolbar to switch between the whole project and a single team (**Scope**), pick your hierarchy levels (**Rows** and **Cards**), search, and filter (collapsed under **Filters** in narrow windows). Click any work item to see its details, with a link to open it in Azure DevOps.
+Use the toolbar to switch between **Whole project** and a single team (**Scope**), add extra teams as Roadmap lanes (**Lanes**), pick your hierarchy levels (**Rows** and **Cards**), search, and filter (collapsed under **Filters** in narrow windows). Click any work item to open its details panel, with a link to open it in Azure DevOps and an on-demand **Forecast** for epics and features.
 
-- **Progress — Overview**: six status cards (**Sprint pace**, **Held up**, **Late**, **Stale**, **Carried over**, **Done so far**); each opens its view.
-- **Progress — Sprint**: committed versus done work, carry-over, and velocity, plus the **Pace** panel with five charts (burndown, cumulative flow, velocity, Monte Carlo forecast, and critical path).
-- **Progress — Rollup**: completion bars, counts, points, blocked and late flags, sprint spans, and rough forecasts per group.
-- **Plan — Roadmap**: cards plotted as bars across iterations with completion fill, target dates, and badges.
-- **Plan — Map**: groups as rows and iterations as columns, with dependency arrows, wave badges, and **Expanded rows**.
-- **Plan — Waves**: open cards ordered into dependency waves, with optional per-wave limits in cards or points.
-- **Act — Attention**: built-in checks for stale work, carry-over, missing estimates, orphans, and other issues.
-- **Act — Blockers**: blocked items with age and downstream impact, plus open external dependencies.
-- **Items — Table**: sortable list of all matching cards with status, iteration, assignee, points, priority, wave, and dependencies.
+- **Progress: Overview**: six status cards (**Sprint pace**, **Held up**, **Late**, **Stale**, **Carried over**, **Done so far**); each opens its view.
+- **Progress: Sprint**: committed versus done work, carry-over, and velocity, plus the **Pace** panel with five charts (burndown, cumulative flow, stacked **All teams** and **By team** velocity in whole-project scope, Monte Carlo forecast, and critical path).
+- **Progress: Rollup**: completion bars, counts, points, blocked and late flags, sprint spans, and on-demand forecasts per group.
+- **Plan: Roadmap**: cards plotted as bars across sprints with completion fill, target dates, badges, on-demand dependency lines with **All arrows** and planning conflict flags, and stacked team lanes (up to 5 extra teams, 6 teams total) on a shared date axis.
+- **Plan: Map**: groups as rows and iterations as columns, with dependency arrows, wave badges, and **Expanded rows**.
+- **Plan: Waves**: open cards ordered into dependency waves, with optional per-wave limits in cards or points.
+- **Act: Attention**: built-in checks for stale work, carry-over, missing estimates, orphans, and other issues.
+- **Act: Blockers**: blocked items with age and downstream impact, plus open external dependencies.
+- **Items: Table**: sortable list of all matching cards with status, iteration, assignee, points, priority, wave, dependencies, and **Export CSV** / **Copy**.
+
+![Roadmap view showing stacked team lanes and cross-team dependencies](images/roadmap-lanes.png)
+
+### Forecasts
+
+Open any epic or feature in the detail panel and choose **Forecast -> Show forecast** (or click **Forecast** on a Rollup row) to see likely completion dates from past sprints' pace. In **Whole project** scope, each team runs at its own pace and outcomes are calendar dates.
+
+![Forecast chart showing remaining story points and likely finish dates](images/forecast.png)
 
 ## Dashboard widgets
 
-Add them from a project dashboard's widget catalog. Each shows the dashboard's team, or the team picked in its settings, and its current sprint. They read the profile saved in the hub and write nothing; until a profile is saved they ask you to set adomap up first. Data under 15 minutes old is reused, and the widgets of a dashboard share one fetch.
+Add widgets from a project dashboard's widget catalog. Each shows the dashboard's team (or the team picked in its settings) and its current sprint. They read the profile saved in the hub and write nothing. Until a profile is saved, they ask you to set adomap up first. Data under 15 minutes old is reused, and the widgets on a dashboard share one fetch. When a sprint has no history yet, the burndown shows "No history for this sprint yet."
 
-- **Sprint burndown** (3×2, 4×2, 4×3): the hub's burndown, with the pace against the usual sprint.
-- **Sprint summary** (2×1, 3×1, 4×1): the committed work by status, in one bar.
+![Dashboard widgets showing Sprint burndown, Sprint summary, and Held up](images/widgets.png)
+
+- **Sprint burndown** (3×2, 4×2, 4×3): the hub's burndown, with pace against the usual sprint.
+- **Sprint summary** (2×1, 3×1, 4×1): committed work by status in one bar.
 - **Held up** (1×1, 2×1): blocked items and open external dependencies, and the one holding up the most work.
+
+## Install on Azure DevOps Services
+
+Install the extension from the Visual Studio Marketplace if it is shared with your organization:
+
+1. Open **Organization settings -> Extensions -> Shared**.
+2. Select **adomap** and choose **Install**.
+3. Open any project's **Boards** menu and choose **adomap**.
+4. On first run, choose **Detect process** (or **Load preset**), review the levels, types, and states, and choose **Save profile**. The saved profile is shared with your team through extension data.
 
 ## Install on Azure DevOps Server
 
