@@ -213,6 +213,11 @@ pub struct Detection {
     /// never chosen. Empty when the fields could not be listed. Added in 0.7.
     #[serde(default)]
     pub custom_text_fields: Vec<String>,
+    /// Reference names of every field the server lists for the project, sorted: the page keeps a
+    /// field the user picked on a re-detect only if the server still has it. Empty when the fields
+    /// could not be listed. Added in 0.7.
+    #[serde(default)]
+    pub server_fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

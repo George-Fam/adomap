@@ -182,6 +182,16 @@ body {
 .banner.info {
   color: var(--muted);
 }
+.banner-close {
+  float: right;
+  border: 0;
+  background: none;
+  padding: 0 0.25rem;
+  color: inherit;
+  font-size: 1.1em;
+  line-height: 1;
+  cursor: pointer;
+}
 .empty {
   margin: 1rem 0.75rem;
 }

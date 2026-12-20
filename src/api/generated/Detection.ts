@@ -16,4 +16,10 @@ closest_preset: string | null,
  * and `Microsoft.` namespaces), by display name: suggestions for the blocked reason field,
  * never chosen. Empty when the fields could not be listed. Added in 0.7.
  */
-custom_text_fields: Array<string>, };
+custom_text_fields: Array<string>, 
+/**
+ * Reference names of every field the server lists for the project, sorted: the page keeps a
+ * field the user picked on a re-detect only if the server still has it. Empty when the fields
+ * could not be listed. Added in 0.7.
+ */
+server_fields: Array<string>, };

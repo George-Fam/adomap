@@ -332,6 +332,7 @@ pub async fn detect<T: Transport>(
         notes: notes.0,
         closest_preset: closest,
         custom_text_fields: custom_text,
+        server_fields: server_fields.map(Vec::from_iter).unwrap_or_default(),
     })
 }
 

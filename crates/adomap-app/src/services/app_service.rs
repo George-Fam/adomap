@@ -1158,6 +1158,7 @@ mod tests {
                 notes: vec![],
                 closest_preset: None,
                 custom_text_fields: vec![],
+                server_fields: vec![],
             })
         }
         async fn field_names(

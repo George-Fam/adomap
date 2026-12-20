@@ -213,3 +213,53 @@ export function createProjectMemory(storage: KeyValueStorage | null = defaultSto
     },
   };
 }
+
+/**
+ * Profiles whose re-detect prompt (`domain/profileUpgrade.redetectFields`) is not shown again,
+ * per project: dismissed, or detected from the prompt. Under its own key, read and written on
+ * each call, so it never races the workspace's memory (`createProjectMemory`) over the same store.
+ */
+export const REDETECT_DISMISSED_KEY = 'adomap.redetectDismissed';
+
+/** The dismissed re-detect prompts over `storage` (default `localStorage`; null: none is kept). */
+export function createRedetectMemory(storage: KeyValueStorage | null = defaultStorage()) {
+  /** What this session dismissed, kept when the store is unavailable. */
+  let session: Record<string, string[]> = {};
+
+  function read(): Record<string, string[]> {
+    let raw: Record<string, unknown> = {};
+    try {
+      raw = obj(parse(storage?.getItem(REDETECT_DISMISSED_KEY) ?? null)) ?? {};
+    } catch {
+      /* storage unavailable: this session's choices only */
+    }
+    // What this session dismissed counts even if it could not be written.
+    const out: Record<string, string[]> = { ...session };
+    for (const [project, ids] of Object.entries(raw)) {
+      const kept = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : [];
+      const own = Object.hasOwn(out, project) ? (out[project] ?? []) : [];
+      out[project] = [...kept, ...own.filter((x) => !kept.includes(x))];
+    }
+    return out;
+  }
+
+  return {
+    /** Whether the prompt for `profileId` was dismissed in `projectId`. */
+    isDismissed(projectId: string, profileId: string): boolean {
+      const all = read();
+      return Object.hasOwn(all, projectId) && (all[projectId] ?? []).includes(profileId);
+    },
+    /** Hides the prompt for `profileId` in `projectId` from now on. */
+    dismiss(projectId: string, profileId: string): void {
+      const all = read();
+      const ids = Object.hasOwn(all, projectId) ? (all[projectId] ?? []) : [];
+      if (ids.includes(profileId)) return;
+      session = { ...all, [projectId]: [...ids, profileId] };
+      try {
+        storage?.setItem(REDETECT_DISMISSED_KEY, JSON.stringify(session));
+      } catch {
+        /* storage unavailable: dismissed for this session only */
+      }
+    },
+  };
+}
