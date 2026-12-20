@@ -1,5 +1,6 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { plural } from '../shared/format';
 import {
   chain,
   childrenIndex,
@@ -101,8 +102,11 @@ export function dependencyRows(inp: Inputs): { open: DependencyRow[]; closed: De
 }
 
 export function summary(blocked: BlockedRow[], openDeps: number): string {
-  const parts = [`${blocked.length} blocked`, `${openDeps} open external dependenc${openDeps === 1 ? 'y' : 'ies'}`];
+  const parts = [
+    `${blocked.length} blocked`,
+    plural(openDeps, 'open external dependency', 'open external dependencies'),
+  ];
   const oldest = blocked.reduce((m, r) => Math.max(m, r.age ?? -1), -1);
-  if (oldest >= 0) parts.push(`oldest ${oldest} day${oldest === 1 ? '' : 's'}`);
+  if (oldest >= 0) parts.push(`oldest ${plural(oldest, 'day')}`);
   return parts.join(' · ');
 }

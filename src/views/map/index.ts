@@ -2,9 +2,15 @@ import type { ContentView, MapViewState, ViewActions, ViewContext } from '../con
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { withoutIdleColumns } from '../../domain/mapModel';
 import { defaultTeamAxis } from '../../domain/teamAxis';
-import { isBlocked } from '../../domain/workspace';
 import '../../styles/map.css';
-import { arrowPath, dependencyChain, hexColor, type Box, type Edge } from '../shared/helpers';
+import {
+  arrowPath,
+  dependencyChain,
+  hexColor,
+  stateChip as makeStateChip,
+  type Box,
+  type Edge,
+} from '../shared/helpers';
 import { h } from '../shared/dom';
 import { shortRange, waveLabel } from '../shared/format';
 import { noCardsState, noMatchState } from '../shared/emptyState';
@@ -23,12 +29,7 @@ export function renderMap(
   // first one its dates overlap.
   const axis = defaultTeamAxis(ctx.model, ctx.forecastTeams);
   const m = withoutIdleColumns(axis?.model ?? ctx.model);
-  const stateChip = (it: WorkItem): HTMLElement =>
-    h(
-      'span',
-      { class: `chip map-state s-${it.state_category}${isBlocked(it, profile) ? ' is-blocked' : ''}` },
-      it.state,
-    );
+  const stateChip = (it: WorkItem): HTMLElement => makeStateChip(it, profile, 'chip map-state');
   const root = h('div', { class: 'map-root' });
   container.append(root);
 

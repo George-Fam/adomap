@@ -1,4 +1,5 @@
 import { h } from '../shared/dom';
+import { plural } from '../shared/format';
 
 /** "just now", "5 min ago", "2 h ago", "3 days ago": how long ago `at` was, at `now` (ms). */
 export function ago(at: number, now: number): string {
@@ -8,7 +9,7 @@ export function ago(at: number, now: number): string {
   const hours = Math.floor(min / 60);
   if (hours < 24) return `${hours} h ago`;
   const days = Math.floor(hours / 24);
-  return days === 1 ? '1 day ago' : `${days} days ago`;
+  return `${plural(days, 'day')} ago`;
 }
 
 export interface FetchedLabel {

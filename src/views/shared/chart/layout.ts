@@ -4,6 +4,7 @@
  */
 import { scaleBand, scaleLinear, scaleTime, type ScaleBand, type ScaleLinear, type ScaleTime } from 'd3-scale';
 import { timeDay } from 'd3-time';
+import { DAY } from '../../../domain/sprints';
 
 export { formatNumber } from '../../../domain/pace/stats';
 
@@ -75,7 +76,7 @@ function midnights(start: Date, end: Date, step: number): Date[] {
  * @public
  */
 export function dayTicks(start: Date, end: Date, max: number): Date[] {
-  const days = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000));
+  const days = Math.max(1, Math.round((end.getTime() - start.getTime()) / DAY));
   const step = Math.max(1, Math.ceil((days + 1) / Math.max(1, max)));
   return midnights(start, end, step);
 }
@@ -89,7 +90,7 @@ const DAY_STEPS = [1, 2, 3, 7, 14, 28];
  * (with their gap) do not touch.
  */
 export function timeTicks(start: Date, end: Date, width: number, labelWidth: number): Date[] {
-  const days = (end.getTime() - start.getTime()) / 86_400_000;
+  const days = (end.getTime() - start.getTime()) / DAY;
   const need = days > 0 && width > 0 ? labelWidth / (width / days) : 1;
   const last = DAY_STEPS[DAY_STEPS.length - 1] as number;
   const step = DAY_STEPS.find((d) => d >= need) ?? Math.ceil(need / last) * last;

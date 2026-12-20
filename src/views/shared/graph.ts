@@ -1,8 +1,8 @@
 /** Dependency arrows and chain highlighting shared by the Map and Waves views. */
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 
-/** An arrowhead `<marker>` to reference as `url(#id)`; the triangle gets `tipClass`. */
-export function arrowMarker(id: string, tipClass: string): SVGMarkerElement {
+/** An arrowhead `<marker>` to reference as `url(#id)`; the triangle gets `tipClass` or `fill="context-stroke"`. */
+export function arrowMarker(id: string, tipClass?: string): SVGMarkerElement {
   const marker = document.createElementNS(SVG_NS, 'marker');
   marker.setAttribute('id', id);
   marker.setAttribute('viewBox', '0 0 8 8');
@@ -13,7 +13,8 @@ export function arrowMarker(id: string, tipClass: string): SVGMarkerElement {
   marker.setAttribute('orient', 'auto');
   const tip = document.createElementNS(SVG_NS, 'path');
   tip.setAttribute('d', 'M0 0 L8 4 L0 8 z');
-  tip.setAttribute('class', tipClass);
+  if (tipClass) tip.setAttribute('class', tipClass);
+  else tip.setAttribute('fill', 'context-stroke');
   marker.append(tip);
   return marker;
 }

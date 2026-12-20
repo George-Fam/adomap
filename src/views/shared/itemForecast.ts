@@ -2,10 +2,10 @@ import { isAppError } from '../../api/client';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { forecastItem, forecastPlan, forecastPrecheck, type Forecast } from '../../domain/pace/forecast';
 import { forecastInput, isForecastable, itemScope } from '../../domain/pace/itemForecast';
+import { shareHistory } from '../../domain/pace/share';
 import { childrenIndex } from '../../domain/workspace';
 import type { ViewActions, ViewContext } from '../contract';
 import type { PaceContext } from '../sprint/pace/types';
-import { sharedHistory } from './history';
 
 type Load = ViewActions['loadHistory'];
 
@@ -20,7 +20,7 @@ const childIndexes = new WeakMap<ViewContext, ReturnType<typeof childrenIndex>>(
 export function historyOf(ctx: ViewContext, actions: Pick<ViewActions, 'loadHistory'>): Load {
   let load = loaders.get(ctx);
   if (!load) {
-    load = sharedHistory(actions.loadHistory);
+    load = shareHistory(actions.loadHistory);
     loaders.set(ctx, load);
   }
   return load;

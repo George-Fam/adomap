@@ -104,7 +104,7 @@ export function renderOverview(
   const deps = heldUp.dependencies;
   const heldExtra =
     deps > 0
-      ? `${heldUp.blocked} blocked · ${deps} external dependenc${deps === 1 ? 'y' : 'ies'}`
+      ? `${heldUp.blocked} blocked · ${plural(deps, 'external dependency', 'external dependencies')}`
       : `${heldUp.blocked} blocked`;
   const level = ctx.profile.levels[ctx.model.cardLevel]?.name ?? 'cards';
   const pct = done.count ? Math.round((100 * done.done) / done.count) : 0;

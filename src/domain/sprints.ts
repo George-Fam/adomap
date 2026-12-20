@@ -1,6 +1,6 @@
 import type { MapColumn } from './mapModel';
 
-const DAY = 86_400_000;
+export const DAY = 86_400_000;
 
 /** Milliseconds of an ISO date, or null when absent or invalid. */
 export function time(iso: string | null | undefined): number | null {

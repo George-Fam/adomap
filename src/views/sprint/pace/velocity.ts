@@ -19,13 +19,6 @@ import { pointsInput, type PaceChart, type PaceChartView, type PaceContext } fro
 const DONE = 'var(--s-completed)';
 const AVERAGE = 'var(--accent)';
 
-/** The "By team" disclosure is open; kept across renders, set per project by `setVelocityTeamsOpen`. */
-let teamsOpen = false;
-
-export function setVelocityTeamsOpen(open: boolean): void {
-  teamsOpen = open;
-}
-
 function note(host: HTMLElement, text: string): { destroy(): void } {
   const p = h('p', { class: 'sprint-muted pace-note' }, text);
   host.append(p);
@@ -417,7 +410,7 @@ function renderTeams(
 
   const body = h('div', { class: 'velocity-by-team-body' });
   const details = h('details', { class: 'velocity-by-team' }, h('summary', {}, 'By team'), body);
-  details.open = teamsOpen;
+  details.open = ctx.prefs?.teamsOpen ?? false;
   host.append(details);
   let mounted = false;
   // Drawn once open: a closed panel has no width to draw on.
@@ -427,8 +420,7 @@ function renderTeams(
     handles.push(byTeamChart(body, ctx, shown));
   };
   details.addEventListener('toggle', () => {
-    teamsOpen = details.open;
-    ctx.onTeamsOpenChange?.(details.open);
+    ctx.prefs?.onTeamsOpenChange(details.open);
     if (details.open) mount();
   });
   if (details.open) mount();

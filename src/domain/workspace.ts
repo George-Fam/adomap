@@ -1,7 +1,7 @@
 import type { Profile } from '../api/generated/Profile';
 import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapModel } from './mapModel';
-import { localDayEnd } from './sprints';
+import { DAY, localDayEnd } from './sprints';
 
 export type ViewMode =
   'overview' | 'rollup' | 'roadmap' | 'waves' | 'map' | 'table' | 'blockers' | 'attention' | 'sprint';
@@ -226,7 +226,7 @@ export function daysSince(iso: string | null, asOf: string): number | null {
   const a = Date.parse(iso);
   const b = Date.parse(asOf);
   if (Number.isNaN(a) || Number.isNaN(b)) return null;
-  return Math.floor((b - a) / 86_400_000);
+  return Math.floor((b - a) / DAY);
 }
 
 /** Open item whose target date, a whole local day, is over at `asOf`. */

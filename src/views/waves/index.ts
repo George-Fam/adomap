@@ -1,9 +1,9 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { isBlocked, isDone } from '../../domain/workspace';
+import { isDone } from '../../domain/workspace';
 import { loadWavePrefs, saveWavePrefs, type WavePrefs } from '../../state/mapPrefs';
 import '../../styles/waves.css';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
-import { arrowPath, dependencyChain } from '../shared/helpers';
+import { arrowPath, dependencyChain, stateClasses } from '../shared/helpers';
 import { button, h, select, uid } from '../shared/dom';
 import { plural } from '../shared/format';
 import { SVG_NS, arrowMarker, highlightChain } from '../shared/graph';
@@ -233,10 +233,9 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
   const makeCard = (it: WorkItem): HTMLButtonElement => {
     const done = isDone(it);
     const ready = !done && ctx.ready.has(it.id);
-    const cls = ['wv-card', `s-${it.state_category}`];
+    const cls = ['wv-card', ...stateClasses(it, profile)];
     if (done) cls.push('is-done');
     if (ready) cls.push('is-ready');
-    if (isBlocked(it, profile)) cls.push('is-blocked');
     if (cycleIds.has(it.id)) cls.push('is-cycle');
     else if (!waves.has(it.id)) cls.push('is-behind');
     const top = h(

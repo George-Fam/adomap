@@ -4,6 +4,7 @@ import { activeProject, isProvisional } from '../../domain/settings';
 import { MAX_LANES } from '../../domain/teams';
 import type { AppState, Store } from '../../state/store';
 import { button, h } from '../shared/dom';
+import { plural } from '../shared/format';
 import { pendingSelect, type Picker } from './switcher';
 
 /** A failed team list is asked again this long after the failure. */
@@ -137,7 +138,7 @@ function lanePicker(store: Store): { el: HTMLElement; update(state: AppState, te
         (t) => t.toLowerCase() !== primary,
       );
       menu.hidden = !project || names.length === 0;
-      summary.textContent = saved.length ? `+${saved.length} ${saved.length === 1 ? 'team' : 'teams'}` : 'Lanes';
+      summary.textContent = saved.length ? `+${plural(saved.length, 'team')}` : 'Lanes';
       summary.setAttribute('aria-label', saved.length ? `Lane teams: ${saved.join(', ')}` : 'Lane teams: none');
       apply.disabled = state.busy;
       const key = JSON.stringify([project?.id, names, saved]);

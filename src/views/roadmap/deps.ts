@@ -6,6 +6,9 @@ import type { Conflict, ConflictKind } from '../../domain/roadmapConflicts';
 import { chain, type Links } from '../../domain/workspace';
 import { s as svg } from '../shared/chart/svg';
 import { h } from '../shared/dom';
+import { plural } from '../shared/format';
+import { arrowMarker } from '../shared/graph';
+import { cubicPath } from '../shared/helpers';
 
 const NS = 'rm-dep';
 const KIND_LABEL: Record<ConflictKind, string> = {
@@ -38,8 +41,8 @@ export function conflictMark(n: number, soft: boolean): HTMLElement {
   const m = h('span', { class: `rm-mark rm-conflict${soft ? ' rm-conflict-soft' : ''}` });
   m.append(h('span', { class: 'rm-conflict-glyph', 'aria-hidden': 'true' }, '⚠'), String(n));
   m.setAttribute('role', 'img');
-  m.setAttribute('aria-label', `${n} planning conflict${n === 1 ? '' : 's'}`);
-  m.title = `${n} planning conflict${n === 1 ? '' : 's'}: select the bar to see the lines`;
+  m.setAttribute('aria-label', plural(n, 'planning conflict'));
+  m.title = `${plural(n, 'planning conflict')}: select the bar to see the lines`;
   return m;
 }
 
@@ -81,15 +84,7 @@ export function attachDeps(host: DepsHost): Deps {
   const layer = svg(
     'svg',
     { class: `${NS}-layer`, 'aria-hidden': 'true' },
-    svg(
-      'defs',
-      {},
-      svg(
-        'marker',
-        { id: `${NS}-arrow`, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: 'auto' },
-        svg('path', { d: 'M0,0 L8,4 L0,8 z', fill: 'context-stroke' }),
-      ),
-    ),
+    svg('defs', {}, arrowMarker(`${NS}-arrow`)),
     paths,
   );
   const pills = h('div', { class: `${NS}-pills`, 'aria-hidden': 'true' });
@@ -119,7 +114,7 @@ export function attachDeps(host: DepsHost): Deps {
   const chip = h('button', { class: `${NS}-chip` });
   chip.type = 'button';
   chip.hidden = conflicts.length === 0;
-  chip.textContent = `⚠ ${conflicts.length} planning conflict${conflicts.length === 1 ? '' : 's'}`;
+  chip.textContent = `⚠ ${plural(conflicts.length, 'planning conflict')}`;
   chip.title = 'Select the first planning conflict; click again for the next';
   chip.addEventListener('click', () => {
     // Conflicts whose successor is shown, in order; the cursor walks them.
@@ -173,7 +168,7 @@ export function attachDeps(host: DepsHost): Deps {
   function curve(p: Pt, s: Pt): string {
     const dx = s.x - p.x;
     const k = dx > 40 ? Math.min(dx / 2, 90) : 36;
-    return `M${p.x},${p.y} C${p.x + k},${p.y} ${s.x - k},${s.y} ${s.x},${s.y}`;
+    return cubicPath(p.x, p.y, s.x, s.y, k);
   }
 
   const clip = (): void => {
