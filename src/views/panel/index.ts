@@ -5,6 +5,10 @@ import type { ViewActions, ViewContext } from '../contract';
 import { hexColor } from '../shared/helpers';
 import { h } from '../shared/dom';
 import { eventDay, isoDay, waveLabel } from '../shared/format';
+import { canForecast, paceContextOf } from '../shared/itemForecast';
+import { forecastChart } from '../sprint/pace/forecast';
+import type { PaceChartView } from '../sprint/pace/types';
+import { itemScope } from '../../domain/pace/itemForecast';
 
 function button(cls: string, text: string, onClick: () => void): HTMLButtonElement {
   const b = h('button', { class: cls }, text);
@@ -39,7 +43,37 @@ function linkList(title: string, ids: number[], ctx: ViewContext, actions: ViewA
   return section;
 }
 
+/**
+ * The "Forecast" section of an epic or feature: a button, since the chart needs the backlog history.
+ * The history is shared with the Rollup and the Pace panel, so asking again is cheap.
+ */
+function forecastSection(item: WorkItem, ctx: ViewContext, actions: ViewActions): HTMLElement {
+  const section = h('section', { class: 'panel-forecast' });
+  const body = h('div', { class: 'panel-forecast-body' });
+  const show = button('panel-open', 'Show forecast', () => {
+    show.remove();
+    forecast = forecastChart(itemScope(item)).render(body, paceContextOf(ctx, actions));
+  });
+  show.setAttribute('aria-describedby', 'panel-forecast-help');
+  section.append(
+    h('h3', {}, 'Forecast'),
+    h(
+      'p',
+      { class: 'panel-muted', id: 'panel-forecast-help' },
+      'When the story points under this item are likely done, from the pace of past sprints. Loads the backlog history.',
+    ),
+    show,
+    body,
+  );
+  return section;
+}
+
+/** The forecast chart shown now, destroyed with the panel's next render. */
+let forecast: PaceChartView | null = null;
+
 export function renderPanel(container: HTMLElement, ctx: ViewContext, id: number | null, actions: ViewActions): void {
+  forecast?.destroy();
+  forecast = null;
   container.replaceChildren();
   const item: WorkItem | undefined = id === null ? undefined : ctx.byId.get(id);
   if (id === null || !item) {
@@ -134,4 +168,5 @@ export function renderPanel(container: HTMLElement, ctx: ViewContext, id: number
   container.append(
     h('p', { class: 'panel-muted' }, `Full chain: ${c.upstream.size} upstream, ${c.downstream.size} downstream.`),
   );
+  if (canForecast(ctx, item)) container.append(forecastSection(item, ctx, actions));
 }

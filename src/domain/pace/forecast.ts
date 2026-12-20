@@ -2,6 +2,8 @@
  * The full burndown and forecast's numbers (Pace panel): the remaining points of the backlog at
  * each sprint start and now, from the history, and a Monte Carlo forecast over past velocities.
  */
+import type { HistoryItem } from '../../api/generated/HistoryItem';
+import type { StateCategory } from '../../api/generated/StateCategory';
 import type { HistoryResult } from '../../api/generated/HistoryResult';
 import { columnEnd, columnStart, currentIndex, time } from '../sprints';
 import { velocities, type Velocity } from '../sprintReview';
@@ -103,6 +105,41 @@ export interface Forecast {
   warnings: string[];
   /** Whether the Sprint view's filters hide cards: the numbers are theirs. */
   filtered: boolean;
+  /** Set when the forecast is for one work item's descendants, not the whole backlog. */
+  item?: ItemScope;
+  /** Edge cases and caveats of an item's forecast, in reading order. Empty for the whole backlog. */
+  notes: string[];
+}
+
+/** The work item an item forecast is about. */
+export interface ItemScope {
+  id: number;
+  /** `Epic #48 Self-service onboarding`: type, id and title. */
+  label: string;
+  /** Its state now, and the category of it: a done item is not forecast. */
+  state: string;
+  category: StateCategory;
+}
+
+/** The ids of `id` and everything below it in `items`, by their `parent` (cycle-safe). */
+export function subtree(items: readonly HistoryItem[], id: number): Set<number> {
+  const kids = new Map<number, number[]>();
+  for (const it of items) {
+    if (it.parent === null) continue;
+    const list = kids.get(it.parent);
+    if (list) list.push(it.id);
+    else kids.set(it.parent, [it.id]);
+  }
+  const seen = new Set<number>([id]);
+  const todo = [id];
+  for (let next = todo.pop(); next !== undefined; next = todo.pop()) {
+    for (const k of kids.get(next) ?? []) {
+      if (seen.has(k)) continue;
+      seen.add(k);
+      todo.push(k);
+    }
+  }
+  return seen;
 }
 
 /** Whether the Sprint view's filters hide any card of the workspace. */
@@ -114,7 +151,12 @@ function isFiltered(input: PaceInput): boolean {
  * Remaining points at each boundary: open (not completed, not removed) items at the card level,
  * those the Sprint view's filters show.
  */
-function remainingAt(input: PaceInput, result: HistoryResult, boundaries: Boundary[]): Forecast['points'] | null {
+function remainingAt(
+  input: PaceInput,
+  result: HistoryResult,
+  boundaries: Boundary[],
+  item?: ItemScope,
+): Forecast['points'] | null {
   const counts = countsIn(input);
   const byInstant = new Map(result.snapshots.map((snap) => [snap.instant, snap]));
   let pointed = false;
@@ -123,7 +165,10 @@ function remainingAt(input: PaceInput, result: HistoryResult, boundaries: Bounda
     const snap = byInstant.get(b.instant);
     if (!snap) continue;
     let remaining = 0;
+    // One item: only it and what is below it at that instant (as the structure was then).
+    const scope = item ? subtree(snap.items, item.id) : null;
     for (const it of snap.items) {
+      if (scope && !scope.has(it.id)) continue;
       if (it.points === null || !counts(it)) continue;
       pointed = true;
       if (it.state_category !== 'completed' && it.state_category !== 'removed') remaining += it.points;
@@ -154,6 +199,16 @@ export function forecastFrom(input: PaceInput, plan: ForecastPlan, result: Histo
   if (missing) return { note: missing };
   const points = remainingAt(input, result, plan.boundaries);
   if (!points || points.length < 2) return { note: 'No story points in the backlog history.' };
+  return simulated(input, plan, result, points);
+}
+
+function simulated(
+  input: PaceInput,
+  plan: ForecastPlan,
+  result: HistoryResult,
+  points: Forecast['points'],
+  item?: ItemScope,
+): Forecast {
   const { sprints, firstFraction, lengthDays } = futureSprints(input.model.columns, input.asOf, MAX_SPRINTS);
   const left = points.at(-1)?.remaining ?? 0;
   const sim =
@@ -172,7 +227,55 @@ export function forecastFrom(input: PaceInput, plan: ForecastPlan, result: Histo
     sample: plan.sample,
     warnings: result.warnings,
     filtered: isFiltered(input),
+    ...(item ? { item } : {}),
+    notes: [],
   };
+}
+
+/** What a velocity attributed to one item means; always the first note of an item forecast. */
+export const ATTRIBUTION_NOTE =
+  "Assumes the team's whole velocity goes to this item. Other work in the same sprints competes for it, " +
+  'so read the dates as the earliest realistic ones.';
+
+/**
+ * The forecast of one work item (an epic, a feature): the same simulation over the same velocities,
+ * for the open (not completed, not removed) card-level items with points among its descendants (or the
+ * item itself when it is a card). Velocity is the team's whole velocity, not the item's share: the simple
+ * default, and a best case (see `ATTRIBUTION_NOTE`). The remaining points at the past boundaries
+ * (the item's own burndown) come from the same history snapshots, by their parent links then.
+ *
+ * Edge cases come back in `notes`: the item is done, or so little is left that it is done within the
+ * first sprint. A `{ note }` when there is no answer at all: no past history (`noPastHistory`), or no
+ * points were ever under it. The history items carry no team, so an item spanning several teams is
+ * not detected: the velocity is the selected team's.
+ */
+export function forecastItem(
+  input: PaceInput,
+  plan: ForecastPlan,
+  result: HistoryResult,
+  item: ItemScope,
+): Forecast | { note: string } {
+  // As the backlog forecast: without past history the item's burndown would rise from 0.
+  const missing = noPastHistory(result, plan.boundaries);
+  if (missing) return { note: missing };
+  const points = remainingAt(input, result, plan.boundaries, item);
+  if (!points || points.length < 2) {
+    return { note: `No story points under ${item.label}: nothing to forecast. Estimate its cards first.` };
+  }
+  const d = simulated(input, plan, result, points, item);
+  d.notes.push(ATTRIBUTION_NOTE);
+  if (item.category === 'completed' || item.category === 'removed') {
+    const left = forecastNow(d).left;
+    const what = item.category === 'removed' ? 'removed' : 'done';
+    d.notes.push(
+      `${item.label} is already ${what} (${item.state}).` +
+        (left > 0 ? ` ${formatNumber(left)} pts under it are still open; no forecast is made.` : ''),
+    );
+    d.sim = null;
+  } else if (d.sim && d.sim.done85 === 1) {
+    d.notes.push(`Little is left: it is likely done within ${d.future[0]?.name ?? 'the next sprint'}.`);
+  }
+  return d;
 }
 
 /** The as-of time of the forecast and what is left then. */
@@ -196,6 +299,17 @@ export function forecastOutcome(d: Forecast, k: number | null): string {
 
 /** The one-line answer under the chart. */
 export function forecastSentence(d: Forecast): string {
+  const text = wholeSentence(d);
+  if (!d.item) return text;
+  const { left } = forecastNow(d);
+  if (d.notes.some((n) => n.includes(' is already '))) {
+    return `${d.item.label}: already done${left > 0 ? `, with ${formatNumber(left)} pts still open under it` : ''}.`;
+  }
+  if (left <= 0) return `${d.item.label}: nothing left, every story point under it is done.`;
+  return `${d.item.label}: ${text}`;
+}
+
+function wholeSentence(d: Forecast): string {
   const { sim, sample } = d;
   const { left } = forecastNow(d);
   const fmt = formatNumber;

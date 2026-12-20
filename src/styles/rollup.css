@@ -174,3 +174,18 @@
   align-items: center;
   justify-content: center;
 }
+/* A group's forecast hint: muted text like the rest of the Sprints column; the button looks like a link. */
+.ru-hint {
+  color: var(--muted);
+  font-weight: 400;
+}
+.ru-hint-btn {
+  height: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

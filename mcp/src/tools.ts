@@ -35,12 +35,14 @@ import { plural } from '../../src/domain/pace/stats';
 import {
   forecastEnd,
   forecastFrom,
+  forecastItem,
   forecastNow,
   forecastPlan,
   forecastPrecheck,
   forecastSentence,
   lastDay,
   SEED,
+  type ItemScope,
 } from '../../src/domain/pace/forecast';
 import { countsIn, type PaceInput } from '../../src/domain/pace/input';
 import { pointsLevel } from '../../src/domain/pace/points';
@@ -83,7 +85,7 @@ import type { Overlay } from '../../src/views/sprint/pace/overlays';
 import { cumulativeFlow } from '../../src/views/sprint/pace/cumulative-flow';
 import { criticalPath as criticalPathChart } from '../../src/views/sprint/pace/critical-path';
 import { cycleCard } from './cycle-card';
-import { forecast as forecastChart } from '../../src/views/sprint/pace/forecast';
+import { forecastChart } from '../../src/views/sprint/pace/forecast';
 import type { PaceChart, PaceContext } from '../../src/views/sprint/pace/types';
 import { velocity } from '../../src/views/sprint/pace/velocity';
 import { linkedIds } from '../../src/views/waves/layout';
@@ -1261,15 +1263,43 @@ const getVelocity: Tool = {
   },
 };
 
+/** The work item a forecast is asked for (`item`), or undefined for the whole backlog; a ToolError if unknown. */
+function forecastScope(ctx: Context, args: Args): ItemScope | undefined {
+  if (args.item === undefined) return undefined;
+  const id = args.item;
+  if (typeof id !== 'number' || !Number.isInteger(id))
+    throw new ToolError('item must be a work item id (a whole number).');
+  const it = ctx.byId.get(id);
+  if (!it) {
+    throw new ToolError(
+      `Work item ${id} is not in the data of ${ctx.doc.project.name} (not fetched, hidden by the profile, or another project).`,
+    );
+  }
+  return { id, label: `${it.item_type} #${id} ${it.title}`, state: it.state, category: it.state_category };
+}
+
 const getForecast: Tool = {
   name: 'get_forecast',
   description:
     'Full burndown and forecast as in the Pace panel: remaining story points of the whole backlog at the start of ' +
     'each of the last finished sprints and now, then a Monte Carlo forecast over their velocities (fixed seed, so ' +
-    `the same data gives the same answer): the sprint and date by which it is 50% and 85% likely done. ${PACE_NOTE}`,
-  inputSchema: paceSchema({}),
-  charts: (ctx, args) => ({ charts: [forecastChart], input: paceArg(ctx, args), workingOnly: false }),
+    `the same data gives the same answer): the sprint and date by which it is 50% and 85% likely done. With item: ` +
+    'the same for one epic or feature, counting the open cards with points below it, at the whole team velocity ' +
+    `(other work competes for it, so the dates are the earliest realistic ones; see notes). ${PACE_NOTE}`,
+  inputSchema: paceSchema({
+    item: z
+      .number()
+      .int()
+      .optional()
+      .describe('A work item id (an epic, a feature): forecast it instead of the whole backlog.'),
+  }),
+  charts: (ctx, args) => ({
+    charts: [forecastChart(forecastScope(ctx, args))],
+    input: paceArg(ctx, args),
+    workingOnly: false,
+  }),
   async run(ctx, args, env) {
+    const scope = forecastScope(ctx, args);
     const input = paceArg(ctx, args);
     const plan = forecastPlan(input);
     const why = forecastPrecheck(input, plan);
@@ -1277,8 +1307,8 @@ const getForecast: Tool = {
     const off = pointsOff(ctx);
     if (off) return { note: off, summary: off };
     const history = await env.history({ instants: plan.boundaries.map((b) => b.instant), iteration: null });
-    const d = forecastFrom(input, plan, history);
-    if ('note' in d) return { note: d.note, summary: d.note };
+    const d = scope ? forecastItem(input, plan, history, scope) : forecastFrom(input, plan, history);
+    if ('note' in d) return { ...(scope ? { item: scope.id } : {}), note: d.note, summary: d.note };
     const { sim } = d;
     const outcome = (k: number | null): object | null => {
       const f = k === null ? undefined : d.future[k - 1];
@@ -1287,6 +1317,7 @@ const getForecast: Tool = {
         : { after_sprints: k, sprint: f.name, ends: localDay(lastDay(f.end)), extrapolated: f.extrapolated };
     };
     return {
+      ...(scope ? { item: scope.id, item_label: scope.label, item_state: scope.state, notes: d.notes } : {}),
       unit: 'points',
       remaining: d.points.map((p) => ({
         at: p.b.label,
