@@ -529,7 +529,11 @@ impl SendAuthenticated for HttpTransport<'_> {
                     }
                 };
                 traced(Some(&bytes[..]), None, sent);
-                return Ok(Reply::new(status.as_u16(), bytes.to_vec()).with_rate(rate));
+                // A redirect with a challenge is Services' answer to a wrong token
+                // (`request::map_reply`); it is never followed.
+                return Ok(Reply::new(status.as_u16(), bytes.to_vec())
+                    .with_rate(rate)
+                    .with_challenge(!challenges.is_empty()));
             }
             // Read the body so the connection can be reused (connection-bound schemes).
             let body = response.bytes().await.unwrap_or_default();
@@ -700,6 +704,56 @@ mod tests {
                 "GET /DefaultCollection/Atlas/_apis/wit/fields?api-version=7.1 HTTP/1.1",
                 "GET /DefaultCollection/Atlas/_apis/wit/fields?api-version=7.0 HTTP/1.1",
                 "POST /DefaultCollection/Atlas/_apis/wit/wiql?api-version=7.0 HTTP/1.1",
+            ]
+        );
+    }
+
+    /// Azure DevOps Services answers a wrong token with a 302 to sign-in that carries
+    /// `WWW-Authenticate`: the auth error, the redirect not followed. A bare 302 still points
+    /// at the address.
+    #[tokio::test]
+    async fn redirect_to_sign_in_is_an_auth_error() {
+        let (port, server) = canned_server(2, |request| {
+            // The extra header lines ride on the status line of the canned answer.
+            let status = if request.contains("/_apis/projects") {
+                "302 Found\r\nlocation: https://signin.example.com/login\r\nwww-authenticate: Bearer authorization_uri=https://signin.example.com\r\nwww-authenticate: Basic realm=\"https://127.0.0.1/\""
+            } else {
+                "302 Found\r\nlocation: https://elsewhere.example.com/"
+            };
+            (status, "<html></html>".to_string())
+        })
+        .await;
+        let settings = local("http", port);
+        let auth = PatAuthenticator::new(Some(&Secret::new("abc"))).unwrap();
+        let transport = HttpTransport::new(&settings, &auth).unwrap();
+        let err = transport
+            .get(&Scope::Collection, "projects", &[])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Auth, "{}", err.message);
+        assert!(
+            err.message
+                .starts_with("The token is missing, invalid or expired"),
+            "{}",
+            err.message
+        );
+        let err = transport
+            .get(&Scope::Project, "wit/fields", &[])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Unexpected, "{}", err.message);
+        assert!(
+            err.message.contains("Check the server address"),
+            "{}",
+            err.message
+        );
+        // One request each: neither redirect was followed.
+        let seen = server.await.unwrap();
+        assert_eq!(
+            seen,
+            [
+                "GET /DefaultCollection/_apis/projects?api-version=7.1 HTTP/1.1",
+                "GET /DefaultCollection/Atlas/_apis/wit/fields?api-version=7.1 HTTP/1.1",
             ]
         );
     }

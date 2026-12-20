@@ -8,7 +8,7 @@ adomap adds an **adomap** hub under **Boards** for your project. It reads your w
 
 - **Read-only for work items**: adomap never changes work items. It saves only its own shared process profile documents in Azure DevOps extension data. Your theme and team scope choices stay in your browser.
 - **Minimal permission**: requests only the `vso.work` scope (read work items).
-- **Stays on your server**: all requests go to your Azure DevOps Server origin. No token is stored and no data leaves your server.
+- **Stays on your server**: all requests go to your Azure DevOps Server origin (on Azure DevOps Services, to your organization on `dev.azure.com` or `<org>.visualstudio.com`). No token is stored and no data leaves your server or organization.
 
 ## Views
 

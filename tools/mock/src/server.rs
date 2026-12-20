@@ -915,12 +915,20 @@ fn route(
                 }
                 json!({ "name": l.name, "referenceName": l.reference_name, "attributes": attributes })
             });
+            // Links to work items in another organization, as Azure DevOps Services lists them.
+            let remote = REMOTE_LINKS.iter().map(|(r, n, opposite)| {
+                json!({ "name": n, "referenceName": r, "attributes": {
+                    "usage": "workItemLink", "editable": false, "enabled": true,
+                    "acyclic": false, "directional": true, "topology": "dependency",
+                    "remote": true, "isForward": r.ends_with("-Forward"),
+                    "oppositeEndReferenceName": opposite } })
+            });
             // Links to resources, not to work items; the server lists them too.
             let resources = RESOURCE_LINKS.iter().map(|(r, n)| {
                 json!({ "name": n, "referenceName": r,
                         "attributes": { "usage": "resourceLink", "editable": false, "enabled": true } })
             });
-            list(links.chain(resources).collect())
+            list(links.chain(remote).chain(resources).collect())
         }
         (["wit", "classificationnodes", "Iterations"], false) => {
             let depth = query
@@ -952,6 +960,22 @@ fn route(
         _ => not_found(),
     }
 }
+
+/// (reference name, name, opposite end) of the remote (cross-organization) work item link types
+/// Azure DevOps Services lists with `remote: true`. The reference names are the ones a Services
+/// organization reported; the display names are synthetic. WIQL link queries reject them.
+const REMOTE_LINKS: [(&str, &str, &str); 2] = [
+    (
+        "System.LinkTypes.Remote.Dependency-Forward",
+        "Remote Successor",
+        "System.LinkTypes.Remote.Dependency-Reverse",
+    ),
+    (
+        "System.LinkTypes.Remote.Dependency-Reverse",
+        "Remote Predecessor",
+        "System.LinkTypes.Remote.Dependency-Forward",
+    ),
+];
 
 /// (reference name, name) of the resource link types the server lists.
 const RESOURCE_LINKS: [(&str, &str); 3] = [
@@ -1404,6 +1428,18 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
         );
     }
 
+    // Services refuses a link query that names a remote link type, naming the first one.
+    // UNVERIFIED: the type key (the message is as a Services organization answered).
+    if let Some((r, _, _)) = REMOTE_LINKS
+        .iter()
+        .find(|(r, _, _)| lower.contains(&format!("'{}'", r.to_ascii_lowercase())))
+    {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "WorkItemTrackingQueryResultException",
+            &format!("The value is not a valid name of Link Type. The error is caused by «'{r}'»."),
+        );
+    }
     let ids: BTreeSet<u32> = selected.iter().map(|i| id(*i)).collect();
     let mut rels = Vec::new();
     // The link types the query names as '<reference name>' (no name: hierarchy). Only Hierarchy

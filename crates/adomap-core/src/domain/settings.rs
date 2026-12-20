@@ -51,6 +51,32 @@ pub enum AuthKind {
     Windows,
 }
 
+/// Whether `server_url` is on Azure DevOps Services over HTTPS: `https://dev.azure.com`, or a
+/// legacy `https://<org>.visualstudio.com`, on the default port, without user information.
+/// Parsed as a URL (as the transport does), so the host checked is the one requests go to.
+/// The one test for where an Entra ID access token may be sent (settings, authenticator,
+/// transport).
+pub fn is_services_host(server_url: &str) -> bool {
+    let Ok(url) = url::Url::parse(server_url.trim()) else {
+        return false;
+    };
+    if url.scheme() != "https"
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return false;
+    }
+    let Some(url::Host::Domain(host)) = url.host() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.');
+    host == "dev.azure.com"
+        || host
+            .strip_suffix(".visualstudio.com")
+            .is_some_and(|org| !org.is_empty() && !org.contains('.'))
+}
+
 pub(crate) fn default_collection() -> String {
     "DefaultCollection".into()
 }

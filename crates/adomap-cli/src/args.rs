@@ -38,8 +38,9 @@ Options:
   -V, --version            Show the version.
 
 Connection, without the desktop app (the app's settings are then not read):
-  --server <url>           The server, e.g. https://tfs.example.com/tfs.
-  --collection <name>      The collection, e.g. DefaultCollection.
+  --server <url>           The server, e.g. https://tfs.example.com/tfs (Azure DevOps
+                           Services: https://dev.azure.com).
+  --collection <name>      The collection, e.g. DefaultCollection (Services: the organization).
   --ca-file <path>         A PEM file with the private CA of the server (logout ignores it).
   With --server, snapshot needs --project and always fetches fresh data.";
 

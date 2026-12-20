@@ -34,7 +34,7 @@ import {
   type ProfileView,
   type StoredProfile,
 } from './profileStore';
-import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry } from '../domain/settings';
+import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry, servicesOrganization } from '../domain/settings';
 import { redact, withTimeout } from './safety';
 import {
   CACHE_FRESH_SECS,
@@ -107,8 +107,11 @@ const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
  * overlay, and the collection defaults, from `view` (extension data), and `team`, the scope this
  * user picked ('' for the whole project). The location service gives the collection URL
  * (`https://<server>[/<vdir>]/<Collection>/`): its last path segment is the collection, the
- * rest is the server root. Plain HTTP is allowed only when both the page and the collection URL
- * are plain HTTP, i.e. the host itself is served that way.
+ * rest is the server root. On Azure DevOps Services it is `https://dev.azure.com/<org>/`, or
+ * `https://<org>.visualstudio.com/` for a legacy organization (no collection segment): both give
+ * server `https://dev.azure.com` and collection `<org>` (`servicesOrganization`). Plain HTTP is
+ * allowed only when both the page and the collection URL are plain HTTP, i.e. the host itself is
+ * served that way.
  */
 export function settingsFromHost(
   host: HostContext,
@@ -123,21 +126,28 @@ export function settingsFromHost(
   } catch {
     throw appError('invalid_input', 'The collection URL from the host is not a valid URL.');
   }
-  const segments = url.pathname.split('/').filter((s) => s !== '');
-  const last = segments.pop();
-  if (!last) throw appError('invalid_input', 'The collection URL from the host has no collection.');
+  const services = servicesOrganization(host.collectionUrl);
+  let serverUrl: string;
   let collection: string;
-  try {
-    collection = decodeURIComponent(last);
-  } catch {
-    throw appError('invalid_input', 'The collection name in the host URL is not valid.');
+  if (services) {
+    serverUrl = services.server_url;
+    collection = services.collection;
+  } else {
+    const segments = url.pathname.split('/').filter((s) => s !== '');
+    const last = segments.pop();
+    if (!last) throw appError('invalid_input', 'The collection URL from the host has no collection.');
+    try {
+      collection = decodeURIComponent(last);
+    } catch {
+      throw appError('invalid_input', 'The collection name in the host URL is not valid.');
+    }
+    serverUrl = `${url.origin}${segments.length ? `/${segments.join('/')}` : ''}`;
   }
-  const root = segments.length ? `/${segments.join('/')}` : '';
   return {
     ...DEFAULT_SETTINGS,
     connection: {
       ...DEFAULT_SETTINGS.connection,
-      server_url: `${url.origin}${root}`,
+      server_url: serverUrl,
       collection,
       // Ignored by the bridge, which sends the host's Bearer token; `pat` is the default value.
       auth: 'pat',

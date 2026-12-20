@@ -315,14 +315,33 @@ async fn hierarchy_wiql_field_limited_batch_and_link_pairs() {
         rev["attributes"]["oppositeEndReferenceName"],
         "System.LinkTypes.Hierarchy-Forward"
     );
-    // Five dependency-topology pairs; Related has no ends; resource links are listed too.
+    // Five dependency-topology pairs plus one remote pair; Related has no ends; resource links
+    // are listed too.
     let all = v["value"].as_array().unwrap();
     let topology = |t: &str| {
         all.iter()
             .filter(|r| r["attributes"]["topology"] == t)
             .count()
     };
-    assert_eq!(topology("dependency"), 10);
+    assert_eq!(topology("dependency"), 12);
+    let remote: Vec<&Value> = all
+        .iter()
+        .filter(|r| r["attributes"]["remote"] == true)
+        .collect();
+    assert_eq!(remote.len(), 2);
+    // A link query naming a remote link type is refused, naming it.
+    let far = remote[0]["referenceName"].as_str().unwrap();
+    let q = format!("SELECT [System.Id] FROM WorkItemLinks WHERE [Source].[System.TeamProject] = @project AND [System.Links.LinkType] = '{far}' MODE (MustContain)");
+    let (st, _, body) = http(
+        &m.base_url,
+        "POST",
+        &format!("{base}/wiql?api-version=7.1"),
+        &[],
+        Some(&json!({ "query": q })),
+    )
+    .await;
+    assert_eq!(st, 400, "{body}");
+    assert!(body.contains(&format!("'{far}'")), "{body}");
     let related = all
         .iter()
         .find(|r| r["attributes"]["topology"] == "network")

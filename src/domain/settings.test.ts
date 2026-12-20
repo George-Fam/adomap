@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Profile } from '../api/generated/Profile';
 import type { ProfileSource } from '../api/generated/ProfileSource';
-import { DEFAULT_SETTINGS, EMPTY_OVERLAY, profileNotice } from './settings';
+import { DEFAULT_SETTINGS, EMPTY_OVERLAY, isServicesHost, profileNotice, servicesOrganization } from './settings';
 
 const project = (id: string, template: string) => ({
   id,
@@ -48,5 +48,43 @@ describe('profileNotice', () => {
 
   it('says nothing without a resolved profile (the web extension)', () => {
     expect(profileNotice({ ...snap('a', 'pinned', ['a']), profile_source: null })).toBeNull();
+  });
+});
+
+describe('Azure DevOps Services addresses', () => {
+  const split = (collection: string) => ({ server_url: 'https://dev.azure.com', collection });
+
+  it('splits an organization URL into server and collection', () => {
+    expect(servicesOrganization('https://dev.azure.com/example-org')).toEqual(split('example-org'));
+    expect(servicesOrganization(' https://dev.azure.com/example-org/ ')).toEqual(split('example-org'));
+    expect(servicesOrganization('https://example-org.visualstudio.com')).toEqual(split('example-org'));
+    expect(servicesOrganization('https://Example.VisualStudio.com/DefaultCollection/')).toEqual(split('example'));
+  });
+
+  it('leaves anything else as typed', () => {
+    for (const url of [
+      'https://dev.azure.com',
+      'https://dev.azure.com/org/Project',
+      'http://org.visualstudio.com',
+      'https://org.visualstudio.com/Project',
+      'https://app.vssps.visualstudio.com',
+      'https://org.visualstudio.com:8443',
+      'https://user:pw@org.visualstudio.com',
+      'https://dev.azure.com/-org',
+      'https://dev.azure.com/org?x=1',
+      'https://tfs.example.com/tfs',
+      'not a url',
+      '',
+    ]) {
+      expect(servicesOrganization(url), url).toBeNull();
+    }
+  });
+
+  it('tells Services hosts from a server', () => {
+    expect(isServicesHost('https://dev.azure.com')).toBe(true);
+    expect(isServicesHost('https://org.visualstudio.com/')).toBe(true);
+    expect(isServicesHost('https://tfs.example.com/tfs')).toBe(false);
+    expect(isServicesHost('https://dev.azure.com.example.com')).toBe(false);
+    expect(isServicesHost('')).toBe(false);
   });
 });

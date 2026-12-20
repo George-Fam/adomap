@@ -4,7 +4,9 @@ import type { Theme } from '../../api/generated/Theme';
 import {
   activeProject,
   DEFAULT_SETTINGS,
+  isServicesHost,
   profileNotice,
+  servicesOrganization,
   withProcessDefault,
   withProjectName,
 } from '../../domain/settings';
@@ -54,6 +56,23 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
     ],
     conn.auth,
   );
+  const windowsOption = auth.querySelector<HTMLOptionElement>('option[value="windows"]');
+  const servicesAuthHint = h(
+    'p',
+    { class: 'hint' },
+    'Azure DevOps Services takes a personal access token. Windows integrated sign-in applies to Azure DevOps Server only.',
+  );
+  // An organization URL typed as the server is split into server and collection.
+  const orgNote = h('p', { class: 'hint' });
+  /** Splits an organization URL in the server field into server and collection, with a note. */
+  function splitOrganization(): void {
+    const org = servicesOrganization(server.value);
+    if (!org) return;
+    const typed = server.value.trim();
+    server.value = org.server_url;
+    collection.value = org.collection;
+    orgNote.textContent = `${typed} is saved as server ${org.server_url}, collection (organization) ${org.collection}.`;
+  }
   const apiVersion = h('input', { type: 'text', autocomplete: 'off' });
   apiVersion.value = conn.api_version;
   const allowHttp = h('input', { type: 'checkbox' });
@@ -108,14 +127,24 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
   const form = h(
     'form',
     { method: 'dialog', class: 'form' },
-    h('h2', { id: 'settings-title' }, opts.required ? 'Connect to Azure DevOps Server' : 'Settings'),
+    h('h2', { id: 'settings-title' }, opts.required ? 'Connect to Azure DevOps' : 'Settings'),
     errorBox,
     ...(connection
       ? [
-          field('Server URL', server, 'Server root including any virtual directory.'),
-          field('Collection', collection),
+          field(
+            'Server or organization URL',
+            server,
+            'Azure DevOps Server: the server root including any virtual directory, e.g. https://tfs.example.com/tfs. Azure DevOps Services: https://dev.azure.com/<organization>.',
+          ),
+          orgNote,
+          field(
+            'Collection',
+            collection,
+            'Azure DevOps Server: the collection, usually DefaultCollection. Azure DevOps Services: the organization.',
+          ),
           field('Project', project),
           field('Authentication', auth),
+          servicesAuthHint,
           field('API version', apiVersion),
           checkRow,
           httpWarn,
@@ -138,16 +167,32 @@ export function openSettings(store: Store, opts: SettingsOptions): void {
     const err = store.get().error;
     if (err) errorBox.append(banner('error', err.message));
     httpWarn.hidden = !allowHttp.checked;
+    // Services: personal access token only.
+    const services = isServicesHost(server.value);
+    if (windowsOption) windowsOption.disabled = services;
+    if (services && auth.value === 'windows') auth.value = 'pat';
+    servicesAuthHint.hidden = !services;
+    orgNote.hidden = !orgNote.textContent;
     token.disabled = auth.value !== 'pat';
     save.disabled = store.get().busy;
     forget.disabled = !store.get().snapshot?.has_token;
   }
   allowHttp.addEventListener('change', render);
   auth.addEventListener('change', render);
+  server.addEventListener('input', () => {
+    orgNote.textContent = '';
+    render();
+  });
+  server.addEventListener('change', () => {
+    splitOrganization();
+    render();
+  });
   const unsub = store.subscribe(render);
 
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    // Enter in the server field submits without a `change` event.
+    if (connection) splitOrganization();
     // The settings as saved now, not as the dialog opened: a refresh or detection since may
     // have learnt the project's GUID or process. Only the fields of the form change.
     const base = store.get().snapshot?.settings ?? cur;

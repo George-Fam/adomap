@@ -15,7 +15,7 @@ The Rust code is a Cargo workspace.
 | `crates/adomap-core/` | OS-free code shared by the desktop app and the web extension. Builds for native and `wasm32-unknown-unknown`. Holds `domain/`, the bundled presets, and `azure_devops/` (below). |
 | `crates/adomap-app/` | The native code without Tauri, shared by the desktop app and `adomap-cli`: `services/` and `infra/` (below). Never depends on `tauri`. |
 | `crates/adomap-cli/` | The `adomap-cli` console program ([cli.md](cli.md)): the app's use cases and adapters from `adomap-app`, without Tauri, GTK or WebKitGTK. The release bundles it next to the app. |
-| `crates/adomap-wasm/` | The web extension bridge: `adomap-core` over a same-origin browser `fetch` transport. Exports `list_presets`, `detect_profile`, `fetch_snapshot`, `fetch_history`, `fill_profile_fields`, `check_history_request` and `validate_profile`. Built with `wasm-bindgen` (`--target web`). |
+| `crates/adomap-wasm/` | The web extension bridge: `adomap-core` over a browser `fetch` transport that talks to the page's own origin (or, from the Marketplace CDN page on Azure DevOps Services, to `dev.azure.com` or `<org>.visualstudio.com` only). Exports `list_presets`, `detect_profile`, `fetch_snapshot`, `fetch_history`, `fill_profile_fields`, `check_history_request` and `validate_profile`. Built with `wasm-bindgen` (`--target web`). |
 | `src-tauri/` | The desktop app: the Tauri builder, the composition root (`lib.rs`) and the Tauri commands, over `adomap-app`. |
 
 ### Backend
@@ -53,7 +53,7 @@ Each layer knows only the layers below it: `views -> state / domain -> api`.
 
 **Snapshot cache.** The extension keeps its last snapshot in IndexedDB (`src/ext/snapshotCache.ts`), so a new page load shows data at once. Each entry holds the snapshot, its fetch time and key metadata only, never a token or header. The key is the collection, project, team, and a hash of the profile and the project overlay; saving a profile drops the entries of that scope, and a changed team or profile is another key. At most 5 keys are kept, least recently used evicted first. On load the cached snapshot is shown with its fetch time marked "(cached)"; if it is older than 15 minutes the shell refreshes in the background (the page stays usable, and the view updates in place when the fetch lands). With no cache, or a missing, corrupt or failing IndexedDB, the page fetches as before (one console warning at most). Past history snapshots stay in memory for the page load.
 
-A failure before the shell is up shows a redacted error in the page. The bridge sends requests to its own origin only. The dev page (`extension/dev.html`) swaps the SDK for a fake host.
+A failure before the shell is up shows a redacted error in the page. The bridge sends requests to its own origin only (Azure DevOps Server serves the extension pages itself). On Azure DevOps Services the pages come from the Marketplace CDN (`https://<publisher>.gallerycdn.vsassets.io`); from there, and only there, the bridge may send CORS requests (no cookies, redirects not followed) to the organization on `https://dev.azure.com/<org>` or `https://<org>.visualstudio.com`. On Server, a page opened at another address than the server's Public URL is refused with a message naming both origins ("You opened Azure DevOps at …, but its Public URL is …"). The dev page (`extension/dev.html`) swaps the SDK for a fake host.
 
 ### MCP server (`mcp/`)
 
