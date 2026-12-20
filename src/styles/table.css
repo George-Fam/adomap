@@ -3,7 +3,6 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  font-size: 0.8125rem;
   color: var(--fg);
 }
 .tbl-count {
@@ -114,4 +113,9 @@
 .tbl td.s-removed {
   color: var(--s-removed);
   text-decoration: line-through;
+}
+/* A blocked item's state: the critical colour, never the in-progress one. */
+.tbl td.is-blocked {
+  color: var(--blocked);
+  font-weight: 600;
 }

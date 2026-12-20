@@ -3,7 +3,6 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  font-size: 0.8125rem;
 }
 .blk-summary {
   margin: 0;
@@ -19,7 +18,7 @@
 }
 .blk-h {
   margin: 1rem 0 0.4rem;
-  font-size: 0.9rem;
+  font-size: var(--fs-body);
 }
 .blk-muted {
   color: var(--muted);
@@ -29,7 +28,7 @@
   padding: 0.6rem 0.75rem;
   background: var(--bg-alt);
   border: 1px dashed var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius);
   color: var(--muted);
 }
 .blk-table {
@@ -60,10 +59,10 @@
   outline-offset: -2px;
 }
 .blk-row.selected {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  box-shadow: inset 3px 0 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .blk-link {
+  height: auto;
   background: none;
   border: 0;
   padding: 0;
@@ -73,7 +72,7 @@
   text-decoration: underline;
 }
 .blk-late {
-  color: var(--danger);
+  color: var(--behind);
   font-weight: 600;
 }
 .blk-closed {

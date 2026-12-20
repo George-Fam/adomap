@@ -101,7 +101,7 @@ export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
     const entry = next.projects.find((e) => e.id === r.id) ?? next.projects.find((e) => r.entry && e.id === r.guid);
     const active = settings()?.active_project === r.id && r.entry !== null;
     const name = h('th', { scope: 'row' }, r.name);
-    if (active) name.append(' ', h('span', { class: 'badge' }, 'active'));
+    if (active) name.append(' ', h('span', { class: 'chip badge' }, 'active'));
     if (r.processName) name.append(h('div', { class: 'hint' }, r.processName));
     if (server && !r.listed) name.append(h('div', { class: 'hint warn' }, 'Not in the server list'));
     const uses = entry ? profileUseText(profileUse(store.get().snapshot, next, entry)) : '';

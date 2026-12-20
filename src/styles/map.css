@@ -6,7 +6,6 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  font-size: 0.8125rem;
 }
 
 .map-empty,
@@ -49,7 +48,7 @@
 }
 .map-dates {
   color: var(--map-muted);
-  font-size: 0.75rem;
+  font-size: var(--fs-caption);
 }
 .map-rowhead {
   position: sticky;
@@ -82,13 +81,14 @@
   --type-color: var(--map-line);
   display: block;
   width: 100%;
+  height: auto;
   text-align: left;
   font: inherit;
   color: inherit;
   background: var(--surface);
   border: 1px solid var(--map-line);
   border-left: 4px solid var(--type-color);
-  border-radius: 3px;
+  border-radius: var(--radius);
   padding: 0.3rem 0.5rem;
   cursor: pointer;
 }
@@ -136,41 +136,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.map-state {
-  font-weight: 600;
-  white-space: nowrap;
-}
-.map-state.s-proposed {
-  color: var(--s-proposed);
-}
-.map-state.s-in_progress {
-  color: var(--s-in_progress);
-}
-.map-state.s-resolved {
-  color: var(--s-resolved);
-}
-.map-state.s-completed {
-  color: var(--s-completed);
-}
-.map-state.s-removed {
-  color: var(--s-removed);
-}
 .map-badge {
+  --chip: var(--muted);
   margin-left: auto;
-  padding: 0 0.35rem;
-  border: 1px solid var(--map-line);
-  border-radius: 3px;
-  font-size: 0.7rem;
-  font-weight: 600;
 }
 .map-badge.cycle {
-  color: var(--crit);
-  border-color: var(--crit);
+  --chip: var(--crit);
 }
 .map-badge.behind {
-  color: var(--behind);
-  border-color: var(--behind);
-  border-style: dashed;
+  --chip: var(--behind);
 }
 .map-card.is-cycle {
   border-color: var(--crit);
@@ -218,6 +192,7 @@
 }
 .map-rowtoggle {
   display: flex;
+  height: auto;
   align-items: baseline;
   gap: 0.35rem;
   width: 100%;

@@ -238,7 +238,7 @@ export function renderWaves(container: HTMLElement, ctx: ViewContext, actions: V
     const top = h(
       'span',
       { class: 'wv-card-top' },
-      h('span', { class: 'wv-chip' }, done ? `✓ ${it.state}` : it.state),
+      h('span', { class: 'chip wv-chip' }, done ? `✓ ${it.state}` : it.state),
       h('span', { class: 'wv-id' }, `#${it.id}`),
     );
     if (it.points !== null) top.append(h('span', { class: 'wv-pts' }, `${it.points} pt`));

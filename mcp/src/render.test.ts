@@ -22,7 +22,8 @@ describe('palette', () => {
     expect(used.size).toBeGreaterThan(5);
     for (const theme of ['light', 'dark'] as const) {
       const pal = palette(theme);
-      for (const v of used) expect(pal.get(v) ?? `${v} missing (${theme})`).toMatch(/^(#[0-9a-f]{6}|rgba\()/i);
+      // Colours, and the size tokens (font sizes, radii) in px.
+      for (const v of used) expect(pal.get(v) ?? `${v} missing (${theme})`).toMatch(/^(#[0-9a-f]{6}|rgba\(|\d+px$)/i);
     }
     expect(palette('dark').get('--fg')).not.toBe(palette('light').get('--fg'));
   });

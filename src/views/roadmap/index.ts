@@ -29,7 +29,7 @@ interface Row {
 function blockedMark(): SVGSVGElement {
   const mark = svg(
     'svg',
-    { class: 'rm-blocked-icon', viewBox: '0 0 12 12', width: 12, height: 12, role: 'img', 'aria-label': 'blocked' },
+    { class: 'rm-blocked-icon', viewBox: '0 0 12 12', width: 14, height: 14, role: 'img', 'aria-label': 'blocked' },
     svg('polygon', {
       class: 'rm-blocked-sign',
       points: '3.5,0.5 8.5,0.5 11.5,3.5 11.5,8.5 8.5,11.5 3.5,11.5 0.5,8.5 0.5,3.5',

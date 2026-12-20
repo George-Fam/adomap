@@ -1,4 +1,6 @@
 import type { ContentView, MapViewState, ViewActions, ViewContext } from '../contract';
+import type { WorkItem } from '../../api/generated/WorkItem';
+import { isBlocked } from '../../domain/workspace';
 import '../../styles/map.css';
 import { arrowPath, dependencyChain, hexColor, type Box, type Edge } from '../shared/helpers';
 import { h } from '../shared/dom';
@@ -14,6 +16,12 @@ export function renderMap(
   container.replaceChildren();
 
   const { model: m, profile } = ctx;
+  const stateChip = (it: WorkItem): HTMLElement =>
+    h(
+      'span',
+      { class: `chip map-state s-${it.state_category}${isBlocked(it, profile) ? ' is-blocked' : ''}` },
+      it.state,
+    );
   const root = h('div', { class: 'map-root' });
   container.append(root);
 
@@ -66,10 +74,7 @@ export function renderMap(
     if (isCollapsed) head.append(h('span', { class: 'map-rowcount' }, `(${count} cards)`));
     if (g.item) {
       const meta = h('div', { class: 'map-rowmeta' });
-      meta.append(
-        h('span', { class: `map-state s-${g.item.state_category}` }, g.item.state),
-        h('span', { class: 'map-id' }, ` #${g.item.id}`),
-      );
+      meta.append(stateChip(g.item), h('span', { class: 'map-id' }, ` #${g.item.id}`));
       head.append(meta);
     }
     grid.append(head);
@@ -93,15 +98,15 @@ export function renderMap(
         if (m.waves) {
           const w = m.waves.get(it.id);
           if (cycleIds.has(it.id)) {
-            const b = h('span', { class: 'map-badge cycle' }, 'Cycle');
+            const b = h('span', { class: 'chip map-badge cycle' }, 'Cycle');
             b.title = 'Part of a dependency cycle';
             top.append(b);
           } else if (w === undefined) {
-            const b = h('span', { class: 'map-badge behind' }, 'After cycle');
+            const b = h('span', { class: 'chip map-badge behind' }, 'After cycle');
             b.title = 'Depends on a dependency cycle; no wave';
             top.append(b);
           } else {
-            const b = h('span', { class: 'map-badge wave' }, waveLabel({ wave: w, inCycle: false }));
+            const b = h('span', { class: 'chip map-badge wave' }, waveLabel({ wave: w, inCycle: false }));
             b.title = `Wave ${w + 1}`;
             top.append(b);
           }
@@ -110,7 +115,7 @@ export function renderMap(
         else if (m.waves && !m.waves.has(it.id)) card.classList.add('is-behind');
         card.append(top, h('div', { class: 'map-card-title' }, it.title));
         const foot = h('div', { class: 'map-card-foot' });
-        foot.append(h('span', { class: `map-state s-${it.state_category}` }, it.state));
+        foot.append(stateChip(it));
         if (it.assignee) foot.append(h('span', { class: 'map-assignee' }, it.assignee));
         if (it.points !== null) foot.append(h('span', { class: 'map-points' }, `${it.points} pt`));
         card.append(foot);

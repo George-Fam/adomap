@@ -22,7 +22,7 @@
   pointer-events: none;
 }
 .burndown-calendar {
-  font-size: 0.75rem;
+  font-size: var(--fs-caption);
 }
 .burndown-pick {
   stroke: var(--muted);
@@ -33,15 +33,13 @@
   margin: 0;
   padding: 1.5rem 0;
   text-align: center;
-  font-size: 0.8125rem;
 }
 .burndown-day {
   margin-top: 0.75rem;
   padding: 0.6rem 0.75rem;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: var(--bg-alt);
-  font-size: 0.8125rem;
 }
 .burndown-day-head {
   display: flex;
@@ -51,6 +49,7 @@
   font-weight: 600;
 }
 .burndown-day-close {
+  height: auto;
   margin-left: auto;
   padding: 0 0.4rem;
   border: 0;
@@ -68,7 +67,7 @@
 .burndown-day-group h5 {
   margin: 0 0 0.15rem;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 .burndown-day-list {
@@ -90,9 +89,10 @@
   align-items: baseline;
   gap: 0.5rem;
   min-width: 0;
+  height: auto;
   padding: 0.1rem 0.25rem;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--fg);
   font: inherit;
@@ -112,7 +112,6 @@
 .burndown-card-pts {
   flex: none;
   color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
 .burndown-card-title {
   min-width: 0;
@@ -122,12 +121,13 @@
 }
 .burndown-open {
   flex: none;
+  height: auto;
   padding: 0 0.3rem;
   border: 0;
   background: none;
   color: var(--muted);
   font: inherit;
-  font-size: 0.75rem;
+  font-size: var(--fs-caption);
   cursor: pointer;
 }
 .burndown-open:hover {
@@ -143,23 +143,17 @@
   pointer-events: none;
 }
 .burndown-usual-behind .pace-verdict-label {
-  background: var(--behind);
+  --chip: var(--behind);
 }
 .burndown-usual-ahead .pace-verdict-label {
-  background: var(--s-completed);
+  --chip: var(--s-completed);
 }
-.burndown-usual-line .pace-verdict-label {
-  border: 1px solid transparent;
-}
-/* On the usual pace is neither good nor bad: a neutral pill, not a state colour. */
+/* On the usual pace is neither good nor bad: a neutral chip, not a state colour. */
 .burndown-usual-on .pace-verdict-label {
-  background: var(--bg-alt);
-  border-color: var(--line);
-  color: var(--fg);
+  --chip: var(--muted);
 }
 .burndown-usual-line.pace-note {
   margin: 0 0 0.6rem;
-  font-size: 0.8125rem;
 }
 /* Points completed and added per day (#101): the day not over is lighter, with a dashed edge. */
 .burndown-bar {
@@ -172,7 +166,7 @@
   stroke-dasharray: 3 2;
 }
 .burndown .burndown-bar-value {
-  font-size: 0.625rem;
+  font-size: var(--fs-caption);
   pointer-events: none;
 }
 .burndown-bar-pick {

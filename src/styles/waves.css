@@ -1,32 +1,10 @@
 .wv {
-  --wv-hl: var(--accent, #0b6bcb);
-  --wv-ready: var(--accent, #0b6bcb);
-  --s-proposed: #6b6b70;
-  --s-in_progress: #0b6bcb;
-  --s-resolved: #7a4cb5;
-  --s-completed: #2e7d3c;
-  --s-removed: #85858c;
+  --wv-hl: var(--accent);
+  --wv-ready: var(--accent);
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  font-size: 0.8125rem;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .wv {
-    --s-proposed: #b4b4bc;
-    --s-in_progress: #6aaef5;
-    --s-resolved: #c09cf0;
-    --s-completed: #6cc482;
-    --s-removed: #8e8e96;
-  }
-}
-:root[data-theme='dark'] .wv {
-  --s-proposed: #b4b4bc;
-  --s-in_progress: #6aaef5;
-  --s-resolved: #c09cf0;
-  --s-completed: #6cc482;
-  --s-removed: #8e8e96;
 }
 
 .wv-empty {
@@ -59,10 +37,10 @@
   border-radius: 0;
 }
 .wv-zoom button:first-child {
-  border-radius: 4px 0 0 4px;
+  border-radius: var(--radius) 0 0 var(--radius);
 }
 .wv-zoom button:last-child {
-  border-radius: 0 4px 4px 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
 }
 .wv-zoom button + button {
   margin-left: -1px;
@@ -159,7 +137,6 @@
 .wv-zoomlabel {
   min-width: 3em;
   color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
 
 /* Wave headers and lane labels: placed in real pixels by the script, text at its normal size. */
@@ -177,7 +154,6 @@
   white-space: nowrap;
   overflow: hidden;
   border-left: 1px solid var(--line);
-  font-size: 0.875rem;
 }
 .wv-head span {
   color: var(--muted);
@@ -185,7 +161,7 @@
   text-overflow: ellipsis;
 }
 .wv-head.rest strong {
-  color: var(--wv-behind);
+  color: var(--behind);
 }
 .wv-lane {
   position: absolute;
@@ -207,6 +183,7 @@
   gap: 0.2rem;
   padding: 0.5rem 0.6rem;
   width: 100%;
+  height: auto;
   max-height: 100%;
   box-sizing: border-box;
   overflow: hidden;
@@ -239,7 +216,7 @@ button.wv-lane-inner:focus-visible {
 }
 .wv-lane-meta {
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: var(--fs-caption);
 }
 
 /* Board content, in pixels of the current scale. */
@@ -305,8 +282,7 @@ button.wv-lane-inner:focus-visible {
   padding: 0.43em 0.6em;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-left: 4px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: var(--wv-surface);
   color: var(--fg);
   font: inherit;
@@ -321,8 +297,10 @@ button.wv-lane-inner:focus-visible {
   outline: 2px solid var(--wv-hl);
   outline-offset: 1px;
 }
+/* Ready to start: an accent outline (the left stripe means a work item type only). */
 .wv-card.is-ready {
-  border-left-color: var(--wv-ready);
+  border-color: var(--wv-ready);
+  box-shadow: inset 0 0 0 1px var(--wv-ready);
 }
 .wv-card.is-done {
   background: var(--wv-done-bg);
@@ -337,7 +315,7 @@ button.wv-lane-inner:focus-visible {
 }
 .wv-card.is-behind {
   border-style: dashed;
-  border-color: var(--wv-behind);
+  border-color: var(--behind);
 }
 /* Moved right by the wave limit, not by a dependency: a dotted top edge and a small cue. */
 .wv-card.is-deferred {
@@ -367,32 +345,13 @@ button.wv-lane-inner:focus-visible {
   font-size: 0.923em;
   line-height: 1.2;
 }
+/* The shared chip, at the zoomed card size; its colour comes from the card (`s-*`, `is-blocked`). */
 .wv-chip {
   flex: none;
   max-width: 10em;
-  padding: 0 0.35em;
-  border-radius: 3px;
-  background: var(--s-proposed);
-  color: var(--wv-chip-fg);
-  font-weight: 600;
-  white-space: nowrap;
+  font-size: inherit;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.s-in_progress .wv-chip {
-  background: var(--s-in_progress);
-}
-.s-resolved .wv-chip {
-  background: var(--s-resolved);
-}
-.s-completed .wv-chip {
-  background: var(--s-completed);
-}
-.s-removed .wv-chip {
-  background: var(--s-removed);
-}
-.wv-card.is-blocked .wv-chip {
-  background: var(--danger);
 }
 .wv-id {
   font-weight: 600;

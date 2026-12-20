@@ -14,7 +14,8 @@ export interface AxisOptions {
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const CHAR = 6.5;
+/** About how wide a caption character is (12px labels), in px. */
+const CHAR = 7.2;
 /** A date label ("30 Sep") with room around it, in px. */
 const DATE_LABEL = 6 * CHAR + 12;
 

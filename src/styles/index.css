@@ -1,41 +1,59 @@
+/*
+ * Design tokens, defined here only. Colours: light in `:root`, dark twice with the same values (the
+ * OS dark theme when no theme is forced, and the forced dark theme); keep the two dark blocks equal.
+ * The MCP image renderer (mcp/src/render.ts) reads `:root` and `:root[data-theme='dark']`: keep their
+ * values literal (no `var()`), one declaration per line.
+ *
+ * Type: four sizes. `rem` stays 14px (the root size) so rem-based spacing and widths do not move;
+ * text takes `--fs-body` from `body` and the other steps by role.
+ */
 :root {
   color-scheme: light dark;
   --bg: #fafafa;
   --bg-alt: #f0f0f3;
   --fg: #1c1c1e;
-  --muted: #6b6b70;
+  --muted: #55585f;
   --line: #d8d8dc;
-  --accent: #0b6bcb;
+  --accent: #0a5fc0;
   --accent-fg: #ffffff;
-  --danger: #c0392b;
-  --warn: #b7791f;
-  /* View palette, defined once for all sheets. Waves keeps its own state colours. */
   --surface: #ffffff;
   --head: #f1f1f4;
   --track: #e4e4e8;
-  --current: rgba(11, 107, 203, 0.08);
-  --crit: #c0392b;
-  --behind: #b8700a;
-  /* Done after the sprint ended: the warning family (amber), never the green of done. */
-  --late: #c99a10;
+  --current: rgba(10, 95, 192, 0.08);
+  /* Blocked: only an item in a blocked state (profile `blocked_states`). Critical: cycles, errors. Behind: late, overdue, warnings, waits, unplanned. */
+  --blocked: #b3261e;
+  --crit: #b3261e;
+  --behind: #a8480a;
+  /* Done after the sprint ended: the warning family (ochre), never the green of done. */
+  --late: #806300;
   /* The forecast (full burndown): a slate teal of its own, apart from the state colours. */
-  --forecast: #4f7f8a;
+  --forecast: #1f7284;
   /* Non-working days on the day charts (burndown, cumulative flow, per-day bars). */
   --off-day: rgba(107, 107, 112, 0.12);
-  --s-proposed: #6b6b70;
-  --s-in_progress: #0b6bcb;
-  --s-resolved: #8a5cc2;
-  --s-completed: #2e8540;
-  --s-removed: #9a9aa2;
+  /* State categories. In progress is the accent. */
+  --s-proposed: #50535a;
+  --s-in_progress: #0a5fc0;
+  --s-resolved: #6a39b0;
+  --s-completed: #1b7a36;
+  --s-removed: #686b72;
   /* Sprint 'not started': the same grey as removed today, kept separate on purpose. */
-  --todo: #9a9aa2;
+  --todo: #686b72;
   --wv-surface: #ffffff;
   --wv-head: #f1f1f4;
   --wv-band: #f6f6f8;
   --wv-band-odd: #eeeef2;
   --wv-done-bg: #ececef;
-  --wv-chip-fg: #ffffff;
-  --wv-behind: #a5640a;
+  /* The select's arrow, in the muted colour. */
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%2355585f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --fs-caption: 12px;
+  --fs-body: 13px;
+  --fs-heading: 15px;
+  --fs-display: 20px;
+  /* Buttons, selects, text inputs and segmented tabs in a row. */
+  --control-h: 32px;
+  /* Controls, cards, chips, dialogs; the small radius for bars, swatches and marks. */
+  --radius: 6px;
+  --radius-sm: 3px;
   font-family:
     system-ui,
     -apple-system,
@@ -50,36 +68,33 @@
   :root:not([data-theme='light']) {
     --bg: #1a1a1c;
     --bg-alt: #242427;
-    --fg: #ececee;
-    --muted: #9a9aa2;
-    --line: #38383c;
-    --accent: #5aa2f0;
-    --accent-fg: #101012;
-    --danger: #e5675a;
-    --warn: #d9a441;
+    --fg: #f4f4f6;
+    --muted: #b4b4bc;
+    --line: #4a4a50;
+    --accent: #70aaeb;
+    --accent-fg: #0b0b0e;
     --surface: #232326;
     --head: #2a2a2e;
     --track: #3a3a3f;
-    --current: rgba(90, 162, 240, 0.12);
-    --crit: #ef6b5c;
-    --behind: #e0a040;
-    --late: #e0bf4a;
-    --forecast: #8fb8c1;
+    --current: rgba(112, 170, 235, 0.12);
+    --blocked: #ff7b6b;
+    --crit: #ff7b6b;
+    --behind: #ffa347;
+    --late: #ffd54a;
+    --forecast: #5fd3e8;
     --off-day: rgba(154, 154, 162, 0.08);
-    --s-proposed: #9a9aa2;
-    --s-in_progress: #5aa2f0;
-    --s-resolved: #b48ce6;
-    --s-completed: #5cb872;
-    --s-removed: #75757c;
-    --todo: #75757c;
-    --todo: #75757c;
+    --s-proposed: #bcbec6;
+    --s-in_progress: #70aaeb;
+    --s-resolved: #c8a3ff;
+    --s-completed: #5ecb7e;
+    --s-removed: #8f929a;
+    --todo: #8f929a;
     --wv-surface: #26262a;
     --wv-head: #2c2c31;
     --wv-band: #1d1d20;
     --wv-band-odd: #222226;
     --wv-done-bg: #1f1f22;
-    --wv-chip-fg: #111114;
-    --wv-behind: #e0a040;
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23b4b4bc' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
 }
 :root[data-theme='light'] {
@@ -89,39 +104,41 @@
   color-scheme: dark;
   --bg: #1a1a1c;
   --bg-alt: #242427;
-  --fg: #ececee;
-  --muted: #9a9aa2;
-  --line: #38383c;
-  --accent: #5aa2f0;
-  --accent-fg: #101012;
-  --danger: #e5675a;
-  --warn: #d9a441;
+  --fg: #f4f4f6;
+  --muted: #b4b4bc;
+  --line: #4a4a50;
+  --accent: #70aaeb;
+  --accent-fg: #0b0b0e;
   --surface: #232326;
   --head: #2a2a2e;
   --track: #3a3a3f;
-  --current: rgba(90, 162, 240, 0.12);
-  --crit: #ef6b5c;
-  --behind: #e0a040;
-  --late: #e0bf4a;
-  --forecast: #8fb8c1;
+  --current: rgba(112, 170, 235, 0.12);
+  --blocked: #ff7b6b;
+  --crit: #ff7b6b;
+  --behind: #ffa347;
+  --late: #ffd54a;
+  --forecast: #5fd3e8;
   --off-day: rgba(154, 154, 162, 0.08);
-  --s-proposed: #9a9aa2;
-  --s-in_progress: #5aa2f0;
-  --s-resolved: #b48ce6;
-  --s-completed: #5cb872;
-  --s-removed: #75757c;
+  --s-proposed: #bcbec6;
+  --s-in_progress: #70aaeb;
+  --s-resolved: #c8a3ff;
+  --s-completed: #5ecb7e;
+  --s-removed: #8f929a;
+  --todo: #8f929a;
   --wv-surface: #26262a;
   --wv-head: #2c2c31;
   --wv-band: #1d1d20;
   --wv-band-odd: #222226;
   --wv-done-bg: #1f1f22;
-  --wv-chip-fg: #111114;
-  --wv-behind: #e0a040;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23b4b4bc' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
+  font-size: var(--fs-body);
+  /* Figures line up in every list, table and total. */
+  font-variant-numeric: tabular-nums;
 }
 .muted {
   color: var(--muted);
@@ -136,7 +153,7 @@ body {
 }
 .bar h1 {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--fs-heading);
 }
 .bar .project {
   font-weight: 600;
@@ -150,16 +167,17 @@ body {
   display: flex;
   flex-direction: column;
 }
+/* Severity is a soft tint of the whole banner: the left stripe means a work item type only. */
 .banner {
   padding: 0.4rem 0.75rem;
   border-bottom: 1px solid var(--line);
-  border-left: 4px solid var(--muted);
+  background: color-mix(in srgb, var(--sev, var(--muted)) 10%, var(--bg));
 }
 .banner.error {
-  border-left-color: var(--danger);
+  --sev: var(--crit);
 }
 .banner.warning {
-  border-left-color: var(--warn);
+  --sev: var(--behind);
 }
 .banner.info {
   color: var(--muted);
@@ -168,7 +186,46 @@ body {
   margin: 1rem 0.75rem;
 }
 .error {
-  border: 1px solid var(--line);
-  border-left: 4px solid var(--danger);
+  border: 1px solid color-mix(in srgb, var(--crit) 45%, var(--line));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--crit) 8%, var(--bg));
   padding: 0.5rem 0.75rem;
+}
+
+/*
+ * The chip: a state, a flag or a verdict, everywhere (Rollup, Waves, Map, Pace, Projects). A soft
+ * tint of its colour, no border, no pill. The colour is `--chip`: the state category (`s-*`), the
+ * blocked colour when the item is blocked (`is-blocked`), or one the view sets.
+ */
+.chip {
+  display: inline-block;
+  box-sizing: border-box;
+  padding: 0.1em 0.55em;
+  border: 0;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--chip, var(--muted)) 16%, transparent);
+  color: color-mix(in srgb, var(--chip, var(--muted)) 72%, var(--fg));
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.s-proposed {
+  --chip: var(--s-proposed);
+}
+.s-in_progress {
+  --chip: var(--s-in_progress);
+}
+.s-resolved {
+  --chip: var(--s-resolved);
+}
+.s-completed {
+  --chip: var(--s-completed);
+}
+.s-removed {
+  --chip: var(--s-removed);
+}
+/* After the categories: a blocked item is never drawn as active. */
+.is-blocked {
+  --chip: var(--blocked);
 }

@@ -5,21 +5,51 @@ select,
 textarea {
   font: inherit;
   color: var(--fg);
-  background: var(--bg);
+  background-color: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: var(--radius);
   padding: 0.25rem 0.5rem;
+}
+/*
+ * One height for every button, select and text input, so a row of controls lines up in both hosts.
+ * `:where` keeps it at zero specificity: a button that is a row, a card or a link (any class rule)
+ * sets its own `height: auto`. Checkboxes stay native.
+ */
+:where(button, select, input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'])) {
+  box-sizing: border-box;
+  height: var(--control-h);
+  padding-block: 0;
+  padding-inline: 10px;
+  vertical-align: middle;
+}
+/* Drawn by the page, not the toolkit: WebKitGTK and Chromium show the same select. */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: var(--chevron);
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px 12px;
+  padding-right: 28px;
+  text-overflow: ellipsis;
+}
+select[multiple],
+select[size] {
+  height: auto;
+  background-image: none;
+  padding-right: 10px;
 }
 button {
   cursor: pointer;
-  background: var(--bg-alt);
+  background-color: var(--bg-alt);
+  white-space: nowrap;
 }
 button:disabled {
   opacity: 0.5;
   cursor: default;
 }
 button.primary {
-  background: var(--accent);
+  background-color: var(--accent);
   color: var(--accent-fg);
   border-color: var(--accent);
 }
@@ -28,14 +58,14 @@ button.primary {
   outline-offset: 1px;
 }
 .dialog {
-  width: min(32rem, 94vw);
+  width: min(36rem, 94vw);
   max-height: 90vh;
   overflow: auto;
   padding: 1rem;
   color: var(--fg);
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius);
 }
 .dialog.wide {
   width: min(48rem, 96vw);
@@ -45,15 +75,15 @@ button.primary {
 }
 .dialog h2 {
   margin: 0 0 0.75rem;
-  font-size: 1.1rem;
+  font-size: var(--fs-heading);
 }
 .dialog h3 {
   margin: 0 0 0.4rem;
-  font-size: 0.95rem;
+  font-size: var(--fs-body);
 }
 .dialog h4 {
   margin: 0.75rem 0 0.25rem;
-  font-size: 0.85rem;
+  font-size: var(--fs-caption);
   color: var(--muted);
 }
 .form,
@@ -79,11 +109,11 @@ button.primary {
 }
 .hint {
   margin: 0;
-  font-size: 0.85em;
+  font-size: var(--fs-caption);
   color: var(--muted);
 }
 .hint.warn {
-  color: var(--warn);
+  color: var(--behind);
 }
 .row {
   display: flex;
@@ -96,6 +126,17 @@ button.primary {
   justify-content: flex-end;
   gap: 0.4rem;
   margin-top: 0.5rem;
+}
+/* A dialog's buttons stay in view at the bottom while its form scrolls. */
+.dialog > :is(form, .form) > .actions,
+.dialog > .actions {
+  position: sticky;
+  z-index: 1;
+  bottom: -1rem;
+  margin: 0.75rem -1rem -1rem;
+  padding: 0.6rem 1rem;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
 }
 .group {
   border-top: 1px solid var(--line);
@@ -118,7 +159,7 @@ button.primary {
   gap: 0.3rem;
   padding: 0.1rem 0.3rem;
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: var(--radius);
 }
 .checks {
   display: grid;
@@ -151,7 +192,7 @@ textarea {
   vertical-align: middle;
 }
 .ptable thead th {
-  font-size: 0.85em;
+  font-size: var(--fs-caption);
   font-weight: normal;
   color: var(--muted);
   border-bottom: 1px solid var(--line);
@@ -180,17 +221,18 @@ textarea {
 }
 button.link {
   align-self: flex-start;
+  height: auto;
   margin-top: 0.3rem;
   padding: 0;
   border: 0;
   background: none;
   color: var(--accent);
-  font-size: 0.85em;
+  font-size: var(--fs-caption);
 }
 details.group > summary {
   cursor: pointer;
   font-weight: 600;
-  font-size: 0.95rem;
+  font-size: var(--fs-body);
 }
 details.group[open] > summary {
   margin-bottom: 0.6rem;
@@ -227,7 +269,7 @@ details.group > .group h4 {
   align-items: center;
 }
 .col-head {
-  font-size: 0.85em;
+  font-size: var(--fs-caption);
   color: var(--muted);
 }
 @media (max-width: 40rem) {
@@ -257,15 +299,9 @@ details.group > .group h4 {
 }
 .projects-table .profile-use {
   overflow-wrap: anywhere;
-  font-size: 0.9em;
 }
 .badge {
-  display: inline-block;
-  padding: 0 0.35rem;
-  font-size: 0.75em;
-  border: 1px solid var(--accent);
-  border-radius: 3px;
-  color: var(--accent);
+  --chip: var(--accent);
 }
 .bar .switcher select {
   font-weight: 600;

@@ -1,6 +1,6 @@
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import '../../styles/attention.css';
-import { cardRows } from '../../domain/workspace';
+import { cardRows, isBlocked } from '../../domain/workspace';
 import { runRules, type RuleResult } from './model';
 import { h } from '../shared/dom';
 
@@ -96,7 +96,7 @@ export function renderAttention(container: HTMLElement, ctx: ViewContext, action
           h('span', { class: 'att-id' }, `#${it.id}`),
           h('span', { class: 'att-item-title' }, it.title),
           h('span', { class: 'att-type muted' }, it.item_type),
-          h('span', { class: 'att-state' }, it.state),
+          h('span', { class: `att-state${isBlocked(it, ctx.profile) ? ' is-blocked' : ''}` }, it.state),
           h('span', { class: 'att-detail' }, hit.detail),
         );
         row.addEventListener('click', () => actions.select(hit.id));

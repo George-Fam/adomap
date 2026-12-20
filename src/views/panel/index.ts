@@ -71,7 +71,8 @@ export function renderPanel(container: HTMLElement, ctx: ViewContext, id: number
   typeCell.append(h('span', {}, item.item_type));
   row(dl, 'Type', typeCell);
 
-  row(dl, 'State', h('span', { class: `panel-state s-${item.state_category}` }, item.state));
+  const blocked = isBlocked(item, ctx.profile) ? ' is-blocked' : '';
+  row(dl, 'State', h('span', { class: `panel-state s-${item.state_category}${blocked}` }, item.state));
 
   if (item.parent !== null) {
     const parentId = item.parent;

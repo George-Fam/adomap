@@ -38,7 +38,7 @@ import { paceInput, type PaceChart, type PaceChartView, type PaceContext } from 
 
 const READY = 'var(--s-proposed)';
 const PROGRESS = 'var(--s-in_progress)';
-const BLOCKED = 'var(--crit)';
+const BLOCKED = 'var(--blocked)';
 const IDEAL = 'var(--fg)';
 /** The usual sprint's median line, labelled "usual" at its right end; `.burndown-usual*` in burndown.css. */
 const USUAL = 'var(--muted)';
@@ -370,7 +370,7 @@ function mountBurndown(
     line = h(
       'p',
       { class: `pace-verdict burndown-usual-line burndown-usual-${st.pace}` },
-      h('strong', { class: 'pace-verdict-label' }, st.label),
+      h('strong', { class: 'chip pace-verdict-label' }, st.label),
       ` ${st.rest}.`,
     );
   }

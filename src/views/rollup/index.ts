@@ -1,5 +1,5 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { childrenIndex, isDone, isLate } from '../../domain/workspace';
+import { childrenIndex, isBlocked, isDone, isLate } from '../../domain/workspace';
 import '../../styles/rollup.css';
 import type { ContentView, ViewActions, ViewContext } from '../contract';
 import { h } from '../shared/dom';
@@ -61,14 +61,15 @@ export function renderRollup(container: HTMLElement, ctx: ViewContext, actions: 
   root.append(bar, head, list);
   container.replaceChildren(root);
 
-  const chip = (it: WorkItem): HTMLElement => {
-    const c = h('span', { class: 'ru-state' }, it.state);
-    c.style.setProperty('--chip', `var(--s-${it.state_category}, var(--muted))`);
-    return c;
-  };
+  const chip = (it: WorkItem): HTMLElement =>
+    h(
+      'span',
+      { class: `chip ru-state s-${it.state_category}${isBlocked(it, profile) ? ' is-blocked' : ''}` },
+      it.state,
+    );
 
   const badge = (text: string, kind: string, title: string): HTMLElement =>
-    h('span', { class: `ru-badge ru-${kind}`, title }, text);
+    h('span', { class: `chip ru-badge ru-${kind}`, title }, text);
 
   const progress = (s: Summary): HTMLElement => {
     const t = s.tally;

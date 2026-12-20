@@ -89,6 +89,8 @@ export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Wo
   const toolbar = h(
     'div',
     { class: 'ws-toolbar' },
+    // First, so the view switcher keeps its place whatever controls a view adds after it.
+    h('span', { class: 'ws-seg', role: 'group', 'aria-label': 'View' }, ...tabs.map(([, b]) => b)),
     h('label', { class: 'ws-field' }, 'Rows', rowsSel),
     h('label', { class: 'ws-field' }, 'Cards', cardsSel),
     search,
@@ -96,7 +98,6 @@ export function mountWorkspace(container: HTMLElement, store: WorkspaceHost): Wo
     readyLabel,
     prio,
     rowsMenu,
-    h('span', { class: 'ws-seg', role: 'group', 'aria-label': 'View' }, ...tabs.map(([, b]) => b)),
     totals,
   );
   const main = h('div', { class: 'ws-content' });
