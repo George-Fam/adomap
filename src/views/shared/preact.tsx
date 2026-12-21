@@ -1,4 +1,4 @@
-import { render, type ComponentChild, type VNode } from 'preact';
+import { render, type ComponentChild, type ComponentChildren, type VNode } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ContentView } from '../contract';
 
@@ -76,4 +76,72 @@ export function useViewHandle(handle: ViewHandle): { visible: Visible; sel: { id
   handle.setVisible = (v) => setVisible(() => v);
   handle.setSelected = (id) => setSel({ id });
   return { visible, sel };
+}
+
+/** A plain `type="button"` button, as `button()` in dom.ts draws it. */
+export function Button(props: {
+  onClick: () => void;
+  children: ComponentChildren;
+  cls?: string;
+  /** The accessible name, when the text is not enough. */
+  label?: string;
+  disabled?: boolean;
+  hidden?: boolean;
+  title?: string;
+}) {
+  return (
+    <button
+      type="button"
+      class={props.cls ?? ''}
+      aria-label={props.label}
+      disabled={props.disabled}
+      hidden={props.hidden}
+      title={props.title}
+      onClick={props.onClick}
+    >
+      {props.children}
+    </button>
+  );
+}
+
+/** A select of `[value, label]` options, as `select()` in dom.ts drew it. */
+export function Select(props: {
+  options: Array<[string, string]>;
+  value: string;
+  label?: string;
+  id?: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <select
+      id={props.id}
+      aria-label={props.label}
+      value={props.value}
+      onChange={(e) => props.onChange(e.currentTarget.value)}
+    >
+      {props.options.map(([v, l]) => (
+        <option key={v} value={v}>
+          {l}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** A status banner, as `banner()` in dom.ts draws it: an error is an alert, the others a status. */
+export function Banner({
+  kind,
+  class: cls,
+  children,
+}: {
+  kind: 'error' | 'warning' | 'info';
+  /** Classes added after `banner <kind>`. */
+  class?: string;
+  children: ComponentChildren;
+}) {
+  return (
+    <div class={`banner ${kind}${cls ? ` ${cls}` : ''}`} role={kind === 'error' ? 'alert' : 'status'}>
+      {children}
+    </div>
+  );
 }
