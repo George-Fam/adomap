@@ -93,7 +93,7 @@ describe('pointsLevel', () => {
     expect(pointsLevel(profile, model(1), items)).toEqual({
       kind: 'elsewhere',
       level: 2,
-      note: 'Features have no story points; points are on Stories.',
+      note: 'Features have no points; points are on Stories.',
       action: 'Show Stories',
     });
     expect(pointsLevel(profile, model(3, 1), items)).toMatchObject({ level: 2, action: 'Show Stories' });

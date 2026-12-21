@@ -93,7 +93,7 @@ export interface CriticalPath {
 }
 
 export function criticalPath(input: PaceInput): CriticalPath | { note: string } {
-  if (!input.usePoints) return { note: 'Critical path needs story points; this profile has no points field.' };
+  if (!input.usePoints) return { note: 'Critical path needs points. Set a points field in Profile.' };
   const { model, asOf, calendar } = input;
   const col = model.columns[input.sprint];
   const open = model.groups
@@ -105,11 +105,11 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
       note:
         open.length === 0
           ? 'No open items in this sprint.'
-          : 'No dependency chain among the open items of this sprint (a chain needs at least two linked items).',
+          : 'No dependency chain among open items in this sprint. A chain needs at least two linked items.',
     };
   }
   const points = chain.reduce((a, it) => a + (it.points ?? 0), 0);
-  if (points <= 0) return { note: 'The items of the longest chain have no story points yet.' };
+  if (points <= 0) return { note: 'Items on the longest chain have no points yet.' };
 
   const start = col ? columnStart(col) : null;
   const end = col ? columnEnd(col) : null;
@@ -126,8 +126,8 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
   if (left === null || length <= 0) {
     return {
       note:
-        `The longest chain holds ${fmt(points)} pts in ${plural(chain.length, 'item')}, but there is no sprint ` +
-        'end to compare it with: this sprint needs dates.',
+        `The longest chain has ${fmt(points)} pts across ${plural(chain.length, 'item')}, but this sprint has no ` +
+        'dates to compare against.',
     };
   }
 
@@ -150,8 +150,8 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
     if (average === null) {
       return {
         note:
-          `The longest chain holds ${fmt(points)} pts in ${plural(chain.length, 'item')}, but there is no pace to ` +
-          'compare it with: that needs finished items with activated and closed dates, or finished sprints before this one.',
+          `The longest chain has ${fmt(points)} pts across ${plural(chain.length, 'item')}, but there is no pace to ` +
+          'compare against. This needs finished items with activated and closed dates, or earlier finished sprints.',
       };
     }
     perDay = average / length;
@@ -162,7 +162,7 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
   const label = { 'on-track': 'On track', 'at-risk': 'At risk', late: 'Late' }[verdict];
   let reason: string;
   if (left === 0) {
-    reason = `the sprint is over and ${plural(chain.length, 'item')} of the chain ${chain.length === 1 ? 'is' : 'are'} still open`;
+    reason = `the sprint is over and ${plural(chain.length, 'item')} on the chain ${chain.length === 1 ? 'is' : 'are'} still open`;
   } else if (median) {
     reason =
       `${plural(chain.length, 'item')} in sequence need about ${plural(total, day)} ` +

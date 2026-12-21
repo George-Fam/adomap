@@ -150,10 +150,10 @@ function basePlan(input: PaceInput): ForecastPlan {
 }
 
 export function forecastPrecheck(input: PaceInput, plan: ForecastPlan): string | null {
-  if (!input.usePoints) return 'The full burndown needs story points; this profile has no points field.';
+  if (!input.usePoints) return 'Full burndown needs points. Set a points field in Profile.';
   const n = plan.sample.length;
   if (n < MIN_SPRINTS) {
-    return `The full burndown and forecast need ${MIN_SPRINTS} finished sprints with dates; there ${n === 1 ? 'is' : 'are'} ${n}.`;
+    return `Full burndown and forecast need ${MIN_SPRINTS} finished sprints with dates; there ${n === 1 ? 'is' : 'are'} ${n}.`;
   }
   return null;
 }
@@ -270,7 +270,7 @@ export function forecastFrom(input: PaceInput, plan: ForecastPlan, result: Histo
   const missing = noPastHistory(result, plan.boundaries);
   if (missing) return { note: missing };
   const points = remainingAt(input, result, plan.boundaries);
-  if (!points || points.length < 2) return { note: 'No story points in the backlog history.' };
+  if (!points || points.length < 2) return { note: 'No points in the backlog history.' };
   return simulated(input, plan, result, points);
 }
 
@@ -356,9 +356,7 @@ function teamsSimulated(
   for (const m of teams.moved) {
     const left = before.get(m.team) ?? 0;
     if (left > 0) {
-      notes.push(
-        `${m.team} cannot be forecast (${m.why}): its ${formatNumber(left)} pts count at the pace of ${fallback}.`,
-      );
+      notes.push(`${m.team} cannot be forecast (${m.why}), so its ${formatNumber(left)} pts use ${fallback}'s pace.`);
     }
   }
   return {
@@ -406,7 +404,7 @@ export function forecastItem(
   if (missing) return { note: missing };
   const points = remainingAt(input, result, plan.boundaries, item);
   if (!points || points.length < 2) {
-    return { note: `No story points under ${item.label}: nothing to forecast. Estimate its cards first.` };
+    return { note: `No points under ${item.label}. Estimate its cards to forecast it.` };
   }
   const d = simulated(input, plan, result, points, item);
   d.notes.unshift(datesOnly(d) ? TEAMS_ATTRIBUTION_NOTE : ATTRIBUTION_NOTE);
@@ -463,7 +461,7 @@ export function forecastSentence(d: Forecast): string {
   if (d.notes.some((n) => n.includes(' is already '))) {
     return `${d.item.label}: already done${left > 0 ? `, with ${formatNumber(left)} pts still open under it` : ''}.`;
   }
-  if (left <= 0) return `${d.item.label}: nothing left, every story point under it is done.`;
+  if (left <= 0) return `${d.item.label}: nothing left, all points under it are done.`;
   return `${d.item.label}: ${text}`;
 }
 
@@ -476,8 +474,8 @@ function wholeSentence(d: Forecast): string {
   const scope = d.filtered ? ' with the current filters' : '';
   if (left <= 0) {
     return d.filtered
-      ? 'Nothing left with the current filters: every story point shown is done.'
-      : 'Nothing left: every story point of the backlog is done.';
+      ? 'Nothing left with the current filters: all shown points are done.'
+      : 'Nothing left: all backlog points are done.';
   }
   if (!sim) return `No forecast: no points were done in the last ${sample.length} finished sprints${scope}.`;
   if (d.byDate) {

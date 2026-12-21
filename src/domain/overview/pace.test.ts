@@ -89,7 +89,7 @@ describe('sprintPace', () => {
   it('says why there is no verdict', async () => {
     expect(await sprintPace({ ...input, usePoints: false }, [], loader(null), false)).toMatchObject({
       kind: 'none',
-      note: 'The burndown needs story points; this profile has no points field.',
+      note: 'Burndown needs points. Set a points field in Profile.',
     });
     const failed = await sprintPace(
       input,
@@ -97,13 +97,17 @@ describe('sprintPace', () => {
       loader(null, (r) => r.iteration === 'P\\Sprint 9'),
       false,
     );
-    expect(failed).toEqual({ kind: 'none', sprint: 'Sprint 9', note: 'Could not load the sprint history.' });
+    expect(failed).toEqual({
+      kind: 'none',
+      sprint: 'Sprint 9',
+      note: 'Could not load sprint history. Refresh to try again.',
+    });
     const noPast = await sprintPace(
       input,
       [],
       loader(null, (r) => r.iteration !== 'P\\Sprint 9'),
       false,
     );
-    expect(noPast).toMatchObject({ kind: 'none', note: expect.stringContaining('No usual sprint') });
+    expect(noPast).toMatchObject({ kind: 'none', note: expect.stringContaining('No usual pace') });
   });
 });

@@ -130,13 +130,13 @@ describe('forecastItem', () => {
     );
     const d = ok(forecastItem(input, plan, result(tree(20), allDone), epic));
     expect(d.sim).toBeNull();
-    expect(forecastSentence(d)).toBe('Epic #1 Onboarding: nothing left, every story point under it is done.');
+    expect(forecastSentence(d)).toBe('Epic #1 Onboarding: nothing left, all points under it are done.');
   });
 
   it('answers a note when no card below it has points, or it has no children', () => {
     const none = tree(20).map((it) => (it.parent === 2 ? { ...it, points: null } : it));
     expect(forecastItem(input, plan, result(none, none), epic)).toEqual({
-      note: 'No story points under Epic #1 Onboarding: nothing to forecast. Estimate its cards first.',
+      note: 'No points under Epic #1 Onboarding. Estimate its cards to forecast it.',
     });
     const lone = { ...epic, id: 77, label: 'Epic #77 Empty' };
     expect('note' in forecastItem(input, plan, result(tree(20), tree(20)), lone)).toBe(true);
@@ -200,6 +200,6 @@ describe('forecastFrom', () => {
   it('draws as before once a past boundary holds items', () => {
     const d = forecastFrom(input, plan, answer([0, 2, 3]));
     expect('note' in d ? d.note : 'drawn').toBe('drawn');
-    expect(forecastFrom(input, plan, answer([0, 0, 0]))).toEqual({ note: 'No story points in the backlog history.' });
+    expect(forecastFrom(input, plan, answer([0, 0, 0]))).toEqual({ note: 'No points in the backlog history.' });
   });
 });

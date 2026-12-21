@@ -32,7 +32,7 @@ export async function sprintPace(
     history(plan.request).catch(() => null),
     Promise.all(sources.map((s) => history(s.plan.request).catch(() => null))),
   ]);
-  if (!snaps) return none('Could not load the sprint history.');
+  if (!snaps) return none('Could not load sprint history. Refresh to try again.');
   const days = burndownDays(input.calendar, plan.bounds, workingOnly);
   const counts = countsIn(input);
   const points = burndownSeries(plan, snaps, input.profile, counts, days);

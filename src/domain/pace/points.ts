@@ -25,7 +25,7 @@ export function pointsLevel(
   return {
     kind: 'elsewhere',
     level,
-    note: `${name(card)} have no story points; points are on ${name(level)}.`,
+    note: `${name(card)} have no points; points are on ${name(level)}.`,
     action: `Show ${name(level)}`,
   };
 }
