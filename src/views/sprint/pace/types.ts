@@ -82,7 +82,12 @@ export function pointsInput(ctx: PaceContext): PaceInput {
   return pointedInput(paceInput(ctx), ctx.view.byId.values());
 }
 
-/** A rendered chart. */
+/** `ctx` drawn `width` px wide without a page layout (an image). */
+export function withWidth(ctx: PaceContext, width: number): PaceContext {
+  return { ...ctx, headless: { workingOnly: false, ...ctx.headless, width } };
+}
+
+/** A rendered chart (transition only: the charts not converted to React yet). */
 export interface PaceChartView {
   /** Remove listeners and timers; ignore history answers that arrive later. */
   destroy(): void;
