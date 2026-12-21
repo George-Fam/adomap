@@ -80,7 +80,7 @@ function hint(e: AppError, mode: HostMode, entra: boolean): string {
     case 'no_profile':
       return 'No process profile yet. Open Profile to detect or load one.';
     case 'tls':
-      return 'The server certificate was not trusted. Add its CA in Settings.';
+      return 'The server certificate is not trusted. Add its CA certificate in Settings.';
     case 'auth':
       return 'The server rejected the credentials. Check the token in Settings.';
     case 'blocked':
@@ -195,9 +195,9 @@ export function Shell() {
 
   let empty = '';
   if (!snap) empty = '';
-  else if (!snap.settings) empty = 'Not configured yet.';
+  else if (!snap.settings) empty = 'Not configured yet. Open Settings to connect.';
   else if (!snap.profile) empty = 'No process profile yet. Open Profile to set one up.';
-  else if (!snap.data) empty = 'No data yet. Press Refresh.';
+  else if (!snap.data) empty = 'No data yet. Select Refresh.';
 
   // While a dialog is open it shows the error itself.
   const dialogOpen = useAppSlotsOpen();

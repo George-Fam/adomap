@@ -468,7 +468,7 @@ export function Workspace({
           </Option>
         ))}
       </Dropdown>
-      <Tooltip content="Ready to start: open, with no open predecessor" relationship="description">
+      <Tooltip content="Ready to start: open, with no open predecessors" relationship="description">
         <Checkbox
           className="ws-check"
           label="Ready only"
@@ -650,7 +650,7 @@ function totalsOf(
   const t = tally(items);
   const pct = t.count ? Math.round((100 * t.done) / t.count) : 0;
   const parts = [`${t.done}/${t.count} done`];
-  let title = 'Cards at the current card level, removed items left out';
+  let title = 'Cards at the current card level, excluding removed items';
   if (profile.fields.points) {
     // Fall back to points from a lower level when card-level items carry none.
     const below = pointedWork(profile, model, all, new Set(items.map((it) => it.id)));

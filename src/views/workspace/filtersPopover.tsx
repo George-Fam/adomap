@@ -29,7 +29,7 @@ export function FiltersPopover({
         <Button
           className="ws-fbtn"
           icon={<FilterRegular />}
-          aria-label={count === 0 ? 'Filters' : `Filters, ${count} set`}
+          aria-label={count === 0 ? 'Filters' : `Filters, ${count} active`}
           aria-expanded={open}
         >
           Filters
