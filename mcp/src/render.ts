@@ -494,12 +494,10 @@ export interface Png {
  */
 async function drawChart(job: ChartJob, width: number, theme: Theme): Promise<Composed> {
   const { document } = parseHTML('<!doctype html><html><body></body></html>');
-  const at = await job.chart.image?.({
+  const at = await job.chart.image({
     ...job.ctx,
     headless: { width: 0, workingOnly: job.workingOnly, overlays: job.overlays },
   });
-  // Transition only: the charts not converted to React yet are drawn by `draw`.
-  if (!at) throw new Error(`${job.chart.id} is drawn by draw()`);
   const host = (plot: number): Element => {
     const el = document.createElement('div');
     el.setAttribute('class', job.chart.hostClass ?? '');
@@ -514,71 +512,11 @@ async function drawChart(job: ChartJob, width: number, theme: Theme): Promise<Co
   return compose(drawn, job.chart.title, job.subtitle, width, over.left, palette(theme));
 }
 
-/**
- * Transition only, for the charts not converted to React yet: draws each chart into the SVG of
- * its image, in a linkedom document set as `document` for this call only.
- */
-async function draw(jobs: readonly ChartJob[], width: number, theme: Theme): Promise<Composed[]> {
-  const { document } = parseHTML('<!doctype html><html><body></body></html>');
-  const g = globalThis as { document?: unknown };
-  const had = 'document' in g;
-  const saved = g.document;
-  g.document = document;
-  try {
-    const out: Composed[] = [];
-    for (const job of jobs) {
-      /** Draws the chart `plot` px wide into a new host; resolves once its history answers are in. */
-      const once = async (plot: number): Promise<{ host: HTMLElement; view: { destroy(): void } }> => {
-        const host = document.createElement('div');
-        document.body.append(host);
-        const pending: Promise<unknown>[] = [];
-        const ctx: PaceContext = {
-          ...job.ctx,
-          history: (req) => {
-            const answer = job.ctx.history(req);
-            pending.push(answer);
-            return answer;
-          },
-          headless: { width: plot, workingOnly: job.workingOnly, overlays: job.overlays },
-        };
-        const view = job.chart.render?.(host as unknown as HTMLElement, ctx) ?? { destroy: () => undefined };
-        // Let the chart's `then` on its history answer run.
-        await Promise.allSettled(pending);
-        await new Promise((r) => setImmediate(r));
-        return { host: host as unknown as HTMLElement, view };
-      };
-      const full = width - 2 * PAD;
-      let drawn = await once(full);
-      // Labels past the plot's edges (a long axis unit): draw it again narrower, moved right.
-      const over = overflow(drawn.host);
-      if (over.left + over.right > 0) {
-        drawn.view.destroy();
-        drawn.host.remove();
-        drawn = await once(full - over.left - over.right);
-      }
-      out.push(compose(drawn.host, job.chart.title, job.subtitle, width, over.left, palette(theme)));
-      drawn.view.destroy();
-      drawn.host.remove();
-    }
-    return out;
-  } finally {
-    if (had) g.document = saved;
-    else delete g.document;
-  }
-}
-
 let queue: Promise<unknown> = Promise.resolve();
 
 async function toSvgs(jobs: readonly RenderJob[], width: number, theme: Theme): Promise<Composed[]> {
   const out: Composed[] = [];
-  for (const j of jobs)
-    out.push(
-      'svg' in j
-        ? j.svg(width, theme)
-        : j.chart.image
-          ? await drawChart(j, width, theme)
-          : ((await draw([j], width, theme))[0] as Composed),
-    );
+  for (const j of jobs) out.push('svg' in j ? j.svg(width, theme) : await drawChart(j, width, theme));
   return out;
 }
 
