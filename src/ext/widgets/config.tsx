@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { TeamInfo } from '../../api/generated/TeamInfo';
 import { createExtClient } from '../extClient';
@@ -71,18 +72,20 @@ export function bootWidgetConfig(opts: WidgetBootOptions): IWidgetConfiguration 
     const names = teams && teamNames(teams, config.team);
     page ??= createRoot(root);
     page.render(
-      <ConfigForm
-        key={++shown}
-        team={config.team}
-        names={names}
-        dashboardTeam={dashboardTeam}
-        failure={failure}
-        onChange={(team) => {
-          config = { team: team.trim() };
-          notify();
-        }}
-        onShown={() => sdk.resize?.()}
-      />,
+      <StrictMode>
+        <ConfigForm
+          key={++shown}
+          team={config.team}
+          names={names}
+          dashboardTeam={dashboardTeam}
+          failure={failure}
+          onChange={(team) => {
+            config = { team: team.trim() };
+            notify();
+          }}
+          onShown={() => sdk.resize?.()}
+        />
+      </StrictMode>,
     );
   }
 

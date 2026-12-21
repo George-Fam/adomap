@@ -1,5 +1,5 @@
 import { FluentProvider } from '@fluentui/react-components';
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, StrictMode, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { levelNoun } from '../../domain/pace/points';
 import type { Summary } from '../../domain/sprintReview';
@@ -179,7 +179,11 @@ export function mountWidget(root: HTMLElement): WidgetStage {
     show(screen) {
       root.dataset.cols = String(screen.size.columnSpan);
       root.dataset.rows = String(screen.size.rowSpan);
-      react.render(<WidgetPage screen={screen} />);
+      react.render(
+        <StrictMode>
+          <WidgetPage screen={screen} />
+        </StrictMode>,
+      );
     },
   };
 }

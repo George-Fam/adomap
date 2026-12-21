@@ -1,5 +1,5 @@
 import { FluentProvider } from '@fluentui/react-components';
-import type { ReactNode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../styles/app.css';
 import '../../styles/fluent.css';
@@ -32,5 +32,9 @@ export function App({ host }: { host: AppHost }) {
 
 /** Mounts the page into `root` (`#app`). The page's one React root: call once. */
 export function mountApp(root: HTMLElement, host: AppHost): void {
-  createRoot(root).render(<App host={host} />);
+  createRoot(root).render(
+    <StrictMode>
+      <App host={host} />
+    </StrictMode>,
+  );
 }
