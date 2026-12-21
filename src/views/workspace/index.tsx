@@ -70,7 +70,7 @@ import { MapView } from '../map';
 import { OverviewView } from '../overview';
 import { renderPanel } from '../panel';
 import { RoadmapView } from '../roadmap';
-import { renderLanes } from '../roadmap/lanesView';
+import { LanesView } from '../roadmap/lanesView';
 import { RollupView } from '../rollup';
 import { renderSprint } from '../sprint';
 import { TableView } from '../table';
@@ -399,16 +399,8 @@ export function Workspace({
   recallRef.current = recall;
   const legacy = useCallback(
     (host: HTMLElement): ContentView => {
-      const c = built.ctx;
-      const full = built.fullCtx;
-      switch (view) {
-        case 'roadmap':
-          if (full.lanes) return renderLanes(host, full, actions, full.lanes);
-          break;
-        case 'sprint':
-          return renderSprint(host, c, actions, recallRef.current());
-      }
-      throw new Error(`${view} is drawn by React`);
+      if (view !== 'sprint') throw new Error(`${view} is drawn by React`);
+      return renderSprint(host, built.ctx, actions, recallRef.current());
     },
     [view, built, actions],
   );
@@ -440,11 +432,7 @@ export function Workspace({
         return <WavesView {...props} />;
       case 'roadmap':
         // Several teams fetched: one lane per team (#153).
-        return b.fullCtx.lanes ? (
-          <LegacyContent render={legacy} visible={visible} selected={selBox} />
-        ) : (
-          <RoadmapView {...full} />
-        );
+        return b.fullCtx.lanes ? <LanesView {...full} input={b.fullCtx.lanes} /> : <RoadmapView {...full} />;
       default:
         return <LegacyContent render={legacy} visible={visible} selected={selBox} />;
     }

@@ -20,20 +20,12 @@
 .ln-other {
   --team: var(--muted);
 }
-.ln-toolbar {
+.ln-root .ln-toolbar {
   flex-wrap: wrap;
   row-gap: 0.35rem;
 }
-.ln-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.15rem 0.5rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  cursor: pointer;
-  white-space: nowrap;
+.ln-item .ln-swatch {
+  display: inline-block;
 }
 .ln-sub {
   color: var(--muted);
@@ -60,9 +52,9 @@
   position: relative;
   width: calc(var(--ln-label) + var(--ln-w));
 }
+/* No z-index: a row stacking context would hold the sticky labels under the today line and the arrows. */
 .ln-row {
   position: relative;
-  z-index: 1;
   display: flex;
   height: 28px;
   border-bottom: 1px solid var(--line);
@@ -254,6 +246,9 @@
 }
 .ln-bar[data-cat='completed'] {
   --bar: var(--s-completed);
+}
+.ln-bar[data-cat='removed'] {
+  --bar: var(--s-removed);
 }
 .ln-bar .rm-marks {
   gap: 0.3rem;
