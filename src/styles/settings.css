@@ -1,8 +1,8 @@
-/* Controls, dialogs (settings and profile). */
-button,
-input,
-select,
-textarea {
+/*
+ * Native controls and dialogs of the views not on Fluent yet. Fluent controls (any `fui-` class)
+ * draw themselves: these rules skip them, at zero specificity.
+ */
+:where(button, input, select, textarea):where(:not([class*='fui-'])) {
   font: inherit;
   color: var(--fg);
   background-color: var(--bg);
@@ -15,7 +15,9 @@ textarea {
  * `:where` keeps it at zero specificity: a button that is a row, a card or a link (any class rule)
  * sets its own `height: auto`. Checkboxes stay native.
  */
-:where(button, select, input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'])) {
+:where(button, select, input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'])):where(
+  :not([class*='fui-'])
+) {
   box-sizing: border-box;
   height: var(--control-h);
   padding-block: 0;
@@ -39,21 +41,21 @@ select[size] {
   background-image: none;
   padding-right: 10px;
 }
-button {
+:where(button):where(:not([class*='fui-'])) {
   cursor: pointer;
   background-color: var(--bg-alt);
   white-space: nowrap;
 }
-button:disabled {
+:where(button:disabled):where(:not([class*='fui-'])) {
   opacity: 0.5;
   cursor: default;
 }
-button.primary {
+button.primary:not([class*='fui-']) {
   background-color: var(--accent);
   color: var(--accent-fg);
   border-color: var(--accent);
 }
-:focus-visible {
+:focus-visible:where(:not([class*='fui-'])) {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
