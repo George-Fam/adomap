@@ -92,7 +92,10 @@ echo "server certificate: $thumb"
 
 echo '== Seeding (clock steps)'
 args=''
-for a in "${extra[@]+"${extra[@]}"}"; do args+=" '${a//\'/\'\'}'"; done
+for a in "${extra[@]+"${extra[@]}"}"; do
+  # Keep parameter names unquoted because PowerShell treats quoted names as positional values.
+  if [[ $a =~ ^-[A-Za-z]+$ ]]; then args+=" $a"; else args+=" '${a//\'/\'\'}'"; fi
+done
 g "Set-Location '$root'; & '$root\\tools\\vm\\Seed-History.ps1' -ServerUrl '$url' -ConfirmTestServer -ConfirmClockSteps -Project '$project' -StatePath '$root\\history-state.json' -PinnedCertThumbprint '$thumb'$args"
 
 g "Get-Content -Raw '$root\\history-state.json'" > "$state_out"
