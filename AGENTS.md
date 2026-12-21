@@ -4,7 +4,7 @@ Rules for contributors and coding assistants.
 
 ## Stack
 
-Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, shared), `crates/adomap-app` (native, no Tauri: use cases and adapters), `crates/adomap-cli` (the `adomap-cli` console program, no Tauri), `crates/adomap-wasm` (web extension bridge), `src-tauri/` (the desktop app). TypeScript page (no framework, Vite) in `src/`. Reads work items from a self-hosted Azure DevOps Server over REST. Read-only.
+Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, shared), `crates/adomap-app` (native, no Tauri: use cases and adapters), `crates/adomap-cli` (the `adomap-cli` console program, no Tauri), `crates/adomap-wasm` (web extension bridge), `src-tauri/` (the desktop app). TypeScript page in `src/` on React 19 and Fluent UI v9 (`@fluentui/react-components`, `@fluentui/react-icons`), one React root per page under `StrictMode`, built with Vite. The MCP chart images render the same components with `react-dom/server`. Reads work items from a self-hosted Azure DevOps Server over REST. Read-only.
 
 ## Map
 
@@ -13,7 +13,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 - `crates/adomap-cli/`: `adomap-cli` console program (`docs/cli.md`) over `adomap-app`. Releases bundle it next to the app (`src-tauri/tauri.adomap-cli.conf.json`, `scripts/release/build-cli.sh`).
 - `crates/adomap-wasm/`: WebAssembly bridge for the web extension (`adomap-core` over the browser `fetch` API).
 - `src-tauri/`: desktop app. `src/lib.rs`: Tauri builder and composition root; re-exports `adomap-app`'s `domain`, `services` and `infra`. `src/commands/`: thin Tauri handles, no logic.
-- `src/`: `api/client.ts` (host-neutral `Client` interface), `api/commands.ts` (Tauri implementation, imported by `main.ts` only), `api/generated/` (TypeScript types generated from Rust; never edit by hand), `{domain,state,views,styles}/` (page layers; each knows only layers below it).
+- `src/`: `api/client.ts` (host-neutral `Client` interface), `api/commands.ts` (Tauri implementation, imported by `main.ts` only), `api/generated/` (TypeScript types generated from Rust; never edit by hand), `{domain,state,views,styles}/` (page layers; each knows only layers below it), including `src/views/app/` (root, providers, store hooks, outlet for dialogs opened from code), `src/views/shared/ui.tsx` (shared primitives), `src/styles/fluent.css` (our CSS variables mapped onto Fluent tokens).
 - `tools/scenario/`: synthetic project read by both the mock and VM seed. `tools/mock/`: mock server crate (dev and test only). `tools/vm/`: VM scripts. `docs/`: documentation.
 
 ## Commands
@@ -32,6 +32,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 - Verify TLS. Trust the OS store plus an optional PEM file. There is no "ignore errors" option.
 - Test with synthetic fixtures only. Say in the report what was not run or not verified, especially anything needing a real server.
 - Traces, logs and exports record facts that are safe by construction. They do not classify, interpret or diagnose. The reader of the file does the diagnosis.
+- Front end: controls are Fluent components chosen for the job; charts and boards are our own SVG, coloured only through theme variables. Override Fluent with props first, then a two-class selector or `makeStyles`; never `!important`, never a `className` on a `FluentProvider` (Fluent copies it onto every portal). The personal access token never enters React state, props, context or a Fluent `Input` (it is a native password input read through a ref). The `react-hooks` lint rules are enforced and lint warnings fail. Chart changes keep the MCP PNGs byte-identical unless intended.
 
 ## Writing
 
@@ -42,7 +43,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 ## Ask first
 
 - A new dependency (Rust or npm).
-- A change to `build.rs` `COMMANDS`, `capabilities/`, the CSP in `tauri.conf.json`, or `.github/workflows/`.
+- A change to `build.rs` `COMMANDS`, `capabilities/`, the CSP in `tauri.conf.json` (allows inline styles for Fluent; scripts stay strict), or `.github/workflows/`.
 - A change to the `Settings` or `Profile` shape, or to a ts-rs exported type.
 - Anything on authentication, token storage, TLS or certificates.
 

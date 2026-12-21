@@ -16,7 +16,7 @@ The Rust backend is a Cargo workspace with inward dependencies: `commands -> ser
 | `crates/adomap-wasm/` | WebAssembly bridge (`wasm-bindgen --target web`) running `adomap-core` over browser `fetch`. |
 | `src-tauri/` | Desktop app composition root (`lib.rs`) and thin Tauri command handles (`commands/`). |
 
-The frontend (`src/`) has no UI framework and knows only layers below it: `views -> state / domain -> api`.
+The frontend (`src/`) runs on React 19 and Fluent UI v9 for controls, with custom SVG and layout for charts and boards coloured through theme variables mapped onto Fluent tokens (`src/styles/fluent.css`), and knows only layers below it: `views -> state / domain -> api`. The desktop app uses Fluent's stock theme with the system UI font first. The web extension uses Fluent tokens mapped to the Azure DevOps host theme (`src/views/shared/theme.ts`, its only theme), except that Rollup rows keep the lighter row background of Fluent's stock theme.
 
 - `api/`: host-neutral `Client` interface (`client.ts`), Tauri `invoke` adapter (`commands.ts`), and `ts-rs` types in `api/generated/` (never edited by hand).
 - `domain/`: pure projections, pace calculations, and filters.
