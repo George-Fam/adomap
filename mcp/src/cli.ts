@@ -1,6 +1,4 @@
-// Finds and runs `adomap-cli`, the only program this server starts: `snapshot` reads the desktop
-// app's data (with `--refresh` it fetches from the server itself), `history` the pace charts'
-// history. This process never sees a token.
+// All server access goes through adomap-cli; this process never sees a token.
 import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
@@ -12,21 +10,13 @@ import type { ProjectOverlay } from '../../src/api/generated/ProjectOverlay';
 import type { Snapshot } from '../../src/api/generated/Snapshot';
 import { primaryOnly } from '../../src/domain/teams';
 
-/**
- * The `format`s of `adomap-cli snapshot` and `history` this package reads (docs/cli.md). Format 2
- * (adomap 0.7) may hold lane teams' items besides the primary team's (#153); `checkDoc` keeps
- * the primary team's.
- */
 export const SNAPSHOT_FORMATS: readonly number[] = [1, 2];
 
-/** An error whose message is shown to the MCP client as the tool error. */
 export class ToolError extends Error {}
 
-/** The JSON `adomap-cli snapshot` prints. */
 export interface SnapshotDoc {
   format: number;
   app_version: string;
-  /** `lane_teams` from format 2 on. */
   project: { id: string; name: string; team: string; lane_teams?: string[] };
   profile: Profile;
   profile_source: ProfileSource;
@@ -42,7 +32,7 @@ export interface Lookup {
   isFile: (path: string) => boolean;
 }
 
-/** Where the desktop installers put adomap-cli (docs/cli.md). */
+// Must stay in sync with the desktop installers (docs/cli.md).
 export function defaultLocations(platform: string, env: Lookup['env']): string[] {
   if (platform === 'win32') {
     const local = env.LOCALAPPDATA;
@@ -52,7 +42,6 @@ export function defaultLocations(platform: string, env: Lookup['env']): string[]
   return ['/usr/bin/adomap-cli'];
 }
 
-/** `ADOMAP_BIN`, then `PATH`, then the default install location. Throws a ToolError saying where it looked. */
 export function findCli({ env, platform, isFile }: Lookup): string {
   const fromEnv = env.ADOMAP_BIN?.trim();
   if (fromEnv) {
@@ -82,10 +71,8 @@ export function systemLookup(): Lookup {
   };
 }
 
-/** `adomap-cli: error [code]: message` on stderr. */
 const ERROR_LINE = /^adomap-cli: error \[([a-z_]+)\]: (.*)$/m;
 
-/** For a read without refresh that found no cached data: how to get some. */
 function hint(code: string, message: string, refresh: boolean): string {
   if (code === 'not_found' && !refresh && /cache/i.test(message)) {
     return ' Call again with refresh: true to fetch it (adomap-cli never writes the app cache), or refresh the project in the app.';
@@ -99,7 +86,6 @@ interface CliResult {
   stderr: string;
 }
 
-/** The program's JSON output, or a ToolError with its message. */
 function parseOutput(result: CliResult, refresh: boolean): unknown {
   if (result.exitCode !== 0) {
     const m = ERROR_LINE.exec(result.stderr);
@@ -119,12 +105,10 @@ function parseOutput(result: CliResult, refresh: boolean): unknown {
   }
 }
 
-/** Turns the program's result into the snapshot, or a ToolError with its message. */
 export function parseResult(result: CliResult, refresh: boolean): SnapshotDoc {
   return checkDoc(parseOutput(result, refresh));
 }
 
-/** Refuses a `format` not in SNAPSHOT_FORMATS, naming the version of adomap-mcp to use. */
 function checkFormat(d: { format?: unknown; app_version?: unknown }, what: string): void {
   if (typeof d.format === 'number' && SNAPSHOT_FORMATS.includes(d.format)) return;
   const app = typeof d.app_version === 'string' && /^\d+\.\d+\.\d+$/.test(d.app_version) ? d.app_version : null;
@@ -135,11 +119,7 @@ function checkFormat(d: { format?: unknown; app_version?: unknown }, what: strin
   );
 }
 
-/**
- * Refuses a `format` not in SNAPSHOT_FORMATS, and a shape missing what the tools read. With lane
- * teams (format 2), the snapshot is narrowed to the primary team's items and their parents, as
- * the app's views other than the Roadmap and Blockers show it.
- */
+// Format 2 snapshots may include lane teams; narrow to the primary team to match the app's non-Roadmap views.
 export function checkDoc(doc: unknown): SnapshotDoc {
   if (typeof doc !== 'object' || doc === null) throw new ToolError('adomap-cli printed no JSON object.');
   const d = doc as Partial<SnapshotDoc>;
@@ -164,10 +144,9 @@ export interface SnapshotRequest {
   refresh?: boolean;
 }
 
-/** How long a call waits for adomap-cli: a cached read is quick; a refresh fetches every item. */
 export const TIMEOUT_MS = { read: 120_000, refresh: 300_000 } as const;
 
-/** The arguments of `adomap-cli snapshot`. The project is one `--project=` element, so a name starting with `-` works. */
+// Pass --project=<value> as one arg so project names starting with "-" are not parsed as flags.
 export function snapshotArgs(req: SnapshotRequest): string[] {
   const args = ['snapshot'];
   if (req.project !== undefined) args.push(`--project=${req.project}`);
@@ -175,10 +154,6 @@ export function snapshotArgs(req: SnapshotRequest): string[] {
   return args;
 }
 
-/**
- * Runs adomap-cli with `args` for at most `timeout` ms, and parses its JSON output. `refresh`: it
- * fetches from the server (no hint to refresh); `stopped`: what to do when it timed out.
- */
 function runCli(
   bin: string,
   args: string[],
@@ -210,7 +185,6 @@ function runCli(
   });
 }
 
-/** Runs `adomap-cli snapshot`, for at most TIMEOUT_MS. */
 export async function runSnapshot(bin: string, req: SnapshotRequest): Promise<SnapshotDoc> {
   const refresh = req.refresh ?? false;
   const stopped = refresh
@@ -220,14 +194,12 @@ export async function runSnapshot(bin: string, req: SnapshotRequest): Promise<Sn
   return checkDoc(await runCli(bin, snapshotArgs(req), { timeout, refresh, stopped }));
 }
 
-/** The arguments of `adomap-cli history` for a project (its id) and the app's history request. */
 export function historyArgs(project: string, req: HistoryRequest): string[] {
   const args = ['history', `--project=${project}`, `--instants=${req.instants.join(',')}`];
   if (req.iteration !== null) args.push(`--iteration=${req.iteration}`);
   return args;
 }
 
-/** Refuses a `format` not in SNAPSHOT_FORMATS, and a shape without the history answer. */
 export function checkHistory(doc: unknown): HistoryResult {
   if (typeof doc !== 'object' || doc === null) throw new ToolError('adomap-cli printed no JSON object.');
   const d = doc as Partial<HistoryResult> & { format?: unknown; app_version?: unknown };
@@ -238,10 +210,7 @@ export function checkHistory(doc: unknown): HistoryResult {
   return { snapshots: d.snapshots, future: d.future, warnings: d.warnings };
 }
 
-/**
- * Runs `adomap-cli history` for at most TIMEOUT_MS.refresh: instants the app has not cached
- * (always "now") are fetched from the server.
- */
+// Uses the refresh timeout because uncached instants (always "now") are fetched from the server.
 export async function runHistory(bin: string, project: string, req: HistoryRequest): Promise<HistoryResult> {
   const stopped = 'The server did not answer the history request in time; try again later.';
   return checkHistory(

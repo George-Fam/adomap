@@ -1,4 +1,3 @@
-// Core project tools: summary, rollup, waves, dependency chain, search, item detail, CSV export.
 import { z } from 'zod';
 import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { toCsv, tableToCsvTable } from '../../src/domain/export/csv';
@@ -46,7 +45,6 @@ import {
 import { ToolError } from './cli';
 import { brief, capped, cardOf, columnName, lineage, ref, type Context } from './context';
 
-/** get_waves' limit: unit and amount; cap_limit is needed with a unit. */
 function capArgs(args: { cap_unit?: WaveCapUnit; cap_limit?: number }): { unit: WaveCapUnit; capLimit: number } {
   const unit: WaveCapUnit = args.cap_unit ?? 'none';
   if (unit !== 'none' && args.cap_limit === undefined) throw new ToolError('cap_limit is needed with cap_unit.');
@@ -59,11 +57,6 @@ function forecastOut(f: Forecast | null): object | null {
   );
 }
 
-/**
- * The Rollup view's forecast of `work`: for the whole project with its teams (`forecastTeams`), each
- * team at its own pace on its own sprints, with dates (`teamsForecast`); else the average over the
- * snapshot's sprints.
- */
 function rollupForecastOut(ctx: Context, work: readonly WorkItem[]): object | null {
   const teams = forecastTeams(ctx.doc.snapshot);
   if (!teams) return forecastOut(forecast(work, ctx.model.columns, ctx.asOf));
@@ -105,7 +98,7 @@ function summaryOut(ctx: Context, s: Summary): object {
   };
 }
 
-/** Rollup of one item as the Rollup view shows a card: progress of what is below it, flags of it and below. */
+// Progress counts descendants (or the item itself if a leaf), while flags include the item and its descendants.
 function rollupOf(ctx: Context, it: WorkItem): { summary: Summary; work: WorkItem[] } {
   const desc = descendantsOf(it.id, ctx.kids);
   const work = desc.length > 0 ? desc : [it];

@@ -1,6 +1,4 @@
-// adomap-mcp: a read-only MCP server on stdio. Every answer comes from `adomap-cli snapshot`, and
-// for the pace tools `adomap-cli history`.
-// stdout carries the MCP protocol only; diagnostics go to stderr.
+// stdout carries the MCP protocol only; diagnostics must go to stderr.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';

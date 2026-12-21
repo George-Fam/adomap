@@ -1,6 +1,3 @@
-// The MCP tools: compact, read-only answers computed by the page's own models (src/domain/,
-// src/views/*/model.ts). Each tool reads one `adomap-cli snapshot` and returns plain JSON; the pace
-// tools also read the history (`adomap-cli history`) the Pace panel's charts read.
 import type { PaceContext } from '../../src/views/sprint/pace/types';
 import { NO_HISTORY, levelOptions, parseToolArgs, sourceArgs, type Args, type Tool, type ToolEnv } from './args';
 import type { SnapshotDoc } from './cli';
@@ -46,7 +43,6 @@ export const TOOLS: readonly Tool[] = [
   exportTable,
 ];
 
-/** Runs a tool on a snapshot. Adds where the data comes from to every answer. */
 export async function runTool(tool: Tool, doc: SnapshotDoc, args: Args, env: ToolEnv = NO_HISTORY): Promise<object> {
   const parsed = parseToolArgs(tool, args);
   const ctx = buildContext(doc, levelOptions(doc.profile, parsed));
@@ -62,17 +58,12 @@ export async function runTool(tool: Tool, doc: SnapshotDoc, args: Args, env: Too
   };
 }
 
-/** A PNG image as an MCP content item. */
 export interface ImageContent {
   type: 'image';
   data: string;
   mimeType: 'image/png';
 }
 
-/**
- * The images of a pace tool's charts when `image` is true, drawn by the Pace panel's own chart code
- * with the same data (`env.history` answers each request once per call). None for other tools.
- */
 export async function toolImages(tool: Tool, doc: SnapshotDoc, args: Args, env: ToolEnv): Promise<ImageContent[]> {
   if (!tool.charts && !tool.image) return [];
   const parsed = parseToolArgs(tool, args);
@@ -92,8 +83,7 @@ export async function toolImages(tool: Tool, doc: SnapshotDoc, args: Args, env: 
   const { charts, input, workingOnly, overlays } = tool.charts(ctx, parsed);
   const sprint = input.model.columns[input.sprint]?.name ?? '';
   const pace: PaceContext = {
-    // The whole project's teams, as the page's view has them (`src/views/context.ts`): the forecast and
-    // velocity charts then run each team at its own pace, as the JSON answer and the hub do.
+    // Pass forecastTeams and team as in src/views/context.ts so rendered charts match the JSON and app hub.
     view: { ...ctx, profile: input.profile, calendar: input.calendar, forecastTeams: input.teams, team: input.team },
     sprint: input.sprint,
     usePoints: input.usePoints,

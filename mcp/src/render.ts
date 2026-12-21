@@ -1,8 +1,4 @@
-// Chart images: the Pace panel's own chart code (src/views/sprint/pace/), run without a browser.
-// A chart (`chart.image`) loads its data, then renders to a string (react-dom/server) that
-// linkedom parses for the layout below. The SVG gets the app's CSS
-// (src/styles/) inlined with the theme's colours, since resvg reads no CSS variable; resvg (in
-// WebAssembly, so no native binary) turns it into a PNG with the bundled Noto Sans as its only font.
+// resvg does not evaluate CSS variables, so chart styles are inlined with resolved theme colours before rasterising with resvg-wasm (no native binary).
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -19,18 +15,13 @@ import type { PaceChart, PaceContext } from '../../src/views/sprint/pace/types';
 
 export type Theme = 'light' | 'dark';
 
-/** Width of an image in px: default, and the range a request is clamped to. */
 export const WIDTH = { default: 900, min: 480, max: 1600 } as const;
 
 const FONT = 'Noto Sans';
-/** `font-size` of the root element (index.css), the size of a `rem`. */
+// Must match the root font-size in src/styles/index.css.
 const REM = 14;
 export const PAD = 16;
 
-// ---------------------------------------------------------------------------------------------
-// The theme's colours and the chart CSS, read from the app's own sheets.
-
-/** The custom properties declared in the first block of `css` whose selector is `selector`. */
 function declarations(css: string, selector: string): Map<string, string> {
   const at = css.indexOf(`${selector} {`);
   const out = new Map<string, string>();
@@ -40,21 +31,17 @@ function declarations(css: string, selector: string): Map<string, string> {
   return out;
 }
 
-/** The app's colour variables of `theme`: index.css's `:root`, and its dark overrides. */
 export function palette(theme: Theme): Map<string, string> {
   const light = declarations(indexCss, ':root');
   if (theme === 'light') return light;
   return new Map([...light, ...declarations(indexCss, ":root[data-theme='dark']")]);
 }
 
-/** A size token of index.css (`--fs-caption: 12px`), in px; the same in both themes. */
 function sizeToken(name: string, fallback: number): number {
   const v = Number.parseFloat(palette('light').get(name) ?? '');
   return Number.isFinite(v) ? v : fallback;
 }
-/** The caption size: chart labels, ticks and legends. */
 const CAPTION = sizeToken('--fs-caption', 12);
-/** The chip's corner radius (a verdict's label). */
 const RADIUS = sizeToken('--radius', 6);
 
 interface Rule {
@@ -64,10 +51,8 @@ interface Rule {
   decls: [string, string][];
 }
 
-/** The style rules of `css`, without `@media` blocks and selectors with a pseudo-class (hover, focus...). */
 function parseRules(css: string, base: number): Rule[] {
   let text = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  // Drop each @-block with its nested rules.
   for (let at = text.indexOf('@'); at >= 0; at = text.indexOf('@')) {
     let i = text.indexOf('{', at);
     let depth = 0;
@@ -95,10 +80,10 @@ function parseRules(css: string, base: number): Rule[] {
   return rules;
 }
 
-// index.css first: the shared chip (a verdict's label) and the colour each state gives it.
+// index.css must come first so component sheets override base chip and theme rules.
 const RULES = [indexCss, chartCss, burndownCss, sprintCss].flatMap((css, i) => parseRules(css, i * 10_000));
 
-/** The SVG properties resvg reads that the chart CSS sets; the others (cursor, transition...) are dropped. */
+// Only SVG properties resvg supports; HTML/interaction properties (cursor, transition, etc.) are dropped.
 const PROPS = new Set([
   'fill',
   'fill-opacity',
@@ -124,10 +109,6 @@ function rgb(hex: string): [number, number, number] | null {
 
 const hex2 = (n: number): string => Math.round(n).toString(16).padStart(2, '0');
 
-/**
- * A CSS value with the theme's variables (with or without a fallback), `color-mix(… transparent)`,
- * `color-mix` of two colours and `rem` resolved.
- */
 export function resolve(value: string, pal: ReadonlyMap<string, string>): string {
   let v = value;
   // Innermost first: `var(--a, var(--b))` resolves `--b`, then `--a` with it as the fallback.
@@ -156,7 +137,6 @@ export function resolve(value: string, pal: ReadonlyMap<string, string>): string
   return v.replace(/([\d.]+)rem\b/g, (_, n: string) => `${Number(n) * REM}px`);
 }
 
-/** `prop: value;` pairs of a style attribute. */
 function styleOf(el: Element): Map<string, string> {
   const out = new Map<string, string>();
   for (const part of (el.getAttribute('style') ?? '').split(';')) {
@@ -166,10 +146,6 @@ function styleOf(el: Element): Map<string, string> {
   return out;
 }
 
-/**
- * The value of each property as a browser would cascade it on `el`: presentation attribute, then
- * the matching CSS rules by specificity and order, then the element's style attribute.
- */
 function cascade(el: Element, pal: ReadonlyMap<string, string>, props: ReadonlySet<string>): Map<string, string> {
   const out = new Map<string, string>();
   for (const p of props) {
@@ -179,7 +155,6 @@ function cascade(el: Element, pal: ReadonlyMap<string, string>, props: ReadonlyS
   const matched = RULES.filter((r) => el.matches(r.selector)).sort(
     (a, b) => a.specificity - b.specificity || a.order - b.order,
   );
-  // The custom properties the element's own rules set (a chip's `--chip`), over the theme's.
   const vars = new Map(pal);
   for (const r of matched) {
     for (const [p, v] of r.decls) {
@@ -192,7 +167,6 @@ function cascade(el: Element, pal: ReadonlyMap<string, string>, props: ReadonlyS
   return out;
 }
 
-/** Replaces classes and variables in `svg`'s subtree by resolved style attributes; drops what only a page uses. */
 function inline(svg: Element, pal: ReadonlyMap<string, string>): void {
   for (const el of [svg, ...svg.querySelectorAll('*')]) {
     const style = cascade(el, pal, PROPS);
@@ -202,17 +176,13 @@ function inline(svg: Element, pal: ReadonlyMap<string, string>): void {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
-// The image around the chart: title, notes, legend.
-
 export const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/** About how wide `text` is in Noto Sans at `size` px (its average Latin advance), for layout only. */
+// Average Latin glyph advance in Noto Sans; linkedom has no text measurement.
 export const textWidth = (text: string, size: number, bold = false): number =>
   text.length * size * (bold ? 0.57 : 0.55);
 
-/** `text` broken into lines of at most `width` px. */
 function wrap(text: string, size: number, width: number): string[] {
   const lines: string[] = [];
   let line = '';
@@ -229,14 +199,9 @@ function wrap(text: string, size: number, width: number): string[] {
 
 interface Paragraph {
   text: string;
-  /** A verdict's label, drawn as a chip before the text. */
   pill?: { label: string; color: string; fg: string };
 }
 
-/**
- * A chart's paragraphs (notes, the forecast's sentence, the critical path's verdict) before and
- * after its plot.
- */
 function paragraphs(host: Element, pal: ReadonlyMap<string, string>): { before: Paragraph[]; after: Paragraph[] } {
   const before: Paragraph[] = [];
   const after: Paragraph[] = [];
@@ -260,7 +225,6 @@ interface Legend {
   label: string;
   color: string;
   kind: string;
-  /** A legend in rows: the row it is in, and the row's name ("Overlays:") on its first entry. */
   row: number;
   group?: string;
 }
@@ -332,7 +296,6 @@ export function svgDocument(
   return { svg, width, height };
 }
 
-/** The x offset of `el`'s coordinates in its SVG: the sum of its ancestors' `translate`s. */
 function offsetX(el: Element, svg: Element): number {
   let x = 0;
   for (let p = el.parentElement; p && p !== svg; p = p.parentElement) {
@@ -341,10 +304,7 @@ function offsetX(el: Element, svg: Element): number {
   return x;
 }
 
-/**
- * How far the plot's labels reach past the left and right edges of its SVG (in a page, they show
- * in the container's padding: the SVG lets them overflow), from their estimated widths.
- */
+// In the browser labels overflow the SVG into container padding; resvg clips them, so we measure overflow to shift the plot.
 function overflow(host: Element): { left: number; right: number } {
   const svg = host.querySelector('svg.chart-svg');
   if (!svg) return { left: 0, right: 0 };
@@ -362,7 +322,6 @@ function overflow(host: Element): { left: number; right: number } {
   return { left: Math.ceil(left), right: Math.ceil(right) };
 }
 
-/** The image: title and subtitle, paragraphs before, legend, the plot (`shift` px right), paragraphs after. */
 function compose(
   host: Element,
   title: string,
@@ -437,12 +396,9 @@ function compose(
   return svgDocument(parts, width, y, pal);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Running the chart code, and the PNG.
-
 const here = dirname(fileURLToPath(import.meta.url));
 
-/** resvg's WebAssembly: next to the bundle (dist/), else (tests) in node_modules. */
+// Bundled builds place resvg.wasm next to dist/; tests load it from node_modules.
 async function wasm(): Promise<Buffer> {
   try {
     return await readFile(join(here, 'resvg.wasm'));
@@ -452,7 +408,6 @@ async function wasm(): Promise<Buffer> {
 }
 
 let ready: Promise<Uint8Array[]> | null = null;
-/** Loads resvg and the fonts once. */
 function init(): Promise<Uint8Array[]> {
   ready ??= (async () => {
     await initWasm(await wasm());
@@ -466,13 +421,9 @@ function init(): Promise<Uint8Array[]> {
 
 export interface ChartJob {
   chart: PaceChart;
-  /** The chart's context, as the Sprint view would give it (its history answers already loaded or loading). */
   ctx: PaceContext;
-  /** The burndown's "Working days only". */
   workingOnly: boolean;
-  /** The burndown's overlays drawn (none by default, as in the app). */
   overlays?: readonly Overlay[];
-  /** Under the title: project and sprint. */
   subtitle: string;
 }
 
@@ -488,10 +439,6 @@ export interface Png {
   height: number;
 }
 
-/**
- * A chart: its data loaded once, then rendered to a string for each width asked (no DOM, no
- * waiting), parsed back into a tree the layout reads.
- */
 async function drawChart(job: ChartJob, width: number, theme: Theme): Promise<Composed> {
   const { document } = parseHTML('<!doctype html><html><body></body></html>');
   const at = await job.chart.image({
@@ -505,7 +452,6 @@ async function drawChart(job: ChartJob, width: number, theme: Theme): Promise<Co
     return el;
   };
   const full = width - 2 * PAD;
-  // Labels past the plot's edges (a long axis unit): render again narrower, moved right.
   let drawn = host(full);
   const over = overflow(drawn);
   if (over.left + over.right > 0) drawn = host(full - over.left - over.right);
@@ -520,7 +466,6 @@ async function toSvgs(jobs: readonly RenderJob[], width: number, theme: Theme): 
   return out;
 }
 
-/** PNG images of the charts, `width` px wide (clamped to WIDTH), in `theme`. One render at a time. */
 export function renderCharts(jobs: readonly RenderJob[], width: number, theme: Theme): Promise<Png[]> {
   const w = Math.round(Math.min(WIDTH.max, Math.max(WIDTH.min, width)));
   const run = queue.then(async () => {

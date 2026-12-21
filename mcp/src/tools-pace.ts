@@ -1,5 +1,3 @@
-// The pace tools: the numbers of the Sprint view's Pace panel, from the same calculations
-// (src/domain/pace/), with no filter (every card counts).
 import { z } from 'zod';
 import { burndownDays, burndownPlan, burndownSeries, burndownTotal } from '../../src/domain/pace/burndown';
 import { criticalPath } from '../../src/domain/pace/criticalPath';
@@ -71,7 +69,6 @@ const PACE_NOTE =
 const WORKING_DAYS_NOTE =
   'Working days only changes nothing here: no team calendar, or no non-working day in the sprint.';
 
-/** The pace calculations' input for a sprint: the Sprint view with no filter. */
 function paceOf(ctx: Context, sprint: number): PaceInput {
   const { model, links, asOf, doc } = ctx;
   return {
@@ -83,16 +80,11 @@ function paceOf(ctx: Context, sprint: number): PaceInput {
     sprint,
     usePoints: doc.profile.fields.points !== null,
     visible: () => true,
-    // The whole project's teams (absent from a team's snapshot): the forecast runs each at its own pace.
     teams: forecastTeams(doc.snapshot) ?? undefined,
     team: snapshotTeam(doc.snapshot),
   };
 }
 
-/**
- * The Pace panel's note when the card level has no story points and another level has: the points
- * tools answer it instead of zeros, naming the `card_level` to ask with. Null otherwise.
- */
 function pointsOff(ctx: Context): string | null {
   const at = pointsLevel(ctx.doc.profile, ctx.model, ctx.byId.values());
   // Points below the cards: the points tools count there (`pointsArg`).
@@ -100,14 +92,12 @@ function pointsOff(ctx: Context): string | null {
   return `${at.note} Ask with card_level "${ctx.doc.profile.levels[at.level]?.name ?? ''}".`;
 }
 
-/** The sprint asked for (or the default), as the pace input; a ToolError without iterations. */
 function paceArg(ctx: Context, sprint?: string): PaceInput {
   const chosen = pickSprint(ctx, sprint);
   if (chosen === null) throw new ToolError(NO_ITERATIONS);
   return paceOf(ctx, chosen);
 }
 
-/** `paceArg` for the tools that count story points: on the level below the cards that carries them (`pointedInput`). */
 function pointsArg(ctx: Context, sprint?: string): PaceInput {
   return pointedInput(paceArg(ctx, sprint), ctx.byId.values());
 }
@@ -116,7 +106,6 @@ function sprintOf(input: PaceInput): object | null {
   return sprintOut(input.model.columns[input.sprint]);
 }
 
-/** The usual sprint of `get_sprint_burndown`: per point of the sprint, the band in shares and in its points. */
 function usualOut(
   usual: Usual,
   points: readonly { x: number; label: string; day: Date | null }[],
@@ -155,7 +144,6 @@ function usualOut(
   };
 }
 
-/** A forecast outcome: sprint number, name, last day, and whether extrapolated. */
 function forecastOutcome(
   future: readonly { name: string; end: number; extrapolated: boolean }[],
   k: number | null,
@@ -166,7 +154,6 @@ function forecastOutcome(
     : { after_sprints: k, sprint: f.name, ends: localDay(lastDay(f.end)), extrapolated: f.extrapolated };
 }
 
-/** The work item a forecast is asked for (`item`), or undefined for the whole backlog; a ToolError if unknown. */
 function forecastScope(ctx: Context, item?: number): ItemScope | undefined {
   if (item === undefined) return undefined;
   const it = findItem(ctx, item);
@@ -216,7 +203,6 @@ export const getSprintBurndown = defineTool({
     const counts = countsIn(input);
     const points = burndownSeries(plan, history.snapshots, input.profile, counts, days);
     const start = points[0] ? burndownTotal(points[0]) : 0;
-    // The usual sprint: each finished sprint's own burndown request, as the chart sends them.
     const sources = usualPlan(input);
     const past = await Promise.all(
       sources.map((src) =>
@@ -428,8 +414,7 @@ export const getVelocity = defineTool({
     const off = input.usePoints ? pointsOff(ctx) : null;
     if (off) return { selected_sprint: input.model.columns[input.sprint]?.name ?? null, note: off, summary: off };
     const unit = input.usePoints ? 'points' : 'items';
-    // The whole project with its teams, as the chart: all teams on the default team's sprints first,
-    // then each team on its own sprints. The project's iterations in one list would mix the teams' sprints.
+    // Multi-team snapshots split velocity by team because mixing all project iterations in one list conflates different teams' sprints.
     const teams = teamVelocities(input, last);
     if (teams && teams.length > 0) {
       const all = allTeamsVelocity(input, teams, last);

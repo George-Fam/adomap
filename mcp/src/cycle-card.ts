@@ -1,5 +1,4 @@
-// The image of `get_cycle_time`: a summary card, rendered directly to SVG from its data.
-// The app shows no cycle time view; this card exists for the MCP server's image only.
+// The app has no cycle time view, so this card is rendered directly to SVG for MCP images only.
 import {
   CYCLE_WINDOW,
   OUTLIERS_LEAD,
@@ -28,7 +27,6 @@ interface CardLine {
   muted?: boolean;
 }
 
-/** " 2 finished items without usable dates left out.", or '' for none. */
 function skipped(n: number): string {
   return n === 0 ? '' : ` ${plural(n, 'finished item')} without usable dates left out.`;
 }
@@ -95,7 +93,6 @@ export function cycleCardSvg(input: PaceInput, subtitle: string, width: number, 
   for (const cardLine of buildLines(input, accent, muted)) {
     const size = cardLine.muted ? 11 : 12;
     const big = 22;
-    // Words with their run's look, wrapped greedily.
     // The bundled font is cut down to Latin characters: no arrow ("9 → 6").
     const words = cardLine.runs.flatMap((r) =>
       r.text
