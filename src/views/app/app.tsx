@@ -5,6 +5,7 @@ import '../../styles/app.css';
 import '../../styles/fluent.css';
 import { useFluentTheme, useThemeVariables } from '../shared/theme';
 import { ShellRoot } from '../shell/root';
+import { AppOutlets } from './outlet';
 import { HostContext } from './hooks';
 import type { AppHost } from './host';
 
@@ -19,11 +20,12 @@ export function AppProviders({ host, children }: { host: AppHost; children: Reac
   );
 }
 
-/** The page: the shell (header, banners, workspace). */
+/** The page: the shell (header, banners, workspace) and the dialogs opened imperatively (`mountInApp`). */
 export function App({ host }: { host: AppHost }) {
   return (
     <AppProviders host={host}>
       <ShellRoot />
+      <AppOutlets />
     </AppProviders>
   );
 }

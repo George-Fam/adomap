@@ -32,6 +32,7 @@ import { ProjectSwitcher, switcherShown } from '../projects/switcher';
 import { openSettings } from '../settings/settingsDialog';
 import { EmptyState } from '../shared/ui';
 import { isDialogOpen } from '../app/dialogs';
+import { useAppSlotsOpen } from '../app/outlet';
 import { useAppState, useHost } from '../app/hooks';
 import type { AppHost as ShellOptions, HostMode } from '../app/host';
 import { Fetched } from './fetched';
@@ -217,7 +218,7 @@ export function Shell() {
   else if (!snap.data) empty = 'No data yet. Press Refresh.';
 
   // While a dialog is open it shows the error itself.
-  const dialogOpen = isDialogOpen();
+  const dialogOpen = useAppSlotsOpen() || isDialogOpen();
   const error = st.error && !dialogOpen ? st.error : null;
   const entra = signsInWithEntra(snap);
   const extra = error ? hint(error, desktop ? 'desktop' : 'extension', entra) : '';
