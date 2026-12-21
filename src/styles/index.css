@@ -165,12 +165,19 @@ body {
 }
 .bar-actions {
   margin-left: auto;
-  display: flex;
-  gap: 0.4rem;
+}
+/* The refresh's progress bar, under the header; the space is kept so nothing moves. */
+.bar-progress {
+  height: 2px;
 }
 .banners {
   display: flex;
   flex-direction: column;
+  gap: 4px;
+  padding: 0 0.75rem;
+}
+.banners:has(.fui-MessageBar) {
+  padding-block: 4px;
 }
 /* Severity is a soft tint of the whole banner: the left stripe means a work item type only. */
 .banner {
@@ -186,16 +193,6 @@ body {
 }
 .banner.info {
   color: var(--muted);
-}
-.banner-close {
-  float: right;
-  border: 0;
-  background: none;
-  padding: 0 0.25rem;
-  color: inherit;
-  font-size: 1.1em;
-  line-height: 1;
-  cursor: pointer;
 }
 .empty {
   margin: 1rem 0.75rem;
