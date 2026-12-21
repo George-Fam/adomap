@@ -27,8 +27,8 @@ import { createRedetectMemory } from '../../state/projectPrefs';
 import type { AppState, Store } from '../../state/store';
 import { openProfile, type ProfileOptions } from '../profile/profileView';
 import { openProjects } from '../projects/projectsDialog';
-import { scopeSwitch } from '../projects/scope';
-import { projectSwitcher, type Picker } from '../projects/switcher';
+import { ScopeSwitch, type ScopeHandle } from '../projects/scope';
+import { ProjectSwitcher, switcherShown } from '../projects/switcher';
 import { openSettings } from '../settings/settingsDialog';
 import { EmptyState } from '../shared/ui';
 import { isDialogOpen } from '../app/dialogs';
@@ -155,26 +155,6 @@ function RedetectBanner({ st, options }: { st: AppState; options: ShellOptions }
   );
 }
 
-/** Transition only: an imperative toolbar picker, made once, shown the store's state on every change. */
-function LegacyPicker({ make, state }: { make: () => Picker; state: AppState }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const picker = useRef<Picker | null>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const made = make();
-    picker.current = made;
-    el.replaceChildren(made.el);
-    return () => {
-      picker.current = null;
-      el.replaceChildren();
-    };
-    // Made once.
-  }, []);
-  useEffect(() => picker.current?.update(state), [state]);
-  return <span ref={ref} className="legacy-island" />;
-}
-
 /** The data the workspace draws. */
 interface WorkspaceInput {
   snapshot: NonNullable<AppSnapshot['data']>;
@@ -201,7 +181,7 @@ export function Shell() {
   const { store } = options;
   const desktop = (options.mode ?? 'desktop') === 'desktop';
   const st = useAppState();
-  const scope = useRef<{ forgetTeams(): void } | null>(null);
+  const scope = useRef<ScopeHandle>(null);
 
   /** After the Projects dialog made another project active: fetch it if it can be. */
   async function afterSwitch(): Promise<void> {
@@ -305,20 +285,13 @@ export function Shell() {
             The breadcrumb is in Azure DevOps's page, not in this frame, so the frame keeps a heading for screen readers. */}
         {desktop ? <h1>adomap</h1> : <h1 className="sr-only">{name ? `adomap – ${name}` : 'adomap'}</h1>}
         {/* The switcher names the active project itself. */}
-        <span className="project" hidden={!desktop || (snap?.settings?.projects ?? []).length >= 2}>
+        <span className="project" hidden={!desktop || switcherShown(st)}>
           {name}
         </span>
         {/* Desktop: several projects are tracked, one is shown. The web extension stays on its own. */}
-        {desktop && <LegacyPicker make={() => projectSwitcher(store)} state={st} />}
+        {desktop && <ProjectSwitcher store={store} state={st} />}
         {/* The active project's scope, the whole project or one team (the extension keeps it per user). */}
-        <LegacyPicker
-          make={() => {
-            const made = scopeSwitch(store);
-            scope.current = made;
-            return made;
-          }}
-          state={st}
-        />
+        <ScopeSwitch store={store} state={st} ref={scope} />
         <Fetched fetchedAt={snap?.fetched_at ?? null} cached={options.cacheState?.().cached ?? false} />
         <Toolbar aria-label="Actions" className="bar-actions">
           <ToolbarButton
