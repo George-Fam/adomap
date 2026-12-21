@@ -1,8 +1,8 @@
 /*
- * Native controls and dialogs of the views not on Fluent yet. Fluent controls (any `fui-` class)
- * draw themselves: these rules skip them, at zero specificity.
+ * Native controls of the views not on Fluent yet. Fluent controls (any `fui-` class) draw
+ * themselves: these rules skip them, at zero specificity.
  */
-:where(button, input, select, textarea):where(:not([class*='fui-'])) {
+:where(button, input):where(:not([class*='fui-'])) {
   font: inherit;
   color: var(--fg);
   background-color: var(--bg);
@@ -11,11 +11,12 @@
   padding: 0.25rem 0.5rem;
 }
 /*
- * One height for every button, select and text input, so a row of controls lines up in both hosts.
+ * One height for every button and text input, so a row of controls lines up in both hosts.
  * `:where` keeps it at zero specificity: a button that is a row, a card or a link (any class rule)
- * sets its own `height: auto`. Checkboxes stay native.
+ * sets its own `height: auto`. Checkboxes stay native. Selects and text areas are all Fluent's now:
+ * no rule here reaches them (a select chevron here would paint a second one under Fluent's).
  */
-:where(button, select, input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'])):where(
+:where(button, input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'])):where(
   :not([class*='fui-'])
 ) {
   box-sizing: border-box;
@@ -23,23 +24,6 @@
   padding-block: 0;
   padding-inline: 10px;
   vertical-align: middle;
-}
-/* Drawn by the page, not the toolkit: WebKitGTK and Chromium show the same select. */
-select {
-  appearance: none;
-  -webkit-appearance: none;
-  background-image: var(--chevron);
-  background-repeat: no-repeat;
-  background-position: right 9px center;
-  background-size: 12px 12px;
-  padding-right: 28px;
-  text-overflow: ellipsis;
-}
-select[multiple],
-select[size] {
-  height: auto;
-  background-image: none;
-  padding-right: 10px;
 }
 :where(button):where(:not([class*='fui-'])) {
   cursor: pointer;
