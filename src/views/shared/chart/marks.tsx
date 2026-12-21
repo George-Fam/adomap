@@ -1,5 +1,5 @@
 /** Marks as components: line, area, stacked area, bar, dots and reference lines. Colours are CSS values (`var(--…)`). */
-import type { SVGProps } from 'react';
+import type { ReactNode, SVGProps } from 'react';
 import type { ScaleLinear } from 'd3-scale';
 import { area, curveLinear, curveMonotoneX, curveStepAfter, line, stack } from 'd3-shape';
 import type { Bar } from './layout';
@@ -115,6 +115,59 @@ export function RefLine(props: { y: number; width: number; label?: string; color
       {props.label && (
         <text className="chart-ref-label" x={props.width} y={props.y - 5} textAnchor="end" fill={props.color}>
           {props.label}
+        </text>
+      )}
+    </g>
+  );
+}
+
+/** A round marker on a line or area; `rest` adds a tooltip's props. */
+export function Dot({
+  at,
+  color,
+  r = 3.5,
+  ...rest
+}: { at: Point; color: string; r?: number } & Extra<SVGCircleElement>) {
+  return <circle className="chart-dot" cx={at.x} cy={at.y} r={r} fill={color} {...rest} />;
+}
+
+/**
+ * A vertical rule (now, a forecast outcome) at pixel `x`, the plot's `height` tall, with its label
+ * above the plot when `label` is given; `anchor` aligns the label (default `middle`). `children` go
+ * first in the group (a wider target), `rest` adds a tooltip's props.
+ */
+export function VRule({
+  x,
+  height,
+  color,
+  label,
+  dashed,
+  anchor,
+  children,
+  ...rest
+}: {
+  x: number;
+  height: number;
+  color: string;
+  label?: string;
+  dashed?: boolean;
+  anchor?: 'start' | 'middle' | 'end';
+  children?: ReactNode;
+} & Extra<SVGGElement>) {
+  return (
+    <g className="chart-ref" {...rest}>
+      {children}
+      <line
+        className={dashed === false ? 'chart-ref-line' : 'chart-ref-line chart-dashed'}
+        x1={x}
+        x2={x}
+        y1={0}
+        y2={height}
+        stroke={color}
+      />
+      {label && (
+        <text className="chart-ref-label" x={x} y={-6} textAnchor={anchor ?? 'middle'} fill={color}>
+          {label}
         </text>
       )}
     </g>
