@@ -1,8 +1,5 @@
-//! The HTTP side of the mock: routing, authentication, version checks and response shapes.
-//!
-//! Shapes follow Microsoft's REST reference. Authentication, `api-version` handling, relation
-//! types, backlog levels and identity fields were checked against an Azure DevOps Server 25H2
-//! test VM (issue #15); points still unchecked are marked `UNVERIFIED`.
+//! Auth, `api-version`, relation types, backlog levels and identity fields were checked against
+//! an Azure DevOps Server 25H2 VM; unchecked REST shapes are marked `UNVERIFIED`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
@@ -15,35 +12,27 @@ use serde_json::{json, Map, Value};
 use crate::util::base64_decode;
 use crate::{MockServer, Options, Recorded};
 
-// ---- Scenario (own reading of tools/scenario/README.md; independent of the app) -------------
-
 #[derive(Debug, Deserialize)]
 struct Scenario {
     collection: String,
     project: String,
     team: String,
     process: Process,
-    /// Projects without work items, for the project list. Optional.
     #[serde(default, rename = "otherProjects")]
     other_projects: Vec<OtherProject>,
-    /// Processes of `other_projects` besides `process`. Optional.
     #[serde(default, rename = "otherProcesses")]
     other_processes: Vec<OtherProcess>,
     #[serde(default)]
     iterations: Vec<Iteration>,
-    /// Team settings of the project's teams. Optional: see `Scenario::team_settings`.
     #[serde(default)]
     teams: Vec<TeamSettings>,
     items: Vec<Item>,
     #[serde(default)]
     dependencies: Vec<Dependency>,
-    /// The edit history, in date order (see "History" in tools/scenario/README.md). Optional.
     #[serde(default)]
     revisions: Vec<Revision>,
 }
 
-/// One revision: the values it set (`state`, `points`, `iteration`, `parent`, `blockedReason`,
-/// `assignee`; `null` clears one).
 #[derive(Debug, Deserialize)]
 struct Revision {
     item: String,
@@ -56,9 +45,7 @@ struct Revision {
 struct OtherProject {
     name: String,
     team: String,
-    /// `process.name` or the name of one of `otherProcesses`.
     process: String,
-    /// Teams besides the default one.
     #[serde(default, rename = "otherTeams")]
     other_teams: Vec<String>,
 }
@@ -72,7 +59,7 @@ struct OtherProcess {
 #[derive(Debug, Deserialize)]
 struct Process {
     name: String,
-    /// Process template type id the mock serves (the VM server assigns its own). Optional.
+    /// Fixed process template type id served by the mock; the VM server assigns its own.
     #[serde(default)]
     id: String,
     types: Vec<TypeDef>,
@@ -111,7 +98,6 @@ struct Backlog {
     rank: i64,
     types: Vec<String>,
     category: String,
-    /// Default type; absent: the first of `types`.
     #[serde(default)]
     default: Option<String>,
 }
@@ -129,7 +115,6 @@ struct FieldDef {
     name: String,
     #[serde(rename = "type")]
     kind: String,
-    /// The type names that have the field; `None`: every type.
     #[serde(default)]
     types: Option<Vec<String>>,
 }
@@ -161,13 +146,10 @@ struct Iteration {
 #[derive(Debug, Deserialize)]
 struct TeamSettings {
     name: String,
-    /// Iteration paths, in the order served.
     iterations: Vec<String>,
     areas: Vec<TeamArea>,
-    /// Day names served as `workingDays`. Absent: none served (the app then has no calendar).
     #[serde(default, rename = "workingDays")]
     working_days: Option<Vec<String>>,
-    /// Team days off, served by `teamdaysoff` for their iteration.
     #[serde(default, rename = "daysOff")]
     days_off: Vec<DayOff>,
 }
@@ -175,7 +157,6 @@ struct TeamSettings {
 #[derive(Debug, Deserialize)]
 struct DayOff {
     iteration: String,
-    /// `YYYY-MM-DD`, both ends included.
     start: String,
     end: String,
 }
@@ -188,8 +169,6 @@ struct TeamArea {
 }
 
 impl Scenario {
-    /// (iteration paths, areas) of a team of the project, by name (any case). A team the
-    /// scenario gives no settings has every iteration and the project root with its children.
     fn team_settings(&self, name: &str) -> (Vec<&str>, Vec<TeamArea>) {
         match self
             .teams
@@ -210,7 +189,6 @@ impl Scenario {
         }
     }
 
-    /// An item's area path: its `area`, else the project root.
     fn area_of<'a>(&'a self, it: &'a Item) -> &'a str {
         it.area.as_deref().unwrap_or(&self.project)
     }
@@ -238,7 +216,6 @@ struct Item {
     assignee: Option<String>,
     #[serde(default, rename = "blockedReason")]
     blocked_reason: Option<String>,
-    /// `Yes` or `No`, served in `BLOCKED_FLAG`.
     #[serde(default)]
     blocked: Option<String>,
     #[serde(default, rename = "externalOwner")]
@@ -261,7 +238,6 @@ struct Item {
 struct Dependency {
     predecessor: String,
     successor: String,
-    /// When the link was made; absent: as soon as both items exist.
     #[serde(default)]
     added: Option<String>,
 }
@@ -270,7 +246,6 @@ const AREA_PATH: &str = "System.AreaPath";
 const ITERATION_PATH: &str = "System.IterationPath";
 const STORY_POINTS: &str = "Microsoft.VSTS.Scheduling.StoryPoints";
 const PRIORITY: &str = "Microsoft.VSTS.Common.Priority";
-// Where the scenario's optional item values are stored (see tools/scenario/README.md).
 const BLOCKED_REASON: &str = "Custom.BlockingReason";
 const EXTERNAL_OWNER: &str = "Custom.ExternalOwner";
 const BLOCKED_FLAG: &str = "Microsoft.VSTS.CMMI.Blocked";
@@ -285,39 +260,27 @@ const HIERARCHY_REV: &str = "System.LinkTypes.Hierarchy-Reverse";
 const DEP_FWD: &str = "System.LinkTypes.Dependency-Forward";
 const DEP_REV: &str = "System.LinkTypes.Dependency-Reverse";
 
-/// Everything derived once at start.
 struct Shared {
     sc: Scenario,
     options: Options,
     tls: bool,
-    /// Item ID (index + 1) of the parent, per item index.
     parents: Vec<Option<u32>>,
-    /// (predecessor id, successor id, `added` in Unix seconds); empty with
-    /// `without_dependencies`.
     deps: Vec<(u32, u32, Option<i64>)>,
-    /// Item ID by scenario key.
     ids: BTreeMap<String, u32>,
-    /// Per item index: indices into `sc.revisions`, in date order.
     revisions: Vec<Vec<usize>>,
-    /// Every project of the collection, the scenario's first.
     projects: Vec<MockProject>,
     log: Arc<Mutex<Vec<Recorded>>>,
-    /// Requests answered with a 429 so far (`Options::throttle_first`).
     throttled: std::sync::atomic::AtomicUsize,
 }
 
-/// A project of the collection as the mock serves it.
 struct MockProject {
     id: String,
     name: String,
     process_id: String,
     process_name: String,
-    /// (id, name); the first is the default team.
     teams: Vec<(String, String)>,
 }
 
-/// The scenario's project first (fixed GUIDs), then `otherProjects` with synthetic GUIDs.
-/// Panics on a project naming an unknown process (test tool).
 fn projects(sc: &Scenario) -> Vec<MockProject> {
     let mut out = vec![MockProject {
         id: GUID_PROJECT.into(),
@@ -353,7 +316,6 @@ fn projects(sc: &Scenario) -> Vec<MockProject> {
     out
 }
 
-/// The scenario project's teams: `team` (fixed GUID), then the other teams of `teams`.
 fn scenario_teams(sc: &Scenario) -> Vec<(String, String)> {
     let others = sc.teams.iter().filter(|t| t.name != sc.team);
     let mut out = vec![(GUID_TEAM.to_string(), sc.team.clone())];
@@ -363,7 +325,6 @@ fn scenario_teams(sc: &Scenario) -> Vec<(String, String)> {
     out
 }
 
-/// `00000000-0000-4000-8000-0000000{kind}{n:02}{m:02}`: fixed, distinct and obviously fake.
 fn synthetic_guid(kind: usize, n: usize, m: usize) -> String {
     format!("00000000-0000-4000-8000-0000000{kind}{n:02}{m:02}")
 }
@@ -374,9 +335,6 @@ fn now_secs() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Moves every date of the scenario (item dates, iteration start and finish) by the same whole
-/// number of days, so that the newest `changedDate` falls on `now` or less than a day before it.
-/// Without any `changedDate` nothing moves. The scenario text itself stays as written.
 fn shift_dates(sc: &mut Scenario, now: i64) {
     let Some(anchor) = sc
         .items
@@ -483,8 +441,6 @@ pub async fn start(scenario: &str, options: Options, port: u16) -> MockServer {
     }
 }
 
-// ---- Request handling -------------------------------------------------------------------------
-
 fn respond(status: StatusCode, body: Value) -> Response<Body> {
     Response::builder()
         .status(status)
@@ -493,7 +449,7 @@ fn respond(status: StatusCode, body: Value) -> Response<Body> {
         .unwrap()
 }
 
-/// UNVERIFIED: error body modelled on the usual `{ message, typeKey, errorCode }` envelope.
+// UNVERIFIED: error body modelled on the usual `{ message, typeKey, errorCode }` envelope.
 fn error(status: StatusCode, type_key: &str, message: &str) -> Response<Body> {
     respond(
         status,
@@ -504,8 +460,7 @@ fn error(status: StatusCode, type_key: &str, message: &str) -> Response<Body> {
 
 const BOM: &str = "\u{feff}";
 
-/// A missing or wrong credential, as on the 25H2 VM: 401 with one challenge per scheme, and a
-/// body that starts with a UTF-8 BOM: JSON when the client accepts it, else an HTML page.
+// Matches Azure DevOps Server 25H2: 401 with one challenge per scheme and a UTF-8 BOM.
 fn unauthorized(sh: &Shared, req: &Request<Body>) -> Response<Body> {
     let wants_json = req
         .headers()
@@ -580,7 +535,7 @@ fn authorized(req: &Request<Body>, pat: &str) -> bool {
     text.split_once(':').is_some_and(|(_, p)| p == pat)
 }
 
-/// `Authorization: Bearer <token>`, as the web extension sends the host's token.
+/// Mimics the web extension, which authenticates with the host's bearer token.
 fn bearer_authorized(req: &Request<Body>, token: &str) -> bool {
     req.headers()
         .get(header::AUTHORIZATION)
@@ -595,7 +550,6 @@ fn parse_version(v: &str) -> Option<(u32, u32)> {
     Some((major.parse().ok()?, minor.parse().ok()?))
 }
 
-/// The request's `Origin` if it is exactly the one `Options::cors_origin` lists; else `None`.
 fn cors_origin<'a>(sh: &'a Shared, req: &Request<Body>) -> Option<&'a str> {
     let listed = sh.options.cors_origin.as_deref()?;
     let origin = req.headers().get(header::ORIGIN)?.to_str().ok()?;
@@ -611,7 +565,7 @@ fn with_cors(mut res: Response<Body>, origin: &str) -> Response<Body> {
     res
 }
 
-/// Answer to a CORS preflight from the listed origin. It needs no credentials, as in browsers.
+// Browsers send CORS preflights without credentials, so this runs before auth.
 fn preflight(origin: &str) -> Response<Body> {
     let res = Response::builder()
         .status(StatusCode::NO_CONTENT)
@@ -774,7 +728,6 @@ fn route(
     if prefix.len() >= 2 && !prefix[1].eq_ignore_ascii_case(&sc.project) {
         return not_found();
     }
-    // A team of the scenario project; the project route stands for its default team.
     let team = match prefix.get(2) {
         None => sc.team.as_str(),
         Some(t) => match sh.projects[0]
@@ -790,10 +743,8 @@ fn route(
     let list = |v: Vec<Value>| respond(StatusCode::OK, json!({ "count": v.len(), "value": v }));
 
     match (res.as_slice(), is_post) {
-        // Collection-level project resources. `{p}` is the project's name or id.
         (["projects"], false) if prefix.len() == 1 => {
-            // Paging with `$top` and `$skip`, as on 25H2 (which also sends an
-            // `x-ms-continuationtoken` header on a partial page, not served here).
+            // 25H2 also sends `x-ms-continuationtoken` on partial pages, omitted here.
             let num = |k: &str, d: usize| query.get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
             list(
                 sh.projects
@@ -823,7 +774,6 @@ fn route(
                 .types
                 .iter()
                 .map(|t| {
-                    // The scenario fields the type has (`process.fields[].types`).
                     let fields: Vec<Value> = sc
                         .process
                         .fields
@@ -944,7 +894,6 @@ fn route(
                 }
                 json!({ "name": l.name, "referenceName": l.reference_name, "attributes": attributes })
             });
-            // Links to work items in another organization, as Azure DevOps Services lists them.
             let remote = REMOTE_LINKS.iter().map(|(r, n, opposite)| {
                 json!({ "name": n, "referenceName": r, "attributes": {
                     "usage": "workItemLink", "editable": false, "enabled": true,
@@ -975,7 +924,6 @@ fn route(
         ),
         (["wit", "wiql"], true) if prefix.len() >= 2 => wiql(sh, body),
         (["wit", "workitemsbatch"], true) if prefix.len() >= 2 => batch(sh, body, host),
-        // A known resource used with the wrong method.
         (["wit", "wiql" | "workitemsbatch"], false) => error(
             StatusCode::METHOD_NOT_ALLOWED,
             "MethodNotAllowed",
@@ -990,9 +938,8 @@ fn route(
     }
 }
 
-/// (reference name, name, opposite end) of the remote (cross-organization) work item link types
-/// Azure DevOps Services lists with `remote: true`. The reference names are the ones a Services
-/// organization reported; the display names are synthetic. WIQL link queries reject them.
+// Cross-org link types listed by Azure DevOps Services with `remote: true`; WIQL link queries reject them.
+// Reference names are Services identifiers; display names are synthetic.
 const REMOTE_LINKS: [(&str, &str, &str); 2] = [
     (
         "System.LinkTypes.Remote.Dependency-Forward",
@@ -1006,35 +953,28 @@ const REMOTE_LINKS: [(&str, &str, &str); 2] = [
     ),
 ];
 
-/// (reference name, name) of the resource link types the server lists.
 const RESOURCE_LINKS: [(&str, &str); 3] = [
     ("AttachedFile", "Attached File"),
     ("Hyperlink", "Hyperlink"),
     ("ArtifactLink", "Artifact Link"),
 ];
 
-// Synthetic fixed identifiers.
 const GUID_PROJECT: &str = "00000000-0000-4000-8000-000000000001";
 const GUID_TEAM: &str = "00000000-0000-4000-8000-000000000002";
 
 impl Shared {
-    /// A project of the collection by name (any case) or id.
     fn project(&self, name_or_id: &str) -> Option<&MockProject> {
         self.projects.iter().find(|p| {
             p.name.eq_ignore_ascii_case(name_or_id) || p.id.eq_ignore_ascii_case(name_or_id)
         })
     }
 
-    /// The category of `state` for the item type `kind`, if the process knows the pair.
     fn category(&self, kind: &str, state: &str) -> Option<&str> {
         let t = self.sc.process.types.iter().find(|t| t.name == kind)?;
         let s = t.states.iter().find(|s| s.name == state)?;
         Some(s.category.as_str())
     }
 
-    /// The values of item `idx` at `at` (Unix seconds; `None`: now, the item as written), as
-    /// "History" in tools/scenario/README.md says. `None` before its first revision: the item
-    /// does not exist yet. An item without revisions has its values throughout.
     fn item_at(&self, idx: usize, at: Option<i64>) -> Option<ItemValues> {
         let it = &self.sc.items[idx];
         let mut v = ItemValues {
@@ -1096,8 +1036,6 @@ impl Shared {
         seen.then_some(v)
     }
 
-    /// The dependency links (predecessor, successor) at `at` (`None`: now): from their `added`
-    /// date, or as soon as both items exist.
     fn deps_at(&self, at: Option<i64>) -> Vec<(u32, u32)> {
         let exists = |id: u32| self.item_at(id as usize - 1, at).is_some();
         self.deps
@@ -1110,7 +1048,6 @@ impl Shared {
     }
 }
 
-/// An item's values at one instant (`Shared::item_at`).
 struct ItemValues {
     state: String,
     points: Option<f64>,
@@ -1125,8 +1062,7 @@ struct ItemValues {
     closed_date: Option<String>,
 }
 
-/// The instant of an `ASOF '<instant>'` clause (WIQL) or an `asOf` body field, as Unix seconds.
-/// UNVERIFIED: the server's answer to an unreadable instant (here a 400).
+// UNVERIFIED: the server's answer to an unreadable instant (here a 400).
 fn as_of_secs(text: &str) -> Result<i64, Box<Response<Body>>> {
     crate::util::iso_secs(text).ok_or_else(|| {
         Box::new(error(
@@ -1137,7 +1073,6 @@ fn as_of_secs(text: &str) -> Result<i64, Box<Response<Body>>> {
     })
 }
 
-/// `query` without its trailing `ASOF '<instant>'`, and the instant, if it has one.
 fn split_as_of(query: &str) -> (&str, Option<&str>) {
     let lower = query.to_ascii_lowercase();
     let literal = lower
@@ -1151,7 +1086,6 @@ fn split_as_of(query: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// `GET {collection}/_apis/projects/{p}/{rest}`.
 fn project_resource(
     p: &MockProject,
     rest: &[&str],
@@ -1296,9 +1230,6 @@ fn iteration_tree(sc: &Scenario, depth: u32) -> Value {
     render(&root, 0, depth)
 }
 
-// ---- WIQL -------------------------------------------------------------------------------------
-
-/// The types of a `[System.WorkItemType] IN ('A', 'B')` clause, if the query has one.
 fn type_filter(query: &str) -> Option<BTreeSet<String>> {
     let lower = query.to_ascii_lowercase();
     let at = lower.find("[system.workitemtype] in")?;
@@ -1313,8 +1244,7 @@ fn type_filter(query: &str) -> Option<BTreeSet<String>> {
     )
 }
 
-/// `s` split on `sep` (lowercase ASCII, any case in `s`) outside string literals and
-/// parentheses. Bytes are compared, so a non-ASCII character never splits.
+// `sep` must be lowercase ASCII; matching ASCII bytes keeps UTF-8 slice boundaries valid.
 fn split_top<'a>(s: &'a str, sep: &str) -> Vec<&'a str> {
     let lower = s.to_ascii_lowercase().into_bytes();
     let (mut out, mut start, mut depth, mut quoted) = (Vec::new(), 0, 0i32, false);
@@ -1338,7 +1268,6 @@ fn split_top<'a>(s: &'a str, sep: &str) -> Vec<&'a str> {
     out
 }
 
-/// One `[System.AreaPath] UNDER 'x'` or `= 'x'` condition (or the same on the iteration path).
 struct AreaCondition {
     under: bool,
     path: String,
@@ -1351,8 +1280,6 @@ impl AreaCondition {
     }
 }
 
-/// Whether the `(` that starts `term` closes at its very end (outside string literals), so the
-/// parentheses wrap the whole term, unlike `(a) OR (b)`.
 fn wrapped(term: &str) -> bool {
     if !term.starts_with('(') || !term.ends_with(')') {
         return false;
@@ -1374,7 +1301,6 @@ fn wrapped(term: &str) -> bool {
     false
 }
 
-/// One `[System.AreaPath] UNDER 'x'` or `= 'x'` condition, if `c` is one.
 fn area_condition(c: &str, field: &str) -> Option<AreaCondition> {
     let c = c.trim();
     if !c.to_ascii_lowercase().starts_with(field) {
@@ -1393,10 +1319,6 @@ fn area_condition(c: &str, field: &str) -> Option<AreaCondition> {
     })
 }
 
-/// The conditions of the query on the tree path field `path_field` (`System.AreaPath` or
-/// `System.IterationPath`): one list per `AND` term whose `OR`ed conditions are all such
-/// conditions (the shapes the app writes: `[field] UNDER` or `=` one literal), an item passing a
-/// term when it matches any of them. Other terms are left out.
 fn path_filter(query: &str, path_field: &str) -> Vec<Vec<AreaCondition>> {
     let field = format!("[{}]", path_field.to_ascii_lowercase());
     let Some(at) = query.to_ascii_lowercase().find(" where ") else {
@@ -1426,7 +1348,6 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
     else {
         return error(StatusCode::BAD_REQUEST, "BadRequest", "Missing query.");
     };
-    // `ASOF`: the items and values of that instant (README "History").
     let (query, as_of) = split_as_of(&text);
     let at = match as_of.map(as_of_secs).transpose() {
         Ok(at) => at,
@@ -1474,9 +1395,6 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
     }
     let ids: BTreeSet<u32> = selected.iter().map(|i| id(*i)).collect();
     let mut rels = Vec::new();
-    // The link types the query names as '<reference name>' (no name: hierarchy). Only Hierarchy
-    // and Dependency links exist in the data. Naming only the reverse end returns each link
-    // from the other side.
     let named = |r: &str| lower.contains(&format!("'{}'", r.to_ascii_lowercase()));
     let any_named = sh
         .sc
@@ -1531,8 +1449,6 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
     )
 }
 
-// ---- Work item batch --------------------------------------------------------------------------
-
 fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
     let Ok(req) = serde_json::from_slice::<Value>(body) else {
         return error(StatusCode::BAD_REQUEST, "BadRequest", "Invalid JSON body.");
@@ -1552,13 +1468,11 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
         req.get("$expand").and_then(Value::as_str),
         Some(e) if e.eq_ignore_ascii_case("relations") || e.eq_ignore_ascii_case("all")
     );
-    // `fields` limits the returned fields to exactly those.
     let wanted: Option<BTreeSet<String>> = req.get("fields").and_then(Value::as_array).map(|a| {
         a.iter()
             .filter_map(|v| v.as_str().map(str::to_ascii_lowercase))
             .collect()
     });
-    // `asOf`: the values and links of that instant; an item that did not exist yet is omitted.
     let at = match req
         .get("asOf")
         .and_then(Value::as_str)

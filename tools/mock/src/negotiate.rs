@@ -1,19 +1,7 @@
-//! A fake Negotiate server for the client's handshake plumbing (not the server's real
-//! protocol: the tokens are fixed ASCII strings, base64-encoded, and nothing is verified
-//! cryptographically). Dev and test only.
-//!
-//! Exchange, per TCP connection, as IIS runs a two-leg Negotiate/NTLM handshake:
-//! 1. no `Authorization`: `401` with three `WWW-Authenticate` values, NTLM first: `NTLM`,
-//!    `Basic realm="adomap"`, `Negotiate` (the client must still choose Negotiate);
-//! 2. `Negotiate base64(CLIENT_1)`: `401`, `WWW-Authenticate: Negotiate<TAB>base64(SERVER_1), NTLM`
-//!    (two challenges in one value, a tab after the scheme);
-//! 3. `Negotiate base64(CLIENT_2)`: `200` with `WWW-Authenticate: Negotiate base64(final)`
-//!    (the mutual-auth token, `Final::Token`), or a `400` that echoes the client's header and
-//!    the server's challenge (`Final::EchoError`).
-//!
-//! A token that comes on another connection than the previous leg is refused with a bare
-//! `401 Negotiate`, as a connection-bound scheme would be. Every leg is recorded with its
-//! peer address (one per TCP connection) and HTTP version.
+//! Fake Negotiate stub for handshake plumbing only: tokens are fixed ASCII, nothing is verified
+//! cryptographically. Mimics IIS quirks: NTLM listed before Negotiate, two challenges in one
+//! `WWW-Authenticate` value with a tab separator, and connection-bound stages keyed by peer
+//! address so a leg on a new TCP connection is refused.
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -30,24 +18,16 @@ pub const SERVER_1: &str = "fake-server-challenge-1";
 pub const CLIENT_2: &str = "fake-client-token-2";
 pub const SERVER_FINAL: &str = "fake-server-mutual-token";
 
-/// What the last leg answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Final {
-    /// `200` with `WWW-Authenticate: Negotiate base64(token)`.
     Token(String),
-    /// `200` without `WWW-Authenticate`.
     NoToken,
-    /// `400` whose message echoes the client's `Authorization` value, its token and the
-    /// server's last challenge.
     EchoError,
 }
 
-/// One request the stub received.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Leg {
-    /// Client address: the same for every request on one TCP connection.
     pub peer: SocketAddr,
-    /// `HTTP/1.1` or `HTTP/2.0`.
     pub version: String,
     pub method: String,
     pub path_and_query: String,
@@ -55,11 +35,8 @@ pub struct Leg {
     pub body: Vec<u8>,
 }
 
-/// A running stub. Stops when dropped.
 pub struct NegotiateStub {
-    /// e.g. `https://127.0.0.1:41234`.
     pub base_url: String,
-    /// PEM of the generated CA when started with TLS.
     pub ca_pem: Option<String>,
     legs: Arc<Mutex<Vec<Leg>>>,
     task: tokio::task::JoinHandle<()>,
@@ -68,7 +45,6 @@ pub struct NegotiateStub {
 struct State {
     last: Final,
     legs: Arc<Mutex<Vec<Leg>>>,
-    /// Handshake stage per connection: 1 after the bare 401, 2 after the challenge.
     stages: Mutex<HashMap<SocketAddr, u8>>,
 }
 
@@ -164,8 +140,6 @@ async fn handle(state: &State, peer: SocketAddr, req: Request<Body>) -> Response
 }
 
 impl NegotiateStub {
-    /// Starts on `127.0.0.1` with a free port; HTTPS (certificate from a CA generated here,
-    /// HTTP/2 offered by ALPN) when `tls` is set.
     pub async fn start(use_tls: bool, last: Final) -> NegotiateStub {
         let legs = Arc::new(Mutex::new(Vec::new()));
         let state = Arc::new(State {
@@ -188,12 +162,10 @@ impl NegotiateStub {
         }
     }
 
-    /// Every request received so far, in order.
     pub fn legs(&self) -> Vec<Leg> {
         self.legs.lock().unwrap().clone()
     }
 
-    /// `base64(text)`, as the stub encodes tokens.
     pub fn encode(text: &str) -> String {
         base64_encode(text)
     }

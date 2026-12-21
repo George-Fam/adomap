@@ -1,11 +1,9 @@
-//! Smoke tests. A raw HTTP/1.1 client keeps the crate free of extra dependencies.
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use crate::{MockServer, Options, SCENARIO};
 
-/// Returns (status, headers text, body).
 async fn http(
     base: &str,
     method: &str,
@@ -142,7 +140,6 @@ async fn auth_and_version_errors() {
     };
     let m = MockServer::start(SCENARIO, opts).await;
     let path = "/DefaultCollection/_apis/projects/Atlas?api-version=7.1";
-    // 401: one challenge per scheme; a BOM, then HTML, or JSON when the client accepts it.
     let (st, head, body) = http(&m.base_url, "GET", path, &[], None).await;
     assert_eq!(st, 401);
     let head = head.to_ascii_lowercase();
@@ -165,8 +162,6 @@ async fn auth_and_version_errors() {
     let auth = "Authorization: Basic dXNlcjpzZWNyZXQ=";
     let (st, _, body) = http(&m.base_url, "GET", path, &[auth], None).await;
     assert_eq!(st, 200, "{body}");
-    // api-version: none and the latest with -preview are accepted; the latest without it and
-    // anything above it are refused.
     let at = |v: &str| format!("/DefaultCollection/_apis/projects/Atlas{v}");
     for ok in ["", "?api-version=7.2-preview", "?api-version=7.2-preview.1"] {
         let (st, _, body) = http(&m.base_url, "GET", &at(ok), &[auth], None).await;
@@ -188,7 +183,6 @@ async fn bearer_and_cors_are_opt_in() {
     let bearer = "Authorization: Bearer synthetic-bearer";
     let basic = "Authorization: Basic dXNlcjpzZWNyZXQ="; // base64("user:secret")
 
-    // Default: no CORS headers, and a preflight is not answered as one.
     let m = MockServer::start(SCENARIO, Options::default()).await;
     let (_, head, _) = http(&m.base_url, "GET", path, &[listed], None).await;
     assert!(
@@ -205,14 +199,12 @@ async fn bearer_and_cors_are_opt_in() {
         ..Options::default()
     };
     let m = MockServer::start(SCENARIO, opts).await;
-    // Bearer and Basic are both accepted; a wrong Bearer is not.
     for auth in [bearer, basic] {
         let (st, _, body) = http(&m.base_url, "GET", path, &[auth], None).await;
         assert_eq!(st, 200, "{body}");
     }
     let wrong = "Authorization: Bearer other";
     assert_eq!(http(&m.base_url, "GET", path, &[wrong], None).await.0, 401);
-    // The listed origin gets its own origin back, never `*`, and a preflight without credentials.
     let (st, head, _) = http(&m.base_url, "GET", path, &[listed, bearer], None).await;
     assert_eq!(st, 200);
     let head = head.to_ascii_lowercase();
@@ -225,7 +217,6 @@ async fn bearer_and_cors_are_opt_in() {
     assert!(head
         .to_ascii_lowercase()
         .contains("access-control-allow-methods: get, post"));
-    // Any other origin gets no CORS headers, but still `Vary: Origin`.
     let other = "Origin: http://evil.example.net";
     let (_, head, _) = http(&m.base_url, "GET", path, &[other, bearer], None).await;
     let head = head.to_ascii_lowercase();
@@ -235,7 +226,6 @@ async fn bearer_and_cors_are_opt_in() {
         http(&m.base_url, "OPTIONS", path, &[other], None).await.0,
         401
     );
-    // Every request, preflights included, is in the log.
     assert!(m.requests().iter().any(|r| r.method == "OPTIONS"));
 }
 
@@ -263,7 +253,6 @@ async fn tls_handshake_with_and_without_the_ca() {
     let v: Value = serde_json::from_slice(&resp.bytes().await.unwrap()).unwrap();
     assert_eq!(v["name"], "Atlas");
 
-    // A client that does not trust the generated CA must fail the handshake.
     let err = reqwest::Client::new().get(&url).send().await.unwrap_err();
     assert!(err.is_connect(), "{err:?}");
 }
@@ -315,8 +304,6 @@ async fn hierarchy_wiql_field_limited_batch_and_link_pairs() {
         rev["attributes"]["oppositeEndReferenceName"],
         "System.LinkTypes.Hierarchy-Forward"
     );
-    // Five dependency-topology pairs plus one remote pair; Related has no ends; resource links
-    // are listed too.
     let all = v["value"].as_array().unwrap();
     let topology = |t: &str| {
         all.iter()
@@ -329,7 +316,6 @@ async fn hierarchy_wiql_field_limited_batch_and_link_pairs() {
         .filter(|r| r["attributes"]["remote"] == true)
         .collect();
     assert_eq!(remote.len(), 2);
-    // A link query naming a remote link type is refused, naming it.
     let far = remote[0]["referenceName"].as_str().unwrap();
     let q = format!("SELECT [System.Id] FROM WorkItemLinks WHERE [Source].[System.TeamProject] = @project AND [System.Links.LinkType] = '{far}' MODE (MustContain)");
     let (st, _, body) = http(

@@ -1,4 +1,3 @@
-//! Helpers shared by the mock and the Negotiate stub: server startup and base64.
 use std::net::{SocketAddr, TcpListener};
 
 use axum::Router;
@@ -7,9 +6,6 @@ use base64::Engine;
 
 use crate::tls;
 
-/// Binds `127.0.0.1:port` (`0`: any free port) and serves `app` in a task, over HTTPS with a
-/// certificate from a CA generated here (HTTP/2 offered by ALPN) when `use_tls` is set.
-/// Returns the task, the base URL and the CA PEM (TLS only). Panics on failure (test tool).
 pub async fn serve(
     app: Router,
     use_tls: bool,
@@ -47,7 +43,7 @@ pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
     STANDARD.decode(s).ok()
 }
 
-/// Days since 1970-01-01 of a proleptic Gregorian date (Hinnant's algorithm).
+// Hinnant's algorithm: days since 1970-01-01.
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -57,7 +53,6 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// Inverse of `days_from_civil`: (year, month, day).
 fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
@@ -70,7 +65,6 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
-/// The `YYYY-MM-DD` start of an ISO 8601 text as days since the epoch.
 fn iso_days(s: &str) -> Option<i64> {
     let b = s.get(..10)?;
     let (y, m, d) = (b.get(..4)?, b.get(5..7)?, b.get(8..10)?);
@@ -84,8 +78,7 @@ fn iso_days(s: &str) -> Option<i64> {
     ))
 }
 
-/// Seconds since the epoch of `YYYY-MM-DDTHH:MM:SS...` (the time part is read as UTC: a fraction
-/// or zone after it is ignored, so scenario dates must be written in UTC); a bare date counts as midnight.
+// Fractions and timezone offsets are ignored, so scenario dates must be written in UTC.
 pub fn iso_secs(s: &str) -> Option<i64> {
     let days = iso_days(s)?;
     let t = s.get(11..19).unwrap_or("00:00:00");
@@ -98,7 +91,6 @@ pub fn iso_secs(s: &str) -> Option<i64> {
     )
 }
 
-/// `s` with its date moved by `days`; the rest of the text is kept. Unparsable text is unchanged.
 pub fn shift_iso(s: &str, days: i64) -> String {
     let Some(d) = iso_days(s) else {
         return s.to_string();
