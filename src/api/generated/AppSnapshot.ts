@@ -5,35 +5,4 @@ import type { ProfileSummary } from "./ProfileSummary";
 import type { Settings } from "./Settings";
 import type { Snapshot } from "./Snapshot";
 
-export type AppSnapshot = { 
-/**
- * `None` on first launch: the page opens the settings dialog.
- */
-settings: Settings | null, has_token: boolean, 
-/**
- * Process profile of the active project (`settings::resolve_profile`); `None` until one
- * is detected or loaded from a preset and saved.
- */
-profile: Profile | null, 
-/**
- * How `profile` was found. `None` without a profile.
- */
-profile_source: ProfileSource | null, 
-/**
- * Every saved process profile of the collection. In the web extension, a project is
- * counted once its hub has been opened.
- */
-profiles: Array<ProfileSummary>, 
-/**
- * Last data of the active project.
- */
-data: Snapshot | null, 
-/**
- * Unix seconds of the last successful fetch.
- */
-fetched_at: number | null, 
-/**
- * What the user should know about the app's own data, e.g. a failed or partial
- * migration of the previous version's files. Shown until the app restarts.
- */
-warnings: Array<string>, };
+export type AppSnapshot = { settings: Settings | null, has_token: boolean, profile: Profile | null, profile_source: ProfileSource | null, profiles: Array<ProfileSummary>, data: Snapshot | null, fetched_at: number | null, warnings: Array<string>, };

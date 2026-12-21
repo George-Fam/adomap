@@ -35,7 +35,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 
 ## Writing
 
-- Write code, comments, docs and commit messages in English. No em dashes in UI text, docs, comments or commit messages. `AGENTS.md` stays at or under 90 lines.
+- Write code, comments, docs and commit messages in English. No em dashes in UI text, docs, comments or commit messages. `AGENTS.md` stays at or under 90 lines. Comments explain why, only when it adds value: business rules, workarounds and quirks, warnings and constraints, intent of dense regex or maths. No narration, no API docs without a doc generator, no commented-out code.
 - Antigravity writes all documentation, code comments and on-screen (UI) text. Claude does not write them: Claude dictates the decisions and facts, then reviews what Antigravity wrote against the code.
 - Antigravity reviews Claude's code changes. Claude reviews Antigravity's text.
 

@@ -3,24 +3,4 @@ import type { Connection } from "./Connection";
 import type { ProjectEntry } from "./ProjectEntry";
 import type { Theme } from "./Theme";
 
-export type Settings = { 
-/**
- * File format version, `SETTINGS_FORMAT` when written by this build.
- */
-format: number, connection: Connection, projects: Array<ProjectEntry>, 
-/**
- * Id of the project the app shows. `None` when no project is tracked.
- */
-active_project: string | null, 
-/**
- * Default process profile of each process template: template id to profile id.
- */
-process_defaults: { [key in string]: string }, 
-/**
- * The collection default: the profile of a project that nothing else resolves.
- */
-default_profile_id: string | null, theme: Theme, 
-/**
- * Write a metadata-only trace of every request and response (diagnose mode).
- */
-diagnose: boolean, };
+export type Settings = { format: number, connection: Connection, projects: Array<ProjectEntry>, active_project: string | null, process_defaults: { [key in string]: string }, default_profile_id: string | null, theme: Theme, diagnose: boolean, };

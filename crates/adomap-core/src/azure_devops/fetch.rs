@@ -1,37 +1,3 @@
-//! Fetch: WIQL built from the profile, the team and the project overlay (level types and
-//! dependency types, hidden types of both excluded, then the area condition and the overlay's
-//! `wiql_filter`), then `workitemsbatch` by 200 with relations, then the iterations. Mapping to
-//! `WorkItem` uses only the profile's field and link names.
-//!
-//! Scope: an empty `target.team` is the whole project, as before teams were read: no team
-//! request, the project's iteration tree, no area condition but the overlay's. A named team
-//! scopes the fetch to its area paths (`work/teamsettings/teamfieldvalues`) and its sprints
-//! (`work/teamsettings/iterations`, the columns). The overlay's area path, when set, replaces
-//! the team's area paths (it is the more specific choice); the team's sprints still apply.
-//! The parents of the team's items that sit outside its areas are fetched too, by id, up the
-//! profile's levels, as context (Azure DevOps boards' "show parents").
-//!
-//! When a team settings request is refused or missing (older server, no permission, unknown
-//! team, a team without a backlog iteration), that part falls back to the project scope and
-//! `Snapshot.warnings` says so. A team without sprints also gets the project's iterations.
-//!
-//! Calendar (`Snapshot.calendar`): the team's working days (`work/teamsettings`) and the team
-//! days off of its sprints (`work/teamsettings/iterations/{id}/teamdaysoff`, at most
-//! `MAX_DAYS_OFF_SPRINTS` sprints around the current one). The whole project reads the working
-//! days of the project's default team (the same request without a team segment) and no days
-//! off: its columns are the project's iterations, not a team's sprints. Nothing is assumed: no
-//! working days from the server (refused, absent or unknown values) is no calendar, and every
-//! day counts. A refusal is a warning, like the other team settings.
-//!
-//! Forecast teams (`Snapshot::default_team`, `Snapshot::forecast_teams`), whole project only: the
-//! project's teams and its default team (`projects/{id}/teams`, `projects/{id}`), then for each
-//! team its area paths and one ids-only WIQL query (membership as a lane's) and its sprints. The
-//! forecasts run each team at its own pace with them. Any refusal leaves the team without members
-//! or sprints, with one warning; no team list or no default team is no forecast teams.
-//!
-//! The batch asks for relations, so it cannot also list `fields` (see `wire::BatchRequest`):
-//! the server returns every field, and optional values are read only when the profile names
-//! their field. An absent or wrongly typed optional value becomes `None`, never an error.
 use std::collections::{HashMap, HashSet};
 
 use futures_util::stream::{self, StreamExt};
@@ -59,30 +25,16 @@ const ITERATION_DEPTH: &str = "10";
 const TEAM_SETTINGS: &str = "work/teamsettings";
 const TEAM_ITERATIONS: &str = "work/teamsettings/iterations";
 const TEAM_FIELD_VALUES: &str = "work/teamsettings/teamfieldvalues";
-/// Named in errors for every sprint's `work/teamsettings/iterations/{id}/teamdaysoff`.
 const TEAM_DAYS_OFF: &str = "work/teamsettings/iterations/teamdaysoff";
-/// Most sprints whose team days off are read on a refresh (one request each): about a year of
-/// two-week sprints, ending a few sprints after the current one.
+/// Cap on sprints queried for team days off (~1 year of two-week sprints, one request each).
 const MAX_DAYS_OFF_SPRINTS: usize = 26;
 /// Future sprints kept in that window after the current one.
 const DAYS_OFF_FUTURE: usize = 4;
-/// Team days off requests at once.
 const DAYS_OFF_CONCURRENCY: usize = 4;
-/// Forecast teams read at once (each: area paths, a WIQL query, sprints).
 const FORECAST_TEAMS_CONCURRENCY: usize = 4;
 
-/// The primary team's fetch (`target.team`, or the whole project) plus one lane per lane team
-/// (`target.lane_teams`), in one refresh. For each named team: its area paths
-/// (`teamfieldvalues`) and one ids-only WIQL query; then the union of the ids is fetched once
-/// through `workitemsbatch`, the parents outside the teams' areas once, and each team's sprints.
-/// Membership (`WorkItem::teams`) is "the team's query returned the id", the server's own rule.
-/// The calendar is read for the primary team only. Without lane teams this is the one-team
-/// fetch, request for request.
-///
-/// A lane team takes the overlay's hidden types and states and its WIQL filter, but not its
-/// area path, which narrows the primary team only (a lane is a team's own scope). Each team
-/// falls back as the primary team does (area paths or sprints refused, too many areas), with
-/// a warning naming it.
+/// A lane team uses the overlay's hidden types, states and WIQL filter, but not its area path
+/// (which narrows the primary team only).
 pub async fn fetch_teams<T: Transport>(
     transport: &T,
     target: &Target,
@@ -201,10 +153,6 @@ pub async fn fetch_teams<T: Transport>(
     })
 }
 
-/// The project's default team and every team as the whole-project forecasts read them (see the
-/// module notes). The team list or the default team refused or unknown: none, with a warning. A
-/// team whose area paths or sprints are refused stays, without members or sprints (its cards go to
-/// the default team); one warning names them. Network, TLS and allowlist errors are returned.
 async fn whole_project_teams<T: Transport>(
     transport: &T,
     target: &Target,
@@ -297,9 +245,7 @@ async fn whole_project_teams<T: Transport>(
     Ok((Some(default), teams))
 }
 
-/// The WIQL query of `team` (`None`: the whole project, `base`), and whether it is scoped by
-/// the team's area paths (then the parents outside them are fetched as context). The overlay's
-/// area path replaces the team's areas: they are not read then.
+/// The overlay's area path replaces the team's areas, so team areas are not read when it is set.
 async fn team_query<T: Transport>(
     transport: &T,
     team: Option<&TeamScope>,
@@ -321,9 +267,6 @@ async fn team_query<T: Transport>(
     })
 }
 
-/// The sprints of `t` as columns, and the sprints with what the days off need. A team without
-/// sprints, or whose sprints are refused, gets the project's iterations (read once per refresh,
-/// `cache`) and a warning. Network, TLS and allowlist errors are returned.
 async fn team_columns<T: Transport>(
     transport: &T,
     t: &TeamScope,
@@ -350,7 +293,6 @@ async fn team_columns<T: Transport>(
     Ok((iterations, Vec::new()))
 }
 
-/// `project_iterations`, read on the first call of a refresh only.
 async fn project_iterations_once<T: Transport>(
     transport: &T,
     cache: &mut Option<Vec<Iteration>>,
@@ -364,9 +306,6 @@ async fn project_iterations_once<T: Transport>(
     found
 }
 
-/// The working days of `team` (`None`: the project's default team) and, for a named team, the
-/// team days off of `sprints`. `None` when the server names no known working day; a refusal
-/// (`falls_back`) is that too, with a warning. Network, TLS and allowlist errors are returned.
 async fn team_calendar<T: Transport>(
     transport: &T,
     team: Option<&TeamScope>,
@@ -407,9 +346,8 @@ async fn team_calendar<T: Transport>(
     }))
 }
 
-/// The known days of `values`, Sunday first, once each. A day is an English name in any case
-/// (`"monday"`, as documented) or a .NET `DayOfWeek` number (0 = Sunday); anything else is
-/// skipped.
+/// Accepts English day names or .NET `DayOfWeek` numbers (0 = Sunday); skips unknown values.
+/// Accepts English day names (any case) or .NET `DayOfWeek` numbers (0 = Sunday), matching the server's wire format.
 fn working_days(values: &[Value]) -> Vec<Weekday> {
     let mut days: Vec<Weekday> = values.iter().filter_map(weekday).collect();
     days.sort();
@@ -427,9 +365,6 @@ fn weekday(v: &Value) -> Option<Weekday> {
     Weekday::ALL.into_iter().find(|d| d.name() == name)
 }
 
-/// The team days off of the sprints `days_off_window` keeps, sorted, once each. A refusal of
-/// any of them is one warning; the days off read are kept. Network, TLS and allowlist errors
-/// are returned.
 async fn team_days_off<T: Transport>(
     transport: &T,
     team: &TeamScope,
@@ -476,10 +411,7 @@ async fn team_days_off<T: Transport>(
     Ok(out)
 }
 
-/// The ids of the sprints whose team days off are read: those with an id (a GUID: letters,
-/// digits and `-` only, so it is a safe path segment) and both dates, at most
-/// `MAX_DAYS_OFF_SPRINTS`, ending `DAYS_OFF_FUTURE` sprints after the current one (by
-/// `timeFrame`; else after the last past one; else the last ones).
+/// Keeps dated sprints with safe GUID path segments, windowed around the current (or last past) sprint.
 fn days_off_window(sprints: &[TeamSprint]) -> Vec<String> {
     let dated: Vec<&TeamSprint> = sprints
         .iter()
@@ -515,7 +447,6 @@ fn date_part(iso: &str) -> Option<&str> {
     (digits(0..4) && b[4] == b'-' && digits(5..7) && b[7] == b'-' && digits(8..10)).then_some(d)
 }
 
-/// The project's iteration tree; none, with a warning, when it cannot be read.
 async fn project_iterations<T: Transport>(
     transport: &T,
     warnings: &mut Vec<String>,
@@ -526,7 +457,6 @@ async fn project_iterations<T: Transport>(
     })
 }
 
-/// A named team: its name, where its settings are read, and how the warnings name it.
 pub(crate) struct TeamScope {
     pub(crate) name: String,
     pub(crate) scope: Scope,
@@ -534,12 +464,10 @@ pub(crate) struct TeamScope {
 }
 
 impl TeamScope {
-    /// `None` for an empty team: the whole project.
     pub(crate) fn of(target: &Target) -> Option<Self> {
         Self::named(&target.team)
     }
 
-    /// `None` for an empty name.
     pub(crate) fn named(team: &str) -> Option<Self> {
         match team.trim() {
             "" => None,
@@ -570,7 +498,6 @@ pub(crate) fn falls_back(e: &AppError) -> bool {
 /// Microsoft documents a 32K-character limit on WIQL text; stay under it (counted in characters).
 pub(crate) const MAX_WIQL_CHARS: usize = 32_000;
 
-/// Refuses a query of `len` characters over `MAX_WIQL_CHARS`, naming what the user can shorten.
 pub(crate) fn check_query_len(len: usize) -> Result<(), AppError> {
     if len > MAX_WIQL_CHARS {
         return Err(AppError::new(
@@ -594,10 +521,6 @@ fn capitalized(s: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The team's area paths as a WIQL condition (`team_area_clause`). `None`, with a warning,
-/// when they cannot be read, or when there are too many to filter by: more than
-/// `MAX_TEAM_AREAS` values, or a condition that would take the query (`base_len` long
-/// without it) past `MAX_WIQL_CHARS`. Network, TLS and allowlist errors are returned.
 pub(crate) async fn team_areas<T: Transport>(
     transport: &T,
     team: &TeamScope,
@@ -609,11 +532,8 @@ pub(crate) async fn team_areas<T: Transport>(
     Ok(team_area_filter(team, read, base_len, warnings))
 }
 
-/// What reading the team's area paths gave: the condition (`team_area_clause`) and the number
-/// of values, or why the server would not serve them (`falls_back`), as a message.
 pub(crate) type TeamRead = Result<(String, usize), String>;
 
-/// Reads the team's area paths (one `GET`). Network, TLS and allowlist errors are returned.
 pub(crate) async fn read_team_areas<T: Transport>(
     transport: &T,
     team: &TeamScope,
@@ -632,7 +552,6 @@ pub(crate) async fn read_team_areas<T: Transport>(
     }
 }
 
-/// `team_areas` from what `read_team_areas` gave.
 pub(crate) fn team_area_filter(
     team: &TeamScope,
     read: TeamRead,
@@ -660,11 +579,8 @@ pub(crate) fn team_area_filter(
     Some(clause)
 }
 
-/// `([field] UNDER 'a' OR [field] = 'b')`: `UNDER` for a value that includes its children,
-/// but only when the team field is the area path field the fetch uses (`area_field`), as
-/// `UNDER` works on tree paths only. Another team field (a custom one) gets `=` for every
-/// value. The field reference comes from the server and is checked like a profile's (no
-/// brackets).
+/// `UNDER` works only on tree paths (the area field); custom team fields must use `=`.
+/// The server-supplied field name is validated by `wiql_field` against bracket injection.
 fn team_area_clause(team: &TeamFieldValues, area_field: Option<&str>) -> Result<String, AppError> {
     let server = |m: &str| AppError::new(ErrorCode::Server, m);
     let name = team
@@ -692,14 +608,12 @@ fn team_area_clause(team: &TeamFieldValues, area_field: Option<&str>) -> Result<
     Ok(format!("({})", terms.join(" OR ")))
 }
 
-/// A sprint the team selected, with what its team days off need.
 struct TeamSprint {
     iteration: Iteration,
     id: Option<String>,
     time_frame: Option<String>,
 }
 
-/// The team's sprints, in the server's order. An empty list is a team without sprints.
 async fn team_iterations<T: Transport>(
     transport: &T,
     scope: &Scope,
@@ -770,10 +684,7 @@ fn check_wiql_filter(filter: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// The area path field for the overlay's area path: the profile's, or else (a profile from
-/// 0.3 names none) the built-in preset's the profile was loaded from, else the first preset
-/// naming one. Presets are data, so no field name is written here. The saved profile is not
-/// changed.
+/// Falls back to built-in presets for 0.3 profiles that omit `area_path`, without hard-coding a field name.
 fn area_field(profile: &Profile) -> Option<String> {
     if let Some(field) = &profile.fields.area_path {
         return Some(field.clone());
@@ -784,15 +695,12 @@ fn area_field(profile: &Profile) -> Option<String> {
         .find_map(|p| p.fields.area_path.clone())
 }
 
-/// Hidden in the profile or in the project overlay.
 pub(crate) fn hidden_type(profile: &Profile, overlay: &ProjectOverlay, t: &str) -> bool {
     let has = |list: &[String]| list.iter().any(|h| h == t);
     has(&profile.hidden_types) || has(&overlay.hidden_types)
 }
 
-/// `Ok(None)` when the profile has no visible type (nothing to query). `team_areas`: the
-/// team's area condition (`team_area_clause`). The overlay's area path, when set, replaces
-/// it: the two are never ANDed.
+/// The overlay's area path, when set, replaces `team_areas`; the two are never ANDed.
 pub(crate) fn build_wiql(
     profile: &Profile,
     overlay: &ProjectOverlay,
@@ -854,8 +762,6 @@ pub(crate) fn build_wiql(
 const QUERY_TOO_LARGE_CODE: &str = "VS402337";
 const QUERY_TOO_LARGE_TYPE_KEY: &str = "WorkItemTrackingQueryResultSizeLimitExceededException";
 
-/// Turns the server's result-size-limit refusal of the WIQL query into an actionable error;
-/// any other error passes through unchanged.
 fn query_too_large(e: AppError) -> AppError {
     let is_limit = e.code == ErrorCode::Unexpected
         && e.message.contains("HTTP 400")
@@ -872,7 +778,6 @@ fn query_too_large(e: AppError) -> AppError {
     )
 }
 
-/// The ids `query` (from `build_wiql`) returns; none without a query.
 pub(crate) async fn query_ids<T: Transport>(
     transport: &T,
     query: Option<String>,
@@ -910,12 +815,10 @@ pub(crate) fn str_field(item: &WireItem, name: &str) -> Option<String> {
     item.fields.get(name)?.as_str().map(str::to_string)
 }
 
-/// The value of an optional profile field: `None` when the profile names no field.
 fn opt_field<'a>(item: &'a WireItem, name: Option<&String>) -> Option<&'a Value> {
     item.fields.get(name?)
 }
 
-/// A non-empty string value; any other type is ignored.
 fn opt_str(item: &WireItem, name: Option<&String>) -> Option<String> {
     opt_field(item, name)?
         .as_str()
@@ -923,7 +826,6 @@ fn opt_str(item: &WireItem, name: Option<&String>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// A number, or a numeric string; any other type is ignored.
 fn opt_f64(item: &WireItem, name: Option<&String>) -> Option<f64> {
     match opt_field(item, name)? {
         Value::Number(n) => n.as_f64(),
@@ -975,7 +877,6 @@ pub(crate) fn target_id(url: &str) -> Option<u32> {
     url.trim_end_matches('/').rsplit('/').next()?.parse().ok()
 }
 
-/// The item's parent by the profile's parent link.
 fn parent_of(profile: &Profile, w: &WireItem) -> Option<u32> {
     w.relations
         .iter()
@@ -983,10 +884,8 @@ fn parent_of(profile: &Profile, w: &WireItem) -> Option<u32> {
         .and_then(|r| target_id(&r.url))
 }
 
-/// Adds the parents of `items` that the query left out (outside the team's areas), then
-/// theirs, by id through `workitemsbatch`, at most one round per profile level. A parent is
-/// kept when it belongs to the target's project and its type is on a level and not hidden
-/// (as the query would select it); hidden states are dropped later, as for every item.
+/// Fetches parents outside the team's areas up to one round per profile level, keeping only
+/// items in the same project on a visible level.
 async fn add_ancestors<T: Transport>(
     transport: &T,
     target: &Target,
@@ -1022,8 +921,6 @@ async fn add_ancestors<T: Transport>(
     Ok(())
 }
 
-/// The items `wire` maps to (hidden states left out), the dependency links between them, and
-/// the dependency links with only one end among them (`Snapshot::outside_dependencies`).
 pub(crate) fn map_items(
     target: &Target,
     profile: &Profile,
@@ -1128,8 +1025,6 @@ async fn fetch_iterations<T: Transport>(transport: &T) -> Result<Vec<Iteration>,
     Ok(out)
 }
 
-/// Depth first. The node's `path` (`\Atlas\Iteration\Sprint 1`) is converted to item form by
-/// dropping the structure-name segment; without a path it is built from the parent's.
 fn flatten(node: &ClassificationNode, parent_path: &str, out: &mut Vec<Iteration>) {
     let path = match node.path.as_deref().and_then(item_path) {
         Some(p) => p,
@@ -1178,12 +1073,9 @@ mod tests {
         wiql_error: Option<AppError>,
         batches: BatchFn,
         iterations: Vec<u8>,
-        /// `work/teamsettings/iterations` and `teamfieldvalues`; refused (404) by default.
         team_iterations: Body,
         team_fields: Body,
-        /// `work/teamsettings`: no working days by default (no calendar, nothing more read).
         team_settings: Body,
-        /// `teamdaysoff` by iteration id; none by default.
         days_off: Box<dyn Fn(&str) -> Body + Send + Sync>,
         posts: Mutex<Vec<(PostEndpoint, Value)>>,
         gets: Mutex<Vec<GetCall>>,
@@ -1222,7 +1114,6 @@ mod tests {
             posts[0].1["query"].as_str().unwrap().to_string()
         }
 
-        /// (scope, resource) of each GET, in order.
         fn get_targets(&self) -> Vec<(Scope, String)> {
             let gets = self.gets.lock().unwrap();
             gets.iter()
@@ -1255,7 +1146,6 @@ mod tests {
                     assert_eq!(r, format!("{TEAM_ITERATIONS}/{id}/teamdaysoff"));
                     (self.days_off)(id)
                 }
-                // The whole project's forecast teams: none here.
                 r if r.starts_with("projects/") => {
                     assert_eq!(*scope, Scope::Collection);
                     body(json!({ "count": 0, "value": [] }))
@@ -1290,7 +1180,6 @@ mod tests {
         }
     }
 
-    /// A built-in preset with this test's levels, types, links and field names.
     fn profile() -> Profile {
         let mut p = presets::builtin().remove(0);
         p.levels = vec![
@@ -1380,7 +1269,6 @@ mod tests {
         rt.block_on(fetch_teams(f, t, p, o))
     }
 
-    /// The whole project (no team).
     fn run(f: &Fake, p: &Profile) -> Snapshot {
         try_run(f, &target(), p).unwrap()
     }
@@ -1426,7 +1314,6 @@ mod tests {
             .ends_with(&format!(
                 r"IN ('Big', 'O''Neil') AND {team} AND ([F.Tags] CONTAINS 'x')"
             )));
-        // A profile from 0.3 names no area path field: the presets' field is used.
         p.fields.area_path = None;
         let preset_field = presets::builtin()[0].fields.area_path.clone().unwrap();
         assert!(build_wiql(&p, &o, None)
@@ -1435,11 +1322,8 @@ mod tests {
             .contains(&format!(r"AND [{preset_field}] UNDER 'Atlas\O''Neil'")));
         assert_eq!(p.fields.area_path, None);
         o.area_path.clear();
-        // Parentheses and quotes inside string literals are fine.
         o.wiql_filter = "([F.Title] CONTAINS ')' OR [F.Title] = 'it''s (\"x')".into();
         assert!(build_wiql(&p, &o, None).is_ok());
-        // A filter that could step out of its `AND ( ... )`, or a field name that could
-        // step out of its brackets, is refused.
         for bad in [
             "[F.Id] > 0) OR ([F.Id] > 0",
             "[F.Id] > 0) OR [F.Id] > 0 OR (1 = 1",
@@ -1458,7 +1342,6 @@ mod tests {
             ErrorCode::InvalidInput
         );
         p.fields.project = "F.Project".into();
-        // Hidden in the profile or in the overlay: both are left out.
         p.hidden_types = vec!["Big".into(), "Secret".into()];
         o.hidden_types = vec!["O'Neil".into()];
         assert!(build_wiql(&p, &o, None).unwrap().is_none());
@@ -1467,7 +1350,6 @@ mod tests {
     #[test]
     fn wiql_includes_dependency_types_outside_levels() {
         let mut p = profile();
-        // "Vendor" is in no level; "Big" repeats a level type; "Secret" is hidden.
         p.dependency_types = vec!["Vendor".into(), "Big".into(), "Secret".into()];
         assert!(build_wiql(&p, &ProjectOverlay::default(), None)
             .unwrap()
@@ -1553,8 +1435,6 @@ mod tests {
         assert_eq!(snap.items[1].parent, Some(1));
         assert_eq!(snap.items[1].assignee.as_deref(), Some("Bob"));
         assert_eq!(snap.items[2].state_category, StateCategory::Proposed);
-        // Item 1: forward to 2 (1 before 2), reverse to 3 (3 before 1); 99 is not fetched and
-        // 4 is dropped by hidden state. Item 2: reverse to 1 repeats 1 before 2 (deduplicated).
         assert_eq!(
             snap.dependencies,
             vec![
@@ -1595,10 +1475,8 @@ mod tests {
         assert_eq!(one.state_changed.as_deref(), Some("2026-01-01T09:00:00Z"));
         assert_eq!(one.closed.as_deref(), Some("2026-01-03T00:00:00Z"));
         assert_eq!(one.target.as_deref(), Some("2026-03-01T00:00:00Z"));
-        // The profile names no rank or blocked flag field: the values are not read.
         assert_eq!(one.rank, None);
         assert!(!one.blocked_flag);
-        // Wrong types and blank text become `None`; a plain string identity is kept.
         assert_eq!(two.blocked_reason, None);
         assert_eq!(two.external_owner.as_deref(), Some("Vendor Desk"));
         assert_eq!(two.changed, None);
@@ -1646,8 +1524,6 @@ mod tests {
             Some("2025-01-06T00:00:00Z")
         );
         assert_eq!(snap.iterations[2].start, None);
-        // The whole project (no team): the tree, the default team's working days, then the
-        // project's teams and default team for the forecasts (no team here: nothing more).
         let gets = f.gets.lock().unwrap();
         assert_eq!(gets.len(), 4);
         assert!(gets[2..].iter().all(|g| g.0 == Scope::Collection));
@@ -1657,7 +1533,6 @@ mod tests {
             (&gets[1].0, gets[1].1.as_str()),
             (&Scope::Project, TEAM_SETTINGS)
         );
-        // The WIQL returned no ids, so there is no batch call.
         assert_eq!(f.posts.lock().unwrap().len(), 1);
     }
 
@@ -1682,7 +1557,6 @@ mod tests {
         assert!(f.wiql_text().ends_with(
             r"IN ('Big', 'O''Neil') AND ([F.Area] UNDER 'Atlas\Web' OR [F.Area] = 'Atlas\O''Neil')"
         ));
-        // The team's order is kept; a node path is converted to item form.
         let got: Vec<(&str, &str, Option<&str>)> = snap
             .iterations
             .iter()
@@ -1695,7 +1569,6 @@ mod tests {
                 ("Atlas\\Sprint 1", "Sprint 1", None),
             ]
         );
-        // The team name is used trimmed.
         let team = Scope::Team("Team A".into());
         assert_eq!(
             f.get_targets(),
@@ -1706,7 +1579,6 @@ mod tests {
             ]
         );
 
-        // The overlay's area path replaces the team's areas: they are not even read.
         f.gets.lock().unwrap().clear();
         f.posts.lock().unwrap().clear();
         let o = ProjectOverlay {
@@ -1728,8 +1600,6 @@ mod tests {
 
     #[test]
     fn parents_outside_the_team_areas_are_fetched_as_context() {
-        // The query finds 2; its parent 1 sits outside the team's areas; 1's parent 9 is in
-        // another project, and 1's other relation (a successor) is not a parent.
         let mut f = Fake::new(&[2], |ids| {
             let item = |id: u32| match id {
                 2 => json!({ "id": 2, "fields": { "F.Type": "O'Neil", "F.State": "Doing",
@@ -1749,7 +1619,6 @@ mod tests {
         let ids: Vec<u32> = snap.items.iter().map(|i| i.id).collect();
         assert_eq!(ids, vec![2, 1]);
         assert_eq!(snap.items[0].parent, Some(1));
-        // Links between fetched items count, the parent included.
         assert_eq!(
             snap.dependencies,
             vec![Dependency {
@@ -1763,7 +1632,6 @@ mod tests {
             .collect();
         assert_eq!(batches, vec![json!([2]), json!([1]), json!([9])]);
 
-        // The whole project: no parent is fetched outside the query, as before teams.
         f.posts.lock().unwrap().clear();
         let snap = run(&f, &profile());
         assert_eq!(snap.items.len(), 1);
@@ -1808,7 +1676,6 @@ mod tests {
                 .map(|i| json!({ "value": format!("Atlas\\{i:0len$}"), "includeChildren": true }))
                 .collect()
         };
-        // Too many values, or few values making the query longer than the WIQL limit.
         for vs in [values(MAX_TEAM_AREAS + 1, 1), values(4, MAX_WIQL_CHARS / 4)] {
             let mut f = Fake::new(&[], |_| json!({ "value": [] }));
             f.team_fields = body(json!({ "field": { "referenceName": "F.Area" }, "values": vs }));
@@ -1821,7 +1688,6 @@ mod tests {
             );
             assert!(f.wiql_text().ends_with("IN ('Big', 'O''Neil')"));
         }
-        // At the bound, the condition is sent.
         let mut f = Fake::new(&[], |_| json!({ "value": [] }));
         let vs = values(MAX_TEAM_AREAS, 1);
         f.team_fields = body(json!({ "field": { "referenceName": "F.Area" }, "values": vs }));
@@ -1829,7 +1695,6 @@ mod tests {
         assert!(run_team(&f, &profile()).warnings.is_empty());
         assert!(f.wiql_text().contains("[F.Area] UNDER 'Atlas\\499'"));
 
-        // The query is too long without any team condition: the overlay's filter is named.
         let o = ProjectOverlay {
             wiql_filter: format!("[F.Title] = '{}'", "x".repeat(MAX_WIQL_CHARS)),
             ..ProjectOverlay::default()
@@ -1841,8 +1706,6 @@ mod tests {
 
     #[test]
     fn refused_team_settings_fall_back_to_the_project() {
-        // Refused (404): the project's WIQL scope and iteration tree are used, with one
-        // warning each.
         let f = Fake::new(&[], |_| json!({ "value": [] }));
         let snap = run_team(&f, &profile());
         assert_eq!(snap.warnings.len(), 2, "{:?}", snap.warnings);
@@ -1863,8 +1726,6 @@ mod tests {
             ]
         );
 
-        // A team field that could step out of its brackets, or no area at all: also a
-        // fallback, never query text. The team has no sprints either: the project's tree.
         for fields in [
             json!({ "field": { "referenceName": "A] OR [B" }, "values": [{ "value": "x" }] }),
             json!({ "field": { "referenceName": "T.Area" }, "values": [] }),
@@ -1883,12 +1744,10 @@ mod tests {
             assert_eq!(f.get_targets().len(), 4);
         }
 
-        // A network failure is not a refusal: the fetch fails.
         let mut f = Fake::new(&[], |_| json!({ "value": [] }));
         f.team_fields = Err(AppError::new(ErrorCode::Network, "unreachable"));
         let err = try_run(&f, &team_a(), &profile()).unwrap_err();
         assert_eq!(err.code, ErrorCode::Network);
-        // The same for the team's sprints.
         let mut f = Fake::new(&[], |_| json!({ "value": [] }));
         f.team_iterations = Err(AppError::new(ErrorCode::Tls, "untrusted"));
         let err = try_run(&f, &team_a(), &profile()).unwrap_err();
@@ -1904,12 +1763,10 @@ mod tests {
             json!({ "startDate": "2026-04-13T00:00:00Z", "finishDate": "2026-04-24T00:00:00Z" });
         f.team_iterations = body(json!({ "value": [
             { "id": "a-1", "name": "S1", "path": "Atlas\\S1", "attributes": dates },
-            // No dates, or an id that is not a safe path segment: not asked.
             { "id": "b-2", "name": "Later", "path": "Atlas\\Later" },
             { "id": "../x", "name": "S2", "path": "Atlas\\S2", "attributes": dates },
             { "id": "c-3", "name": "S3", "path": "Atlas\\S3", "attributes": dates },
         ]}));
-        // Names in any case and .NET numbers; unknown values skipped; Sunday first.
         f.team_settings =
             body(json!({ "workingDays": ["friday", "Monday", 2, "noday", 9, "monday"] }));
         f.days_off = Box::new(|id| match id {
@@ -1949,7 +1806,6 @@ mod tests {
             ]
         );
 
-        // A refused days off request: one warning, the working days and other days off kept.
         f.days_off = Box::new(|id| match id {
             "a-1" => not_found(),
             _ => body(
@@ -1961,20 +1817,17 @@ mod tests {
         assert!(snap.warnings[0].contains("team days off of team Team A"));
         let cal = snap.calendar.unwrap();
         assert_eq!(cal.days_off, vec![range("2026-04-20", "2026-04-21")]);
-        // A network failure stops the fetch, as for the other team settings.
         f.days_off = Box::new(|_| Err(AppError::new(ErrorCode::Network, "unreachable")));
         assert_eq!(
             try_run(&f, &team_a(), &profile()).unwrap_err().code,
             ErrorCode::Network
         );
 
-        // Refused working days: no calendar (every day counts), a warning, no days off read.
         f.days_off = Box::new(|_| panic!("days off read without working days"));
         f.team_settings = Err(AppError::new(ErrorCode::Forbidden, "Forbidden."));
         let snap = run_team(&f, &profile());
         assert_eq!(snap.calendar, None);
         assert!(snap.warnings[0].contains("working days of team Team A"));
-        // None known, or none at all: no calendar, no warning.
         for days in [
             json!({ "workingDays": [] }),
             json!({ "workingDays": ["holiday"] }),
@@ -1984,7 +1837,6 @@ mod tests {
             assert_eq!((snap.calendar, snap.warnings.len()), (None, 0));
         }
 
-        // The whole project: the default team's working days, no days off.
         f.team_settings = body(json!({ "workingDays": ["saturday"] }));
         let snap = run(&f, &profile());
         assert_eq!(
@@ -2018,12 +1870,9 @@ mod tests {
         };
         let ids = |list: &[TeamSprint]| -> Vec<String> { days_off_window(list) };
         let names = |r: std::ops::Range<usize>| r.map(|n| format!("s{n}")).collect::<Vec<_>>();
-        // 40 sprints, the current one is 30: 26 sprints ending 4 after it.
         let all: Vec<TeamSprint> = (0..40).map(|n| sprint(n, Some(frame(n, 30)))).collect();
         assert_eq!(ids(&all), names(9..35));
-        // Few sprints: all of them.
         assert_eq!(ids(&all[..5]), names(0..5));
-        // No current sprint: after the last past one; no time frames: the last ones.
         let past: Vec<TeamSprint> = (0..40)
             .map(|n| sprint(n, Some(if n < 20 { "past" } else { "future" })))
             .collect();
@@ -2044,7 +1893,6 @@ mod tests {
         assert_eq!(err.code, ErrorCode::QueryTooLarge);
         assert!(err.message.contains("20,000") && err.message.contains("WIQL filter"));
 
-        // Other refusals are untouched.
         let other = AppError::new(
             ErrorCode::Unexpected,
             "The server refused the request (HTTP 400): VS403000: bad query",

@@ -1,16 +1,5 @@
-//! History: what the profile's query matched at past instants (`domain::history`), for the pace
-//! charts. Per instant: the WIQL query of `fetch` (profile, team, overlay), restricted to
-//! `HistoryRequest::iteration` when set, with `ASOF '<instant>'`; then `workitemsbatch` by 200
-//! with `asOf` and relations; then the predecessors outside the result, by id, with `asOf`.
-//!
-//! Only `POST` to `wit/wiql` and `wit/workitemsbatch`, both already in the read-only allowlist
-//! (`request::check_allowed`, unchanged): `ASOF` is query text and `asOf` a body field.
 //! Checked as a Reader on Server 25H2 (#95): `ASOF` filters on past values, `asOf` returns the
 //! values of that instant. Relations at an instant are NOT verified yet.
-//!
-//! Caching snapshots is the hosts' job (`domain::history::HistoryCache`): this module fetches
-//! what it is asked for. Only the team's area paths are kept, for `TEAM_AREAS_TTL_SECS`: the
-//! pace charts send several history calls at once, and each would read them otherwise.
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Mutex;
@@ -34,18 +23,14 @@ use super::transport::Transport;
 use super::wiql::{self, field as wiql_field, quote as wiql_quote};
 use super::wire::{BatchRequest, WorkItem as WireItem};
 
-/// Most instants fetched at once. Each instant is a WIQL query then its batches, in order.
 const HISTORY_CONCURRENCY: usize = 4;
 
-/// How long the team's area paths read by one history call serve the next ones (seconds).
-/// Team settings have no history: every call reads them as they are now.
+/// Team settings have no history; cache the current area paths across concurrent pace-chart calls.
 const TEAM_AREAS_TTL_SECS: u64 = 120;
 
-/// Length of ` ASOF 'YYYY-MM-DDTHH:MM:SSZ'`, for the WIQL length limit.
 const AS_OF_LEN: usize = " ASOF ''".len() + "YYYY-MM-DDTHH:MM:SSZ".len();
 
-/// `query` with ` ASOF '<instant>'` appended. `instant` is checked (`canonical_instant`), so
-/// the literal cannot carry query text. `ASOF` follows `WHERE` and `ORDER BY`.
+/// `instant` is validated by `canonical_instant` so it cannot inject WIQL; `ASOF` follows `WHERE` and `ORDER BY`.
 pub fn with_as_of(query: &str, instant: &str) -> Result<String, AppError> {
     let instant = canonical_instant(instant)?;
     Ok(format!("{query} ASOF '{instant}'"))
@@ -63,22 +48,6 @@ pub fn batch_as_of(ids: Vec<u32>, instant: &str) -> BatchRequest {
     }
 }
 
-/// The history `request` asks for: `domain::history::plan` (checked, canonical, future
-/// instants set apart), then for each remaining instant the items `fetch::fetch_teams` would
-/// select at that instant (same WIQL, team areas and overlay; hidden states left out),
-/// restricted to `request.iteration` (`[<profile iteration field>] UNDER '<path>'`), their
-/// predecessors outside the result, and the dependency links between them, each mapped with
-/// the profile's field and link names only. `now`: Unix seconds, for `plan` and
-/// `HistorySnapshot::past`.
-///
-/// Per instant: one WIQL query, one `workitemsbatch` per 200 items, and one per 200
-/// predecessors outside the result. Up to `HISTORY_CONCURRENCY` instants at once. The team's
-/// area paths are read as they are now (team settings have no history), once for the calls
-/// of the same team within `TEAM_AREAS_TTL_SECS` (`shared_team_areas`), and the parents
-/// outside the team's areas that `fetch_teams` adds as context are not fetched.
-///
-/// Errors as `fetch_teams`'s (query too large, network, TLS and allowlist errors returned). A
-/// team settings fallback, or predecessors the server refuses, are warnings.
 pub async fn fetch_history<T: Transport>(
     transport: &T,
     target: &Target,
@@ -151,8 +120,7 @@ pub async fn fetch_history<T: Transport>(
     })
 }
 
-/// The key of a team's area paths in `shared_team_areas`: the collection, project, team and
-/// the profile's area field (it decides `UNDER` or `=`).
+/// Includes the profile's area field because it decides `UNDER` vs `=`.
 fn team_key(target: &Target, profile: &Profile) -> String {
     let c = &target.connection;
     let area = profile.fields.area_path.as_deref().unwrap_or_default();
@@ -167,9 +135,7 @@ fn team_key(target: &Target, profile: &Profile) -> String {
 }
 
 enum TeamEntry {
-    /// A call is reading them; the wakers of the calls waiting for it.
     Reading(Vec<Waker>),
-    /// Read at `at` (Unix seconds).
     Read { at: u64, read: TeamRead },
 }
 
@@ -200,9 +166,7 @@ impl Drop for ReadingGuard {
     }
 }
 
-/// What `read` gives for `key`, read once for the calls within `TEAM_AREAS_TTL_SECS` of `now`
-/// (Unix seconds): a call that finds it being read waits for that read. Errors (network, TLS,
-/// allowlist) are not kept.
+/// Coalesces concurrent reads within `TEAM_AREAS_TTL_SECS`; errors are not cached.
 async fn shared_team_areas<F, Fut>(key: String, now: u64, read: F) -> Result<TeamRead, AppError>
 where
     F: FnOnce() -> Fut,
@@ -227,7 +191,6 @@ where
         if !reading {
             break;
         }
-        // Until that read ends (its entry is no longer `Reading`).
         std::future::poll_fn(|cx| {
             let mut entries = team_areas_lock();
             match entries.iter_mut().find(|(k, _)| *k == key) {
@@ -262,8 +225,6 @@ where
     Ok(found)
 }
 
-/// The snapshot at `instant` (canonical) of `query` (the WIQL text without `ASOF`; `None`:
-/// the profile has no visible type), and its warnings.
 async fn snapshot_at<T: Transport>(
     transport: &T,
     target: &Target,
@@ -317,8 +278,6 @@ async fn snapshot_at<T: Transport>(
     Ok((snapshot, warnings))
 }
 
-/// The ids of the predecessors (by the profile's dependency links, read on the successor's
-/// reverse end) of the `kept` items that the query did not return, in first-seen order.
 fn outside_predecessors(profile: &Profile, wire: &[WireItem], kept: &HashSet<u32>) -> Vec<u32> {
     let returned: HashSet<u32> = wire.iter().map(|w| w.id).collect();
     let mut seen = HashSet::new();
@@ -364,14 +323,11 @@ mod tests {
     use crate::domain::settings::Connection;
     use crate::presets;
 
-    /// WIQL answers `ids`; each batch answers `item(id)` for its ids (`None`: omitted). A batch
-    /// holding the `refused` id fails with that error.
     struct Fake {
         ids: Vec<u32>,
         item: fn(u32) -> Option<Value>,
         refused: Option<(u32, AppError)>,
         posts: Mutex<Vec<(PostEndpoint, Value)>>,
-        /// The team settings `GET`s (answered `404` after a pause).
         gets: Mutex<Vec<String>>,
     }
 
@@ -456,7 +412,6 @@ mod tests {
         json!({ "rel": rel, "url": format!("https://devops.example.com/_apis/wit/workItems/{id}") })
     }
 
-    /// An item of the profile's lowest level in `Atlas\S1`, worth 3 points, with `relations`.
     fn story(id: u32, relations: Vec<Value>) -> Value {
         let p = profile();
         let f = &p.fields;
@@ -498,7 +453,6 @@ mod tests {
             iteration: Some("Atlas\\O'S1".into()),
         };
         let result = run(&f, &request, NOW).unwrap();
-        // Duplicates answered once, the future set apart; "past" with the margin.
         let got: Vec<(&str, bool, usize)> = result
             .snapshots
             .iter()
@@ -517,7 +471,6 @@ mod tests {
             (item.points, item.iteration.as_str()),
             (Some(3.0), "Atlas\\S1")
         );
-        // Per instant: the query, then 200 and 50 ids, all at that instant.
         let posts = f.posts.lock().unwrap();
         assert_eq!(posts.len(), 6);
         let iteration = wiql_field(&profile().fields.iteration).unwrap();
@@ -541,8 +494,6 @@ mod tests {
 
     #[test]
     fn predecessors_outside_are_fetched_as_of_the_instant() {
-        // 1 waits on 2 (inside), 3 (outside), 4 (outside, hidden type) and 9 (gone). 3's own
-        // predecessor 5 is not followed.
         let f = fake(vec![1, 2], |id| match id {
             1 => Some(story(
                 1,
@@ -584,7 +535,6 @@ mod tests {
             (&last["ids"], &last["asOf"]),
             (&json!([3, 4, 9]), &json!("2026-04-14T00:00:00Z"))
         );
-        // Without an iteration filter, the query has no iteration condition.
         let query = posts[0].1["query"].as_str().unwrap();
         assert!(!query.contains("UNDER"), "{query}");
     }
@@ -600,7 +550,6 @@ mod tests {
         let result = run(&f, &request, NOW).unwrap();
         assert_eq!(result.snapshots.len(), 2);
         assert!(result.snapshots.iter().all(|s| s.predecessors.is_empty()));
-        // Once, not once per instant.
         assert_eq!(
             result.warnings,
             vec![
@@ -625,7 +574,6 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        // Three calls at once: one read; each answer carries its fallback warning.
         let (a, b, c) = rt.block_on(futures_util::future::join3(
             call(NOW),
             call(NOW),
@@ -640,7 +588,6 @@ mod tests {
             *f.gets.lock().unwrap(),
             ["Team(\"Areas Once\") work/teamsettings/teamfieldvalues"]
         );
-        // Read again once the time is up.
         rt.block_on(call(NOW + TEAM_AREAS_TTL_SECS)).unwrap();
         assert_eq!(f.gets.lock().unwrap().len(), 2);
     }

@@ -6,44 +6,16 @@ import type { TeamCalendar } from "./TeamCalendar";
 import type { TeamLane } from "./TeamLane";
 import type { WorkItem } from "./WorkItem";
 
+export type Snapshot = { items: Array<WorkItem>, dependencies: Array<Dependency>, iterations: Array<Iteration>, warnings: Array<string>, 
 /**
- * Everything fetched in one refresh.
+ * `None` means every day counts as a working day.
  */
-export type Snapshot = { items: Array<WorkItem>, dependencies: Array<Dependency>, 
+calendar: TeamCalendar | null, teams: Array<TeamLane>, 
 /**
- * In server order (tree order, depth first). Empty if the server gave none.
+ * Links with exactly one end in `items` (other end is outside the selection).
  */
-iterations: Array<Iteration>, 
+outside_dependencies: Array<Dependency>, default_team: string | null, 
 /**
- * Problems that did not stop the refresh (e.g. iterations unavailable), for display.
- */
-warnings: Array<string>, 
-/**
- * The team's working days and days off. `None` when the server gave none (or refused
- * them): then every day counts as a working day.
- */
-calendar: TeamCalendar | null, 
-/**
- * The named teams fetched, the primary team first, then the lane teams
- * (`ProjectEntry::lane_teams`) in their order. Empty for a whole-project fetch without lanes.
- * `iterations` and `calendar` stay the primary team's (or the project's).
- */
-teams: Array<TeamLane>, 
-/**
- * Dependency links with exactly one end in `items`: the other end is in an unselected team,
- * another project, or left out by the filters (hidden type or state, WIQL filter). Ids only.
- */
-outside_dependencies: Array<Dependency>, 
-/**
- * Whole project only (an empty `Target::team`): the project's default team, by name. The
- * forecasts give it the cards no single team owns. `None` for a named team, when the server
- * would not say, and in a snapshot cached before this field existed.
- */
-default_team: string | null, 
-/**
- * Whole project only: every team of the project with its sprints and the items its query
- * returned, so the forecasts run each team at its own pace. Not lanes: the Roadmap never
- * draws them (`teams` holds the lanes). Empty for a named team, without `default_team`, and in
- * a snapshot cached before this field existed: then the forecasts use `iterations`.
+ * Whole-project forecast data only; never drawn as Roadmap lanes (those are in `teams`).
  */
 forecast_teams: Array<ForecastTeam>, };

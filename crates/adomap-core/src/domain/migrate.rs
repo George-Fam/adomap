@@ -1,10 +1,3 @@
-//! From the single-project format of 0.3 to the multi-project one, without I/O: settings
-//! format 1 (no `format` key, one `project`) and profile format 1 (with `wiql_filter`) become
-//! one connection, one project with its overlay, and one process profile, the collection
-//! default. Nothing is dropped: the WIQL filter moves to the project's overlay.
-//!
-//! The desktop runs `from_v1` once on its files; the web extension upgrades a stored
-//! format-1 profile document the same way (`profile_from_v1`).
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -35,14 +28,10 @@ struct SettingsV1 {
     theme: Theme,
 }
 
-/// The result of `from_v1`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Migrated {
     pub settings: Settings,
-    /// The process profile with its new id, the collection default. `None` if there was none.
     pub profile: Option<Profile>,
-    /// What the user should know: data that had no place in the new shape (it stays in the
-    /// backup of the old files).
     pub notes: Vec<String>,
 }
 
@@ -58,8 +47,6 @@ pub fn is_settings_v1(json: &[u8]) -> bool {
     serde_json::from_slice::<Value>(json).is_ok_and(|v| v.is_object() && v.get("format").is_none())
 }
 
-/// A format-1 profile as a format-2 one (no id yet), and the overlay holding its WIQL
-/// filter. Errors (`storage`) if it is not a format-1 profile.
 pub fn profile_from_v1(json: &Value) -> Result<(Profile, ProjectOverlay), AppError> {
     let mut v = json.clone();
     let obj = v
@@ -79,10 +66,7 @@ pub fn profile_from_v1(json: &Value) -> Result<(Profile, ProjectOverlay), AppErr
     Ok((profile, overlay))
 }
 
-/// Settings and profile of 0.3 as one connection, one project (provisional id, its overlay
-/// holding the profile's WIQL filter) and one process profile, the collection default.
-/// `profile`: the content of `profile.json`, if there is one. A profile that 0.3 could not
-/// read either is left out, as 0.3 ignored it (the caller keeps a backup of the files).
+/// Ignores an unreadable profile, matching 0.3 (the caller backs up the old files).
 pub fn from_v1(settings: &[u8], profile: Option<&[u8]>) -> Result<Migrated, AppError> {
     let old: SettingsV1 = serde_json::from_slice(settings).map_err(|_| unreadable("settings"))?;
     let upgraded = profile

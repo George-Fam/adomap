@@ -2,13 +2,4 @@
 import type { Profile } from "./Profile";
 import type { Snapshot } from "./Snapshot";
 
-export type Refreshed = { data: Snapshot, fetched_at: number, 
-/**
- * The active project's profile as saved now, when this refresh changed it: new optional
- * fields filled from the server (`profile_rules::fill_new_fields`). `None` otherwise.
- */
-profile: Profile | null, 
-/**
- * Told to the user once, e.g. "Profile updated: Activated date set from the server."
- */
-notice: string | null, };
+export type Refreshed = { data: Snapshot, fetched_at: number, profile: Profile | null, notice: string | null, };

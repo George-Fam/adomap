@@ -2,7 +2,6 @@
 import type { Settings } from "./Settings";
 
 /**
- * What the settings dialog submits: the whole settings, normalised by the host
- * (`Settings::normalized`), and the connection's token. An empty `token` keeps the stored one.
+ * An empty `token` keeps the stored one.
  */
 export type SettingsForm = { settings: Settings, token: string, };

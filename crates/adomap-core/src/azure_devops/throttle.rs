@@ -1,64 +1,31 @@
-//! Throttling rules every transport applies, through `request::execute`
-//! (<https://learn.microsoft.com/en-us/azure/devops/integrate/concepts/rate-limits>).
-//!
-//! - A `429`, or a `503` with a valid `Retry-After`, is a throttled answer. `execute` waits
-//!   `Retry-After` (seconds or an HTTP date), or a backoff with jitter when it is absent, and
-//!   sends again, at most `MAX_ATTEMPTS` sends in all. A wait over `MAX_RETRY_WAIT` is not
-//!   made: the request fails at once with the server's figure (`throttled_error`).
-//! - Every request a transport may send is safe to repeat: `GET`, `OPTIONS`, and `POST` only to
-//!   the WIQL and `workitemsbatch` queries (`check_allowed`). `retryable` says so explicitly.
-//! - A `2xx` that signals throttling (`signalled`: `X-RateLimit-Remaining: 0`, an
-//!   `X-RateLimit-Delay`, or a `Retry-After`; Azure DevOps Services delays successful answers
-//!   rather than answering `429`) puts the collection's `Gate` in serial mode: its requests go
-//!   one at a time, and the next one waits until the instant the signal asked for (`now` plus
-//!   the wait, at most `MAX_GATE_WAIT` after it; answers that arrive together do not add up
-//!   their waits), `MAX_GATE_BUDGET` in all until the signals stop. The first `2xx` without a
-//!   signal ends serial mode. A throttled answer (`429`, `503`) also starts it. Requests
-//!   already sent when the signal came are not recalled.
-//! - A `2xx` with only a low `X-RateLimit-Remaining` is followed by a short pause (`pace`)
-//!   before the next request of that caller.
-//! - No clock or timer here: the host gives the current time and the sleep
-//!   (`SendAuthenticated::now_unix_ms` and `sleep`), so the tests never wait.
+//! Rate-limit rules: <https://learn.microsoft.com/en-us/azure/devops/integrate/concepts/rate-limits>.
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::domain::error::{AppError, ErrorCode};
 
-/// Sends of one request in all, the first included, while the server throttles it.
 pub const MAX_ATTEMPTS: usize = 3;
-/// The longest wait before a new attempt. A longer `Retry-After` fails the request at once.
+/// A longer `Retry-After` fails the request at once instead of waiting.
 pub const MAX_RETRY_WAIT: Duration = Duration::from_secs(60);
-/// The backoff without `Retry-After`: this, doubled after each attempt, plus up to
-/// `MAX_JITTER` (so concurrent requests do not come back together).
+/// Doubled per attempt plus jitter so concurrent requests do not retry in lockstep.
 const BASE_BACKOFF: Duration = Duration::from_secs(2);
 const MAX_JITTER_MS: u64 = 1000;
-/// The longest pause after a delayed `2xx` (`X-RateLimit-Delay`).
 const MAX_PACE: Duration = Duration::from_secs(5);
-/// The longest wait after one `2xx` that signals throttling (`signalled`).
 pub const MAX_GATE_WAIT: Duration = Duration::from_secs(30);
-/// The most a `Gate` waits in all while the signals last; then its requests still go one at a
-/// time, without waits.
+/// Total wait budget in serial mode; once spent, requests still serialize without sleeping.
 pub const MAX_GATE_BUDGET: Duration = Duration::from_secs(120);
-/// How often a request waiting for a serial `Gate`'s slot looks again.
 pub const SLOT_POLL: Duration = Duration::from_millis(100);
-/// The pause after a `2xx` with a low `X-RateLimit-Remaining`.
 const LOW_REMAINING_PACE: Duration = Duration::from_secs(1);
 /// Without `X-RateLimit-Limit`: "low" is at most this many units left (10% of the 200 TSTU
 /// Azure DevOps Services documents).
 const LOW_REMAINING: f64 = 20.0;
 
-/// The throttling headers of a response, as received. Each host reads the header names in
-/// `RateHeaders::NAMES`; parsing is here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RateHeaders {
-    /// `Retry-After`: seconds, or an HTTP date.
     pub retry_after: Option<String>,
-    /// `X-RateLimit-Remaining`: units left before the server delays requests.
     pub remaining: Option<String>,
-    /// `X-RateLimit-Limit`: units allowed in the window.
     pub limit: Option<String>,
-    /// `X-RateLimit-Delay`: seconds the server delayed this request.
     pub delay: Option<String>,
 }
 
@@ -71,7 +38,6 @@ impl RateHeaders {
         "X-RateLimit-Delay",
     ];
 
-    /// From a header lookup by name (case-insensitive on the host's side).
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Self {
         let [retry_after, remaining, limit, delay] = Self::NAMES.map(get);
         RateHeaders {
@@ -83,8 +49,6 @@ impl RateHeaders {
     }
 }
 
-/// One response from a host's send loop: status, body, throttling headers and whether it
-/// carried a `WWW-Authenticate` challenge.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reply {
     pub status: u16,
@@ -122,9 +86,6 @@ pub fn retryable(method: &str) -> bool {
     matches!(method, "GET" | "OPTIONS" | "POST")
 }
 
-/// The wait `Retry-After` asks for, at `now_ms` (Unix milliseconds): delta seconds
-/// (`120`, also `1.5`) or an IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`; a past date is no
-/// wait). `None` when absent or not understood.
 pub fn retry_after(value: Option<&str>, now_ms: u64) -> Option<Duration> {
     let value = value?.trim();
     if value.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
@@ -141,8 +102,6 @@ pub fn is_throttled(status: u16, wait: Option<Duration>) -> bool {
     status == 429 || (status == 503 && wait.is_some())
 }
 
-/// The wait after attempt `attempt` (1 for the first send) without `Retry-After`:
-/// `BASE_BACKOFF` doubled per attempt, plus jitter below `MAX_JITTER_MS`.
 pub fn backoff(attempt: usize, now_ms: u64) -> Duration {
     let doubling = u32::try_from(attempt.saturating_sub(1))
         .unwrap_or(u32::MAX)
@@ -150,7 +109,6 @@ pub fn backoff(attempt: usize, now_ms: u64) -> Duration {
     BASE_BACKOFF * 2u32.pow(doubling) + Duration::from_millis(jitter_ms(now_ms))
 }
 
-/// A spread in `0..MAX_JITTER_MS`, different for each call even at the same instant.
 fn jitter_ms(now_ms: u64) -> u64 {
     static CALLS: AtomicU64 = AtomicU64::new(0);
     let call = CALLS.fetch_add(1, Ordering::Relaxed);
@@ -167,10 +125,6 @@ fn parse_rate_number(v: &Option<String>) -> Option<f64> {
         .filter(|n| n.is_finite() && *n >= 0.0)
 }
 
-/// The pause after a successful response with `rate`, if any: the server's
-/// `X-RateLimit-Delay` (at most `MAX_PACE`), and at least `LOW_REMAINING_PACE` when
-/// `X-RateLimit-Remaining` is at or below 10% of `X-RateLimit-Limit` (or `LOW_REMAINING`
-/// without a limit).
 pub fn pace(rate: &RateHeaders) -> Option<Duration> {
     let delayed = parse_rate_number(&rate.delay)
         .filter(|d| *d > 0.0)
@@ -185,10 +139,7 @@ pub fn pace(rate: &RateHeaders) -> Option<Duration> {
     delayed.max(low)
 }
 
-/// Whether a successful response with `rate` signals throttling, and the wait it asks for at
-/// `now_ms`: `X-RateLimit-Remaining` at 0, an `X-RateLimit-Delay` over 0, or a `Retry-After`
-/// (seconds or a date). The wait is the larger of the delay and `Retry-After` (zero when only
-/// `Remaining` signals); the caller bounds it (`Gate::throttled`). `None`: no signal.
+/// Azure DevOps Services delays `2xx` responses with rate-limit headers instead of returning `429`.
 pub fn signalled(rate: &RateHeaders, now_ms: u64) -> Option<Duration> {
     let delay = parse_rate_number(&rate.delay)
         .filter(|d| *d > 0.0)
@@ -201,9 +152,6 @@ pub fn signalled(rate: &RateHeaders, now_ms: u64) -> Option<Duration> {
     }
 }
 
-/// The throttling state of one collection, shared by every request to it (`gate_for`): normal
-/// (requests go at once, as many as the callers send) or serial (one request at a time, none
-/// before `not_before`).
 #[derive(Debug, Default)]
 pub struct Gate {
     state: Mutex<GateState>,
@@ -212,15 +160,11 @@ pub struct Gate {
 #[derive(Debug, Default)]
 struct GateState {
     serial: bool,
-    /// A request holds the slot (serial mode).
     busy: bool,
-    /// Unix milliseconds: no send before this instant (serial mode).
     not_before: u64,
-    /// Waits added since serial mode began (`MAX_GATE_BUDGET`).
     spent: Duration,
 }
 
-/// The slot of a serial `Gate`, held while one request is sent; freed on drop.
 #[derive(Debug)]
 pub struct Slot<'a>(&'a Gate);
 
@@ -239,13 +183,10 @@ impl Gate {
         crate::lock_unpoisoned(&self.state)
     }
 
-    /// Whether requests go one at a time.
     pub fn is_serial(&self) -> bool {
         self.lock().serial
     }
 
-    /// The slot, when the gate is serial and no request holds it, with the wait before sending
-    /// at `now_ms` (zero once `not_before` is past). `None` otherwise.
     pub fn try_take(&self, now_ms: u64) -> Option<(Slot<'_>, Duration)> {
         let mut state = self.lock();
         if !state.serial || state.busy {
@@ -256,14 +197,11 @@ impl Gate {
         Some((Slot(self), wait))
     }
 
-    /// A throttled answer (`429`, `503`): serial mode, no wait of its own (the retry waits).
+    /// Enters serial mode without adding a gate wait because the retry loop already sleeps.
     pub fn enter_serial(&self) {
         self.lock().serial = true;
     }
 
-    /// A `2xx` at `now_ms` that signalled throttling and asked for `wanted`: serial mode, and
-    /// no send before `now_ms` plus `wanted` (at most `MAX_GATE_WAIT`), as far as what is left
-    /// of `MAX_GATE_BUDGET` allows. Returns the wait added.
     pub fn throttled(&self, wanted: Duration, now_ms: u64) -> Duration {
         let mut state = self.lock();
         state.serial = true;
@@ -276,7 +214,6 @@ impl Gate {
         added
     }
 
-    /// A `2xx` without a signal: back to normal, the budget restored.
     pub fn clear(&self) {
         let mut state = self.lock();
         state.serial = false;
@@ -289,9 +226,7 @@ fn millis(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// The `Gate` of the collection at `collection` (its URL): one per collection in the process,
-/// as the server counts a user's requests per organization or collection, whichever transport
-/// sends them.
+/// One gate per collection URL: Azure DevOps counts rate limits per organization or collection.
 pub fn gate_for(collection: &str) -> Arc<Gate> {
     static GATES: Mutex<Vec<(String, Arc<Gate>)>> = Mutex::new(Vec::new());
     let mut gates = crate::lock_unpoisoned(&GATES);
@@ -303,8 +238,6 @@ pub fn gate_for(collection: &str) -> Arc<Gate> {
     gate
 }
 
-/// The error of a request the server still throttles: wait `wait`, rounded up to whole
-/// seconds (at least 1).
 pub fn throttled_error(wait: Duration) -> AppError {
     let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
     AppError::new(
@@ -368,7 +301,6 @@ mod tests {
             at("Sat, 19 Dec 2026 12:00:30 GMT"),
             Some(Duration::from_secs(30))
         );
-        // Past dates: no wait.
         assert_eq!(at("Sat, 19 Dec 2026 11:00:00 GMT"), Some(Duration::ZERO));
         assert_eq!(
             http_date("Sun, 06 Nov 1994 08:49:37 GMT"),
@@ -480,7 +412,6 @@ mod tests {
         let gate = Gate::new();
         let ms = |n: u64| NOW_MS + n * 1000;
         assert!(!gate.is_serial() && gate.try_take(NOW_MS).is_none());
-        // A wait within `MAX_GATE_WAIT`; answers at the same time do not add up their waits.
         assert_eq!(gate.throttled(Duration::from_secs(90), ms(0)).as_secs(), 30);
         assert_eq!(gate.throttled(Duration::from_secs(90), ms(0)).as_secs(), 0);
         assert_eq!(gate.throttled(Duration::from_secs(2), ms(1)).as_secs(), 0);
@@ -490,7 +421,6 @@ mod tests {
         assert!(gate.try_take(ms(10)).is_none());
         drop(slot);
         assert_eq!(gate.try_take(ms(40)).map(|t| t.1), Some(Duration::ZERO));
-        // `MAX_GATE_BUDGET` in all: 30 s so far, three more of 30 s, then none.
         let waits: Vec<u64> = (1..=5)
             .map(|k| {
                 gate.throttled(Duration::from_secs(30), ms(30 * k))
@@ -507,7 +437,6 @@ mod tests {
         gate.clear();
         gate.enter_serial();
         assert_eq!(gate.try_take(NOW_MS).map(|t| t.1), Some(Duration::ZERO));
-        // One gate per collection.
         let a = gate_for("https://devops.example.com/tfs/Gate1");
         assert!(Arc::ptr_eq(
             &a,

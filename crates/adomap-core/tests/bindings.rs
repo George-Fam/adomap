@@ -1,6 +1,3 @@
-//! The page's TypeScript types are generated from the Rust types (ts-rs) and kept in `src/api/generated/`.
-//! This test regenerates into a temp dir and compares: it fails if the committed files drifted.
-//! To update them: `UPDATE_BINDINGS=1 cargo test -p adomap-core --test bindings` (or `npm run bindings`).
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;

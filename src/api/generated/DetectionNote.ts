@@ -3,13 +3,4 @@ import type { NoteKind } from "./NoteKind";
 import type { NoteSeverity } from "./NoteSeverity";
 import type { NoteTarget } from "./NoteTarget";
 
-export type DetectionNote = { severity: NoteSeverity, 
-/**
- * Where the page shows the note. Added in 0.6; a note without one reads as `info`.
- */
-kind: NoteKind, message: string, 
-/**
- * The parts of the profile the note is about, for the page to lead to; empty when it is
- * about none (e.g. a source used). Added in 0.6.
- */
-targets: Array<NoteTarget>, };
+export type DetectionNote = { severity: NoteSeverity, kind: NoteKind, message: string, targets: Array<NoteTarget>, };

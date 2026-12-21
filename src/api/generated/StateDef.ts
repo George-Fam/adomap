@@ -3,6 +3,6 @@ import type { StateCategory } from "./StateCategory";
 
 export type StateDef = { name: string, category: StateCategory, 
 /**
- * Hex colour without `#`. Empty if unknown.
+ * Hex colour without `#`.
  */
 color: string, };

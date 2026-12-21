@@ -1,5 +1,3 @@
-//! WIQL and `workitemsbatch` calls shared by `fetch` and `discovery`: the query, the batch loop
-//! by 200, string literals, field references, and one error for a response body that cannot be read.
 use serde::de::DeserializeOwned;
 
 use crate::domain::error::{AppError, ErrorCode};
@@ -27,8 +25,7 @@ pub fn field(name: &str) -> Result<String, AppError> {
     Ok(format!("[{name}]"))
 }
 
-/// `body` read as `R`. A body that does not fit is the server's fault: `ErrorCode::Server`.
-/// `what` names the resource in the message.
+/// A body that does not fit is the server's fault: `ErrorCode::Server`.
 pub fn decode<R: DeserializeOwned>(body: &[u8], what: &str) -> Result<R, AppError> {
     serde_json::from_slice(body).map_err(|e| {
         AppError::new(
@@ -38,15 +35,13 @@ pub fn decode<R: DeserializeOwned>(body: &[u8], what: &str) -> Result<R, AppErro
     })
 }
 
-/// Runs `query`. The transport's error is returned as it is.
 pub async fn query<T: Transport>(transport: &T, query: String) -> Result<WiqlResponse, AppError> {
     let body = to_body(&WiqlRequest { query })?;
     let bytes = transport.post(PostEndpoint::Wiql, &body).await?;
     decode(&bytes, "wit/wiql")
 }
 
-/// The items of `ids`, by `BATCH_SIZE`, each batch's body from `request`. An id the server
-/// answers with `null` (`errorPolicy: Omit`) is left out.
+/// Skips `null` entries returned under `errorPolicy: Omit`.
 pub async fn work_items<T: Transport>(
     transport: &T,
     ids: &[u32],

@@ -1,5 +1,3 @@
-//! Request and response bodies of the Azure DevOps REST API, as the adapter reads them.
-//!
 //! Written from Microsoft's REST reference and memory; NOT verified against a running
 //! Azure DevOps Server 25H2. Everything that might be missing on some server or version is
 //! `Option` or `#[serde(default)]`. Unknown fields are ignored. Confirm on the VM, then tighten.
@@ -8,7 +6,6 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// Most list endpoints wrap results as `{ "count": n, "value": [...] }`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct List<T> {
     #[serde(default)]
@@ -16,15 +13,11 @@ pub struct List<T> {
     pub value: Vec<T>,
 }
 
-/// A `{ "name": ... }` reference (types inside categories and backlog levels).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct NamedRef {
     pub name: String,
 }
 
-// ---- Query and fetch -------------------------------------------------------------------------
-
-/// `POST {project}/_apis/wit/wiql`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WiqlRequest {
     pub query: String,
@@ -33,10 +26,9 @@ pub struct WiqlRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WiqlResponse {
-    /// Flat queries (`FROM WorkItems`).
     #[serde(default)]
     pub work_items: Vec<WorkItemRef>,
-    /// Link queries (`FROM WorkItemLinks`). The root rows have no `source` and no `rel`.
+    /// From `WorkItemLinks`; root rows have no `source` and no `rel`.
     #[serde(default)]
     pub work_item_relations: Vec<WiqlLink>,
 }
@@ -56,28 +48,22 @@ pub struct WorkItemRef {
     pub id: u32,
 }
 
-/// `POST {project}/_apis/wit/workitemsbatch`. At most 200 IDs. `$expand` and `fields` must not
-/// be combined (server error, unverified): set one of them, and with `$expand` all fields come
-/// back.
+/// `$expand` and `fields` must not be combined (server error, unverified); with `$expand` all fields come back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchRequest {
     pub ids: Vec<u32>,
-    /// `"Relations"` to get parent and dependency links.
     #[serde(rename = "$expand", skip_serializing_if = "Option::is_none")]
     pub expand: Option<String>,
-    /// Only these fields (reference names).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fields: Option<Vec<String>>,
     /// `"Omit"`: skip deleted or forbidden IDs instead of failing the whole batch.
     pub error_policy: String,
-    /// The field values (and, with `$expand`, the relations) at this UTC instant, ISO 8601
-    /// (history, `domain::history`). Absent: now. Verified as a Reader on Server 25H2 (#95).
+    /// UTC ISO 8601 instant; verified as a Reader on Server 25H2 (#95).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub as_of: Option<String>,
 }
 
-/// One item of the batch response (`List<WorkItem>`). Field values are keyed by reference name.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct WorkItem {
     pub id: u32,
@@ -98,7 +84,6 @@ pub struct Relation {
     pub attributes: Map<String, Value>,
 }
 
-/// `System.AssignedTo` and other identity fields, when the server returns an object.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IdentityRef {
@@ -106,9 +91,6 @@ pub struct IdentityRef {
     pub display_name: Option<String>,
 }
 
-// ---- Discovery -------------------------------------------------------------------------------
-
-/// `GET {project}/_apis/wit/workitemtypes`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkItemType {
@@ -122,9 +104,7 @@ pub struct WorkItemType {
     /// Present in recent versions; otherwise use `wit/workitemtypes/{type}/states`.
     #[serde(default)]
     pub states: Vec<WorkItemStateColor>,
-    /// The fields the type uses. UNVERIFIED that every server version fills it in the list:
-    /// empty when absent. Each entry is a
-    /// `WorkItemTypeFieldInstance`; only its reference name is read.
+    /// Fields the type uses (UNVERIFIED across server versions; empty when absent).
     #[serde(default)]
     pub fields: Vec<FieldRef>,
 }
@@ -139,7 +119,6 @@ pub struct WorkItemStateColor {
     pub category: Option<String>,
 }
 
-/// `GET {project}/_apis/wit/workitemtypecategories`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkItemTypeCategory {
@@ -151,7 +130,6 @@ pub struct WorkItemTypeCategory {
     pub work_item_types: Vec<NamedRef>,
 }
 
-/// `GET {project}/{team}/_apis/work/backlogconfiguration`. Not a `List`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BacklogConfiguration {
@@ -184,7 +162,6 @@ pub struct BacklogLevel {
     pub is_hidden: bool,
 }
 
-/// State name to category name, per type.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TypeMappedStates {
@@ -201,7 +178,6 @@ pub struct BacklogFields {
     pub type_fields: BTreeMap<String, String>,
 }
 
-/// `GET {collection}/_apis/wit/workitemrelationtypes`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RelationType {
@@ -214,10 +190,8 @@ pub struct RelationType {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RelationAttributes {
-    /// `workItemLink` for links between work items.
     #[serde(default)]
     pub usage: Option<String>,
-    /// `tree`, `dependency`, `network`...
     #[serde(default)]
     pub topology: Option<String>,
     #[serde(default)]
@@ -225,7 +199,6 @@ pub struct RelationAttributes {
     /// Which end of a directed pair this is.
     #[serde(default)]
     pub is_forward: Option<bool>,
-    /// Reference name of the other end of the pair.
     #[serde(default)]
     pub opposite_end_reference_name: Option<String>,
     /// A link to a work item in another organization (Azure DevOps Services lists these, e.g.
@@ -234,7 +207,6 @@ pub struct RelationAttributes {
     pub remote: Option<bool>,
 }
 
-/// `GET {project}/_apis/wit/classificationnodes/Iterations?$depth=N`. Not a `List`: a tree.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClassificationNode {
@@ -260,24 +232,18 @@ pub struct NodeAttributes {
     pub time_frame: Option<String>,
 }
 
-/// One entry of `GET {project}/{team}/_apis/work/teamsettings/iterations` (a `List`): a sprint
-/// the team selected (read for a named team only).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct TeamIteration {
-    /// The iteration's GUID, for `teamdaysoff`.
     #[serde(default)]
     pub id: Option<String>,
     pub name: String,
     /// Item form, e.g. `Atlas\Sprint 1` (no structure segment, unlike classification nodes).
     pub path: String,
-    /// `startDate`, `finishDate` and `timeFrame`; dates may be null.
     #[serde(default)]
     pub attributes: Option<NodeAttributes>,
 }
 
-/// `GET {project}/{team}/_apis/work/teamsettings` (the default team's without `{team}`). Not a
-/// `List`. Only `workingDays` is read: day names (`"monday"`), kept raw here so an unknown
-/// value or form is skipped, not an error (`fetch::weekday`).
+/// Kept as raw JSON values so an unknown working-day form is skipped instead of failing deserialization.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TeamSetting {
@@ -285,9 +251,7 @@ pub struct TeamSetting {
     pub working_days: Vec<Value>,
 }
 
-/// `GET {project}/{team}/_apis/work/teamsettings/iterations/{iterationId}/teamdaysoff`. Not a
-/// `List`. Each range is whole days at UTC midnight, both ends included (Microsoft's example
-/// sets 14 to 15 March for a weekend).
+/// Each range is whole days at UTC midnight, both ends inclusive.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TeamDaysOff {
@@ -303,9 +267,6 @@ pub struct DateRange {
     pub end: Option<String>,
 }
 
-/// `GET {project}/{team}/_apis/work/teamsettings/teamfieldvalues`. Not a `List`. The team
-/// field is usually `System.AreaPath`; each value selects that path, and with
-/// `includeChildren` the paths under it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TeamFieldValues {
@@ -315,7 +276,6 @@ pub struct TeamFieldValues {
     pub values: Vec<TeamFieldValue>,
 }
 
-/// A `{ "referenceName": ... }` field reference.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FieldRef {
@@ -330,7 +290,6 @@ pub struct TeamFieldValue {
     pub include_children: bool,
 }
 
-/// `GET {project}/_apis/wit/fields`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Field {
@@ -340,9 +299,7 @@ pub struct Field {
     pub field_type: Option<String>,
 }
 
-/// `GET {collection}/_apis/projects/{project}`; `default_team` gives the team for backlog
-/// configuration. Also each entry of `GET {collection}/_apis/projects` (no team, no
-/// capabilities there).
+/// Reused for both single-project and list endpoints; list entries omit `default_team` and `capabilities`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
@@ -355,7 +312,6 @@ pub struct Project {
     pub capabilities: Option<Capabilities>,
 }
 
-/// `capabilities` of a project. Other capabilities (version control, ...) are ignored.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
@@ -374,7 +330,6 @@ pub struct ProcessTemplate {
     pub template_name: Option<String>,
 }
 
-/// `GET {collection}/_apis/projects/{project}/teams`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Team {
     pub id: String,

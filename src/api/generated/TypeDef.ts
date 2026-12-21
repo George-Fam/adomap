@@ -3,6 +3,6 @@ import type { StateDef } from "./StateDef";
 
 export type TypeDef = { name: string, 
 /**
- * Hex colour without `#` as the server gives it, e.g. "FF7B00". Empty if unknown.
+ * Hex colour without `#`.
  */
 color: string, states: Array<StateDef>, };

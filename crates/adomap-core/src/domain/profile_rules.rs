@@ -1,24 +1,15 @@
-//! Which process profile each project uses, and how a profile save, a learnt process and a
-//! profile delete change that. Pure: the hosts (the desktop service, the web extension through
-//! the wasm bridge) load and store the settings and the profiles, and handle their conflicts.
-//!
-//! `exists` tells which profile ids name a saved profile, as in `resolve_profile`. A host may
-//! count an id it cannot check as saved (the extension after re-reading a document others may
-//! have changed), so a default that names it is not overwritten.
+//! `exists` may treat an unverified id as saved (e.g. after re-reading shared extension data
+//! others may have changed), so a default naming it is not overwritten.
 use std::collections::BTreeSet;
 
 use super::error::{AppError, ErrorCode};
 use super::profile::{FieldMap, Profile};
 use super::settings::{resolve_profile, ProjectEntry, Settings};
 
-/// Why a profile is not deleted (`check_delete`).
 pub const IN_USE: &str = "This profile is in use or is a default profile: it cannot be deleted.";
 
-/// Decides what saving `profile` for `project` changes before anything is written, and returns
-/// whether the profile is pinned on the project. A new profile (no id yet) takes the project's
-/// process template id when it names none. A new profile (e.g. a fork of a shared one), or one
-/// saved for a project that resolved to none, is pinned; an edited profile the project already
-/// follows (e.g. a shared default) is not.
+/// Pins a new profile or one saved for a project with no resolved profile; an edited profile
+/// the project already follows stays unpinned.
 pub fn prepare_save(
     settings: &Settings,
     project: &ProjectEntry,
@@ -32,9 +23,6 @@ pub fn prepare_save(
     is_new || resolve_profile(settings, project, exists).is_none()
 }
 
-/// After `profile_id` was saved for the process `template` (empty while unknown): it becomes
-/// the default of that process if the process has none, so the next project on it reuses the
-/// profile, and the collection default if the collection has none. Whether anything changed.
 pub fn fill_defaults(
     settings: &mut Settings,
     profile_id: &str,
@@ -62,14 +50,8 @@ pub fn fill_defaults(
     changed
 }
 
-/// A profile made while its project's process was unknown has no process template id, so it
-/// never became that process's default. Once a project's process is known, its profile takes
-/// that process and becomes the process's default if the process has none. Its profile is the
-/// one pinned on it, or, for a project of `migrated` (migrated from 0.3, its process just
-/// learnt) on no pin while its process has no default, the collection default (the 0.3
-/// profile). Any other project on no pin adopts nothing: the collection default may have been
-/// made for another process. Changes `settings`; returns the profiles of `profiles` that took a
-/// process, to save after the settings.
+/// Adopts a profile's process template once known; only migrated 0.3 projects without a pin
+/// adopt the collection default, because other projects may use a different process.
 pub fn adopt_profiles(
     settings: &mut Settings,
     profiles: &[Profile],
@@ -139,9 +121,6 @@ pub fn check_delete(
     Ok(())
 }
 
-/// An optional field added to `FieldMap` after profiles were first saved: a saved profile has it
-/// unset until it is filled from the server (`fill_new_fields`). `key`: its `FieldMap` key, as
-/// in `Profile::declined_fields`. `label` names it to the user.
 pub struct NewField {
     pub key: &'static str,
     pub label: &'static str,
@@ -156,9 +135,6 @@ pub const NEW_FIELDS: &[NewField] = &[NewField {
     field: |f| &mut f.activated_date,
 }];
 
-/// Each new field `profile` has unset and has not declined (`Profile::declined_fields`), with the
-/// reference names the presets give it (preset order, no repeats). Fields no preset names are
-/// left out.
 fn unset_new_fields(
     profile: &Profile,
     presets: &[Profile],
@@ -181,16 +157,11 @@ fn unset_new_fields(
         .collect()
 }
 
-/// Whether filling `profile` needs the server's field list: a new field is unset, not declined,
-/// and a preset names it. Otherwise a host sends no request.
+/// If false, the host skips fetching the server's field list.
 pub fn needs_new_fields(profile: &Profile, presets: &[Profile]) -> bool {
     !unset_new_fields(profile, presets).is_empty()
 }
 
-/// Sets each new field `profile` has unset to the first reference name the presets give it that
-/// `server` lists (the project's field list, `GET wit/fields`). A field already set is never
-/// changed; one the server lacks, or the user declined, stays unset. Returns the labels of the
-/// fields set.
 pub fn fill_new_fields(
     profile: &mut Profile,
     presets: &[Profile],
@@ -206,8 +177,6 @@ pub fn fill_new_fields(
     filled
 }
 
-/// Tidies `profile.declined_fields` before a save: drops repeated keys and the keys of fields now
-/// set (the user chose one). Other keys, known or not, are kept in order.
 pub fn tidy_declined(profile: &mut Profile) {
     // The `FieldMap` keys as serialized, so no field name is listed here.
     let fields = serde_json::to_value(&profile.fields).unwrap_or_default();
@@ -221,7 +190,6 @@ pub fn tidy_declined(profile: &mut Profile) {
     profile.declined_fields = kept;
 }
 
-/// What the page tells the user once after `fill_new_fields` set the fields `labels`.
 pub fn filled_notice(labels: &[&str]) -> String {
     format!(
         "Profile updated: {} set from the server.",
@@ -258,7 +226,6 @@ mod tests {
         process_template_id: String,
     }
 
-    /// A case of `testdata/profile-rules.json`.
     #[derive(Deserialize)]
     struct Case {
         name: String,
@@ -300,7 +267,6 @@ mod tests {
         }
     }
 
-    /// A built-in preset with the id and process of `p`: the rules read nothing else.
     fn profile(p: &RuleProfile) -> Profile {
         Profile {
             id: p.id.clone(),
@@ -376,7 +342,6 @@ mod tests {
         }
     }
 
-    /// A saved profile from before 0.5: no activated date.
     fn old_profile() -> Profile {
         let mut p = crate::presets::builtin().remove(0);
         p.fields.activated_date = None;
