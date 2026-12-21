@@ -189,7 +189,7 @@ export function teamsForecastText(f: TeamsForecast, asOf: string): string {
   const n = (v: number): string => String(Math.round(v * 10) / 10);
   const by = day(lastDay(f.end), time(asOf) ?? f.end);
   const sprints = (k: number): string => plural(k, 'sprint');
-  const moved = f.moved.map((m) => `; ${m.team} counts at ${f.fallback}'s pace: ${m.why}`).join('');
+  const moved = f.moved.map((m) => `; ${m.team} uses ${f.fallback}'s pace: ${m.why}`).join('');
   const one = f.parts.length === 1 ? f.parts[0] : undefined;
   if (one) {
     return (
@@ -198,5 +198,5 @@ export function teamsForecastText(f: TeamsForecast, asOf: string): string {
     );
   }
   const parts = f.parts.map((p) => `${p.team}: ${sprints(p.sprints)} at ${n(p.perSprint)} ${f.unit}/sprint`).join('; ');
-  return `≈ done by ${by}, each team at its own pace (${n(f.remaining)} ${f.unit} remaining. ${parts}${moved})`;
+  return `≈ done by ${by}, each team at its own pace (${n(f.remaining)} ${f.unit} remaining; ${parts}${moved})`;
 }

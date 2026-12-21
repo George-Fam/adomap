@@ -132,8 +132,8 @@ function Flags({ s, self, asOf }: { s: Summary; self: WorkItem | null; asOf: str
   const own = self !== null && isLate(self, asOf);
   return (
     <div className="ru-flags">
-      {s.blocked > 0 && <Flag text={`${s.blocked} blocked`} kind="blocked" title="Blocked items in this subtree" />}
-      {s.deps > 0 && <Flag text={`${s.deps} ext dep`} kind="dep" title="Open external dependencies in this subtree" />}
+      {s.blocked > 0 && <Flag text={`${s.blocked} blocked`} kind="blocked" title="Blocked items here or below" />}
+      {s.deps > 0 && <Flag text={`${s.deps} ext dep`} kind="dep" title="Open external dependencies here or below" />}
       {s.late > 0 && (
         <Flag text={own ? 'late' : `${s.late} late`} kind="late" title="Target date passed and not done" />
       )}
@@ -147,7 +147,7 @@ function Hint({ it, state, onStart }: { it: WorkItem; state: HintState | undefin
     return (
       <span className="ru-hint" aria-live="polite">
         <Tooltip
-          content="When will this be done? Loads the backlog history, once for all rows."
+          content="Forecast when this will finish. Loads backlog history once for all rows."
           relationship="description"
         >
           <Button

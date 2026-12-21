@@ -30,13 +30,13 @@ import { blockedRows, dependencyRows, summary, type BlockedRow, type DependencyR
 import { isoDay, plural } from '../shared/format';
 import { EmptyState, NoMatch, StateBadge } from '../shared/ui';
 
-const GUIDE_BLOCKED = 'Mark which states mean blocked in Profile → Blocked states.';
-const GUIDE_DEPS = 'Mark which types are external dependencies in Profile → Dependency types.';
+const GUIDE_BLOCKED = 'Select which states count as blocked in Profile → Blocked states.';
+const GUIDE_DEPS = 'Select which types are external dependencies in Profile → Dependency types.';
 const GUIDE_BOTH =
-  'Mark which states mean blocked and which types are external dependencies in Profile → Blocked states / Dependency types.';
+  'Select blocked states and external dependency types in Profile → Blocked states and Dependency types.';
 
 function days(n: number | null): string {
-  return n === null ? 'unknown' : `${n} d`;
+  return n === null ? 'Unknown' : `${n} d`;
 }
 
 type Row = { item: WorkItem };

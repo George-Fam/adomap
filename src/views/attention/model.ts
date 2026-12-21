@@ -201,7 +201,7 @@ export function runRules(inp: AttentionInput): RuleResult[] {
     ['carryOver', 'Carry-over from past sprints', dated ? null : 'sprint dates', ruleCarryOver],
     ['doneLate', 'Done late', !f.closed_date ? 'closed date' : dated ? null : 'sprint dates', ruleDoneLate],
     ['noEstimate', 'Missing estimate', f.points ? null : 'points', ruleNoEstimate],
-    ['noOwner', 'Missing owner', dated ? null : 'sprint dates', ruleNoOwner],
+    ['noOwner', 'Missing assignee', dated ? null : 'sprint dates', ruleNoOwner],
     ['orphan', 'Orphans', null, ruleOrphan],
     ['mismatch', 'Parent and child disagree', null, ruleMismatch],
     ['lateTarget', 'Late target', f.target_date ? null : 'target date', ruleLateTarget],

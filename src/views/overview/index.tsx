@@ -163,7 +163,7 @@ function PaceCard({ ctx, actions, options }: { ctx: ViewContext; actions: ViewAc
     return (
       <Card spec={paceSpec} empty={false} busy open={options.open}>
         <Figure text="…" cls="ov-pending" />
-        <Line text="Comparing with the usual sprint…" cls="ov-sub" />
+        <Line text="Comparing with the usual pace…" cls="ov-sub" />
       </Card>
     );
   if (pace.kind !== 'verdict')
