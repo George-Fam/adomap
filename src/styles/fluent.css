@@ -1,0 +1,27 @@
+/*
+ * Our variables on Fluent's tokens, defined here only. `src/views/shared/theme.ts` writes the
+ * active Fluent theme's tokens on `<html>` and sets `data-fluent`; our own CSS (charts, boards,
+ * layout) keeps using `--fg`, `--accent`, ... and so follows the same theme as the Fluent
+ * components. Semantic and chart colours (`--s-*`, `--blocked`, `--behind`, `--late`, `--forecast`,
+ * `--crit`, `--todo`) stay ours. `html:root` outranks the `:root[data-...]` palettes of index.css.
+ * The MCP images read index.css only: they keep its literal palette.
+ */
+html:root[data-fluent] {
+  --bg: var(--colorNeutralBackground2);
+  --surface: var(--colorNeutralBackground1);
+  --bg-alt: var(--colorNeutralBackground4);
+  --head: var(--colorNeutralBackground3);
+  --track: var(--colorNeutralBackground5);
+  --line: var(--colorNeutralStroke2);
+  --fg: var(--colorNeutralForeground1);
+  --muted: var(--colorNeutralForeground3);
+  --accent: var(--colorBrandForeground1);
+  --accent-fg: var(--colorNeutralForegroundInverted);
+  --current: color-mix(in srgb, var(--colorBrandBackground) 10%, transparent);
+  --wv-surface: var(--colorNeutralBackground1);
+  --wv-head: var(--colorNeutralBackground3);
+  --radius: var(--borderRadiusMedium);
+  --radius-sm: var(--borderRadiusSmall);
+  --shadow-popover: var(--shadow16);
+  font-family: var(--fontFamilyBase);
+}

@@ -46,9 +46,13 @@
   /* The select's arrow, in the muted colour. */
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%2355585f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --fs-caption: 12px;
-  --fs-body: 13px;
-  --fs-heading: 15px;
+  --fs-body: 14px;
+  --fs-heading: 16px;
   --fs-display: 20px;
+  --lh-caption: 16px;
+  --lh-body: 20px;
+  --lh-heading: 22px;
+  --lh-display: 28px;
   /* Buttons, selects, text inputs and segmented tabs in a row. */
   --control-h: 32px;
   /* Controls, cards, chips, dialogs; the small radius for bars, swatches and marks. */
@@ -137,6 +141,7 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-size: var(--fs-body);
+  line-height: var(--lh-body);
   /* Figures line up in every list, table and total. */
   font-variant-numeric: tabular-nums;
 }
@@ -251,40 +256,4 @@ body {
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
-}
-
-/*
- * Extension only. Active when `src/ext/theme.ts` sets `data-host='ado'` while following the host
- * theme. Maps surfaces, borders, text, accent, radius and font to the Azure DevOps theme variables
- * the SDK writes on `:root`. Semantic and chart colours (`--s-*`, `--blocked`, `--behind`,
- * `--late`, `--forecast`, `--crit`, `--todo`) stay untouched. Each variable has a fallback.
- */
-:root[data-host='ado'] {
-  --bg: var(--background-color, #ffffff);
-  --surface: var(--background-color, #ffffff);
-  --bg-alt: rgb(var(--palette-neutral-4, 244, 244, 244));
-  --head: rgb(var(--palette-neutral-4, 244, 244, 244));
-  --track: rgb(var(--palette-neutral-8, 234, 234, 234));
-  --line: var(--border-subtle-color, rgba(0, 0, 0, 0.08));
-  --fg: var(--text-primary-color, rgba(0, 0, 0, 0.9));
-  --muted: var(--text-secondary-color, rgba(0, 0, 0, 0.55));
-  --accent: var(--communication-foreground, #005a9e);
-  --accent-fg: var(--text-on-communication-background, #ffffff);
-  --current: color-mix(in srgb, var(--communication-background, #0078d4) 10%, transparent);
-  --wv-surface: var(--background-color, #ffffff);
-  --wv-head: rgb(var(--palette-neutral-4, 244, 244, 244));
-  --wv-band: rgb(var(--palette-neutral-2, 248, 248, 248));
-  --wv-band-odd: rgb(var(--palette-neutral-6, 239, 239, 239));
-  --wv-done-bg: rgb(var(--palette-neutral-6, 239, 239, 239));
-  --radius: 4px;
-  font-family:
-    'Segoe UI',
-    -apple-system,
-    BlinkMacSystemFont,
-    Roboto,
-    'Helvetica Neue',
-    Helvetica,
-    Ubuntu,
-    Arial,
-    sans-serif;
 }

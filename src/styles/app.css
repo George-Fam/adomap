@@ -1,3 +1,11 @@
+/*
+ * The root provider has no box of its own. Not through its `className`: Fluent copies that onto
+ * every portal node, where `display: contents` would undo the portal's stacking.
+ */
+#app > .fui-FluentProvider {
+  display: contents;
+}
+
 /* Transition only: the element a part not converted to React yet draws into takes no box of its own. */
 .legacy-island {
   display: contents;

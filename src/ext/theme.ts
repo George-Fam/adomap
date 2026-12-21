@@ -78,7 +78,7 @@ export function followHostTheme(env: ThemeEnv, userTheme: () => Theme): () => vo
     const derived = themeFromColor(env.backgroundColor());
     // Writing the same value again would only wake the observer: skip it.
     if (derived && env.root.dataset.theme !== derived) env.root.dataset.theme = derived;
-    // Set `data-host='ado'` while following a detected host theme so `src/styles/index.css` applies its tokens.
+    // Set `data-host='ado'` while following a detected host theme: the Fluent `ado` theme applies then.
     if (derived) env.root.dataset.host = 'ado';
     else delete env.root.dataset.host;
   }
