@@ -1,5 +1,5 @@
 import { Accordion, AccordionHeader, AccordionItem, AccordionPanel } from '@fluentui/react-components';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { shareHistory } from '../../../domain/pace/share';
 import { ChartRegion } from '../../shared/chart/region';
 import { PointsBanner, pointsAt } from './points-note';
@@ -18,21 +18,6 @@ export const CHARTS: readonly PaceChart[] = [burndown, cumulativeFlow, velocity,
 
 export { shareHistory as sharedHistory };
 
-/** Transition only: a chart not converted to React yet, drawn by its `render` into an element React leaves empty. */
-function LegacyChart({ chart, ctx }: { chart: PaceChart; ctx: PaceContext }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const host = ref.current;
-    if (!host) return;
-    const view = chart.render?.(host, ctx);
-    return () => {
-      view?.destroy();
-      host.replaceChildren();
-    };
-  }, [chart, ctx]);
-  return <div ref={ref} />;
-}
-
 /** The charts, drawn while the panel is open. With the points on another level: the note once, and only the charts that do not count points. */
 function PaceCharts({ ctx, charts }: { ctx: PaceContext; charts: readonly PaceChart[] }) {
   if (charts.length === 0) return <p className="pace-empty sprint-muted">No pace charts yet.</p>;
@@ -50,7 +35,7 @@ function PaceCharts({ ctx, charts }: { ctx: PaceContext; charts: readonly PaceCh
             className={chart.wide ? 'pace-wide' : undefined}
             hostClass={chart.hostClass}
           >
-            {chart.View ? <chart.View ctx={ctx} /> : <LegacyChart chart={chart} ctx={ctx} />}
+            <chart.View ctx={ctx} />
           </ChartRegion>
         ))}
     </>

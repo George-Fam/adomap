@@ -87,12 +87,6 @@ export function withWidth(ctx: PaceContext, width: number): PaceContext {
   return { ...ctx, headless: { workingOnly: false, ...ctx.headless, width } };
 }
 
-/** A rendered chart (transition only: the charts not converted to React yet). */
-export interface PaceChartView {
-  /** Remove listeners and timers; ignore history answers that arrive later. */
-  destroy(): void;
-}
-
 /**
  * One chart of the Pace panel: a file in `views/sprint/pace/`, listed once in `CHARTS`
  * (`pace/index.ts`). The panel gives it a titled region and renders it only while the panel is
@@ -111,17 +105,12 @@ export interface PaceChart {
    */
   points?: boolean;
   /** The chart, drawn by the Pace panel. May load history first. */
-  View?: ComponentType<{ ctx: PaceContext }>;
+  View: ComponentType<{ ctx: PaceContext }>;
   /**
    * Loads what the chart needs (`ctx.headless` set), then gives its tree for an outer width in px,
    * rendered synchronously to a string (the MCP server's images).
    */
-  image?(ctx: PaceContext): Promise<(width: number) => ReactElement>;
+  image(ctx: PaceContext): Promise<(width: number) => ReactElement>;
   /** The class of the chart's container (`burndown`), for the image's CSS too. */
   hostClass?: string;
-  /**
-   * Transition only, for the charts not converted to React yet: draws into `container` (empty,
-   * owned by the chart until `destroy`). May load history first.
-   */
-  render?(container: HTMLElement, ctx: PaceContext): PaceChartView;
 }

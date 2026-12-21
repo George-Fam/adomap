@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { palette, resolve } from './render';
@@ -11,10 +11,7 @@ describe('palette', () => {
     const sources = [
       ...['chart.css', 'burndown.css', 'sprint.css'].map((f) => read('styles', f)),
       ...['burndown', 'cumulative-flow', 'velocity', 'forecast', 'critical-path'].map((f) =>
-        // Transition only: a chart converted to React is a .tsx file.
-        existsSync(join(root, 'views', 'sprint', 'pace', `${f}.tsx`))
-          ? read('views', 'sprint', 'pace', `${f}.tsx`)
-          : read('views', 'sprint', 'pace', `${f}.ts`),
+        read('views', 'sprint', 'pace', `${f}.tsx`),
       ),
     ].join('\n');
     const used = new Set([...sources.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1] as string));
