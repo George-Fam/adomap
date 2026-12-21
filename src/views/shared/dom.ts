@@ -22,15 +22,6 @@ export function uid(prefix: string): string {
   return `${prefix}-${seq}`;
 }
 
-/** A label wrapping nothing, tied to a control by id. */
-export function field(label: string, control: HTMLElement, hint?: string): HTMLElement {
-  const id = control.id || uid('f');
-  control.id = id;
-  const row = h('div', { class: 'field' }, h('label', { for: id }, label), control);
-  if (hint) row.append(h('p', { class: 'hint' }, hint));
-  return row;
-}
-
 export function button(label: string, onClick: () => void, cls = ''): HTMLButtonElement {
   const b = h('button', { type: 'button', class: cls }, label);
   b.addEventListener('click', onClick);
