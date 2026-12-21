@@ -1,7 +1,6 @@
 /** Marks: bars, line, area, stacked area, dots and a reference line. Colours are CSS values (`var(--…)`). */
 import type { ScaleLinear } from 'd3-scale';
 import { area, curveLinear, curveMonotoneX, curveStepAfter, line, stack } from 'd3-shape';
-import type { Bar } from '../layout';
 import { s } from '../svg';
 
 export interface Point {
@@ -12,26 +11,6 @@ export interface Point {
 export type Curve = 'linear' | 'monotone' | 'step';
 
 const CURVES = { linear: curveLinear, monotone: curveMonotoneX, step: curveStepAfter };
-
-/**
- * One rectangle per bar (see `barsLayout`), drawn into `g` and returned in order so the caller can
- * add a tooltip or a click. `color` picks a bar's colour.
- */
-export function drawBars(g: SVGElement, bars: readonly Bar[], color: (bar: Bar) => string): SVGRectElement[] {
-  return bars.map((b) => {
-    const r = s('rect', {
-      class: 'chart-bar',
-      x: b.x,
-      y: b.y,
-      width: b.width,
-      height: Math.max(0, b.height),
-      rx: Math.min(2, b.width / 2),
-      fill: color(b),
-    });
-    g.append(r);
-    return r;
-  });
-}
 
 /**
  * A line through `points`. `dashed` for ideal and forecast lines.
@@ -112,35 +91,6 @@ export function drawDots(g: SVGElement, points: readonly Point[], color: string,
     g.append(c);
     return c;
   });
-}
-
-/**
- * A horizontal reference line (average, ideal, target) at pixel `y`, `width` px long, with its label
- * above the right end when `label` is given (a chart whose bars reach the right edge keeps it in the legend).
- */
-export function drawRefLine(
-  g: SVGElement,
-  o: { y: number; width: number; label?: string; color: string; dashed?: boolean },
-): SVGGElement {
-  const ref = s(
-    'g',
-    { class: 'chart-ref' },
-    s('line', {
-      class: o.dashed === false ? 'chart-ref-line' : 'chart-ref-line chart-dashed',
-      x1: 0,
-      x2: o.width,
-      y1: o.y,
-      y2: o.y,
-      stroke: o.color,
-    }),
-  );
-  if (o.label) {
-    ref.append(
-      s('text', { class: 'chart-ref-label', x: o.width, y: o.y - 5, 'text-anchor': 'end', fill: o.color }, o.label),
-    );
-  }
-  g.append(ref);
-  return ref;
 }
 
 /**

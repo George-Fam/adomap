@@ -1,6 +1,8 @@
 /** Marks as components: line, area, stacked area, bar, dots and reference lines. Colours are CSS values (`var(--…)`). */
+import type { SVGProps } from 'react';
 import type { ScaleLinear } from 'd3-scale';
 import { area, curveLinear, curveMonotoneX, curveStepAfter, line, stack } from 'd3-shape';
+import type { Bar } from './layout';
 
 export interface Point {
   x: number;
@@ -10,6 +12,24 @@ export interface Point {
 type Curve = 'linear' | 'monotone' | 'step';
 
 const CURVES = { linear: curveLinear, monotone: curveMonotoneX, step: curveStepAfter };
+
+type Extra<E extends SVGElement> = Omit<SVGProps<E>, 'ref'>;
+
+/** One bar's rectangle (see `barsLayout`); `rest` adds classes, a tooltip's props... */
+export function BarRect({ bar: b, fill, className: cls, ...rest }: { bar: Bar; fill: string } & Extra<SVGRectElement>) {
+  return (
+    <rect
+      className={cls ? `chart-bar ${cls}` : 'chart-bar'}
+      x={b.x}
+      y={b.y}
+      width={b.width}
+      height={Math.max(0, b.height)}
+      rx={Math.min(2, b.width / 2)}
+      fill={fill}
+      {...rest}
+    />
+  );
+}
 
 /** A line through `points`. `dashed` for ideal and forecast lines. */
 export function Line(props: {
@@ -77,5 +97,26 @@ export function StackedArea(props: {
         />
       ))}
     </>
+  );
+}
+
+/** A horizontal reference line at pixel `y`, `width` px long, labelled above its right end when `label` is given. */
+export function RefLine(props: { y: number; width: number; label?: string; color: string; dashed?: boolean }) {
+  return (
+    <g className="chart-ref">
+      <line
+        className={props.dashed === false ? 'chart-ref-line' : 'chart-ref-line chart-dashed'}
+        x1={0}
+        x2={props.width}
+        y1={props.y}
+        y2={props.y}
+        stroke={props.color}
+      />
+      {props.label && (
+        <text className="chart-ref-label" x={props.width} y={props.y - 5} textAnchor="end" fill={props.color}>
+          {props.label}
+        </text>
+      )}
+    </g>
   );
 }
