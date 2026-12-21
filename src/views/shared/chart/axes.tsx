@@ -70,3 +70,33 @@ export function AxisBottom(props: { scale: XScale; height: number } & AxisOption
     </g>
   );
 }
+
+/** The value axis on the left, with horizontal grid lines `width` px across the plot. */
+export function AxisLeft(
+  props: { scale: ScaleLinear<number, number>; width: number; grid?: boolean; unit?: string } & AxisOptions,
+) {
+  const { scale, width } = props;
+  const fmt = props.format ?? formatNumber;
+  return (
+    <g className="chart-axis chart-axis-y">
+      {(props.tickValues ?? scale.ticks(props.ticks ?? 4)).map((v) => {
+        const y = scale(v);
+        return (
+          <Fragment key={v}>
+            {(props.grid !== false || v === 0) && (
+              <line className={v === 0 ? 'chart-axis-line' : 'chart-grid'} x1={0} x2={width} y1={y} y2={y} />
+            )}
+            <text className="chart-tick" x={-8} y={y} dy="0.32em" textAnchor="end">
+              {fmt(v)}
+            </text>
+          </Fragment>
+        );
+      })}
+      {props.unit && (
+        <text className="chart-unit" x={0} y={-12} textAnchor="start">
+          {props.unit}
+        </text>
+      )}
+    </g>
+  );
+}
