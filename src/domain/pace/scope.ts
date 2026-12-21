@@ -1,6 +1,7 @@
 import type { HistoryItem } from '../../api/generated/HistoryItem';
 import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
 import { canonical, type BurndownPoint, type Counts } from './burndown';
+import type { BurndownUnit } from './unit';
 
 export interface ScopeCard {
   id: number;
@@ -108,13 +109,14 @@ export function scopeChangeText(d: { added: number; removed: number; reestimated
 
 export const signedPoints = signed;
 
-export function scopeSentence(points: readonly ScopePoint[]): string | null {
+export function scopeSentence(points: readonly ScopePoint[], unit: BurndownUnit = 'points'): string | null {
   const reached = points.filter((p) => p.total !== null);
   const first = reached[0];
   const last = reached.at(-1);
   if (!first || !last || first.total === null || last.total === null) return null;
-  if (reached.length < 2) return `Scope: ${one(first.total)} pts at the start.`;
+  const noun = unit === 'points' ? 'pts' : first.total === 1 ? 'item' : 'items';
+  if (reached.length < 2) return `Scope: ${one(first.total)} ${noun} at the start.`;
   const t = scopeTotals(reached);
   const change = t.added === 0 && t.removed === 0 && t.reestimated === 0 ? 'unchanged' : scopeChangeText(t);
-  return `Scope: ${one(first.total)} pts at the start, ${one(last.total)} at the last point (${change}).`;
+  return `Scope: ${one(first.total)} ${noun} at the start, ${one(last.total)} at the last point (${change}).`;
 }

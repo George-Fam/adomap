@@ -16,7 +16,7 @@ export function PointsBanner({ ctx }: { ctx: PaceContext }) {
   return (
     <MessageBar intent="info" layout="multiline" className="pace-points pace-wide">
       <MessageBarBody>
-        <p className="pace-note">{`${at.note} The burndown, cumulative flow, velocity and forecast charts use points.`}</p>
+        <p className="pace-note">{`${at.note} The cumulative flow, velocity and forecast charts use points.`}</p>
       </MessageBarBody>
       {set && (
         <MessageBarActions>

@@ -8,6 +8,7 @@ import { calendarDays, columnEnd, columnStart, time } from '../sprints';
 import { isBlocked, isDone, isInProgress } from '../workspace';
 import type { PaceInput } from './input';
 import { plural } from './stats';
+import type { BurndownUnit } from './unit';
 
 export type Counts = (it: Pick<HistoryItem, 'id' | 'item_type'>) => boolean;
 
@@ -120,8 +121,8 @@ export type BurndownPlan =
       request: HistoryRequest;
     };
 
-export function burndownPlan(input: PaceInput): BurndownPlan {
-  if (!input.usePoints) return { note: 'Burndown needs points. Set a points field in Profile.' };
+export function burndownPlan(input: PaceInput, unit: BurndownUnit = 'points'): BurndownPlan {
+  if (unit === 'points' && !input.usePoints) return { note: 'Burndown needs points. Set a points field in Profile.' };
   const col = input.model.columns[input.sprint];
   const bounds = col?.path ? dayBoundaries(columnStart(col), columnEnd(col)) : null;
   if (!col?.path || !bounds) return { note: 'Burndown needs a sprint with start and finish dates.' };
