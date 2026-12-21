@@ -1,4 +1,3 @@
-// Shared tool contracts, zod schemas, argument parsing, and small formatting/lookup helpers.
 import { z } from 'zod';
 import type { HistoryRequest } from '../../src/api/generated/HistoryRequest';
 import type { HistoryResult } from '../../src/api/generated/HistoryResult';
@@ -17,13 +16,10 @@ import { WIDTH, type Composed, type Theme } from './render';
 
 export type Args = Record<string, unknown>;
 
-/** What a tool may read besides the snapshot. */
 export interface ToolEnv {
-  /** The project's history (`adomap-cli history`), for the pace tools. Rejects with a ToolError. */
   history(req: HistoryRequest): Promise<HistoryResult>;
 }
 
-/** For a tool run without history (tests of the other tools). */
 export const NO_HISTORY: ToolEnv = {
   history: () => Promise.reject(new ToolError('No history available.')),
 };
@@ -31,19 +27,14 @@ export const NO_HISTORY: ToolEnv = {
 export interface Tool {
   name: string;
   description: string;
-  /** Checks of the arguments that need no data, run before adomap-cli. Throws a ToolError. */
   precheck?(args: Args): void;
-  /** Arguments, a strict zod object: the SDK validates them and lists them as JSON Schema. */
   inputSchema: z.ZodObject;
   run(ctx: Context, args: Args, env: ToolEnv): unknown;
-  /** Answers as plain text (the string returned) instead of the JSON of `run`'s result. */
   text?(result: object): string;
-  /** Pace tools: the Pace panel's charts of the answer, drawn when `image` is true. */
   charts?(
     ctx: Context,
     args: Args,
   ): { charts: PaceChart[]; input: PaceInput; workingOnly: boolean; overlays?: readonly Overlay[] };
-  /** Direct-SVG image (summary card), drawn when `image` is true. */
   image?(
     ctx: Context,
     args: Args,
@@ -117,12 +108,10 @@ export const sprintArg = optStr(
   'Sprint name or iteration path (any case). Default: the current sprint, else the last started.',
 );
 
-/** The arguments every tool takes, then the tool's own; any other argument is refused. */
 export function schema<T extends z.ZodRawShape>(props: T) {
   return z.strictObject({ ...common, ...props });
 }
 
-/** The pace tools' arguments: their own, the sprint, and the image ones. */
 export function paceSchema<T extends z.ZodRawShape>(props: T) {
   return schema({
     sprint: sprintArg,
@@ -152,7 +141,6 @@ const sourceSchema = z.object({
   refresh: common.refresh,
 });
 
-/** Arguments shared by every tool: which project, and whether to fetch fresh data. */
 export function sourceArgs(args: Args): { project?: string; refresh: boolean } {
   const parsed = sourceSchema.safeParse(args);
   if (!parsed.success) throw new ToolError(formatZodError(parsed.error));
@@ -161,7 +149,6 @@ export function sourceArgs(args: Args): { project?: string; refresh: boolean } {
   return { ...(project !== undefined ? { project } : {}), refresh: parsed.data.refresh ?? false };
 }
 
-/** `card_level` and `group_level` (level names, any case) as indices into the profile's levels. */
 export function levelOptions(profile: Profile, args: { card_level?: string; group_level?: string }): MapOptions {
   const find = (key: 'card_level' | 'group_level'): number | undefined => {
     const name = args[key]?.trim();
@@ -175,7 +162,7 @@ export function levelOptions(profile: Profile, args: { card_level?: string; grou
   const cardLevel = find('card_level');
   const groupLevel = find('group_level');
   if (groupLevel !== undefined) {
-    // The card level buildMap would take: as given, else the second visible level, else the group level.
+    // Matches the default card level buildMap picks when card_level is omitted.
     const card = cardLevel ?? visibleLevels(profile)[1] ?? groupLevel;
     if (groupLevel > card) {
       const name = (i: number): string => profile.levels[i]?.name ?? String(i);
@@ -203,29 +190,22 @@ export function findItem(ctx: Context, id: number): WorkItem {
 
 export const round1 = (n: number): number => Math.round(n * 10) / 10;
 
-/** `YYYY-MM-DD` of a local time in ms. */
 export const localDay = (ms: number): string => eventDay(new Date(ms).toISOString());
 
 export function sprintOut(c: MapColumn | undefined): object | null {
   return c ? { name: c.name, start: c.start, finish: c.finish } : null;
 }
 
-/** Open, with no open direct predecessor. A done card has nothing left to start. */
 export function isReadyCard(ctx: Context, card: number): boolean {
   const it = ctx.byId.get(card);
   return it !== undefined && !isDone(it) && ctx.ready.has(card);
 }
 
-/** The cards of a column (sprint), in every group (or one group when `groupIndex` is given). */
 export function cardsIn(ctx: Context, col: number, groupIndex?: number): WorkItem[] {
   if (groupIndex !== undefined) return ctx.model.groups[groupIndex]?.cells[col] ?? [];
   return ctx.model.groups.flatMap((g) => g.cells[col] ?? []);
 }
 
-/**
- * The `sprint` argument (name or iteration path, any case) as a column index; without it, the
- * Sprint view's default: the current sprint, else the last started. Null without iterations.
- */
 export function pickSprint(ctx: Context, sprint?: string): number | null {
   const { columns } = ctx.model;
   const sprints = sprintIndices(columns);

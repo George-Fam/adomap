@@ -8,7 +8,6 @@ const doc = (id: string, name: string, fetched_at: number, refreshed = false): S
 const noCache = (name: string) =>
   new ToolError(`adomap-cli: No cached data for project '${name}' yet: run with --refresh. [not_found].`);
 
-/** A fake adomap-cli: answers from `app` (the active project and each project's cache) or `server`. */
 function fakeCli(app: { active: string; cache: Record<string, SnapshotDoc> }, server: Record<string, SnapshotDoc>) {
   return async (req: SnapshotRequest): Promise<SnapshotDoc> => {
     const name = req.project ?? app.active;
@@ -25,7 +24,6 @@ describe('rememberRefreshes', () => {
     const load = rememberRefreshes(fakeCli(app, { A: doc('a', 'A', 200) }));
     expect((await load({ refresh: true })).fetched_at).toBe(200);
     expect(await load({})).toMatchObject({ project: { id: 'a' }, fetched_at: 200, refreshed: false });
-    // Another spelling of the same project (its id) finds it too.
     expect((await load({ project: 'a' })).fetched_at).toBe(200);
     app.active = 'B';
     expect(await load({})).toMatchObject({ project: { id: 'b' }, fetched_at: 100 });
@@ -44,7 +42,6 @@ describe('rememberRefreshes', () => {
     await load({ project: 'A', refresh: true });
     expect((await load({ project: 'a' })).fetched_at).toBe(200);
     await expect(load({})).rejects.toThrow(/No cached data/);
-    // Not for another error, such as an unknown project.
     const unknown = rememberRefreshes(async (req) => {
       if (req.refresh) return doc('a', 'A', 200, true);
       throw new ToolError("adomap-cli: No tracked project named or with id 'A'. [not_found].");

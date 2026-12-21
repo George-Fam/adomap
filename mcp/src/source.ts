@@ -5,31 +5,23 @@ import { ToolError } from './cli';
 
 export type Loader = (req: SnapshotRequest) => Promise<SnapshotDoc>;
 
-/** Prefix of a project id the app has not learnt yet (docs/cli.md): a refresh learns the real one. */
+// Provisional project id prefix used before a refresh learns the server GUID (docs/cli.md).
 const PROVISIONAL = 'local-';
 
-/**
- * Same project: same id; or, while one of the ids is still provisional (the cache has `local-…`,
- * a refresh prints the GUID it learnt for its own run), same name in any case.
- */
+// Fall back to case-insensitive name matching when one id is still provisional and the other is a refreshed GUID.
 function sameProject(a: SnapshotDoc['project'], b: SnapshotDoc['project']): boolean {
   if (a.id === b.id) return true;
   const provisional = a.id.startsWith(PROVISIONAL) || b.id.startsWith(PROVISIONAL);
   return provisional && a.name.toLowerCase() === b.name.toLowerCase();
 }
 
-/** The `project` argument names this project: its id, or its name in any case. */
 function names(project: string, p: SnapshotDoc['project']): boolean {
   return project === p.id || project.toLowerCase() === p.name.toLowerCase();
 }
 
-/**
- * adomap-cli never writes the app cache, so after `refresh: true` a plain read would go back to
- * older data. This keeps each project's last refreshed snapshot in memory (never on disk), by the
- * project it holds, and answers with it while the app's cache of that same project is older. When
- * the app has no cached data at all, it answers with it only for an explicit `project` argument:
- * without one, the project the app shows may have changed since.
- */
+// adomap-cli never writes the app cache, so keep each project's last refresh in memory (never on disk)
+// and serve it while the app cache is older. Without any cached data, only fall back when `project` is
+// explicit: otherwise the active project in the app may have changed.
 export function rememberRefreshes(load: Loader): Loader {
   let kept: SnapshotDoc[] = [];
   const asKept = (d: SnapshotDoc): SnapshotDoc => ({ ...d, refreshed: false });
@@ -53,15 +45,10 @@ export function rememberRefreshes(load: Loader): Loader {
   };
 }
 
-/** `adomap-cli history` for a project (its id). */
 export type HistoryLoader = (project: string, req: HistoryRequest) => Promise<HistoryResult>;
 
-/**
- * The history of one project for one tool call: each request runs adomap-cli once, however many
- * times the tool and its chart ask for it (as the Sprint view's `sharedHistory`). The project is
- * named by its id; when the app does not track that id (a GUID only a `refresh: true` learnt, while
- * the app still has the project's provisional id), by its name.
- */
+// Deduplicates adomap-cli history calls across the tool and its chart. Falls back from id to name
+// when a refresh learnt the server GUID but the app still tracks a provisional id.
 export function historyOf(
   load: HistoryLoader,
   project: SnapshotDoc['project'],

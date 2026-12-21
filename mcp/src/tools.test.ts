@@ -67,7 +67,6 @@ describe('tools on a synthetic snapshot', () => {
   it('get_waves: with links that join no two cards, every open card is in wave 1 and ready', async () => {
     const tool = TOOLS.find((t) => t.name === 'get_waves');
     if (!tool) throw new Error('get_waves');
-    // The feature (a group, not a card) before a story: no card-to-card edge is left.
     const groupLink = { ...doc, snapshot: { ...doc.snapshot, dependencies: [{ predecessor: 1, successor: 4 }] } };
     const out = (await runTool(tool, groupLink, {})) as Record<string, unknown>;
     expect(out.waves).toEqual([

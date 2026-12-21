@@ -1,4 +1,3 @@
-// Review tools: blockers, attention rules, and sprint review.
 import { z } from 'zod';
 import type { MapColumn } from '../../src/domain/mapModel';
 import {

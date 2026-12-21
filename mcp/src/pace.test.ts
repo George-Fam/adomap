@@ -42,7 +42,6 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 const path = (k: number): string => `Demo\\Sprint ${k}`;
 
 const items: WorkItem[] = [workItem(1, { item_type: 'Feature', title: 'Feature one' })];
-// Sprints 1 to 4 are finished: three closed stories each.
 for (let k = 1; k <= 4; k++) {
   [3, 5, 2].forEach((pts, i) => {
     items.push(
@@ -58,7 +57,6 @@ for (let k = 1; k <= 4; k++) {
     );
   });
 }
-// Sprint 5 is running: a chain 101 -> 102 -> 103, and a blocked story.
 items.push(
   workItem(101, {
     parent: 1,
@@ -85,7 +83,6 @@ const doc: SnapshotDoc = {
   profile,
   profile_source: 'pinned',
   overlay: { wiql_filter: '', area_path: '', hidden_types: [], hidden_states: [] },
-  // Thursday of sprint 5, noon.
   fetched_at: (sprintStart(5) + 3.5 * DAY) / 1000,
   refreshed: false,
   snapshot: {
@@ -106,7 +103,6 @@ const doc: SnapshotDoc = {
   },
 };
 
-/** A fake `adomap-cli history`: each story as it was at the instant, from its activated and closed dates. */
 function history(req: HistoryRequest): Promise<HistoryResult> {
   const at = (it: WorkItem, t: number): HistoryItem => {
     const closed = it.closed !== null && Date.parse(it.closed) <= t;
@@ -155,7 +151,6 @@ const run = async (name: string, args: Record<string, unknown> = {}): Promise<Re
   return (await runTool(tool, doc, args, { history })) as Record<string, unknown>;
 };
 
-/** The pace input of sprint 5, as the Sprint view would build it with no filter. */
 function input(): PaceInput {
   const ctx = buildContext(doc);
   const sprint = ctx.model.columns.findIndex((c) => c.name === 'Sprint 5');
@@ -173,7 +168,6 @@ function input(): PaceInput {
 
 const round1 = (n: number): number => Math.round(n * 10) / 10;
 
-/** `v`, which the synthetic data guarantees. */
 function must<T>(v: T | null | undefined): T {
   if (v === null || v === undefined) throw new Error('missing in the synthetic data');
   return v;
@@ -376,7 +370,6 @@ describe('pace tools give the numbers of the shared domain functions', () => {
     expect(out.done_50.sprint).toBe(must(d.future[must(sim.done50) - 1]).name);
     expect(out.notes).toEqual(d.notes);
     expect(out.summary).toMatch(/^Feature #1 Feature one: .* pts left\. .*50% likely done by /);
-    // Every story is under feature 1: the item's numbers are the whole backlog's.
     const whole = (await run('get_forecast')) as { left: number };
     expect(out.left).toBe(whole.left);
   });
@@ -404,7 +397,6 @@ describe('pace tools give the numbers of the shared domain functions', () => {
     expect([out.cycle_time.percentile_days, out.cycle_time.median_days]).toEqual([t.p, t.median]);
     const byId = new Map(t.finished.map((f) => [f.item.id, f.days]));
     for (const it of out.cycle_time.items) expect(it.days).toBe(byId.get(it.id));
-    // Five sprints of history: nothing before the window to compare with.
     expect(out.trend).toBeNull();
     expect(out.outliers.items.map((o) => o.id)).toEqual(t.outliers.map((f) => f.item.id));
     expect(out.summary).toContain(timeToFinishSentence(t, 'working day'));
@@ -425,7 +417,6 @@ describe('pace tools give the numbers of the shared domain functions', () => {
   });
 });
 
-/** Width and height of a PNG, from its header. */
 function pngSize(data: Buffer): { width: number; height: number } {
   expect(data.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   return { width: data.readUInt32BE(16), height: data.readUInt32BE(20) };
@@ -450,7 +441,6 @@ describe('pace tools draw their charts as PNG images', () => {
           expect(img.mimeType).toBe('image/png');
           const size = pngSize(Buffer.from(img.data, 'base64'));
           expect(size.width).toBe(640);
-          // The time to finish image is a small card, the others a chart.
           expect(size.height).toBeGreaterThan(name === 'get_cycle_time' ? 90 : 200);
         }
       }
