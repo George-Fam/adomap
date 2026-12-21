@@ -19,9 +19,7 @@ import type { ViewActions, ViewContext } from '../contract';
 import { hexColor } from '../shared/helpers';
 import { eventDay, isoDay, waveLabel } from '../shared/format';
 import { canForecast, paceContextOf } from '../shared/itemForecast';
-import { forecastChart } from '../sprint/pace/forecast';
-import type { PaceContext } from '../sprint/pace/types';
-import type { ItemScope } from '../../domain/pace/forecast';
+import { ForecastView } from '../sprint/pace/forecast';
 import { itemScope } from '../../domain/pace/itemForecast';
 import { StateBadge } from '../shared/ui';
 
@@ -69,21 +67,6 @@ function LinkList({
       )}
     </section>
   );
-}
-
-/** Transition only: the item forecast chart, not converted to React yet, drawn by its `render`. */
-function ForecastView({ ctx, item }: { ctx: PaceContext; item: ItemScope }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const host = ref.current;
-    if (!host) return;
-    const view = forecastChart(item).render?.(host, ctx);
-    return () => {
-      view?.destroy();
-      host.replaceChildren();
-    };
-  }, [ctx, item]);
-  return <div ref={ref} />;
 }
 
 /**
