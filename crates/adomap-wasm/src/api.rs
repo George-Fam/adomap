@@ -1,8 +1,3 @@
-//! The entry points behind the `wasm-bindgen` exports, independent of the browser: JSON in,
-//! JSON out, errors as the JSON of an `AppError`. Each calls the same core function as the
-//! desktop app (`discovery::detect`, `discovery::list_projects`, `discovery::list_teams`,
-//! `fetch::fetch_teams`, `history::fetch_history`, `presets::builtin`, `profile_rules`,
-//! `extension_data::upgrade_profile`).
 use adomap_core::azure_devops::{discovery, extension_data, fetch, history};
 use std::collections::BTreeSet;
 
@@ -19,7 +14,6 @@ use serde::de::DeserializeOwned;
 
 use crate::transport::{Backend, FetchTransport, PageOrigin};
 
-/// The JSON of an `AppError` (`{ "code": ..., "message": ... }`).
 pub fn error_json(err: &AppError) -> String {
     serde_json::to_string(err).unwrap_or_else(|_| {
         r#"{"code":"unexpected","message":"Could not encode the error."}"#.to_string()
@@ -31,8 +25,7 @@ fn to_json<T: serde::Serialize>(value: &T) -> Result<String, AppError> {
         .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not encode the result."))
 }
 
-/// Parses `json`. The error is `invalid` (e.g. "The settings are not valid") with the
-/// position only, never the input text.
+// Report position only, never the input text, so errors cannot echo secrets.
 fn parse<T: DeserializeOwned>(json: &str, invalid: &str) -> Result<T, AppError> {
     serde_json::from_str(json).map_err(|e| {
         AppError::new(
@@ -42,10 +35,6 @@ fn parse<T: DeserializeOwned>(json: &str, invalid: &str) -> Result<T, AppError> 
     })
 }
 
-/// The active project of the core `Settings`: where its requests go, and its overlay. The auth
-/// kind is ignored: the browser transport always sends a Bearer token from the host. An empty
-/// `api_version` becomes the default, as the desktop's `save_settings` does, so the downward
-/// probe stays on.
 fn active_project(json: &str) -> Result<(Target, ProjectOverlay), AppError> {
     let settings = parse_settings(json)?;
     let project = settings
@@ -54,37 +43,28 @@ fn active_project(json: &str) -> Result<(Target, ProjectOverlay), AppError> {
     Ok((settings.target(project), project.overlay.clone()))
 }
 
-/// The collection of the core `Settings`, no project: for the project and team lists.
 fn collection(json: &str) -> Result<Target, AppError> {
     Ok(Target::collection(&parse_settings(json)?.connection))
 }
 
-/// The core `Settings`, with an empty `api_version` set to the default.
+// Fill empty `api_version` with the default, like desktop `save_settings`, so the downward probe stays on.
 fn parse_settings(json: &str) -> Result<Settings, AppError> {
     let mut settings: Settings = parse(json, "The settings are not valid")?;
     settings.connection.api_version = settings.connection.api_version_or_default();
     Ok(settings)
 }
 
-/// The built-in presets, as a JSON array of `Profile`.
 pub fn list_presets() -> String {
     to_json(&presets::builtin()).unwrap_or_else(|_| "[]".to_string())
 }
 
-/// Checks a profile before the extension saves it, with the same rule as the desktop's
-/// `save_profile` (`Profile::validate`). The error is the `AppError` JSON.
 pub fn validate_profile(profile_json: &str) -> Result<(), String> {
     parse::<Profile>(profile_json, "The profile is not valid")
         .and_then(|p| p.validate())
         .map_err(|e| error_json(&e))
 }
 
-/// A profile as the extension stored it (any version), read as `adomap-cli` reads it
-/// (`extension_data::upgrade_profile`): serde defaults filled, a format-1 profile upgraded, then
-/// checked (`Profile::validate`, the id aside); `declined_fields` tidied as a save does
-/// (`tidy_declined`). Returns `{ "profile": Profile, "overlay":
-/// ProjectOverlay | null }`, the overlay holding a format-1 profile's WIQL filter, or `null` if it
-/// is no valid profile.
+/// Upgrades any stored profile version using the same rules as `adomap-cli`, returning any migrated format-1 WIQL filter in `overlay`.
 pub fn read_stored_profile(profile_json: &str) -> String {
     let read = serde_json::from_str::<serde_json::Value>(profile_json)
         .ok()
@@ -99,17 +79,13 @@ pub fn read_stored_profile(profile_json: &str) -> String {
     }
 }
 
-/// Checks a history request as `fetch_history` does (`domain::history::plan`: at most
-/// `MAX_INSTANTS`, every instant well formed), without fetching: the extension's client calls it
-/// when its cache answers the whole request. The error is the `AppError` JSON. `now`: Unix seconds.
+// Used by the extension client to validate requests answered entirely from cache.
 pub fn check_history_request(request_json: &str, now: u64) -> Result<(), String> {
     parse::<HistoryRequest>(request_json, "The history request is not valid")
         .and_then(|r| plan(&r, now).map(|_| ()))
         .map_err(|e| error_json(&e))
 }
 
-/// Detects the process; returns the `Detection` JSON (profile and notes), the shape the
-/// desktop `detect_profile` command returns. `now`: Unix seconds.
 pub async fn detect_profile<B: Backend>(
     settings_json: &str,
     backend: B,
@@ -125,7 +101,6 @@ pub async fn detect_profile<B: Backend>(
     .map_err(|e| error_json(&e))
 }
 
-/// Fetches with `profile`; returns the `Snapshot` JSON.
 pub async fn fetch_snapshot<B: Backend>(
     settings_json: &str,
     profile_json: &str,
@@ -142,10 +117,6 @@ pub async fn fetch_snapshot<B: Backend>(
     .map_err(|e| error_json(&e))
 }
 
-/// Fills the new optional fields `profile_json` has unset (`profile_rules::fill_new_fields`), as
-/// the desktop does on load; returns the `ProfileFill` JSON. `fields_json`: the project's field
-/// references the extension kept for this process (a JSON array), or `null` to read them (one
-/// `GET wit/fields`). Nothing is read while no new field is unset.
 pub async fn fill_profile_fields<B: Backend>(
     settings_json: &str,
     profile_json: &str,
@@ -184,10 +155,7 @@ pub async fn fill_profile_fields<B: Backend>(
     .map_err(|e| error_json(&e))
 }
 
-/// History snapshots of the active project with `profile`, for `request_json` (a
-/// `HistoryRequest`); returns the `HistoryResult` JSON, the shape the desktop `history` command
-/// returns. No cache here: the extension's client keeps the snapshots marked `past`.
-/// `now`: Unix seconds.
+/// Does not cache; the extension client keeps snapshots marked `past`.
 pub async fn fetch_history<B: Backend>(
     settings_json: &str,
     profile_json: &str,
@@ -210,8 +178,6 @@ pub async fn fetch_history<B: Backend>(
     .map_err(|e| error_json(&e))
 }
 
-/// The projects of the collection of `settings_json`; returns a JSON array of `ProjectInfo`,
-/// the shape the desktop `list_projects` command returns.
 pub async fn list_projects<B: Backend>(
     settings_json: &str,
     backend: B,
@@ -226,8 +192,6 @@ pub async fn list_projects<B: Backend>(
     .map_err(|e| error_json(&e))
 }
 
-/// The teams of project `project_id` of the collection of `settings_json`; returns a JSON
-/// array of `TeamInfo`, the shape the desktop `list_teams` command returns.
 pub async fn list_teams<B: Backend>(
     settings_json: &str,
     project_id: &str,
@@ -250,7 +214,6 @@ mod tests {
     use super::*;
     use crate::transport::tests::{block_on, target, FakeBackend, PAGE, TOKEN};
 
-    /// `Settings` JSON as the extension builds it: one project, active, at `server_url`.
     fn settings_at(server_url: &str, project: &str, api_version: &str) -> String {
         let t = target();
         serde_json::json!({
@@ -316,13 +279,11 @@ mod tests {
         assert!(!err.message.contains("synthetic0token0value"));
         let err = error(&block_on(fetch_snapshot(&settings_json(), "{", &fake, PAGE)).unwrap_err());
         assert_eq!(err.code, ErrorCode::InvalidInput);
-        // No active project: refused before any request.
         let no_project = r#"{"format":2,"connection":{"server_url":"https://tfs.example.com"}}"#;
         let profile = serde_json::to_string(&presets::builtin()[0]).unwrap();
         let err = error(&block_on(fetch_snapshot(no_project, &profile, &fake, PAGE)).unwrap_err());
         assert_eq!(err.code, ErrorCode::InvalidInput);
         assert!(fake.sent().is_empty());
-        // Empty api_version falls back to the default.
         assert_eq!(
             active_project(&settings_at("x", "p", " "))
                 .unwrap()
