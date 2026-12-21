@@ -15,7 +15,7 @@ interface Contribution {
 
 describe('widget manifest', () => {
   it('declares each widget with the sizes its layout is made for, and the shared configuration', async () => {
-    // The page has no Node types; the manifest is read as text, as `tokens.test.ts` reads the CSS.
+    // Dynamic import via variable because the page has no @types/node.
     const node = 'node:fs';
     const { readFileSync } = (await import(/* @vite-ignore */ node)) as {
       readFileSync(url: URL, enc: 'utf8' | 'latin1'): string;
@@ -38,7 +38,7 @@ describe('widget manifest', () => {
       const sizes = c?.properties.supportedSizes?.map((s) => ({ columnSpan: s.columnSpan, rowSpan: s.rowSpan }));
       expect(sizes).toEqual(SIZES[kind]);
       expect(manifest.files.some((f) => f.packagePath === `widget-${kind}.html`)).toBe(true);
-      // The catalog preview (330 x 160 px, per Microsoft's widget docs), packaged and addressable.
+      // Catalog preview must be 330 x 160 px per Azure DevOps widget docs.
       const preview = `images/preview-${kind}.png`;
       expect(c?.properties.previewImageUrl).toBe(preview);
       expect(manifest.files.find((f) => f.packagePath === preview)?.addressable).toBe(true);

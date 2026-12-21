@@ -13,13 +13,9 @@ import init, {
 import wasmUrl from 'adomap-wasm-pkg/adomap_wasm_bg.wasm?url';
 import type { WasmBridge } from './bridge';
 
-/**
- * Loads the wasm module with `fetch` and `WebAssembly.instantiate` on its bytes. Not
- * `instantiateStreaming`: Azure DevOps Server 25H2 serves the file as
- * `application/wasm; api-version=...`, which streaming compilation refuses.
- *
- * Only the extension entries import this module: it needs the built package (`extension/pkg`).
- */
+// Uses arrayBuffer() instead of instantiateStreaming because Azure DevOps Server serves
+// .wasm with an api-version parameter in Content-Type, which streaming compilation rejects.
+// Only extension entries import this module because it depends on the built extension/pkg.
 export async function loadBridge(): Promise<WasmBridge> {
   const res = await fetch(wasmUrl);
   if (!res.ok) throw new Error(`The module could not be downloaded (HTTP ${res.status}).`);

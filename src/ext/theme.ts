@@ -1,12 +1,6 @@
 import type { Theme } from '../api/generated/Theme';
 
-/**
- * Light or dark from a CSS colour the host theme sets, e.g. `rgba(255, 255, 255, 1)`. Also
- * accepts `rgb(...)` and `#rgb`/`#rrggbb`. Undefined when the value cannot be read.
- *
- * Dark when the WCAG relative luminance is below 0.179, the point where black and white text
- * have the same contrast on it.
- */
+// WCAG relative luminance threshold (0.179) where black and white text have equal contrast.
 export function themeFromColor(value: string): 'light' | 'dark' | undefined {
   const rgb = parseColor(value.trim());
   if (!rgb) return undefined;
@@ -31,15 +25,10 @@ function parseColor(v: string): [number, number, number] | undefined {
   return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)) as [number, number, number];
 }
 
-/** What `followHostTheme` touches; `browserThemeEnv()` in the page, a fake in tests. */
 export interface ThemeEnv {
-  /** The `<html>` element: `data-theme` picks the page palette. */
   root: { dataset: DOMStringMap };
-  /** Current value of the host's `--background-color` variable on `:root`. */
   backgroundColor(): string;
-  /** Subscribes to a window event; returns the unsubscribe function. */
   on(event: string, cb: () => void): () => void;
-  /** Calls `cb` when `data-theme` changes on the root; returns the unsubscribe function. */
   observeTheme(cb: () => void): () => void;
 }
 
@@ -60,15 +49,7 @@ export function browserThemeEnv(): ThemeEnv {
   };
 }
 
-/**
- * While the user's theme is `system`, sets `data-theme` to the light or dark of the host theme
- * (the SDK applies it as CSS variables on `:root`) and follows the host's `themeChanged`. With
- * an explicit `light` or `dark` it leaves `data-theme` to the shell.
- *
- * The shell's `applyTheme('system')` removes `data-theme` (on the desktop the OS decides); the
- * attribute observer puts the host-derived value back. If the host colour cannot be read, the
- * attribute stays unset and the OS preference applies.
- */
+// The shared shell's applyTheme('system') removes data-theme; observeTheme restores the host-derived value.
 export function followHostTheme(env: ThemeEnv, userTheme: () => Theme): () => void {
   function sync(): void {
     if (userTheme() !== 'system') {
@@ -78,7 +59,7 @@ export function followHostTheme(env: ThemeEnv, userTheme: () => Theme): () => vo
     const derived = themeFromColor(env.backgroundColor());
     // Writing the same value again would only wake the observer: skip it.
     if (derived && env.root.dataset.theme !== derived) env.root.dataset.theme = derived;
-    // Set `data-host='ado'` while following a detected host theme: the Fluent `ado` theme applies then.
+    // data-host='ado' activates the Fluent ADO theme when following the host.
     if (derived) env.root.dataset.host = 'ado';
     else delete env.root.dataset.host;
   }

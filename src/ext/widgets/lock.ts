@@ -1,40 +1,20 @@
 import { done, openDb } from '../idb';
 
-/**
- * A lock shared by the widget frames of a dashboard: each widget runs in its own frame (its own
- * page), but all of them are pages of the extension's origin. In a secure context (Azure DevOps
- * Services, a Server over HTTPS) it is a Web Lock (`navigator.locks`): the browser grants it to
- * one frame at a time and frees it when the frame goes away.
- *
- * A Server over plain HTTP has no `navigator.locks`: the lock is then a lease record in IndexedDB.
- * A frame takes it when it is free or expired, renews it while it works, and deletes it when done.
- * A frame that dies holding it (closed dashboard, crash) blocks the others until the lease expires.
- * A frame waiting polls, and wakes early when a `BroadcastChannel` message says the lock was
- * released.
- *
- * The scope is the browser profile's origin, so it is stricter than one dashboard: two dashboards
- * open at once take turns too. Best effort: without either, or when the lease store fails, the
- * work runs without the lock.
- */
-
-/** A held lock: who holds it, and until when (milliseconds since the epoch). */
+// Origin-scoped across widget frames and best-effort: falls back to IndexedDB leases on plain HTTP (where a dead frame blocks until expiry), or runs unlocked if both fail.
 export interface Lease {
   name: string;
   owner: string;
   expires: number;
 }
 
-/** The lease after `owner` asked for `name` at `now`: taken or renewed, or null while another holds it. */
 export function claim(current: Lease | undefined, name: string, owner: string, now: number, ttl: number): Lease | null {
   if (current && current.owner !== owner && current.expires > now) return null;
   return { name, owner, expires: now + ttl };
 }
 
-/** Where the leases are kept: IndexedDB in the page, a map in tests. Each call is atomic. */
+// Implementations must execute each method atomically.
 export interface LockStore {
-  /** Takes or renews the lease (`claim`); false while another owner holds it. */
   tryClaim(name: string, owner: string, now: number, ttl: number): Promise<boolean>;
-  /** Drops the lease if `owner` holds it. */
   release(name: string, owner: string): Promise<void>;
 }
 
@@ -56,16 +36,11 @@ export function memoryLockStore(): LockStore & { leases: Map<string, Lease> } {
 const DB_NAME = 'adomap.ext.locks';
 const LEASES = 'leases';
 
-/**
- * Leases in their own IndexedDB database (not the snapshot cache's, so the hub's cache schema does
- * not change). A read and a write in one `readwrite` transaction: IndexedDB runs such transactions
- * on one store one after the other, across frames, so a claim is atomic. Null without IndexedDB.
- */
+// Separate DB avoids changing the hub's cache schema; a single readwrite transaction guarantees cross-frame atomicity.
 export function indexedDbLockStore(factory: IDBFactory | undefined = globalThis.indexedDB): LockStore | null {
   const open = openDb(factory, DB_NAME, 1, (d) => d.createObjectStore(LEASES, { keyPath: 'name' }));
   if (!open) return null;
   const db = open;
-  /** Runs `step` on the lease of `name` in one transaction; resolves once it is committed. */
   async function update<T>(name: string, step: (cur: Lease | undefined, store: IDBObjectStore) => T): Promise<T> {
     const tx = (await db()).transaction(LEASES, 'readwrite');
     const store = tx.objectStore(LEASES);
@@ -90,32 +65,23 @@ export function indexedDbLockStore(factory: IDBFactory | undefined = globalThis.
   };
 }
 
-/** The part of the Web Locks API the lock uses. */
 export type WebLocks = Pick<LockManager, 'request'>;
 
 export interface LockOptions {
-  /** Default: `navigator.locks` (undefined outside a secure context); null uses the lease only. */
   locks?: WebLocks | null;
-  /** The lease store, without Web Locks. Default: IndexedDB; null runs everything without a lock. */
   store?: LockStore | null;
-  /** Milliseconds since the epoch. */
   now?: () => number;
-  /** How long a lease lasts without being renewed. */
   ttlMs?: number;
-  /** How often a waiting frame asks again (a random part of it is added, so frames do not ask in step). */
   pollMs?: number;
-  /** Waits `ms`, or less when `wake` fires (tests pass a fake). */
   sleep?: (ms: number, wake: Promise<void>) => Promise<void>;
-  /** Tells the other frames that a lock was released, and hears them. Default a `BroadcastChannel`. */
   channel?: { post(name: string): void; listen(cb: (name: string) => void): () => void } | null;
 }
 
 export interface SharedLock {
-  /** Runs `fn` while holding the lock `name`; waits for it first. Releases it however `fn` ends. */
   run<T>(name: string, fn: () => Promise<T>): Promise<T>;
 }
 
-/** Renewed this often while held: a third of the lease, so two renewals may fail before it expires. */
+// Renew at 1/3 of TTL so two missed renewals still beat expiry.
 const RENEW_SHARE = 3;
 const CHANNEL = 'adomap.ext.locks';
 
@@ -144,15 +110,11 @@ function broadcast(): LockOptions['channel'] {
 
 let seq = 0;
 
-/** `navigator.locks`, or undefined outside a secure context (plain HTTP) or without `navigator`. */
+// Undefined outside a secure context (e.g. plain HTTP Server).
 function webLocks(): WebLocks | undefined {
   return (globalThis.navigator as { locks?: WebLocks } | undefined)?.locks;
 }
 
-/**
- * The lock shared across the widget frames. Each `run` is its own owner (a Web Lock request, or a
- * lease owner), so runs in one frame take turns too.
- */
 export function createSharedLock(opts: LockOptions = {}): SharedLock {
   const locks = opts.locks === undefined ? webLocks() : opts.locks;
   const store = opts.store === undefined ? indexedDbLockStore() : opts.store;
@@ -171,7 +133,6 @@ export function createSharedLock(opts: LockOptions = {}): SharedLock {
     console.warn('adomap: the widget lock is unavailable; widgets fetch without taking turns.');
   };
 
-  /** Runs `fn` under the lease of `name`. */
   async function leased<T>(name: string, fn: () => Promise<T>): Promise<T> {
     if (!store) return fn();
     seq += 1;

@@ -14,7 +14,6 @@ import { createSharedLock, memoryLockStore } from './lock';
 
 const NOW_MS = 1_800_000_000_000;
 
-/** One widget frame: its own SDK and client; the cache and the lock are shared, as across frames. */
 function frame(shared: { cache: ReturnType<typeof memoryCacheStorage>; store: ReturnType<typeof memoryLockStore> }) {
   const fake = fakeSdk();
   const { bridge, seen } = fakeBridge();
@@ -37,7 +36,6 @@ function frame(shared: { cache: ReturnType<typeof memoryCacheStorage>; store: Re
     seen,
     load: () => loadWidgetData(client(), lock, () => now),
     later: (ms: number) => (now += ms),
-    /** As if the hub had saved a profile, the collection default. */
     saveProfile() {
       fake.data.docs.set(`${PROFILES_COLLECTION}/shared`, {
         id: 'shared',
@@ -79,7 +77,6 @@ describe('widget data', () => {
     a.later(15 * 60 * 1000 + 1000);
     await a.load();
     expect(a.seen.profiles).toHaveLength(2);
-    // Only the shared documents, as they were: nothing written.
     expect([...a.data.docs.keys()].sort()).toEqual([
       `${PROFILES_COLLECTION}/shared`,
       `${SETTINGS_COLLECTION}/${SETTINGS_DOC_ID}`,

@@ -1,7 +1,3 @@
-/**
- * What the widgets show, without the DOM (`view.tsx` draws it): the sizes, the body of the widget's
- * kind, and the footer's text.
- */
 import type { AppError } from '../../api/generated/AppError';
 import type { HistoryRequest } from '../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../api/generated/HistoryResult';
@@ -10,10 +6,9 @@ import { plural } from '../../views/shared/format';
 import { heldUp, sprintSummary, type HeldUp, type WidgetView } from './model';
 import type { WidgetKind } from './settings';
 
-/** Where the user sets adomap up; the widgets only read what the hub saved. */
 export const SETUP_TEXT = 'Set up adomap first: open Boards → adomap.';
 
-/** The fixed sizes, in dashboard cells; `vss-extension.json` declares the same `supportedSizes`. */
+// Must stay in sync with supportedSizes in extension/vss-extension.json.
 export const SIZES: Record<WidgetKind, ReadonlyArray<{ columnSpan: number; rowSpan: number }>> = {
   burndown: [
     { columnSpan: 3, rowSpan: 2 },
@@ -31,16 +26,14 @@ export const SIZES: Record<WidgetKind, ReadonlyArray<{ columnSpan: number; rowSp
   ],
 };
 
-/** A dashboard cell and the gap between cells, in px (`WidgetSizeConverter` of the extension API). */
+// Azure DevOps dashboard grid cell and gap dimensions (WidgetSizeConverter).
 export const CELL_PX = 160;
 export const GAP_PX = 10;
 
-/** The pixel size of a widget `span` cells wide or high. */
 export function spanPx(span: number): number {
   return span * CELL_PX + (span - 1) * GAP_PX;
 }
 
-/** "Atlas Team · 4 min ago": the scope and how old the data is. */
 export function footText(team: string, fetchedAt: number, nowSecs: number): string {
   const mins = Math.max(0, Math.floor((nowSecs - fetchedAt) / 60));
   const age = mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : `${plural(Math.floor(mins / 60), 'hour')} ago`;
@@ -48,12 +41,11 @@ export function footText(team: string, fetchedAt: number, nowSecs: number): stri
 }
 
 export interface RenderDeps {
-  /** History of the widget's team; never rejects. Taken in turns with the other widgets. */
+  // Never rejects (returns AppError on failure) and is serialized across widgets.
   history(request: HistoryRequest): Promise<HistoryResult | AppError>;
   openItem(id: number): void;
 }
 
-/** What a widget shows in its body (`view.tsx`). */
 export type WidgetBody =
   | { kind: 'message'; text: string; tone: 'info' | 'error' }
   | { kind: 'summary'; view: WidgetView; sprint: number; summary: Summary }
@@ -62,7 +54,6 @@ export type WidgetBody =
 
 export const message = (text: string, tone: 'info' | 'error' = 'info'): WidgetBody => ({ kind: 'message', text, tone });
 
-/** The body of `kind` for `view`: a message when there is nothing to draw. */
 export function widgetBody(kind: WidgetKind, view: WidgetView, deps: RenderDeps): WidgetBody {
   if (kind === 'heldup') {
     const held = heldUp(view.ctx);
@@ -79,7 +70,7 @@ export function widgetBody(kind: WidgetKind, view: WidgetView, deps: RenderDeps)
   return { kind, view, sprint: cur.sprint, deps };
 }
 
-/** The smallest burndown plot drawn, in px; below it the chart is cut rather than squashed. */
+// Below this height the chart clips rather than squashing.
 export const MIN_PLOT_PX = 90;
-/** Height in px around the burndown's plot: title, sprint line, legend, status line, footer, padding. */
+// Chrome height around the burndown plot (title, sprint line, legend, status, footer, padding).
 export const RESERVED_PX = 128;

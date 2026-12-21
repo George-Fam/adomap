@@ -16,7 +16,6 @@ import { fakeBridge, fakeSdk, HOST, memoryStorage, profile, SNAPSHOT, TOKEN } fr
 
 const T0 = 1_800_000_000_000;
 
-/** One page load over the same extension data and cache storage, at `nowMs`. */
 function load(sdk: ReturnType<typeof fakeSdk>, cache: ReturnType<typeof memoryCacheStorage>, nowMs: number) {
   const { bridge, seen } = fakeBridge();
   const client = createExtClient({
@@ -48,7 +47,6 @@ describe('extension snapshot cache', () => {
     expect(second.client.cacheState()).toEqual({ cached: true, stale: true });
     expect(second.seen.profiles).toEqual([]);
 
-    // The refresh lands in place and clears the marker.
     await second.store.load();
     expect(await second.store.refresh()).toBe(true);
     expect(second.client.cacheState()).toEqual({ cached: false, stale: false });
@@ -80,7 +78,6 @@ describe('extension snapshot cache', () => {
     await first.client.refresh();
     expect(cache.entries.size).toBe(1);
 
-    // The same scope under another profile is another key: no cached data for it.
     const [entry] = [...cache.entries.values()];
     cache.entries.set(`${entry!.scope}|other`, { ...entry!, key: `${entry!.scope}|other` });
     cache.entries.delete(entry!.key);
@@ -93,7 +90,6 @@ describe('extension snapshot cache', () => {
     const cache = createSnapshotCache(storage, () => t++, isSnapshot);
     const entry = (n: number) => ({ key: `k${n}`, scope: `s${n}`, snapshot: SNAPSHOT, fetched_at: n });
     for (let n = 0; n < CACHE_MAX_KEYS; n++) await cache.write(entry(n));
-    // k0 is the oldest, but a read makes it the newest, so k1 goes.
     expect((await cache.read('k0'))?.fetched_at).toBe(0);
     await cache.write(entry(99));
     expect([...storage.entries.keys()].sort()).toEqual(['k0', 'k2', 'k3', 'k4', 'k99']);
@@ -141,7 +137,6 @@ describe('extension snapshot cache', () => {
 });
 
 describe('extension past history cache', () => {
-  /** A bridge whose history answers every instant, past before 2030; `asked` lists what it was sent. */
   function historyLoad(sdk: ReturnType<typeof fakeSdk>, cache: ReturnType<typeof memoryCacheStorage>) {
     const asked: string[][] = [];
     const { bridge } = fakeBridge();
@@ -182,22 +177,18 @@ describe('extension past history cache', () => {
     await a.client.saveProfile(profile('Mine'));
     await a.client.history(request);
     expect(a.asked).toEqual([request.instants]);
-    // Only the past one is stored, and no token or header is in it.
     expect(cache.history.size).toBe(1);
     expect(JSON.stringify([...cache.history.values()])).not.toContain(TOKEN);
 
-    // A second frame over the same storage fetches only the not-past instant.
     const b = historyLoad(sdk, cache);
     await b.client.getState();
     const answer = await b.client.history(request);
     expect(b.asked).toEqual([['2031-01-01T00:00:00Z']]);
     expect(answer.snapshots.map((snap) => snap.instant)).toEqual(request.instants);
 
-    // Another iteration is another key.
     await b.client.history({ ...request, iteration: null });
     expect(b.asked[1]).toEqual(request.instants);
 
-    // Another profile is another scope.
     const c = historyLoad(sdk, cache);
     await c.client.getState();
     await c.client.saveProfile({ ...profile('Mine'), blocked_states: ['Stuck'] });
@@ -223,7 +214,6 @@ describe('extension past history cache', () => {
     expect(storage.history.has('k0')).toBe(false);
     expect(storage.history.has(`k${HISTORY_MAX_ENTRIES + 2}`)).toBe(true);
 
-    // A read marks the entry as used, so the next eviction takes another.
     expect([...(await history.read(['k3'])).keys()]).toEqual(['k3']);
     await history.write('s', new Map([['new', snap(1)]]));
     expect(storage.history.has('k3')).toBe(true);

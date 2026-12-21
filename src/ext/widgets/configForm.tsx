@@ -4,19 +4,14 @@ import '../../styles/fluent.css';
 import { useFluentTheme, useThemeVariables } from '../../views/shared/theme';
 
 export interface ConfigFormProps {
-  /** The saved team; empty: the dashboard's. */
   team: string;
-  /** The project's teams; null when they could not be listed (a text field then). */
   names: string[] | null;
   dashboardTeam: string;
-  /** Why the teams could not be listed. */
   failure: string;
   onChange(team: string): void;
-  /** Called once drawn and when the content changes size, so the host fits its frame. */
   onShown(): void;
 }
 
-/** The configuration page of the three widgets: the team, the dashboard's by default. */
 export function ConfigForm({ team, names, dashboardTeam, failure, onChange, onShown }: ConfigFormProps) {
   const { theme, variant } = useFluentTheme('extension');
   useThemeVariables(theme, variant);

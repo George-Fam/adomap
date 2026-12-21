@@ -15,7 +15,7 @@ describe('widget settings', () => {
     expect(parseConfig({ data: 'null' })).toEqual({ team: '' });
     expect(parseConfig({ data: '{"team":42}' })).toEqual({ team: '' });
     expect(parseConfig({ data: '{"team":"T"}', version: { major: 2, minor: 0, patch: 0 } })).toEqual({ team: '' });
-    // Unversioned settings count as 1.0.0, as the dashboard says.
+    // Azure DevOps dashboard treats unversioned widget settings as 1.0.0.
     expect(parseConfig({ data: '{"team":"T"}' })).toEqual({ team: 'T' });
   });
 

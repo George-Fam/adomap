@@ -5,7 +5,6 @@ import { StateBadge } from '../../views/shared/ui';
 import type { HeldUp } from './model';
 import type { RenderDeps } from './render';
 
-/** The Held up widget: the count, its split, and the worst item. */
 export function HeldUpBody({ held, profile, deps }: { held: HeldUp; profile: Profile; deps: RenderDeps }) {
   const total = held.blocked + held.deps;
   const parts = [

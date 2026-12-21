@@ -18,7 +18,6 @@ import { SERVICE } from './sdk';
 import { fakeBridge, fakeSdk, HOST, memoryStorage, profile, PROJECT_ID, TOKEN } from './testing';
 
 const NOW_MS = 1_800_000_000_000;
-/** The profile saved as 'Mine' first: its id comes from its name. */
 const DOC_KEY = `${PROFILES_COLLECTION}/mine`;
 const PROJECT_KEY = `${PROJECTS_COLLECTION}/${PROJECT_ID}`;
 
@@ -53,7 +52,6 @@ describe('extClient profile storage', () => {
     );
     const doc = data.docs.get(DOC_KEY)!;
     expect(doc.id).toBe('mine');
-    // A new profile is pinned on the project it was saved for, and is the collection default.
     expect(snap.profile_source).toBe('pinned');
     expect(snap.settings?.default_profile_id).toBe('mine');
     expect(data.docs.get(PROJECT_KEY)).toMatchObject({ profile_id: 'mine', saved_by: 'Test User' });
@@ -69,7 +67,6 @@ describe('extClient profile storage', () => {
     expect(snap.settings?.projects.map((p) => [p.id, p.name])).toEqual([[PROJECT_ID, 'Demo Project']]);
     expect(doc.format).toBe(2);
 
-    // A second save of the project's profile updates the same document with its etag.
     await client.saveProfile({ ...snap.profile!, name: 'Mine again' });
     expect(data.docs.get(DOC_KEY)!.__etag).toBe(2);
   });
@@ -98,7 +95,6 @@ describe('extClient profile storage', () => {
     const { client, data, seen } = setup();
     await client.getState();
     await client.saveProfile(profile('Mine'));
-    // Another Reader saves in the meantime.
     const theirs = data.docs.get(DOC_KEY)!;
     data.docs.set(DOC_KEY, { ...theirs, profile: profile('Theirs'), saved_by: 'Other User', __etag: 7 });
 
@@ -119,12 +115,10 @@ describe('extClient profile storage', () => {
     expect(nameOf(JSON.stringify(data.docs.get(DOC_KEY)!.profile))).toBe('Newer');
     expect(client.profileMeta()?.saved_by).toBe('Third User');
 
-    // Refresh keeps using the profile the page shows.
     expect(store.get().snapshot!.profile!.name).toBe('Theirs');
     await store.refresh();
     expect(nameOf(seen.profiles.at(-1))).toBe('Theirs');
 
-    // Saving again, now told, is a deliberate overwrite.
     expect(await store.saveProfile(stale)).toBe(true);
     expect(nameOf(JSON.stringify(data.docs.get(DOC_KEY)!.profile))).toBe('Stale edit');
   });
@@ -137,7 +131,6 @@ describe('extClient profile storage', () => {
     data.docs.set(`${PROFILES_COLLECTION}/spare`, { id: 'spare', format: 2, profile: spare, __etag: 1 });
     const store = createStore(client);
     await store.load();
-    // Another writer changes 'mine' after this page loaded it.
     const theirs = data.docs.get(DOC_KEY)!;
     data.docs.set(DOC_KEY, { ...theirs, profile: profile('Theirs'), saved_by: 'Other User', __etag: 5 });
 
@@ -159,23 +152,19 @@ describe('extClient profile storage', () => {
     expect(snap.profile?.name).toBe('Mine again');
     expect(data.docs.get(DOC_KEY)!.__etag).toBe(1);
 
-    // The new etag is kept: the next save is a normal update.
     await client.saveProfile({ ...profile('Third'), id: 'mine' });
     expect(data.docs.get(DOC_KEY)!.__etag).toBe(2);
   });
 
   it('gives a profile pinned before the process was known that process, and makes it its default', async () => {
-    // Saved while the process is unknown (the fake project list is empty).
     const { client, data, sdk, bridge } = setup();
     await client.getState();
     await client.saveProfile(profile('Mine'));
-    // A later load learns the process.
     const later = createExtClient({ sdk, bridge, host: HOST, themeStorage: null, projectProcess: async () => 't9' });
     const before = structuredClone([...data.docs]);
     const snap = await later.getState();
     expect([snap.profile?.id, snap.profile?.process_template_id]).toEqual(['mine', 't9']);
     expect(snap.settings?.process_defaults).toEqual({ t9: 'mine' });
-    // In this page's copy only, until a save writes it: the load writes only the project's process.
     expect([...data.docs].filter(([k]) => k !== PROJECT_KEY)).toEqual(before.filter(([k]) => k !== PROJECT_KEY));
     await later.saveProfile(snap.profile!);
     expect(data.docs.get(`${SETTINGS_COLLECTION}/${SETTINGS_DOC_ID}`)).toMatchObject({
@@ -188,7 +177,6 @@ describe('extClient profile storage', () => {
 describe('extClient shared defaults and profiles', () => {
   const SETTINGS_KEY = `${SETTINGS_COLLECTION}/${SETTINGS_DOC_ID}`;
 
-  /** A profile 'shared' for process t1, the collection default and t1's default. */
   function seedShared(data: ReturnType<typeof setup>['data']) {
     const shared = { ...profile('Shared'), id: 'shared', process_template_id: 't1' };
     data.docs.set(`${PROFILES_COLLECTION}/shared`, { id: 'shared', format: 2, profile: shared, __etag: 1 });
@@ -204,12 +192,10 @@ describe('extClient shared defaults and profiles', () => {
   it('changes only the defaults the user changed: a theme change from an older snapshot keeps them', async () => {
     const { client, data } = setup();
     seedShared(data);
-    // The first load fails: the page holds a snapshot without the defaults.
     data.failing.add('list');
     const snap = await client.getState();
     expect(snap.settings?.default_profile_id).toBeNull();
     data.failing.clear();
-    // Refresh loads the profiles, but returns no snapshot.
     await expect(client.refresh()).rejects.toMatchObject({ code: 'storage' });
 
     await client.saveSettings({ settings: { ...snap.settings!, theme: 'dark' }, token: '' });
@@ -235,7 +221,6 @@ describe('extClient shared defaults and profiles', () => {
     const legacyKey = `${LEGACY_COLLECTION}/${profileDocumentId(PROJECT_ID)}`;
     const overlay = { ...EMPTY_OVERLAY, wiql_filter: '[x] = 1' };
     data.docs.set(legacyKey, { id: profileDocumentId(PROJECT_ID), profile: profile('Legacy'), overlay, __etag: 1 });
-    // The same profile, moved from another project.
     const moved = { ...profile('Legacy'), id: 'legacy' };
     data.docs.set(`${PROFILES_COLLECTION}/legacy`, { id: 'legacy', format: 2, profile: moved, __etag: 1 });
     const before = structuredClone([...data.docs]);
@@ -243,7 +228,6 @@ describe('extClient shared defaults and profiles', () => {
     const loaded = await client.getState();
     expect([loaded.profile?.id, loaded.profile?.name, loaded.profile_source]).toEqual(['', 'Legacy', 'pinned']);
     expect(loaded.settings?.projects[0]?.overlay).toEqual(overlay);
-    // The load wrote nothing.
     expect([...data.docs]).toEqual(before);
 
     const saved = await client.saveProfile(loaded.profile!);
@@ -262,7 +246,6 @@ describe('extClient new profile fields', () => {
   const SHARED_KEY = `${PROFILES_COLLECTION}/shared`;
   const activatedOf = (doc: unknown) => (doc as { profile: Profile }).profile.fields.activated_date;
 
-  /** A profile shared by a version before 0.5 (no activated date at all), the collection default. */
   function seedOld(data: ReturnType<typeof setup>['data']) {
     const fields: Partial<Profile['fields']> = { ...profile().fields };
     delete fields.activated_date;
@@ -277,11 +260,6 @@ describe('extClient new profile fields', () => {
     });
   }
 
-  /**
-   * The core rule in brief (`profile_rules::fill_new_fields`, tested in Rust): an unset activated
-   * date takes the presets' name when the project's fields (`server`) list it. `reads` counts the
-   * field lists read from the server.
-   */
   function filling(server: string[]) {
     const calls = { reads: 0 };
     const override: Partial<WasmBridge> = {
@@ -316,7 +294,6 @@ describe('extClient new profile fields', () => {
     expect(data.docs.get(SHARED_KEY)!.__etag).toBe(2);
     expect(store.get().notice).toBe(NOTICE);
     expect(store.get().snapshot!.profile!.fields.activated_date).toBe(ACTIVATED);
-    // The fetch already used the filled profile.
     expect(activatedOf({ profile: JSON.parse(seen.profiles.at(-1)!) })).toBe(ACTIVATED);
 
     expect(await store.refresh()).toBe(true);
@@ -336,7 +313,6 @@ describe('extClient new profile fields', () => {
     expect(activatedOf(data.docs.get(SHARED_KEY))).toBeUndefined();
     expect(data.docs.get(SHARED_KEY)!.__etag).toBe(1);
     expect(store.get().notice).toBeNull();
-    // The second refresh gave the bridge the list kept for the process.
     expect(calls.reads).toBe(1);
     expect(store.get().snapshot!.profile!.fields.activated_date).toBeNull();
   });
@@ -355,7 +331,6 @@ describe('extClient new profile fields', () => {
     expect(activatedOf(data.docs.get(SHARED_KEY))).toBeUndefined();
     expect(data.docs.get(SHARED_KEY)!.__etag).toBe(1);
     expect(store.get().notice).toBeNull();
-    // The fetch used the profile as shared, list included.
     expect((JSON.parse(seen.profiles.at(-1)!) as Profile).declined_fields).toEqual(['activated_date']);
   });
 
@@ -412,13 +387,10 @@ describe('extClient token handling', () => {
     await store.clearToken();
     await store.openItem(7);
 
-    // The bridge and the data service got the token, on demand: detection, refresh, and the
-    // host project's process lookup (`listProjects`, once per page load).
     expect(seen.tokens).toEqual([TOKEN, TOKEN, TOKEN]);
     expect(data.tokens.every((t) => t === TOKEN)).toBe(true);
     expect(store.get().error).toBeNull();
     expect(storage.map.get(THEME_KEY)).toBe('dark');
-    // Nowhere else.
     for (const where of [states, [...storage.map], [...data.docs.values()], logs, seen.settings]) {
       const text = JSON.stringify(where);
       expect(text).not.toContain(TOKEN);
@@ -449,7 +421,6 @@ describe('extClient token handling', () => {
     const errors: unknown[] = [];
     store.subscribe((s) => void (s.error && errors.push(s.error)));
 
-    // getDocument fails: the hub still opens, Refresh reports the load error.
     data.failing.add('get');
     data.failing.add('list');
     expect(await store.load()).toBe(true);
@@ -458,18 +429,15 @@ describe('extClient token handling', () => {
     expect(store.get().error).toMatchObject({ code: 'storage' });
     expect(await store.saveProfile(profile())).toBe(false);
 
-    // createDocument fails.
     data.failing.clear();
     data.failing.add('create');
     expect(await store.saveProfile(profile())).toBe(false);
 
-    // updateDocument fails.
     data.failing.clear();
     expect(await store.saveProfile(profile())).toBe(true);
     data.failing.add('update');
     expect(await store.saveProfile(store.get().snapshot!.profile!)).toBe(false);
 
-    // The bridge rejects with an AppError JSON string, or throws.
     data.failing.clear();
     expect(await store.refresh()).toBe(false);
     expect(store.get().error).toMatchObject({ code: 'auth' });
@@ -491,7 +459,6 @@ describe('extClient history', () => {
     const { client } = setup(
       {},
       {
-        // Instants before 2030 are past here; fractional seconds are dropped, as the core does.
         async fetch_history(_s: string, _p: string, request_json: string) {
           const { instants } = JSON.parse(request_json) as HistoryRequest;
           asked.push(instants);
@@ -516,10 +483,8 @@ describe('extClient history', () => {
     expect(first.snapshots.map((s) => s.instant)).toEqual(['2031-01-01T00:00:00Z', '2026-04-14T00:00:00Z']);
     expect(await client.history(request)).toEqual(first);
     expect(asked).toEqual([request.instants, ['2031-01-01T00:00:00Z']]);
-    // Another iteration is another key.
     await client.history({ ...request, iteration: null });
     expect(asked[2]).toEqual(request.instants);
-    // A changed overlay drops them.
     await client.saveProfile(profile('Mine'), { ...EMPTY_OVERLAY, wiql_filter: '[x] = 1' });
     await client.history(request);
     expect(asked[3]).toEqual(request.instants);
@@ -560,7 +525,6 @@ describe('extClient history', () => {
     await client.history(request);
     await pick('Team A');
     await client.history(request);
-    // Each scope asks for the past instant once; the instant not past yet every time.
     expect(asked).toEqual([
       { team: '', instants: request.instants },
       { team: 'Team A', instants: request.instants },

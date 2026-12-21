@@ -45,7 +45,6 @@ describe('followHostTheme', () => {
     fire('themeChanged');
     expect(env.root.dataset.theme).toBe('dark');
 
-    // The shell's applyTheme('system') removes the attribute: it is put back.
     delete env.root.dataset.theme;
     fire('observe');
     expect(env.root.dataset.theme).toBe('dark');

@@ -22,12 +22,6 @@ import { footText, message, type WidgetBody, SETUP_TEXT, widgetBody } from './re
 import { parseConfig, resolveTeam, type WidgetKind } from './settings';
 import { mountWidget, type WidgetStage } from './view';
 
-/**
- * Starts a widget page: registers the widget object (`IConfigurableWidget`), then the handshake.
- * Every `load` / `reload` draws again with the settings it gets; an older draw still running is
- * dropped. Messages (set-up, failures) are drawn in the widget; the host's error card is used only
- * when the page itself could not start.
- */
 export function bootWidget(opts: WidgetBootOptions, kind: WidgetKind): IConfigurableWidget {
   const { sdk, root } = opts;
   const now = opts.client?.now ?? Date.now;
@@ -49,7 +43,6 @@ export function bootWidget(opts: WidgetBootOptions, kind: WidgetKind): IConfigur
       if (mine === generation) show(message(failureText(e), 'error'));
       throw e;
     }
-    // A newer draw started meanwhile: it shows its own steps.
     if (mine !== generation) return;
     const team = resolveTeam(parseConfig(settings.customSettings), () => sdk.getTeamContext().name);
     const client = createExtClient({
@@ -92,7 +85,7 @@ export function bootWidget(opts: WidgetBootOptions, kind: WidgetKind): IConfigur
     preload: () => widgetSuccess(),
     load: (settings) => run(settings),
     reload: (settings) => run(settings),
-    // Stakeholders see the widgets (maintainer decision, #150): read-only work item data they may read.
+    // Stakeholders may view widgets because they only show read-only work item data.
     disableWidgetForStakeholders: () => Promise.resolve(false),
   };
   function run(settings: WidgetSettings) {

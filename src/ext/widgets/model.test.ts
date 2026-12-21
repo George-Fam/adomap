@@ -8,7 +8,7 @@ import { currentSprint, heldUp, sprintSummary, widgetView } from './model';
 
 vi.stubEnv('TZ', 'UTC');
 
-// Synthetic names: the model takes them from the profile, never from code.
+// Synthetic names ensure the model reads types, states, and fields from the profile.
 const profile: Profile = {
   ...baseProfile(),
   levels: [
@@ -38,7 +38,6 @@ const snapshot = (items: WorkItem[]): Snapshot => ({
   ],
 });
 
-// Fetched on 2026-03-18: S2 runs.
 const FETCHED = Date.parse('2026-03-18T12:00:00Z') / 1000;
 
 describe('widget model', () => {
@@ -95,7 +94,6 @@ describe('widget model', () => {
     ];
     const m = heldUp(widgetView(snapshot(items), profile, FETCHED).ctx);
     expect([m.hasBlocked, m.hasDeps, m.blocked, m.deps]).toEqual([true, true, 2, 1]);
-    // The dependency holds up its parent's other open work (2, 4, 5); the blocked items hold up nothing.
     expect([m.worst?.item.id, m.worst?.kind, m.worst?.holds]).toEqual([3, 'dependency', 3]);
   });
 

@@ -3,9 +3,8 @@ import type { AppError } from '../api/generated/AppError';
 const MAX_MESSAGE = 300;
 const MARK = '<redacted>';
 const SCHEMES = ['basic', 'bearer', 'negotiate', 'ntlm'];
-/** Encoded blanks that join a scheme to its credential (lower case). */
 const ENCODED_BLANKS = ['%20', '%09', '%0a', '%0d', '+', '%2b'];
-/** Secret keys, and whether a longer key may end in one (`accesstoken`, but not `compat`). */
+// Tuple is [key, allowSuffix] so "accesstoken" matches but "compat" does not.
 const KEYS: [string, boolean][] = [
   ['token', true],
   ['password', true],
@@ -15,21 +14,11 @@ const KEYS: [string, boolean][] = [
   ['api-key', true],
   ['pat', false],
 ];
-/** Quotes before or after a key or a value, JSON-escaped too (`\"`). */
 const QUOTES = '"\'`\\';
-/** Quotes that end a value. */
 const CLOSE = '"\'`';
 const AUTHORIZATION = 'authorization';
 
-/**
- * Text from a failure (bridge, SDK, extension data) made safe to show, and cut to a bounded
- * number of characters. Every message from outside `src/ext/` goes through this. The rules are
- * those of the Rust `redact` (`adomap-core` `azure_devops/request.rs`), step for step: the rest
- * of the line after an `Authorization` header name; the credential after `Basic`, `Bearer`,
- * `Negotiate` or `NTLM`; the value of secret keys (`token`, `pat`, `password`...); URL user
- * information. The wasm one cannot be used here: host errors are redacted before the bridge
- * loads. Both are tested against `crates/adomap-core/testdata/redaction.json`.
- */
+// Mirrors adomap-core's redact (verified by testdata/redaction.json); cannot use wasm because host errors happen before the bridge loads.
 export function redact(text: string): string {
   const out = redactSchemes(redactUserinfo(text));
   if (out.length <= MAX_MESSAGE) return out;
@@ -42,10 +31,9 @@ export function redact(text: string): string {
   return out;
 }
 
-/** Rust `char::is_whitespace`. */
+// Matches Rust char::is_whitespace.
 const isSpace = (c: string): boolean => /\p{White_Space}/u.test(c);
 
-/** Index of the first character at or after `from` that `stop` matches, or the length. */
 function runEnd(text: string, from: number, stop: (c: string) => boolean): number {
   for (let j = from; j < text.length; j++) if (stop(text.charAt(j))) return j;
   return text.length;
@@ -57,8 +45,7 @@ function redactUserinfo(text: string): string {
   for (let i = rest.indexOf('://'); i >= 0; i = rest.indexOf('://')) {
     out += rest.slice(0, i + 3);
     const tail = rest.slice(i + 3);
-    // The authority ends at the path, query or fragment, a blank, a character a URL cannot
-    // hold, or the next `://`. Not at `'` or `,`: user information may hold them.
+    // Do not stop at ' or , because URL userinfo may contain them.
     let end = runEnd(tail, 0, (c) => '/?#"`<>'.includes(c) || isSpace(c));
     if (tail.slice(0, end).endsWith(':') && tail.startsWith('//', end)) end -= 1;
     const authority = tail.slice(0, end);
@@ -69,7 +56,6 @@ function redactUserinfo(text: string): string {
   return out + rest;
 }
 
-/** Length of what joins a key to its value at `from` in `lower`, or -1. See the Rust one. */
 function keySeparator(lower: string, from: number): number {
   let j = runEnd(lower, from, (c) => !QUOTES.includes(c));
   j = runEnd(lower, j, (c) => !isSpace(c));
@@ -81,7 +67,6 @@ function keySeparator(lower: string, from: number): number {
   return j - from;
 }
 
-/** Start and end of the credential after an auth scheme at `i`, or undefined. */
 function credential(text: string, lower: string, i: number): [number, number] | undefined {
   const scheme = SCHEMES.find((s) => lower.startsWith(s, i));
   if (scheme === undefined) return undefined;
@@ -95,7 +80,6 @@ function credential(text: string, lower: string, i: number): [number, number] | 
   return [start, end];
 }
 
-/** Start of the value of a secret key at `i` (after its separator), or -1. */
 function keyValueStart(text: string, lower: string, i: number): number {
   const boundary = i === 0 || !/[A-Za-z0-9]/.test(text.charAt(i - 1));
   for (const [key, suffix] of KEYS) {
@@ -106,10 +90,7 @@ function keyValueStart(text: string, lower: string, i: number): number {
   return -1;
 }
 
-/**
- * End of a value from `start`: the first character `stop` matches, or where a secret key or an
- * auth scheme starts, with its separator (values glued together, `a=1;password=2`).
- */
+// Stops at a new secret key or auth scheme too, handling glued values like a=1;password=2.
 function valueRunEnd(text: string, lower: string, start: number, stop: (c: string) => boolean): number {
   const scheme = (j: number): boolean =>
     SCHEMES.some(
@@ -123,15 +104,11 @@ function valueRunEnd(text: string, lower: string, start: number, stop: (c: strin
   return text.length;
 }
 
-/** Whether an auth scheme may start at `i`: after a non-alphanumeric character or an encoded blank. */
 function schemeMayStart(text: string, lower: string, i: number): boolean {
   return i === 0 || !/[A-Za-z0-9]/.test(text.charAt(i - 1)) || ENCODED_BLANKS.some((b) => lower.endsWith(b, i));
 }
 
-/**
- * End of the line from `from`. When the line ends with an auth scheme (`… Bearer`), the
- * credential on the next line goes too, and the rest of that line.
- */
+// Extends past line breaks when a line ends with an auth scheme whose credential wraps to the next line.
 function lineEnd(text: string, lower: string, from: number): number {
   for (;;) {
     const end = runEnd(text, from, (c) => c === '\n' || c === '\r');
@@ -145,7 +122,6 @@ function lineEnd(text: string, lower: string, from: number): number {
   }
 }
 
-/** `end`, or the end of the line when the value from `start` holds the word `Authorization`. */
 function valueEnd(text: string, lower: string, start: number, end: number): number {
   return lower.slice(start, end).includes(AUTHORIZATION) ? lineEnd(text, lower, end) : end;
 }
@@ -158,7 +134,6 @@ function redactSchemes(text: string): string {
   while (i < text.length) {
     const boundary = i === 0 || !/[A-Za-z0-9]/.test(text.charAt(i - 1));
     if (lower.startsWith(AUTHORIZATION, i) && (boundary || keySeparator(lower, i + AUTHORIZATION.length) >= 0)) {
-      // Header name, in any form: drop everything up to the end of the line.
       out += `Authorization: ${MARK}`;
       i = lineEnd(text, lower, i);
       continue;
@@ -173,8 +148,7 @@ function redactSchemes(text: string): string {
     }
     const value = keyValueStart(text, lower, i);
     if (value >= 0) {
-      // A value that is itself a scheme and credential (`"token": "Bearer …"`) ends with
-      // the credential.
+      // Handles values that are themselves a scheme and credential (e.g. "token": "Bearer ...").
       const [start, end] = credential(text, lower, value) ?? [
         value,
         valueRunEnd(text, lower, value, (c) => isSpace(c) || CLOSE.includes(c) || '&#'.includes(c)),
@@ -189,7 +163,6 @@ function redactSchemes(text: string): string {
   return out;
 }
 
-/** Rejects with `onTimeout()` if `p` has not settled after `ms`; otherwise settles like `p`. */
 export function withTimeout<T>(p: Promise<T>, ms: number, onTimeout: () => AppError): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(onTimeout()), ms);

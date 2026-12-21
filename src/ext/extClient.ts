@@ -43,21 +43,11 @@ import {
   type IWorkItemFormNavigationService,
 } from './sdk';
 
-/** Local key of the theme choice. Never a token. */
 export const THEME_KEY = 'adomap.ext.theme';
-/**
- * Local key prefix of a project's scope, then the project id: the team the user picked, by name,
- * for this browser only (never written to the server). Absent or empty: the whole project.
- */
+// Per-browser team scope (never written to the server); empty means the whole project.
 export const TEAM_KEY_PREFIX = 'adomap.ext.team.';
-/**
- * Local key prefix of a project's lane teams (#153), then the project id: the other teams the
- * user picked, a JSON array of names, for this browser only. Absent: none.
- */
 export const LANES_KEY_PREFIX = 'adomap.ext.lanes.';
-/** Both navigation services are looked up at once, so a click waits at most this long. */
 const NAV_SERVICE_TIMEOUT_MS = 5_000;
-/** How many history scopes (team, overlay, profile) keep their past snapshots for the page load. */
 const HISTORY_SCOPES = 4;
 
 type ThemeStorage = Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem'>>;
@@ -65,62 +55,26 @@ type ThemeStorage = Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage,
 export interface ExtClientDeps {
   sdk: ExtSdk;
   bridge: WasmBridge;
-  /** From `connectHost`. */
   host: HostContext;
-  /** Where the theme choice is kept. Default `localStorage`; null keeps it for the session only. */
   themeStorage?: ThemeStorage | null;
-  /** Milliseconds since the epoch. */
   now?: () => number;
-  /** Protocol of the page itself (`location.protocol`), for `allow_http`. */
   pageProtocol?: string;
-  /**
-   * The host project's process template id, '' when unknown. Default: from `listProjects`
-   * (once per page load), else '' when that fails.
-   */
   projectProcess?: () => Promise<string>;
-  /**
-   * Where the last snapshot is cached across page loads. Default IndexedDB; null (or no
-   * IndexedDB) keeps no cache.
-   */
   cache?: CacheStorage | null;
-  /**
-   * Read only (the dashboard widgets): the shared profile is read and never written (no set-up of
-   * the project, no fill of new fields on a refresh), and every save or delete is refused.
-   */
+  // Widget mode: skips project setup and field fills, and refuses all profile saves and deletes.
   readOnly?: boolean;
-  /**
-   * The team to fetch, by name ('' for the whole project), instead of the one this browser keeps
-   * for the project; then the kept one is neither read nor written.
-   */
   team?: string;
 }
 
-/** The web extension `Client`, plus what the extension entry and views need on top. */
 export interface ExtClient extends Client {
-  /** Who saved the shared profile last and when; null if unknown. */
   profileMeta(): ProfileMeta | null;
-  /** The theme the user chose, for `followHostTheme`. */
   theme(): Theme;
-  /**
-   * Whether the data shown came from the cache (until a fetch lands), and whether it is old
-   * enough that the page should refresh it at once (`CACHE_FRESH_SECS`).
-   */
   cacheState(): { cached: boolean; stale: boolean };
 }
 
 const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
 
-/**
- * `Settings` from the host context: one project, the host's, active, with its pin, process and
- * overlay, and the collection defaults, from `view` (extension data), and `team`, the scope this
- * user picked ('' for the whole project), with `lanes`, the other teams fetched with it. The location service gives the collection URL
- * (`https://<server>[/<vdir>]/<Collection>/`): its last path segment is the collection, the
- * rest is the server root. On Azure DevOps Services it is `https://dev.azure.com/<org>/`, or
- * `https://<org>.visualstudio.com/` for a legacy organization (no collection segment): both give
- * server `https://dev.azure.com` and collection `<org>` (`servicesOrganization`). Plain HTTP is
- * allowed only when both the page and the collection URL are plain HTTP, i.e. the host itself is
- * served that way.
- */
+// The last path segment of the collection URL is the collection; everything before it (including any virtual directory) is the server root.
 export function settingsFromHost(
   host: HostContext,
   theme: Theme,
@@ -178,10 +132,7 @@ export function settingsFromHost(
   };
 }
 
-/**
- * A history instant as the core keys it (`canonical_instant`): fractional seconds dropped. Any
- * other text is kept as it is, for the bridge to refuse.
- */
+// Must match core's canonical_instant; non-matching strings pass through for the bridge to reject.
 function canonicalInstant(instant: string): string {
   const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z$/.exec(instant);
   return m ? `${m[1]}Z` : instant;
@@ -199,28 +150,13 @@ function defaultProtocol(): string {
   return typeof location === 'undefined' ? '' : location.protocol;
 }
 
-/**
- * The extension host's `Client`: the wasm bridge for Azure DevOps requests, the SDK for the
- * context, the token, profile storage and the work item dialog.
- *
- * - The last snapshot is cached in IndexedDB (`snapshotCache.ts`, #57), by collection, project,
- *   team, profile and overlay: `getState` returns it once per page load, marked cached. The past
- *   history snapshots are kept in memory and in IndexedDB too (#150), so the widget frames of a
- *   dashboard fetch each past instant once.
- * - The token is asked for on each use (`sdk.getAccessToken()`) and handed to the bridge or the
- *   extension data service; it is never stored, returned or logged. Error messages from the
- *   bridge, the SDK and extension data are redacted.
- * - If the profile cannot be loaded, `getState` still resolves (with `profile: null`) so the hub
- *   is usable; the load error is reported by the next Refresh, and a save first checks whether a
- *   document exists.
- */
+// If profile loading fails, getState still resolves with profile: null so the hub stays usable; refresh reports the error.
 export function createExtClient(deps: ExtClientDeps): ExtClient {
   const { sdk, bridge, host } = deps;
   const now = deps.now ?? Date.now;
   const storage = deps.themeStorage === undefined ? defaultStorage() : deps.themeStorage;
   const pageProtocol = deps.pageProtocol ?? defaultProtocol();
   let process: Promise<string> | null = null;
-  /** Asked once per page load; never rejects. */
   const projectProcess = (): Promise<string> =>
     (process ??= (deps.projectProcess ?? processFromList)().catch(() => ''));
   const profiles = createProfileStore(
@@ -249,26 +185,16 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   const teamKey = `${TEAM_KEY_PREFIX}${host.projectId}`;
   let team: string = deps.team ?? readTeam();
   const lanesKey = `${LANES_KEY_PREFIX}${host.projectId}`;
-  // A widget (a team given) draws one team: no lanes, and the kept ones are neither read nor written.
+  // Widgets target one team, so lane teams are disabled and localStorage is untouched.
   let lanes: string[] = deps.team !== undefined ? [] : readLanes();
   let data: Snapshot | null = null;
   let fetchedAt: number | null = null;
-  /** Why the last profile load failed; null after a good load. */
   let loadError: AppError | null = null;
-  /**
-   * The collection defaults in the last snapshot returned: the page's settings echo them back,
-   * so a change is what differs from them, not from what the store learnt since.
-   */
+  // Tracked separately from the store so saveSettings only writes defaults the user
+  // actually changed, rather than reverting concurrent changes from stale snapshots.
   let shownDefaults: CollectionDefaults = { default_profile_id: null, process_defaults: {} };
-  /**
-   * Past history snapshots for this page load: by the scope they were drawn with (connection,
-   * project entry with its team and overlay, and profile), then by `[iteration, instant]`.
-   * Switching the team and back asks again only for what the other scope lacks (#159). The last
-   * `HISTORY_SCOPES` scopes used are kept. In front of `historyCache` (IndexedDB, same scope
-   * keys, #150). Snapshots only: no token or header.
-   */
+  // Caches the last HISTORY_SCOPES scopes so switching teams back reuses past snapshots; never stores tokens or headers.
   const pastHistory = new Map<string, Map<string, HistorySnapshot>>();
-  /** The project's field references by process, read this page load by `fillProfile`, so asked once. */
   const fieldLists = new Map<string, string[]>();
 
   function readTheme(): Theme {
@@ -297,7 +223,6 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     }
   }
 
-  /** Keeps the user's lane teams for the host project in this browser. Empty: none. */
   function writeLanes(next: string[]): void {
     lanes = next;
     if (deps.team !== undefined) return;
@@ -310,7 +235,6 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     }
   }
 
-  /** Keeps the user's scope for the host project in this browser. Empty: the whole project. */
   function writeTeam(next: string): void {
     team = next;
     if (deps.team !== undefined) return;
@@ -323,14 +247,12 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     }
   }
 
-  /** The host project's process from the collection's project list (`listProjects`). */
   async function processFromList(): Promise<string> {
     const id = host.projectId.toLowerCase();
     const list = await client.listProjects();
     return list.find((p) => p.id.toLowerCase() === id)?.process_template_id ?? '';
   }
 
-  /** Collection, project, team and lane teams: what a cache entry is for. */
   function cacheScope(): string {
     const c = settings().connection;
     // Without lanes, the key of the versions before them, so their cache still reads.
@@ -338,13 +260,11 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     return JSON.stringify(lanes.length ? [...scope, lanes] : scope);
   }
 
-  /** The scope plus the profile and the project overlay it was drawn with. */
   function cacheKey(profile: Profile): string {
     const overlay = settings().projects[0]?.overlay ?? EMPTY_OVERLAY;
     return `${cacheScope()}|${hashText(JSON.stringify([profile, overlay]))}`;
   }
 
-  /** Once per page load, after the profile loaded: takes the cached snapshot for this key, if any. */
   async function loadCache(): Promise<void> {
     if (cacheRead || !cache) return;
     const profile = profiles.current()?.profile;
@@ -387,13 +307,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     }
   }
 
-  /**
-   * As the desktop's refresh (`AppService::fill_profile`): the new optional fields the shared
-   * profile has unset are filled from the project's field list (read only while one is unset,
-   * once per process), and the profile is saved to its own document. A set field is never
-   * changed. Best effort: on a failure the profile stays as it is. The legacy profile in use (no
-   * id) is left to the user, as saving it moves it.
-   */
+  // Skip legacy profiles (no id) because saving them would migrate them without user action.
   async function fillProfile(stored: StoredProfile, s: string): Promise<{ profile: Profile; notice: string | null }> {
     const { profile } = stored;
     if (!profile.id || deps.readOnly) return { profile, notice: null };
@@ -424,15 +338,14 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     return parseBridgeJson<T>(json, what);
   }
 
-  /** A host service, or undefined if it is missing, fails or does not answer in time. */
   function service<T>(id: string): Promise<T | undefined> {
     return withTimeout(sdk.getService<T>(id), NAV_SERVICE_TIMEOUT_MS, () => appError('unexpected', 'timeout')).catch(
       () => undefined,
     );
   }
 
+  // Azure DevOps accepts the project GUID in the _workitems/edit route in place of the project name.
   function itemUrl(id: number): string {
-    // The project id (a GUID) needs no encoding and is valid in the route like the name.
     return `${host.collectionUrl}${encodeURIComponent(host.projectId)}/_workitems/edit/${id}`;
   }
 
@@ -447,7 +360,6 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       if (!profiles.current() && loadError) {
         await loadProfile();
         if (loadError) throw loadError;
-        // The page holds no profile yet: it learns of the loaded one on its next load.
         if (profiles.current())
           throw appError('storage', 'The shared profile is available now. Reload the hub to use it.');
       }
@@ -461,24 +373,19 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       fetchedAt = Math.floor(now() / 1000);
       cached = false;
       cacheRead = true;
-      // Keyed by the profile the fetch used, as the next load will see it.
+      // Keyed by the filled profile used for the fetch, matching what the next load will read.
       await cache?.write({ key: cacheKey(profile), scope: cacheScope(), snapshot: snap, fetched_at: fetchedAt });
       return { data: snap, fetched_at: fetchedAt, profile: notice ? profile : null, notice };
     },
 
-    // As the desktop (`AppService::history`): past snapshots are kept, keyed by the request's
-    // iteration and the instant, and only the other instants go to the bridge. The bridge checks
-    // and splits the instants (`domain::history::plan`); an instant it never saw is not cached.
     async history(request: HistoryRequest): Promise<HistoryResult> {
       const stored = profiles.current();
       if (!stored) throw appError('no_profile', 'No process profile yet.');
       const current = settings();
       const s = JSON.stringify(current);
       const p = JSON.stringify(stored.profile);
-      // The profile, the overlay and the team (the active entry) the snapshots were drawn with.
       const scope = JSON.stringify([current.connection, current.projects, p]);
       const past = pastHistory.get(scope) ?? new Map<string, HistorySnapshot>();
-      // Most recently used last; the oldest scope goes beyond the bound.
       pastHistory.delete(scope);
       pastHistory.set(scope, past);
       for (const old of pastHistory.keys()) {
@@ -492,8 +399,6 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
         throw bridgeError(e);
       }
       const key = (instant: string) => JSON.stringify([request.iteration ?? null, canonicalInstant(instant)]);
-      // Then the persistent copy (IndexedDB, shared by the frames of one origin, #150), keyed by the
-      // scope too: one history cache, this page's scopes in memory in front of it.
       const scopeHash = hashScope(scope);
       const storedKey = (instant: string) => `${scopeHash}${key(instant)}`;
       const unseen = request.instants.filter((i) => !past.has(key(i)));
@@ -509,7 +414,6 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       if (missing.length) {
         const r = JSON.stringify({ ...request, instants: missing });
         fetched = await bridgeCall<HistoryResult>(() => bridge.fetch_history(s, p, r, getToken), 'history');
-        // Kept under the scope they were drawn with, also if the page switched scope meanwhile.
         for (const snap of fetched.snapshots) if (snap.past) past.set(key(snap.instant), snap);
         // "Now" is never kept: only what `past` says will not change.
         await historyCache?.write(
@@ -532,9 +436,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     },
 
     async saveSettings(form: SettingsForm) {
-      // The connection comes from the host: only the theme and the host project's scope are
-      // kept, in this browser. The shell still sends the connection fields (and an empty
-      // token); they are ignored.
+      // Connection and token fields from the shared shell are ignored; the host owns them.
       if (!THEMES.includes(form.settings.theme)) throw appError('invalid_input', 'Unknown theme.');
       const entry = form.settings.projects.find((p) => p.id === host.projectId);
       const picked = entry?.team.trim() ?? team;
@@ -545,14 +447,12 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       } catch {
         /* storage unavailable: the choice holds for this session */
       }
-      // The collection default and process defaults (profile dialog), shared in extension data.
       const { default_profile_id, process_defaults } = form.settings;
       await profiles.saveDefaults({ default_profile_id, process_defaults: { ...process_defaults } }, shownDefaults);
       // Only once the shared save went through, so a failed save changes nothing of the scope.
       if (picked !== team || JSON.stringify(pickedLanes) !== JSON.stringify(lanes)) {
         writeTeam(picked);
         writeLanes(pickedLanes);
-        // The last fetch was for the other scope.
         data = null;
         fetchedAt = null;
         cached = false;
@@ -566,9 +466,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     },
 
     async saveProfile(profile: Profile, overlay?: ProjectOverlay | null, projectId?: string | null) {
-      // The hub shows one project: the host's.
       if (projectId && projectId !== host.projectId) throw appError('invalid_input', 'This project is not tracked.');
-      // The core's rule, as on the desktop: nothing is written if the profile is refused.
       try {
         bridge.validate_profile(JSON.stringify(profile));
       } catch (e) {
@@ -576,12 +474,10 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       }
       await profiles.save(profile, overlay ?? null);
       loadError = null;
-      // The cached snapshot was drawn with the old profile or overlay.
       await cache?.dropScope(cacheScope());
       return snapshot();
     },
 
-    // Deletes the profile's own extension data document; the store refuses one in use.
     async deleteProfile(id: string): Promise<AppSnapshot> {
       await profiles.remove(id);
       return snapshot();
@@ -617,8 +513,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
         service<IHostNavigationService>(SERVICE.hostNavigation),
       ]);
       if (typeof form?.openWorkItem === 'function') {
-        // Not awaited: the promise stays pending while the dialog is open (#30). A synchronous
-        // throw is caught too.
+        // Not awaited: openWorkItem stays pending until the user closes the dialog.
         void Promise.resolve()
           .then(() => form.openWorkItem(id))
           .catch(() => console.warn('adomap: the work item dialog reported an error.'));

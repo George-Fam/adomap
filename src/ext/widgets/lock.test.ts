@@ -16,7 +16,6 @@ describe('lease', () => {
 describe('shared lock', () => {
   it('runs one at a time across frames sharing the store, and frees the lock however a run ends', async () => {
     const store = memoryLockStore();
-    // Two frames: two locks over one store.
     const frames = [createSharedLock({ store, ...quick }), createSharedLock({ store, ...quick })];
     let running = 0;
     let most = 0;
@@ -88,7 +87,6 @@ describe('shared lock', () => {
         return () => listeners.delete(cb);
       },
     };
-    // Polls never end on their own: only the message wakes the waiter.
     const sleep = (_ms: number, wake: Promise<void>) => wake;
     const a = createSharedLock({ locks: null, store, channel, sleep });
     const b = createSharedLock({ locks: null, store, channel, sleep });
@@ -103,7 +101,6 @@ describe('shared lock', () => {
   });
 });
 
-/** Web Locks in memory: one queue per name, as the browser grants a lock to one request at a time. */
 function fakeLocks(): WebLocks & { requested: string[] } {
   const tails = new Map<string, Promise<unknown>>();
   const requested: string[] = [];

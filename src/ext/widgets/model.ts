@@ -1,8 +1,3 @@
-/**
- * What the widgets show, from a snapshot and the shared profile: the levels and the current sprint
- * as the Sprint view picks them, the sprint's summary, and the Held up count. No DOM. Type, state
- * and level names all come from the profile.
- */
 import type { Profile } from '../../api/generated/Profile';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
@@ -15,17 +10,11 @@ import { mapOptionsFor, viewContext } from '../../views/context';
 
 export interface WidgetView {
   ctx: ViewContext;
-  /** Story points when the profile names a points field, else item counts (as the Sprint view). */
   usePoints: boolean;
-  /** The level counted instead of the default cards, which carry no points (`pointedBelow`); else null. */
   pointedLevel: number | null;
 }
 
-/**
- * The context with the levels the workspace starts with when nothing is chosen; when the cards
- * there carry no story points but a level below them does, that level, as the Sprint view's summary
- * and pace charts count it (`pointedBelow`), so the points widgets count something.
- */
+// Fall back to a pointed level below when default cards have no story points, matching Sprint view.
 export function widgetView(snapshot: Snapshot, profile: Profile, fetchedAt: number | null): WidgetView {
   const usePoints = profile.fields.points !== null;
   const options = mapOptionsFor(snapshot, profile);
@@ -39,18 +28,15 @@ export function widgetView(snapshot: Snapshot, profile: Profile, fetchedAt: numb
   };
 }
 
-/** The cards in column `col` of the model. */
 export function cardsIn(ctx: ViewContext, col: number): WorkItem[] {
   return ctx.model.groups.flatMap((g) => g.cells[col] ?? []);
 }
 
-/** The sprint the Sprint view opens on: the running one, else the last started (`defaultSprint`). */
 export function currentSprint(ctx: ViewContext): number | null {
   const open = ctx.model.columns.map((_, i) => cardsIn(ctx, i).some((it) => !isDone(it)));
   return defaultSprint(ctx.model.columns, ctx.asOf, open);
 }
 
-/** The current sprint's summary by status, or null when there is no sprint. */
 export function sprintSummary(view: WidgetView): { sprint: number; summary: Summary } | null {
   const sprint = currentSprint(view.ctx);
   if (sprint === null) return null;
@@ -61,24 +47,18 @@ export function sprintSummary(view: WidgetView): { sprint: number; summary: Summ
 export interface Worst {
   item: WorkItem;
   kind: 'blocked' | 'dependency';
-  /** Days in its state; null when no date is known. */
   age: number | null;
-  /** Open work it holds up: open cards downstream and open descendants (blocked), or the parent's open work (dependency). */
   holds: number;
 }
 
 export interface HeldUp {
-  /** Whether the profile names blocked states / dependency types: without them, that count means nothing. */
   hasBlocked: boolean;
   hasDeps: boolean;
   blocked: number;
-  /** Open external dependencies. */
   deps: number;
-  /** The open item that holds up the most work; then the oldest, then the lowest id. */
   worst: Worst | null;
 }
 
-/** The Blockers view's numbers: open blocked items and open external dependencies, and the worst of them. */
 export function heldUp(ctx: ViewContext): HeldUp {
   const cardIds = new Set(cardRows(ctx.model).map((r) => r.item.id));
   const inp = { byId: ctx.byId, profile: ctx.profile, links: ctx.links, asOf: ctx.asOf, cardIds };
