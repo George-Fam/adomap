@@ -15,13 +15,13 @@ import {
 } from '../../../domain/pace/forecast';
 import type { FutureSprint } from '../../../domain/pace/monteCarlo';
 import { h } from '../../shared/dom';
-import { axisBottom, axisLeft } from '../../shared/chart/axes';
-import { mountChart, type ChartHandle } from '../../shared/chart/frame';
+import { axisBottom, axisLeft } from '../../shared/chart/legacy/axes';
+import { mountChart, type ChartHandle } from '../../shared/chart/legacy/frame';
 import { formatNumber, linearScale, timeScale } from '../../shared/chart/layout';
-import { drawArea, drawDots, drawLine, drawVRule } from '../../shared/chart/marks';
+import { drawArea, drawDots, drawLine, drawVRule } from '../../shared/chart/legacy/marks';
 import { s } from '../../shared/chart/svg';
-import type { Tip } from '../../shared/chart/tooltip';
-import { pointsElsewhere } from './points-note';
+import type { Tip } from '../../shared/chart/legacy/tooltip';
+import { pointsElsewhere } from './legacy/points-note';
 import { pointsInput, type PaceChart, type PaceChartView, type PaceContext } from './types';
 
 /** Past this many forecast sprints the median line has no per-sprint markers. */

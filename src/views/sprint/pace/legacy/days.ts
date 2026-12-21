@@ -1,10 +1,10 @@
-import type { TeamCalendar } from '../../../api/generated/TeamCalendar';
+import type { TeamCalendar } from '../../../../api/generated/TeamCalendar';
 import type { ScaleLinear } from 'd3-scale';
-import type { BurndownPoint } from '../../../domain/pace/burndown';
-import { axisBottom } from '../../shared/chart/axes';
-import { s } from '../../shared/chart/svg';
-import { h } from '../../shared/dom';
-import { dayMonth } from '../../shared/format';
+import type { BurndownPoint } from '../../../../domain/pace/burndown';
+import { axisBottom } from '../../../shared/chart/legacy/axes';
+import { s } from '../../../shared/chart/svg';
+import { h } from '../../../shared/dom';
+import { dayMonth } from '../../../shared/format';
 
 /**
  * The time axis of the day-based charts (burndown, cumulative flow): marks on the day boundaries

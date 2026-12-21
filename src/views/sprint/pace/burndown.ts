@@ -23,19 +23,19 @@ import {
   type ScopePoint,
 } from '../../../domain/pace/scope';
 import { sprintStart, usualFrom, usualPlan, usualSentence, type Usual } from '../../../domain/pace/usual';
-import type { LegendItem } from '../../shared/chart/legend';
-import { axisLeft } from '../../shared/chart/axes';
-import { mountChart, type ChartHandle, type Plot } from '../../shared/chart/frame';
+import type { LegendItem } from '../../shared/chart/legacy/legend';
+import { axisLeft } from '../../shared/chart/legacy/axes';
+import { mountChart, type ChartHandle, type Plot } from '../../shared/chart/legacy/frame';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
-import { drawLine, drawStackedArea, type Point as XY } from '../../shared/chart/marks';
+import { drawLine, drawStackedArea, type Point as XY } from '../../shared/chart/legacy/marks';
 import { s } from '../../shared/chart/svg';
-import type { Tip } from '../../shared/chart/tooltip';
+import type { Tip } from '../../shared/chart/legacy/tooltip';
 import { h } from '../../shared/dom';
-import { daysControls, drawDayAxis } from './days';
+import { daysControls, drawDayAxis } from './legacy/days';
 import type { Overlay } from './overlays';
 import { countsIn } from '../../../domain/pace/input';
-import { pointsElsewhere } from './points-note';
-import { historyLine, loadSprintHistory } from './sprint-history';
+import { pointsElsewhere } from './legacy/points-note';
+import { historyLine, loadSprintHistory } from './legacy/sprint-history';
 import { pointsInput, type PaceChart, type PaceChartView, type PaceContext } from './types';
 
 const READY = 'var(--s-proposed)';

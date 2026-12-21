@@ -1,5 +1,5 @@
-import { h } from '../dom';
-import { placeTip } from './layout';
+import { h } from '../../dom';
+import { placeTip } from '../layout';
 
 export interface Tip {
   title?: string;

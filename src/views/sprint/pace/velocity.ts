@@ -7,13 +7,13 @@ import {
   type VelocityEntry as Entry,
 } from '../../../domain/pace/velocity';
 import { h } from '../../shared/dom';
-import { axisBottom, axisLeft } from '../../shared/chart/axes';
-import { mountChart, type ChartHandle } from '../../shared/chart/frame';
+import { axisBottom, axisLeft } from '../../shared/chart/legacy/axes';
+import { mountChart, type ChartHandle } from '../../shared/chart/legacy/frame';
 import { bandScale, barsLayout, formatNumber, linearScale, TEAM_COLORS } from '../../shared/chart/layout';
-import { drawBars, drawRefLine } from '../../shared/chart/marks';
+import { drawBars, drawRefLine } from '../../shared/chart/legacy/marks';
 import { s } from '../../shared/chart/svg';
-import type { Tip } from '../../shared/chart/tooltip';
-import { pointsElsewhere } from './points-note';
+import type { Tip } from '../../shared/chart/legacy/tooltip';
+import { pointsElsewhere } from './legacy/points-note';
 import { pointsInput, type PaceChart, type PaceChartView, type PaceContext } from './types';
 
 const DONE = 'var(--s-completed)';

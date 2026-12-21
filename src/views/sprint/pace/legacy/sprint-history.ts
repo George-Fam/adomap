@@ -1,9 +1,9 @@
-import { isAppError } from '../../../api/client';
-import type { HistoryRequest } from '../../../api/generated/HistoryRequest';
-import type { HistorySnapshot } from '../../../api/generated/HistorySnapshot';
-import { noHistoryNote } from '../../../domain/pace/noHistory';
-import { h } from '../../shared/dom';
-import type { PaceContext } from './types';
+import { isAppError } from '../../../../api/client';
+import type { HistoryRequest } from '../../../../api/generated/HistoryRequest';
+import type { HistorySnapshot } from '../../../../api/generated/HistorySnapshot';
+import { noHistoryNote } from '../../../../domain/pace/noHistory';
+import { h } from '../../../shared/dom';
+import type { PaceContext } from '../types';
 
 /** What the burndown and the cumulative flow draw: the history to plot, and the line to show above or instead. */
 export type SprintHistory =

@@ -1,4 +1,4 @@
-import { h, uid } from '../dom';
+import { h, uid } from '../../dom';
 
 export interface LegendItem {
   label: string;
