@@ -1,20 +1,5 @@
-//! The desktop app's browser sign-in (security-sensitive): the loopback listener that receives
-//! the authorization code (RFC 8252 7.3).
-//!
-//! - A `std` listener bound to `127.0.0.1` on a port the OS picks; the redirect address is
-//!   `http://127.0.0.1:<port>` (`identity::loopback_redirect`, RFC 8252 8.3), and the `Host`
-//!   must be that too. Only connections from a loopback address are read.
-//! - One request decides: the first `GET /` to this `Host` that carries the `state` given to
-//!   the browser, once (compared in constant time). It ends the wait with its `code` or its
-//!   `error`. Any other request (a wrong or missing `state`, a `favicon.ico`, another path,
-//!   method or `Host`, a connection that sends nothing) is answered `404`/`400` and ignored,
-//!   up to `MAX_STRAY_REQUESTS`.
-//! - The reply is a short fixed page ("you can close this tab"), never an echo of the request,
-//!   with `Content-Security-Policy: default-src 'none'`, `no-store` and `no-referrer`.
-//! - Bounded: a deadline for the whole wait, which also cuts a connection short; per
-//!   connection, a total time limit (`CONNECTION_TIMEOUT`, not only per read) and a size
-//!   limit.
-//! - Never traced or logged: the request holds the code and `state`.
+//! Loopback OAuth callback listener (RFC 8252): never trace or log requests because they carry the authorization code and state.
+
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
@@ -27,17 +12,11 @@ use crate::domain::secret::Secret;
 
 use super::identity;
 
-/// How long the user has to finish the sign-in in the browser.
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// Requests other than the redirect that are answered and ignored before giving up.
 const MAX_STRAY_REQUESTS: usize = 16;
-/// Upper bound for the request line and headers.
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
-/// Total time a connection has to send its request and take the reply.
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
-/// Pause between two checks for a connection.
 const ACCEPT_POLL: Duration = Duration::from_millis(100);
-/// Upper bound for an authorization code.
 const MAX_CODE_LEN: usize = 4096;
 
 const DONE_PAGE: &str = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>adomap</title><p>Signed in. You can close this tab and return to adomap.</p></html>";
@@ -64,7 +43,6 @@ fn bad_redirect() -> AppError {
     )
 }
 
-/// The listener for one browser sign-in, on `127.0.0.1` and a port the OS picks.
 pub fn listen() -> Result<(TcpListener, u16), AppError> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|_| listen_error())?;
     let port = listener.local_addr().map_err(|_| listen_error())?.port();
@@ -72,7 +50,6 @@ pub fn listen() -> Result<(TcpListener, u16), AppError> {
     Ok((listener, port))
 }
 
-/// One request as read: method, path, query and `Host`.
 struct Request {
     method: String,
     path: String,
@@ -80,16 +57,13 @@ struct Request {
     host: String,
 }
 
-/// The time left until `until`, or `None` once it has passed.
 fn left(until: Instant) -> Option<Duration> {
     until
         .checked_duration_since(Instant::now())
         .filter(|d| !d.is_zero())
 }
 
-/// Reads one request's line and headers (no body) before `until`, or `None` when it is
-/// incomplete by then, too long or not HTTP/1.x. Each read waits only for the time left, so a
-/// client that trickles bytes cannot hold the listener past `until`.
+// Sets per-read timeout to remaining time until deadline so a trickling client cannot stall the listener.
 fn read_request(stream: &mut TcpStream, until: Instant) -> Option<Request> {
     let mut data = Vec::new();
     let mut buf = [0u8; 2048];
@@ -123,7 +97,6 @@ fn read_request(stream: &mut TcpStream, until: Instant) -> Option<Request> {
     })
 }
 
-/// Sends the fixed page, given the time left until `until`.
 fn reply(stream: &mut TcpStream, until: Instant, status: &str, page: &str) {
     let Some(time) = left(until) else {
         return;
@@ -140,7 +113,7 @@ fn reply(stream: &mut TcpStream, until: Instant, status: &str, page: &str) {
     let _ = stream.flush();
 }
 
-/// Equal without leaking where they differ (the digests are compared in full).
+// Constant-time comparison via SHA-256 digests so timing does not leak `state`.
 fn same(a: &str, b: &str) -> bool {
     let (a, b) = (Sha256::digest(a.as_bytes()), Sha256::digest(b.as_bytes()));
     a.iter()
@@ -149,9 +122,6 @@ fn same(a: &str, b: &str) -> bool {
         == 0
 }
 
-/// What a redirect's query says for this sign-in: `None` unless it carries `state` exactly
-/// once (not this sign-in's answer, whatever else it says: the wait goes on). Else its
-/// authorization code, or the error it carries; each parameter at most once.
 pub fn callback_code(query: &str, state: &Secret) -> Option<Result<Secret, AppError>> {
     let mut code = None;
     let mut error = None;
@@ -179,7 +149,6 @@ pub fn callback_code(query: &str, state: &Secret) -> Option<Result<Secret, AppEr
     Some(code_of(code, error, description.as_deref(), repeated))
 }
 
-/// The code or the error of this sign-in's redirect.
 fn code_of(
     code: Option<String>,
     error: Option<String>,
@@ -204,8 +173,7 @@ fn code_of(
     }
 }
 
-/// Waits on `listener` (from `listen`, on `port`) until the redirect comes or `deadline`
-/// passes. Returns the authorization code. Blocking: run it on a thread of its own.
+/// Blocking; run on a dedicated thread.
 pub fn wait_for_code(
     listener: &TcpListener,
     port: u16,
@@ -215,8 +183,6 @@ pub fn wait_for_code(
     wait(listener, port, state, deadline, CONNECTION_TIMEOUT)
 }
 
-/// `wait_for_code`, each connection given at most `per_connection` (and never past
-/// `deadline`).
 fn wait(
     listener: &TcpListener,
     port: u16,
@@ -241,7 +207,6 @@ fn wait(
         if !peer.ip().is_loopback() {
             continue;
         }
-        // The whole connection, reply included, ends by `until`.
         let until = deadline.min(Instant::now() + per_connection);
         let request = if stream.set_nonblocking(false).is_ok() {
             read_request(&mut stream, until)
@@ -281,7 +246,6 @@ fn wait(
 mod tests {
     use super::*;
 
-    /// Sends `request` to the listener on `port` and returns the reply.
     fn send(port: u16, request: &str) -> String {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         stream.write_all(request.as_bytes()).unwrap();
@@ -297,13 +261,10 @@ mod tests {
         )
     }
 
-    /// The redirect's `Host`.
     fn loopback(port: u16) -> String {
         format!("127.0.0.1:{port}")
     }
 
-    /// Runs `wait` on a thread (a 10 s deadline, `per_connection` each) while `client` sends
-    /// requests; returns both results.
     fn run_with(
         state: &str,
         per_connection: Duration,
@@ -340,7 +301,7 @@ mod tests {
                 get(port, "/favicon.ico", &loopback(port)),
                 get(port, "/", &format!("evil.example.test:{port}")),
                 send(port, "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"),
-                // The redirect is to 127.0.0.1, so `localhost` is another host.
+                // The redirect is to 127.0.0.1, so localhost is rejected as another host.
                 get(
                     port,
                     &format!("/?code=synthetic0code&state={STATE}"),
@@ -366,8 +327,6 @@ mod tests {
         assert!(!done.contains("synthetic0code") && !done.contains(STATE));
     }
 
-    /// A request without this sign-in's `state` (wrong, missing, given twice) is a stray: it
-    /// is refused and the wait goes on, so the real redirect still ends it.
     #[test]
     fn a_wrong_or_missing_state_is_refused_and_the_wait_goes_on() {
         let strays = [
@@ -396,7 +355,6 @@ mod tests {
         assert!(replies[strays.len()].starts_with("HTTP/1.1 200"));
     }
 
-    /// With this sign-in's `state`, a malformed answer ends the wait with an error.
     #[test]
     fn the_right_state_with_a_bad_answer_ends_the_wait() {
         for target in [
@@ -433,7 +391,6 @@ mod tests {
         .unwrap_err();
         assert!(declined.message.contains("declined") && declined.message.contains("AADSTS65004"));
         assert!(!declined.message.contains("text"));
-        // Without this sign-in's state, an error answer is not this sign-in's.
         assert!(callback_code("error=access_denied", &Secret::new(STATE)).is_none());
     }
 
@@ -457,9 +414,6 @@ mod tests {
         assert_eq!(result.unwrap_err().code, ErrorCode::Auth);
     }
 
-    /// Opens a connection to `port` that sends a request's first line, then one header byte
-    /// every 50 ms for `trickle` (each read gets a byte well within any read timeout), then
-    /// hangs up.
     fn slow_client(port: u16, trickle: Duration) -> std::thread::JoinHandle<()> {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         std::thread::spawn(move || {
@@ -475,7 +429,6 @@ mod tests {
         })
     }
 
-    /// A connection that keeps sending a little cannot hold the wait past its deadline.
     #[test]
     fn a_trickling_connection_is_cut_at_the_deadline() {
         let (listener, port) = listen().unwrap();
@@ -497,8 +450,6 @@ mod tests {
         client.join().unwrap();
     }
 
-    /// Each connection has a total time limit, not only one per read: a trickling connection
-    /// is dropped after it, and the redirect queued behind it is still read.
     #[test]
     fn each_connection_has_a_total_time_limit() {
         let mut waited = Duration::ZERO;
@@ -517,7 +468,6 @@ mod tests {
         });
         assert_eq!(result.unwrap().expose(), "synthetic0code");
         assert!(replies[0].starts_with("HTTP/1.1 200"));
-        // Answered well before the slow client would have stopped on its own.
         assert!(waited < Duration::from_secs(2), "{waited:?}");
     }
 

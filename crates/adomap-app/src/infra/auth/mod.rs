@@ -1,6 +1,3 @@
-//! Authenticators (security-sensitive): `pat`, `negotiate` (experimental until checked
-//! against a real server): SSPI on Windows (`sspi`), GSSAPI with the `kinit` cache on Linux
-//! (`gssapi`), not supported elsewhere; and `entra` (Entra ID, Azure DevOps Services).
 pub mod channel_binding;
 pub mod entra;
 #[cfg(target_os = "linux")]
@@ -19,7 +16,6 @@ use self::entra::EntraAuthenticator;
 use self::negotiate::NegotiateAuthenticator;
 use self::pat::PatAuthenticator;
 
-/// Gives a single `Authorization` header once, then stops on any challenge.
 struct SingleHeaderExchange(Option<Secret>);
 
 impl SingleHeaderExchange {
@@ -58,7 +54,6 @@ impl AuthFactory for DefaultAuthFactory {
         }
     }
 
-    /// One step of the device code sign-in (`entra::sign_in_step`), started only when `start`.
     fn sign_in(
         &self,
         connection: &Connection,
@@ -73,7 +68,6 @@ impl AuthFactory for DefaultAuthFactory {
         }
     }
 
-    /// The browser sign-in (`entra::browser_sign_in`), Azure DevOps Services only.
     fn browser_sign_in<O>(
         &self,
         connection: &Connection,
@@ -91,7 +85,6 @@ impl AuthFactory for DefaultAuthFactory {
         }
     }
 
-    /// Drops the connection's Entra ID access token and sign-in in progress from memory.
     fn sign_out(&self, connection: &Connection) {
         entra::forget(&connection.entra_token_key());
     }

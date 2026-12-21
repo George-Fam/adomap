@@ -1,4 +1,3 @@
-//! Use cases. Depends only on the ports, never on a concrete adapter.
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -27,43 +26,25 @@ use crate::services::ports::{
 };
 use crate::services::{read_pat_token, unix_now};
 
-/// `S`: server (items, history, process, projects). `A`: authenticators. `K`: keyring.
-/// `F`: files (settings, profiles, caches).
 pub struct AppService<S, A, K, F> {
     source: S,
     auth: A,
     secrets: K,
     files: F,
-    /// Held while the keyring is read for a move or written, and while the settings or the
-    /// profiles are read, changed and saved (never across a request): a token move,
-    /// `clear_token`, a settings or profile save and `learn_active` never interleave.
+    // Serializes keyring, settings and profile read-modify-write; never held across network requests.
     write_lock: Mutex<()>,
-    /// The projects (`lookup_key`) whose GUID or process `learn_active` could not learn in
-    /// this session although the server answered, so a refresh does not ask again. Memory
-    /// only; emptied by a settings save.
+    // Projects the server answered for without full GUID/process; avoids repeating lookups until settings change.
     failed_lookups: Mutex<HashSet<String>>,
-    /// The projects (ids) migrated from 0.3 whose process is still unknown, recognised at each
-    /// launch (`with_migrated_projects`): only such a project, once its process is learnt,
-    /// makes a collection default with no process that process's default (`adopt_profiles`).
+    // Projects migrated from 0.3 whose process is still unknown; only these may adopt a processless collection default.
     migrated: Mutex<HashSet<String>>,
-    /// The field list of each process (`field_key`) read this session by `fill_profile`, so it
-    /// is asked once. Memory only.
     field_lists: Mutex<HashMap<String, BTreeSet<String>>>,
-    /// The past history snapshots of the project caches a settings save dropped, by the scope
-    /// they were drawn with (`history_scope`), so switching a project's team and back does not
-    /// fetch them again (#159): the next refresh of that scope starts its cache with them.
-    /// Memory only, the last `PARKED_SCOPES`, oldest first. Snapshots only: no token or header.
+    // Retains dropped history caches by scope so switching a project's team and back avoids refetching (#159).
     parked_history: Mutex<Vec<(String, HistoryCache)>>,
-    /// Shown to the page in every `AppSnapshot` (`with_warnings`).
     warnings: Vec<String>,
 }
 
-/// How many dropped caches' history `AppService::parked_history` keeps.
 const PARKED_SCOPES: usize = 4;
 
-/// What history snapshots depend on: the target (server, collection, project, trimmed team),
-/// the overlay and the profile (`AzureDevOpsClient::fetch_history`). Equal scopes draw the same
-/// snapshots. Holds no token.
 fn history_scope(target: &Target, overlay: &ProjectOverlay, profile: &Profile) -> String {
     serde_json::to_string(&(
         &target.connection.server_url,
@@ -80,14 +61,12 @@ fn invalid(e: impl ToString) -> AppError {
     AppError::new(ErrorCode::InvalidInput, e.to_string())
 }
 
-/// The active project, or an error saying none is selected.
 fn active(settings: &Settings) -> Result<&ProjectEntry, AppError> {
     settings
         .active()
         .ok_or_else(|| invalid("No project is selected yet."))
 }
 
-/// `project`'s profile among `profiles`, and how it was found.
 fn resolve(
     settings: &Settings,
     project: &ProjectEntry,
@@ -98,25 +77,19 @@ fn resolve(
     Some((profile, r.source))
 }
 
-/// Whether a project's GUID or process template id is still unknown.
 fn needs_learning(project: &ProjectEntry) -> bool {
     is_provisional_id(&project.id) || project.process_template_id.is_empty()
 }
 
-/// Whether two project names are the same: names are case-insensitive (Unicode lowercase, as
-/// `provisional_project_id` and the page compare them), surrounding blanks aside.
+// Unicode lowercase to match `provisional_project_id` and the page.
 fn same_project_name(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
-/// The project `id` of a connection, for `AppService::failed_lookups`.
 fn lookup_key(settings: &Settings, id: &str) -> String {
     format!("{}\n{}", settings.connection.token_key(), id)
 }
 
-/// Applies what the server says about the project `id` (`info`) to `settings`: the GUID
-/// replaces a provisional id (if no other entry has it, `active_project` following) and an
-/// unknown process is filled in. The project's id after that, if anything changed.
 fn apply_learnt(settings: &mut Settings, id: &str, info: &ProjectInfo) -> Option<String> {
     let guid = info.id.to_ascii_lowercase();
     let take_guid = is_provisional_id(id)
@@ -137,14 +110,11 @@ fn apply_learnt(settings: &mut Settings, id: &str, info: &ProjectInfo) -> Option
     (learnt_template || take_guid).then(|| entry.id.clone())
 }
 
-/// Whether `id` names one of `profiles`, for the rules of `profile_rules`.
 fn saved(profiles: &[Profile]) -> impl Fn(&str) -> bool + '_ {
     |id| profiles.iter().any(|p| p.id == id)
 }
 
-/// Saves the profiles `adopt_profiles` stamped with a process, once the settings are saved.
-/// Best effort: a profile whose file cannot be saved keeps no process template id, and stays
-/// the process default the settings name.
+// Best effort: if saving fails, settings still reference the profile as the process default.
 fn save_adopted<F: ProfileStore>(files: &F, adopted: &[Profile]) {
     for profile in adopted {
         let _ = ProfileStore::save(files, profile);
@@ -173,19 +143,12 @@ where
         }
     }
 
-    /// Warnings from startup (e.g. the migration of the previous version's files), shown to
-    /// the page until the app restarts.
     pub fn with_warnings(mut self, warnings: Vec<String>) -> Self {
         self.warnings = warnings;
         self
     }
 
-    /// Marks the projects of the saved settings still as the migration from 0.3 left them (call
-    /// it at each launch). `legacy`: what the 0.3 files kept in the migration's backup said,
-    /// the project's name and the id the migration gave the 0.3 profile (one pair per backup).
-    /// A project matches while it has that name, no pin and no process, and that profile is the
-    /// collection default with no process: so a first lookup that failed at the launch of the
-    /// upgrade is made up for at a later one. See `AppService::migrated`.
+    /// Call at each launch so a migrated project whose first lookup failed can still adopt its profile later.
     pub fn with_migrated_projects(self, legacy: &[(String, String)]) -> Self {
         if let Some(s) = SettingsStore::load(&self.files) {
             let profiles = ProfileStore::list(&self.files);
@@ -227,8 +190,6 @@ where
         lock_unpoisoned(&self.parked_history)
     }
 
-    /// Keeps `history` for `scope` (`parked_history`), replacing what that scope had; the
-    /// oldest scope goes beyond `PARKED_SCOPES`. Nothing for an empty history.
     fn park_history(&self, scope: String, history: HistoryCache) {
         if history.entries.is_empty() {
             return;
@@ -240,7 +201,6 @@ where
         parked.drain(..extra);
     }
 
-    /// Takes the history parked for `scope`, if any.
     fn take_parked_history(&self, scope: &str) -> Option<HistoryCache> {
         let mut parked = self.parked_history();
         let at = parked.iter().position(|(s, _)| s == scope)?;
@@ -255,10 +215,7 @@ where
         SettingsStore::load(&self.files).ok_or_else(|| invalid("Settings are not configured yet."))
     }
 
-    /// Whether a token is stored for the connection, under its key or (not moved yet) under
-    /// the 0.3 key the migration recorded. Reads only.
     fn has_token(&self, settings: &Settings) -> bool {
-        // Entra ID: the refresh token of a finished sign-in.
         let found = |key: &str| matches!(self.secrets.get(key), Ok(Some(_)));
         if settings.connection.auth == AuthKind::Entra {
             return found(&settings.connection.entra_token_key());
@@ -271,7 +228,6 @@ where
                 .is_some_and(found)
     }
 
-    /// Forgets the 0.3 key in the saved settings, if it is still `legacy`.
     fn forget_legacy_key(&self, legacy: &str) -> Result<(), AppError> {
         match SettingsStore::load(&self.files) {
             Some(mut s) if s.legacy_keyring_account.as_deref() == Some(legacy) => {
@@ -282,10 +238,6 @@ where
         }
     }
 
-    /// The connection's token, when a request needs it. A token saved by 0.3 (under the key
-    /// the migration recorded, `Settings::legacy_keyring_account`) is moved then: written under the
-    /// connection's key, deleted under the old one, and the old key forgotten. After that only
-    /// the connection's key is used, so no other connection's entry is ever touched.
     fn token(&self, settings: &Settings) -> Result<Option<Secret>, AppError> {
         let _guard = self.lock_writes();
         let found = read_pat_token(&self.secrets, settings)?;
@@ -307,14 +259,6 @@ where
         Ok(token)
     }
 
-    /// The authenticator for the connection, for one use case. A PAT must be stored; Windows
-    /// auth needs none. Entra ID: the stored refresh token, else one step of the code sign-in
-    /// (`AuthFactory::sign_in`, started only with `code_sign_in`; its `NoToken` error tells the
-    /// user what to do; the refresh token is stored once the user signed in). The access token
-    /// is had here, before any
-    /// request. Every renewal is kept (`AuthHandle`): a rotated refresh token replaces the
-    /// stored one, and one the identity platform refused is deleted, so the next attempt signs
-    /// in again.
     async fn authenticator(&self, settings: &Settings) -> Result<AuthHandle<'_, K>, AppError> {
         self.authenticator_with(settings, false).await
     }
@@ -376,8 +320,6 @@ where
         Ok(handle)
     }
 
-    /// What the page shows: settings, token presence, the active project's profile, every
-    /// profile, and the active project's cache if it matches the settings.
     pub fn load_state(&self) -> AppSnapshot {
         let settings = SettingsStore::load(&self.files);
         let has_token = settings.as_ref().is_some_and(|s| self.has_token(s));
@@ -418,18 +360,6 @@ where
         }
     }
 
-    /// The active project's GUID and process template id, learnt while either is unknown with
-    /// one request (`AzureDevOpsClient::project_info`: by name while the id is provisional, else by
-    /// id): the entry takes the GUID, `active_project` follows, the provisional cache file is
-    /// renamed to it, and the settings are saved. So the project's process default applies
-    /// from now on (`adopt_profiles`). Best effort: if the lookup fails or does not say (e.g.
-    /// the GUID but no process), what is still unknown stays so. When the server answered (the
-    /// project, or `NotFound`), the project (under its id before and after) is remembered for
-    /// the session so a refresh (`explicit` false) does not ask again; a detection or
-    /// `learn_project` (`explicit`) or a settings save does. A request that failed otherwise
-    /// (network, TLS, sign-in, server error, e.g. before a VPN is up) is asked again by the
-    /// next refresh.
-    /// Returns the settings as saved now.
     async fn learn_active(
         &self,
         settings: Settings,
@@ -527,16 +457,10 @@ where
         fresh
     }
 
-    /// Fetches the active project with its profile and overlay. Never detects. Signs in first,
-    /// so a connection without a sign-in says so before a missing profile. Then learns the
-    /// project's GUID and process if they are unknown (`learn_active`).
     pub async fn refresh(&self) -> Result<Refreshed, AppError> {
         self.refresh_with(false).await
     }
 
-    /// `refresh`; with `code_sign_in` (the user asked to sign in with a code), an Entra ID
-    /// connection without a sign-in starts the device code sign-in. Without it, such a
-    /// connection gets a `NoToken` error that asks for the browser sign-in.
     pub async fn refresh_with(&self, code_sign_in: bool) -> Result<Refreshed, AppError> {
         let settings = self.settings()?;
         let profiles = ProfileStore::list(&self.files);
@@ -593,11 +517,6 @@ where
         })
     }
 
-    /// Fills the new optional fields `profile` (saved) has unset from the server's field list
-    /// (`profile_rules::fill_new_fields`) and saves it. The list is asked only while such a field
-    /// is unset, once per process and session (`field_lists`). A set field is never changed; one
-    /// the server lacks stays unset. Best effort: if the request or the save fails, the profile
-    /// stays as it is. Returns the profile to fetch with, and what to tell the user.
     async fn fill_profile(
         &self,
         settings: &Settings,
@@ -638,8 +557,6 @@ where
         (fresh, Some(filled_notice(&filled)))
     }
 
-    /// Learns the active project's GUID and process now, while either is unknown (after a
-    /// settings save added it), with one lookup (`learn_active`), and returns the state.
     pub async fn learn_project(&self) -> Result<AppSnapshot, AppError> {
         let settings = self.settings()?;
         if active(&settings).is_ok_and(needs_learning) {
@@ -649,8 +566,6 @@ where
         Ok(self.load_state())
     }
 
-    /// Detects the active project's process. The result is for review; it is not saved. First
-    /// learns the project's GUID and process if they are unknown (`learn_active`).
     pub async fn detect_profile(&self) -> Result<Detection, AppError> {
         let settings = self.settings()?;
         active(&settings)?;
@@ -663,16 +578,6 @@ where
         self.source.detect(&target, auth.as_ref(), &presets).await
     }
 
-    /// Saves a process profile (detected, preset, imported or edited) and, if given, the
-    /// overlay of one project: `project_id`, or the active project when `None`. A profile
-    /// without an id gets a new one, and takes that project's process template id if it names
-    /// none. A new profile (e.g. a fork of a shared one), or one saved for a project that had
-    /// none, is pinned on that project; an edited profile the project already follows (e.g. a
-    /// shared default) is not. A profile with a process template id becomes the default of that
-    /// process if it has none, so the next project on it reuses the profile. If the collection
-    /// has no default profile yet, this one becomes it. The caches of the projects using the
-    /// profile, and of the project whose overlay changed, were drawn with the old ones, so they
-    /// are dropped.
     pub fn save_profile(
         &self,
         mut profile: Profile,
@@ -747,9 +652,7 @@ where
         Ok(self.load_state())
     }
 
-    /// Deletes a saved profile no one uses: no tracked project is pinned on it or resolves to
-    /// it, and it is neither a process's default nor the collection default. Checked here, on
-    /// the saved settings, whatever the page showed. Only the local profile file is removed.
+    // Only unused profiles (not pinned, resolved, or a default) can be deleted; verified against saved settings.
     pub fn delete_profile(&self, id: &str) -> Result<AppSnapshot, AppError> {
         let _guard = self.lock_writes();
         let profiles = ProfileStore::list(&self.files);
@@ -770,7 +673,6 @@ where
         adomap_core::presets::builtin()
     }
 
-    /// The projects of the collection (`list_projects`).
     pub async fn list_projects(&self) -> Result<Vec<ProjectInfo>, AppError> {
         let settings = self.settings()?;
         let auth = self.authenticator(&settings).await?;
@@ -779,7 +681,6 @@ where
             .await
     }
 
-    /// The teams of a project of the collection (`list_teams`).
     pub async fn list_teams(&self, project_id: &str) -> Result<Vec<TeamInfo>, AppError> {
         let settings = self.settings()?;
         let auth = self.authenticator(&settings).await?;
@@ -788,11 +689,6 @@ where
             .await
     }
 
-    /// Saves the settings (normalised) and, if one was typed, the connection's token. A typed
-    /// token replaces a 0.3 token not moved yet, which is then deleted. The 0.3 key is kept
-    /// only while the connection stays the same, never taken from the form. The cache of a
-    /// project that is no longer tracked, whose overlay changed, or whose profile changed (a
-    /// new pin, process default or collection default), is dropped.
     pub fn save_settings(&self, form: SettingsForm) -> Result<AppSnapshot, AppError> {
         let mut settings = form.settings.normalized().map_err(invalid)?;
         {
@@ -820,8 +716,6 @@ where
                     }
                 }
             }
-            // Projects migrated from 0.3 whose process the page learnt (or the user picked)
-            // since the last save.
             let migrated: Vec<String> = {
                 let mut m = self.migrated();
                 let ids: Vec<String> = settings
@@ -849,13 +743,11 @@ where
                 .flat_map(|o| o.projects.iter().map(move |p| (o, p)))
             {
                 let kept = settings.projects.iter().find(|n| n.id == p.id);
-                // A cache was fetched for one overlay, team and profile.
                 if kept.is_none_or(|n| {
                     n.overlay != p.overlay
                         || n.team.trim() != p.team.trim()
                         || uses(&settings, n) != uses(o, p)
                 }) {
-                    // Its history stays valid for the scope it was drawn with.
                     let target = o.target(p);
                     let cache = CacheStore::load(&self.files, &p.id).filter(|c| c.is_for(&target));
                     let profile = resolve(o, p, &profiles).map(|(r, _)| r);
@@ -870,10 +762,6 @@ where
         Ok(self.load_state())
     }
 
-    /// Entra ID: signs in in the system browser (`open` opens it at the address it is given)
-    /// and stores the refresh token in the keyring, replacing a previous sign-in. The saved
-    /// connection must use Entra ID. On failure nothing is stored; the device code sign-in
-    /// (`refresh_with`) stays available.
     pub async fn entra_browser_sign_in<O>(&self, open: O) -> Result<AppSnapshot, AppError>
     where
         O: FnOnce(&str) -> Result<(), AppError> + Send,
@@ -895,7 +783,6 @@ where
         Ok(self.load_state())
     }
 
-    /// Deletes the connection's token, its Entra ID sign-in, and a 0.3 token not moved yet.
     pub fn clear_token(&self) -> Result<AppSnapshot, AppError> {
         if let Some(s) = SettingsStore::load(&self.files) {
             let _guard = self.lock_writes();
@@ -911,18 +798,11 @@ where
         Ok(self.load_state())
     }
 
-    /// Browser URL of a work item of the active project, built from settings (never from
-    /// server-supplied text).
+    // Built from settings only, never from server-supplied text.
     pub fn item_url(&self, id: u32) -> Result<String, AppError> {
         let settings = self.settings()?;
         Ok(settings.target(active(&settings)?).item_url(id))
     }
-    /// History snapshots of the active project (pace charts), with its profile, overlay and
-    /// team, as `refresh` fetches. Past instants come from the project's cache
-    /// (`Cache::history`) when it holds them; the others are fetched in one
-    /// `AzureDevOpsClient::fetch_history` call, and the past ones among them are added to the
-    /// cache (only if a cache for the target exists: history follows a refresh). The answer
-    /// keeps the request's order (`domain::history::plan`).
     pub async fn history(&self, request: HistoryRequest) -> Result<HistoryResult, AppError> {
         let planned = plan(&request, unix_now())?;
         let settings = self.settings()?;
@@ -986,17 +866,11 @@ where
     }
 }
 
-/// An authenticator for the length of one use case (`AppService::authenticator`). Entra ID:
-/// every renewal of the access token is watched (`Watched`: before a request, near its expiry,
-/// after a refusal), and when the handle is dropped, at the end of the use case on every path,
-/// a refresh token the identity platform rotated replaces the stored one, and one it refused
-/// is deleted (`Keep`).
 struct AuthHandle<'s, K: SecretStore> {
     auth: Box<dyn Authenticator>,
     keep: Option<Keep<'s, K>>,
 }
 
-/// Where an Entra ID refresh token is kept, and the one the use case started with.
 struct Keep<'s, K> {
     secrets: &'s K,
     write_lock: &'s Mutex<()>,
@@ -1036,9 +910,7 @@ impl<K: SecretStore> Drop for AuthHandle<'_, K> {
     }
 }
 
-/// Fails unless `settings` (reloaded by `learn_active`) still have the connection the
-/// authenticator was `made_for`: its credentials (an Entra ID token, a PAT) never go to a
-/// connection changed meanwhile. The user runs the action again, with the new settings.
+// Security: abort if connection settings changed mid-request so credentials never go to a different target.
 fn same_connection(made_for: &Connection, settings: &Settings) -> Result<(), AppError> {
     if settings.connection == *made_for {
         Ok(())
@@ -1050,8 +922,6 @@ fn same_connection(made_for: &Connection, settings: &Settings) -> Result<(), App
     }
 }
 
-/// An authenticator whose renewals are watched: a `NoToken` error from `renew` means the
-/// identity platform refused the refresh token.
 struct Watched {
     inner: Box<dyn Authenticator>,
     refused: Arc<AtomicBool>,
@@ -1093,12 +963,8 @@ mod tests {
     use crate::domain::work_item::Snapshot;
     use crate::services::ports::AuthExchange;
 
-    /// Settings saved by the page while a request runs: `Mem` takes them at its next load.
     type Meanwhile = Arc<Mutex<Option<Settings>>>;
 
-    /// Counts the project lookups (`project_info`). `down`: they fail as if the server could
-    /// not be reached. `field_reads` counts the field lists; `no_activated`: they lack the
-    /// activated date. `edit_on_lookup`: settings saved during the next lookup.
     #[derive(Default)]
     struct FakeSource {
         lookups: std::sync::atomic::AtomicUsize,
@@ -1159,8 +1025,6 @@ mod tests {
             _: &Connection,
             _: &dyn Authenticator,
         ) -> Result<Vec<ProjectInfo>, AppError> {
-            // Only "Learnt", "Étoile" and "Partial" (whose process the server does not say) are
-            // known.
             Ok(vec![
                 ProjectInfo {
                     id: "0b9e3b5c-1111-4a5b-9c2d-000000000001".into(),
@@ -1309,7 +1173,6 @@ mod tests {
         AppService::new(FakeSource::default(), FakeAuth, Fake(mem), Fake(mem))
     }
 
-    /// The settings dialog's form for one project typed in by name.
     fn form_for(collection: &str, project: &str, token: &str) -> SettingsForm {
         SettingsForm {
             settings: Settings {
@@ -1353,7 +1216,6 @@ mod tests {
         assert_eq!(settings.active().unwrap().name, "Demo");
         let detected = app.detect_profile().await.unwrap();
         let snap = app.save_profile(detected.profile, None, None).unwrap();
-        // A new profile is pinned on the project it was saved for, and is the collection default.
         assert_eq!(snap.profile_source, Some(ProfileSource::Pinned));
         assert_eq!(snap.profiles.len(), 1);
         let saved = snap.settings.unwrap();
@@ -1372,7 +1234,6 @@ mod tests {
             app.item_url(7).unwrap(),
             "https://tfs.example.com/tfs/DefaultCollection/Demo/_workitems/edit/7"
         );
-        // The cache was fetched for the whole project: another team drops it.
         let mut settings = app.load_state().settings.unwrap();
         settings.projects[0].team = "Team A".into();
         let token = String::new();
@@ -1380,8 +1241,6 @@ mod tests {
         assert!(snap.data.is_none());
     }
 
-    /// The connection changed while the project lookup ran (a settings save, e.g. to a plain
-    /// HTTP server): the authenticator made for the old one is not used for the rest.
     #[tokio::test]
     async fn a_connection_changed_during_the_lookup_stops_refresh_and_detection() {
         for detect in [false, true] {
@@ -1436,7 +1295,6 @@ mod tests {
             .profile
             .unwrap();
         app.refresh().await.unwrap();
-        // The project follows the collection default instead of a pin.
         for p in &mut mem.settings.borrow_mut().as_mut().unwrap().projects {
             p.profile_id = None;
         }
@@ -1449,14 +1307,12 @@ mod tests {
             .unwrap();
         assert_eq!(snap.profiles.len(), 1);
         assert_eq!(snap.profile.unwrap().id, saved.id);
-        // Editing the shared default does not pin it.
         assert_eq!(snap.profile_source, Some(ProfileSource::CollectionDefault));
         let project = snap.settings.unwrap().active().unwrap().clone();
         assert_eq!((project.overlay, project.profile_id), (overlay, None));
         assert!(snap.data.is_none(), "the cache is dropped");
     }
 
-    /// A saved profile without the activated date (from before 0.5), used by the active project.
     fn old_profile_saved(app: &TestApp<'_>) -> String {
         app.save_settings(form("secret")).unwrap();
         let mut p = profile();
@@ -1478,7 +1334,6 @@ mod tests {
         let filled = r.profile.unwrap();
         assert_eq!(filled.fields.activated_date.as_deref(), Some(ACTIVATED));
         assert_eq!(mem.profiles.borrow()[&id], filled, "saved");
-        // Told once; nothing is unset any more, so the list is not asked again.
         let r = app.refresh().await.unwrap();
         assert!(r.notice.is_none() && r.profile.is_none());
         assert_eq!(app.source.field_reads.load(SeqCst), 1);
@@ -1518,7 +1373,6 @@ mod tests {
         assert_eq!(app.source.field_reads.load(SeqCst), 0, "no request");
     }
 
-    /// Projects `a` and `b` on process `t1`, `c` on process `t2`; `a` is active.
     fn three_projects() -> SettingsForm {
         let mut f = form("secret");
         let entry = |id: &str, template: &str| ProjectEntry {
@@ -1545,7 +1399,6 @@ mod tests {
         assert_eq!(shared.process_template_id, "t1");
         let s = snap.settings.unwrap();
         assert_eq!(s.process_defaults.get("t1"), Some(&shared.id));
-        // `b` reuses it by process; `c` (another process) falls back to the collection default.
         assert_eq!(snap.profiles[0].projects, vec!["a", "b", "c"]);
         let source = |s: &Settings, id: &str| {
             let p = s.projects.iter().find(|p| p.id == id).unwrap();
@@ -1559,7 +1412,6 @@ mod tests {
             source(&s, "c"),
             Some((shared.id.clone(), ProfileSource::CollectionDefault))
         );
-        // Forking it for `b` pins the copy on `b` only; `t1` keeps its default.
         let fork = Profile {
             id: String::new(),
             name: "Fork".into(),
@@ -1576,7 +1428,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_profile_saved_before_the_process_is_known_becomes_its_default() {
-        // Learnt on refresh (`learn_active`).
         let mem = Mem::default();
         let app = app(&mem);
         app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
@@ -1588,7 +1439,6 @@ mod tests {
         let snap = app.load_state();
         assert_eq!(snap.profile.unwrap().process_template_id, "t9");
         assert_eq!(snap.settings.unwrap().process_defaults.get("t9"), Some(&id));
-        // Learnt by the page, saved with the settings.
         let mem = Mem::default();
         let app = super::tests::app(&mem);
         app.save_settings(form("secret")).unwrap();
@@ -1610,7 +1460,6 @@ mod tests {
     async fn a_failed_lookup_is_not_repeated_by_refresh_in_the_session() {
         let mem = Mem::default();
         let app = app(&mem);
-        // "Demo" is unknown to the server: the lookup fails.
         app.save_settings(form("secret")).unwrap();
         app.save_profile(profile(), None, None).unwrap();
         let lookups = || app.source.lookups.load(std::sync::atomic::Ordering::SeqCst);
@@ -1618,7 +1467,6 @@ mod tests {
         app.refresh().await.unwrap();
         app.refresh().await.unwrap();
         assert_eq!(lookups(), 1);
-        // A detection asks again.
         app.detect_profile().await.unwrap();
         assert_eq!(lookups(), 2);
         app.refresh().await.unwrap();
@@ -1633,7 +1481,6 @@ mod tests {
             .unwrap();
         app.save_profile(profile(), None, None).unwrap();
         let lookups = || app.source.lookups.load(std::sync::atomic::Ordering::SeqCst);
-        // E.g. at startup, before the VPN is up.
         app.source
             .down
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1654,7 +1501,6 @@ mod tests {
     async fn a_project_name_is_matched_in_any_case_beyond_ascii() {
         let mem = Mem::default();
         let app = app(&mem);
-        // The server names it "Étoile".
         app.save_settings(form_for("DefaultCollection", "ÉTOILE", "secret"))
             .unwrap();
         app.save_profile(profile(), None, None).unwrap();
@@ -1690,8 +1536,6 @@ mod tests {
     async fn a_migrated_project_makes_its_collection_default_its_process_default() {
         let mem = Mem::default();
         let app = app(&mem);
-        // As the migration from 0.3 leaves it: a provisional project, no pin, the old profile
-        // as the collection default with no process.
         app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
             .unwrap();
         let legacy = app
@@ -1702,7 +1546,6 @@ mod tests {
         for p in &mut mem.settings.borrow_mut().as_mut().unwrap().projects {
             p.profile_id = None;
         }
-        // The next launch, right after the migration.
         let legacy = [("Learnt".to_string(), legacy.id)];
         let app = super::tests::app(&mem).with_migrated_projects(&legacy);
         assert_eq!(
@@ -1722,7 +1565,6 @@ mod tests {
     async fn a_migrated_project_whose_first_lookup_failed_is_recognised_at_a_later_launch() {
         let mem = Mem::default();
         let app = app(&mem);
-        // As the migration leaves it (the 0.3 project and profile are in its backup).
         app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
             .unwrap();
         let id = app
@@ -1735,7 +1577,6 @@ mod tests {
             p.profile_id = None;
         }
         let legacy = [("learnt".to_string(), id.clone())];
-        // The launch of the upgrade: the server cannot be reached.
         let app = super::tests::app(&mem).with_migrated_projects(&legacy);
         app.source
             .down
@@ -1744,14 +1585,12 @@ mod tests {
         assert!(is_provisional_id(
             &app.load_state().settings.unwrap().active().unwrap().id
         ));
-        // A backup naming another project, or another profile, marks nothing.
         let other = [
             ("Other".to_string(), id.clone()),
             ("Learnt".to_string(), "other".to_string()),
         ];
         let app = super::tests::app(&mem).with_migrated_projects(&other);
         assert!(app.migrated().is_empty());
-        // A later launch recognises the migrated project.
         let app = super::tests::app(&mem).with_migrated_projects(&legacy);
         app.refresh().await.unwrap();
         let snap = app.load_state();
@@ -1763,8 +1602,6 @@ mod tests {
     async fn a_new_project_does_not_make_the_migrated_collection_default_its_process_default() {
         let mem = Mem::default();
         let app = app(&mem);
-        // Migrated "Demo" (unknown to the server, so its process stays unknown) on the old
-        // profile, the collection default with no process.
         app.save_settings(form("secret")).unwrap();
         let legacy = app
             .save_profile(profile(), None, None)
@@ -1776,11 +1613,9 @@ mod tests {
         }
         let legacy = [("Demo".to_string(), legacy.id)];
         let app = super::tests::app(&mem).with_migrated_projects(&legacy);
-        // A new project, added and learnt: its process gets no default from the old profile.
         let mut f = form_for("DefaultCollection", "Learnt", "");
         let mut s = app.load_state().settings.unwrap();
         s.projects.insert(0, f.settings.projects.remove(0));
-        // None: the first project becomes the active one.
         s.active_project = None;
         f.settings = s;
         app.save_settings(f).unwrap();
@@ -1798,13 +1633,11 @@ mod tests {
         let mem = Mem::default();
         let app = app(&mem);
         app.save_settings(three_projects()).unwrap();
-        // `a`'s profile: pinned, process default of `t1` and collection default.
         let shared = app
             .save_profile(profile(), None, None)
             .unwrap()
             .profile
             .unwrap();
-        // A fork pinned on `b`, then unpinned: no one uses it.
         let fork = app
             .save_profile(profile(), None, Some("b".into()))
             .unwrap()
@@ -1823,7 +1656,6 @@ mod tests {
         let refused = |id: &str| app.delete_profile(id).unwrap_err().code;
         assert_eq!(refused(&shared.id), ErrorCode::InvalidInput);
         assert_eq!(refused("missing"), ErrorCode::NotFound);
-        // Pinned again: in use.
         app.save_settings(SettingsForm {
             settings: pinned,
             token: String::new(),
@@ -1850,14 +1682,12 @@ mod tests {
             .unwrap()
             .profile
             .unwrap();
-        // Saved for `c` (not active): pinned there.
         let s = app
             .save_profile(profile(), None, Some("c".into()))
             .unwrap()
             .settings
             .unwrap();
         let other_id = s.projects[2].profile_id.clone().unwrap();
-        // `c` follows the collection default (`first`): no pin, no process default.
         let mut form = three_projects();
         form.settings = app.load_state().settings.unwrap();
         form.token = String::new();
@@ -1869,7 +1699,6 @@ mod tests {
         form.settings.active_project = Some("c".into());
         app.save_settings(form.clone()).unwrap();
         app.refresh().await.unwrap();
-        // The default changes: `c` follows it, `a` is pinned and keeps its cache.
         form.settings.default_profile_id = Some(other_id.clone());
         let snap = app.save_settings(form).unwrap();
         assert_ne!(first.id, other_id);
@@ -1884,7 +1713,6 @@ mod tests {
         let app = app(&mem);
         app.save_settings(form("")).unwrap();
         app.save_profile(profile(), None, None).unwrap();
-        // As the migration leaves it.
         let legacy = "https://tfs.example.com/tfs";
         mem.settings
             .borrow_mut()
@@ -1901,7 +1729,6 @@ mod tests {
                 .cloned()
                 .collect::<Vec<String>>()
         };
-        // Loading the state reads only.
         assert!(app.load_state().has_token);
         assert_eq!(keys(), vec![legacy.to_string()]);
         app.refresh().await.unwrap();
@@ -1910,7 +1737,6 @@ mod tests {
             app.load_state().settings.unwrap().legacy_keyring_account,
             None
         );
-        // One token per collection.
         assert!(
             !app.save_settings(form_for("Other", "Demo", ""))
                 .unwrap()
@@ -1964,13 +1790,9 @@ mod tests {
         );
     }
 
-    /// Entra ID: the code sign-in steps (`sign_in`, started only when asked for), then the
-    /// refresh token the identity platform renewed, as the authenticators of `EntraFake` give
-    /// them.
     #[derive(Default)]
     struct EntraFake {
         sign_ins: Mutex<usize>,
-        /// `renew` fails with `NoToken` (the refresh token was refused).
         refused: std::sync::atomic::AtomicBool,
         seen: Mutex<Vec<String>>,
     }
@@ -2047,18 +1869,14 @@ mod tests {
         let snap = app.save_settings(entra).unwrap();
         assert!(!snap.has_token);
         app.save_profile(profile(), None, None).unwrap();
-        // Not asked for a code: the browser sign-in is asked for, no code sign-in starts.
         let err = app.refresh().await.unwrap_err();
         assert_eq!(err.code, ErrorCode::NoToken);
         assert!(err.message.contains("Sign in with Microsoft"));
         assert_eq!(*app.auth.sign_ins.lock().unwrap(), 0);
-        // Asked for a code: the sign-in prompt, nothing stored.
         let err = app.refresh_with(true).await.unwrap_err();
         assert_eq!(err.code, ErrorCode::NoToken);
         assert!(err.message.contains("ABCD1234"));
         assert!(mem.secrets.borrow().is_empty());
-        // Signed in, at any later request: the refresh token is stored, then replaced by the
-        // renewed one.
         app.list_projects().await.unwrap();
         assert_eq!(*app.auth.seen.lock().unwrap(), ["synthetic-refresh-1"]);
         assert_eq!(
@@ -2067,7 +1885,6 @@ mod tests {
         );
         assert!(!mem.secrets.borrow().contains_key(&connection.token_key()));
         assert!(app.load_state().has_token);
-        // A refresh token the identity platform refuses is deleted: the next attempt signs in.
         app.auth
             .refused
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -2077,7 +1894,6 @@ mod tests {
         );
         assert!(mem.secrets.borrow().get(&key).is_none());
         assert!(!app.load_state().has_token);
-        // Forget token deletes the sign-in too.
         mem.secrets
             .borrow_mut()
             .insert(key.clone(), "synthetic-refresh-3".into());
@@ -2085,9 +1901,6 @@ mod tests {
         assert!(mem.secrets.borrow().is_empty());
     }
 
-    /// Entra ID renewals inside requests: `renew` rotates the refresh token on each call, and
-    /// refuses it once `refuse` is set (as `EntraAuthenticator` does after a 401 or near the
-    /// access token's expiry).
     struct Rotating {
         renewals: Arc<std::sync::atomic::AtomicUsize>,
         refuse: Arc<AtomicBool>,
@@ -2152,21 +1965,18 @@ mod tests {
         mem.secrets
             .borrow_mut()
             .insert(key.clone(), "synthetic-refresh-0".into());
-        // The first renewal, then two in requests (a 401, then near expiry): the last one kept.
         let handle = app.authenticator(&settings).await.unwrap();
         let refused = Secret::new("Bearer synthetic-access-old");
         handle.renew(Some(&refused)).await.unwrap();
         handle.renew(None).await.unwrap();
         drop(handle);
         assert_eq!(stored(&mem).as_deref(), Some("synthetic-refresh-r3"));
-        // Refused during a request: deleted.
         let handle = app.authenticator(&settings).await.unwrap();
         app.auth.refuse.store(true, Ordering::SeqCst);
         let err = handle.renew(Some(&refused)).await.unwrap_err();
         assert_eq!(err.code, ErrorCode::NoToken);
         drop(handle);
         assert_eq!(stored(&mem), None);
-        // A Forget token during a use case wins over a later rotation, and signs out of memory.
         app.auth.refuse.store(false, Ordering::SeqCst);
         mem.secrets
             .borrow_mut()

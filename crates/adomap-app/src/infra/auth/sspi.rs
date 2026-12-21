@@ -1,7 +1,5 @@
-//! Negotiate on Windows: SSPI for the logged-on user. `Negotiate` (Kerberos, NTLM inside
-//! SPNEGO), or the `NTLM` package when the server offers only NTLM. Target `HTTP/<host>`.
-//! The channel binding goes in a `SECBUFFER_CHANNEL_BINDINGS` buffer on every call.
-//! Not compiled on the Linux CI host and not checked against a real server yet.
+//! Windows SSPI backend; not compiled on Linux CI and not yet verified against a real server.
+
 use std::ffi::c_void;
 use std::{mem, ptr, slice};
 
@@ -22,11 +20,9 @@ use super::negotiate::{AuthContext, Scheme};
 
 struct SspiContext {
     cred: SecHandle,
-    /// Set after the first `InitializeSecurityContextW` call.
     ctx: Option<SecHandle>,
     target: Vec<u16>,
     complete: bool,
-    /// `ISC_RET_MUTUAL_AUTH` was reported once established. SSPI reports it for NTLM too.
     mutual: bool,
 }
 
@@ -46,7 +42,6 @@ fn failed(code: HRESULT) -> AppError {
     )
 }
 
-/// `SEC_CHANNEL_BINDINGS` header followed by the application data, as SSPI expects.
 fn binding_buffer(application_data: &[u8]) -> Vec<u8> {
     let header = SEC_CHANNEL_BINDINGS {
         cbApplicationDataLength: application_data.len() as u32,
@@ -124,7 +119,6 @@ impl AuthContext for SspiContext {
             cBuffers: in_buffers.len() as u32,
             pBuffers: in_buffers.as_mut_ptr(),
         };
-        // SSPI allocates the output token (`ISC_REQ_ALLOCATE_MEMORY`); freed below.
         let mut out_buffer = SecBuffer {
             cbBuffer: 0,
             BufferType: SECBUFFER_TOKEN,

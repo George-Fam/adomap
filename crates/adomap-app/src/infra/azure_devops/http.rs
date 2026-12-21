@@ -1,31 +1,5 @@
-//! Real `Transport` (security-sensitive).
-//!
-//! - reqwest with rustls and the OS trust store (rustls-platform-verifier), plus the PEM
-//!   bundle at `connection.ca_cert_path` if set. No option to ignore certificate errors.
-//! - Auth: `Authenticator::begin(host)`, pre-emptive header, then answer 401 challenges
-//!   (bounded rounds). A final 2xx response's `WWW-Authenticate` goes to `AuthExchange::finish`
-//!   (Negotiate mutual authentication) before the response is accepted. Bearer tokens
-//!   (Entra ID): `Authenticator::renew` before each request, and once after a refusal (final
-//!   401, or a 3xx with a challenge), then the request is sent once more. An Entra ID
-//!   connection, or any connection given an authenticator that is `services_https_only`, is
-//!   refused unless it is Azure DevOps Services over HTTPS (`is_services_host`), and its
-//!   client is HTTPS only.
-//! - Windows sign-in (`AuthKind::Windows`, connection-bound schemes): HTTP/1.1 only (IIS refuses
-//!   Negotiate/NTLM over HTTP/2), and every leg of a handshake on one connection: a dedicated
-//!   client per handshake that keeps at most one idle connection, each 401 body drained. The
-//!   server's leaf certificate (`TlsInfo`) goes to the exchange for the TLS channel binding.
-//! - `api-version`: `connection.api_version` (the default when empty), probing downward (7.1,
-//!   7.0, 6.0, 5.0) when the server rejects it. Decided once per transport: `request::execute` (core), shared with the
-//!   web extension. Only the send loop (`SendAuthenticated`) is this module's.
-//! - Read-only allowlist: only an `AllowedRequest` (from `adomap_core::azure_devops::request`)
-//!   is sent; `request::execute` builds it, which runs `check_allowed`, and traces a refusal
-//!   through `SendAuthenticated::refused`. Redirects are not followed.
-//! - Throttling: `request::execute` (core) waits and retries after a `429` (or a `503` with
-//!   `Retry-After`); this module reads the headers (`RateHeaders`) and sleeps (`tokio::time::sleep`).
-//! - Never log a token, an `Authorization` header or a URL with credentials.
-//! - Diagnose mode: when `trace::active()` gives a tracer, every response (each auth round,
-//!   each `api-version` probe), every failed send and every throttling wait is written to it,
-//!   as metadata only (`trace`).
+//! Native HTTP transport: TLS is always verified, redirects are never followed, and tokens, Authorization headers, and URLs with credentials must never be logged.
+
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -45,14 +19,13 @@ use super::request::{
 use super::transport::{PostEndpoint, Scope, Transport};
 use adomap_core::azure_devops::throttle::{RateHeaders, Reply};
 
-/// Challenge/response rounds after the first request (NTLM needs two).
+// NTLM needs two challenge/response rounds after the initial request.
 const MAX_AUTH_ROUNDS: usize = 3;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
-/// Upper bound for the CA bundle file. A large corporate bundle is a few hundred KiB.
 const MAX_CA_FILE_BYTES: u64 = 1024 * 1024;
 
-/// The innermost error cause, as raw text (`request::network_error` redacts it).
+// Returns raw error text; callers must pass it through `request::network_error` or `short_detail` to redact it.
 fn innermost_cause(err: &(dyn std::error::Error + 'static)) -> String {
     let mut last = None;
     let mut current = err.source();
@@ -63,8 +36,7 @@ fn innermost_cause(err: &(dyn std::error::Error + 'static)) -> String {
     last.unwrap_or_default()
 }
 
-/// The `rustls::Error` in the cause chain of `err`, if any. TLS errors reach reqwest wrapped
-/// in an `io::Error`, whose `source()` skips the wrapped error, so that one is opened too.
+// Reqwest wraps TLS errors in `io::Error` whose `source()` skips the inner error, so unwrap `get_ref()` too.
 fn find_rustls_error<'e>(err: &'e (dyn std::error::Error + 'static)) -> Option<&'e rustls::Error> {
     let mut current = Some(err);
     while let Some(e) = current {
@@ -84,7 +56,7 @@ fn find_rustls_error<'e>(err: &'e (dyn std::error::Error + 'static)) -> Option<&
     None
 }
 
-/// Short reason for a TLS failure. Built from the error type only, never from its text.
+// Built from the error type only, never its text.
 fn tls_reason(err: &rustls::Error) -> &'static str {
     use rustls::{CertificateError as C, Error as E};
     match err {
@@ -139,8 +111,7 @@ fn map_reqwest_error(err: reqwest::Error) -> AppError {
     }
 }
 
-/// Reads the CA bundle. Only a regular file up to `MAX_CA_FILE_BYTES`: a device or a FIFO
-/// (`/dev/zero`, a pipe) would hang the app or fill its memory.
+// Reject non-regular files and cap reads so a FIFO or `/dev/zero` cannot hang or exhaust memory.
 fn read_ca_file(path: &std::path::Path) -> Result<Vec<u8>, AppError> {
     use std::io::Read;
     let unreadable = || AppError::new(ErrorCode::Tls, "Could not read the CA certificate file.");
@@ -178,14 +149,11 @@ fn header_value(secret: &Secret) -> Result<HeaderValue, AppError> {
     Ok(value)
 }
 
-/// What every client of a transport is built from.
 struct ClientConfig {
     allow_http: bool,
-    /// Extra trusted roots from `connection.ca_cert_path`.
     ca_certs: Vec<reqwest::Certificate>,
-    /// Windows sign-in: HTTP/1.1, one connection, TLS info on responses.
+    // IIS refuses Negotiate/NTLM over HTTP/2; connection-bound auth needs HTTP/1.1, one connection, and TLS peer info.
     connection_bound: bool,
-    /// Tests: every request through this HTTP proxy.
     #[cfg(test)]
     proxy: Option<String>,
 }
@@ -200,7 +168,6 @@ impl ClientConfig {
             .https_only(!self.allow_http)
             .user_agent(concat!("adomap/", env!("CARGO_PKG_VERSION")));
         if !self.ca_certs.is_empty() {
-            // Merged with the OS trust store (platform verifier with extra roots).
             builder = builder.tls_certs_merge(self.ca_certs.iter().cloned());
         }
         #[cfg(test)]
@@ -225,7 +192,6 @@ impl ClientConfig {
     }
 }
 
-/// The leaf certificate DER the response came over, when TLS info is on.
 fn peer_certificate(response: &reqwest::Response) -> Option<Vec<u8>> {
     response
         .extensions()
@@ -234,10 +200,7 @@ fn peer_certificate(response: &reqwest::Response) -> Option<Vec<u8>> {
         .map(<[u8]>::to_vec)
 }
 
-/// The credential part of each challenge in `values` (`<scheme> <token>`, several per value
-/// separated by commas, blank or tab after the scheme), each alone, so `scrub_sent` removes
-/// it wherever a server echoes it. Parsed here, not with the auth adapter's parser: adapters
-/// do not import each other.
+// Parsed locally rather than importing the auth adapter to keep adapters decoupled.
 fn challenge_tokens(values: &[String]) -> Vec<String> {
     values
         .iter()
@@ -258,16 +221,13 @@ fn www_authenticate(response: &reqwest::Response) -> Vec<String> {
 }
 
 pub struct HttpTransport<'a> {
-    /// Shared client (PAT). Windows sign-in builds one per handshake from `config`.
     client: reqwest::Client,
     config: ClientConfig,
     roots: Roots,
     host: String,
     version: ApiVersion,
     auth: &'a dyn Authenticator,
-    /// Diagnose mode, if on when the transport was built.
     trace: Option<Arc<Tracer>>,
-    /// The target's names, for the trace's path templates.
     trace_names: Names,
 }
 
@@ -284,10 +244,8 @@ impl<'a> HttpTransport<'a> {
                 "Windows sign-in needs HTTPS. Use an https:// server address, or a personal access token.",
             ));
         }
-        // Entra ID: the Bearer token goes to Azure DevOps Services over HTTPS only, whatever a
-        // settings file says (checked again by the authenticator at each handshake). Also when
-        // the authenticator is an Entra one and the connection says otherwise (settings
-        // changed while it was in use): the authenticator decides, not the connection.
+        // Security: Entra Bearer tokens only go to Azure DevOps Services over HTTPS;
+        // `services_https_only()` overrides `connection.auth` if settings changed mid-flight.
         let entra = connection.auth == AuthKind::Entra || auth.services_https_only();
         if entra && !is_services_host(roots.collection().as_str()) {
             return Err(AppError::new(
@@ -337,7 +295,6 @@ impl<'a> HttpTransport<'a> {
         })
     }
 
-    /// The request as the trace names it.
     fn traced_request<'r>(&'r self, method: &'r str, url: &'r Url) -> Request<'r> {
         Request {
             method,
@@ -352,7 +309,6 @@ impl<'a> HttpTransport<'a> {
         self
     }
 
-    /// Sends every request through the HTTP proxy at `proxy`.
     #[cfg(test)]
     fn with_proxy(mut self, proxy: &str) -> Self {
         self.config.proxy = Some(proxy.to_string());
@@ -370,16 +326,12 @@ impl SendAuthenticated for HttpTransport<'_> {
         &self.version
     }
 
-    /// A refused request is traced as it was asked for (nothing was sent).
     fn refused(&self, method: &str, url: &Url, err: &AppError, sent: &[Secret]) {
         if let Some(t) = &self.trace {
             t.record_error(&self.traced_request(method, url), 0, None, err, sent);
         }
     }
 
-    /// One request with the auth handshake (`send_once`). Bearer tokens (Entra ID): renewed
-    /// first when missing or expiring, and once more, then the request sent again, when the
-    /// server refused the token (a final 401, or Services' 3xx with a challenge).
     async fn send_authenticated(
         &self,
         allowed: &AllowedRequest,
@@ -420,7 +372,6 @@ impl SendAuthenticated for HttpTransport<'_> {
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
     }
 
-    /// Diagnose mode: the wait is written to the trace (the response is there already).
     fn waiting(
         &self,
         request: &AllowedRequest,
@@ -437,10 +388,7 @@ impl SendAuthenticated for HttpTransport<'_> {
 }
 
 impl HttpTransport<'_> {
-    /// One request with the auth handshake. Returns the first non-401 response, once the
-    /// exchange accepted it (`finish`). Each credential sent and each challenge received is
-    /// added to `sent`, so none of them can reach an error message. `credential`: the last
-    /// `Authorization` value sent.
+    // Records every sent credential and received challenge token in `sent` so they are scrubbed from errors and traces.
     async fn send_once(
         &self,
         allowed: &AllowedRequest,
@@ -448,9 +396,6 @@ impl HttpTransport<'_> {
         sent: &mut Vec<Secret>,
         credential: &mut Option<Secret>,
     ) -> Result<Reply, AppError> {
-        // Only what the allowlist admitted is sent, on every leg.
-        // A failure before any response: written to the trace as an error event (a failed
-        // send is written where it happens, with its duration).
         let failed = |round: usize, err: AppError, sent: &[Secret]| {
             if let Some(t) = &self.trace {
                 let request = self.traced_request(allowed.method(), allowed.url());
@@ -477,7 +422,6 @@ impl HttpTransport<'_> {
             .begin(&self.host)
             .map_err(|e| failed(0, e, sent))?;
         let mut credentials = exchange.next(None).map_err(|e| failed(0, e, sent))?;
-        // Leaf certificate of the handshake's connection, from the first response with one.
         let mut certificate: Option<Vec<u8>> = None;
         let mut last_round = 0;
         for round in 0..=MAX_AUTH_ROUNDS {
@@ -521,8 +465,6 @@ impl HttpTransport<'_> {
                     .map(str::to_string)
             });
             let headers = self.trace.as_ref().map(|_| response.headers().clone());
-            // Writes this round's response to the trace, if diagnose mode is on, with the
-            // error that rejects it, if any.
             let traced = |body: Option<&[u8]>, error: Option<&AppError>, sent: &[Secret]| {
                 if let (Some(t), Some(headers)) = (&self.trace, &headers) {
                     let exchange = Exchange {
@@ -611,7 +553,6 @@ impl HttpTransport<'_> {
                 None => break,
             }
         }
-        // The last 401 is in the trace already; the error that ends the request too.
         Err(failed(
             last_round,
             AppError::new(
@@ -652,12 +593,10 @@ mod tests {
     use crate::infra::auth::pat::PatAuthenticator;
     use crate::services::ports::AuthExchange;
 
-    /// The project `Atlas` on `connection`.
     fn atlas(connection: Connection) -> Target {
         Target::new(connection, "Atlas")
     }
 
-    /// The project `Atlas` of `DefaultCollection` on the local server at `port`.
     fn local(scheme: &str, port: u16) -> Target {
         atlas(Connection {
             server_url: format!("{scheme}://127.0.0.1:{port}"),
@@ -667,9 +606,6 @@ mod tests {
         })
     }
 
-    /// A local server for `connections` connections, one request each, answered with the
-    /// status line and JSON body `answer` gives for the request's text. Returns its port and,
-    /// once done, the first line of each request.
     async fn canned_server(
         connections: usize,
         answer: impl Fn(&str) -> (&'static str, String) + Send + 'static,
@@ -698,8 +634,6 @@ mod tests {
         (port, server)
     }
 
-    /// Plain-HTTP local server with canned answers: probe once, remember the version after a
-    /// 404 (not only after a 2xx), send the PAT header.
     #[tokio::test]
     async fn probe_is_decided_once_and_pat_header_is_sent() {
         let (port, server) = canned_server(3, |request| {
@@ -741,9 +675,6 @@ mod tests {
         );
     }
 
-    /// Azure DevOps Services answers a wrong token with a 302 to sign-in that carries
-    /// `WWW-Authenticate`: the auth error, the redirect not followed. A bare 302 still points
-    /// at the address.
     #[tokio::test]
     async fn redirect_to_sign_in_is_an_auth_error() {
         let (port, server) = canned_server(2, |request| {
@@ -780,7 +711,6 @@ mod tests {
             "{}",
             err.message
         );
-        // One request each: neither redirect was followed.
         let seen = server.await.unwrap();
         assert_eq!(
             seen,
@@ -791,7 +721,6 @@ mod tests {
         );
     }
 
-    /// A Bearer authenticator whose token `renew` replaces: `old` until refused, then `new`.
     struct RenewingBearer {
         token: std::sync::Mutex<&'static str>,
         renewals: std::sync::Mutex<Vec<Option<String>>>,
@@ -825,9 +754,6 @@ mod tests {
         }
     }
 
-    /// Entra ID: a token Services refuses (302 with a challenge, or 401) is renewed once and
-    /// the request sent again; a second refusal is the auth error. Diagnose mode: no token
-    /// reaches the trace, even when the server echoes it.
     #[tokio::test]
     async fn refused_bearer_token_is_renewed_once_and_kept_out_of_the_trace() {
         let (port, server) = canned_server(4, |request| {
@@ -864,7 +790,6 @@ mod tests {
             .get(&Scope::Collection, "projects", &[])
             .await
             .unwrap();
-        // Refused with the new token too: renewed once more at most, then the auth error.
         *auth.token.lock().unwrap() = "synthetic0bearer0old";
         let err = transport
             .get(&Scope::Project, "wit/fields", &[])
@@ -894,10 +819,6 @@ mod tests {
         }
     }
 
-    /// Entra ID: the Bearer token never reaches a server that is not Azure DevOps Services
-    /// over HTTPS, whatever the settings say: a local plain-HTTP server gets no connection,
-    /// neither from an Entra ID connection to it nor from an Entra authenticator handed to a
-    /// transport for another kind of connection.
     #[tokio::test]
     async fn entra_bearer_token_never_goes_to_another_host_or_plain_http() {
         use crate::infra::auth::entra::identity::testing::{token_body, FakeIdentity};
@@ -919,8 +840,6 @@ mod tests {
             let err = HttpTransport::new(&target, &auth).err().unwrap();
             assert_eq!(err.code, ErrorCode::Blocked, "{scheme}: {}", err.message);
         }
-        // A token connection given the Entra authenticator: refused all the same (the
-        // authenticator's `begin` checks the host again, `entra::tests`).
         let err = HttpTransport::new(&local("http", port), &auth)
             .err()
             .unwrap();
@@ -928,9 +847,6 @@ mod tests {
         assert!(!server.await.unwrap(), "the local server got a connection");
     }
 
-    /// An Entra authenticator still in use after the settings changed to a token over plain
-    /// HTTP to a Services host name (e.g. reloaded mid-refresh): the transport refuses the
-    /// target, so an HTTP proxy every request would go through never sees a Bearer header.
     #[tokio::test]
     async fn entra_authenticator_is_refused_for_plain_http_whatever_the_connection_says() {
         use crate::infra::auth::entra::identity::testing::{token_body, FakeIdentity};
@@ -938,7 +854,6 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let proxy = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        // Answers whatever comes through the proxy; true if a request carried a Bearer token.
         let server = tokio::spawn(async move {
             let mut bearer = false;
             while let Ok(Ok((mut socket, _))) =
@@ -982,8 +897,6 @@ mod tests {
         assert!(!server.await.unwrap(), "the proxy saw a Bearer token");
     }
 
-    /// A server that echoes the token back bare (and in its `Basic` forms) in an error
-    /// message: none of them reaches the error.
     #[tokio::test]
     async fn token_echoed_by_the_server_is_removed() {
         const TOKEN: &str = "synthetic0token0value";
@@ -1019,7 +932,6 @@ mod tests {
         let big = dir.join("big.pem");
         std::fs::write(&big, vec![b'a'; MAX_CA_FILE_BYTES as usize + 1]).unwrap();
         assert_eq!(read_ca_file(&big).unwrap_err().code, ErrorCode::Tls);
-        // A directory (and, on Unix, a device such as /dev/zero) is not a regular file.
         assert_eq!(read_ca_file(&dir).unwrap_err().code, ErrorCode::Tls);
         #[cfg(unix)]
         assert_eq!(
@@ -1067,7 +979,6 @@ mod tests {
             ))),
             Some("the certificate does not match the server name")
         );
-        // Text that mentions TLS is not a TLS error.
         let plain = Outer(io::Error::other("tls certificate handshake"));
         assert_eq!(reason(&plain), None);
         let direct = TlsError::DecryptError;
@@ -1077,7 +988,6 @@ mod tests {
         );
     }
 
-    /// A plain-HTTP answer on an `https` address surfaces as a typed TLS error from reqwest.
     #[tokio::test]
     async fn non_tls_answer_maps_to_tls_error() {
         let (port, server) = canned_server(1, |_| ("400 Bad Request", String::new())).await;
@@ -1097,9 +1007,7 @@ mod tests {
         server.await.unwrap();
     }
 
-    /// Words that must never appear in a trace, besides the secrets of each test.
-    /// Failure messages name the secret's index and the line number only: a test must not
-    /// print a credential, even a synthetic one.
+    // Failure messages print only the index and line so tests never leak even synthetic credentials.
     fn assert_no_credentials(trace: &str, secrets: &[&str]) {
         for (i, secret) in secrets.iter().enumerate() {
             assert!(!trace.contains(secret), "secret #{i} is in the trace");
@@ -1121,10 +1029,6 @@ mod tests {
         }
     }
 
-    /// Diagnose mode against the mock: detection (discovery responses, `api-version` probe),
-    /// a throttled refresh, and a wrong token. Every exchange is traced, as metadata only: the
-    /// format holds (`trace::assert_schema`), and no credential, host, name, title nor person
-    /// of the scenario is in it.
     #[tokio::test(flavor = "multi_thread")]
     async fn diagnose_trace_of_detect_and_refresh_is_metadata_only() {
         use adomap_mock::{MockServer, Options, SCENARIO};
@@ -1201,8 +1105,6 @@ mod tests {
                 "scenario word #{i} in the trace"
             );
         }
-        // One exchange per request; the throttled one waits; the wrong token's request ends
-        // with an error event.
         let exchanges = trace.matches(r#""ev":"exchange""#).count();
         assert_eq!(exchanges, mock.requests().len(), "{trace}");
         for expected in [
@@ -1220,8 +1122,6 @@ mod tests {
         }
     }
 
-    /// Windows sign-in through the real Negotiate exchange (scheme choice, binding, mutual
-    /// auth), over a fake security context, against the mock's Negotiate stub.
     mod negotiate {
         use std::cell::RefCell;
 
@@ -1233,8 +1133,7 @@ mod tests {
         use crate::infra::auth::negotiate::{AuthContext, NegotiateAuthenticator, Scheme};
 
         thread_local! {
-            /// What the fake contexts saw. `#[tokio::test]` runs on one thread per test, and
-            /// the exchange is driven from it, so tests do not see each other's steps.
+            // Thread-local so single-threaded `#[tokio::test]` runs do not interfere.
             static SEEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
         }
 
@@ -1242,8 +1141,6 @@ mod tests {
             SEEN.with(|s| s.borrow().clone())
         }
 
-        /// Client side of the stub's fake mechanism: `CLIENT_1`, then `CLIENT_2` for
-        /// `SERVER_1`, established by `SERVER_FINAL`.
         struct Fake {
             step: u8,
         }
@@ -1293,7 +1190,6 @@ mod tests {
             format!("Negotiate {}", NegotiateStub::encode(token))
         }
 
-        /// A TLS stub and Windows sign-in settings that trust its CA (kept in `dir`).
         async fn tls_stub(last: Final, dir: &tempfile::TempDir) -> (NegotiateStub, Target) {
             let stub = NegotiateStub::start(true, last).await;
             let ca = dir.path().join("ca.pem");
@@ -1308,9 +1204,6 @@ mod tests {
             (stub, settings)
         }
 
-        /// Three legs (401 offering NTLM first, challenge, 200 with the mutual-auth token)
-        /// over TLS while the server offers HTTP/2: Negotiate is chosen, all legs on one TCP
-        /// connection, HTTP/1.1, the same allowed POST and body, the binding on every step.
         #[tokio::test]
         async fn legs_share_one_http1_connection() {
             let dir = tempfile::tempdir().unwrap();
@@ -1337,7 +1230,6 @@ mod tests {
                 );
                 assert_eq!(leg.body, serde_json::to_vec(&body).unwrap());
             }
-            // The mock's ECDSA P-256 certificate: SHA-256 binding on every step.
             let cb = "tls-server-end-point:".len() + 32;
             assert_eq!(
                 seen(),
@@ -1349,7 +1241,6 @@ mod tests {
                 ]
             );
 
-            // The next request runs its own handshake, again on a single connection.
             transport
                 .get(&Scope::Project, "wit/fields", &[])
                 .await
@@ -1359,7 +1250,6 @@ mod tests {
             assert!(legs[3..].iter().all(|l| l.peer == legs[3].peer));
         }
 
-        /// A final 200 without the server's token, or with a wrong one, is not accepted.
         #[tokio::test]
         async fn response_without_mutual_auth_is_rejected() {
             for last in [Final::NoToken, Final::Token("forged".into())] {
@@ -1376,9 +1266,6 @@ mod tests {
             }
         }
 
-        /// A server that echoes the client's Negotiate header, its token and its own
-        /// challenge (sent as `Negotiate<TAB><token>, NTLM`) in an error message: none of
-        /// them reaches the error.
         #[tokio::test]
         async fn tokens_and_challenges_echoed_by_the_server_are_removed() {
             let dir = tempfile::tempdir().unwrap();
@@ -1394,7 +1281,6 @@ mod tests {
                 .unwrap_err()
                 .message;
             assert!(message.contains("Rejected"), "{message}");
-            // Diagnose mode: the challenges and the echo reach the trace without any token.
             let trace = std::fs::read_to_string(tracer.path()).unwrap();
             trace::assert_schema(&trace);
             assert!(
@@ -1412,8 +1298,6 @@ mod tests {
             super::assert_no_credentials(&trace, &secrets);
         }
 
-        /// Windows sign-in to an `http://` address is refused before any request, and no
-        /// security context is started. PAT over HTTP is not affected.
         #[tokio::test]
         async fn plain_http_is_refused_without_a_request() {
             let stub = NegotiateStub::start(false, Final::Token(SERVER_FINAL.into())).await;

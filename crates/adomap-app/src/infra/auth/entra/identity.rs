@@ -1,30 +1,5 @@
-//! The Microsoft identity platform client (security-sensitive): the only requests adomap
-//! makes outside Azure DevOps, for Entra ID sign-in.
-//!
-//! - Allowlist (`check_identity_request`), applied to every request before it is sent: `POST`
-//!   only, `https://login.microsoftonline.com` (default port, no user information, query or
-//!   fragment), path `/organizations/oauth2/v2.0/{devicecode|token}`. Nothing else. The
-//!   `authorize` endpoint is for the system browser and never fetched here: the desktop app's
-//!   browser sign-in builds its address from constants and checks it (`check_authorize_url`)
-//!   before opening it. The Azure DevOps allowlist (`request::check_allowed`) is a separate
-//!   one and does not change for these.
-//! - Its own reqwest client: TLS verified against the OS trust store, HTTPS only, redirects
-//!   not followed, no cookies, no `Referer`, a response body read up to `MAX_BODY_BYTES` and
-//!   no further. The Azure DevOps CA file does not apply here.
-//! - Work and school accounts only (the `organizations` authority): Azure DevOps does not take
-//!   a personal Microsoft account through Entra ID. The identity platform's error for one is
-//!   recognised by its `AADSTS` code (`PERSONAL_ACCOUNT_CODES`) and explained.
-//! - A directory that blocks the device code flow (security defaults, or a conditional access
-//!   policy) is recognised by its `AADSTS` code at the device code start and poll only
-//!   (`DEVICE_CODE_BLOCKED_CODES`) and gives `DEVICE_CODE_BLOCKED`; each host adds its advice.
-//! - The verification address shown to the user must be HTTPS on `microsoft.com`,
-//!   `*.microsoft.com` or `*.microsoftonline.com` (`verification_address`).
-//! - OAuth 2.0 requests and responses through the `oauth2` crate (device authorization and
-//!   refresh); the device code poll is one request at a time, so the caller decides when to
-//!   poll again (`Poll`).
-//! - Never traced, never logged. An error message holds the OAuth error code and the
-//!   `AADSTS` number only, never a response body or `error_description` (it may name the
-//!   user or the tenant), and never a token or the device code.
+//! Microsoft identity platform client: never traced or logged, and uses the OS trust store only (not the Azure DevOps CA file).
+
 use std::fmt;
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
@@ -46,46 +21,32 @@ use crate::services::ports::BoxFuture;
 
 use adomap_core::azure_devops::request::{with_detail, NetworkFailure};
 
-/// adomap's public client app registration (not a secret): accounts in any organizational
-/// directory (work and school accounts only), public client flows allowed.
+// Public client app registration (not a secret); work and school accounts only.
 pub const CLIENT_ID: &str = "5938dc2c-87c3-4e5c-9c57-17302a0da8b2";
-/// Azure DevOps (resource `499b84ac-1321-427f-aa17-267ca6975798`), with the permissions the
-/// app registration has (delegated `user_impersonation`).
+// Azure DevOps resource ID with delegated `user_impersonation`.
 pub const AZURE_DEVOPS_SCOPE: &str = "499b84ac-1321-427f-aa17-267ca6975798/.default";
-/// A refresh token comes only with this scope.
+// A refresh token comes only with this scope.
 const OFFLINE_ACCESS: &str = "offline_access";
-/// The Microsoft identity platform host, the only one the client sends to.
 pub const IDENTITY_HOST: &str = "login.microsoftonline.com";
-/// The authority used, the only one the allowlist admits: work and school accounts.
+// Work and school accounts only: Azure DevOps rejects personal Microsoft accounts over Entra ID.
 pub const TENANT: &str = "organizations";
-/// `AADSTS` codes of the identity platform's refusals of a personal Microsoft account
-/// (50020: not in the tenant; 500200: personal accounts not supported; 9002331 and 90133 as
-/// the maintainer listed them). Matched by number only, never by the description's words.
+// AADSTS codes for personal Microsoft account refusals (50020: not in tenant; 500200: personal
+// accounts unsupported; 9002331, 90133). Matched by number only, never description words.
 const PERSONAL_ACCOUNT_CODES: [u64; 4] = [50020, 500200, 9002331, 90133];
-/// `AADSTS` codes of a directory's refusal of the device code flow (530035: blocked by
-/// security defaults; 53003: blocked by a conditional access policy, such as an
-/// authentication flows policy). Matched by number only, and only at the device code start
-/// and poll: elsewhere these codes have other causes.
+// AADSTS codes for directory device-code blocks (530035: security defaults; 53003: conditional
+// access). Matched by number only at device code start/poll; elsewhere they have other causes.
 const DEVICE_CODE_BLOCKED_CODES: [u64; 2] = [530035, 53003];
-/// The message of a directory's refusal of the device code flow, without the advice: each
-/// host adds its own (`device_code_blocked`).
 pub const DEVICE_CODE_BLOCKED: &str = "Your directory blocks device code sign-in.";
-/// Endpoints the allowlist admits, under `/{tenant}/oauth2/v2.0/`.
 const ALLOWED_ENDPOINTS: [&str; 2] = ["devicecode", "token"];
 const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// Upper bound for a response body; the identity platform's are a few KiB.
 const MAX_BODY_BYTES: usize = 256 * 1024;
-/// Access token lifetime assumed when the response gives none.
 const DEFAULT_LIFETIME: Duration = Duration::from_secs(3600);
-/// Poll interval assumed when the device authorization gives none (RFC 8628: 5 s).
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(5);
-/// Added to the poll interval after `slow_down` (RFC 8628).
 pub const SLOW_DOWN_STEP: Duration = Duration::from_secs(5);
 
-/// `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/{endpoint}`.
 pub fn endpoint_url(tenant: &str, endpoint: &str) -> String {
     format!("https://{IDENTITY_HOST}/{tenant}/oauth2/v2.0/{endpoint}")
 }
@@ -97,7 +58,6 @@ fn blocked(reason: &str) -> AppError {
     )
 }
 
-/// The identity platform allowlist. Returns the URL to send to.
 pub fn check_identity_request(method: &Method, uri: &str) -> Result<Url, AppError> {
     if method != Method::POST {
         return Err(blocked("only POST is allowed"));
@@ -127,21 +87,16 @@ pub fn check_identity_request(method: &Method, uri: &str) -> Result<Url, AppErro
     Ok(url)
 }
 
-/// The identity client in use.
 pub type Http = Arc<dyn IdentityHttp>;
 
-/// Sends one identity request. The real one is `ReqwestIdentity`; tests serve canned answers.
 pub trait IdentityHttp: Send + Sync {
-    /// `url` passed the allowlist; `body` is the form-encoded request body.
     fn send(&self, url: Url, body: Vec<u8>) -> BoxFuture<'_, Result<HttpResponse, AppError>>;
 }
 
-/// The real identity client: reqwest with rustls and the OS trust store.
 pub struct ReqwestIdentity {
     client: reqwest::Client,
 }
 
-/// The process's identity client, made on first use.
 pub fn shared_http() -> Result<Http, AppError> {
     static CLIENT: OnceLock<Result<Arc<ReqwestIdentity>, AppError>> = OnceLock::new();
     CLIENT
@@ -170,7 +125,7 @@ impl ReqwestIdentity {
     }
 }
 
-/// The innermost error cause, as raw text (redacted by `with_detail`).
+// Returns raw error text; callers must pass it through `with_detail` to redact it.
 fn innermost_cause(err: &(dyn std::error::Error + 'static)) -> String {
     let mut last = None;
     let mut current = err.source();
@@ -236,8 +191,7 @@ impl IdentityHttp for ReqwestIdentity {
     }
 }
 
-/// The body of `response`, read chunk by chunk and given up as soon as it would pass `max`
-/// bytes (a declared length is checked first), so an oversized answer is never held whole.
+// Reads chunk by chunk so an oversized response is never buffered whole.
 async fn read_capped(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, AppError> {
     let status = response.status().as_u16();
     let max_len = u64::try_from(max).unwrap_or(u64::MAX);
@@ -254,9 +208,6 @@ async fn read_capped(mut response: reqwest::Response, max: usize) -> Result<Vec<
     Ok(body)
 }
 
-/// The error for an error the authorization endpoint sent back to the browser sign-in's
-/// redirect (`error`, `error_description`): a personal Microsoft account by its `AADSTS` code,
-/// else as `oauth_error` (the code and the number only).
 pub fn redirect_error(code: &str, description: Option<&str>) -> AppError {
     if aadsts_number(description).is_some_and(|n| PERSONAL_ACCOUNT_CODES.contains(&n)) {
         return personal_account_error();
@@ -264,8 +215,6 @@ pub fn redirect_error(code: &str, description: Option<&str>) -> AppError {
     oauth_error(code, description)
 }
 
-/// The error for a personal Microsoft account, which Azure DevOps does not take through
-/// Entra ID.
 pub fn personal_account_error() -> AppError {
     AppError::new(
         ErrorCode::Auth,
@@ -273,13 +222,10 @@ pub fn personal_account_error() -> AppError {
     )
 }
 
-/// The error for a directory that blocks the device code flow, before the host's advice.
 fn device_code_blocked_error() -> AppError {
     AppError::new(ErrorCode::Auth, DEVICE_CODE_BLOCKED)
 }
 
-/// `err` with `advice` added when it is a directory's refusal of the device code flow,
-/// unchanged otherwise.
 pub fn device_code_blocked(err: AppError, advice: &str) -> AppError {
     if err.message == DEVICE_CODE_BLOCKED {
         AppError::new(err.code, format!("{DEVICE_CODE_BLOCKED} {advice}"))
@@ -288,8 +234,6 @@ pub fn device_code_blocked(err: AppError, advice: &str) -> AppError {
     }
 }
 
-/// The `AADSTS` codes of an error response: the `error_codes` numbers and the `AADSTS`
-/// number of `error_description` (never its words).
 fn error_codes(body: &[u8]) -> Vec<u64> {
     #[derive(serde::Deserialize)]
     struct Codes {
@@ -309,16 +253,12 @@ fn error_codes(body: &[u8]) -> Vec<u64> {
         .collect()
 }
 
-/// Which request of the device code flow a request is, if any.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Flow {
     DeviceCode,
     Other,
 }
 
-/// Sends one checked identity request. An error answer that refuses a personal Microsoft
-/// account becomes `personal_account_error`, and one of the device code flow that the
-/// directory blocks becomes `device_code_blocked_error`, whatever the OAuth error code.
 async fn send_checked(
     http: &Http,
     url: Url,
@@ -338,8 +278,6 @@ async fn send_checked(
     Ok(response)
 }
 
-/// The verification address as shown: HTTPS, default port, no user information, on
-/// `microsoft.com`, `*.microsoft.com` or `*.microsoftonline.com`. `None` otherwise.
 pub fn verification_address(raw: &str) -> Option<String> {
     let url = Url::parse(raw.trim()).ok()?;
     if url.scheme() != "https"
@@ -358,7 +296,6 @@ pub fn verification_address(raw: &str) -> Option<String> {
     microsoft.then(|| url.to_string())
 }
 
-/// The error type the `oauth2` crate needs from an HTTP client: an `AppError` inside.
 #[derive(Debug)]
 pub struct SendError(AppError);
 
@@ -370,8 +307,6 @@ impl fmt::Display for SendError {
 
 impl std::error::Error for SendError {}
 
-/// The HTTP client the `oauth2` requests run on. Every identity request goes through it:
-/// the allowlist, then the client; only the checked URL and the body are passed on.
 struct Checked(Http, Flow);
 
 impl<'c> oauth2::AsyncHttpClient<'c> for Checked {
@@ -392,11 +327,9 @@ impl<'c> oauth2::AsyncHttpClient<'c> for Checked {
     }
 }
 
-/// Tokens from the token endpoint. Held in memory only.
 pub struct Tokens {
     pub access: Secret,
     pub lifetime: Duration,
-    /// A new refresh token, when the response has one.
     pub refresh: Option<Secret>,
 }
 
@@ -420,8 +353,6 @@ fn tokens(response: &BasicTokenResponse) -> Tokens {
     }
 }
 
-/// A started device code sign-in. The device code is a secret; the user code and the
-/// verification URL are for the user.
 pub struct DeviceCode {
     device_code: Secret,
     pub user_code: String,
@@ -440,7 +371,6 @@ impl fmt::Debug for DeviceCode {
 }
 
 impl DeviceCode {
-    /// What the user is asked to do, without the next step (each host words that).
     pub fn instruction(&self) -> String {
         format!(
             "To sign in to Azure DevOps with Microsoft Entra ID, open {} and enter the code {}.",
@@ -460,14 +390,10 @@ impl DeviceCode {
     }
 }
 
-/// The result of one device code poll.
 #[derive(Debug)]
 pub enum Poll {
-    /// Signed in.
     Done(Tokens),
-    /// Not yet: poll again after the interval.
     Pending,
-    /// Not yet, and poll less often: add `SLOW_DOWN_STEP` to the interval.
     SlowDown,
 }
 
@@ -496,7 +422,6 @@ fn scopes() -> [Scope; 2] {
     ]
 }
 
-/// The `AADSTS` number of an `error_description`, if any (at most 9 digits).
 fn aadsts_number(description: Option<&str>) -> Option<u64> {
     let text = description?;
     let at = text.find("AADSTS")?;
@@ -508,15 +433,13 @@ fn aadsts_number(description: Option<&str>) -> Option<u64> {
     digits.parse().ok()
 }
 
-/// ` (AADSTS<digits>)` from an `error_description`, or nothing. Only the number: the rest of
-/// the text may name the user, the tenant or the request.
+// Extract only the numeric AADSTS code: the description text may contain user, tenant or request details.
 fn aadsts(description: Option<&str>) -> String {
     aadsts_number(description)
         .map(|n| format!(" (AADSTS{n})"))
         .unwrap_or_default()
 }
 
-/// An OAuth error code as shown: lower-case letters and `_`, at most 40 characters.
 fn shown_code(code: &str) -> String {
     let ok = !code.is_empty()
         && code.len() <= 40
@@ -528,7 +451,6 @@ fn shown_code(code: &str) -> String {
     }
 }
 
-/// The error for an OAuth error response (`error`, `error_description`).
 pub fn oauth_error(code: &str, description: Option<&str>) -> AppError {
     let number = aadsts(description);
     match code {
@@ -583,8 +505,7 @@ fn service_error(status: u16) -> AppError {
     )
 }
 
-/// The `AppError` of a failed `oauth2` request. Never the response body (`Parse` holds it)
-/// nor the error's text.
+// Security: never expose `Parse` (holds raw response body) or `Other` error text.
 fn request_error<T: ErrorResponse + 'static>(
     err: RequestTokenError<SendError, T>,
     describe: impl Fn(&T) -> (String, Option<String>),
@@ -616,22 +537,17 @@ fn device_error(e: &DeviceCodeErrorResponse) -> (String, Option<String>) {
     )
 }
 
-/// The `Host` of the browser sign-in's redirect to the loopback listener on `port`: the
-/// loopback IP literal, not `localhost` (RFC 8252 8.3).
+// RFC 8252 8.3: loopback IP literal, not `localhost`.
 pub fn loopback_host(port: u16) -> String {
     format!("127.0.0.1:{port}")
 }
 
-/// The browser sign-in's redirect address for the loopback listener on `port`. As the app
-/// registration has it (`http://127.0.0.1`); the identity platform ignores the port of a
-/// loopback address.
+// Matches app registration `http://127.0.0.1`; the identity platform ignores the loopback port.
 pub fn loopback_redirect(port: u16) -> String {
     format!("http://{}", loopback_host(port))
 }
 
-/// A browser sign-in ready to open: the authorization address, the `state` the redirect must
-/// carry back, and the PKCE verifier for the code exchange. `state` and the verifier stay in
-/// this process.
+/// `state` and `verifier` must stay in this process and never be logged or exposed.
 pub struct Authorization {
     pub url: Url,
     pub state: Secret,
@@ -650,8 +566,6 @@ fn redirect_url(port: u16) -> Result<RedirectUrl, AppError> {
         .map_err(|_| AppError::new(ErrorCode::Unexpected, "Invalid sign-in redirect address."))
 }
 
-/// The authorization code request for the listener on `port` (RFC 6749 4.1, PKCE S256 per
-/// RFC 7636, a random `state`), checked by `check_authorize_url`.
 pub fn authorize(port: u16) -> Result<Authorization, AppError> {
     let config = |_| AppError::new(ErrorCode::Unexpected, "Invalid sign-in endpoint.");
     let client = BasicClient::new(ClientId::new(CLIENT_ID.to_string()))
@@ -672,11 +586,6 @@ pub fn authorize(port: u16) -> Result<Authorization, AppError> {
     })
 }
 
-/// The browser sign-in's address, before it is opened: `https://login.microsoftonline.com/
-/// organizations/oauth2/v2.0/authorize` (default port, no user information or fragment) with
-/// exactly these parameters, once each: `response_type=code`, adomap's `client_id`, the
-/// Azure DevOps scopes, `redirect_uri` the loopback listener on `port`, a `state`, and a
-/// `code_challenge` with `code_challenge_method=S256`.
 pub fn check_authorize_url(url: &Url, port: u16) -> Result<(), AppError> {
     if url.scheme() != "https" {
         return Err(blocked("HTTPS is required"));
@@ -722,9 +631,7 @@ pub fn check_authorize_url(url: &Url, port: u16) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Tokens for the authorization `code` the browser sign-in received on the listener on
-/// `port`, with the PKCE `verifier` (`grant_type=authorization_code`, through the allowlist).
-/// Not an `async fn`, for the reason given at `poll_device_code`.
+// Not `async fn`: see `poll_device_code` for the `oauth2` `Send`-inference limit.
 pub fn exchange_code(
     http: Http,
     code: Secret,
@@ -752,7 +659,6 @@ async fn exchange_with(
     Ok(tokens(&response))
 }
 
-/// Starts a device code sign-in: `POST /devicecode` with the client id and the scopes.
 pub fn start_device_code(http: Http) -> BoxFuture<'static, Result<DeviceCode, AppError>> {
     Box::pin(start_with(http))
 }
@@ -799,12 +705,9 @@ async fn start_with(http: Http) -> Result<DeviceCode, AppError> {
     })
 }
 
-/// One poll of the token endpoint for `device` (RFC 8628 3.4). The caller waits
-/// `device.interval` (plus `SLOW_DOWN_STEP` per `SlowDown`) between polls.
-///
-/// Not an `async fn`: the futures of the identity requests own what they use, so they are
-/// `Send` and `'static` (borrowed arguments trip a known limit of the compiler's `Send`
-/// inference with the `oauth2` futures).
+/// Caller must wait `device.interval` (plus `SLOW_DOWN_STEP` per `Poll::SlowDown`) between polls (RFC 8628 3.4).
+// Not `async fn`: owning inputs keeps the future `Send + 'static`, working around a rustc
+// `Send`-inference limit with `oauth2` futures.
 pub fn poll_device_code(
     http: Http,
     device: &DeviceCode,
@@ -838,8 +741,7 @@ async fn poll_with(http: Http, body: Vec<u8>) -> Result<Poll, AppError> {
     }
 }
 
-/// New tokens from `refresh_token` (`grant_type=refresh_token`).
-/// Not an `async fn`, for the reason given at `poll_device_code`.
+// Not `async fn`: see `poll_device_code`.
 pub fn refresh(http: Http, refresh_token: &Secret) -> BoxFuture<'static, Result<Tokens, AppError>> {
     let token = RefreshToken::new(refresh_token.expose().to_string());
     Box::pin(refresh_with(http, token))
@@ -857,8 +759,6 @@ async fn refresh_with(http: Http, token: RefreshToken) -> Result<Tokens, AppErro
     Ok(tokens(&response))
 }
 
-/// The whole device code sign-in: start, `prompt` with the code, then poll every interval
-/// (`sleep`) until the user signs in, declines, or the code expires. Returns the tokens.
 pub async fn device_code_flow<S, F>(
     http: Http,
     prompt: impl FnOnce(&DeviceCode),
@@ -888,7 +788,6 @@ where
 
 #[cfg(test)]
 pub mod testing {
-    //! A fake identity platform: canned answers, the requests it got.
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
@@ -931,7 +830,6 @@ pub mod testing {
         }
     }
 
-    /// A token response with these synthetic values.
     pub fn token_body(access: &str, refresh: Option<&str>, expires_in: u64) -> String {
         let refresh = refresh
             .map(|r| format!(r#","refresh_token":"{r}""#))
@@ -941,7 +839,6 @@ pub mod testing {
         )
     }
 
-    /// An OAuth error response as the identity platform words it.
     pub fn error_body(code: &str, aadsts: &str) -> String {
         format!(
             r#"{{"error":"{code}","error_description":"{aadsts}: synthetic description for someone@example.test. Trace ID: 00000000-0000-0000-0000-000000000000","error_codes":[1],"timestamp":"2026-12-20 00:00:00Z","trace_id":"00000000-0000-0000-0000-000000000000","correlation_id":"00000000-0000-0000-0000-000000000000"}}"#
@@ -1051,8 +948,6 @@ mod tests {
         }
     }
 
-    /// A personal Microsoft account: recognised by its `AADSTS` code at the start, at a
-    /// poll and at a renewal, whatever the OAuth error code and the words of the description.
     #[test]
     fn a_personal_account_is_recognised_by_code_and_explained() {
         let msa = |code: u64| {
@@ -1078,7 +973,6 @@ mod tests {
         let rt = Secret::new("synthetic-refresh-1");
         let fake = FakeIdentity::new(&[
             (400, &msa(50020)),
-            // Another code, even with words that speak of a personal account: not this error.
             (
                 400,
                 r#"{"error":"invalid_grant","error_description":"AADSTS70000: personal Microsoft account","error_codes":[70000]}"#,
@@ -1093,8 +987,6 @@ mod tests {
         assert_ne!(other.message, wanted);
     }
 
-    /// A directory that blocks the device code flow: recognised by its `AADSTS` code at the
-    /// start and at a poll, whatever the OAuth error code; not at a renewal.
     #[test]
     fn a_blocked_device_code_flow_is_recognised_by_code_at_start_and_poll_only() {
         let blocked = |code: u64| {
@@ -1126,8 +1018,6 @@ mod tests {
         assert_eq!(other.message, personal_account_error().message);
     }
 
-    /// The response body is read up to the cap and no further: an endless answer fails fast,
-    /// with or without a declared length.
     #[tokio::test]
     async fn the_body_cap_applies_while_reading() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1231,7 +1121,6 @@ mod tests {
         ]);
         let start = r#"{"user_code":"ABCD1234","device_code":"d","verification_uri":"https://microsoft.com/devicelogin","expires_in":900,"interval":5}"#;
         let fake2 = FakeIdentity::new(&[(200, start)]);
-        // Start from one fake, poll from the other: chain them.
         struct Chain(Arc<FakeIdentity>, Arc<FakeIdentity>);
         impl IdentityHttp for Chain {
             fn send(
@@ -1343,7 +1232,6 @@ mod tests {
         assert_eq!(get("state"), Some(a.state.expose()));
         assert_eq!(get("client_id"), Some(CLIENT_ID));
         assert_ne!(authorize(49152).unwrap().state, a.state);
-        // Another port than the listener's, or any change to the address: refused.
         assert_eq!(
             check_authorize_url(&url, 49153).unwrap_err().code,
             ErrorCode::Blocked
@@ -1383,7 +1271,6 @@ mod tests {
             check_authorize_url(&missing, 49152).unwrap_err().code,
             ErrorCode::Blocked
         );
-        // Never fetched: the request allowlist refuses it.
         assert_eq!(
             check_identity_request(&Method::POST, url.as_str())
                 .unwrap_err()
