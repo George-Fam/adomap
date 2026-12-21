@@ -15,7 +15,7 @@ Rules:
   - shared files, contract, dependencies: `architect`
   - authentication, TLS, certificates, token storage, request allowlist: `security-implementer`
   - discovery, level inference, integration, anything resting on unverified server behaviour: `senior-implementer`
-  - docs only: `docs-writer`
+  - docs, comments and UI text: hand to Antigravity (dictate decisions and facts, then review against the code)
   - repository search: `researcher`; library or protocol questions: `library-researcher`
   - other work: `implementer`
 - If a worker fails the same task twice, escalate it one level (implementer to senior-implementer). Never switch to a more expensive model than the agent files define without the maintainer's approval.
