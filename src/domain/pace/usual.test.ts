@@ -9,7 +9,6 @@ import { median, shareAt, usualBand, usualCurve, usualFrom, usualPlan, usualSent
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');
 
-/** A burndown point `x` with `left` open points (null: not reached). */
 const pt = (x: number, left: number | null, o: Partial<BurndownPoint> = {}): BurndownPoint => ({
   x,
   boundary: x,
@@ -98,7 +97,6 @@ describe('usualStatus', () => {
   });
 
   it('measures the share left against the sprint start, not the first point', () => {
-    // The first working day starts with 28 open points, the sprint with 31.
     const work = [pt(0, 28), pt(1, 24), pt(2, 20), pt(3, null), pt(4, null)];
     const all = [pt(0, 31), pt(1, 28), pt(2, 24), pt(3, 20), pt(4, null)];
     const low = [0, 0.25, 0.5, 0.75, 1].map((f) => ({ f, median: 0.5, low: 0.4, high: 0.6 }));
@@ -123,7 +121,6 @@ describe('usualPlan and usualFrom', () => {
     fields: { points: 'Points' },
   } as unknown as Profile;
   const DAY = 86_400_000;
-  // Sprint k: two weeks from Monday 5 Jan 2026, Monday to Friday of the second week included.
   const start = (k: number): number => Date.parse('2026-01-05T00:00:00Z') + (k - 1) * 14 * DAY;
   const iso = (ms: number): string => new Date(ms).toISOString();
   const col = (k: number): MapColumn => ({
@@ -143,7 +140,6 @@ describe('usualPlan and usualFrom', () => {
     usePoints: true,
     visible: () => true,
   });
-  /** One 10-point story per sprint, closed at noon on the given day of its sprint (0: its first day). */
   const answer = (k: number, closedDay: number, instants: readonly string[]): HistorySnapshot[] =>
     instants.map((instant) => ({
       instant,
@@ -182,15 +178,12 @@ describe('usualPlan and usualFrom', () => {
 
   it('measures the share elapsed over working days with "working days only"', () => {
     const sources = usualPlan(input(3));
-    // Each sprint closes its story on Friday of its first week (day 4).
     const answers = sources.map((s) => answer(s.index + 1, 4, s.plan.request.instants));
-    // The selected sprint's own axis: 11 points working days only (start + 10 days), 13 all days.
     const all = Array.from({ length: 13 }, (_, x) => pt(x, null));
     const work = Array.from({ length: 11 }, (_, x) => pt(x, null));
     const a = usualFrom(input(3), sources, answers, all, false, 10);
     const w = usualFrom(input(3), sources, answers, work, true, 10);
     if ('note' in a || 'note' in w) throw new Error('three sprints with history');
-    // All days: closed at the end of day 5 of 12, so 5/12 elapsed; working days: 5 of 10.
     expect(a.curves[0]?.points.find((p) => p.share === 0)?.f).toBeCloseTo(5 / 12);
     expect(w.curves[0]?.points.find((p) => p.share === 0)?.f).toBe(0.5);
     expect(w.band[5]).toEqual({ f: 0.5, median: 0, low: 0, high: 0 });
@@ -201,7 +194,7 @@ describe('usualPlan and usualFrom', () => {
     const sources = usualPlan(input(3));
     const one = [answer(1, 4, sources[0]?.plan.request.instants ?? []), null];
     expect(usualFrom(input(3), sources, one, [pt(0, 5), pt(1, 5)], false, 5)).toEqual({
-      note: 'No usual sprint: it needs 2 finished sprints with history; there is 1.',
+      note: 'No usual pace: needs 2 finished sprints with history; there is 1.',
     });
   });
 });

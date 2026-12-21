@@ -25,7 +25,6 @@ const story = (id: number): HistoryItem => ({
   blocked_flag: false,
 });
 
-/** An answer with `counts[n]` items at the n-th instant of `instants`. */
 function answer(instants: string[], counts: number[]): HistoryResult {
   return {
     snapshots: instants.map((instant, n) => ({
@@ -40,7 +39,6 @@ function answer(instants: string[], counts: number[]): HistoryResult {
   };
 }
 
-/** A whole backlog with `count` items at every instant; the requests it got. */
 function backlog(count: number): { load: HistoryLoad; asked: HistoryRequest[] } {
   const asked: HistoryRequest[] = [];
   const load: HistoryLoad = (request) => {
@@ -73,16 +71,12 @@ describe('noHistoryNote', () => {
   it('says history is missing when the whole backlog was empty at every empty instant', async () => {
     const { load, asked } = backlog(0);
     const note = await noHistoryNote(load, SPRINT, answer(SPRINT.instants, [0, 0, 0, 4]), Date.parse(NOW));
-    // The history starts at the last instant asked: the note alone.
     expect(note).toEqual({ note: 'No history before 16 Dec.', snapshots: null });
-    // The last empty instant first, then the others.
     expect(asked).toEqual([
       { instants: [D3], iteration: null },
       { instants: [D1, D2], iteration: null },
     ]);
-    // Items from a day boundary on: no history before that day.
     const since = await noHistoryNote(load, SPRINT, answer(SPRINT.instants, [0, 3, 3, 4]), Date.parse(NOW));
-    // Partway through: the answer from the first instant with items, for the partial chart.
     expect(since?.note).toBe('No history before 15 Dec.');
     expect(since?.snapshots?.map((x) => x.instant)).toEqual([D2, D3, NOW]);
   });

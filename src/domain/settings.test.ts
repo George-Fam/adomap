@@ -14,7 +14,6 @@ const project = (id: string, template: string) => ({
   overlay: EMPTY_OVERLAY,
 });
 
-/** Projects `a` and `b` on process `t1`, `c` on `t2`, all using profile `p`; `active` shown. */
 const snap = (active: string, source: ProfileSource, users: string[]): AppSnapshot => ({
   settings: {
     ...DEFAULT_SETTINGS,
@@ -41,7 +40,7 @@ describe('profileNotice', () => {
   it('offers a choice when the process has no profile', () => {
     expect(profileNotice(snap('c', 'collection_default', ['a', 'b', 'c']))).toEqual({
       kind: 'unknown_process',
-      text: 'No profile for the process of C yet. It uses the collection default, "Agile".',
+      text: 'C has no profile for its process yet. Using collection default "Agile".',
       templateId: 't2',
       profileId: 'p',
     });

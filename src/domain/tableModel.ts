@@ -1,4 +1,3 @@
-/** The Table view's rows and columns, shared by the view and the CSV export. No DOM. */
 import type { Profile } from '../api/generated/Profile';
 import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapModel } from './mapModel';
@@ -7,29 +6,22 @@ import { cardRows, type Links } from './workspace';
 export type ColumnKey =
   'id' | 'title' | 'type' | 'group' | 'state' | 'iteration' | 'assignee' | 'points' | 'priority' | 'wave' | 'waits';
 
-/** One table row with everything the columns show, resolved once. */
 export interface TableRow {
   item: WorkItem;
   groupTitle: string;
-  /** Position of the group in the model, for the default order. */
   groupIndex: number;
   column: number;
   columnName: string;
-  /** 0-based wave; null for cards on or behind a cycle. */
   wave: number | null;
-  /** True for a card that is part of a cycle (a null wave and not in a cycle means "after cycle"). */
   inCycle: boolean;
-  /** Direct predecessor ids. */
   waits: number[];
 }
 
-/** Short label of a card's dependency wave: `W1`, `Cycle` (on a cycle) or `After cycle` (behind one). */
 export function waveLabel(r: { wave: number | null; inCycle: boolean }): string {
   if (r.wave !== null) return `W${r.wave + 1}`;
   return r.inCycle ? 'Cycle' : 'After cycle';
 }
 
-/** One row per card of the model, in the model's order. */
 export function tableRows(model: MapModel, links: Links): TableRow[] {
   const cycleIds = new Set(model.cycles.flat());
   return cardRows(model).map((c) => ({
@@ -49,7 +41,6 @@ export interface TableColumn {
   label: string;
 }
 
-/** The columns the Table view shows, in order. */
 export function tableColumns(model: MapModel, profile: Profile): TableColumn[] {
   const columns: TableColumn[] = [
     { key: 'id', label: 'ID' },
@@ -67,7 +58,6 @@ export function tableColumns(model: MapModel, profile: Profile): TableColumn[] {
   return columns;
 }
 
-/** What a cell shows, as text (the id and the state included). */
 export function cellText(r: TableRow, key: ColumnKey): string {
   switch (key) {
     case 'id':

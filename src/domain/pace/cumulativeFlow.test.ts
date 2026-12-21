@@ -41,7 +41,6 @@ describe('cumulative flow', () => {
   });
 
   it('follows the burndown axis: a day per point, the running day as of now, days to come empty', () => {
-    // Mon 5 to Wed 7 January 2026 in local time; now is Tuesday noon.
     const bounds = [5, 6, 7, 8].map((d) => new Date(2026, 0, d));
     const nowMs = new Date(2026, 0, 6, 12).getTime();
     const plan = { bounds, nowMs, nowInstant: canonical(new Date(nowMs)) };

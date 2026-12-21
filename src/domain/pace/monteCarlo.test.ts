@@ -19,7 +19,6 @@ describe('simulate', () => {
   });
 
   it('lands the 50% and 85% outcomes where the odds say', () => {
-    // Done after 1 sprint with odds 1/3 (a 9), after 2 with 5/9, after 3 always (3 + 3 + 3).
     const r = simulate(9, [3, 3, 9], { runs: 4000 });
     expect(r?.done50).toBe(2);
     expect(r?.done85).toBe(3);

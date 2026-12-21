@@ -19,7 +19,6 @@ const profile = {
   fields: { points: 'Points' },
 } as unknown as Profile;
 const DAY = 86_400_000;
-// Sprint k: two weeks from Monday 5 Jan 2026.
 const start = (k: number): number => Date.parse('2026-01-05T00:00:00Z') + (k - 1) * 14 * DAY;
 const iso = (ms: number): string => new Date(ms).toISOString();
 const col = (k: number): MapColumn => ({
@@ -29,7 +28,6 @@ const col = (k: number): MapColumn => ({
   finish: iso(start(k) + 11 * DAY),
 });
 const columns = Array.from({ length: 9 }, (_, k) => col(k + 1));
-// On the third day of sprint 9.
 const input: PaceInput = {
   model: {
     columns,
@@ -49,7 +47,6 @@ const input: PaceInput = {
   visible: () => true,
 };
 
-/** One 10-point story in sprint `k`, closed at noon on the given day of its sprint (null: never). */
 const answer = (k: number, closedDay: number | null, instants: readonly string[]): HistorySnapshot[] =>
   instants.map((instant) => ({
     instant,
@@ -72,7 +69,6 @@ const answer = (k: number, closedDay: number | null, instants: readonly string[]
     dependencies: [],
   }));
 
-/** History where every past sprint closes its story on day 4, and sprint 9 on `day9`. */
 const loader =
   (day9: number | null, fail: (r: HistoryRequest) => boolean = () => false) =>
   async (r: HistoryRequest): Promise<HistorySnapshot[] | null> => {
@@ -93,7 +89,7 @@ describe('sprintPace', () => {
   it('says why there is no verdict', async () => {
     expect(await sprintPace({ ...input, usePoints: false }, [], loader(null), false)).toMatchObject({
       kind: 'none',
-      note: 'The burndown needs story points; this profile has no points field.',
+      note: 'Burndown needs points. Set a points field in Profile.',
     });
     const failed = await sprintPace(
       input,
@@ -101,13 +97,17 @@ describe('sprintPace', () => {
       loader(null, (r) => r.iteration === 'P\\Sprint 9'),
       false,
     );
-    expect(failed).toEqual({ kind: 'none', sprint: 'Sprint 9', note: 'Could not load the sprint history.' });
+    expect(failed).toEqual({
+      kind: 'none',
+      sprint: 'Sprint 9',
+      note: 'Could not load sprint history. Refresh to try again.',
+    });
     const noPast = await sprintPace(
       input,
       [],
       loader(null, (r) => r.iteration !== 'P\\Sprint 9'),
       false,
     );
-    expect(noPast).toMatchObject({ kind: 'none', note: expect.stringContaining('No usual sprint') });
+    expect(noPast).toMatchObject({ kind: 'none', note: expect.stringContaining('No usual pace') });
   });
 });

@@ -27,7 +27,6 @@ interface Case {
   expected: unknown;
 }
 
-/** What the Rust test (`profile_rules.rs`) compares, in the shape of `expected`. */
 function run(c: Case): unknown {
   const projects = c.projects ?? [];
   const exists = (id: string) => !!c.any || c.saved.includes(id);

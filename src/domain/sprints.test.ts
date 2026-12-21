@@ -6,7 +6,6 @@ import { isLate } from './workspace';
 const ZONES = ['America/Los_Angeles', 'Asia/Tokyo'];
 afterEach(() => vi.unstubAllEnvs());
 
-/** A local wall-clock instant, in the zone set by the test. */
 const local = (y: number, mo: number, d: number, h = 0, mi = 0): string => new Date(y, mo - 1, d, h, mi).toISOString();
 
 describe('finish and target dates are whole local days', () => {

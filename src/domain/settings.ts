@@ -4,7 +4,7 @@ import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
 import type { Settings } from '../api/generated/Settings';
 
-/** Same values as `Settings::default()` in `crates/adomap-core/src/domain/settings.rs`. */
+// Must stay in sync with Settings::default() in crates/adomap-core/src/domain/settings.rs.
 export const DEFAULT_SETTINGS: Settings = {
   format: 2,
   connection: {
@@ -25,7 +25,6 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export const EMPTY_OVERLAY: ProjectOverlay = { wiql_filter: '', area_path: '', hidden_types: [], hidden_states: [] };
 
-/** A tracked project: no team (the default one), no pin, process unknown and no overlay, unless `over` says. */
 export function projectEntry(
   id: string,
   name: string,
@@ -43,17 +42,11 @@ export function projectEntry(
   };
 }
 
-/** The project the app shows, or null. */
 export function activeProject(settings: Settings | null | undefined): ProjectEntry | null {
   if (!settings?.active_project) return null;
   return settings.projects.find((p) => p.id === settings.active_project) ?? null;
 }
 
-/**
- * Settings with the active project known by `name`, as the settings dialog edits one project.
- * The same name keeps the entry. Another name replaces it with a new entry (no id: the host
- * gives it one) that keeps the overlay, so a WIQL filter survives a project change as before.
- */
 export function withProjectName(settings: Settings, name: string): Settings {
   const current = activeProject(settings);
   if (current?.name === name) return settings;
@@ -63,26 +56,18 @@ export function withProjectName(settings: Settings, name: string): Settings {
   return { ...settings, projects: [entry, ...others], active_project: null };
 }
 
-/** Prefix of a provisional project id (`is_provisional_id` in the core): the GUID is unknown. */
+// Must stay in sync with is_provisional_id in adomap-core.
 const PROVISIONAL_PREFIX = 'local-';
 
-/** Whether a project id is provisional: the project is known by name only, its GUID is unknown. */
 export function isProvisional(id: string): boolean {
   return id.startsWith(PROVISIONAL_PREFIX);
 }
 
-/** Whether the active project's GUID or process template id is still unknown. */
 export function needsLearning(settings: Settings | null | undefined): boolean {
   const p = activeProject(settings);
   return !!p && (isProvisional(p.id) || p.process_template_id === '');
 }
 
-/**
- * Settings with the active project's GUID and process template id taken from the server's
- * project list (matched by name, any case), as `learn_active` does in the desktop service.
- * The GUID replaces a provisional id only, and only if no other entry has it. Null when nothing
- * is learnt.
- */
 export function withLearntProject(settings: Settings, projects: ProjectInfo[]): Settings | null {
   const current = activeProject(settings);
   if (!current) return null;
@@ -100,33 +85,23 @@ export function withLearntProject(settings: Settings, projects: ProjectInfo[]): 
   };
 }
 
-/** Settings with `profileId` as the collection default. */
 export function withCollectionDefault(settings: Settings, profileId: string): Settings {
   return { ...settings, default_profile_id: profileId };
 }
 
-/** Settings with `profileId` as the default of the process `templateId`. */
 export function withProcessDefault(settings: Settings, templateId: string, profileId: string): Settings {
   return { ...settings, process_defaults: { ...settings.process_defaults, [templateId]: profileId } };
 }
 
-/** The ids of the projects that use `profileId`, from the host's profile list. */
 export function projectsUsing(snapshot: AppSnapshot | null | undefined, profileId: string): string[] {
   return snapshot?.profiles.find((p) => p.id === profileId)?.projects ?? [];
 }
 
 const otherProjects = (n: number): string => (n === 1 ? '1 other project' : `${n} other projects`);
 
-/**
- * What the user is told about the active project's profile:
- * - `shared`: found by pin or by process; says how many other projects use it.
- * - `unknown_process`: no profile for the project's process, so the collection default is
- *   used. `templateId` is the project's process template id, empty while unknown.
- */
 export type ProfileNotice =
   { kind: 'shared'; text: string } | { kind: 'unknown_process'; text: string; templateId: string; profileId: string };
 
-/** Null without a profile, or from a host that resolves none (the web extension). */
 export function profileNotice(snapshot: AppSnapshot | null | undefined): ProfileNotice | null {
   const project = activeProject(snapshot?.settings);
   const profile = snapshot?.profile;
@@ -135,7 +110,7 @@ export function profileNotice(snapshot: AppSnapshot | null | undefined): Profile
   if (source === 'collection_default') {
     return {
       kind: 'unknown_process',
-      text: `No profile for the process of ${project.name} yet. It uses the collection default, "${profile.name}".`,
+      text: `${project.name} has no profile for its process yet. Using collection default "${profile.name}".`,
       templateId: project.process_template_id,
       profileId: profile.id,
     };
@@ -150,13 +125,8 @@ export function profileNotice(snapshot: AppSnapshot | null | undefined): Profile
   };
 }
 
-/** The Azure DevOps Services root an organization is the collection of. */
 export const SERVICES_ROOT = 'https://dev.azure.com';
 
-/**
- * Whether `serverUrl` is on Azure DevOps Services (`dev.azure.com` or a legacy
- * `<org>.visualstudio.com`), where Windows integrated sign-in does not apply.
- */
 export function isServicesHost(serverUrl: string): boolean {
   let host: string;
   try {
@@ -167,16 +137,9 @@ export function isServicesHost(serverUrl: string): boolean {
   return host === 'dev.azure.com' || host.endsWith('.visualstudio.com');
 }
 
-/** An organization name: letters, digits and hyphens, not starting with a hyphen. */
 const ORGANIZATION = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 
-/**
- * An Azure DevOps Services organization URL typed as the server address, split as the app
- * stores it: server `https://dev.azure.com`, collection the organization. Takes
- * `https://dev.azure.com/<org>` and the legacy `https://<org>.visualstudio.com` (optionally
- * with `/DefaultCollection`, its legacy collection path). Anything else, a longer path (a
- * project URL) included, gives null and is saved as typed.
- */
+// Accepts dev.azure.com/<org> and legacy <org>.visualstudio.com (with optional /DefaultCollection); longer paths return null to stay as typed.
 export function servicesOrganization(serverUrl: string): { server_url: string; collection: string } | null {
   let url: URL;
   try {

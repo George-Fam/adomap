@@ -25,11 +25,6 @@ const item = (id: number, iteration: string): HistoryItem => ({
   blocked_flag: false,
 });
 
-/**
- * A synthetic server: at every instant, items 1-6 match the query (in sprints S1, S1\Sub, S2, or the
- * backlog), item 7 does not (another type), item 8 sits in S2 from T3 on. Dependencies: 3 -> 1,
- * 7 -> 2, 4 -> 3, 1 -> 5, 6 -> 7. Answers each request as the server does, from this table.
- */
 function table(instant: string): { selected: HistoryItem[]; all: HistoryItem[]; deps: [number, number][] } {
   const selected = [
     item(1, 'Atlas\\S1'),
@@ -75,7 +70,7 @@ function serve(request: HistoryRequest): HistoryResult {
   };
 }
 
-/** Arrays in id order: the server's order is its own. */
+// Sort by id because the server's array order is arbitrary.
 function normal(r: HistoryResult | AppError): unknown {
   if (isAppError(r)) return r;
   const byId = <T extends { id: number }>(xs: T[]) => [...xs].sort((a, b) => a.id - b.id);
@@ -101,7 +96,6 @@ describe('narrowSnapshot', () => {
         );
       }
     }
-    // S10 is not under S1; the parent path is.
     expect([isUnder('Atlas\\S10', 'Atlas\\S1'), isUnder('Atlas\\S1\\Sub', 'atlas\\s1')]).toEqual([false, true]);
   });
 });
@@ -124,7 +118,6 @@ describe('shareHistory', () => {
     expect(normal(b)).toEqual(normal(serve(s2)));
     expect(c).toEqual(serve(backlog));
     expect(again).toBe(a);
-    // Asked later, all from the backlog: nothing sent.
     const s1Ends = sprint('Atlas\\S1', [T1, T3]);
     expect(normal(await history(s1Ends))).toEqual(normal(serve(s1Ends)));
     expect(sent).toHaveLength(3);

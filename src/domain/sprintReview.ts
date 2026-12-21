@@ -19,7 +19,6 @@ export function emptySummary(): Summary {
   return s;
 }
 
-/** Which bucket an item of a sprint falls in. Done is on time when closed by the sprint's finish (or dates are unknown). */
 export function classify(it: WorkItem, finish: string | null, profile: Profile): Bucket {
   if (it.state_category === 'removed') return 'removed';
   if (it.state_category === 'completed') {
@@ -42,7 +41,6 @@ export function summarize(items: readonly WorkItem[], finish: string | null, pro
   return s;
 }
 
-/** Items that count as committed: everything but removed. */
 export function committed(s: Summary): Amount {
   let count = 0;
   let points = 0;
@@ -54,7 +52,6 @@ export function committed(s: Summary): Amount {
   return { count, points };
 }
 
-/** Indices (into columns) of real iterations, in column order. */
 export function sprintIndices(columns: readonly MapColumn[]): number[] {
   const out: number[] = [];
   columns.forEach((c, i) => {
@@ -63,10 +60,6 @@ export function sprintIndices(columns: readonly MapColumn[]): number[] {
   return out;
 }
 
-/**
- * Default sprint: the one running at `asOf`; else the last one started; with no dates, the first
- * with open work. `open[i]` says whether column i has open (not done) cards.
- */
 export function defaultSprint(columns: readonly MapColumn[], asOf: string, open: readonly boolean[]): number | null {
   const idx = sprintIndices(columns);
   if (idx.length === 0) return null;
@@ -92,9 +85,6 @@ export interface Velocity {
   value: number;
 }
 
-/**
- * Done per finished sprint, in column order. Without dates, the sprints before `chosen` count as finished.
- */
 export function velocities(
   columns: readonly MapColumn[],
   perSprint: ReadonlyMap<number, Summary>,
@@ -115,7 +105,6 @@ export function velocities(
   return out;
 }
 
-/** Mean of the last `n` values, or null when there are none. */
 export function recentAverage(values: readonly number[], n = 3): number | null {
   const last = values.slice(-n);
   if (last.length === 0) return null;

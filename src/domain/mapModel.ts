@@ -4,25 +4,20 @@ import type { Snapshot } from '../api/generated/Snapshot';
 import type { WorkItem } from '../api/generated/WorkItem';
 
 export interface MapOptions {
-  /** Index into `profile.levels`. */
   groupLevel?: number;
-  /** Index into `profile.levels`. */
   cardLevel?: number;
 }
 
 export interface MapColumn {
-  /** Iteration path, or null for the trailing "unplanned" column. */
   path: string | null;
   name: string;
-  /** ISO 8601 dates from the iteration; null when unknown and for "unplanned". */
   start: string | null;
   finish: string | null;
 }
 
 export interface MapGroup {
-  /** The group item, or null for the "ungrouped" group. */
   item: WorkItem | null;
-  /** Cards per column, same length and order as `MapModel.columns`. */
+  // Parallel to MapModel.columns: same length and order.
   cells: WorkItem[][];
 }
 
@@ -31,15 +26,11 @@ export interface MapModel {
   cardLevel: number;
   columns: MapColumn[];
   groups: MapGroup[];
-  /** Card id -> wave (0-based). Null when there are no dependencies. Cards on or behind a cycle have none. */
   waves: Map<number, number> | null;
-  /** Sets of card ids that depend on each other in a cycle. */
   cycles: number[][];
-  /** Dependencies rolled up to cards, as [predecessor, successor] card ids. Deduplicated, no self-links. */
   edges: Array<readonly [number, number]>;
 }
 
-/** Iteration path -> index of its first column. Columns without a path (Unplanned) are left out. */
 export function columnIndex(columns: readonly MapColumn[]): Map<string, number> {
   const idx = new Map<string, number>();
   columns.forEach((c, i) => {
@@ -48,7 +39,6 @@ export function columnIndex(columns: readonly MapColumn[]): Map<string, number> 
   return idx;
 }
 
-/** Indices of levels that still have at least one non-hidden type. */
 export function visibleLevels(profile: Profile): number[] {
   const hidden = new Set(profile.hidden_types);
   const out: number[] = [];
@@ -58,14 +48,12 @@ export function visibleLevels(profile: Profile): number[] {
   return out;
 }
 
-/** Whether Map shows `it` as a card at a level of its type: neither its type nor its state is hidden. */
 function isShownCard(profile: Profile): (it: Pick<WorkItem, 'item_type' | 'state'>) => boolean {
   const hiddenTypes = new Set(profile.hidden_types);
   const hiddenStates = new Set(profile.hidden_states);
   return (it) => !hiddenTypes.has(it.item_type) && !hiddenStates.has(it.state);
 }
 
-/** Map's columns: one per iteration, in order, then the trailing "unplanned" one. */
 export function mapColumns(iterations: Snapshot['iterations']): MapColumn[] {
   return [
     ...iterations.map((i) => ({ path: i.path as string | null, name: i.name, start: i.start, finish: i.finish })),
@@ -73,13 +61,7 @@ export function mapColumns(iterations: Snapshot['iterations']): MapColumn[] {
   ];
 }
 
-/**
- * The card level Map opens at when none was chosen (#140): the highest visible level below
- * `groupLevel` that has a shown card in an iteration column, else `groupLevel` itself when it has
- * one. A level whose cards all fall in Unplanned (portfolio items in the root iteration, say) would
- * open on an empty grid, so it counts only when no level has a planned card. Null when no such
- * level has a card at all.
- */
+// Prefer a level with planned cards so Map does not open on an empty grid when higher-level items sit in Unplanned.
 export function highestLevelWithCards(
   snapshot: {
     items: ReadonlyArray<Pick<WorkItem, 'item_type' | 'state' | 'iteration'>>;
@@ -103,11 +85,7 @@ export function highestLevelWithCards(
   return candidates.find(has(planned)) ?? candidates.find(has(any)) ?? null;
 }
 
-/**
- * `model` without the iteration columns that have neither dates nor cards (#159): a server's default
- * iterations nobody uses (Azure DevOps Services creates three) would show as empty columns in the
- * Roadmap and Map. Unplanned stays. `model` itself when nothing is left out.
- */
+// Drop empty undated iterations (Azure DevOps Services creates three unused defaults) while keeping Unplanned.
 export function withoutIdleColumns(model: MapModel): MapModel {
   const keep = model.columns.map(
     (c, i) =>
@@ -124,7 +102,6 @@ export function withoutIdleColumns(model: MapModel): MapModel {
   };
 }
 
-/** Walk a work item's ancestors (parent, grandparent, ...) while guarding against cycles. */
 export function* ancestors(item: WorkItem, byId: ReadonlyMap<number, WorkItem>): Generator<WorkItem> {
   const seen = new Set<number>([item.id]);
   let cur = item.parent === null ? undefined : byId.get(item.parent);
@@ -135,7 +112,6 @@ export function* ancestors(item: WorkItem, byId: ReadonlyMap<number, WorkItem>):
   }
 }
 
-/** Nearest ancestor of `item` (not the item itself) whose type is in `types`. Tolerates skipped levels and loops. */
 export function ancestorOfType(
   item: WorkItem,
   byId: ReadonlyMap<number, WorkItem>,
@@ -189,7 +165,6 @@ export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptio
     group.cells[columnOf.get(it.iteration) ?? unplanned]?.push(it);
   }
 
-  // Ungrouped goes last.
   const ordered = [...groups.entries()].sort(([a], [b]) => Number(a === null) - Number(b === null));
 
   let waves: Map<number, number> | null = null;
@@ -255,12 +230,10 @@ function layer(
     n += 1;
   }
 
-  // Cards left over are on a cycle or behind one. Report the cycles (components of size > 1).
   const rest = ids.filter((id) => !waves.has(id));
   return { waves, cycles: rest.length > 0 ? sccs(rest, succ) : [] };
 }
 
-/** Tarjan: strongly connected components with more than one node. */
 function sccs(nodes: number[], succ: Map<number, Set<number>>): number[][] {
   const inRest = new Set(nodes);
   const index = new Map<number, number>();

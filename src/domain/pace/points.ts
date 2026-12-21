@@ -1,25 +1,10 @@
-/**
- * Which level carries the story points, for the pace charts that count them (burndown, cumulative
- * flow, velocity, forecast): they count the Sprint view's card level, or the level below it that
- * carries the points (`pointedInput`). With Cards below a level whose items have the points, they
- * would show zeros. No DOM.
- */
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { ancestorOfType, columnIndex, visibleLevels, type MapModel } from '../mapModel';
 import type { PaceInput } from './input';
 
-export type PointsLevel =
-  /** The card level has points, or nothing does (no points field, no estimated item): the charts' own notes apply. */
-  | { kind: 'here' }
-  /** The card level has none, `level` (an index into the profile's levels) has some. */
-  | { kind: 'elsewhere'; level: number; note: string; action: string };
+export type PointsLevel = { kind: 'here' } | { kind: 'elsewhere'; level: number; note: string; action: string };
 
-/**
- * Whether the card level's items carry story points, and if not, the level to show instead: the
- * nearest level below it whose items have some, else the nearest above it (not above the row level,
- * which the Cards choice cannot pick). `items`: every fetched item.
- */
 export function pointsLevel(
   profile: Profile,
   model: Pick<MapModel, 'groupLevel' | 'cardLevel'>,
@@ -32,6 +17,7 @@ export function pointsLevel(
   const has = (i: number): boolean => (profile.levels[i]?.types ?? []).some((t) => pointed.has(t));
   const card = model.cardLevel;
   if (has(card)) return { kind: 'here' };
+  // Only suggest levels at or below groupLevel, since the Cards picker cannot select above rows.
   const choices = visibleLevels(profile).filter((i) => i >= model.groupLevel && i !== card && has(i));
   const level = choices.find((i) => i > card) ?? choices.filter((i) => i < card).at(-1);
   if (level === undefined) return { kind: 'here' };
@@ -39,16 +25,11 @@ export function pointsLevel(
   return {
     kind: 'elsewhere',
     level,
-    note: `${name(card)} have no story points; points are on ${name(level)}.`,
+    note: `${name(card)} have no points; points are on ${name(level)}.`,
     action: `Show ${name(level)}`,
   };
 }
 
-/**
- * The level below the card level whose items carry the story points, when the card level's do not
- * (`pointsLevel` points below): the pace counts there. Null when the card level has points, when no
- * level below it has any, or without a points field.
- */
 export function pointedBelow(
   profile: Profile,
   model: Pick<MapModel, 'groupLevel' | 'cardLevel'>,
@@ -58,13 +39,6 @@ export function pointedBelow(
   return at.kind === 'elsewhere' && at.level > model.cardLevel ? at.level : null;
 }
 
-/**
- * `input` counting the items of the level below the cards that carries the story points
- * (`pointedBelow`), when the cards have none: a Feature's remaining work and the velocity are then
- * its Stories' points. The columns stay; those items fill them in one group, the profile's hidden
- * types and states left out. One counts when its nearest card ancestor is shown by the Sprint view's
- * filters (itself without one). `input` itself otherwise, and without points.
- */
 export function pointedInput(input: PaceInput, items: Iterable<WorkItem>): PaceInput {
   if (!input.usePoints) return input;
   const all = [...items];
@@ -93,12 +67,6 @@ export function pointedInput(input: PaceInput, items: Iterable<WorkItem>): PaceI
   };
 }
 
-/**
- * The items of the level below the cards that carries the story points (`pointedBelow`) whose
- * nearest card ancestor is one of `cards`, the profile's hidden types and states left out: the
- * points the toolbar's totals count when the cards have none. Null when the cards carry the points
- * (or nothing does).
- */
 export function pointedWork(
   profile: Profile,
   model: Pick<MapModel, 'groupLevel' | 'cardLevel'>,
@@ -123,10 +91,6 @@ export function pointedWork(
   return { level, items: out };
 }
 
-/**
- * What `n` items of `level` are called: the level's name (the profile's, a plural such as
- * "Stories"), or its one type's name for a single item.
- */
 export function levelNoun(profile: Profile, level: number, n: number): string {
   const l = profile.levels[level];
   if (!l) return n === 1 ? 'item' : 'items';
