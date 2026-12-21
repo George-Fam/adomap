@@ -11,7 +11,7 @@
     "ui:dev": "vite",
     "ui:build": "vite build",
     "typecheck": "tsc",
-    "lint": "eslint src public eslint.config.js vite.config.ts && prettier --check src eslint.config.js vite.config.ts",
+    "lint": "eslint --max-warnings 0 src public eslint.config.js vite.config.ts && prettier --check src eslint.config.js vite.config.ts",
     "lint:unused": "knip",
     "lint:dup": "jscpd",
     "format": "prettier --write src eslint.config.js vite.config.ts",

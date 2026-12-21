@@ -10,7 +10,7 @@ let hostSave: SaveTextFile | null = null;
  * Saves the exports through `client.saveTextFile` when it has one (the desktop app, whose WebView
  * saves no downloaded Blob). Called once by the entry point; without it exports are Blob downloads.
  */
-export function useHostFiles(client: Pick<Client, 'saveTextFile'>): void {
+export function setHostFiles(client: Pick<Client, 'saveTextFile'>): void {
   hostSave = client.saveTextFile ? client.saveTextFile.bind(client) : null;
 }
 
