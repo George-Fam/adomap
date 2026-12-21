@@ -338,10 +338,6 @@
 .velocity-by-team {
   margin-top: 0.75rem;
 }
-.velocity-by-team > summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-.velocity-by-team-body {
-  margin-top: 0.5rem;
+.velocity-by-team .velocity-by-team-body {
+  margin: 0.5rem 0 0;
 }
