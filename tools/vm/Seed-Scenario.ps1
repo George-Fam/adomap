@@ -209,6 +209,7 @@ $optionalFields = [ordered]@{
   externalOwner = 'Custom.ExternalOwner'
   targetDate    = 'Microsoft.VSTS.Scheduling.TargetDate'
   rank          = 'Microsoft.VSTS.Common.StackRank'
+  remainingWork = 'Microsoft.VSTS.Scheduling.RemainingWork'
 }
 
 # Custom fields (reference names starting with Custom.), created if missing, then added to

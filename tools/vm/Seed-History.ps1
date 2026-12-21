@@ -19,10 +19,10 @@
      team settings).
   2. For each revision, in date order: the item's first revision creates it, with the values
      the item keeps throughout (title, area, tags, priority, ...); later ones set what they
-     name (state, points, iteration, parent, blockedReason, blocked, assignee). A state change also
-     sets StateChangeDate, ActivatedDate (first move into an InProgress or Resolved state)
-     and ClosedDate (a move into a Completed state; cleared on leaving it) to the revision's
-     date, because bypassRules skips the rules that would.
+     name (state, points, remainingWork, iteration, parent, blockedReason, blocked, assignee).
+     A state change also sets StateChangeDate, ActivatedDate (first move into an InProgress or
+     Resolved state) and ClosedDate (a move into a Completed state; cleared on leaving it) to
+     the revision's date, because bypassRules skips the rules that would.
   3. An item whose changedDate is later than its last revision gets a comment at that date.
   4. Parent and dependency links are added as soon as both items exist, and not before the
      dependency's `added` date.
@@ -274,9 +274,10 @@ if (-not $state.setupDone) {
 $pjBase = "$base/$([uri]::EscapeDataString($Project))"
 $fieldOf = @{
   state = 'System.State'; points = 'Microsoft.VSTS.Scheduling.StoryPoints'; iteration = 'System.IterationPath'
+  remainingWork = 'Microsoft.VSTS.Scheduling.RemainingWork'
   blockedReason = 'Custom.BlockingReason'; blocked = 'Microsoft.VSTS.CMMI.Blocked'; assignee = 'System.AssignedTo'
 }
-$tracked = @('state', 'points', 'iteration', 'parent', 'blockedReason', 'blocked', 'assignee')
+$tracked = @('state', 'points', 'remainingWork', 'iteration', 'parent', 'blockedReason', 'blocked', 'assignee')
 
 function Get-Prop($o, [string] $name) { if ($o.PSObject.Properties[$name]) { return , $o.$name }; return $null }
 function Test-Prop($o, [string] $name) { [bool]$o.PSObject.Properties[$name] }
@@ -335,7 +336,7 @@ function New-ScenarioItem($r, [string] $at) {
   }
   $ops = New-Object System.Collections.Generic.List[object]
   $ops.Add(@{ op = 'add'; path = '/fields/System.Title'; value = $i.title })
-  foreach ($k in 'state', 'iteration', 'points', 'blockedReason', 'blocked', 'assignee') { Add-FieldOp $ops $fieldOf[$k] (Get-Prop $cur $k) $false }
+  foreach ($k in 'state', 'iteration', 'points', 'remainingWork', 'blockedReason', 'blocked', 'assignee') { Add-FieldOp $ops $fieldOf[$k] (Get-Prop $cur $k) $false }
   if ($i.area) { $ops.Add(@{ op = 'add'; path = '/fields/System.AreaPath'; value = (Rename-Path $i.area) }) }
   if ($i.tags -and @($i.tags).Count) { $ops.Add(@{ op = 'add'; path = '/fields/System.Tags'; value = (@($i.tags) -join '; ') }) }
   if ($null -ne $i.priority) { $ops.Add(@{ op = 'add'; path = '/fields/Microsoft.VSTS.Common.Priority'; value = $i.priority }) }
@@ -372,7 +373,7 @@ function Update-ScenarioItem($r, [string] $at) {
   $cur = Get-Prop $state.cur $r.item
   $ops = New-Object System.Collections.Generic.List[object]
   $said = @()
-  foreach ($k in 'state', 'iteration', 'points', 'blockedReason', 'blocked', 'assignee') {
+  foreach ($k in 'state', 'iteration', 'points', 'remainingWork', 'blockedReason', 'blocked', 'assignee') {
     if (-not (Test-Prop $r $k)) { continue }
     $v = Get-Prop $r $k
     if ($k -eq 'iteration') { $v = Rename-Path $v }
