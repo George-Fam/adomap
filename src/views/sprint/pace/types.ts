@@ -1,3 +1,4 @@
+import type { VNode } from 'preact';
 import type { AppError } from '../../../api/generated/AppError';
 import type { HistoryRequest } from '../../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../../api/generated/HistoryResult';
@@ -81,6 +82,11 @@ export function pointsInput(ctx: PaceContext): PaceInput {
   return pointedInput(paceInput(ctx), ctx.view.byId.values());
 }
 
+/** `ctx` drawn `width` px wide without a page layout (an image). */
+export function withWidth(ctx: PaceContext, width: number): PaceContext {
+  return { ...ctx, headless: { workingOnly: false, ...ctx.headless, width } };
+}
+
 /** A rendered chart. */
 export interface PaceChartView {
   /** Remove listeners and timers; ignore history answers that arrive later. */
@@ -106,4 +112,11 @@ export interface PaceChart {
   points?: boolean;
   /** Draws into `container` (empty, owned by the chart until `destroy`). May load history first. */
   render(container: HTMLElement, ctx: PaceContext): PaceChartView;
+  /**
+   * A chart written as Preact components: loads what it needs (`ctx.headless` set), then gives its
+   * tree for an outer width in px, rendered synchronously to a string (the MCP server's images).
+   */
+  image?(ctx: PaceContext): Promise<(width: number) => VNode>;
+  /** The class `render` gives its container when it draws a chart (`burndown`), for the image's CSS. */
+  hostClass?: string;
 }

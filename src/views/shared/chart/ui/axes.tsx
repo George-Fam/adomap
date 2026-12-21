@@ -1,0 +1,94 @@
+import type { ScaleBand, ScaleLinear, ScaleTime } from 'd3-scale';
+import type { AxisOptions } from '../axes';
+import { formatNumber, labelEvery, thinLabels, timeTicks, truncate } from '../layout';
+
+type XScale = ScaleBand<string> | ScaleLinear<number, number> | ScaleTime<number, number>;
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** About how wide a caption character is (12px labels), in px. */
+const CHAR = 7.2;
+/** A date label ("30 Sep") with room around it, in px. */
+const DATE_LABEL = 6 * CHAR + 12;
+
+function dayLabel(v: number | Date): string {
+  const d = new Date(v);
+  return `${d.getDate()} ${MONTHS[d.getMonth()] ?? ''}`;
+}
+
+/** The ticks of a bottom axis: x in px and the label (null: a mark without a label). */
+function bottomTicks(scale: XScale, opts: AxisOptions): Array<[number, string | null]> {
+  if ('bandwidth' in scale) {
+    const keys = scale.domain();
+    const longest = Math.max(1, ...keys.map((k) => Math.min(k.length, 14)));
+    const every = labelEvery(scale.step(), longest * CHAR + 8);
+    const max = Math.max(3, Math.floor((scale.step() * every - 8) / CHAR));
+    return keys
+      .filter((_, i) => i % every === 0)
+      .map((k) => [(scale(k) ?? 0) + scale.bandwidth() / 2, truncate(k, max)]);
+  }
+  const [x0, x1] = scale.range() as [number, number];
+  const [d0, d1] = scale.domain();
+  const time = d0 instanceof Date && d1 instanceof Date;
+  const values =
+    opts.tickValues ??
+    (time ? timeTicks(d0, d1, Math.abs(x1 - x0), DATE_LABEL) : scale.ticks(opts.ticks ?? 6)).map(Number);
+  const fmt = opts.format ?? (time ? dayLabel : formatNumber);
+  // Labels that would overlap the one before are left out (their tick marks stay).
+  const labels = values.map(fmt);
+  const xs = values.map((v) => scale(v));
+  const shown = thinLabels(
+    xs,
+    labels.map((l) => l.length * CHAR),
+  );
+  return values.map((_, i) => [xs[i] ?? 0, shown[i] ? (labels[i] ?? '') : null]);
+}
+
+/** The x axis along the bottom of the plot (`height` px tall): band, linear or time scale. */
+export function AxisBottom(props: { scale: XScale; height: number } & AxisOptions) {
+  const [x0, x1] = props.scale.range() as [number, number];
+  return (
+    <g class="chart-axis chart-axis-x" transform={`translate(0,${props.height})`}>
+      <line class="chart-axis-line" x1={x0} x2={x1} y1={0} y2={0} />
+      {bottomTicks(props.scale, props).map(([cx, label]) => (
+        <>
+          <line class="chart-tick-mark" x1={cx} x2={cx} y1={0} y2={4} />
+          {label && (
+            <text class="chart-tick" x={cx} y={18} text-anchor="middle">
+              {label}
+            </text>
+          )}
+        </>
+      ))}
+    </g>
+  );
+}
+
+/** The value axis on the left, with horizontal grid lines `width` px across the plot. */
+export function AxisLeft(
+  props: { scale: ScaleLinear<number, number>; width: number; grid?: boolean; unit?: string } & AxisOptions,
+) {
+  const { scale, width } = props;
+  const fmt = props.format ?? formatNumber;
+  return (
+    <g class="chart-axis chart-axis-y">
+      {(props.tickValues ?? scale.ticks(props.ticks ?? 4)).map((v) => {
+        const y = scale(v);
+        return (
+          <>
+            {(props.grid !== false || v === 0) && (
+              <line class={v === 0 ? 'chart-axis-line' : 'chart-grid'} x1={0} x2={width} y1={y} y2={y} />
+            )}
+            <text class="chart-tick" x={-8} y={y} dy="0.32em" text-anchor="end">
+              {fmt(v)}
+            </text>
+          </>
+        );
+      })}
+      {props.unit && (
+        <text class="chart-unit" x={0} y={-12} text-anchor="start">
+          {props.unit}
+        </text>
+      )}
+    </g>
+  );
+}

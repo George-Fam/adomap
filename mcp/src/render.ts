@@ -1,5 +1,7 @@
 // Chart images: the Pace panel's own chart code (src/views/sprint/pace/), run without a browser.
-// linkedom gives it a `document` for the length of a render; the SVG it draws gets the app's CSS
+// A chart written as Preact components (`chart.image`) loads its data, then renders to a string
+// (preact-render-to-string) that linkedom parses for the layout below; the others draw into a
+// linkedom `document` set for the length of a render. The SVG gets the app's CSS
 // (src/styles/) inlined with the theme's colours, since resvg reads no CSS variable; resvg (in
 // WebAssembly, so no native binary) turns it into a PNG with the bundled Noto Sans as its only font.
 import { readFile } from 'node:fs/promises';
@@ -8,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initWasm, Resvg } from '@resvg/resvg-wasm';
 import { parseHTML } from 'linkedom';
+import { renderToString } from 'preact-render-to-string';
 import burndownCss from '../../src/styles/burndown.css?raw';
 import chartCss from '../../src/styles/chart.css?raw';
 import indexCss from '../../src/styles/index.css?raw';
@@ -486,6 +489,29 @@ export interface Png {
   height: number;
 }
 
+/**
+ * A Preact chart: its data loaded once, then rendered to a string for each width asked (no DOM, no
+ * waiting), parsed back into a tree the layout reads.
+ */
+async function drawPreact(job: ChartJob, width: number, theme: Theme): Promise<Composed> {
+  const image = job.chart.image;
+  if (!image) throw new Error(`${job.chart.id} has no image`);
+  const { document } = parseHTML('<!doctype html><html><body></body></html>');
+  const at = await image({ ...job.ctx, headless: { width: 0, workingOnly: job.workingOnly, overlays: job.overlays } });
+  const host = (plot: number): Element => {
+    const el = document.createElement('div');
+    el.setAttribute('class', job.chart.hostClass ?? '');
+    el.innerHTML = renderToString(at(plot));
+    return el;
+  };
+  const full = width - 2 * PAD;
+  // Labels past the plot's edges (a long axis unit): render again narrower, moved right.
+  let drawn = host(full);
+  const over = overflow(drawn);
+  if (over.left + over.right > 0) drawn = host(full - over.left - over.right);
+  return compose(drawn, job.chart.title, job.subtitle, width, over.left, palette(theme));
+}
+
 /** Draws each chart into the SVG of its image, in a linkedom document set as `document` for this call only. */
 async function draw(jobs: readonly ChartJob[], width: number, theme: Theme): Promise<Composed[]> {
   const { document } = parseHTML('<!doctype html><html><body></body></html>');
@@ -539,10 +565,16 @@ async function draw(jobs: readonly ChartJob[], width: number, theme: Theme): Pro
 let queue: Promise<unknown> = Promise.resolve();
 
 async function toSvgs(jobs: readonly RenderJob[], width: number, theme: Theme): Promise<Composed[]> {
-  const domJobs = jobs.filter((j): j is ChartJob => 'chart' in j);
+  const domJobs = jobs.filter((j): j is ChartJob => 'chart' in j && !j.chart.image);
   const domSvgs = domJobs.length > 0 ? await draw(domJobs, width, theme) : [];
   let i = 0;
-  return jobs.map((j) => ('svg' in j ? j.svg(width, theme) : (domSvgs[i++] as Composed)));
+  const out: Composed[] = [];
+  for (const j of jobs) {
+    if ('svg' in j) out.push(j.svg(width, theme));
+    else if (j.chart.image) out.push(await drawPreact(j, width, theme));
+    else out.push(domSvgs[i++] as Composed);
+  }
+  return out;
 }
 
 /** PNG images of the charts, `width` px wide (clamped to WIDTH), in `theme`. One render at a time. */

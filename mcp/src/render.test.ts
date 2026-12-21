@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { palette, resolve } from './render';
@@ -10,8 +10,14 @@ describe('palette', () => {
   it('defines, in both themes, every variable the charts and their CSS use', () => {
     const sources = [
       ...['chart.css', 'burndown.css', 'sprint.css'].map((f) => read('styles', f)),
+      // Ported to Preact (.tsx) or not yet (.ts).
       ...['burndown', 'cumulative-flow', 'velocity', 'forecast', 'critical-path'].map((f) =>
-        read('views', 'sprint', 'pace', `${f}.ts`),
+        read(
+          'views',
+          'sprint',
+          'pace',
+          existsSync(join(root, 'views', 'sprint', 'pace', `${f}.tsx`)) ? `${f}.tsx` : `${f}.ts`,
+        ),
       ),
     ].join('\n');
     const used = new Set([...sources.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1] as string));
