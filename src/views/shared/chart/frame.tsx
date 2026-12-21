@@ -15,40 +15,26 @@ export interface Margin {
   left: number;
 }
 
-/** What the plot's children get: its size in px (origin at the plot's top-left). */
 export interface Plot {
   width: number;
   height: number;
-  /** The tooltip of the marks (`tipProps`). */
   tip: TipApi;
 }
 
 export interface ChartProps {
-  /** A one-sentence summary of what the chart shows, for screen readers. */
   summary: string;
-  /** Outer height in px. Default 240. */
   height?: number;
   margin?: Partial<Margin>;
   legend?: readonly LegendItem[];
-  /** The same numbers as a table; adds the "Show table" toggle. */
   table?: TableData;
-  /** More controls or notes for the header, before the "Show table" toggle. */
   controls?: ReactNode;
-  /** A fixed outer width in px (an image, a widget): no ResizeObserver then. */
   width?: number;
-  /** The project's name for the "Export CSV" file name (not when `width` is set). */
   exportProject?: string;
-  /** The marks, for the plot's size; called again when the width changes. */
   children: (plot: Plot) => ReactNode;
 }
 
 const MARGIN: Margin = { top: 22, right: 12, bottom: 30, left: 36 };
 
-/**
- * A chart: legend, "Show table" toggle, an SVG that follows the width of its container
- * (ResizeObserver; or has `width`) and the table fallback. The marks come from `children` and
- * diff in place when the data or the width change; colours come from CSS variables.
- */
 export function Chart(props: ChartProps) {
   const margin = { ...MARGIN, ...props.margin };
   const height = props.height ?? 240;
@@ -76,7 +62,7 @@ export function Chart(props: ChartProps) {
   const plotWidth = Math.max(10, w - margin.left - margin.right);
   const plotHeight = Math.max(10, height - margin.top - margin.bottom);
   const draw = props.children;
-  // Kept while only the table toggle changes.
+  // Memoised so toggling the data table does not redraw the SVG marks.
   const marks = useMemo(
     () => (w > 0 ? draw({ width: plotWidth, height: plotHeight, tip: api }) : null),
     [draw, w, plotWidth, plotHeight, api],

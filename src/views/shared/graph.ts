@@ -1,7 +1,5 @@
-/** Dependency arrows and chain highlighting shared by the Map and Waves views. */
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 
-/** An arrowhead `<marker>` to reference as `url(#id)`; the triangle gets `tipClass` or `fill="context-stroke"`. */
 export function arrowMarker(id: string, tipClass?: string): SVGMarkerElement {
   const marker = document.createElementNS(SVG_NS, 'marker');
   marker.setAttribute('id', id);
@@ -24,10 +22,6 @@ export interface Arrow {
   edge: readonly [number, number];
 }
 
-/**
- * Highlight `chain` (null for none): `has-chain` on the board, `in-chain` on its cards, and `arrowClass`
- * on the arrows with both ends in it. `onArrow` runs for each arrow with its new state.
- */
 export function highlightChain(
   board: HTMLElement,
   cards: ReadonlyMap<number, HTMLElement>,

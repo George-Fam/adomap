@@ -1,7 +1,4 @@
-/*
- * Native controls of the views not on Fluent yet. Fluent controls (any `fui-` class) draw
- * themselves: these rules skip them, at zero specificity.
- */
+/* Zero-specificity rules for remaining native controls; skip Fluent controls (fui-*). */
 :where(button, input):where(:not([class*='fui-'])) {
   font: inherit;
   color: var(--fg);
@@ -10,12 +7,7 @@
   border-radius: var(--radius);
   padding: 0.25rem 0.5rem;
 }
-/*
- * One height for every button and text input, so a row of controls lines up in both hosts.
- * `:where` keeps it at zero specificity: a button that is a row, a card or a link (any class rule)
- * sets its own `height: auto`. Checkboxes stay native. Selects and text areas are all Fluent's now:
- * no rule here reaches them (a select chevron here would paint a second one under Fluent's).
- */
+/* Zero-specificity control height so class rules can override; excludes selects so no duplicate chevron renders under Fluent. */
 :where(button, input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'])):where(
   :not([class*='fui-'])
 ) {
@@ -52,7 +44,7 @@ button.primary:not([class*='fui-']) {
   gap: 0.45rem 0.5rem;
   align-items: center;
 }
-/* The token input: native (see TokenField), drawn as a Fluent outline Input. */
+/* Native password input for the token (never a Fluent Input), styled to match Fluent outline Input. */
 .settings-token {
   box-sizing: border-box;
   width: 100%;
@@ -83,13 +75,12 @@ button.primary:not([class*='fui-']) {
   border-color: var(--colorNeutralStrokeDisabled);
   cursor: not-allowed;
 }
-/* Fluent dialogs (settings, projects, profile): a column of fields. */
 .settings-form {
   display: flex;
   flex-direction: column;
   gap: var(--spacingVerticalM);
 }
-/* The content scrolls: its rows keep their height. */
+/* Prevent rows from shrinking inside a scrolling dialog body. */
 .settings-form > * {
   flex-shrink: 0;
 }
@@ -102,7 +93,6 @@ button.primary:not([class*='fui-']) {
 .settings-hint {
   color: var(--colorNeutralForeground3);
 }
-/* Projects dialog (Fluent). */
 .projects-dialog.fui-DialogSurface {
   max-width: min(60rem, 96vw);
 }

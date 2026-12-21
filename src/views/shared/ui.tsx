@@ -10,7 +10,6 @@ import { canDownload, copyText, saveText } from './exportActions';
 import { stateClasses } from './helpers';
 import { notify } from './toast';
 
-/** One line saying why a view is empty, and at most one action. */
 export function EmptyState({
   text,
   action,
@@ -32,9 +31,6 @@ export function EmptyState({
   );
 }
 
-/**
- * "No card matches the filters" with a Clear filters action when the workspace offers one.
- */
 export function NoMatch({
   actions,
   hidden,
@@ -55,10 +51,6 @@ export function NoMatch({
   );
 }
 
-/**
- * The view has no cards at the chosen levels: names the level and offers the highest other level
- * that has items (from the profile's levels and the loaded items).
- */
 export function NoCards({ ctx, actions }: { ctx: ViewContext; actions: ViewActions }) {
   const { text, other } = noCardsHint(ctx);
   return (
@@ -69,7 +61,6 @@ export function NoCards({ ctx, actions }: { ctx: ViewContext; actions: ViewActio
   );
 }
 
-/** What a view with no cards at the chosen levels says, and the other level it offers, if any. */
 export function noCardsHint(ctx: ViewContext): { text: string; other?: { level: number; name: string } } {
   const { profile, model, byId } = ctx;
   const here = profile.levels[model.cardLevel]?.name;
@@ -87,10 +78,6 @@ export function noCardsHint(ctx: ViewContext): { text: string; other?: { level: 
   return { text, other: { level: other, name: profile.levels[other]?.name ?? 'another level' } };
 }
 
-/**
- * An item's state as a tint `Badge`, coloured by its state category in the profile (`s-<category>`,
- * `is-blocked` over it), as the legacy state chips.
- */
 export function StateBadge({ item, profile, className }: { item: WorkItem; profile: Profile; className?: string }) {
   const cls = ['state-badge', ...stateClasses(item, profile), className].filter(Boolean).join(' ');
   return (
@@ -100,11 +87,7 @@ export function StateBadge({ item, profile, className }: { item: WorkItem; profi
   );
 }
 
-/**
- * "Export CSV" (a file with a byte order mark, for Excel) and "Copy" (tab-separated, for a
- * spreadsheet) of `table`, both read at click time; the outcome in a toast. Without a way to offer
- * a file only "Copy".
- */
+// Includes a UTF-8 BOM in exported CSV so Excel opens it with the right encoding.
 export function ExportButtons({ table, fileName }: { table: () => CsvTable; fileName: () => string }) {
   return (
     <span className="export-actions">

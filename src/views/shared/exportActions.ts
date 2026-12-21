@@ -3,23 +3,17 @@ import { h } from './dom';
 
 type SaveTextFile = NonNullable<Client['saveTextFile']>;
 
-/** The host's own "Save as" (`Client.saveTextFile`), when the entry point gave one. */
 let hostSave: SaveTextFile | null = null;
 
-/**
- * Saves the exports through `client.saveTextFile` when it has one (the desktop app, whose WebView
- * saves no downloaded Blob). Called once by the entry point; without it exports are Blob downloads.
- */
 export function setHostFiles(client: Pick<Client, 'saveTextFile'>): void {
   hostSave = client.saveTextFile ? client.saveTextFile.bind(client) : null;
 }
 
-/** Whether a file can be offered: the host saves it, or the browser downloads a Blob (not in the desktop WebView). */
+// Tauri's WebView does not save downloaded Blobs, so desktop requires hostSave.
 export function canDownload(): boolean {
   return hostSave !== null || !('__TAURI_INTERNALS__' in window);
 }
 
-/** Offers `text` as a UTF-8 file named `name`, through a Blob and a link. */
 export function downloadText(name: string, text: string, mime = 'text/csv;charset=utf-8'): void {
   const url = URL.createObjectURL(new Blob([text], { type: mime }));
   const a = h('a', { href: url, download: name });
@@ -29,16 +23,11 @@ export function downloadText(name: string, text: string, mime = 'text/csv;charse
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** What a save did, as a status line; `failed` when it could not save. */
 export interface SaveOutcome {
   line: string;
   failed: boolean;
 }
 
-/**
- * Saves `text` as `name`: in the host's "Save as" dialog when it has one, else as a Blob download.
- * Never rejects.
- */
 export async function saveText(
   name: string,
   mime: string,
@@ -57,7 +46,7 @@ export async function saveText(
   }
 }
 
-/** Copies `text` to the clipboard: the async API, else a hidden textarea (an iframe may lack the permission). */
+// Fallback to a hidden textarea because an iframe may lack clipboard-write permission.
 export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);

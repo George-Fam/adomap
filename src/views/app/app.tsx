@@ -9,7 +9,6 @@ import { AppOutlets } from './outlet';
 import { HostContext } from './hooks';
 import type { AppHost } from './host';
 
-/** The providers every React subtree of the page sits under: the host and its store, the Fluent theme. */
 export function AppProviders({ host, children }: { host: AppHost; children: ReactNode }) {
   const { theme, variant } = useFluentTheme(host.mode ?? 'desktop');
   useThemeVariables(theme, variant);
@@ -20,7 +19,6 @@ export function AppProviders({ host, children }: { host: AppHost; children: Reac
   );
 }
 
-/** The page: the shell (header, banners, workspace) and the dialogs opened imperatively (`mountInApp`). */
 export function App({ host }: { host: AppHost }) {
   return (
     <AppProviders host={host}>
@@ -30,7 +28,7 @@ export function App({ host }: { host: AppHost }) {
   );
 }
 
-/** Mounts the page into `root` (`#app`). The page's one React root: call once. */
+// Call once: mounts the page's single React root.
 export function mountApp(root: HTMLElement, host: AppHost): void {
   createRoot(root).render(
     <StrictMode>

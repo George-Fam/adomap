@@ -1,4 +1,4 @@
-/** Tiny DOM helpers. Text always goes through text nodes, never innerHTML. */
+// Text always goes through text nodes, never innerHTML.
 type Child = Node | string | null | undefined | false;
 
 export function h<K extends keyof HTMLElementTagNameMap>(

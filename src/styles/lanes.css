@@ -1,4 +1,3 @@
-/* Roadmap team lanes (#153). Foundation tokens only; a lane's colour is --team. */
 .ln-t0 {
   --team: var(--accent);
 }

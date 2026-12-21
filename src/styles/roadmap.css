@@ -100,7 +100,6 @@
   align-items: flex-start;
   justify-content: center;
 }
-/* Whole project: whose sprints the columns are. */
 .rm-axisnote {
   color: var(--rm-muted);
   font-size: var(--fs-caption);
@@ -111,7 +110,6 @@
   border-bottom: 1px solid var(--rm-line);
   font-weight: 600;
 }
-/* The text stays pinned at the left while the sprints scroll. */
 .rm-groupin {
   position: sticky;
   left: 0;
@@ -302,8 +300,6 @@
   background: var(--behind);
 }
 
-/* Dependency lines and planning conflicts. Drawn on demand, over the bars and under the pinned labels. */
-
 .rm-dep-wrap {
   position: absolute;
   inset: 0;
@@ -373,7 +369,6 @@
   border-color: var(--behind);
   color: var(--behind);
 }
-/* The conflict mark: a warning triangle, not the blocked stop sign. Red; orange when only "no sprint yet". */
 .rm-conflict-glyph {
   color: var(--crit);
   font-size: 1.1em;

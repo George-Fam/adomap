@@ -5,14 +5,7 @@ import { fakeSdk } from './ext/testing';
 import './styles/index.css';
 import './styles/settings.css';
 
-/**
- * Dev entry (`npm run ext:dev`, `extension/dev.html`): the extension page with the in-memory
- * SDK host of the tests instead of Azure DevOps. The collection URL is this page's own origin,
- * which Vite proxies to adomap-mock; start the mock with the fake host's token
- * (`--bearer synthetic-token-0000-not-real`). The saved profile lives in memory until reload.
- * `?collection=` and `?project=` default to the synthetic scenario's names; `?projectId=` sets the
- * project's id (default a fixed fake one), e.g. to the mock's id so its team list is served.
- */
+// Vite proxies this origin to adomap-mock; start the mock with --bearer synthetic-token-0000-not-real and pass ?projectId= matching the mock for team lists.
 const params = new URLSearchParams(location.search);
 const collection = params.get('collection') ?? 'DefaultCollection';
 const project = params.get('project') ?? 'Atlas';

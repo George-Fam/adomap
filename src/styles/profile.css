@@ -1,4 +1,3 @@
-/* The Profile dialog's detection notes: summary, Check, Not detected, details. */
 .pn {
   display: grid;
   gap: 0.75rem;
@@ -43,7 +42,6 @@
   flex: 1;
   min-width: 0;
 }
-/* A long warning shows two lines until Review opens it. */
 .pn-warn:not(.open) .pn-text {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -53,7 +51,6 @@
 .pn-row > button {
   flex: none;
 }
-/* Custom text fields offered for a field: small buttons after the row's text. */
 .pn-suggest {
   display: inline-flex;
   flex-wrap: wrap;
@@ -73,7 +70,6 @@
   margin-bottom: 0.2rem;
   overflow-wrap: anywhere;
 }
-/* Set and Review mark the part of the profile they lead to for a moment. */
 .pn-flash {
   animation: pn-flash 1.6s ease-out;
 }
@@ -94,7 +90,6 @@
     animation-timing-function: steps(1, end);
   }
 }
-/* The Profile dialog (Fluent). */
 .profile-dialog.fui-DialogSurface {
   max-width: min(48rem, 96vw);
 }
@@ -151,7 +146,6 @@
 .profile-sub h4 {
   margin: var(--spacingVerticalS) 0 0;
 }
-/* Label and value side by side. */
 .profile-kv.fui-Field {
   grid-template-columns: 10rem minmax(0, 1fr);
 }

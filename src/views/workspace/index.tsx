@@ -79,16 +79,13 @@ import { FiltersPopover } from './filtersPopover';
 import { useTabIds, ViewTabs, type TabsHandle } from './tabs';
 import { CONTROLS, PURPOSE } from './views';
 
-/** What the workspace asks of the host's store. */
 export interface WorkspaceHost {
   openItem(id: number): unknown;
-  /** History snapshots, or the failure; never rejects. */
   history(request: HistoryRequest): Promise<HistoryResult | AppError>;
 }
 
 const VIEW_LABELS = new Map(VIEWS);
 
-/** The data the workspace draws. */
 export interface WorkspaceInput {
   snapshot: Snapshot;
   profile: Profile;
@@ -97,7 +94,6 @@ export interface WorkspaceInput {
 
 const NO_PROJECTS: Settings['projects'] = [];
 
-/** What a project opens with, from what it remembers: its view, levels and filters. */
 function openProject(
   memory: ProjectMemoryStore,
   id: string | null,
@@ -115,10 +111,8 @@ function openProject(
   return { id, input, projects, round, first: { view: m.view ?? DEFAULT_VIEW, levels: { ...m.levels }, filters } };
 }
 
-/** Below this width the toolbar's level selects and filters go into the Filters popover (#138). */
 const NARROW_PX = 900;
 
-/** Whether the element is at most `px` wide, followed as it resizes. */
 function useNarrow(ref: RefObject<HTMLElement | null>, px: number): boolean {
   const [narrow, setNarrow] = useState(false);
   useLayoutEffect(() => {
@@ -133,16 +127,6 @@ function useNarrow(ref: RefObject<HTMLElement | null>, px: number): boolean {
   return narrow;
 }
 
-/**
- * The area under the header: toolbar (view tabs, purpose line, search, levels and filters (one
- * popover at narrow widths), the Map's expanded-rows menu, totals), the content view and the
- * detail panel. Survives data refreshes: filters, selection and
- * scroll position stay. On a project switch it opens that project as it was left (#58).
- *
- * `input`: new data or profile rebuild the model and the views, filters and selection kept.
- * `memory`: what each project remembers (#58), over `localStorage` unless given. Without an active
- * project, choices last for the session.
- */
 export function Workspace({
   store,
   settings,
@@ -150,7 +134,6 @@ export function Workspace({
   memory: given,
 }: {
   store: WorkspaceHost;
-  /** The host's settings: they name the active project, whose memory the workspace uses. */
   settings: Settings | null;
   input: WorkspaceInput;
   memory?: ProjectMemoryStore;
@@ -158,21 +141,17 @@ export function Workspace({
   const [memory] = useState(() => given ?? createProjectMemory());
   const projects = settings?.projects ?? NO_PROJECTS;
   const activeId = activeProject(settings)?.id ?? null;
-  /** The project open, what it opened with (`first`), and the input and projects seen last. */
   const [session, setSession] = useState(() => openProject(memory, activeId, input, projects, 0));
   const [view, setViewState] = useState<ViewMode>(session.first.view);
   const [filters, setFilters] = useState<Filters>(session.first.filters);
-  /** The Rows and Cards of the active project, by level name. */
   const [levels, setLevelsState] = useState<LevelPrefs>(session.first.levels);
   const [selected, setSelected] = useState<number | null>(null);
-  /** Bumped on every selection, of the same item again too: the view marks it and scrolls to it again. */
+  // Bumped on every selection (even the same item) so views re-scroll to it.
   const [selRound, setSelRound] = useState(0);
   const [collapsed, setCollapsedState] = useState<ReadonlySet<number | null>>(() => new Set(loadCollapsed()));
-  /** The one-time note after an upgrade (#136): the label of the view it opened on; null: none. */
   const [hint, setHint] = useState<string | null>(() =>
     memory.hasUpgradeHint() ? (VIEW_LABELS.get(session.first.view) ?? session.first.view) : null,
   );
-  /** A view opened from the Overview: the focus goes to its tab, scrolled to `anchor` if given. */
   const opened = useRef<{ anchor?: string } | null>(null);
   const tabs = useRef<TabsHandle>(null);
   const tabIds = useTabIds();
@@ -183,9 +162,6 @@ export function Workspace({
   const narrow = useNarrow(toolbar, NARROW_PX);
   const projectId = session.id;
 
-  // New data or projects: a provisional project id followed to the GUID it took, its memory with
-  // it; another active project is opened as it was left: its view, levels and filters. Not the
-  // search text or the selection.
   if (session.input !== input || session.projects !== projects) {
     let id = session.id;
     for (const [from, to] of renamedProjects(session.projects, projects)) if (id === from) id = to;
@@ -200,18 +176,15 @@ export function Workspace({
       setSession({ ...session, id, input, projects });
     }
   }
-  // The upgrade hint is shown once: taken when it is.
   useEffect(() => {
     if (hint !== null) memory.takeUpgradeHint();
   }, [memory, hint]);
-  // The memory moves with a project that took its GUID.
   const knownBefore = useRef(projects);
   useEffect(() => {
     for (const [from, to] of renamedProjects(knownBefore.current, projects)) memory.rename(from, to);
     knownBefore.current = projects;
   }, [memory, projects]);
 
-  /** Merges `patch` into what the active project remembers. */
   const remember = useCallback(
     (patch: ProjectMemory): void => {
       if (projectId !== null) memory.remember(projectId, patch);
@@ -221,20 +194,16 @@ export function Workspace({
 
   const recall = (): ProjectMemory => (projectId === null ? {} : memory.recall(projectId));
 
-  /** The search text is not remembered. */
   function setAndRemember(next: Filters): void {
     setFilters(next);
     remember({ filters: { status: next.status, readyOnly: next.readyOnly, priority: next.priority } });
   }
 
   const projectName = projects.find((x) => x.id === projectId)?.name;
-  // Team lanes (#153): the views stay on the primary team, but the Roadmap and Blockers.
   const wholeProject = (activeProject(settings)?.team ?? '').trim() === '';
 
-  // The model and the toolbar's figures: built again on new data or other levels only.
   const built = useMemo(() => {
     const { snapshot: all, profile, fetchedAt } = input;
-    /** The view context of `snapshot`, with the levels of the active project. */
     const contextOf = (snapshot: Snapshot, asOf?: string): ViewContext => {
       const c = viewContext(
         snapshot,
@@ -247,10 +216,7 @@ export function Workspace({
     const snapshot = primaryOnly(all, wholeProject);
     const ctx = contextOf(snapshot);
     const cards = cardRows(ctx.model).map((r) => r.item);
-    /**
-     * With team lanes (#153): every fetched team's items, for the Roadmap, Blockers and the detail
-     * panel. Otherwise `ctx`, which holds the primary team's items only.
-     */
+    // With team lanes, include all fetched teams for Roadmap, Blockers and the detail panel.
     const fullCtx: ViewContext = hasLanes(all, wholeProject)
       ? { ...contextOf(all, ctx.asOf), lanes: { snapshot: all, wholeProject } }
       : ctx;
@@ -262,8 +228,7 @@ export function Workspace({
     };
   }, [input, levels, projectName, wholeProject]);
 
-  // Map's first open in this project: the card level it opened at is kept (#140). Set during the
-  // render, remembered once committed (`keptCard`): the render after it no longer sees it unset.
+  // Persist Map's auto-picked card level on first open; set during render so the next render sees it.
   const [keptCard, setKeptCard] = useState<{ project: string | null; card: string } | null>(null);
   const mapCard =
     view === 'map' && levels.card === undefined ? input.profile.levels[built.ctx.model.cardLevel]?.name : undefined;
@@ -275,14 +240,12 @@ export function Workspace({
     if (keptCard && keptCard.project !== null) memory.setCardLevel(keptCard.project, keptCard.card);
   }, [memory, keptCard]);
 
-  // A priority the new data lacks is dropped; a selected item it lacks is unselected.
   if (filters.priority !== null && !built.prios.includes(filters.priority)) setFilters({ ...filters, priority: null });
   if (selected !== null && !built.fullCtx.byId.has(selected)) setSelected(null);
   const f = filters;
   const sel = selected !== null && built.fullCtx.byId.has(selected) ? selected : null;
 
   const visible = useMemo((): ((id: number) => boolean) => {
-    // Every team's items for the Roadmap and Blockers, else the primary team's.
     const c = view === 'roadmap' || view === 'blockers' ? built.fullCtx : built.ctx;
     return (id) => {
       const it = c.byId.get(id);
@@ -296,7 +259,6 @@ export function Workspace({
     remember({ view: v });
   }
 
-  /** Opens `v` from the Overview, scrolled to `anchor` when given, the focus on its tab. */
   function openView(v: ViewMode, anchor?: string): void {
     if (v === view) {
       tabs.current?.focus?.();
@@ -307,7 +269,6 @@ export function Workspace({
     setView(v);
   }
 
-  /** Expands (`open`) or collapses the rows `keys`, and the other way round the rows `others`. */
   const setCollapsed = useCallback((keys: Array<number | null>, open: boolean, others?: Array<number | null>): void => {
     setCollapsedState((cur) => {
       const next = new Set(cur);
@@ -328,7 +289,6 @@ export function Workspace({
     setAndRemember({ ...noFilters });
   }
 
-  /** Sets the Rows and Cards levels, by index into the profile's levels. */
   const setLevels = useCallback(
     (group: number, card: number): void => {
       const next = { group: input.profile.levels[group]?.name, card: input.profile.levels[card]?.name };
@@ -368,12 +328,8 @@ export function Workspace({
     [store, remember, built, setLevels],
   );
 
-  // Rows collapsed or expanded: the Map draws them in place (focus and scroll kept).
   const mapState = useMemo(() => ({ collapsed }), [collapsed]);
-  // Filtering and selection reach the content view without drawing it again: a new box on every
-  // selection (`selRound`), of the same item again too.
   const selBox = useMemo(() => ({ id: sel, round: selRound }), [sel, selRound]);
-  // After a view opened from the Overview is drawn: the focus on its tab, the part in sight.
   useLayoutEffect(() => {
     const o = opened.current;
     if (!o) return;
@@ -393,7 +349,6 @@ export function Workspace({
     return () => document.removeEventListener('keydown', onKey);
   }, [deselect, actions]);
 
-  /** The content view of `view`. */
   function content(b: typeof built): ReactNode {
     const props: ContentViewProps = { ctx: b.ctx, actions, visible, selected: selBox };
     const full: ContentViewProps = { ...props, ctx: b.fullCtx };
@@ -409,7 +364,6 @@ export function Workspace({
       case 'rollup':
         return <RollupView {...props} />;
       case 'roadmap':
-        // Several teams fetched: one lane per team (#153).
         return b.fullCtx.lanes ? <LanesView {...full} input={b.fullCtx.lanes} /> : <RoadmapView {...full} />;
       case 'waves':
         return <WavesView {...props} />;
@@ -426,7 +380,6 @@ export function Workspace({
     }
   }
 
-  // Hidden, not disabled, where the view does not use them; their values stay.
   const use = CONTROLS[view];
   const filtering = use.has('filters');
   const model = built.ctx.model;
@@ -523,7 +476,6 @@ export function Workspace({
           onChange={(_, d) => setAndRemember({ ...f, readyOnly: d.checked === true })}
         />
       </Tooltip>
-      {/* The first option is "any": without priorities the select stays hidden. */}
       {prios.length > 0 && (
         <Dropdown
           className="ws-priority"
@@ -554,7 +506,6 @@ export function Workspace({
     />
   );
 
-  // The Map's menu of which rows are expanded. "Rows" is the level filter.
   const rowsMenu = use.has('rowsMenu') && (
     <Menu
       checkedValues={{ rows: rowsKeys.filter((k) => !collapsed.has(k)).map(String) }}
@@ -629,7 +580,6 @@ export function Workspace({
                 <>
                   {search}
                   {rowsMenu}
-                  {/* Inline when wide; one Filters button and popover at narrow widths (#138). Search stays out. */}
                   <FiltersPopover
                     count={setCount}
                     query={f.query !== ''}
@@ -691,7 +641,6 @@ export function Workspace({
   );
 }
 
-/** The toolbar's totals of the cards: the progress bar, its line and its tooltip. */
 function totalsOf(
   items: WorkItem[],
   model: MapModel,
@@ -703,7 +652,7 @@ function totalsOf(
   const parts = [`${t.done}/${t.count} done`];
   let title = 'Cards at the current card level, removed items left out';
   if (profile.fields.points) {
-    // The cards carry no points but a level below them does: its points, as the Sprint view counts them.
+    // Fall back to points from a lower level when card-level items carry none.
     const below = pointedWork(profile, model, all, new Set(items.map((it) => it.id)));
     const pts = below ? tally(below.items) : t;
     const on = below ? ` (${profile.levels[below.level]?.name ?? ''})` : '';

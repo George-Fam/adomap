@@ -1,18 +1,10 @@
-/**
- * Pure chart geometry: scales with the app's conventions, bar layout, tick thinning and tooltip
- * placement. No DOM, so it is unit-tested (`layout.test.ts`).
- */
 import { scaleBand, scaleLinear, scaleTime, type ScaleBand, type ScaleLinear, type ScaleTime } from 'd3-scale';
 import { timeDay } from 'd3-time';
 import { DAY } from '../../../domain/sprints';
 
 export { formatNumber } from '../../../domain/pace/stats';
 
-/**
- * Series colours, as CSS values from the app's palette, so both themes follow. Meaning first: pass
- * `var(--s-completed)` and friends when a series is a state; these are for series with none.
- * @public
- */
+/** @public */
 export const SERIES_COLORS: readonly string[] = [
   'var(--accent)',
   'var(--s-completed)',
@@ -22,10 +14,7 @@ export const SERIES_COLORS: readonly string[] = [
   'var(--muted)',
 ];
 
-/**
- * A team's colour: the Roadmap lanes' (`.ln-t0`..`.ln-t5` in lanes.css), by the team's position
- * in the snapshot's teams, so a team has the same colour in every view.
- */
+// Matches .ln-t0..ln-t5 in lanes.css so each team keeps one colour across views.
 export const TEAM_COLORS: readonly string[] = [
   'var(--accent)',
   'var(--forecast)',
@@ -35,7 +24,6 @@ export const TEAM_COLORS: readonly string[] = [
   'var(--late)',
 ];
 
-/** A value axis from 0 (or `min`) up to `max`, rounded to nice ticks; `size` px, zero at the bottom. */
 export function linearScale(max: number, size: number, min = 0): ScaleLinear<number, number> {
   return scaleLinear()
     .domain([min, max > min ? max : min + 1])
@@ -43,7 +31,6 @@ export function linearScale(max: number, size: number, min = 0): ScaleLinear<num
     .nice(4);
 }
 
-/** A band axis over `keys`, `width` px. */
 export function bandScale(keys: readonly string[], width: number, padding = 0.3): ScaleBand<string> {
   return scaleBand<string>()
     .domain([...keys])
@@ -51,19 +38,12 @@ export function bandScale(keys: readonly string[], width: number, padding = 0.3)
     .padding(padding);
 }
 
-/**
- * A time axis over `[start, end]`, `width` px.
- * @public
- */
+/** @public */
 export function timeScale(start: Date, end: Date, width: number): ScaleTime<number, number> {
   return scaleTime().domain([start, end]).range([0, width]);
 }
 
-/**
- * Local midnights from the first at or after `start` to `end`, every `step` days. Counted in calendar
- * days from the first one (not by day of the month, as d3's `timeDay.every` does), so the spacing
- * holds across a month's end. Never two on a day; `start` itself when no midnight falls in the range.
- */
+// Step by calendar days from the first midnight (not d3 timeDay.every, which resets at month boundaries).
 function midnights(start: Date, end: Date, step: number): Date[] {
   const first = timeDay.ceil(start);
   const out: Date[] = [];
@@ -71,24 +51,15 @@ function midnights(start: Date, end: Date, step: number): Date[] {
   return out.length > 0 || end.getTime() < start.getTime() ? out : [start];
 }
 
-/**
- * Day ticks over `[start, end]`: every day, or every n-th day so there are at most `max`.
- * @public
- */
+/** @public */
 export function dayTicks(start: Date, end: Date, max: number): Date[] {
   const days = Math.max(1, Math.round((end.getTime() - start.getTime()) / DAY));
   const step = Math.max(1, Math.ceil((days + 1) / Math.max(1, max)));
   return midnights(start, end, step);
 }
 
-/** The steps a time axis' ticks may take, in days; past the last, multiples of it. */
 const DAY_STEPS = [1, 2, 3, 7, 14, 28];
 
-/**
- * Ticks of a time axis over `[start, end]`, `width` px: local midnights, at most one per day, a
- * step of 1, 2, 3, 7, 14 or 28 days (then multiples of 28) so that labels `labelWidth` px wide
- * (with their gap) do not touch.
- */
 export function timeTicks(start: Date, end: Date, width: number, labelWidth: number): Date[] {
   const days = (end.getTime() - start.getTime()) / DAY;
   const need = days > 0 && width > 0 ? labelWidth / (width / days) : 1;
@@ -97,10 +68,6 @@ export function timeTicks(start: Date, end: Date, width: number, labelWidth: num
   return midnights(start, end, step);
 }
 
-/**
- * Which of the labels centred at `xs` (ascending) to show, so none overlaps the one shown before it:
- * `widths[i]` px wide, at least `gap` px apart.
- */
 export function thinLabels(xs: readonly number[], widths: readonly number[], gap = 6): boolean[] {
   let edge = -Infinity;
   return xs.map((x, i) => {
@@ -112,7 +79,6 @@ export function thinLabels(xs: readonly number[], widths: readonly number[], gap
 }
 
 export interface BarRow {
-  /** One value per series. */
   values: readonly number[];
 }
 
@@ -126,10 +92,6 @@ export interface Bar {
   height: number;
 }
 
-/**
- * Rectangles for rows of values on a band axis: side by side (`grouped`) or on top of each other
- * (`stacked`). Negative values count as 0. `y` is the value scale.
- */
 export function barsLayout(
   rows: readonly BarRow[],
   keys: readonly string[],
@@ -170,20 +132,14 @@ export function barsLayout(
   return out;
 }
 
-/** Show every n-th of evenly spaced labels, so that labels `labelWidth` px wide, `step` px apart, do not collide. */
 export function labelEvery(step: number, labelWidth: number): number {
   return step <= 0 ? 1 : Math.max(1, Math.ceil(labelWidth / step));
 }
 
-/** `text` cut to `max` characters, with an ellipsis. */
 export function truncate(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, Math.max(1, max - 1))}…`;
 }
 
-/**
- * Where a tooltip of `tip` px goes for an anchor point inside `bounds`: centred above the anchor,
- * below it when there is no room above, kept inside the bounds sideways.
- */
 export function placeTip(
   anchor: { x: number; y: number },
   tip: { width: number; height: number },

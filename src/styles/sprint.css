@@ -10,7 +10,6 @@
   gap: 0.5rem;
   margin-bottom: 0.75rem;
 }
-/* The sprint picker: wide enough for a sprint's name. */
 .sprint-head .sprint-select {
   min-width: 12rem;
 }
@@ -20,7 +19,6 @@
 .sprint-empty {
   color: var(--muted);
 }
-/* The summary bar: one card, the committed total, a bar of it by status, a legend. */
 .sprint-sum {
   display: grid;
   gap: 0.5rem;
@@ -92,8 +90,7 @@
 .sprint-sum-key.zero b {
   color: var(--muted);
 }
-/* Status is a small square before the label (legend, chips) or the line (items): the left stripe
-   means a work item type only. `--sq` is the bucket's colour. */
+/* Status uses a square, not a left stripe (left stripe is reserved for work item types). */
 .sprint-root [data-bucket='done'],
 .sprint-sum [data-bucket='done'] {
   --sq: var(--s-completed);
@@ -214,7 +211,6 @@
   color: var(--muted);
   white-space: nowrap;
 }
-/* A blocked item's state reads as blocked, not as active. */
 .sprint-item[data-bucket='blocked'] .sprint-item-state {
   color: var(--blocked);
   font-weight: 600;
@@ -248,9 +244,7 @@
   padding: 0.75rem;
   border-top: 1px solid var(--line);
 }
-/* Two columns on a wide panel, each at least about 475 px; charts marked wide span both. 1000 px
-   leaves room in the extension's frame (about 1175 px, so a panel of about 1130 px). Without
-   container queries (Chromium and WebView2 before 105, WebKit before Safari 16), one column. */
+/* 1000px fits two columns inside the ~1175px Azure DevOps extension frame. */
 @container (min-width: 1000px) {
   .pace-body {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -274,8 +268,7 @@
 .pace-forecast-line {
   margin: 0.5rem 0 0;
 }
-/* The running sprint's bar: a light fill and a dashed edge, both strong enough on a dark surface.
-   With `.chart-bar` in the selector: chart.css loads later and its `.chart-bar` has no stroke. */
+/* Two-class selector beats chart.css .chart-bar (which loads later and resets stroke-width to 0). */
 .chart-bar.chart-bar-running {
   fill: color-mix(in srgb, var(--s-completed) 40%, transparent);
   stroke: var(--s-completed);
@@ -286,7 +279,6 @@
   stroke: var(--fg);
   stroke-width: 2px;
 }
-/* A team's segment in the stacked All teams velocity bars: `--c` is the team's lane colour. */
 .chart-bar.chart-seg {
   stroke: var(--surface);
   stroke-width: 1px;
@@ -304,7 +296,6 @@
 .pace-verdict {
   margin: 0 0 0.6rem;
 }
-/* The verdict is a chip (index.css); its colour is the verdict's. */
 .pace-verdict-label {
   margin-right: 0.15rem;
 }

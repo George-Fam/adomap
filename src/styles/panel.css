@@ -63,7 +63,6 @@
   color: var(--behind);
   font-weight: 600;
 }
-/* The chart is drawn at the panel's width; its notes read as the panel's muted text. */
 .panel-forecast-body {
   display: block;
   margin-top: 0.5rem;

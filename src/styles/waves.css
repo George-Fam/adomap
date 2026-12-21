@@ -43,11 +43,7 @@
   color: var(--muted);
 }
 
-/*
- * 2 x 2 grid: corner, wave header strip, lane label strip, board. The board scrolls; the strips
- * clip and follow it, so cards never slide under them. Zoom lays the board out again at the new
- * size (no bitmap scaling, sharp text).
- */
+/* 2x2 grid so header/label strips clip and follow scroll without cards sliding under them. */
 .wv-view {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
@@ -120,7 +116,6 @@
   min-width: 3em;
 }
 
-/* Wave headers and lane labels: placed in real pixels by the script, text at its normal size. */
 .wv-head {
   position: absolute;
   top: 0;
@@ -155,7 +150,6 @@
   background: var(--wv-head);
   color: var(--fg);
 }
-/* The label text stays in view while its lane is partly scrolled away. */
 .wv-lane-inner {
   position: sticky;
   top: 0;
@@ -200,7 +194,6 @@ button.wv-lane-inner:focus-visible {
   font-size: var(--fs-caption);
 }
 
-/* Board content, in pixels of the current scale. */
 .wv-band,
 .wv-card {
   position: absolute;
@@ -298,7 +291,6 @@ button.wv-lane-inner:focus-visible {
   border-style: dashed;
   border-color: var(--behind);
 }
-/* Moved right by the wave limit, not by a dependency: a dotted top edge and a small cue. */
 .wv-card.is-deferred {
   border-top-style: dotted;
   border-top-color: var(--muted);
@@ -326,7 +318,6 @@ button.wv-lane-inner:focus-visible {
   font-size: 0.923em;
   line-height: 1.2;
 }
-/* The state badge, at the zoomed card size; its colour comes from the card (`s-*`, `is-blocked`). */
 .wv-chip.fui-Badge {
   display: inline-block;
   flex: none;

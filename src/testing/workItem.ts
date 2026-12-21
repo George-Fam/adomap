@@ -1,6 +1,5 @@
 import type { WorkItem } from '../api/generated/WorkItem';
 
-/** A synthetic work item for tests: open, no parent, every optional field empty. `over` wins. */
 export function workItem(id: number, over: Partial<WorkItem> = {}): WorkItem {
   return {
     id,

@@ -1,7 +1,6 @@
 import type { Profile } from '../api/generated/Profile';
 import type { MapOptions } from '../domain/mapModel';
 
-/** The stored object under `key`; empty when nothing usable is stored. */
 function readPrefs(key: string): Record<string, unknown> {
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(key) ?? '{}');
@@ -19,16 +18,12 @@ function writePrefs(key: string, prefs: object): void {
   }
 }
 
-/**
- * The chosen row and card levels, by level name so a reordered or edited profile still resolves.
- * Remembered per project (`state/projectPrefs`).
- */
+// Stored by level name so a reordered or edited profile still resolves.
 export interface LevelPrefs {
   group?: string;
   card?: string;
 }
 
-/** Level indices for the names in `prefs`. A name the profile no longer has falls back to the default. */
 export function levelOptions(profile: Profile, prefs: LevelPrefs): MapOptions {
   const index = (name: string | undefined): number | undefined => {
     if (name === undefined) return undefined;
@@ -38,10 +33,7 @@ export function levelOptions(profile: Profile, prefs: LevelPrefs): MapOptions {
   return { groupLevel: index(prefs.group), cardLevel: index(prefs.card) };
 }
 
-/**
- * The collapsed map rows, kept between launches for every project (group item ids are unique in the
- * collection; `null` is the "Ungrouped" row). Stored beside the 0.5 saved view, which stays as it is.
- */
+// Shared with the 0.5 saved view key; group item ids are unique in the collection, and null is the Ungrouped row.
 const COLLAPSED_KEY = 'adomap.view';
 
 export function loadCollapsed(): Array<number | null> {
@@ -57,10 +49,9 @@ export function saveCollapsed(collapsed: Array<number | null>): void {
 
 const WAVES_KEY = 'adomap.waves';
 
-/** Waves view choices kept between launches: the per-wave limit. Unit `none` is the earliest-start layout. */
 export interface WavePrefs {
   capUnit: 'none' | 'cards' | 'points';
-  /** Positive; kept when the unit is `none` so switching back restores it. */
+  // Kept when capUnit is 'none' so switching back restores it.
   capLimit: number;
 }
 

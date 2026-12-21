@@ -1,4 +1,3 @@
-/* Chart helpers (views/shared/chart). Colours only from the app's variables. */
 .chart {
   min-width: 0;
 }
@@ -35,7 +34,6 @@
 .chart-legend[hidden] {
   display: none;
 }
-/* A legend in rows (items with a group): each row led by its name. */
 .chart-legend-rows {
   flex-direction: column;
   gap: 0.2rem;
@@ -229,7 +227,6 @@
     transition: filter 0.12s;
   }
 }
-/* A legend entry that shows or hides what it names (a Fluent toggle button): its swatch hollow when off, filled when on. */
 .chart-legend-toggle .chart-swatch {
   opacity: 0.45;
 }

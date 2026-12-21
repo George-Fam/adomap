@@ -5,10 +5,6 @@ import { forecastTeams, snapshotTeam } from '../domain/pace/teamPace';
 import { asOfDate, cardRows, isReady, links } from '../domain/workspace';
 import type { ViewContext } from './contract';
 
-/**
- * The levels to draw with when the user chose some (`opts`, a `levelOptions` result) or none:
- * without a Cards choice, the highest level under the rows that has cards (#140), not an empty grid.
- */
 export function mapOptionsFor(snapshot: Snapshot, profile: Profile, opts: MapOptions = {}): MapOptions {
   if (opts.cardLevel !== undefined) return opts;
   const group = opts.groupLevel ?? visibleLevels(profile)[0] ?? 0;
@@ -16,7 +12,6 @@ export function mapOptionsFor(snapshot: Snapshot, profile: Profile, opts: MapOpt
   return card === null ? opts : { ...opts, cardLevel: card };
 }
 
-/** The context the views get, from a snapshot drawn with `profile` and the levels in `options`. */
 export function viewContext(
   snapshot: Snapshot,
   profile: Profile,

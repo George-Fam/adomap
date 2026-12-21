@@ -11,7 +11,7 @@ import type { TeamInfo } from './generated/TeamInfo';
 import type { Refreshed } from './generated/Refreshed';
 import type { SettingsForm } from './generated/SettingsForm';
 
-/** Tauri rejects with the serialised `AppError`; anything else is wrapped as `unexpected`. */
+// Tauri rejects with a serialised AppError; any other rejection is wrapped as unexpected.
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   try {
     return await invoke<T>(cmd, args);
@@ -20,7 +20,6 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   }
 }
 
-/** The desktop host: the Tauri commands of `src-tauri/src/commands/`. */
 export const tauriClient: Client = {
   getState: () => call<AppSnapshot>('get_state'),
   refresh: (options?: { codeSignIn?: boolean }) =>

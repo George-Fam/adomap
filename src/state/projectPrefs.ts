@@ -1,58 +1,38 @@
 import { viewMode, type StatusFilter, type ViewMode } from '../domain/workspace';
 import type { LevelPrefs } from './mapPrefs';
 
-/**
- * Page preferences remembered per project (#58), in this browser's local storage, keyed by the
- * project id (`ProjectEntry.id`). Not part of `Settings`: nothing here goes to the host.
- */
+// Local browser storage only; never sent to the host as part of Settings.
 export const PROJECT_PREFS_KEY = 'adomap.projects';
-/** The global saved view and levels of 0.5 and before. Read once, on upgrade; never removed. */
+// 0.5 global keys: read once on upgrade and never deleted.
 const LEGACY_VIEW_KEY = 'adomap.view';
 const LEGACY_LEVELS_KEY = 'adomap.mapLevels';
 
-/** The toolbar filters remembered per project. The search text is not remembered. */
 export interface ProjectFilters {
   status: StatusFilter;
   readyOnly: boolean;
-  /** Priority value, or null for any. */
   priority: number | null;
 }
 
-/** The Sprint view's Pace choices. */
 export interface PacePrefs {
-  /** The Pace section is open. */
   open: boolean;
-  /** The burndown's overlays that are on (the Sprint view's own names). */
   overlays: string[];
-  /** "Working days only". */
   workingOnly: boolean;
-  /** The velocity chart's "By team" disclosure is open. */
   teamsOpen: boolean;
 }
 
-/**
- * What a project remembers. Every part is optional: an absent one takes the page's default
- * (no view: `DEFAULT_VIEW`; no card level: `highestLevelWithCards`). The selected item is not
- * remembered.
- */
 export interface ProjectMemory {
   view?: ViewMode;
-  /** Rows and Cards, by level name. */
   levels?: LevelPrefs;
   filters?: Partial<ProjectFilters>;
-  /** The selected sprint, by iteration path. */
   sprint?: string;
   pace?: Partial<PacePrefs>;
 }
 
-/** The part of `Storage` the memory uses, so tests can pass their own. */
 export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 interface Stored {
   projects: Record<string, ProjectMemory>;
-  /** The 0.5 global saved view and levels, until the first project opened after the upgrade takes them. */
   legacy?: ProjectMemory;
-  /** The one-time "your saved view was kept" hint is still to show. */
   hint?: boolean;
 }
 
@@ -68,12 +48,10 @@ function bool(v: unknown): boolean | undefined {
   return typeof v === 'boolean' ? v : undefined;
 }
 
-/** Drops the undefined entries, so a stored memory holds only what was set. */
 function compact<T extends object>(o: T): T {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 }
 
-/** `o` unless it has no key. */
 function nonEmpty<T extends object>(o: T | undefined): T | undefined {
   return o && Object.keys(o).length > 0 ? o : undefined;
 }
@@ -83,7 +61,6 @@ function readLevels(v: unknown): LevelPrefs | undefined {
   return o ? nonEmpty(compact({ group: str(o.group), card: str(o.card) })) : undefined;
 }
 
-/** A memory read from storage: unknown or ill-typed parts are dropped. */
 export function readMemory(v: unknown): ProjectMemory {
   const o = obj(v) ?? {};
   const f = obj(o.filters);
@@ -116,7 +93,6 @@ function parse(raw: string | null): unknown {
   }
 }
 
-/** The 0.5 global choices as a memory, or undefined when none was saved. */
 function legacyMemory(storage: KeyValueStorage): ProjectMemory | undefined {
   const view = viewMode(obj(parse(storage.getItem(LEGACY_VIEW_KEY)))?.view);
   const levels = readLevels(parse(storage.getItem(LEGACY_LEVELS_KEY)));
@@ -131,14 +107,6 @@ function defaultStorage(): KeyValueStorage | null {
   }
 }
 
-/**
- * The per-project memory over `storage` (default `localStorage`; null keeps it for the session).
- * Never throws: an unreadable store reads as empty, a failed write keeps the choice for the session.
- *
- * Upgrade: the first time it runs with nothing under `PROJECT_PREFS_KEY`, the 0.5 global saved
- * view and levels are kept; the first project recalled takes them (other projects open on the
- * defaults) and, when a view was saved, `takeUpgradeHint` answers true once.
- */
 export function createProjectMemory(storage: KeyValueStorage | null = defaultStorage()) {
   let stored: Stored = { projects: {} };
   const raw = obj(parse(storage?.getItem(PROJECT_PREFS_KEY) ?? null));
@@ -160,12 +128,10 @@ export function createProjectMemory(storage: KeyValueStorage | null = defaultSto
     }
   }
 
-  /** What `id` remembers, own keys only. */
   function find(id: string): ProjectMemory | undefined {
     return Object.hasOwn(stored.projects, id) ? stored.projects[id] : undefined;
   }
 
-  /** Merges `patch` into what `projectId` remembers (`filters`, `levels` and `pace` part by part). */
   function remember(projectId: string, patch: ProjectMemory): void {
     const cur = find(projectId) ?? {};
     const merged = readMemory({
@@ -180,10 +146,6 @@ export function createProjectMemory(storage: KeyValueStorage | null = defaultSto
   }
 
   return {
-    /**
-     * What `projectId` remembers; `{}` on its first open. The first project recalled after the
-     * upgrade takes the 0.5 global choices.
-     */
     recall(projectId: string): ProjectMemory {
       const own = find(projectId);
       if (own) return structuredClone(own);
@@ -194,14 +156,9 @@ export function createProjectMemory(storage: KeyValueStorage | null = defaultSto
       return structuredClone(legacy);
     },
     remember,
-    /** Sets the Cards level of `projectId`, by level name (Map's first open, a Cards choice). */
     setCardLevel(projectId: string, levelName: string): void {
       remember(projectId, { levels: { card: levelName } });
     },
-    /**
-     * Moves the memory of `fromId` to `toId` (a provisional `local-…` id replaced by the
-     * project's GUID). Nothing changes when `toId` already remembers something.
-     */
     rename(fromId: string, toId: string): void {
       const m = find(fromId);
       if (!m || fromId === toId || find(toId)) return;
@@ -210,11 +167,9 @@ export function createProjectMemory(storage: KeyValueStorage | null = defaultSto
       stored = { ...stored, projects };
       save();
     },
-    /** Whether the one-time hint is due (`takeUpgradeHint` not called yet); reads only. */
     hasUpgradeHint(): boolean {
       return stored.hint === true;
     },
-    /** True once after an upgrade that kept a saved view, for the one-time hint; false after. */
     takeUpgradeHint(): boolean {
       if (!stored.hint) return false;
       stored = compact({ ...stored, hint: undefined });
@@ -224,16 +179,11 @@ export function createProjectMemory(storage: KeyValueStorage | null = defaultSto
   };
 }
 
-/**
- * Profiles whose re-detect prompt (`domain/profileUpgrade.redetectFields`) is not shown again,
- * per project: dismissed, or detected from the prompt. Under its own key, read and written on
- * each call, so it never races the workspace's memory (`createProjectMemory`) over the same store.
- */
+// Separate key read and written per call so it never races createProjectMemory.
 export const REDETECT_DISMISSED_KEY = 'adomap.redetectDismissed';
 
-/** The dismissed re-detect prompts over `storage` (default `localStorage`; null: none is kept). */
 export function createRedetectMemory(storage: KeyValueStorage | null = defaultStorage()) {
-  /** What this session dismissed, kept when the store is unavailable. */
+  // Fallback when storage is unavailable.
   let session: Record<string, string[]> = {};
 
   function read(): Record<string, string[]> {
@@ -254,12 +204,10 @@ export function createRedetectMemory(storage: KeyValueStorage | null = defaultSt
   }
 
   return {
-    /** Whether the prompt for `profileId` was dismissed in `projectId`. */
     isDismissed(projectId: string, profileId: string): boolean {
       const all = read();
       return Object.hasOwn(all, projectId) && (all[projectId] ?? []).includes(profileId);
     },
-    /** Hides the prompt for `profileId` in `projectId` from now on. */
     dismiss(projectId: string, profileId: string): void {
       const all = read();
       const ids = Object.hasOwn(all, projectId) ? (all[projectId] ?? []) : [];

@@ -3,19 +3,9 @@ import { useId, type CSSProperties } from 'react';
 
 export interface LegendItem {
   label: string;
-  /** A CSS colour (`var(--…)`). */
   color: string;
-  /** How the swatch looks: a filled box (default), an outlined translucent box, a line, a dashed or a dotted line. */
   kind?: 'box' | 'outline' | 'line' | 'dashed' | 'dotted';
-  /**
-   * The row it goes in, named before its entries ("Overlays"). Items without a group share the first
-   * row. When no item has one, the legend is a single row.
-   */
   group?: string;
-  /**
-   * Makes the entry a button that shows or hides what it names: `on` is its state, `onToggle` runs when it
-   * is pressed. The button carries `data-key` when given.
-   */
   toggle?: { on: boolean; onToggle: () => void; key?: string };
 }
 
@@ -73,10 +63,6 @@ function Row(props: { name: string; items: readonly LegendItem[] }) {
   );
 }
 
-/**
- * A legend: one swatch and label per item, in lists so a screen reader counts the entries. With
- * groups, one row per group (in the order they first appear), each led by its name.
- */
 export function Legend(props: { items: readonly LegendItem[]; hidden?: boolean }) {
   const { items } = props;
   if (!items.some((it) => it.group)) return <Entries items={items} className="chart-legend" hidden={props.hidden} />;

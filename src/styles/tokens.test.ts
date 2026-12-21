@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-/** The custom properties declared between `open` and the next `end`, by name. */
 function declarations(css: string, open: string, end: string): Record<string, string> {
   const start = css.indexOf(open);
   expect(start, open).toBeGreaterThanOrEqual(0);
