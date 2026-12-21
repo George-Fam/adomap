@@ -3,23 +3,8 @@
   display: grid;
   gap: 0.75rem;
 }
-.pn-summary {
-  display: flex;
-  align-items: baseline;
-  gap: 0.55rem;
-  margin: 0;
-  padding: 0.55rem 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
 .pn-merge {
-  margin: 0;
   padding: 0 0.75rem;
-}
-.pn-tick {
-  color: var(--s-completed);
-  font-weight: 700;
 }
 .pn-block h3 {
   margin: 0 0 0.3rem;
@@ -78,23 +63,11 @@
   color: var(--muted);
   font-size: var(--fs-caption);
 }
-.pn-pick {
-  font-size: var(--fs-caption);
-  padding: 0.05rem 0.4rem;
-}
 .pn-details {
-  color: var(--muted);
-}
-.pn-details > summary {
-  cursor: pointer;
-}
-.pn-details[open] > summary {
-  color: var(--fg);
-}
-.pn-details ul {
-  margin: 0.35rem 0 0;
+  margin: 0;
   padding-left: 1.2rem;
-  font-size: var(--fs-caption);
+  color: var(--colorNeutralForeground3);
+  font-size: var(--fontSizeBase200);
 }
 .pn-details li {
   margin-bottom: 0.2rem;

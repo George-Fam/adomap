@@ -218,7 +218,7 @@ export function Shell() {
   else if (!snap.data) empty = 'No data yet. Press Refresh.';
 
   // While a dialog is open it shows the error itself.
-  const dialogOpen = useAppSlotsOpen() || isDialogOpen();
+  const dialogOpen = useAppSlotsOpen();
   const error = st.error && !dialogOpen ? st.error : null;
   const entra = signsInWithEntra(snap);
   const extra = error ? hint(error, desktop ? 'desktop' : 'extension', entra) : '';
