@@ -75,7 +75,7 @@ const ERROR_LINE = /^adomap-cli: error \[([a-z_]+)\]: (.*)$/m;
 
 function hint(code: string, message: string, refresh: boolean): string {
   if (code === 'not_found' && !refresh && /cache/i.test(message)) {
-    return ' Call again with refresh: true to fetch it (adomap-cli never writes the app cache), or refresh the project in the app.';
+    return ' Call again with refresh: true to fetch it (adomap-cli does not update the app cache), or refresh the project in the app.';
   }
   return '';
 }
@@ -93,7 +93,7 @@ function parseOutput(result: CliResult, refresh: boolean): unknown {
     const first = result.stderr.split('\n').find((l) => l.trim() !== '') ?? '';
     if (result.exitCode === 2) {
       throw new ToolError(
-        `adomap-cli refused its arguments (${first.trim()}). The installed adomap may not match this adomap-mcp version.`,
+        `adomap-cli rejected its arguments (${first.trim()}). Check that the installed adomap version matches this adomap-mcp version.`,
       );
     }
     throw new ToolError(`adomap-cli failed (exit ${result.exitCode ?? 'by signal'}): ${first.trim() || 'no message'}`);
@@ -101,7 +101,7 @@ function parseOutput(result: CliResult, refresh: boolean): unknown {
   try {
     return JSON.parse(result.stdout);
   } catch {
-    throw new ToolError('adomap-cli printed something that is not JSON.');
+    throw new ToolError('adomap-cli returned invalid JSON.');
   }
 }
 
@@ -113,7 +113,7 @@ function checkFormat(d: { format?: unknown; app_version?: unknown }, what: strin
   if (typeof d.format === 'number' && SNAPSHOT_FORMATS.includes(d.format)) return;
   const app = typeof d.app_version === 'string' && /^\d+\.\d+\.\d+$/.test(d.app_version) ? d.app_version : null;
   throw new ToolError(
-    `adomap-cli printed ${what} format ${JSON.stringify(d.format)}${app ? ` (adomap ${app})` : ''}; ` +
+    `adomap-cli returned ${what} format ${JSON.stringify(d.format)}${app ? ` (adomap ${app})` : ''}; ` +
       `this adomap-mcp reads formats ${SNAPSHOT_FORMATS.join(' and ')} only. Use the adomap-mcp version that matches the installed ` +
       `adomap app${app ? `: npx -y adomap-mcp@${app}` : ''}.`,
   );
@@ -121,7 +121,7 @@ function checkFormat(d: { format?: unknown; app_version?: unknown }, what: strin
 
 // Format 2 snapshots may include lane teams; narrow to the primary team to match the app's non-Roadmap views.
 export function checkDoc(doc: unknown): SnapshotDoc {
-  if (typeof doc !== 'object' || doc === null) throw new ToolError('adomap-cli printed no JSON object.');
+  if (typeof doc !== 'object' || doc === null) throw new ToolError('adomap-cli did not return a JSON object.');
   const d = doc as Partial<SnapshotDoc>;
   checkFormat(d, 'snapshot');
   const s = d.snapshot;
@@ -133,7 +133,7 @@ export function checkDoc(doc: unknown): SnapshotDoc {
     !Array.isArray(s.dependencies) ||
     !Array.isArray(s.iterations)
   ) {
-    throw new ToolError(`adomap-cli printed format ${String(d.format)} without a profile or snapshot.`);
+    throw new ToolError(`adomap-cli returned format ${String(d.format)} without a profile or snapshot.`);
   }
   const full = d as SnapshotDoc;
   return { ...full, snapshot: primaryOnly(full.snapshot, (full.project?.team ?? '').trim() === '') };
@@ -201,18 +201,18 @@ export function historyArgs(project: string, req: HistoryRequest): string[] {
 }
 
 export function checkHistory(doc: unknown): HistoryResult {
-  if (typeof doc !== 'object' || doc === null) throw new ToolError('adomap-cli printed no JSON object.');
+  if (typeof doc !== 'object' || doc === null) throw new ToolError('adomap-cli did not return a JSON object.');
   const d = doc as Partial<HistoryResult> & { format?: unknown; app_version?: unknown };
   checkFormat(d, 'history');
   if (!Array.isArray(d.snapshots) || !Array.isArray(d.future) || !Array.isArray(d.warnings)) {
-    throw new ToolError(`adomap-cli printed history format ${String(d.format)} without its snapshots.`);
+    throw new ToolError(`adomap-cli returned history format ${String(d.format)} without snapshots.`);
   }
   return { snapshots: d.snapshots, future: d.future, warnings: d.warnings };
 }
 
 // Uses the refresh timeout because uncached instants (always "now") are fetched from the server.
 export async function runHistory(bin: string, project: string, req: HistoryRequest): Promise<HistoryResult> {
-  const stopped = 'The server did not answer the history request in time; try again later.';
+  const stopped = 'The server did not respond to the history request in time. Try again later.';
   return checkHistory(
     await runCli(bin, historyArgs(project, req), { timeout: TIMEOUT_MS.refresh, refresh: true, stopped }),
   );

@@ -182,7 +182,7 @@ export function findItem(ctx: Context, id: number): WorkItem {
   const it = ctx.byId.get(id);
   if (!it) {
     throw new ToolError(
-      `Work item ${id} is not in the data of ${ctx.doc.project.name} (not fetched, hidden by the profile, or another project).`,
+      `Work item ${id} is not in the data for ${ctx.doc.project.name} (not fetched, hidden by the profile, or in another project).`,
     );
   }
   return it;

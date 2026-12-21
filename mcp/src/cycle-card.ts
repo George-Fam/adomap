@@ -34,7 +34,7 @@ function skipped(n: number): string {
 function buildLines(input: PaceInput, accent: string, muted: string): CardLine[] {
   const missing = missingFields(input.profile, true);
   if (missing.length > 0) {
-    return [{ runs: [{ text: `Cycle time needs ${missing.join(' and ')}; this profile has none.` }] }];
+    return [{ runs: [{ text: `Cycle time needs ${missing.join(' and ')} in the profile.` }] }];
   }
   const t = timeToFinish(input);
   const unit = cycleUnit(input.calendar);
