@@ -1,14 +1,5 @@
 import { errorText, isAppError, type Client } from '../../api/client';
-import { toCsv, type CsvTable } from '../../domain/export/csv';
-import { toTsv } from '../../domain/export/files';
 import { h } from './dom';
-
-export interface ExportSource {
-  /** The table to export, read at click time (the visible rows, in shown order). */
-  table(): CsvTable;
-  /** The file name to offer, read at click time. */
-  fileName(): string;
-}
 
 type SaveTextFile = NonNullable<Client['saveTextFile']>;
 
@@ -84,32 +75,4 @@ export async function copyText(text: string): Promise<boolean> {
       ta.remove();
     }
   }
-}
-
-/**
- * "Export CSV" (a UTF-8 file with a byte order mark, for Excel) and "Copy" (tab-separated, for a
- * spreadsheet), with a status line. Without a way to offer a file only "Copy".
- */
-export function exportActions(source: ExportSource, cls = 'chart-toggle'): HTMLElement {
-  const status = h('span', { class: 'export-status', role: 'status' });
-  const root = h('span', { class: 'export-actions' });
-  if (canDownload()) {
-    const save = h('button', { type: 'button', class: cls }, 'Export CSV');
-    save.addEventListener('click', () => {
-      status.textContent = '';
-      void saveText(source.fileName(), 'text/csv;charset=utf-8', toCsv(source.table(), { bom: true })).then(
-        (r) => (status.textContent = r.line),
-      );
-    });
-    root.append(save);
-  }
-  const copy = h('button', { type: 'button', class: cls }, 'Copy');
-  copy.title = 'Copy the table to the clipboard, tab-separated';
-  copy.addEventListener('click', () => {
-    void copyText(toTsv(source.table())).then((ok) => {
-      status.textContent = ok ? 'Copied.' : 'Could not copy.';
-    });
-  });
-  root.append(copy, status);
-  return root;
 }
