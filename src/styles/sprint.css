@@ -10,10 +10,9 @@
   gap: 0.5rem;
   margin-bottom: 0.75rem;
 }
-/* The previous / next sprint arrows: square controls. */
-.sprint-nav {
-  width: var(--control-h);
-  padding: 0;
+/* The sprint picker: wide enough for a sprint's name. */
+.sprint-head .sprint-select {
+  min-width: 12rem;
 }
 .sprint-range,
 .sprint-status,
@@ -139,23 +138,14 @@
   margin: 0 0 0.4rem;
   font-size: var(--fs-body);
 }
-.sprint-group-head {
+.sprint-group-row {
   display: grid;
-  height: auto;
-  grid-template-columns: 1rem minmax(8rem, 18rem) minmax(8rem, 1fr) 8rem;
+  flex: 1;
+  grid-template-columns: minmax(8rem, 18rem) minmax(8rem, 1fr) 8rem;
   align-items: center;
   gap: 0.5rem;
-  width: 100%;
-  padding: 0.3rem 0.25rem;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
+  min-width: 0;
   text-align: left;
-  cursor: pointer;
-}
-.sprint-group-head:hover {
-  background: var(--bg-alt);
 }
 .sprint-group-name {
   overflow: hidden;
@@ -191,7 +181,8 @@
 .sprint-seg-notStarted {
   background: var(--todo);
 }
-.sprint-list {
+.sprint-list,
+.sprint-group .sprint-list {
   display: flex;
   flex-direction: column;
   margin: 0 0 0.5rem 1.5rem;
@@ -248,17 +239,14 @@
   container-type: inline-size;
 }
 .pace-summary {
-  cursor: pointer;
-  padding: 0.5rem 0.75rem;
   font-weight: 600;
 }
-.pace[open] > .pace-summary {
-  border-bottom: 1px solid var(--line);
-}
-.pace-body {
+.pace .pace-body {
   display: grid;
   gap: 1rem;
+  margin: 0;
   padding: 0.75rem;
+  border-top: 1px solid var(--line);
 }
 /* Two columns on a wide panel, each at least about 475 px; charts marked wide span both. 1000 px
    leaves room in the extension's frame (about 1175 px, so a panel of about 1130 px). Without
@@ -277,8 +265,8 @@
   margin: 0;
 }
 .chart-title {
+  display: block;
   margin: 0 0 0.5rem;
-  font-size: var(--fs-body);
 }
 .pace-note {
   margin: 0;
@@ -346,16 +334,6 @@
 }
 .chart-bar-label-on {
   fill: var(--accent-fg);
-}
-/* The points charts' switch to the level that has the story points. */
-.pace-switch {
-  margin-top: 0.4rem;
-}
-.pace-points {
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-alt);
 }
 .velocity-by-team {
   margin-top: 0.75rem;
