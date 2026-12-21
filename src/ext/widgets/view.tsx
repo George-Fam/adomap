@@ -12,23 +12,18 @@ import { SummaryBar } from '../../views/sprint/summaryBarView';
 import type { WidgetView } from './model';
 import { MIN_PLOT_PX, RESERVED_PX, spanPx, type RenderDeps, type WidgetBody } from './render';
 
-/** Loaded when a Held up widget is drawn: the other widgets draw no Fluent control. */
+// Lazy-loaded so widgets without Fluent controls do not load them.
 const HeldUpBody = lazy(() => import('./heldup').then((m) => ({ default: m.HeldUpBody })));
-/** Loaded when a Burndown widget is drawn: the chart and its scales. */
 const BurndownView = lazy(() => import('../../views/sprint/pace/burndown').then((m) => ({ default: m.BurndownView })));
 
 export interface WidgetScreen {
-  /** The name the dashboard gives the widget. */
   name: string;
   size: { columnSpan: number; rowSpan: number };
   body: WidgetBody;
-  /** The footer: the team and the age of the data. Empty while there is no data. */
   foot: string;
-  /** The server's warnings, in the footer's tooltip. */
   warnings: string;
 }
 
-/** The page's theme (Fluent's tokens on `<html>`, as the hub), then the widget. */
 function WidgetPage({ screen }: { screen: WidgetScreen }) {
   const { theme, variant } = useFluentTheme('extension');
   useThemeVariables(theme, variant);
@@ -83,7 +78,6 @@ function WidgetBodyView({ body, cols, rows }: { body: WidgetBody; cols: number; 
   }
 }
 
-/** The sprint's name and dates, above the sprint widgets' body. */
 function SprintLine({ view, sprint }: { view: WidgetView; sprint: number }) {
   const col = view.ctx.model.columns[sprint];
   const range = col && (col.start || col.finish) ? [col.start, col.finish].map((d) => isoDay(d, '?')).join(' to ') : '';
@@ -96,18 +90,13 @@ function SprintLine({ view, sprint }: { view: WidgetView; sprint: number }) {
   );
 }
 
-/** The Sprint view's summary bar, its items named after the level it counts. */
 function SprintSummary({ view, summary }: { view: WidgetView; summary: Summary }) {
   const level = view.pointedLevel;
   const noun = level === null ? undefined : (n: number): string => levelNoun(view.ctx.profile, level, n);
   return <SummaryBar summary={summary} usePoints={view.usePoints} noun={noun} />;
 }
 
-/**
- * The Sprint view's burndown. Fixed size: the plot takes what the title, sprint line, legend, status
- * line and footer leave. A first guess, then smaller while the chart overflows its box (a legend in
- * two rows, a long status line): the history answers are shared, so drawing again sends no request.
- */
+// Starts from an estimated plot height and shrinks if a wrapped legend or status line overflows the fixed widget box.
 function BurndownChart({
   view,
   sprint,
@@ -123,7 +112,6 @@ function BurndownChart({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const guess = Math.max(MIN_PLOT_PX, spanPx(rows) - RESERVED_PX);
-  /** The plot height, with the size it was taken for: another size starts from its guess again. */
   const [fit, setFit] = useState<{ for: string; height: number } | null>(null);
   const sizeKey = `${cols}x${rows}`;
   const height = fit?.for === sizeKey ? fit.height : guess;
@@ -171,7 +159,6 @@ export interface WidgetStage {
   show(screen: WidgetScreen): void;
 }
 
-/** The page's one React root: `root` takes the frame's size (`data-cols`, `data-rows`), the dashboard's cells. */
 export function mountWidget(root: HTMLElement): WidgetStage {
   root.className = 'widget adomap-widget';
   const react = createRoot(root);

@@ -9,17 +9,12 @@ import { redact } from './safety';
 import { connectHost, type ExtSdk } from './sdk';
 import { browserThemeEnv, followHostTheme } from './theme';
 
-/** Refresh in the background this often while the hub is open (read-only requests), as on the desktop. */
 export const AUTO_REFRESH_MS = 5 * 60 * 1000;
 
 export interface BootOptions {
-  /** The SDK: `hostSdk` in the hub, a fake in the dev page. */
   sdk: ExtSdk;
-  /** Loads and starts the wasm module. Started at once, in parallel with the host handshake. */
   loadBridge: () => Promise<WasmBridge>;
-  /** Where the shell mounts (`#app`). */
   root: HTMLElement;
-  /** Overrides for the client (the dev page sets `pageProtocol`). */
   client?: Pick<ExtClientDeps, 'themeStorage' | 'now' | 'pageProtocol' | 'cache'>;
 }
 
@@ -27,11 +22,6 @@ function fatal(root: HTMLElement, text: string): void {
   root.replaceChildren(banner('error', text));
 }
 
-/**
- * Starts the extension page: host handshake (`connectHost`), the wasm bridge, the client, the
- * host theme, then the shared shell in extension mode with the workspace and auto-refresh.
- * Failures before the shell is up are shown in `root` (redacted); it never throws.
- */
 export async function bootExtension(opts: BootOptions): Promise<void> {
   const { sdk, root } = opts;
   const bridgeLoad = opts.loadBridge();

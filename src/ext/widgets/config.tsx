@@ -16,18 +16,12 @@ import {
 import { ConfigForm } from './configForm';
 import { parseConfig, serializeConfig, type WidgetConfig } from './settings';
 
-/** The project's team names, sorted, with `saved` kept in the list. */
 function teamNames(teams: TeamInfo[], saved: string): string[] {
   const names = teams.map((t) => t.name).sort((a, b) => a.localeCompare(b));
   if (saved && !names.includes(saved)) names.unshift(saved);
   return names;
 }
 
-/**
- * Starts the configuration page (one for the three widgets): the team, the dashboard's by default.
- * A change is sent to the dashboard (live preview, enables Save); Save returns the settings, which
- * the dashboard stores with the widget.
- */
 export function bootWidgetConfig(opts: WidgetBootOptions): IWidgetConfiguration {
   const { sdk, root } = opts;
   let config: WidgetConfig = parseConfig(null);
@@ -44,7 +38,6 @@ export function bootWidgetConfig(opts: WidgetBootOptions): IWidgetConfiguration 
     const mine = ++generation;
     config = parseConfig(settings.customSettings);
     const ready = await started;
-    // A newer load started meanwhile: it draws with its own settings.
     if (mine !== generation) return;
     let teams: TeamInfo[] | null = null;
     let failure = '';

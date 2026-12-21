@@ -1,9 +1,3 @@
-// IndexedDB helpers shared by the snapshot cache and the widget lock.
-
-/**
- * Opens the database `name` at `version` on first use, `upgrade` creating its stores, and keeps
- * it open. A failed open is not kept: the next use tries again. Null without IndexedDB.
- */
 export function openDb(
   factory: IDBFactory | undefined,
   name: string,
@@ -25,7 +19,6 @@ export function openDb(
     }));
 }
 
-/** The result of `req`. */
 export function wrap<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
@@ -33,7 +26,6 @@ export function wrap<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
-/** Resolves once `tx` is committed; rejects if it fails or is aborted. */
 export function done(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();

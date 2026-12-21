@@ -1,5 +1,3 @@
-// In-memory fakes of the SDK, the extension data service and the wasm bridge, for the tests of
-// `src/ext/`. Synthetic values only.
 import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
 import { tidyDeclined, upgradeProfile } from '../domain/profileUpgrade';
@@ -7,7 +5,6 @@ import { EMPTY_OVERLAY } from '../domain/settings';
 import type { GetToken, WasmBridge } from './bridge';
 import { SERVICE, type ExtDocument, type ExtSdk, type HostContext, type IExtensionDataManager } from './sdk';
 
-/** A synthetic token: tests check it never shows up where it must not. */
 export const TOKEN = 'synthetic-token-0000-not-real';
 export const PROJECT_ID = '00000000-0000-4000-8000-000000000001';
 
@@ -61,11 +58,10 @@ export function profile(name = 'Synthetic'): Profile {
 
 type Thrown = { status: number; message: string; serverError?: { typeKey: string } };
 
-/** Extension data in memory, with the server's etag rules: create fails if the id exists, update needs the current etag. */
+// Mirrors Azure DevOps etag rules: create fails if the id exists and update requires the current __etag.
 export function fakeExtensionData() {
   const docs = new Map<string, ExtDocument & { __etag: number }>();
   const tokens: string[] = [];
-  /** Operations that fail with a server error whose message carries a credential. */
   const failing = new Set<'get' | 'list' | 'create' | 'update' | 'delete'>();
   const maybeFail = (op: 'get' | 'list' | 'create' | 'update' | 'delete') => {
     if (failing.has(op))
@@ -127,7 +123,6 @@ export function fakeExtensionData() {
   return {
     docs,
     failing,
-    /** Tokens the data service was given (it needs one to build its manager). */
     tokens,
     service: {
       async getExtensionDataManager(_extensionId: string, accessToken: string) {
@@ -143,7 +138,6 @@ export interface FakeSdkOptions {
   services?: Record<string, unknown>;
 }
 
-/** The SDK in memory. `calls` records the order of SDK calls. */
 export function fakeSdk(opts: FakeSdkOptions = {}) {
   const calls: string[] = [];
   const data = fakeExtensionData();
@@ -202,7 +196,6 @@ export const SNAPSHOT: Snapshot = {
   forecast_teams: [],
 };
 
-/** The wasm bridge in memory. It calls `get_token` like the real one, and records what it got. */
 export function fakeBridge() {
   const seen: { settings: string[]; profiles: string[]; tokens: string[]; validated: string[] } = {
     settings: [],
@@ -212,14 +205,10 @@ export function fakeBridge() {
   };
   const bridge: WasmBridge = {
     list_presets: () => JSON.stringify([profile('Agile (preset)')]),
-    // Accepts any profile: the rule itself is tested in Rust (`Profile::validate`).
     validate_profile(profile_json: string) {
       seen.validated.push(profile_json);
     },
     check_history_request() {},
-    // The core's reading (serde defaults, `Profile::validate`) is tested in Rust and end to end:
-    // here a format-1 profile is upgraded, an absent optional field is null, declined fields are
-    // tidied, and anything without a name and a level list is no profile.
     read_stored_profile(profile_json: string) {
       const v = JSON.parse(profile_json) as Partial<Profile> | null;
       if (typeof v?.name !== 'string' || !Array.isArray(v.levels)) return 'null';
@@ -259,7 +248,6 @@ export function fakeBridge() {
       seen.tokens.push(await get_token());
       return '[]';
     },
-    // Fills nothing: the rule itself is tested in Rust (`profile_rules::fill_new_fields`).
     async fill_profile_fields() {
       return JSON.stringify({ profile: null, notice: null, fields: null });
     },
@@ -267,7 +255,6 @@ export function fakeBridge() {
   return { bridge, seen };
 }
 
-/** A `Storage`-like map, to see what the client writes. */
 export function memoryStorage() {
   const map = new Map<string, string>();
   return {

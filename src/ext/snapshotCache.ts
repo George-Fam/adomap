@@ -2,11 +2,8 @@ import type { HistorySnapshot } from '../api/generated/HistorySnapshot';
 import type { Snapshot } from '../api/generated/Snapshot';
 import { done, openDb, wrap } from './idb';
 
-/** A cached snapshot older than this is shown at once, then refreshed in the background. */
 export const CACHE_FRESH_SECS = 15 * 60;
-/** Keys kept; the least recently used is evicted first. */
 export const CACHE_MAX_KEYS = 5;
-/** Past history snapshots kept (all scopes); the least recently used is evicted first. */
 export const HISTORY_MAX_ENTRIES = 240;
 
 const DB_NAME = 'adomap.ext.cache';
@@ -15,47 +12,37 @@ const ENTRIES = 'entries';
 const META = 'meta';
 const HISTORY = 'history';
 
-/** What is kept per key: the snapshot and when it was fetched. Never a token or a header. */
+// Never store a token or auth header here.
 export interface CacheEntry {
   key: string;
-  /** Collection, project and team: entries of one scope but another profile are dropped together. */
   scope: string;
   snapshot: Snapshot;
-  /** Seconds since the epoch. */
   fetched_at: number;
-  /** Milliseconds since the epoch of the last read or write, for LRU eviction. */
   used_at: number;
 }
 
-/**
- * A past history snapshot (#150): its data never changes, so it has no age. Kept under the
- * scope (connection, project entry and profile, hashed), the iteration and the instant. Never a
- * token or a header.
- */
+// Past snapshots are immutable so they have no fetched_at expiry; never store tokens or headers.
 export interface HistoryEntry {
   key: string;
   scope: string;
   snapshot: HistorySnapshot;
-  /** Milliseconds since the epoch of the last read or write, for LRU eviction. */
   used_at: number;
 }
 
 export type CacheMeta = Pick<CacheEntry, 'key' | 'scope' | 'used_at'>;
 
-/** The storage under the cache: IndexedDB in the browser, a map in tests. */
 export interface CacheStorage {
   get(key: string): Promise<unknown>;
   put(entry: CacheEntry): Promise<void>;
   remove(keys: string[]): Promise<void>;
   list(): Promise<CacheMeta[]>;
-  /** The history entries for `keys` (absent ones are left out). */
   getHistory(keys: string[]): Promise<unknown[]>;
   putHistory(entries: HistoryEntry[]): Promise<void>;
   removeHistory(keys: string[]): Promise<void>;
   listHistory(): Promise<Pick<HistoryEntry, 'key' | 'used_at'>[]>;
 }
 
-/** FNV-1a, 32 bits, as hex: identifies a profile and overlay in a key without storing them. */
+// 32-bit FNV-1a hex digest.
 export function hashText(text: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
@@ -66,18 +53,12 @@ export function hashText(text: string): string {
 }
 
 export interface SnapshotCache {
-  /** The entry for `key`, marked as used; null when absent, corrupt or the storage fails. */
   read(key: string): Promise<CacheEntry | null>;
-  /** Saves the entry, drops the other keys of its scope, keeps the last `CACHE_MAX_KEYS`. */
   write(entry: Omit<CacheEntry, 'used_at'>): Promise<void>;
-  /** Drops every key of the scope. */
   dropScope(scope: string): Promise<void>;
 }
 
-/**
- * The snapshot cache over `storage`. Best effort: any failure is a miss or a no-op, with one
- * console warning per page load.
- */
+// Best effort: storage failures never throw, degrading to a miss or no-op with one warning per page load.
 export function createSnapshotCache(
   storage: CacheStorage,
   now: () => number,
@@ -144,19 +125,16 @@ export function createSnapshotCache(
   };
 }
 
-/** The scope as a key part: two 32-bit hashes (of the text and of its reverse), so a clash is unlikely. */
+// Concatenates forward and reversed 32-bit FNV-1a hashes to reduce collisions.
 export function hashScope(text: string): string {
   return hashText(text) + hashText([...text].reverse().join(''));
 }
 
 export interface HistoryCache {
-  /** The cached snapshots among `keys`, marked as used; empty when the storage fails. */
   read(keys: string[]): Promise<Map<string, HistorySnapshot>>;
-  /** Saves past snapshots, then keeps the last `HISTORY_MAX_ENTRIES`. */
   write(scope: string, snapshots: Map<string, HistorySnapshot>): Promise<void>;
 }
 
-/** The past history cache over `storage`. Best effort, like the snapshot cache. */
 export function createHistoryCache(storage: CacheStorage, now: () => number): HistoryCache {
   const guard = async <T>(fallback: T, fn: () => Promise<T>): Promise<T> => {
     try {
@@ -207,7 +185,6 @@ export function createHistoryCache(storage: CacheStorage, now: () => number): Hi
   };
 }
 
-/** An in-memory `CacheStorage` (tests). */
 export function memoryCacheStorage(): CacheStorage & {
   entries: Map<string, CacheEntry>;
   history: Map<string, HistoryEntry>;
@@ -228,10 +205,7 @@ export function memoryCacheStorage(): CacheStorage & {
   };
 }
 
-/**
- * The IndexedDB storage: `entries` holds the full entries, `meta` the small records the LRU
- * and scope rules read without loading the snapshots. Null when IndexedDB is missing.
- */
+// Separate meta store lets LRU and scope eviction run without deserialising full snapshots.
 export function indexedDbStorage(factory: IDBFactory | undefined = globalThis.indexedDB): CacheStorage | null {
   const db = openDb(factory, DB_NAME, DB_VERSION, (d) => {
     d.createObjectStore(ENTRIES, { keyPath: 'key' });
