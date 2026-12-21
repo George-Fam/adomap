@@ -1,9 +1,3 @@
-//! adomap: composition of the application. Layers: `domain` (pure), `services` (use cases),
-//! `infra` (Azure DevOps, keyring, files) and `commands` (thin Tauri handles).
-//!
-//! `domain` lives in `adomap-core` (shared with the web extension), `services` and `infra` in
-//! `adomap-app` (shared with `adomap-cli`). They are re-exported here, so `crate::domain`,
-//! `crate::services` and `crate::infra` keep their places below `commands`.
 pub mod commands;
 pub mod text_file;
 
@@ -20,13 +14,10 @@ use crate::infra::trace::{self, Tracer};
 use crate::services::app_service::AppService;
 use crate::services::ports::SettingsStore;
 
-/// The use cases wired to the real adapters (composition root).
 pub type App = AppService<AzureDevOpsSource, DefaultAuthFactory, KeyringSecretStore, FileStore>;
 
-/// The diagnose trace file of this session (managed state).
 pub struct TraceFile(pub std::path::PathBuf);
 
-/// Runs the application; returns when the window is closed.
 pub fn run() {
     tauri::Builder::default()
         .plugin(
@@ -41,8 +32,6 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let files = FileStore::new(data_dir.clone());
-            // The files of 0.3, once, after a backup. On failure they stay as they were, the app
-            // starts as on a first launch, and the page shows why.
             let warnings = match files.migrate() {
                 Ok(notes) => notes.unwrap_or_default(),
                 Err(e) => vec![format!(
@@ -53,7 +42,6 @@ pub fn run() {
             // At each launch, not only the one that migrated: the migrated project's process
             // may be learnt at a later one.
             let legacy = files.migrated_from_v1();
-            // Diagnose mode: `--diagnose`, or the saved setting, read when each transport is built.
             let cli_diagnose = std::env::args_os().skip(1).any(|a| a == "--diagnose");
             let saved = files.clone();
             let tracer = Tracer::new(&data_dir, move || {
@@ -120,11 +108,8 @@ pub fn run() {
         .expect("error while running the application");
 }
 
-/// Whether the saved size of the main window fits on at least one screen. True when none is saved.
-///
-/// The saved state can hold a size larger than every screen (seen on Wayland with screens at
-/// different scales: it grew on each launch). GTK then cannot allocate the window and the app
-/// aborts, so such a size is not restored and the size from tauri.conf.json is used instead.
+// On Wayland with mixed-scale screens, the saved window size can grow past every screen on
+// each launch, causing GTK to abort on allocation; fall back to tauri.conf.json when it does.
 fn saved_size_fits<R: Runtime>(app: &AppHandle<R>) -> bool {
     // The plugin's file: `{ "<label>": { "width": .., "height": .., .. } }`, physical pixels.
     let saved = || -> Option<(u64, u64)> {

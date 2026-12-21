@@ -1,25 +1,17 @@
-//! Saving an export (CSV, profile JSON) where the user chooses, through the native "Save as"
-//! dialog. The page gives a suggested name, a MIME type and the text; it never gives a path.
-//! These rules are checked here before the dialog opens.
+//! Validates page-supplied export inputs before the native save dialog opens; the page never supplies a path.
 
 use crate::domain::error::{AppError, ErrorCode};
 
-/// The largest text a save accepts, in bytes of UTF-8.
 pub const MAX_BYTES: usize = 20 * 1024 * 1024;
 
-/// The longest suggested file name, in bytes.
 const MAX_NAME_BYTES: usize = 255;
 
-/// A save the page asked for, checked: what the dialog offers and what is written.
 #[derive(Debug, PartialEq)]
 pub struct SaveRequest {
-    /// The suggested file name: one component, no directory.
     pub name: String,
-    /// The dialog's filter: its label and its extension.
     pub filter: (&'static str, &'static str),
 }
 
-/// The dialog filter of a MIME type the app exports. Any other type is refused.
 fn filter_for(mime: &str) -> Option<(&'static str, &'static str)> {
     let essence = mime.split(';').next().unwrap_or("").trim();
     match essence.to_ascii_lowercase().as_str() {
@@ -29,7 +21,6 @@ fn filter_for(mime: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Checks the page's arguments: a plain file name, a known MIME type, a text under the cap.
 pub fn check(name: &str, mime: &str, text: &str) -> Result<SaveRequest, AppError> {
     let invalid = |m: &str| AppError::new(ErrorCode::InvalidInput, m);
     if text.len() > MAX_BYTES {
@@ -52,7 +43,6 @@ pub fn check(name: &str, mime: &str, text: &str) -> Result<SaveRequest, AppError
     })
 }
 
-/// The name to show for a saved file: its last component, without the directory.
 pub fn shown_name(path: &std::path::Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
