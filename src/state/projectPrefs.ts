@@ -210,6 +210,10 @@ export function createProjectMemory(storage: KeyValueStorage | null = defaultSto
       stored = { ...stored, projects };
       save();
     },
+    /** Whether the one-time hint is due (`takeUpgradeHint` not called yet); reads only. */
+    hasUpgradeHint(): boolean {
+      return stored.hint === true;
+    },
     /** True once after an upgrade that kept a saved view, for the one-time hint; false after. */
     takeUpgradeHint(): boolean {
       if (!stored.hint) return false;

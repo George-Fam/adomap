@@ -56,7 +56,7 @@ body {
   gap: 0.15rem;
 }
 .ws-tabcap {
-  padding-left: 2px;
+  padding-left: 10px;
   color: var(--muted);
   font-size: var(--fs-caption);
   line-height: 1.2;
@@ -87,118 +87,39 @@ body {
   gap: 0.4rem 0.6rem;
   margin-left: auto;
 }
-/*
- * Wide, the level selects and filters sit inline, in the order Rows, Cards, search, Status, Ready
- * only, Priority, rows menu: the popover's boxes take no box of their own and its button is hidden.
- */
-.ws-fbox,
-.ws-fpop {
-  display: contents;
+.ws-controls .fui-Dropdown {
+  min-width: 8rem;
 }
-.ws-fbtn,
-.ws-fclear {
-  display: none;
-}
-.ws-fpop > * {
-  order: 4;
-}
-.ws-fpop > .ws-field:first-child {
-  order: 1;
-}
-.ws-fpop > .ws-field:nth-child(2) {
-  order: 2;
-  margin-left: 0.3rem;
-}
-.ws-controls > input[type='search'] {
-  order: 3;
-  margin-left: 0.3rem;
-}
-.ws-controls > .ws-menu {
-  order: 5;
-  margin-left: 0.3rem;
-}
-.ws-controls[hidden],
-.ws-field[hidden],
-.ws-totals[hidden],
-.ws-menu[hidden] {
-  display: none;
+.ws-search {
+  width: 12rem;
 }
 .ws-fbadge {
-  --chip: var(--accent);
+  margin-left: 2px;
 }
-/*
- * Narrow (the extension inside Azure DevOps, say): search stays, Rows, Cards and the filters go
- * into the Filters popover, under its button at the right end of the toolbar.
- */
-@container ws-toolbar (max-width: 900px) {
-  .ws-fbox {
-    position: relative;
-    display: block;
-    order: 6;
-  }
-  .ws-fpop > .ws-field:nth-child(2),
-  .ws-controls > input[type='search'],
-  .ws-controls > .ws-menu {
-    margin-left: 0;
-  }
-  .ws-fbtn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-  .ws-fpop {
-    position: absolute;
-    z-index: 20;
-    top: calc(100% + 4px);
-    right: 0;
-    display: none;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.5rem;
-    min-width: 16rem;
-    padding: 0.6rem;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--bg-alt);
-    box-shadow: 0 6px 18px rgb(0 0 0 / 25%);
-  }
-  .ws-fbox.is-open > .ws-fpop {
-    display: flex;
-  }
-  .ws-fpop > .ws-field {
-    justify-content: space-between;
-  }
-  .ws-fpop > .ws-field > select {
-    flex: 1;
-    max-width: 12rem;
-  }
-  .ws-fclear {
-    display: inline-flex;
-    align-self: flex-start;
-  }
-  /* The rows menu sits near the right end: it opens leftwards. */
-  .ws-menu-body {
-    right: 0;
-    left: auto;
-  }
+/* The Filters popover (narrow toolbar): the level selects and filters stacked. */
+.ws-fpop {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.5rem;
+  min-width: 16rem;
 }
-.ws-toolbar input[type='search'] {
-  width: 11rem;
+.ws-fpop > .ws-field {
+  justify-content: space-between;
+}
+.ws-fpop .ws-field .fui-Dropdown {
+  flex: none;
+  width: 12rem;
+  min-width: 0;
+}
+.ws-fpop > .fui-Dropdown {
+  min-width: 0;
+}
+.ws-fclear {
+  align-self: flex-start;
 }
 .ws-hint {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-  padding: 0.35rem 0.75rem;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
-}
-.ws-hint[hidden] {
-  display: none;
-}
-.ws-hint > span {
-  flex: 1 1 20rem;
+  margin: 4px 0.75rem;
 }
 .ws-field,
 .ws-check {
@@ -209,77 +130,9 @@ body {
 .ws-seg {
   display: inline-flex;
 }
-.ws-seg button {
-  border-radius: 0;
-}
-.ws-seg button + button {
-  margin-left: -1px;
-}
-.ws-seg button:first-child {
-  border-radius: var(--radius) 0 0 var(--radius);
-}
-.ws-seg button:last-child {
-  border-radius: 0 var(--radius) var(--radius) 0;
-}
-.ws-seg button[aria-selected='true'] {
-  position: relative;
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
-}
-.ws-seg button:focus-visible {
-  position: relative;
-  z-index: 1;
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.ws-menu {
-  position: relative;
-}
-.ws-menu > summary {
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: var(--control-h);
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-alt);
-  cursor: pointer;
-  list-style: none;
-}
-.ws-menu > summary::-webkit-details-marker {
-  display: none;
-}
-.ws-menu > summary::after {
-  content: '';
-  width: 12px;
-  height: 12px;
-  background: var(--chevron) center / 12px 12px no-repeat;
-}
 .ws-menu-body {
-  position: absolute;
-  z-index: 20;
-  top: calc(100% + 4px);
-  left: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  min-width: 18rem;
   max-height: 60vh;
   overflow: auto;
-  padding: 0.6rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-alt);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 25%);
-}
-.ws-menu-tools {
-  display: flex;
-  gap: 0.4rem;
-  margin-bottom: 0.2rem;
 }
 
 .ws-totals {
@@ -296,19 +149,8 @@ body {
   color: var(--muted);
   white-space: nowrap;
 }
-.ws-progress {
-  display: inline-block;
+.ws-totals .ws-progress {
   width: 5rem;
-  height: 0.4rem;
-  border-radius: var(--radius-sm);
-  background: var(--line);
-  overflow: hidden;
-}
-.ws-progress > i {
-  display: block;
-  width: var(--pct, 0%);
-  height: 100%;
-  background: var(--accent);
 }
 
 .ws-body {
