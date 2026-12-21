@@ -33,7 +33,7 @@ impl AzureDevOpsClient for AzureDevOpsSource {
         overlay: &ProjectOverlay,
         auth: &dyn Authenticator,
     ) -> Result<Snapshot, AppError> {
-        let transport = HttpTransport::new(target, auth)?.with_profile(profile);
+        let transport = HttpTransport::new(target, auth)?;
         fetch::fetch_teams(&transport, target, profile, overlay).await
     }
 
@@ -45,7 +45,7 @@ impl AzureDevOpsClient for AzureDevOpsSource {
         request: &HistoryRequest,
         auth: &dyn Authenticator,
     ) -> Result<HistoryResult, AppError> {
-        let transport = HttpTransport::new(target, auth)?.with_profile(profile);
+        let transport = HttpTransport::new(target, auth)?;
         history::fetch_history(&transport, target, profile, overlay, request, unix_now()).await
     }
 

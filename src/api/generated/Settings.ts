@@ -21,6 +21,6 @@ process_defaults: { [key in string]: string },
  */
 default_profile_id: string | null, theme: Theme, 
 /**
- * Write a redacted trace of every request and response (diagnose mode).
+ * Write a metadata-only trace of every request and response (diagnose mode).
  */
 diagnose: boolean, };
