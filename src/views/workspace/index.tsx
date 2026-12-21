@@ -64,7 +64,7 @@ import type { ContentView, ContentViewProps, ViewActions, ViewContext } from '..
 import { LegacyContent } from '../app/bridge';
 import { isDialogOpen } from '../app/dialogs';
 import { mapOptionsFor, viewContext } from '../context';
-import { renderAttention } from '../attention';
+import { AttentionView } from '../attention';
 import { renderBlockers } from '../blockers';
 import { renderMap } from '../map';
 import { renderOverview } from '../overview';
@@ -416,8 +416,6 @@ export function Workspace({
           return renderMap(host, c, mapState, actions);
         case 'blockers':
           return renderBlockers(host, full, actions);
-        case 'attention':
-          return renderAttention(host, c, actions);
         case 'sprint':
           return renderSprint(host, c, actions, recallRef.current());
       }
@@ -434,6 +432,8 @@ export function Workspace({
         return <TableView {...props} />;
       case 'rollup':
         return <RollupView {...props} />;
+      case 'attention':
+        return <AttentionView {...props} />;
       default:
         return <LegacyContent render={legacy} visible={visible} selected={selBox} />;
     }
