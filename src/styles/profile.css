@@ -121,3 +121,13 @@
     animation-timing-function: steps(1, end);
   }
 }
+/* The Profile dialog (Fluent). */
+.profile-dialog.fui-DialogSurface {
+  max-width: min(48rem, 96vw);
+}
+.profile-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacingVerticalS);
+  padding-bottom: var(--spacingVerticalM);
+}
