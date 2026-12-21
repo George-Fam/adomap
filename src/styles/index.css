@@ -166,6 +166,15 @@ body {
 .bar-actions {
   margin-left: auto;
 }
+.switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.bar .fui-Dropdown,
+.bar .fui-Combobox {
+  min-width: 11rem;
+}
 /* The refresh's progress bar, under the header; the space is kept so nothing moves. */
 .bar-progress {
   height: 2px;
