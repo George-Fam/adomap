@@ -1,5 +1,6 @@
 // Chart images: the Pace panel's own chart code (src/views/sprint/pace/), run without a browser.
-// linkedom gives it a `document` for the length of a render; the SVG it draws gets the app's CSS
+// A chart (`chart.image`) loads its data, then renders to a string (react-dom/server) that
+// linkedom parses for the layout below. The SVG gets the app's CSS
 // (src/styles/) inlined with the theme's colours, since resvg reads no CSS variable; resvg (in
 // WebAssembly, so no native binary) turns it into a PNG with the bundled Noto Sans as its only font.
 import { readFile } from 'node:fs/promises';
@@ -8,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initWasm, Resvg } from '@resvg/resvg-wasm';
 import { parseHTML } from 'linkedom';
+import { renderToStaticMarkup } from 'react-dom/server';
 import burndownCss from '../../src/styles/burndown.css?raw';
 import chartCss from '../../src/styles/chart.css?raw';
 import indexCss from '../../src/styles/index.css?raw';
@@ -344,7 +346,7 @@ function offsetX(el: Element, svg: Element): number {
  * in the container's padding: the SVG lets them overflow), from their estimated widths.
  */
 function overflow(host: Element): { left: number; right: number } {
-  const svg = host.querySelector('svg');
+  const svg = host.querySelector('svg.chart-svg');
   if (!svg) return { left: 0, right: 0 };
   const width = Number(svg.getAttribute('width') ?? 0);
   let left = 0;
@@ -423,7 +425,7 @@ function compose(
     }
     y += 6;
   }
-  const plot = host.querySelector('svg');
+  const plot = host.querySelector('svg.chart-svg');
   if (plot) {
     inline(plot, pal);
     const h = Number(plot.getAttribute('height') ?? 0);
@@ -486,7 +488,36 @@ export interface Png {
   height: number;
 }
 
-/** Draws each chart into the SVG of its image, in a linkedom document set as `document` for this call only. */
+/**
+ * A chart: its data loaded once, then rendered to a string for each width asked (no DOM, no
+ * waiting), parsed back into a tree the layout reads.
+ */
+async function drawChart(job: ChartJob, width: number, theme: Theme): Promise<Composed> {
+  const { document } = parseHTML('<!doctype html><html><body></body></html>');
+  const at = await job.chart.image?.({
+    ...job.ctx,
+    headless: { width: 0, workingOnly: job.workingOnly, overlays: job.overlays },
+  });
+  // Transition only: the charts not converted to React yet are drawn by `draw`.
+  if (!at) throw new Error(`${job.chart.id} is drawn by draw()`);
+  const host = (plot: number): Element => {
+    const el = document.createElement('div');
+    el.setAttribute('class', job.chart.hostClass ?? '');
+    el.innerHTML = renderToStaticMarkup(at(plot));
+    return el;
+  };
+  const full = width - 2 * PAD;
+  // Labels past the plot's edges (a long axis unit): render again narrower, moved right.
+  let drawn = host(full);
+  const over = overflow(drawn);
+  if (over.left + over.right > 0) drawn = host(full - over.left - over.right);
+  return compose(drawn, job.chart.title, job.subtitle, width, over.left, palette(theme));
+}
+
+/**
+ * Transition only, for the charts not converted to React yet: draws each chart into the SVG of
+ * its image, in a linkedom document set as `document` for this call only.
+ */
 async function draw(jobs: readonly ChartJob[], width: number, theme: Theme): Promise<Composed[]> {
   const { document } = parseHTML('<!doctype html><html><body></body></html>');
   const g = globalThis as { document?: unknown };
@@ -510,7 +541,7 @@ async function draw(jobs: readonly ChartJob[], width: number, theme: Theme): Pro
           },
           headless: { width: plot, workingOnly: job.workingOnly, overlays: job.overlays },
         };
-        const view = job.chart.render(host as unknown as HTMLElement, ctx);
+        const view = job.chart.render?.(host as unknown as HTMLElement, ctx) ?? { destroy: () => undefined };
         // Let the chart's `then` on its history answer run.
         await Promise.allSettled(pending);
         await new Promise((r) => setImmediate(r));
@@ -539,10 +570,16 @@ async function draw(jobs: readonly ChartJob[], width: number, theme: Theme): Pro
 let queue: Promise<unknown> = Promise.resolve();
 
 async function toSvgs(jobs: readonly RenderJob[], width: number, theme: Theme): Promise<Composed[]> {
-  const domJobs = jobs.filter((j): j is ChartJob => 'chart' in j);
-  const domSvgs = domJobs.length > 0 ? await draw(domJobs, width, theme) : [];
-  let i = 0;
-  return jobs.map((j) => ('svg' in j ? j.svg(width, theme) : (domSvgs[i++] as Composed)));
+  const out: Composed[] = [];
+  for (const j of jobs)
+    out.push(
+      'svg' in j
+        ? j.svg(width, theme)
+        : j.chart.image
+          ? await drawChart(j, width, theme)
+          : ((await draw([j], width, theme))[0] as Composed),
+    );
+  return out;
 }
 
 /** PNG images of the charts, `width` px wide (clamped to WIDTH), in `theme`. One render at a time. */

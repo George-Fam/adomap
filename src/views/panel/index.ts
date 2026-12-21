@@ -47,7 +47,7 @@ function forecastSection(item: WorkItem, ctx: ViewContext, actions: ViewActions)
     'Show forecast',
     () => {
       show.remove();
-      forecast = forecastChart(itemScope(item)).render(body, paceContextOf(ctx, actions));
+      forecast = forecastChart(itemScope(item)).render?.(body, paceContextOf(ctx, actions)) ?? null;
     },
     'panel-open',
   );

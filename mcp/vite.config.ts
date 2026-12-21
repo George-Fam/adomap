@@ -70,7 +70,8 @@ function licenses(): Plugin {
 export default defineConfig({
   root: here,
   clearScreen: false,
-  define: { __VERSION__: JSON.stringify(pkg.version) },
+  // React's production build: the development one is larger and slower.
+  define: { __VERSION__: JSON.stringify(pkg.version), 'process.env.NODE_ENV': JSON.stringify('production') },
   plugins: [licenses()],
   ssr: { noExternal: true, target: 'node' },
   build: {

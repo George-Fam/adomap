@@ -1,3 +1,4 @@
+import type { ComponentType, ReactElement } from 'react';
 import type { AppError } from '../../../api/generated/AppError';
 import type { HistoryRequest } from '../../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../../api/generated/HistoryResult';
@@ -104,6 +105,18 @@ export interface PaceChart {
    * (it says so once, above the charts).
    */
   points?: boolean;
-  /** Draws into `container` (empty, owned by the chart until `destroy`). May load history first. */
-  render(container: HTMLElement, ctx: PaceContext): PaceChartView;
+  /** The chart, drawn by the Pace panel. May load history first. */
+  View?: ComponentType<{ ctx: PaceContext }>;
+  /**
+   * Loads what the chart needs (`ctx.headless` set), then gives its tree for an outer width in px,
+   * rendered synchronously to a string (the MCP server's images).
+   */
+  image?(ctx: PaceContext): Promise<(width: number) => ReactElement>;
+  /** The class of the chart's container (`burndown`), for the image's CSS too. */
+  hostClass?: string;
+  /**
+   * Transition only, for the charts not converted to React yet: draws into `container` (empty,
+   * owned by the chart until `destroy`). May load history first.
+   */
+  render?(container: HTMLElement, ctx: PaceContext): PaceChartView;
 }
