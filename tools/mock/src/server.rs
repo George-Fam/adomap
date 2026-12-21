@@ -210,6 +210,8 @@ struct Item {
     tags: Vec<String>,
     #[serde(default)]
     points: Option<f64>,
+    #[serde(default, rename = "remainingWork")]
+    remaining_work: Option<f64>,
     #[serde(default)]
     priority: Option<i64>,
     #[serde(default)]
@@ -245,6 +247,7 @@ struct Dependency {
 const AREA_PATH: &str = "System.AreaPath";
 const ITERATION_PATH: &str = "System.IterationPath";
 const STORY_POINTS: &str = "Microsoft.VSTS.Scheduling.StoryPoints";
+const REMAINING_WORK: &str = "Microsoft.VSTS.Scheduling.RemainingWork";
 const PRIORITY: &str = "Microsoft.VSTS.Common.Priority";
 const BLOCKED_REASON: &str = "Custom.BlockingReason";
 const EXTERNAL_OWNER: &str = "Custom.ExternalOwner";
@@ -980,6 +983,7 @@ impl Shared {
         let mut v = ItemValues {
             state: it.state.clone(),
             points: it.points,
+            remaining_work: it.remaining_work,
             iteration: it.iteration.clone(),
             parent: self.parents[idx],
             blocked_reason: it.blocked_reason.clone(),
@@ -1009,6 +1013,7 @@ impl Shared {
                 match key.as_str() {
                     "state" => v.state = text(x).unwrap_or_default(),
                     "points" => v.points = x.as_f64(),
+                    "remainingWork" => v.remaining_work = x.as_f64(),
                     "iteration" => v.iteration = text(x).unwrap_or_default(),
                     "parent" => v.parent = x.as_str().and_then(|k| self.ids.get(k).copied()),
                     "blockedReason" => v.blocked_reason = text(x),
@@ -1051,6 +1056,7 @@ impl Shared {
 struct ItemValues {
     state: String,
     points: Option<f64>,
+    remaining_work: Option<f64>,
     iteration: String,
     parent: Option<u32>,
     blocked_reason: Option<String>,
@@ -1529,6 +1535,9 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
         }
         if let Some(p) = v.points {
             f.insert(STORY_POINTS.into(), json!(p));
+        }
+        if let Some(w) = v.remaining_work {
+            f.insert(REMAINING_WORK.into(), json!(w));
         }
         // Absent values are left out, as the server leaves out empty fields.
         for (name, value) in [
