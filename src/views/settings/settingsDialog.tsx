@@ -242,7 +242,7 @@ function SettingsView({ store, opts, dlg, connection, cur, tokenHint }: Props) {
       : base;
     return {
       settings: { ...edited, theme: f.theme, diagnose: f.diagnose },
-      token: token.current?.value ?? '',
+      token: f.auth === 'pat' ? (token.current?.value ?? '') : '',
     };
   }
 
