@@ -1,7 +1,3 @@
-/**
- * The full burndown and forecast's numbers (Pace panel): the remaining points of the backlog at
- * each sprint start and now, from the history, and a Monte Carlo forecast over past velocities.
- */
 import type { HistoryItem } from '../../api/generated/HistoryItem';
 import type { StateCategory } from '../../api/generated/StateCategory';
 import type { HistoryResult } from '../../api/generated/HistoryResult';
@@ -23,19 +19,13 @@ import { MONTHS } from './burndown';
 import { teamInput } from './teamPace';
 import { sprintSummaries } from './velocity';
 
-/** How many finished sprints the burndown goes back, and the forecast draws from. */
 const LAST = 8;
-/** Fewer finished sprints than this: no chart, a note. */
 export const MIN_SPRINTS = 3;
 export const RUNS = 2000;
-/** Any fixed seed: the same data gives the same forecast, in screenshots and tests. */
+// Fixed seed so the same data gives deterministic forecasts in screenshots and tests.
 export const SEED = 98;
 
-/**
- * The seed of `team`'s simulation: `SEED` plus a small FNV-1a hash of its name (trimmed, lower
- * case), `SEED` without a team. A team's dates then agree between its own scope and the whole
- * project, while the teams of a whole-project forecast stay independent.
- */
+// Hash the team name (FNV-1a) so a team's forecast matches between its own scope and whole-project mode while staying independent of other teams.
 export function teamSeed(team: string | undefined): number {
   const name = team?.trim().toLowerCase() ?? '';
   if (name === '') return SEED;
@@ -46,71 +36,50 @@ export function teamSeed(team: string | undefined): number {
   }
   return SEED + (h % 1000);
 }
-/** A run stops after this many sprints. */
 const MAX_SPRINTS = 100;
 
-/** A point of the burndown: a sprint start (or the end of the last one), or now. */
 export interface Boundary {
   label: string;
   at: number;
-  /** Canonical instant, as the history answer names it. */
   instant: string;
-  /** The sprint this boundary opens (an index into the columns), if any. */
   sprint: number | null;
 }
 
 export interface ForecastPlan {
   boundaries: Boundary[];
-  /** Finished sprints' velocities, last `LAST`, in column order. The default team's with `teams`. */
   sample: Velocity[];
-  /** The whole project at each team's own pace (`PaceInput.teams`); absent otherwise. */
   teams?: TeamsPlan;
 }
 
-/** One team's part of a whole-project forecast. */
 export interface TeamPlan {
   team: string;
-  /** The Sprint view's input as the team sees it: its sprints, its cards. */
   input: PaceInput;
   sample: Velocity[];
 }
 
 export interface TeamsPlan {
-  /** The default team first, then each other team that owns a card and can be forecast. */
   parts: TeamPlan[];
-  /** The team an item counts for: its owner, or the default team when its owner cannot be forecast. */
   owner: (id: number) => string;
-  /** Teams that own cards but cannot be forecast (too few sprints, no velocity), and why. */
   moved: { team: string; why: string }[];
-  /** The owner before `moved`: for the notes about the moved teams. */
   ownerBefore: (id: number) => string;
 }
 
-/** `YYYY-MM-DDTHH:MM:SSZ`, the form the history answer uses. */
+// History answers use whole-second UTC timestamps without fractional seconds.
 function canonical(ms: number): string {
   return new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
 }
 
-/** `5 Jun`, with the year when it is not the year of `ref`. */
 export function day(ms: number, ref: number): string {
   const d = new Date(ms);
   const y = d.getFullYear() === new Date(ref).getFullYear() ? '' : ` ${d.getFullYear()}`;
   return `${d.getDate()} ${MONTHS[d.getMonth()] ?? ''}${y}`;
 }
 
-/** The last day of a sprint whose first instant after it is `end`. */
 export function lastDay(end: number): number {
   const d = new Date(end);
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1).getTime();
 }
 
-/**
- * Velocities of the finished sprints and the instants to fetch, from the Sprint view's model. With
- * the whole project's teams (`input.teams`), each team's own sprints and cards (`teamInput`): the
- * boundaries and `sample` are the default team's, and `teams` holds every team's part. A team with
- * fewer than `MIN_SPRINTS` finished sprints, or no velocity, cannot be forecast: its cards count for
- * the default team.
- */
 export function forecastPlan(input: PaceInput): ForecastPlan {
   const ft = input.teams;
   if (!ft) return basePlan(input);
@@ -146,7 +115,6 @@ export function forecastPlan(input: PaceInput): ForecastPlan {
   });
   const first = parts[0];
   const base = first ? basePlan(first.input) : basePlan(input);
-  // The boundaries are the default team's sprint starts: their `sprint` back to the project's columns.
   const at = columnIndex(input.model.columns);
   const cols = first?.input.model.columns ?? input.model.columns;
   const boundaries = base.boundaries.map((b) =>
@@ -157,7 +125,6 @@ export function forecastPlan(input: PaceInput): ForecastPlan {
 
 function basePlan(input: PaceInput): ForecastPlan {
   const { model, asOf } = input;
-  // The cards the Sprint view's filters show, as the velocity chart counts them.
   const perSprint = sprintSummaries(input);
   const sample = velocities(model.columns, perSprint, asOf, input.sprint, true)
     .filter((v) => columnStart(model.columns[v.index] ?? { start: null }) !== null)
@@ -175,14 +142,13 @@ function basePlan(input: PaceInput): ForecastPlan {
   const last = sample.at(-1);
   if (curCol) add(`Start of ${curCol.name}`, columnStart(curCol), cur);
   else if (last) add(`End of ${last.name}`, columnEnd(model.columns[last.index] ?? { finish: null }), null);
-  // "Now" only when it is not the boundary just added (a few minutes after a sprint start).
+  // Skip "Now" when it is within an hour of the previous sprint-start boundary.
   const prev = boundaries.at(-1);
   if (!prev || now - prev.at > 3_600_000)
     boundaries.push({ label: 'Now', at: now, instant: canonical(now), sprint: null });
   return { boundaries, sample };
 }
 
-/** Why there is no forecast before any history is loaded, or null. */
 export function forecastPrecheck(input: PaceInput, plan: ForecastPlan): string | null {
   if (!input.usePoints) return 'The full burndown needs story points; this profile has no points field.';
   const n = plan.sample.length;
@@ -198,51 +164,30 @@ export interface Forecast {
   future: FutureSprint[];
   lengthDays: number;
   sample: Velocity[];
-  /** From the history answer, shown under the sentence. */
   warnings: string[];
-  /** Whether the Sprint view's filters hide cards: the numbers are theirs. */
   filtered: boolean;
-  /** Set when the forecast is for one work item's descendants, not the whole backlog. */
   item?: ItemScope;
-  /**
-   * Edge cases and caveats, in reading order: an item's, and each team's part of a whole-project
-   * forecast. Empty for a team's whole backlog.
-   */
   notes: string[];
-  /**
-   * The whole project at each team's own pace: `future` holds every team's sprint ends, named after
-   * the sprints ending then, and the outcomes are dates (team sprint names differ).
-   */
   byDate?: boolean;
-  /** Each contributing team's part, with `byDate`. */
   teams?: TeamForecast[];
-  /** With `byDate`: the team whose sprint starts the burndown's points are (the default team). */
   sprintsOf?: string;
 }
 
-/** One team's part of a whole-project forecast. */
 export interface TeamForecast {
   team: string;
-  /** Its open points now. */
   left: number;
   sim: Simulation | null;
-  /** Its own forecast sprints. */
   future: FutureSprint[];
-  /** How many finished sprints its velocities come from. */
   sample: number;
 }
 
-/** The work item an item forecast is about. */
 export interface ItemScope {
   id: number;
-  /** `Epic #48 Self-service onboarding`: type, id and title. */
   label: string;
-  /** Its state now, and the category of it: a done item is not forecast. */
   state: string;
   category: StateCategory;
 }
 
-/** The ids of `id` and everything below it in `items`, by their `parent` (cycle-safe). */
 export function subtree(items: readonly HistoryItem[], id: number): Set<number> {
   const kids = new Map<number, number[]>();
   for (const it of items) {
@@ -263,15 +208,10 @@ export function subtree(items: readonly HistoryItem[], id: number): Set<number> 
   return seen;
 }
 
-/** Whether the Sprint view's filters hide any card of the workspace. */
 function isFiltered(input: PaceInput): boolean {
   return input.model.groups.some((g) => g.cells.some((cell) => cell.some((it) => !input.visible(it.id))));
 }
 
-/**
- * Remaining points at each boundary: open (not completed, not removed) items at the card level,
- * those the Sprint view's filters show.
- */
 function remainingAt(
   input: PaceInput,
   result: HistoryResult,
@@ -284,7 +224,6 @@ function remainingAt(
   );
 }
 
-/** `remainingAt`, split by `key` of each item (its team). */
 function remainingBy(
   input: PaceInput,
   result: HistoryResult,
@@ -300,7 +239,6 @@ function remainingBy(
     const snap = byInstant.get(b.instant);
     if (!snap) continue;
     const by = new Map<string, number>();
-    // One item: only it and what is below it at that instant (as the structure was then).
     const scope = item ? subtree(snap.items, item.id) : null;
     for (const it of snap.items) {
       if (scope && !scope.has(it.id)) continue;
@@ -316,10 +254,7 @@ function remainingBy(
   return pointed ? out : null;
 }
 
-/**
- * The note when the backlog has no past history (a new project): every boundary before the last one
- * answered holds no item, and the last one does. The burndown would rise from 0 to the current total.
- */
+// Detect a new project with no past history; otherwise the burndown would falsely rise from 0 to the current total.
 function noPastHistory(result: HistoryResult, boundaries: Boundary[]): string | null {
   const byInstant = new Map(result.snapshots.map((snap) => [snap.instant, snap]));
   const reached = boundaries.flatMap((b) => {
@@ -331,7 +266,6 @@ function noPastHistory(result: HistoryResult, boundaries: Boundary[]): string | 
   return `No history before ${day(last.b.at, last.b.at)}: the forecast needs past sprints.`;
 }
 
-/** The burndown and the forecast from the history answer to `plan`'s boundaries, or why there is none. */
 export function forecastFrom(input: PaceInput, plan: ForecastPlan, result: HistoryResult): Forecast | { note: string } {
   const missing = noPastHistory(result, plan.boundaries);
   if (missing) return { note: missing };
@@ -371,11 +305,6 @@ function simulated(
   };
 }
 
-/**
- * The whole project at each team's own pace: each team's open points now (by `owner`, the items as
- * they are now) drawn from its own velocities over its own sprints, the runs combined (`combine`):
- * a run is done when its last team is. The burndown (`points`) stays the whole backlog's.
- */
 function teamsSimulated(
   input: PaceInput,
   plan: ForecastPlan,
@@ -421,7 +350,7 @@ function teamsSimulated(
     future: p.future,
     sample: p.sample,
   }));
-  // One team: the sentence says it all.
+  // Skip per-team notes when only one team remains; the main sentence already covers it.
   const notes = breakdown.length > 1 ? breakdown.map((t) => teamNote(t, now)) : [];
   const fallback = teams.parts[0]?.team ?? '';
   for (const m of teams.moved) {
@@ -448,7 +377,6 @@ function teamsSimulated(
   };
 }
 
-/** `Atlas Platform: 34 pts at the pace of its last 6 sprints, 50% likely done by Platform 9 (ends 5 Jun), ...`. */
 function teamNote(t: TeamForecast, now: number): string {
   const head = `${t.team}: ${formatNumber(t.left)} pts`;
   if (!t.sim) return `${head}, no forecast: no points done in its last ${t.sample} sprints.`;
@@ -460,35 +388,20 @@ function teamNote(t: TeamForecast, now: number): string {
   return `${head} at the pace of its last ${t.sample} sprints, 50% likely done by ${at(t.sim.done50)}, 85% by ${at(t.sim.done85)}.`;
 }
 
-/** What a velocity attributed to one item means; always the first note of an item forecast. */
 export const ATTRIBUTION_NOTE =
   "Assumes the team's whole velocity goes to this item. Other work in the same sprints competes for it, " +
   'so read the dates as the earliest realistic ones.';
 
-/** `ATTRIBUTION_NOTE` for the whole project at each team's own pace. */
 export const TEAMS_ATTRIBUTION_NOTE =
   "Assumes each team's whole velocity goes to this item. Other work in the same sprints competes for it, " +
   'so read the dates as the earliest realistic ones.';
 
-/**
- * The forecast of one work item (an epic, a feature): the same simulation over the same velocities,
- * for the open (not completed, not removed) card-level items with points among its descendants (or the
- * item itself when it is a card). Velocity is the team's whole velocity, not the item's share: the simple
- * default, and a best case (see `ATTRIBUTION_NOTE`). The remaining points at the past boundaries
- * (the item's own burndown) come from the same history snapshots, by their parent links then.
- *
- * Edge cases come back in `notes`: the item is done, or so little is left that it is done within the
- * first sprint. A `{ note }` when there is no answer at all: no past history (`noPastHistory`), or no
- * points were ever under it. For a named team the velocity is that team's. For the whole project with
- * its teams (`input.teams`), each team's part of the item at its own pace (`teamsSimulated`).
- */
 export function forecastItem(
   input: PaceInput,
   plan: ForecastPlan,
   result: HistoryResult,
   item: ItemScope,
 ): Forecast | { note: string } {
-  // As the backlog forecast: without past history the item's burndown would rise from 0.
   const missing = noPastHistory(result, plan.boundaries);
   if (missing) return { note: missing };
   const points = remainingAt(input, result, plan.boundaries, item);
@@ -515,24 +428,20 @@ export function forecastItem(
   return d;
 }
 
-/** The as-of time of the forecast and what is left then. */
 export function forecastNow(d: Forecast): { now: number; left: number } {
   const p = d.points.at(-1);
   return { now: p?.b.at ?? 0, left: p?.remaining ?? 0 };
 }
 
-/** The first instant after forecast sprint `k` (1 is the first); `now` for 0. */
 export function forecastEnd(d: Forecast, k: number): number {
   const { now } = forecastNow(d);
   return k === 0 ? now : (d.future[k - 1]?.end ?? now);
 }
 
-/** Whether the outcomes are dates: several teams' sprints (`byDate`); one team's keep their names. */
 function datesOnly(d: Forecast): boolean {
   return d.byDate === true && (d.teams?.length ?? 0) > 1;
 }
 
-/** "Sprint 9 (ends 5 Jun)" for forecast sprint `k`; "5 Jun" by date (`datesOnly`). */
 export function forecastOutcome(d: Forecast, k: number | null): string {
   if (k === null) return datesOnly(d) ? 'not within the next 100 sprints of each team' : 'not within 100 sprints';
   const f = d.future[k - 1];
@@ -541,14 +450,12 @@ export function forecastOutcome(d: Forecast, k: number | null): string {
   return datesOnly(d) ? date : `${f.name} (ends ${date})`;
 }
 
-/** The short name of forecast step `k`: the sprint's name, or its last day by date (`datesOnly`). */
 export function forecastStepName(d: Forecast, k: number): string {
   const f = d.future[k - 1];
   if (!f) return '';
   return datesOnly(d) ? day(lastDay(f.end), forecastNow(d).now) : f.name;
 }
 
-/** The one-line answer under the chart. */
 export function forecastSentence(d: Forecast): string {
   const text = wholeSentence(d);
   if (!d.item) return text;

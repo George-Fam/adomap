@@ -1,60 +1,37 @@
-/**
- * Scope change on the sprint burndown (Pace panel, #104): the sprint's total story points at each
- * point of the burndown's axis, and what changed it since the point before. No DOM.
- *
- * The total counts every card of the sprint that `counts` keeps (`countsIn`: the card level, the filters), completed or not, removed cards
- * left out (as the burndown and the cumulative flow do). It moves for three reasons, kept apart:
- * - added: a card joined the sprint (moved in, or created in it), with the points it has then;
- * - removed: a card left it (moved out of the sprint, or set to a removed state), with the points it
- *   had before;
- * - re-estimated: a card in the sprint at both points whose points changed, by the difference (a
- *   card estimated down is not "removed": its work is still in the sprint).
- * So `total(x) = total(x - 1) + added - removed + reestimated`.
- */
 import type { HistoryItem } from '../../api/generated/HistoryItem';
 import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
 import { canonical, type BurndownPoint, type Counts } from './burndown';
 
-/** A card that changed the scope. */
 export interface ScopeCard {
   id: number;
   title: string;
-  /** Added: its points then; removed: its points before; re-estimated: the change (+ or −). */
   points: number;
-  /** Removed only: it left the sprint (`moved`), or went to a removed state (`removed`). */
   why?: 'moved' | 'removed';
 }
 
-/** The scope at a point of the burndown (same `x`). */
 export interface ScopePoint {
   x: number;
-  /** Total story points of the sprint's cards; null while the point is not reached. */
   total: number | null;
-  /** Since the point before; empty at the start and while either point is not reached. */
   added: ScopeCard[];
   removed: ScopeCard[];
   reestimated: ScopeCard[];
 }
 
-/** Points added and removed (both positive), and re-estimated (signed), at a point. */
 export function scopeSums(p: ScopePoint): { added: number; removed: number; reestimated: number } {
   const sum = (list: readonly ScopeCard[]): number => list.reduce((a, c) => a + c.points, 0);
   return { added: sum(p.added), removed: sum(p.removed), reestimated: sum(p.reestimated) };
 }
 
-/** Whether the scope changed at a point: points added, removed or re-estimated. */
 export function scopeChanged(p: ScopePoint): boolean {
   return p.added.length > 0 || p.removed.length > 0 || p.reestimated.length > 0;
 }
 
-/** The cards a snapshot counts in the scope: kept by `counts`, not removed. */
 function counted(snap: HistorySnapshot, counts: Counts): Map<number, HistoryItem> {
   const out = new Map<number, HistoryItem>();
   for (const it of snap.items) if (it.state_category !== 'removed' && counts(it)) out.set(it.id, it);
   return out;
 }
 
-/** What changed the scope from `prev` to `now`. Cards without points (0 before and after) change nothing. */
 export function scopeChanges(
   prev: HistorySnapshot,
   now: HistorySnapshot,
@@ -83,10 +60,7 @@ export function scopeChanges(
   return { added, removed, reestimated };
 }
 
-/**
- * The scope at each of the burndown's `points` (from `burndownSeries` on the same snapshots): the
- * point of the day still running ("so far") shows the snapshot as of now, as the burndown does.
- */
+// Match burndownSeries: use nowInstant for the running ("so far") day.
 export function scopeSeries(
   plan: { bounds: readonly Date[]; nowInstant: string },
   snaps: readonly HistorySnapshot[],
@@ -109,7 +83,6 @@ export function scopeSeries(
   });
 }
 
-/** What changed the scope over `points`, summed: points added, removed and re-estimated (signed). */
 export function scopeTotals(points: readonly ScopePoint[]): { added: number; removed: number; reestimated: number } {
   const out = { added: 0, removed: 0, reestimated: 0 };
   for (const p of points) {
@@ -124,7 +97,6 @@ export function scopeTotals(points: readonly ScopePoint[]): { added: number; rem
 const one = (n: number): string => String(Math.round(n * 10) / 10);
 const signed = (n: number): string => (n > 0 ? `+${one(n)}` : n < 0 ? `−${one(-n)}` : '±0');
 
-/** A change as text: "+5 added, −2 removed, re-estimated −3", leaving out what is 0; "no change" for none. */
 export function scopeChangeText(d: { added: number; removed: number; reestimated: number }): string {
   const parts = [
     ...(d.added !== 0 ? [`+${one(d.added)} added`] : []),
@@ -134,13 +106,8 @@ export function scopeChangeText(d: { added: number; removed: number; reestimated
   return parts.length > 0 ? parts.join(', ') : 'no change';
 }
 
-/** A signed number of points, with a true minus sign ("+2", "−3"). */
 export const signedPoints = signed;
 
-/**
- * The scope in one sentence, from the start to the last reached point; null before it is reached.
- * "Scope: 14 pts at the start, 15 at the last point (+5 added, −2 removed, re-estimated −2)."
- */
 export function scopeSentence(points: readonly ScopePoint[]): string | null {
   const reached = points.filter((p) => p.total !== null);
   const first = reached[0];

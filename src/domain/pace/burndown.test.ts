@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { idealLine, type BurndownPoint } from './burndown';
 
-/** A burndown point `x` of 4 with `left` open points (null: not reached); the ideal share falls evenly. */
 const pt = (x: number, left: number | null): BurndownPoint => ({
   x,
   boundary: x,

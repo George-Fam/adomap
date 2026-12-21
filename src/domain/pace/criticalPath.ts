@@ -1,7 +1,3 @@
-/**
- * The critical path chart's numbers (Pace panel): the longest open dependency chain of a sprint,
- * how long it takes in sequence, and whether it fits in the days left.
- */
 import type { TeamCalendar } from '../../api/generated/TeamCalendar';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { workingDaysBetween } from '../calendar';
@@ -13,7 +9,6 @@ import type { PaceInput } from './input';
 import { formatNumber, plural } from './stats';
 import { sprintSummaries } from './velocity';
 
-/** At or below this share of the capacity the chain is on track; above it, at risk; above 1, late. */
 const SLACK = 0.8;
 
 export type Verdict = 'on-track' | 'at-risk' | 'late';
@@ -24,18 +19,12 @@ interface Best {
   next: number | null;
 }
 
-/**
- * The chain with the most remaining points among `items` (ties: more items), following the
- * workspace's dependency links (`after`: successors by id). Links to items not in `items` do not
- * count. Items on a cycle are walked once. The chain comes in dependency order.
- */
 export function longestChain(items: readonly WorkItem[], after: ReadonlyMap<number, readonly number[]>): WorkItem[] {
   const byId = new Map(items.map((it) => [it.id, it]));
   const best = new Map<number, Best>();
   const visiting = new Set<number>();
   const better = (a: Best, b: Best | undefined): boolean =>
     !b || a.points > b.points || (a.points === b.points && a.length > b.length);
-  /** Best chain starting at `id`. */
   function from(id: number): Best {
     const known = best.get(id);
     if (known) return known;
@@ -65,12 +54,6 @@ export function longestChain(items: readonly WorkItem[], after: ReadonlyMap<numb
   return out;
 }
 
-/**
- * Days each item of an ordered chain takes, one after the other: the team's median cycle time
- * (at least 1 day) for an open item, and for an item in progress what is left of it (the median
- * minus the days since it was activated, at least 1 day). `now`: the as-of time in ms. With a team
- * calendar the median and the days since are in working days (as `medianCycleTime` gives them).
- */
 export function sequentialDays(
   chain: readonly WorkItem[],
   median: number,
@@ -89,41 +72,26 @@ export function sequentialDays(
 }
 
 export interface CriticalPath {
-  /** The open items of the chain, in dependency order. */
   chain: WorkItem[];
-  /** Their story points. */
   points: number;
-  /** Estimated in days (the median cycle time), else in points (the pace). */
   inDays: boolean;
-  /** `working day` with a team calendar, else `day`. */
   day: string;
-  /** The axis unit: `working days`, `days` or `pts`. */
   unit: string;
-  /** Days per item when `inDays`, else empty. */
   estimate: number[];
-  /** Each item's size on the axis: its days, or its points. */
   sizes: number[];
   total: number;
-  /** Days of the sprint, and days left at the as-of time. */
   length: number;
   left: number;
-  /** The days left, or the points the team usually finishes in them. */
   capacity: number;
-  /** Points per day (pace only). */
   perDay: number;
-  /** Finished sprints the pace averages (pace only). */
   sprintsUsed: number;
   median: { days: number; n: number } | null;
   verdict: Verdict;
-  /** `On track`, `At risk`, `Late`. */
   label: string;
-  /** Why, as a phrase after the label. */
   reason: string;
-  /** Items of the chain past their target date. */
   late: Set<number>;
 }
 
-/** The longest open chain of `input.sprint` against the days left, or why there is none. */
 export function criticalPath(input: PaceInput): CriticalPath | { note: string } {
   if (!input.usePoints) return { note: 'Critical path needs story points; this profile has no points field.' };
   const { model, asOf, calendar } = input;
@@ -146,7 +114,6 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
   const start = col ? columnStart(col) : null;
   const end = col ? columnEnd(col) : null;
   const now = time(asOf);
-  // With the team's working days, only those count, as the estimates are in days of work.
   const days = (from: number, to: number): number =>
     calendar ? workingDaysBetween(calendar, from, to) : calendarDays(from, to);
   const day = cycleUnit(calendar);
@@ -164,8 +131,7 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
     };
   }
 
-  // Sequential estimate: the chain is done in order, so each item takes the team's median
-  // cycle time. Without cycle times (date fields, finished items), the team's points per day.
+  // Fall back from median cycle time to points-per-day pace when cycle times are unavailable.
   const median = medianCycleTime(input);
   const inDays = median !== null;
   const unit = inDays ? `${day}s` : 'pts';
@@ -176,7 +142,6 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
   let capacity = left;
   let sprintsUsed = 0;
   if (!inDays) {
-    // Pace: the mean of up to 3 finished sprints before this one, spread over this sprint's days.
     const before = velocities(model.columns, sprintSummaries(input), asOf, input.sprint, true)
       .filter((v) => v.index < input.sprint)
       .map((v) => v.value);

@@ -10,7 +10,6 @@ vi.stubEnv('TZ', 'UTC');
 
 const profile = { blocked_states: [] } as unknown as Profile;
 const DAY = 86_400_000;
-// Thursday 1 Jan 2026 to Tuesday 6 Jan: Thu, Fri, Sat, Sun, Mon, Tue.
 const first = Date.parse('2026-01-01T00:00:00Z');
 const bounds = Array.from({ length: 7 }, (_, k) => new Date(first + k * DAY));
 const canonical = (t: Date): string => `${t.toISOString().slice(0, 19)}Z`;
@@ -25,11 +24,6 @@ const story = (id: number, points: number | null, category: 'proposed' | 'comple
   parent: null,
   blocked_flag: false,
 });
-/**
- * The sprint at the end of day `k` (0: its start). Story 1 (3 pts) done on Fri; 2 (5 pts) added Sat;
- * 3 (8 pts) re-estimated to 5 on Mon; 4 (2 pts) moved out on Mon; 5 (1 pt) removed on Tue; 6 added
- * without points on Fri, estimated 2 on Tue.
- */
 function at(k: number): HistoryItem[] {
   const out = [story(1, 3, k >= 2 ? 'completed' : 'proposed'), story(3, k >= 5 ? 5 : 8, 'proposed')];
   if (k < 5) out.push(story(4, 2, 'proposed'));
@@ -46,7 +40,6 @@ const snap = (instant: string, k: number): HistorySnapshot => ({
   dependencies: [],
 });
 const calendar = { working_days: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'], days_off: [] } as never;
-// As of Tuesday noon: Tuesday is so far, as of now.
 const nowMs = first + 5.5 * DAY;
 const nowInstant = canonical(new Date(nowMs));
 const snaps = [...bounds.slice(0, 6).map((b, k) => snap(canonical(b), k)), snap(nowInstant, 6)];
@@ -63,7 +56,6 @@ describe('scopeSeries', () => {
     expect(s.map((p) => [p.x, scopeSums(p), scopeChanged(p)])).toEqual([
       [0, { added: 0, removed: 0, reestimated: 0 }, false],
       [1, { added: 0, removed: 0, reestimated: 0 }, false],
-      // Story 6 joined without points: no scope change.
       [2, { added: 0, removed: 0, reestimated: 0 }, false],
       [3, { added: 5, removed: 0, reestimated: 0 }, true],
       [4, { added: 0, removed: 0, reestimated: 0 }, false],
@@ -73,7 +65,6 @@ describe('scopeSeries', () => {
     expect(s[5]?.removed).toEqual([{ id: 4, title: 'Story 4', points: 2, why: 'moved' }]);
     expect(s[5]?.reestimated).toEqual([{ id: 3, title: 'Story 3', points: -3 }]);
     expect(s[6]?.removed).toEqual([{ id: 5, title: 'Story 5', points: 1, why: 'removed' }]);
-    // Each total is the one before plus what changed it.
     for (let k = 1; k < s.length; k++) {
       const p = s[k] as (typeof s)[number];
       const d = scopeSums(p);
@@ -83,7 +74,6 @@ describe('scopeSeries', () => {
 
   it('folds the non-working days into the working day before them with working days only', () => {
     const s = scope(true);
-    // Start (Thu), Thu, Fri (with Sat and Sun), Mon, Tue so far.
     expect(s.map((p) => p.total)).toEqual([14, 14, 19, 14, 15]);
     expect(s.map((p) => scopeSums(p).added)).toEqual([0, 0, 5, 0, 0]);
   });

@@ -135,9 +135,7 @@ describe('highestLevelWithCards', () => {
 
   it('takes the highest level below the rows that has a card in an iteration column', () => {
     expect(pick(items, 1)).toBe(2);
-    // Epics only in Unplanned (the root iteration): Features, not an empty grid.
     expect(pick(items, 0)).toBe(2);
-    // No planned feature: stories; hidden states do not count.
     const noFeatures = [item(2, 'Epic', null), item(8, 'Feature', 2, 'P\\S1', 'Removed'), item(9, 'Story', 2, 'P\\S2')];
     expect(pick(noFeatures, 1)).toBe(3);
   });
@@ -145,7 +143,6 @@ describe('highestLevelWithCards', () => {
   it('falls back to unplanned cards, then to none', () => {
     expect(pick([item(2, 'Epic', null), item(3, 'Feature', 2, 'P\\Other')], 0)).toBe(1);
     expect(pick([item(2, 'Epic', null)], 1)).toBe(1);
-    // Hidden types are never cards.
     expect(pick([item(1, 'Initiative', null)], 0)).toBeNull();
   });
 });

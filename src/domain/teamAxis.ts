@@ -1,36 +1,20 @@
-/**
- * The whole project's sprint axis for the plain Roadmap and the Map: the project's teams keep
- * different sprints, and side by side they would mix (one team's Sprint 3 next to another's
- * Platform 2). The columns are the default team's sprints; an item of another team's sprint is
- * placed by that sprint's dates. No DOM.
- */
 import { columnIndex, mapColumns, type MapColumn, type MapModel } from './mapModel';
 import type { ForecastTeams } from './pace/teamPace';
 import { DAY, columnEnd, columnStart } from './sprints';
 
-/** Path of the Later column added when the default team has no sprint without dates. Never an iteration's. */
+// Sentinel path for the synthetic Later column; cannot collide with any Azure DevOps iteration path.
 const LATER_PATH = '\u0000later';
-/** The width of the Later column on the date axis (planning conflicts), in days. */
 const LATER_DAYS = 21;
 
-/** First and last column of an iteration on the axis. */
 export interface ColumnSpan {
   first: number;
   last: number;
 }
 
 export interface TeamAxis {
-  /** The default team, whose sprints are the columns. */
   team: string;
-  /** The model on the default team's sprints (then Later when needed, then Unplanned); each card in its first column. */
   model: MapModel;
-  /** Where `path` sits on `columns` (the model's, or a subset of them); undefined: Unplanned. */
   placeOn(columns: readonly MapColumn[]): (path: string) => ColumnSpan | undefined;
-  /**
-   * The dates of `path`, as instants (`end` the first instant after it), for the planning
-   * conflicts: an iteration without dates gets a stretch after every dated one. Undefined for an
-   * unknown path (no iteration).
-   */
   timeOf(path: string): { start: number; end: number } | undefined;
 }
 
@@ -45,17 +29,11 @@ const datesOf = (c: Pick<MapColumn, 'start' | 'finish'>): Known => {
   return start !== null && end !== null && end > start ? { start, end } : { start: null, end: null };
 };
 
-/**
- * `model` on the default team's sprints (`teams.fallback`), for the whole project. Null when
- * there are no forecast teams (a team's snapshot, or one cached without them) or the default team
- * has no sprint with dates: then the columns stay the snapshot's iterations.
- */
 export function defaultTeamAxis(model: MapModel, teams: ForecastTeams | undefined): TeamAxis | null {
   if (!teams) return null;
   const own = teams.teams.find((t) => t.team === teams.fallback)?.iterations ?? [];
   if (!own.some((it) => datesOf(it).start !== null)) return null;
 
-  // Every iteration the snapshot knows, by path: the project's (the model's columns) and each team's.
   const known = new Map<string, Known>();
   const add = (path: string | null, c: Pick<MapColumn, 'start' | 'finish'>): void => {
     if (path !== null && !known.has(path)) known.set(path, datesOf(c));
@@ -89,7 +67,6 @@ export function defaultTeamAxis(model: MapModel, teams: ForecastTeams | undefine
       const { start, end } = k;
       const over = dated.filter((d) => d.start < end && start < d.end);
       if (over.length > 0) return { first: Math.min(...over.map((d) => d.i)), last: Math.max(...over.map((d) => d.i)) };
-      // Outside every sprint: the nearest one, by dates.
       let best: { i: number; gap: number } | null = null;
       for (const d of dated) {
         const gap = d.end <= start ? start - d.end : d.start - end;

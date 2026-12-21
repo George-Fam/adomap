@@ -53,7 +53,6 @@ const group = (id: number, type: string, parent: number | null): HistoryItem => 
   parent,
 });
 
-/** Epic 1 > Feature 2 > stories 3 (open), 4 (done), 5; story 6 without points; epic 9 > story 10 (100 pts). */
 const tree = (open5: number): HistoryItem[] => [
   group(1, 'Epic', null),
   group(2, 'Feature', 1),
@@ -93,7 +92,6 @@ describe('subtree', () => {
 describe('forecastItem', () => {
   it('counts the open cards with points below the item, at every depth', () => {
     const d = ok(forecastItem(input, plan, result(tree(20), tree(20)), epic));
-    // 5 + 20 open; the done story, epic 9's 100 and the story without points are left out.
     expect(d.points.map((p) => p.remaining)).toEqual([25, 25]);
     expect(forecastNow(d).left).toBe(25);
   });
@@ -107,7 +105,6 @@ describe('forecastItem', () => {
   });
 
   it('follows the structure as it was at each boundary', () => {
-    // Story 5 was under epic 9 before, and moved under the feature since.
     const before = tree(20).map((it) => (it.id === 5 ? { ...it, parent: 9 } : it));
     const d = ok(forecastItem(input, plan, result(before, tree(20)), epic));
     expect(d.points.map((p) => p.remaining)).toEqual([5, 25]);
@@ -182,7 +179,6 @@ describe('forecastFrom', () => {
     parent: null,
     blocked_flag: false,
   };
-  /** `counts[n]` stories at boundary n. */
   const answer = (counts: number[]): HistoryResult => ({
     snapshots: plan.boundaries.map((b, n) => ({
       instant: b.instant,

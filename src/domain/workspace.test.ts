@@ -12,7 +12,6 @@ const columns: MapColumn[] = [
 ];
 
 describe('asOfDate', () => {
-  // The newest change is 2026-01-10, three weeks before the fetch.
   const item = workItem(1, { changed: '2026-01-10T00:00:00Z', target: '2026-01-20T00:00:00Z' });
   const fetchedAt = Date.parse('2026-01-31T12:00:00Z') / 1000;
 
@@ -47,7 +46,6 @@ describe('asOfDate', () => {
 });
 
 describe('isBlocked', () => {
-  /** Only the parts `isBlocked` reads. */
   const profile = (flag: string | null, states: string[] = []): Profile =>
     ({ blocked_states: states, fields: { blocked_flag: flag } }) as unknown as Profile;
 

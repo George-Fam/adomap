@@ -48,7 +48,6 @@ describe('countsIn', () => {
     const stories = countsIn({ model: model(2), profile, visible: (id) => id !== 3 });
     expect(snap.items.filter(stories).map((it) => it.id)).toEqual([2]);
     expect(flowOf(snap, countsIn({ model: model(2), profile, visible: () => true })).proposed).toBe(8);
-    // Cards on Features: the stories' points below them do not count.
     expect(flowOf(snap, countsIn({ model: model(1), profile, visible: () => true })).proposed).toBe(0);
   });
 

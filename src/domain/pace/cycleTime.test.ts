@@ -21,7 +21,6 @@ const DAY = 86_400_000;
 const T0 = Date.parse('2026-01-05T00:00:00Z');
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/** Sprints 1 to `n`, two weeks each from T0, all finished by `asOf` but the last. */
 const columns = (n: number): MapColumn[] =>
   Array.from({ length: n }, (_, k) => ({
     path: `P\\S${k + 1}`,
@@ -30,7 +29,6 @@ const columns = (n: number): MapColumn[] =>
     finish: iso(T0 + k * 14 * DAY + 13 * DAY),
   }));
 
-/** A finished item in sprint `k` (0-based) that took `days` calendar days. */
 const done = (id: number, k: number, days: number): WorkItem =>
   workItem(id, {
     state: 'Closed',
@@ -39,7 +37,6 @@ const done = (id: number, k: number, days: number): WorkItem =>
     closed: iso(T0 + k * 14 * DAY + DAY + days * DAY),
   });
 
-/** A pace input over `n` sprints with `cells[k]` the items of sprint k; no calendar: calendar days. */
 function input(n: number, cells: WorkItem[][]): PaceInput {
   const cols = columns(n);
   const model = {
@@ -82,7 +79,6 @@ describe('outliersOf', () => {
     expect(outliersOf(list, 6).map((f) => f.item.id)).toEqual([4, 2]);
     expect(outliersOf(list, 9)).toEqual([fin(4, 14)]);
     expect(outliersOf(list, 10)).toEqual([]);
-    // Exactly 1.5 times is not over it.
     expect(outliersOf([fin(5, 9)], 6)).toEqual([]);
   });
 });
@@ -103,7 +99,6 @@ describe('timeToFinish', () => {
       [done(4, 1, 4), done(5, 1, 5), done(6, 1, 20)],
     ];
     const t = timeToFinish(input(2, cells));
-    // Nearest rank: the 85th percentile of 2, 3, 4, 4, 5, 20 is the 6th value; the median the 3rd.
     expect([t.p, t.median]).toEqual([20, 4]);
     expect(t.outliers).toEqual([]);
     const more = timeToFinish(
@@ -120,13 +115,11 @@ describe('timeToFinish', () => {
   });
 
   it('compares the last 6 sprints with the 6 before, when both have 5 items', () => {
-    // Sprints 0 to 5: items of 8 days; sprints 6 to 11: items of 4 days.
     const cells = Array.from({ length: 12 }, (_, k) => [done(k * 10, k, k < 6 ? 8 : 4)]);
     const t = timeToFinish(input(12, cells));
     expect(t.sprints).toBe(6);
     expect(t.trend).toMatchObject({ before: 8, now: 4, direction: 'faster', sprints: 6, from: 'S1', to: 'S6' });
     expect(trendText(t.trend ?? fail(), t.sprints)).toBe('Last 6 sprints: faster than before (8 → 4).');
-    // The earlier sprints with fewer than 5 finished items: no trend.
     const sparse = cells.map((c, k) => (k < 2 ? c : k < 6 ? [] : c));
     expect(timeToFinish(input(12, sparse)).trend).toBeNull();
   });

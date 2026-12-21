@@ -10,7 +10,6 @@ vi.stubEnv('TZ', 'UTC');
 
 const profile = { blocked_states: [] } as unknown as Profile;
 const DAY = 86_400_000;
-// Thursday 1 Jan 2026 to Tuesday 6 Jan: Thu, Fri, Sat, Sun, Mon, Tue.
 const first = Date.parse('2026-01-01T00:00:00Z');
 const bounds = Array.from({ length: 7 }, (_, k) => new Date(first + k * DAY));
 const canonical = (t: Date): string => `${t.toISOString().slice(0, 19)}Z`;
@@ -25,7 +24,6 @@ const story = (id: number, points: number, done: boolean): HistoryItem => ({
   parent: null,
   blocked_flag: false,
 });
-/** The sprint at the end of day `k` (0: its start): story 1 (3 pts) done on Fri, 2 (5 pts) added Sat and done Mon, 3 (8 pts) added Tue. */
 function at(k: number): HistoryItem[] {
   const out = [story(1, 3, k >= 2), story(4, 2, false)];
   if (k >= 3) out.push(story(2, 5, k >= 5));
@@ -42,7 +40,6 @@ const snap = (instant: string, k: number): HistorySnapshot => ({
 const calendar = { working_days: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'], days_off: [] } as never;
 
 describe('perDayFlow', () => {
-  // As of Tuesday noon: Tuesday is so far, as of now.
   const nowMs = first + 5.5 * DAY;
   const nowInstant = canonical(new Date(nowMs));
   const snaps = [...bounds.slice(0, 6).map((b, k) => snap(canonical(b), k)), snap(nowInstant, 6)];

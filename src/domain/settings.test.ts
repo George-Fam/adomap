@@ -14,7 +14,6 @@ const project = (id: string, template: string) => ({
   overlay: EMPTY_OVERLAY,
 });
 
-/** Projects `a` and `b` on process `t1`, `c` on `t2`, all using profile `p`; `active` shown. */
 const snap = (active: string, source: ProfileSource, users: string[]): AppSnapshot => ({
   settings: {
     ...DEFAULT_SETTINGS,

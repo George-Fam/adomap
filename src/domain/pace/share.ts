@@ -1,11 +1,3 @@
-/**
- * History requests shared between the Pace panel's charts (#159). The charts ask for what they need
- * without coordinating: the burndowns for one sprint's days (`iteration`: the sprint), the full
- * burndown for the whole backlog at each sprint start and now (`iteration: null`). A sprint's first
- * and last day boundaries and "now" are often instants the whole backlog is asked for too; the
- * snapshot of a sprint at such an instant is the backlog's, narrowed to the items in that sprint
- * (`narrowSnapshot`), so it is not asked of the server again. No DOM.
- */
 import type { AppError } from '../../api/generated/AppError';
 import type { HistoryRequest } from '../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../api/generated/HistoryResult';
@@ -14,19 +6,13 @@ import { isAppError } from '../../api/client';
 
 export type HistoryLoad = (request: HistoryRequest) => Promise<HistoryResult | AppError>;
 
-/** Whether iteration path `path` is `iteration` or below it, as WIQL `UNDER` matches it (any case). */
+// Matches Azure DevOps WIQL UNDER semantics (case-insensitive, backslash-delimited).
 export function isUnder(path: string, iteration: string): boolean {
   const p = path.toLowerCase();
   const i = iteration.toLowerCase();
   return p === i || p.startsWith(`${i}\\`);
 }
 
-/**
- * What a request for `iteration` gets at `backlog`'s instant, from the whole backlog's snapshot
- * there: the items whose iteration was `iteration` or below it, their predecessors outside them
- * (in the backlog or among its predecessors), and the dependencies between all of these. The
- * server's answer has the same items, predecessors and dependencies, in its own order.
- */
 export function narrowSnapshot(backlog: HistorySnapshot, iteration: string): HistorySnapshot {
   const items = backlog.items.filter((it) => isUnder(it.iteration, iteration));
   const kept = new Set(items.map((it) => it.id));
@@ -41,7 +27,6 @@ export function narrowSnapshot(backlog: HistorySnapshot, iteration: string): His
   return { instant: backlog.instant, past: backlog.past, items, predecessors, dependencies };
 }
 
-/** `YYYY-MM-DDTHH:MM:SSZ`, the form history answers name their instants in. */
 const CANONICAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 interface Backlog {
@@ -49,13 +34,7 @@ interface Backlog {
   answer: Promise<HistoryResult | AppError>;
 }
 
-/**
- * `load` with answers shared per request (same instants and iteration, same order) until the
- * returned function is dropped, and the instants of a sprint's request that a whole-backlog
- * request (`iteration: null`) asks for too answered from that one (`narrowSnapshot`). Requests made
- * in the same task are planned together, the whole-backlog ones first. A failure is not kept: the
- * next ask tries again; a failed whole-backlog answer leaves its instants to each request.
- */
+// Batches same-task requests via microtask (whole-backlog first so sprint requests can narrow them) and never caches failed loads.
 export function shareHistory(load: HistoryLoad): HistoryLoad {
   const answers = new Map<string, Promise<HistoryResult | AppError>>();
   const backlogs: Backlog[] = [];
@@ -96,7 +75,6 @@ export function shareHistory(load: HistoryLoad): HistoryLoad {
   };
 }
 
-/** The answer to `request` (for `iteration`), with the instants `backlogs` ask for taken from them. */
 async function narrowed(
   load: HistoryLoad,
   backlogs: readonly Backlog[],
@@ -104,7 +82,7 @@ async function narrowed(
   iteration: string,
 ): Promise<HistoryResult | AppError> {
   const from = new Map<string, Promise<HistoryResult | AppError>>();
-  // Answers name instants in canonical form: other forms are not shared.
+  // History answers key snapshots by canonical instant, so non-canonical requests cannot be shared.
   if (!request.instants.every((i) => CANONICAL.test(i))) return load(request);
   for (const instant of request.instants) {
     const b = backlogs.find((x) => x.instants.has(instant));
@@ -128,7 +106,6 @@ async function narrowed(
     else missing.push(instant);
     if (!isAppError(answer)) for (const w of answer.warnings) if (!warnings.includes(w)) warnings.push(w);
   }
-  // A whole-backlog answer that failed (or lacks the instant): asked for directly.
   if (missing.length > 0) {
     const more = await load({ instants: missing, iteration });
     if (isAppError(more)) return more;

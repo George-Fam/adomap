@@ -1,30 +1,24 @@
-/** The velocity chart's numbers (Pace panel), from the Sprint view's own model. */
 import { columnIndex, mapColumns } from '../mapModel';
 import { columnEnd, columnStart, currentIndex, isCurrent, localDayStart } from '../sprints';
 import { recentAverage, sprintIndices, summarize, velocities, type Summary } from '../sprintReview';
 import type { PaceInput } from './input';
 import { teamInput } from './teamPace';
 
-/** How many finished sprints the chart shows at most. */
 export const VELOCITY_SPRINTS = 8;
 
 export interface VelocityEntry {
   index: number;
   name: string;
   value: number;
-  /** The running sprint, done so far. */
   running: boolean;
-  /** The sprint's finish date (ISO), set by `teamVelocities`: the whole-project chart places it by that date. */
   finish?: string | null;
 }
 
 export interface VelocityData {
   entries: VelocityEntry[];
-  /** Mean of the last 3 sprints finished before the selected one, as the Sprint view's plan line computes it. */
   average: { value: number; n: number } | null;
 }
 
-/** Each sprint's summary, over the cards the Sprint view's filters show. */
 export function sprintSummaries(input: PaceInput): Map<number, Summary> {
   const { model, profile } = input;
   const perSprint = new Map<number, Summary>();
@@ -35,7 +29,6 @@ export function sprintSummaries(input: PaceInput): Map<number, Summary> {
   return perSprint;
 }
 
-/** The finished sprints (last `last`) and the running one, in column order. */
 export function velocityData(input: PaceInput, last = VELOCITY_SPRINTS): VelocityData {
   const { model, asOf } = input;
   const perSprint = sprintSummaries(input);
@@ -53,21 +46,12 @@ export function velocityData(input: PaceInput, last = VELOCITY_SPRINTS): Velocit
   return { entries: done, average };
 }
 
-/** One team's velocity in a whole-project snapshot: its own sprints, its own cards. */
 export interface TeamVelocity {
   team: string;
-  /** The project's default team. */
   isDefault: boolean;
-  /** As `velocityData`, the entries' `index` an index into `input.model.columns` (-1: not there). */
   data: VelocityData;
 }
 
-/**
- * The velocity of each team of the whole project (`input.teams`): its points done in each of its own
- * sprints, over the cards it owns (`ForecastTeams.owner`, the default team for the rest). The default
- * team first, then the others that own a card, in the server's order. Null without the teams (a named
- * team, an older cache): the chart is then `velocityData`'s.
- */
 export function teamVelocities(input: PaceInput, last = VELOCITY_SPRINTS): TeamVelocity[] | null {
   const ft = input.teams;
   if (!ft) return null;
@@ -88,26 +72,16 @@ export function teamVelocities(input: PaceInput, last = VELOCITY_SPRINTS): TeamV
   return out.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
 }
 
-/** One sprint of the default team's axis in the "All teams" velocity: the teams' points done placed on it. */
 export interface AllTeamsEntry extends VelocityEntry {
-  /** Each team's part, those with a sprint placed here. */
   parts: { team: string; value: number }[];
 }
 
 export interface AllTeamsVelocity {
-  /** The default team, whose sprints are the axis. */
   team: string;
   entries: AllTeamsEntry[];
-  /** As `VelocityData.average`, over the axis' finished sprints. */
   average: { value: number; n: number } | null;
 }
 
-/**
- * Every team's points done on the default team's sprints (the axis of the full burndown and of the
- * whole-project Roadmap): a team sprint goes to the default-team sprint whose dates contain its finish
- * date, else to the nearest one. A sprint nobody's sprint falls in is not listed, so a team with its
- * own sprint dates adds no empty one. Null without a default team sprint with dates or any sprint.
- */
 export function allTeamsVelocity(
   input: PaceInput,
   teams: readonly TeamVelocity[],
