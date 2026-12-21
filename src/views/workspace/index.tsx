@@ -69,7 +69,8 @@ import { BlockersView } from '../blockers';
 import { MapView } from '../map';
 import { OverviewView } from '../overview';
 import { renderPanel } from '../panel';
-import { renderRoadmap } from '../roadmap';
+import { RoadmapView } from '../roadmap';
+import { renderLanes } from '../roadmap/lanesView';
 import { RollupView } from '../rollup';
 import { renderSprint } from '../sprint';
 import { TableView } from '../table';
@@ -402,7 +403,8 @@ export function Workspace({
       const full = built.fullCtx;
       switch (view) {
         case 'roadmap':
-          return renderRoadmap(host, full, actions);
+          if (full.lanes) return renderLanes(host, full, actions, full.lanes);
+          break;
         case 'sprint':
           return renderSprint(host, c, actions, recallRef.current());
       }
@@ -436,6 +438,13 @@ export function Workspace({
         return <MapView {...props} state={mapState} />;
       case 'waves':
         return <WavesView {...props} />;
+      case 'roadmap':
+        // Several teams fetched: one lane per team (#153).
+        return b.fullCtx.lanes ? (
+          <LegacyContent render={legacy} visible={visible} selected={selBox} />
+        ) : (
+          <RoadmapView {...full} />
+        );
       default:
         return <LegacyContent render={legacy} visible={visible} selected={selBox} />;
     }
