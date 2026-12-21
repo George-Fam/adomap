@@ -333,29 +333,36 @@ details.group > .group h4 {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-/* Projects dialog and the toolbar's project switcher. */
-.projects-table .col-track {
+/* Projects dialog (Fluent). */
+.projects-dialog.fui-DialogSurface {
+  max-width: min(60rem, 96vw);
+}
+.projects-table .projects-track {
   width: 4rem;
 }
-.dialog.projects {
-  width: min(60rem, 96vw);
-}
-.projects-table .col-team {
+.projects-table .projects-team {
   width: 18rem;
 }
-.projects-table select:disabled {
-  opacity: 0.5;
+.projects-scope {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacingVerticalXS);
+  padding-block: var(--spacingVerticalXS);
 }
-.projects-table td,
-.projects-table th {
-  vertical-align: top;
+.projects-scope .fui-Dropdown {
+  min-width: 0;
+  width: 100%;
 }
-.projects-table td.c input[type='checkbox'] {
-  padding: 0;
-}
-.projects-table .profile-use {
+.projects-table .projects-profile {
   overflow-wrap: anywhere;
 }
-.badge {
-  --chip: var(--accent);
+.projects-table .fui-TableCell {
+  vertical-align: top;
+}
+.projects-warn {
+  color: var(--colorPaletteDarkOrangeForeground1);
+}
+.projects-table .fui-TableCellLayout__description {
+  display: flex;
+  flex-direction: column;
 }
