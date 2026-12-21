@@ -5,7 +5,7 @@ import type { MapColumn } from '../../domain/mapModel';
 import type { Conflict, ConflictKind } from '../../domain/roadmapConflicts';
 import { chain, type Links } from '../../domain/workspace';
 import { s as svg } from '../shared/chart/svg';
-import { h } from '../shared/dom';
+import { h, uid } from '../shared/dom';
 import { plural } from '../shared/format';
 import { arrowMarker } from '../shared/graph';
 import { cubicPath } from '../shared/helpers';
@@ -37,19 +37,27 @@ export function conflictText(
 }
 
 /** The mark of a conflicting bar: a warning sign and a count. Soft (orange): only "no sprint yet" conflicts. */
-export function conflictMark(n: number, soft: boolean): HTMLElement {
-  const m = h('span', { class: `rm-mark rm-conflict${soft ? ' rm-conflict-soft' : ''}` });
-  m.append(h('span', { class: 'rm-conflict-glyph', 'aria-hidden': 'true' }, '⚠'), String(n));
-  m.setAttribute('role', 'img');
-  m.setAttribute('aria-label', plural(n, 'planning conflict'));
-  m.title = `${plural(n, 'planning conflict')}: select the bar to see the lines`;
-  return m;
+export function ConflictMark({ n, soft }: { n: number; soft: boolean }) {
+  return (
+    <span
+      className={`rm-mark rm-conflict${soft ? ' rm-conflict-soft' : ''}`}
+      role="img"
+      aria-label={plural(n, 'planning conflict')}
+      title={`${plural(n, 'planning conflict')}: select the bar to see the lines`}
+    >
+      <span className="rm-conflict-glyph" aria-hidden="true">
+        ⚠
+      </span>
+      {String(n)}
+    </span>
+  );
 }
 
 export interface DepsHost {
   scroll: HTMLElement;
   grid: HTMLElement;
-  toolbar: HTMLElement;
+  /** The empty layer for lines and pills, in the grid. */
+  wrap: HTMLElement;
   /** Width of the pinned label column: lines never draw over it. */
   labelW: number;
   edges: ReadonlyArray<readonly [number, number]>;
@@ -58,15 +66,18 @@ export interface DepsHost {
   /** The bar (null when unplanned) and row of a card, when its row is shown. */
   anchor(id: number): { bar: HTMLElement | null; row: HTMLElement } | null;
   select(id: number): void;
-  /** Initial state of "All arrows" and how to remember a change. */
+  /** Initial state of "All arrows". */
   allArrows: boolean;
-  onAllArrows(on: boolean): void;
 }
 
 export interface Deps {
   redraw(): void;
   setSelected(id: number | null): void;
   hover(id: number | null): void;
+  /** Turn "All arrows" on or off. */
+  setAll(on: boolean): void;
+  /** Select and reveal the next planning conflict (the toolbar chip). */
+  next(): void;
   destroy(): void;
 }
 
@@ -81,51 +92,30 @@ export function attachDeps(host: DepsHost): Deps {
   let cursor = -1;
 
   const paths = svg('g', {});
+  // Unique in the page: a marker id another board also used would point at the other's marker.
+  const arrowId = uid(`${NS}-arrow`);
   const layer = svg(
     'svg',
     { class: `${NS}-layer`, 'aria-hidden': 'true' },
-    svg('defs', {}, arrowMarker(`${NS}-arrow`)),
+    svg('defs', {}, arrowMarker(arrowId)),
     paths,
   );
   const pills = h('div', { class: `${NS}-pills`, 'aria-hidden': 'true' });
   // One layer for lines and pills, clipped to the sprint area.
-  const wrap = h('div', { class: `${NS}-wrap` });
+  const { wrap } = host;
   wrap.append(layer, pills);
-  grid.append(wrap);
 
   const focus = (): number | null => hovered ?? selected;
 
-  // Toolbar: "All arrows" and the conflict chip, before the zoom controls.
-  const zoom = host.toolbar.querySelector('.rm-zoom');
-  const arrowsBtn = h('button', { class: 'rm-btn rm-arrows' }, 'All arrows');
-  arrowsBtn.type = 'button';
-  arrowsBtn.title = 'Draw every dependency. Off: only the chain of the hovered or selected bar.';
-  arrowsBtn.hidden = host.edges.length === 0;
-  const syncBtn = (): void => arrowsBtn.setAttribute('aria-pressed', String(all));
-  syncBtn();
-  arrowsBtn.addEventListener('click', () => {
-    all = !all;
-    host.onAllArrows(all);
-    syncBtn();
-    redraw();
-  });
-  host.toolbar.insertBefore(arrowsBtn, zoom);
-
-  const chip = h('button', { class: `${NS}-chip` });
-  chip.type = 'button';
-  chip.hidden = conflicts.length === 0;
-  chip.textContent = `⚠ ${plural(conflicts.length, 'planning conflict')}`;
-  chip.title = 'Select the first planning conflict; click again for the next';
-  chip.addEventListener('click', () => {
-    // Conflicts whose successor is shown, in order; the cursor walks them.
+  /** The toolbar chip: conflicts whose successor is shown, in order; the cursor walks them. */
+  function next(): void {
     const shown = conflicts.filter((c) => host.anchor(c.succ)?.bar);
     if (shown.length === 0) return;
     cursor = (cursor + 1) % shown.length;
     const c = shown[cursor] as Conflict;
     host.select(c.succ);
     reveal(c.succ);
-  });
-  host.toolbar.insertBefore(chip, zoom);
+  }
 
   /** Scroll a bar into the sprint area: beside the pinned labels, not under them. */
   function reveal(id: number): void {
@@ -192,15 +182,21 @@ export function attachDeps(host: DepsHost): Deps {
     const list = [...host.edges].sort(
       (x, y) => Number(bad.has(`${x[0]}>${x[1]}`)) - Number(bad.has(`${y[0]}>${y[1]}`)),
     );
-    for (const [p, s] of list) {
+    // Every point measured first, then the lines and pills added: no layout between two measures.
+    const drawn = list.flatMap(([p, s]) => {
       const c = bad.get(`${p}>${s}`);
       const inChain = !!near && near.has(p) && near.has(s);
       // Off: the chain only, and the conflicts inside it. On: everything.
-      if (!all && !inChain) continue;
+      if (!all && !inChain) return [];
       const back = !!c && c.kind !== 'unplanned';
       const a = point(p, back ? 'left' : 'out');
       const z = point(s, 'in');
-      if (!a || !z || host.anchor(s)?.bar == null) continue;
+      if (!a || !z || host.anchor(s)?.bar == null) return [];
+      // Right of both bars, on the predecessor's row: clear of the bracket and the row borders.
+      const ends = c && back ? [point(p, 'out'), point(s, 'out')].map((e) => e?.x ?? 0) : [];
+      return [{ p, s, c, inChain, back, a, z, ends }];
+    });
+    for (const { p, s, c, inChain, back, a, z, ends } of drawn) {
       const direct = f !== null && (p === f || s === f);
       const faint = all && f !== null && !inChain && !c;
       const cls = [
@@ -213,7 +209,7 @@ export function attachDeps(host: DepsHost): Deps {
         .filter(Boolean)
         .join(' ');
       paths.append(
-        svg('path', { d: back ? bracket(a, z) : curve(a, z), class: cls, 'marker-end': `url(#${NS}-arrow)` }),
+        svg('path', { d: back ? bracket(a, z) : curve(a, z), class: cls, 'marker-end': `url(#${arrowId})` }),
       );
       if (a.open) {
         paths.append(
@@ -223,8 +219,6 @@ export function attachDeps(host: DepsHost): Deps {
       if (c) {
         const pill = h('span', { class: `${NS}-pill ${NS}-${c.kind}` }, `⚠ ${KIND_LABEL[c.kind]}`);
         if (back) {
-          // Right of both bars, on the predecessor's row: clear of the bracket and the row borders.
-          const ends = [point(p, 'out'), point(s, 'out')].map((e) => e?.x ?? 0);
           pill.style.left = `${Math.max(...ends) + 8}px`;
           pill.style.top = `${a.y - 9}px`;
         } else {
@@ -253,12 +247,16 @@ export function attachDeps(host: DepsHost): Deps {
       hovered = id;
       redraw();
     },
+    setAll(on) {
+      if (all === on) return;
+      all = on;
+      redraw();
+    },
+    next,
     destroy() {
       scroll.removeEventListener('scroll', onScroll);
       ro?.disconnect();
-      wrap.remove();
-      chip.remove();
-      arrowsBtn.remove();
+      wrap.replaceChildren();
     },
   };
 }

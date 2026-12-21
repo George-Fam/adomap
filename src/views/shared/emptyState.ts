@@ -2,20 +2,11 @@ import '../../styles/emptyState.css';
 import type { ViewActions, ViewContext } from '../contract';
 import { button, h } from './dom';
 
-/** The hosting workspace may offer this; without it an empty state shows its line only. */
-export type ClearableActions = ViewActions & { clearFilters?: () => void };
-
 /** One plain line saying why a view is empty, and at most one action. */
 export function emptyState(text: string, action?: { label: string; run: () => void }): HTMLElement {
   const el = h('div', { class: 'es', role: 'status' }, h('p', { class: 'es-text' }, text));
   if (action) el.append(button(action.label, action.run));
   return el;
-}
-
-/** "No card matches the filters" with a Clear filters action when the host offers one. */
-export function noMatchState(actions: ViewActions): HTMLElement {
-  const clear = (actions as ClearableActions).clearFilters;
-  return emptyState('No card matches the filters.', clear ? { label: 'Clear filters', run: () => clear() } : undefined);
 }
 
 /**
