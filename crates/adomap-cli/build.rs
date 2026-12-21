@@ -1,4 +1,3 @@
-// Embeds the app's icon and version info in adomap-cli.exe, as tauri-build does in adomap.exe.
 // The target OS, not `cfg!(windows)`: build scripts run on the host.
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");

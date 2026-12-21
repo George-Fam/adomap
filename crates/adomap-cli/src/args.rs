@@ -1,5 +1,5 @@
-//! Command line parsing with clap (derive). Errors are worded here, not by clap: an argument
-//! is repeated only if it is short and plain, as it may be a token pasted in the wrong place.
+//! Errors are worded here, not by clap: an argument is repeated only if it is short and
+//! plain, as it may be a token pasted in the wrong place.
 use std::ffi::OsString;
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
@@ -11,14 +11,10 @@ pub enum Command {
     History(HistoryArgs),
     Login(LoginArgs),
     Logout(ConnectionArgs),
-    /// The help text to print on stdout.
     Help(String),
-    /// The version line to print on stdout.
     Version(String),
 }
 
-/// A connection given on the command line. `None` when `--server` is not given: the desktop
-/// app's settings are used.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConnectionArgs {
     pub server: Option<CliConnection>,
@@ -28,46 +24,32 @@ pub struct ConnectionArgs {
 pub struct CliConnection {
     pub server_url: String,
     pub collection: String,
-    /// Empty for none.
     pub ca_file: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SnapshotArgs {
-    /// Name or id of a tracked project; `None` for the active one.
     pub project: Option<String>,
     pub refresh: bool,
     pub connection: ConnectionArgs,
-    /// `--entra`: with `--server`, use the connection's Entra ID sign-in.
     pub entra: bool,
-    /// The team for this run: `Some("")` for the whole project, `None` for the saved scope
-    /// (with `--server`: the whole project).
     pub team: Option<String>,
-    /// `--lane-team`, in the order given (with `--server` only): more teams, one lane each.
     pub lane_teams: Vec<String>,
-    /// `publisher.id` of the web extension, `None` for the published one.
     pub extension: Option<String>,
 }
 
-/// `history`: the app's history request (`HistoryRequest`) for a tracked project.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HistoryArgs {
-    /// Name or id of a tracked project; `None` for the active one.
     pub project: Option<String>,
-    /// The instants as given, in order; checked by the service (`history::plan`).
     pub instants: Vec<String>,
-    /// Iteration path; `None` for the whole backlog.
     pub iteration: Option<String>,
-    /// `publisher.id` of the web extension, `None` for the published one.
     pub extension: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LoginArgs {
-    /// Project the token is checked on; `None`: the app's active project, else the collection.
     pub project: Option<String>,
     pub connection: ConnectionArgs,
-    /// `--entra`: sign in with Entra ID (device code flow) instead of reading a token.
     pub entra: bool,
 }
 
@@ -203,7 +185,6 @@ struct LoginOpts {
     connection: ConnectionOpts,
 }
 
-/// A value, trimmed; empty is refused.
 fn value(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -213,13 +194,12 @@ fn value(raw: &str) -> Result<String, String> {
     }
 }
 
-/// `--team`, trimmed: `""` is the whole project.
+// Unlike value(), "" is allowed: it selects the whole project.
 fn team(raw: &str) -> Result<String, String> {
     Ok(raw.trim().to_string())
 }
 
-/// An argument for an error message: quoted if it is short and plain (an option name, a
-/// command), else not shown, as it may be a token pasted in the wrong place.
+// Only short, plain arguments are shown: anything else may be a token pasted in the wrong place.
 fn shown(arg: &str) -> String {
     if arg.len() <= 24 && arg.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         format!("'{arg}'")
@@ -228,7 +208,6 @@ fn shown(arg: &str) -> String {
     }
 }
 
-/// A string from a clap error's context.
 fn context(err: &clap::Error, kind: ContextKind) -> Option<String> {
     match err.get(kind)? {
         ContextValue::String(s) => Some(s.clone()),
@@ -237,13 +216,12 @@ fn context(err: &clap::Error, kind: ContextKind) -> Option<String> {
     }
 }
 
-/// An option of ours as clap names it (`--project <name or id>`), without its value name.
+// Clap formats InvalidArg as "--project <name or id>".
 fn option_name(arg: &str) -> &str {
     arg.split_whitespace().next().unwrap_or(arg)
 }
 
-/// The message for a clap error. What the user typed is shown only through `shown`; option
-/// names and the usage come from the definitions above.
+// What the user typed must go through shown() so tokens are never echoed.
 fn message(err: &clap::Error) -> String {
     let arg = context(err, ContextKind::InvalidArg).unwrap_or_default();
     match err.kind() {
@@ -285,7 +263,6 @@ fn message(err: &clap::Error) -> String {
     }
 }
 
-/// A usage error: the message, then the usage of `command` (the program's without one).
 fn usage_error(message: &str, command: Option<&str>) -> String {
     let mut cli = Cli::command();
     cli.build();
@@ -338,11 +315,8 @@ fn snapshot(command: &str, opts: SnapshotOpts) -> Result<Command, String> {
     }))
 }
 
-/// Parses the arguments after the program name. `Err` is a usage error for stderr (exit code
-/// 2). An argument that is not valid Unicode is a usage error.
 pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, String> {
     let args: Vec<OsString> = args.into_iter().collect();
-    // The command, for the usage shown with an error (`None` if it is not one of ours).
     let command = args
         .first()
         .and_then(|a| a.to_str())
@@ -618,7 +592,6 @@ mod tests {
         assert!(p(&["snapshot", "--frobnicate"]).is_err());
         assert!(p(&["snapshot", "--project", "--refresh"]).is_err());
         assert!(p(&["snapshot", "--refresh=yes"]).is_err());
-        // A connection needs both server and collection; snapshot with one needs a project.
         assert!(p(&[
             "snapshot",
             "--server",
@@ -637,8 +610,8 @@ mod tests {
             "C"
         ])
         .is_err());
-        // Options a command does not take. No token on the command line, ever.
         assert!(p(&["login", "--refresh"]).is_err());
+        // Tokens are never accepted on the command line.
         assert!(p(&["login", "--token", "x"]).is_err());
         assert!(p(&["login", "--pat=x"]).is_err());
         assert!(p(&["logout", "--project", "A"]).is_err());
@@ -653,8 +626,6 @@ mod tests {
             "/tmp/ca.pem"
         ])
         .is_ok());
-        // The app's cache is of its saved team: another team needs a refresh. `""` is the
-        // whole project.
         assert!(p(&["snapshot", "--team", "T"]).is_err());
         for (arg, team) in [("--team=T", "T"), ("--team=", ""), ("--team= ", "")] {
             assert_eq!(
@@ -668,13 +639,11 @@ mod tests {
             );
         }
         assert!(p(&["snapshot", "--refresh", "--team", ""]).is_ok());
-        // Lanes on the command line need --server; the app's saved lanes apply otherwise.
         assert!(p(&["snapshot", "--refresh", "--lane-team", "T"]).is_err());
         assert!(p(&["history", "--instants", "x", "--lane-team", "T"]).is_err());
         assert!(p(&["snapshot", "--refresh", "--project="]).is_err());
         assert!(p(&["login", "--team", "T"]).is_err());
         assert!(p(&["login", "--extension", "a.b"]).is_err());
-        // A token pasted in the wrong place is not repeated.
         let pat = "a".repeat(52);
         for args in [
             vec!["login", pat.as_str()],

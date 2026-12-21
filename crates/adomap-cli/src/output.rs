@@ -1,9 +1,5 @@
-//! The JSON printed by `adomap-cli snapshot` and `adomap-cli history`, read by the MCP package
-//! (`adomap-mcp`).
-//!
-//! Fields use the serde shapes of the core types, the same as the page's generated TypeScript
-//! types (`src/api/generated/`: `Snapshot`, `Profile`, `ProjectOverlay`, `ProfileSource`), so
-//! the page's models (`buildMap(snapshot, profile)` and the view models) take them as they are.
+//! Reuses the core serde shapes directly so `adomap-mcp` and the page's generated TypeScript
+//! models accept the JSON as-is.
 use serde::Serialize;
 
 use adomap_app::domain::history::HistoryResult;
@@ -11,41 +7,28 @@ use adomap_app::domain::profile::Profile;
 use adomap_app::domain::settings::{ProfileSource, ProjectOverlay};
 use adomap_app::domain::work_item::Snapshot;
 
-/// Version of this JSON shape. Bumped on any change a reader must know about (a field removed,
-/// renamed or changing meaning); a new field does not bump it. Readers refuse a format they do
-/// not know.
-///
-/// 2 (0.7): with lane teams (`project.lane_teams`), `snapshot.items` also holds the other teams'
-/// items; `WorkItem::teams` says whose they are, and `snapshot.teams` lists the teams, the
-/// primary one first. Without lanes the content is format 1's plus the new fields. `history`
-/// shares the number and did not change.
+// Bumped only on breaking JSON changes (removed, renamed or re-meaning fields), not on new
+// fields; readers refuse unknown versions. Shared by snapshot and history.
+/// Format 2 includes lane teams' items in `snapshot.items` (attributed via `WorkItem::teams`),
+/// with `snapshot.teams` listing the primary team first.
 pub const FORMAT: u32 = 2;
 
 #[derive(Debug, Serialize)]
 pub struct SnapshotOutput<'a> {
     pub format: u32,
-    /// Version of the adomap that wrote this.
     pub app_version: &'static str,
     pub project: ProjectRef<'a>,
-    /// The project's process profile: levels, types and states, links, fields, blocked states
-    /// and dependency types.
     pub profile: &'a Profile,
     pub profile_source: ProfileSource,
-    /// What only this project adds to the profile (WIQL filter, area path, hidden types and
-    /// states). Already applied to the query, so to `snapshot`.
+    /// Already applied to `snapshot`; consumers should not reapply it.
     pub overlay: &'a ProjectOverlay,
-    /// Unix seconds of the fetch `snapshot` comes from.
     pub fetched_at: u64,
-    /// Whether this run fetched `snapshot` (`--refresh`); false: from the cache.
     pub refreshed: bool,
     pub snapshot: &'a Snapshot,
 }
 
-/// `adomap-cli history`: the app's `HistoryResult` (`snapshots`, `future`, `warnings`, the
-/// shape of the generated TypeScript type), with the same header as `snapshot`.
 #[derive(Debug, Serialize)]
 pub struct HistoryOutput<'a> {
-    /// `FORMAT`: one version for both commands' shapes.
     pub format: u32,
     pub app_version: &'static str,
     pub project: ProjectRef<'a>,
@@ -55,13 +38,9 @@ pub struct HistoryOutput<'a> {
 
 #[derive(Debug, Serialize)]
 pub struct ProjectRef<'a> {
-    /// The project's GUID, or a provisional `local-…` id while it is unknown: until the app
-    /// learns it, a `--refresh` learns it for its own run only.
     pub id: &'a str,
     pub name: &'a str,
-    /// The team detection reads; empty for the project's default team.
     pub team: &'a str,
-    /// The lane teams fetched with `team`, in order; empty for none.
     pub lane_teams: &'a [String],
 }
 

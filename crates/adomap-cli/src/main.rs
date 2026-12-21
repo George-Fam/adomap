@@ -1,23 +1,7 @@
-//! `adomap-cli`: the desktop app's data on the command line, for scripts and the MCP package.
-//!
-//! A console executable (no `windows_subsystem` attribute, unlike the app's), so a parent
-//! process reads its stdout on Windows too. It composes the app's own adapters and use cases
-//! (`adomap-app`, without Tauri): the same data directory, settings, profiles, cache, keyring
-//! entry, TLS and CA settings, Windows and Entra ID sign-in and read-only allowlist. It never
-//! shows a window, and never writes a local file: the app may be running (`store.rs`). The
-//! keyring is read only too, except for `login` and `logout`, which save and delete the
-//! connection's token or Entra ID sign-in there. A refresh token the identity platform rotates
-//! during another command is used for that run only; the stored one stays valid.
-//!
-//! Without the desktop app, a connection is given on the command line (`--server`,
-//! `--collection`) each time: the CLI keeps no settings file of its own. A project no local
-//! profile resolves uses the team's shared profile from the web extension (`shared.rs`).
-//!
-//! `history` runs the app's history use case (`AppService::history`, the pace charts' data) on
-//! the same read-only stores: past instants from the app's cache, the others fetched.
-//!
-//! Output: JSON on stdout (`output.rs`). Errors: one line on stderr, exit code 1 (2 for a usage
-//! error). No token, `Authorization` header or URL with credentials is ever printed.
+//! No `windows_subsystem` attribute (unlike the desktop app), so parent processes can read
+//! stdout on Windows. Never writes local files because the desktop app may be running; only
+//! `login` and `logout` write to the keyring (a refresh token rotated during another command
+//! is kept for that run only).
 mod args;
 mod output;
 mod shared;
@@ -56,13 +40,9 @@ use args::{CliConnection, Command, ConnectionArgs, HistoryArgs, LoginArgs, Snaps
 use output::{HistoryOutput, ProjectRef, SnapshotOutput, FORMAT};
 use store::{CliAuth, ReadOnlySecrets, SelectedProject};
 
-/// The app's use cases over its own adapters, the keyring read only (`ReadOnlySecrets`) and the
-/// files read only, with the selected project active (`SelectedProject`), and no interactive
-/// sign-in (`CliAuth`: `login --entra` signs in).
 type Cli =
     AppService<AzureDevOpsSource, CliAuth, ReadOnlySecrets<KeyringSecretStore>, SelectedProject>;
 
-/// The app's configuration, for its identifier (which names its data directory).
 const TAURI_CONF: &str = include_str!("../../../src-tauri/tauri.conf.json");
 
 fn main() -> ExitCode {
@@ -92,13 +72,12 @@ fn done(result: Result<(), AppError>) -> ExitCode {
     }
 }
 
-/// A warning on stderr, redacted.
 fn warn(message: &str) {
     eprintln!("adomap-cli: warning: {}", redact(message));
 }
 
-/// One line on stderr: the error code (`ErrorCode`, snake case) and the message, redacted once
-/// more although every message from a request already is.
+/// Redacts the message again as defense in depth, even though request errors are already
+/// redacted.
 fn print_error(e: &AppError) {
     let code = serde_json::to_value(e.code)
         .ok()
@@ -130,9 +109,6 @@ fn storage(message: impl Into<String>) -> AppError {
     AppError::new(ErrorCode::Storage, message)
 }
 
-/// Runs `task` to completion on one multi-threaded tokio runtime, made on first use and kept for
-/// the process: what Tauri's `async_runtime::block_on` did here before the CLI left the app's
-/// crate. Panics, as Tauri's does, if the runtime cannot be made.
 fn block_on<F: std::future::Future>(task: F) -> F::Output {
     static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
     RUNTIME
@@ -140,10 +116,8 @@ fn block_on<F: std::future::Future>(task: F) -> F::Output {
         .block_on(task)
 }
 
-/// The app's data directory, as Tauri resolves `app_data_dir()`: `dirs::data_dir()` joined
-/// with the identifier of the base `tauri.conf.json`. It ignores `appDirectoriesOverride` and
-/// the platform configs (`tauri.<platform>.conf.json`), none of which is set today: setting one
-/// needs a change here.
+// Must match Tauri's app_data_dir(): ignores appDirectoriesOverride and platform configs
+// (tauri.<platform>.conf.json), so adding one there requires updating this.
 fn data_dir() -> Result<PathBuf, AppError> {
     let conf: serde_json::Value = serde_json::from_str(TAURI_CONF)
         .map_err(|_| storage("The app configuration is unreadable."))?;
@@ -156,9 +130,6 @@ fn data_dir() -> Result<PathBuf, AppError> {
     Ok(base.join(identifier))
 }
 
-/// The tracked project `wanted` names: by id (any case), else by name (any case, surrounding
-/// blanks aside, as the app compares names). A name more than one entry has (e.g. a project
-/// known by its GUID and again by name only) is an error that lists their ids.
 fn find_project<'a>(settings: &'a Settings, wanted: &str) -> Result<&'a ProjectEntry, AppError> {
     let wanted = wanted.trim();
     if let Some(p) = settings
@@ -203,9 +174,9 @@ fn find_project<'a>(settings: &'a Settings, wanted: &str) -> Result<&'a ProjectE
     }
 }
 
-/// Why there are no settings to read. The file (`SETTINGS` in `infra/file_store.rs`) exists but
-/// did not load: unreadable, not valid JSON, or still in the 0.3 format, which only the app
-/// migrates. Its content is never shown.
+// Must match SETTINGS in infra/file_store.rs.
+/// Never include the settings file's contents in the error; only the desktop app migrates 0.3
+/// settings.
 fn no_settings(dir: &Path) -> AppError {
     let file = dir.join("settings.json");
     if file.exists() {
@@ -224,10 +195,8 @@ fn no_settings(dir: &Path) -> AppError {
     )
 }
 
-/// `snapshot`: the selected project's cached data, or with `--refresh` fresh data, with its
-/// profile and overlay, as JSON. Never writes a local file (`SelectedProject`) or the keyring
-/// (`ReadOnlySecrets`); without `--refresh` nothing but the app's files is read (no keyring,
-/// no request).
+/// Without --refresh, reads only the app's local files (no keyring access and no network
+/// requests).
 fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
     let extension = match &a.extension {
         Some(text) => ExtensionId::parse(text)?,
@@ -248,7 +217,6 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
         None => None,
         Some(wanted) => Some(find_project(&settings, wanted)?.id.clone()),
     };
-    // `--team` (only with `--refresh`) replaces the saved team for this run.
     let store = SelectedProject::new(files.clone(), selected).with_team(a.team.clone());
     if a.refresh {
         let legacy = files.migrated_from_v1();
@@ -259,7 +227,6 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
             store.clone(),
         )
         .with_migrated_projects(&legacy);
-        // What the refresh learns and fetches stays in `store`, in memory.
         block_on(async {
             shared_fallback(&store, &extension).await?;
             service.refresh().await
@@ -268,10 +235,6 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
     render(&store, a.refresh)
 }
 
-/// `history`: the app's history use case for the selected project, over the same read-only
-/// stores as `snapshot --refresh`: past instants the app cached come from its cache, the others
-/// are fetched (read-only allowlist) and kept in memory only. As for a refresh, a project no
-/// local profile resolves uses the team's shared profile.
 fn history(a: &HistoryArgs) -> Result<String, AppError> {
     let extension = match &a.extension {
         Some(text) => ExtensionId::parse(text)?,
@@ -321,7 +284,6 @@ fn history(a: &HistoryArgs) -> Result<String, AppError> {
         .map_err(|e| AppError::new(ErrorCode::Unexpected, format!("Cannot write the JSON: {e}")))
 }
 
-/// The app's file store and its settings.
 fn desktop_settings() -> Result<(FileStore, Settings), AppError> {
     let dir = data_dir()?;
     let files = FileStore::new(dir.clone());
@@ -329,9 +291,7 @@ fn desktop_settings() -> Result<(FileStore, Settings), AppError> {
     Ok((files, settings))
 }
 
-/// The connection given on the command line, checked as the app checks its settings, so the
-/// keyring key is the one the app would use: HTTPS, a personal access token (`entra`: an
-/// Entra ID sign-in, Azure DevOps Services only), the default `api-version`.
+// Validated the same way as the app's settings so the keyring key matches.
 fn cli_connection(c: &CliConnection, entra: bool) -> Result<Connection, AppError> {
     // The app's message would point to its "Allow plain HTTP" setting, which the command line
     // does not have.
@@ -362,7 +322,6 @@ fn cli_connection(c: &CliConnection, entra: bool) -> Result<Connection, AppError
     Ok(connection)
 }
 
-/// Entra ID sign-in applies to Azure DevOps Services over HTTPS only (`entra::check_services`).
 fn services_only(connection: &Connection) -> Result<(), AppError> {
     entra::check_services(&connection.server_url)
 }
@@ -378,15 +337,14 @@ fn no_entra_sign_in() -> AppError {
     )
 }
 
-/// The Entra ID refresh token of `connection`, read only.
 fn entra_token(connection: &Connection) -> Result<Secret, AppError> {
     KeyringSecretStore
         .get(&connection.entra_token_key())?
         .ok_or_else(no_entra_sign_in)
 }
 
-/// The PAT of the app's connection, read only: under its key, else (not moved yet) under the
-/// key of adomap 0.3. `None` for Windows sign-in; the refresh token for Entra ID.
+/// For PAT auth, falls back to the legacy adomap 0.3 keyring key if the token has not been
+/// migrated.
 fn desktop_token(settings: &Settings) -> Result<Option<Secret>, AppError> {
     match settings.connection.auth {
         AuthKind::Windows => Ok(None),
@@ -411,16 +369,12 @@ fn no_shared_profile(project: &str, extension: &ExtensionId) -> AppError {
     )
 }
 
-/// Whether `project` resolves among `profiles`.
 fn resolves(settings: &Settings, project: &ProjectEntry, profiles: &[Profile]) -> bool {
     resolve_profile(settings, project, |id| profiles.iter().any(|p| p.id == id)).is_some()
 }
 
-/// Before a refresh: when no local profile resolves for the active project, even once its
-/// process is known, the team's shared profile from the web extension is used for this run
-/// (`SelectedProject::use_shared`). The project keeps its local overlay. The project is looked
-/// up first: extension data is read only when the learnt process still resolves no local
-/// profile, so a token without the extension data scope does not break such a refresh.
+// Look up the project before reading extension data: if the learnt process resolves a local
+// profile, we avoid needing the Extension data (read) token scope.
 async fn shared_fallback(store: &SelectedProject, extension: &ExtensionId) -> Result<(), AppError> {
     let Some(mut settings) = SettingsStore::load(store) else {
         return Ok(());
@@ -447,6 +401,7 @@ async fn shared_fallback(store: &SelectedProject, extension: &ExtensionId) -> Re
         }
     }
     let shared = shared::read(&settings.connection, token, &lookup, extension).await?;
+    // Keeps the project's local overlay when falling back to a shared profile.
     shared::apply(&mut settings, &project.id, &lookup.info, &shared, false);
     let resolved = settings
         .active()
@@ -459,9 +414,6 @@ async fn shared_fallback(store: &SelectedProject, extension: &ExtensionId) -> Re
     Ok(())
 }
 
-/// `snapshot --server ... --project ... [--team ...]`: no app file is read. The project (and
-/// the team) is looked up, its profile and overlay are the team's shared ones, and its data is
-/// fetched (there is no cache).
 fn detached_snapshot(
     c: &CliConnection,
     entra: bool,
@@ -482,7 +434,6 @@ fn detached_snapshot(
         let lookup = shared::lookup(&connection, Some(token.clone()), query).await?;
         let shared = shared::read(&connection, Some(token.clone()), &lookup, extension).await?;
         let info = lookup.info;
-        // No team (or `--team ""`): the whole project.
         let team = match team.map(str::trim).filter(|t| !t.is_empty()) {
             Some(t) => shared::find_team(&connection, Some(token.clone()), &info.id, t).await?,
             None => String::new(),
@@ -533,9 +484,8 @@ fn detached_snapshot(
     })
 }
 
-/// `login`: reads the token from stdin, checks it with one read-only request (the project
-/// lookup when a project is known, else the first project of the collection), and only then
-/// saves it in the keyring under the connection's key, as the app does. No file is written.
+/// Verifies the token with one read-only request before saving it to the keyring; writes no
+/// files.
 fn login(a: &LoginArgs) -> Result<(), AppError> {
     let (connection, project) = match &a.connection.server {
         Some(c) => {
@@ -553,7 +503,6 @@ fn login(a: &LoginArgs) -> Result<(), AppError> {
                     "The app signs in to this server with Windows: it needs no token.",
                 ));
             }
-            // A tracked project by name or id (its name while its id is provisional).
             let project = match &a.project {
                 Some(wanted) => Some(match find_project(&settings, wanted) {
                     Ok(p) if is_provisional_id(&p.id) => p.name.clone(),
@@ -586,10 +535,8 @@ fn login(a: &LoginArgs) -> Result<(), AppError> {
     Ok(())
 }
 
-/// `login --entra`: the device code flow (the URL and the code on stderr, then a poll every few
-/// seconds until the user signed in in a browser), one read-only request with the new access
-/// token, and only then the refresh token saved in the keyring under the connection's Entra ID
-/// key, where the app finds it. No token is printed.
+/// Verifies the sign-in with one read-only request before saving the refresh token to the
+/// keyring; never prints a token.
 fn entra_login(connection: &Connection, project: Option<&str>) -> Result<(), AppError> {
     services_only(connection)?;
     let place = redact(&connection.token_key());
@@ -616,8 +563,7 @@ fn entra_login(connection: &Connection, project: Option<&str>) -> Result<(), App
     Ok(())
 }
 
-/// `connection` with the collection spelt as in the app's settings, when they are for the same
-/// server and the same collection in another case: the keyring key is then the app's.
+// Match the app's collection casing so the keyring key matches the app's.
 fn app_spelling(mut connection: Connection, app: Option<&Settings>) -> Connection {
     if let Some(s) = app {
         if s.connection.server_url == connection.server_url
@@ -629,7 +575,6 @@ fn app_spelling(mut connection: Connection, app: Option<&Settings>) -> Connectio
     connection
 }
 
-/// One read-only request with `token` (the PAT, or the Entra ID refresh token).
 async fn check_token(
     connection: &Connection,
     token: &Secret,
@@ -655,7 +600,6 @@ async fn check_token(
     }
 }
 
-/// Whether `body` is a project list as Azure DevOps answers it: `{"count": n, "value": [...]}`.
 fn is_project_list(body: &[u8]) -> bool {
     serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| {
         v.get("count").is_some_and(serde_json::Value::is_u64)
@@ -663,11 +607,9 @@ fn is_project_list(body: &[u8]) -> bool {
     })
 }
 
-/// `logout`: deletes the connection's token and Entra ID sign-in from the keyring (the app's
-/// entries for them too), and
-/// a token saved by adomap 0.3 that the app would still use for it
-/// (`Settings::legacy_keyring_account`, kept while the app's connection is this one). With
-/// `--server`, the app's settings are read (only) to find that entry.
+// With --server, desktop settings are still read to find any legacy adomap 0.3 keyring entry.
+/// Also removes any legacy adomap 0.3 keyring entry for this connection, or the desktop app
+/// would still use it.
 fn logout(a: &ConnectionArgs) -> Result<(), AppError> {
     let (connection, settings) = match &a.server {
         Some(c) => {
@@ -692,7 +634,6 @@ fn logout(a: &ConnectionArgs) -> Result<(), AppError> {
         .and_then(|s| s.legacy_keyring_account);
     let place = redact(&connection.token_key());
     let mut deleted = false;
-    // The access token this process may hold goes too.
     entra::forget(&connection.entra_token_key());
     let keys = [connection.token_key(), connection.entra_token_key()];
     for key in keys.into_iter().chain(legacy) {
@@ -709,8 +650,6 @@ fn logout(a: &ConnectionArgs) -> Result<(), AppError> {
     Ok(())
 }
 
-/// The JSON for the active project of `store`, from its settings, profiles and cache, as the
-/// app's `load_state` resolves them (without its keyring check).
 fn render(store: &SelectedProject, refreshed: bool) -> Result<String, AppError> {
     let settings = SettingsStore::load(store).ok_or_else(|| {
         AppError::new(ErrorCode::InvalidInput, "Settings are not configured yet.")
@@ -734,7 +673,7 @@ fn render(store: &SelectedProject, refreshed: bool) -> Result<String, AppError> 
                 ),
             )
         })?;
-    // Only a cache of this server, collection, project name and team, as `load_state` checks.
+    // Must match the cache identity check in the app's `load_state`.
     let cache = CacheStore::load(store, &project.id)
         .filter(|c| c.is_for(&settings.target(project)))
         .ok_or_else(|| {
