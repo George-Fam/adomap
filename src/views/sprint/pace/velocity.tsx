@@ -8,10 +8,10 @@ import {
   type VelocityEntry as Entry,
 } from '../../../domain/pace/velocity';
 import { bandScale, barsLayout, formatNumber, linearScale, TEAM_COLORS } from '../../shared/chart/layout';
-import { AxisBottom, AxisLeft } from '../../shared/chart/ui/axes';
-import { Chart, mountView, type ChartProps, type Plot } from '../../shared/chart/ui/frame';
-import { BarRect, RefLine } from '../../shared/chart/ui/marks';
-import { tipProps, type Tip } from '../../shared/chart/ui/tooltip';
+import { AxisBottom, AxisLeft } from '../../shared/chart/axes';
+import { Chart, mountView, type ChartProps, type Plot } from '../../shared/chart/frame';
+import { BarRect, RefLine } from '../../shared/chart/marks';
+import { tipProps, type Tip } from '../../shared/chart/tooltip';
 import { pointsAt } from './points-note';
 import { pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
 

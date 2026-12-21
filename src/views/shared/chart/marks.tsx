@@ -2,10 +2,14 @@
 import type { ComponentChildren } from 'preact';
 import type { ScaleLinear } from 'd3-scale';
 import { area, curveLinear, curveMonotoneX, curveStepAfter, line, stack } from 'd3-shape';
-import type { Bar } from '../layout';
-import type { Curve, Point } from '../marks';
+import type { Bar } from './layout';
 
-export type { Point } from '../marks';
+export interface Point {
+  x: number;
+  y: number;
+}
+
+type Curve = 'linear' | 'monotone' | 'step';
 
 const CURVES = { linear: curveLinear, monotone: curveMonotoneX, step: curveStepAfter };
 

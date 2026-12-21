@@ -27,11 +27,11 @@ import { sprintStart, usualFrom, usualPlan, usualSentence, type Usual } from '..
 import type { PaceInput } from '../../../domain/pace/input';
 import { countsIn } from '../../../domain/pace/input';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
-import { AxisLeft } from '../../shared/chart/ui/axes';
-import { Chart, mountView, type Plot } from '../../shared/chart/ui/frame';
-import type { LegendItem } from '../../shared/chart/ui/legend';
-import { Line, StackedArea, type Point as XY } from '../../shared/chart/ui/marks';
-import { tipProps, type Tip } from '../../shared/chart/ui/tooltip';
+import { AxisLeft } from '../../shared/chart/axes';
+import { Chart, mountView, type Plot } from '../../shared/chart/frame';
+import type { LegendItem } from '../../shared/chart/legend';
+import { Line, StackedArea, type Point as XY } from '../../shared/chart/marks';
+import { tipProps, type Tip } from '../../shared/chart/tooltip';
 import { DayAxis, DaysControls, useRedraw, useWorkingOnly } from './day-axis';
 import type { Overlay } from './overlays';
 import { pointsAt } from './points-note';

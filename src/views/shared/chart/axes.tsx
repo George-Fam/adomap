@@ -1,18 +1,25 @@
 import type { ScaleBand, ScaleLinear, ScaleTime } from 'd3-scale';
-import type { AxisOptions } from '../axes';
-import { formatNumber, labelEvery, thinLabels, timeTicks, truncate } from '../layout';
+import { dayMonth } from '../format';
+import { formatNumber, labelEvery, thinLabels, timeTicks, truncate } from './layout';
 
 type XScale = ScaleBand<string> | ScaleLinear<number, number> | ScaleTime<number, number>;
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+interface AxisOptions {
+  /** Tick label for a value. Default: numbers as `12` or `12.5`, dates as `3 Feb`. */
+  format?: (value: number) => string;
+  /** About how many ticks on a linear axis. A time axis picks its own: days apart enough for their labels. */
+  ticks?: number;
+  /** Explicit tick values on a continuous axis (for example `dayTicks`). */
+  tickValues?: readonly number[];
+}
+
 /** About how wide a caption character is (12px labels), in px. */
 const CHAR = 7.2;
 /** A date label ("30 Sep") with room around it, in px. */
 const DATE_LABEL = 6 * CHAR + 12;
 
 function dayLabel(v: number | Date): string {
-  const d = new Date(v);
-  return `${d.getDate()} ${MONTHS[d.getMonth()] ?? ''}`;
+  return dayMonth(new Date(v));
 }
 
 /** The ticks of a bottom axis: x in px and the label (null: a mark without a label). */

@@ -2,7 +2,7 @@ import type { TeamCalendar } from '../../../api/generated/TeamCalendar';
 import type { ScaleLinear } from 'd3-scale';
 import { useEffect, useReducer } from 'preact/hooks';
 import type { BurndownPoint } from '../../../domain/pace/burndown';
-import { AxisBottom } from '../../shared/chart/ui/axes';
+import { AxisBottom } from '../../shared/chart/axes';
 import { dayMonth } from '../../shared/format';
 import type { PaceContext } from './types';
 

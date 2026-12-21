@@ -12,10 +12,10 @@ import {
 } from '../../../domain/pace/cumulativeFlow';
 import { countsIn } from '../../../domain/pace/input';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
-import { AxisLeft } from '../../shared/chart/ui/axes';
-import { Chart, mountView } from '../../shared/chart/ui/frame';
-import { Line, StackedArea, type Point as XY } from '../../shared/chart/ui/marks';
-import { tipProps } from '../../shared/chart/ui/tooltip';
+import { AxisLeft } from '../../shared/chart/axes';
+import { Chart, mountView } from '../../shared/chart/frame';
+import { Line, StackedArea, type Point as XY } from '../../shared/chart/marks';
+import { tipProps } from '../../shared/chart/tooltip';
 import { DayAxis, DaysControls, useWorkingOnly } from './day-axis';
 import { pointsAt } from './points-note';
 import { HistoryLine, Loading, loadSprintHistory, type SprintHistory } from './sprint-history';

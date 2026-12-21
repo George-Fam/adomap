@@ -1,9 +1,24 @@
 import type { RefObject, VNode } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { placeTip } from '../layout';
-import { tipText, type BindOptions, type Tip } from '../tooltip';
+import { placeTip } from './layout';
 
-export type { Tip } from '../tooltip';
+export interface Tip {
+  title?: string;
+  rows: readonly { label: string; value: string; color?: string }[];
+}
+
+interface BindOptions {
+  /** A click, or Enter / Space on the focused mark. Makes the mark a button. */
+  onActivate?: () => void;
+  /** The mark's accessible text; default is derived from the tip. */
+  label?: string;
+}
+
+/** The text a screen reader gets for a mark: `Title: label value, label value`. */
+function tipText(tip: Tip): string {
+  const rows = tip.rows.map((r) => `${r.label} ${r.value}`).join(', ');
+  return tip.title ? `${tip.title}: ${rows}` : rows;
+}
 
 /** The chart's tooltip, shared by its marks; the chart frame gives it to them (`Plot.tip`). */
 export interface TipApi {

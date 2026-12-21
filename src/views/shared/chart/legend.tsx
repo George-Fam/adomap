@@ -1,8 +1,23 @@
 import { useState } from 'preact/hooks';
-import { uid } from '../../dom';
-import type { LegendItem } from '../legend';
+import { uid } from '../dom';
 
-export type { LegendItem } from '../legend';
+export interface LegendItem {
+  label: string;
+  /** A CSS colour (`var(--…)`). */
+  color: string;
+  /** How the swatch looks: a filled box (default), an outlined translucent box, a line, a dashed or a dotted line. */
+  kind?: 'box' | 'outline' | 'line' | 'dashed' | 'dotted';
+  /**
+   * The row it goes in, named before its entries ("Overlays"). Items without a group share the first
+   * row. When no item has one, the legend is a single row.
+   */
+  group?: string;
+  /**
+   * Makes the entry a button that shows or hides what it names: `on` is its state, `onToggle` runs when it
+   * is pressed. The button carries `data-key` when given.
+   */
+  toggle?: { on: boolean; onToggle: () => void; key?: string };
+}
 
 function Entries(props: { items: readonly LegendItem[]; class?: string; labelledBy?: string; hidden?: boolean }) {
   return (

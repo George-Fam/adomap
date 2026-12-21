@@ -113,10 +113,10 @@ export interface PaceChart {
   /** Draws into `container` (empty, owned by the chart until `destroy`). May load history first. */
   render(container: HTMLElement, ctx: PaceContext): PaceChartView;
   /**
-   * A chart written as Preact components: loads what it needs (`ctx.headless` set), then gives its
-   * tree for an outer width in px, rendered synchronously to a string (the MCP server's images).
+   * Loads what the chart needs (`ctx.headless` set), then gives its tree for an outer width in px,
+   * rendered synchronously to a string (the MCP server's images).
    */
-  image?(ctx: PaceContext): Promise<(width: number) => VNode>;
+  image(ctx: PaceContext): Promise<(width: number) => VNode>;
   /** The class `render` gives its container when it draws a chart (`burndown`), for the image's CSS. */
   hostClass?: string;
 }

@@ -17,10 +17,10 @@ import {
 import type { PaceInput } from '../../../domain/pace/input';
 import type { FutureSprint } from '../../../domain/pace/monteCarlo';
 import { formatNumber, linearScale, timeScale } from '../../shared/chart/layout';
-import { AxisBottom, AxisLeft } from '../../shared/chart/ui/axes';
-import { Chart, mountView } from '../../shared/chart/ui/frame';
-import { Area, Dot, Line, VRule } from '../../shared/chart/ui/marks';
-import { tipProps, type Tip } from '../../shared/chart/ui/tooltip';
+import { AxisBottom, AxisLeft } from '../../shared/chart/axes';
+import { Chart, mountView } from '../../shared/chart/frame';
+import { Area, Dot, Line, VRule } from '../../shared/chart/marks';
+import { tipProps, type Tip } from '../../shared/chart/tooltip';
 import { pointsAt } from './points-note';
 import { pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
 

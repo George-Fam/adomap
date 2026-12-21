@@ -1,14 +1,20 @@
-import '../../../../styles/chart.css';
+import '../../../styles/chart.css';
 import { render, type ComponentChildren, type VNode } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { exportFileName } from '../../../../domain/export/files';
-import { uid } from '../../dom';
-import { Adopted } from '../../preact';
-import { exportActions } from '../../exportActions';
-import type { Margin } from '../frame';
+import { exportFileName } from '../../../domain/export/files';
+import { uid } from '../dom';
+import { Adopted } from '../preact';
+import { exportActions } from '../exportActions';
 import { Legend, type LegendItem } from './legend';
 import { DataTable, type TableData } from './table';
 import { useTooltip, type TipApi } from './tooltip';
+
+export interface Margin {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
 
 /** What the plot's children get: its size in px (origin at the plot's top-left). */
 export interface Plot {
