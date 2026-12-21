@@ -274,6 +274,25 @@ details.group > .group h4 {
   gap: 0.45rem 0.5rem;
   align-items: center;
 }
+/* Fluent dialogs (settings, projects, profile): a column of fields. */
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacingVerticalM);
+}
+/* The content scrolls: its rows keep their height. */
+.settings-form > * {
+  flex-shrink: 0;
+}
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacingHorizontalS);
+}
+.settings-hint {
+  color: var(--colorNeutralForeground3);
+}
 .col-head {
   font-size: var(--fs-caption);
   color: var(--muted);
