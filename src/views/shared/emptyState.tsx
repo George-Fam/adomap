@@ -12,12 +12,6 @@ export function emptyState(text: string, action?: { label: string; run: () => vo
   return el;
 }
 
-/** "No card matches the filters" with a Clear filters action when the host offers one. */
-export function noMatchState(actions: ViewActions): HTMLElement {
-  const clear = (actions as ClearableActions).clearFilters;
-  return emptyState('No card matches the filters.', clear ? { label: 'Clear filters', run: () => clear() } : undefined);
-}
-
 /** `emptyState` as a component: one line and at most one action. */
 export function Empty({
   text,
