@@ -231,7 +231,7 @@ function BurndownChart(props: {
     const u = usualAt(p);
     return u
       ? [
-          { label: 'Usual sprint', value: pts(u.median), color: USUAL },
+          { label: 'Usual pace', value: pts(u.median), color: USUAL },
           { label: 'Usual range', value: `${fmt(u.low)}–${fmt(u.high)} pts` },
         ]
       : [];
@@ -285,14 +285,14 @@ function BurndownChart(props: {
 
   const split = 'split into ready, in progress and blocked or waiting';
   const summary = only
-    ? `Story points remaining at the start of the sprint's first working day and at the end of each of its ${last} ` +
-      `working days, ${split}, against the ideal line down to zero. Non-working days are left out: what changed on ` +
-      'one counts at the end of the working day before it, where the next working day starts.'
-    : `Story points remaining in the sprint at its start and at the end of each of its ${last} days, ${split}, ` +
+    ? `Points remaining at the start of the sprint's first working day and at the end of each of its ${last} ` +
+      `working days, ${split}, against the ideal line down to zero. Non-working days are hidden: changes on ` +
+      'a non-working day count at the end of the previous working day.'
+    : `Points remaining in the sprint at its start and at the end of each of its ${last} days, ${split}, ` +
       `against the ideal line down to zero${shaded ? ', which goes down on working days only; non-working days are shaded' : ''}.`;
   const line =
     usual === null ? (
-      <p className="sprint-muted pace-note burndown-usual-line">Loading the last sprints for the usual pace…</p>
+      <p className="sprint-muted pace-note burndown-usual-line">Loading recent sprints for usual pace…</p>
     ) : 'note' in usual ? (
       <p className="sprint-muted pace-note burndown-usual-line">{usual.note}</p>
     ) : usual.status ? (
@@ -303,7 +303,7 @@ function BurndownChart(props: {
     ) : null;
   const n = found?.curves.length ?? 0;
   const usualSummary = band
-    ? ` A grey line shows our usual sprint: the median of the last ${n} finished sprints, each scaled to ` +
+    ? ` A grey line shows usual pace: the median of the last ${n} finished sprints, each scaled to ` +
       `this sprint's ${only ? 'working days' : 'days'} and to the points at its start.${band.status ? ` ${usualSentence(band.status)}` : ''}`
     : '';
   const scopeLine = scopeSentence(scope);
@@ -313,15 +313,15 @@ function BurndownChart(props: {
       `cards added, removed (moved out or set to a removed state) or re-estimated.${scopeLine ? ` ${scopeLine}` : ''}`;
   const barsSummary = !showDays
     ? ''
-    : ' Under it, one bar per day shows the story points completed that day, upward, and the points of the cards ' +
-      'added to the sprint, downward.';
+    : ' Under it, one bar per day shows the points completed that day (upward) and the points added ' +
+      'to the sprint (downward).';
   const overlayEntries = (): LegendItem[] => {
     const entries: [Overlay, LegendItem][] = [
       ...(found
         ? [
             [
               'usual',
-              { label: `Usual sprint (median of last ${n})`, color: USUAL, kind: 'dotted', group: 'Overlays' },
+              { label: `Usual pace (median of last ${n})`, color: USUAL, kind: 'dotted', group: 'Overlays' },
             ] as [Overlay, LegendItem],
           ]
         : []),
@@ -605,7 +605,7 @@ function BurndownChart(props: {
         ]}
         controls={<DaysControls ctx={ctx} calendar={calendar} switchable={view.switchable} only={only} />}
         table={{
-          caption: only ? 'Story points remaining per working day' : 'Story points remaining per day',
+          caption: only ? 'Points remaining per working day' : 'Points remaining per day',
           columns: [
             'Day',
             'Ready',

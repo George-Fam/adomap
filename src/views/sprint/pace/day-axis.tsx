@@ -53,7 +53,7 @@ export function DaysControls(props: {
   return (
     <Tooltip
       relationship="description"
-      content={props.only ? 'Show every day of the sprint' : 'Take the non-working days out of the axis'}
+      content={props.only ? 'Show all days of the sprint' : 'Hide non-working days from the axis'}
     >
       <Switch
         size="small"

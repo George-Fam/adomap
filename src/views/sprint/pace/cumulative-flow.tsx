@@ -94,8 +94,8 @@ function Flow({ ctx, plan, snaps }: { ctx: PaceContext; plan: Plan; snaps: reado
   const draw = useCallback((plot: Plot) => <FlowMarks m={m} plot={plot} />, [m]);
   const split = layers.map((c) => LAYERS[c].label.toLowerCase()).join(', ');
   const summary = view.only
-    ? `Story points of the sprint by state category (${split}), stacked, at the start of the sprint's first working day and at the end of each of its ${last} working days.`
-    : `Story points of the sprint by state category (${split}), stacked, at its start and at the end of each of its ${last} days${shaded ? '; non-working days are shaded' : ''}.`;
+    ? `Points in the sprint by state category (${split}), stacked, at the start of the sprint's first working day and at the end of each of its ${last} working days.`
+    : `Points in the sprint by state category (${split}), stacked, at its start and at the end of each of its ${last} days${shaded ? '; non-working days are shaded' : ''}.`;
   return (
     <Chart
       width={ctx.headless?.width}
@@ -110,9 +110,7 @@ function Flow({ ctx, plan, snaps }: { ctx: PaceContext; plan: Plan; snaps: reado
       ]}
       controls={<DaysControls ctx={ctx} calendar={calendar} switchable={view.switchable} only={view.only} />}
       table={{
-        caption: view.only
-          ? 'Story points per state category and working day'
-          : 'Story points per state category and day',
+        caption: view.only ? 'Points per state category and working day' : 'Points per state category and day',
         columns: ['Day', ...top.map((c) => LAYERS[c].label), 'Total'],
         rows: points.map((p) =>
           p.flow
@@ -223,7 +221,7 @@ function FlowMarks({ m, plot }: { m: ReturnType<typeof flowModel>; plot: Plot })
                 ],
               },
               {
-                label: `${p.title}: ${layers.map((c) => `${fmt(f[c])} ${LAYERS[c].label.toLowerCase()}`).join(', ')} points, ${fmt(flowTotal(f))} in all.`,
+                label: `${p.title}: ${layers.map((c) => `${fmt(f[c])} ${LAYERS[c].label.toLowerCase()}`).join(', ')} points, ${fmt(flowTotal(f))} total.`,
               },
             )}
           />

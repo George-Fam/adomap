@@ -15,7 +15,8 @@ export async function loadSprintHistory(
   plan: { request: HistoryRequest; nowMs: number },
 ): Promise<SprintHistory> {
   const res = await ctx.history(plan.request);
-  if (isAppError(res)) return { error: `Could not load the history: ${res.message}`, snapshots: null };
+  if (isAppError(res))
+    return { error: `Could not load sprint history (${res.message}). Refresh to try again.`, snapshots: null };
   const none = await noHistoryNote(ctx.history, plan.request, res, plan.nowMs);
   if (!none) return { snapshots: res.snapshots, note: null };
   return none.snapshots ? { snapshots: none.snapshots, note: none.note } : { snapshots: null, note: none.note };

@@ -68,7 +68,7 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
       height={150}
       margin={{ left: 56 }}
       legend={[
-        { label: `Open item of the chain (width = ${inDays ? `estimated ${day}s` : 'points'})`, color: OPEN },
+        { label: `Open item in the chain (width = ${inDays ? `estimated ${day}s` : 'points'})`, color: OPEN },
         ...(late.size > 0 ? [{ label: 'Past its target date', color: LATE }] : []),
         inDays
           ? {
@@ -83,7 +83,7 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
             },
       ]}
       table={{
-        caption: `Open items of the longest dependency chain, in order${inDays ? `, with the estimated ${day}s` : ''}`,
+        caption: `Open items in the longest dependency chain, in order${inDays ? `, with estimated ${day}s` : ''}`,
         columns: [
           'Order',
           'Item',
