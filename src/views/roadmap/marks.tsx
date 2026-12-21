@@ -1,6 +1,6 @@
 export function BlockedMark() {
   return (
-    <svg className="rm-blocked-icon" viewBox="0 0 12 12" width={14} height={14} role="img" aria-label="blocked">
+    <svg className="rm-blocked-icon" viewBox="0 0 12 12" width={14} height={14} role="img" aria-label="Blocked">
       <polygon
         className="rm-blocked-sign"
         points="3.5,0.5 8.5,0.5 11.5,3.5 11.5,8.5 8.5,11.5 3.5,11.5 0.5,8.5 0.5,3.5"

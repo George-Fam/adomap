@@ -220,7 +220,7 @@ function Board({
       )}
       {axisTeam !== null && (
         <p className="map-note">
-          {`The columns are ${axisTeam}'s sprints. A card in another team's sprint sits in the first of them its dates overlap.`}
+          {`Columns show ${axisTeam}'s sprints. A card from another team's sprint appears in the first column its dates overlap.`}
         </p>
       )}
       <NoMatch actions={actions} hidden={shown > 0} />

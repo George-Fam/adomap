@@ -26,7 +26,7 @@ export function conflictText(
   if (c.kind === 'unplanned' || !ps)
     return `${title(c.pred)} has no sprint, but ${title(c.succ)} is planned in ${sName}`;
   const pName = cols[ps.last]?.name ?? '?';
-  if (c.kind === 'same') return `${title(c.succ)} starts in ${sName}, the sprint ${title(c.pred)} ends`;
+  if (c.kind === 'same') return `${title(c.succ)} starts in ${sName}, the same sprint ${title(c.pred)} ends`;
   // On the whole project's axis, another team's sprints share columns: judged by their dates.
   if (sName === pName) return `${title(c.succ)} starts before ${title(c.pred)} ends, both in ${pName}`;
   return `${title(c.succ)} starts in ${sName}, before ${title(c.pred)} ends in ${pName}`;
@@ -38,7 +38,7 @@ export function ConflictMark({ n, soft }: { n: number; soft: boolean }) {
       className={`rm-mark rm-conflict${soft ? ' rm-conflict-soft' : ''}`}
       role="img"
       aria-label={plural(n, 'planning conflict')}
-      title={`${plural(n, 'planning conflict')}: select the bar to see the lines`}
+      title={`${plural(n, 'planning conflict')}: select the bar to show dependency arrows`}
     >
       <span className="rm-conflict-glyph" aria-hidden="true">
         ⚠
