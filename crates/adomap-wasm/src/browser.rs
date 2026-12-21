@@ -1,19 +1,5 @@
-//! The browser side (`wasm32` only): `fetch` as a `Backend`, and the `wasm-bindgen` exports.
-//!
-//! `fetch` gets exactly `AllowedRequest::method()` and `AllowedRequest::url()`, with
-//! `mode: "same-origin"` (`mode: "cors"` only from a Marketplace CDN page to Azure DevOps
-//! Services, `transport::fetch_mode`), `redirect: "manual"`, `credentials: "omit"`, `cache: "no-store"`, no
-//! referrer and a timeout where `AbortSignal.timeout` exists. The token comes from the host's
-//! `get_token` callback for each request and is never stored, logged or put in an error.
-//!
-//! Throttling waits (`request::execute`) use `setTimeout` through a `Promise`; the
-//! `Retry-After` and `X-RateLimit-*` headers are read from the response (on a cross-origin one,
-//! only where the server exposes them).
-//!
-//! Origin check (`page_origin`): in a page or worker the server must be `location.origin`, or
-//! Azure DevOps Services from a Marketplace CDN page (`transport::check_page_origin`).
-//! Only where there is no `location` and `process.versions.node` is set (Node, for tests) is
-//! there no page origin to compare with; any other case fails closed.
+//! Tokens are requested fresh from the host per request and are never stored, logged, or included in errors.
+
 use std::time::Duration;
 
 use adomap_core::azure_devops::request::{network_error, AllowedRequest, NetworkFailure};
@@ -32,17 +18,14 @@ use web_sys::{
 use crate::api;
 use crate::transport::{fetch_mode, request_headers, Backend, FetchMode, PageOrigin};
 
-/// Same bound as the desktop transport's whole-request timeout.
+// Same bound as the desktop transport's whole-request timeout.
 const REQUEST_TIMEOUT_MS: u32 = 60_000;
 
-/// Calls the host for tokens and `fetch` for requests.
 struct BrowserBackend {
     get_token: Function,
-    /// `location.origin` (`page_origin`), for `fetch_mode`.
     page: Option<String>,
 }
 
-/// The message of `err`, raw (`network_error` redacts it), if it is an `Error`.
 fn js_detail(err: &JsValue) -> String {
     err.dyn_ref::<js_sys::Error>()
         .map(|e| String::from(e.message()))
@@ -54,7 +37,6 @@ fn is_timeout(err: &JsValue) -> bool {
         .is_some_and(|e| e.name() == "TimeoutError" || e.name() == "AbortError")
 }
 
-/// A timeout when `err` is the abort of `AbortSignal.timeout`, `failure` otherwise.
 fn network(failure: NetworkFailure, err: &JsValue) -> AppError {
     if is_timeout(err) {
         network_error(NetworkFailure::Timeout, "")
@@ -65,20 +47,16 @@ fn network(failure: NetworkFailure, err: &JsValue) -> AppError {
 
 #[wasm_bindgen]
 extern "C" {
-    /// The global `fetch` of the page, worker or test runtime the module runs in.
     #[wasm_bindgen(js_name = fetch, catch)]
     fn global_fetch(input: &str, init: &RequestInit) -> Result<Promise, JsValue>;
 
-    /// `AbortSignal.timeout(ms)`. Throws (caught) where it does not exist (older browsers).
     #[wasm_bindgen(js_namespace = AbortSignal, js_name = timeout, catch)]
     fn abort_signal_timeout(milliseconds: u32) -> Result<AbortSignal, JsValue>;
 
-    /// The global `setTimeout` (page, worker or Node).
     #[wasm_bindgen(js_name = setTimeout, catch)]
     fn set_timeout(handler: &Function, milliseconds: i32) -> Result<JsValue, JsValue>;
 }
 
-/// `target[key]`, `undefined` if it cannot be read.
 fn property(target: &JsValue, key: &str) -> JsValue {
     if target.is_undefined() || target.is_null() {
         return JsValue::UNDEFINED;
@@ -86,8 +64,7 @@ fn property(target: &JsValue, key: &str) -> JsValue {
     Reflect::get(target, &JsValue::from_str(key)).unwrap_or(JsValue::UNDEFINED)
 }
 
-/// `location.origin` of the page or worker. `None` only in Node (no `location`,
-/// `process.versions.node` set). Anything else without an origin is refused.
+// Fail closed if `location.origin` is missing, except in Node (for tests).
 fn page_origin() -> Result<Option<String>, String> {
     let global = js_sys::global();
     if let Some(origin) = property(&property(&global, "location"), "origin").as_string() {
@@ -188,8 +165,7 @@ impl Backend for BrowserBackend {
             .with_challenge(challenged))
     }
 
-    /// `setTimeout` in a `Promise`. Should the timer be missing, the wait is skipped (the
-    /// attempts stay bounded by `throttle::MAX_ATTEMPTS`).
+    // If `setTimeout` is missing, skip the wait; attempts stay bounded by `throttle::MAX_ATTEMPTS`.
     async fn sleep(&self, duration: Duration) {
         let ms = i32::try_from(duration.as_millis()).unwrap_or(i32::MAX);
         let promise = Promise::new(&mut |resolve, _reject| {
@@ -205,39 +181,30 @@ impl Backend for BrowserBackend {
     }
 }
 
-/// Unix seconds from the browser clock.
 fn now() -> u64 {
     (js_sys::Date::now() / 1000.0) as u64
 }
 
-/// The built-in presets: JSON array of `Profile`.
 #[wasm_bindgen]
 pub fn list_presets() -> String {
     api::list_presets()
 }
 
-/// Checks a profile before it is saved (`Profile::validate`, the desktop's rule). Returns
-/// nothing; throws `AppError` JSON.
 #[wasm_bindgen]
 pub fn validate_profile(profile_json: String) -> Result<(), JsValue> {
     api::validate_profile(&profile_json).map_err(JsValue::from)
 }
 
-/// A profile as the extension stored it, upgraded and checked: `{ profile, overlay }` JSON, or
-/// `null` if it is no valid profile.
 #[wasm_bindgen]
 pub fn read_stored_profile(profile_json: String) -> String {
     api::read_stored_profile(&profile_json)
 }
 
-/// Checks a history request (`domain::history::plan`) without fetching; throws `AppError` JSON.
 #[wasm_bindgen]
 pub fn check_history_request(request_json: String) -> Result<(), JsValue> {
     api::check_history_request(&request_json, now()).map_err(JsValue::from)
 }
 
-/// Runs an async `api` call with the page origin and a `BrowserBackend`, converting its result
-/// to `JsValue`.
 async fn run_api<F>(get_token: Function, call: F) -> Result<JsValue, JsValue>
 where
     F: AsyncFnOnce(BrowserBackend, PageOrigin<'_>) -> Result<String, String>,
@@ -253,8 +220,6 @@ where
         .map_err(JsValue::from)
 }
 
-/// Detects the process of the active project of `settings_json` (a `Settings`). Resolves to
-/// `Detection` JSON (profile and notes); rejects with `AppError` JSON.
 #[wasm_bindgen(unchecked_return_type = "string")]
 pub async fn detect_profile(
     settings_json: String,
@@ -266,9 +231,6 @@ pub async fn detect_profile(
     .await
 }
 
-/// Fetches the work items of the active project of `settings_json` (a `Settings`; its overlay
-/// applies) with `profile_json` (a `Profile`, e.g. `Detection.profile`).
-/// Resolves to `Snapshot` JSON; rejects with `AppError` JSON.
 #[wasm_bindgen(unchecked_return_type = "string")]
 pub async fn fetch_snapshot(
     settings_json: String,
@@ -281,10 +243,6 @@ pub async fn fetch_snapshot(
     .await
 }
 
-/// Fills the new optional fields of `profile_json` (a `Profile`) from the field list of the active
-/// project of `settings_json`: `fields_json` (a JSON array kept for the process), or `null` to
-/// read it (one `GET`, only while a new field is unset). Resolves to `ProfileFill` JSON; rejects
-/// with `AppError` JSON.
 #[wasm_bindgen(unchecked_return_type = "string")]
 pub async fn fill_profile_fields(
     settings_json: String,
@@ -298,9 +256,6 @@ pub async fn fill_profile_fields(
     .await
 }
 
-/// History snapshots of the active project of `settings_json` (a `Settings`; its overlay
-/// applies) with `profile_json` (a `Profile`), for `request_json` (a `HistoryRequest`).
-/// Resolves to `HistoryResult` JSON; rejects with `AppError` JSON.
 #[wasm_bindgen(unchecked_return_type = "string")]
 pub async fn fetch_history(
     settings_json: String,
@@ -322,8 +277,6 @@ pub async fn fetch_history(
     .await
 }
 
-/// The projects of the collection of `settings_json` (a `Settings`; no project needed).
-/// Resolves to a JSON array of `ProjectInfo`; rejects with `AppError` JSON.
 #[wasm_bindgen(unchecked_return_type = "string")]
 pub async fn list_projects(
     settings_json: String,
@@ -335,8 +288,6 @@ pub async fn list_projects(
     .await
 }
 
-/// The teams of project `project_id` (its id) of the collection of `settings_json`.
-/// Resolves to a JSON array of `TeamInfo`; rejects with `AppError` JSON.
 #[wasm_bindgen(unchecked_return_type = "string")]
 pub async fn list_teams(
     settings_json: String,

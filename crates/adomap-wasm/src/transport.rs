@@ -1,30 +1,3 @@
-//! `Transport` over a `Backend` (security-sensitive). The browser backend (`browser.rs`) wraps
-//! `fetch`; everything here is independent of it and unit-tested natively with a fake backend.
-//!
-//! - Read-only allowlist: a `Backend` receives an `AllowedRequest` and sends only its
-//!   `method()` and `url()`. `request::execute` (core) builds it with `AllowedRequest::new`, the
-//!   only way to build one, which runs `check_allowed` on the final URL, `api-version`
-//!   included. A refused request returns `ErrorCode::Blocked` before the backend is called.
-//! - Auth: `Authorization: Bearer <token>`, a fresh token from the host for every request. On
-//!   401 one more fresh token and one retry, then `ErrorCode::Auth`. The token lives only for
-//!   the request; every value sent is scrubbed from the error (`scrub_sent`).
-//! - `api-version`: `connection.api_version` (the default when empty), probing downward (7.1,
-//!   7.0, 6.0, 5.0) when the server rejects it, decided once per transport: `request::execute` (core), shared with the
-//!   desktop transport. Only the send loop (`SendAuthenticated`) is this module's.
-//! - Throttling: `request::execute` (core) waits and retries after a `429` (or a `503` with
-//!   `Retry-After`); the backend gives the headers (`RateHeaders`), the clock and the timer.
-//! - Redirects: never followed (`redirect: "manual"`). A `3xx` the backend can read (Node)
-//!   with `WWW-Authenticate` is an auth error (`request::map_reply`), as on the desktop. The
-//!   browser's opaque answer hides the headers, so its error names both causes.
-//! - Origin: in a page, the server must be the page's own origin (`PageOrigin`), checked when
-//!   the transport is built, so a foreign `server_url` gets no token and no request. This is
-//!   the Azure DevOps Server case: the server serves the extension's pages itself. The one
-//!   exception is Azure DevOps Services, which serves them from the Marketplace CDN
-//!   (`https://<publisher>.gallerycdn.vsassets.io`): from such a page, and only from it, the
-//!   collection may be `https://dev.azure.com/<org>/` or `https://<org>.visualstudio.com/<c>/`
-//!   (`is_marketplace_cdn_origin`, `is_services_host`). The browser sends with
-//!   `mode: "same-origin"`, or `mode: "cors"` for that exception (`fetch_mode`); always
-//!   `credentials: "omit"` and `redirect: "manual"`.
 use std::future::Future;
 use std::time::Duration;
 
@@ -37,18 +10,13 @@ use adomap_core::domain::error::{AppError, ErrorCode};
 use adomap_core::domain::secret::Secret;
 use adomap_core::domain::settings::{is_services_host, Target};
 
-/// Attempts per request: the first, and one retry with a fresh token after a 401.
+// First attempt plus one retry with a fresh token after a 401.
 const AUTH_ATTEMPTS: usize = 2;
 
-/// The network side of the transport. Implemented by `browser::BrowserBackend` over `fetch`,
-/// and by a fake in the tests.
 pub trait Backend: MaybeSend + MaybeSync {
-    /// A fresh access token from the host. Used for one request, then dropped.
     fn token(&self) -> impl Future<Output = Result<Secret, AppError>> + MaybeSend;
 
-    /// Sends `request.method()` to `request.url()` with the headers of `request_headers` and
-    /// `body`, nothing else. Never follows a redirect. Returns the status, the body, the
-    /// throttling headers (`RateHeaders::NAMES`) and whether `WWW-Authenticate` was present.
+    // Must send only `request.method()` and `request.url()`, and never follow redirects.
     fn send(
         &self,
         request: &AllowedRequest,
@@ -56,14 +24,11 @@ pub trait Backend: MaybeSend + MaybeSync {
         body: Option<&[u8]>,
     ) -> impl Future<Output = Result<Reply, AppError>> + MaybeSend;
 
-    /// Waits `duration` (a timer, never a busy wait).
     fn sleep(&self, duration: Duration) -> impl Future<Output = ()> + MaybeSend;
 
-    /// The current time, Unix milliseconds.
     fn now_unix_ms(&self) -> u64;
 }
 
-/// The headers of every request: `Authorization`, `Accept`, and `Content-Type` with a body.
 pub fn request_headers(authorization: &Secret, has_body: bool) -> Vec<(&'static str, &str)> {
     let mut headers = vec![
         ("Authorization", authorization.expose()),
@@ -75,8 +40,7 @@ pub fn request_headers(authorization: &Secret, has_body: bool) -> Vec<(&'static 
     headers
 }
 
-/// `Bearer <token>`. The token must be a non-empty run of visible ASCII (a JWT or an opaque
-/// token): anything else cannot go in a header. The token is never part of the error.
+// Reject anything outside visible ASCII so header injection fails closed without echoing the token.
 fn bearer(token: &Secret) -> Result<Secret, AppError> {
     let value = token.expose().trim();
     if value.is_empty() || !value.bytes().all(|b| b.is_ascii_graphic()) {
@@ -88,21 +52,14 @@ fn bearer(token: &Secret) -> Result<Secret, AppError> {
     Ok(Secret::new(format!("Bearer {value}")))
 }
 
-/// Where the module runs, for the origin check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageOrigin<'a> {
-    /// In a page or worker: its `location.origin`, e.g. `https://tfs.example.com`.
     Page(&'a str),
-    /// Outside a browser (Node, test runners): there is no page origin to compare with.
     NotABrowser,
 }
 
-/// Suffix of the Marketplace CDN hosts Azure DevOps Services serves extension pages from.
 const MARKETPLACE_CDN_SUFFIX: &str = ".gallerycdn.vsassets.io";
 
-/// Whether `origin` (a serialized `location.origin`) is a Marketplace CDN page origin:
-/// `https://<publisher>.gallerycdn.vsassets.io`, one lowercase label (letters, digits,
-/// hyphens, not at either end) before the suffix, on the default port. Nothing else matches.
 pub fn is_marketplace_cdn_origin(origin: &str) -> bool {
     let Some(host) = origin.strip_prefix("https://") else {
         return false;
@@ -118,18 +75,13 @@ pub fn is_marketplace_cdn_origin(origin: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// How the browser sends a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FetchMode {
-    /// `mode: "same-origin"`: the browser refuses any other origin.
     SameOrigin,
-    /// `mode: "cors"`: only from a Marketplace CDN page to an Azure DevOps Services origin.
     Cors,
 }
 
-/// The `fetch` mode for a request to `request_origin` (a serialized origin) from `page`.
-/// `Cors` only for the Services exception of `check_page_origin`; anything else is
-/// `SameOrigin`, so the browser itself refuses a foreign origin.
+// Default to `SameOrigin` so the browser itself blocks foreign origins; `Cors` is only for the Services CDN exception.
 pub fn fetch_mode(page: PageOrigin<'_>, request_origin: &str) -> FetchMode {
     match page {
         PageOrigin::Page(origin)
@@ -143,12 +95,9 @@ pub fn fetch_mode(page: PageOrigin<'_>, request_origin: &str) -> FetchMode {
     }
 }
 
-/// The server (from the target) must be the page's own origin: the token from the host is
-/// for this server only. The one exception: a Marketplace CDN page (Azure DevOps Services)
-/// with a collection on Services, `https://dev.azure.com/<org>/` or
-/// `https://<org>.visualstudio.com/<collection>/` (one path segment). Refused before any
-/// token is asked for; on Server the error names both origins, so the user can open the page
-/// at the server's Public URL.
+// The host token is scoped to this server, so block foreign origins before requesting a token.
+// Exception: Azure DevOps Services serves extension pages from the Marketplace CDN, which
+// must reach `dev.azure.com/<org>` or `<org>.visualstudio.com/<collection>`.
 pub fn check_page_origin(roots: &Roots, page: PageOrigin<'_>) -> Result<(), AppError> {
     let collection = roots.collection();
     let collection_origin = collection.origin().ascii_serialization();
@@ -164,13 +113,12 @@ pub fn check_page_origin(roots: &Roots, page: PageOrigin<'_>) -> Result<(), AppE
         {
             Ok(())
         }
-        // A CDN page (Services) with a collection elsewhere: no Public URL to point to.
+        // CDN pages have no Server Public URL to point the user to.
         PageOrigin::Page(origin) if is_marketplace_cdn_origin(origin) => Err(AppError::new(
             ErrorCode::Blocked,
             "Blocked: from Azure DevOps Services, only dev.azure.com or <organization>.visualstudio.com can be reached.",
         )),
-        // Server: the page was opened at another address than the server's Public URL. Both
-        // are origins (scheme, host, port): never a path, a query or user information.
+        // Both values are origins only (never a path, query, or userinfo).
         PageOrigin::Page(origin) => Err(AppError::new(
             ErrorCode::Blocked,
             format!(
@@ -207,8 +155,6 @@ impl<B: Backend> SendAuthenticated for FetchTransport<B> {
         &self.version
     }
 
-    /// One request: a fresh token, and one retry with another fresh token after a 401.
-    /// Returns the first non-401 response. Each `Authorization` value sent is added to `sent`.
     async fn send_authenticated(
         &self,
         allowed: &AllowedRequest,
@@ -283,10 +229,8 @@ pub(crate) mod tests {
     use url::Url;
 
     pub const TOKEN: &str = "synthetic0token0value";
-    /// The origin of `target()`.
     pub const PAGE: PageOrigin = PageOrigin::Page("https://tfs.example.com");
 
-    /// Runs a future that never waits (the fake backend answers at once).
     pub fn block_on<F: Future>(future: F) -> F::Output {
         let mut future = pin!(future);
         let mut cx = Context::from_waker(Waker::noop());
@@ -305,22 +249,16 @@ pub(crate) mod tests {
         pub body: Option<String>,
     }
 
-    /// Answers by method and URL instead of from the queue.
     pub type Route = fn(&str, &str) -> (u16, String);
 
-    /// Answers with canned responses, in order (then `200 {}`), and records every send.
-    /// Tokens are `TOKEN`, `TOKEN1`, `TOKEN2`, ...
     #[derive(Default)]
     pub struct FakeBackend {
         pub answers: Mutex<VecDeque<(u16, String)>>,
         pub route: Option<Route>,
         pub sent: Mutex<Vec<Sent>>,
         pub tokens: Mutex<usize>,
-        /// Throttling headers of the answers, in order (then none).
         pub rate: Mutex<VecDeque<RateHeaders>>,
-        /// Every wait asked for; the fake sleep returns at once.
         pub sleeps: Mutex<Vec<Duration>>,
-        /// Every answer carries `WWW-Authenticate`.
         pub challenge: bool,
     }
 
@@ -388,9 +326,7 @@ pub(crate) mod tests {
         target_in("Default Collection")
     }
 
-    /// A target in its own collection. The throttle gate is shared per collection across the
-    /// process (`throttle::gate_for`), so a test that throttles uses its own collection: other
-    /// tests running at the same time then cannot hold its serial slot.
+    // `throttle::gate_for` is shared per collection process-wide; throttling tests use a distinct collection to avoid contention.
     pub fn target_in(collection: &str) -> Target {
         let connection = Connection {
             server_url: "https://tfs.example.com/tfs".into(),
@@ -512,7 +448,6 @@ pub(crate) mod tests {
                 format!("You opened Azure DevOps at {page}, but its Public URL is https://tfs.example.com. Open Azure DevOps at https://tfs.example.com, or ask an admin to update the Public URL."),
             );
         }
-        // Only the origin of the collection is named: no path, query or user information.
         let mut s = target();
         s.connection.server_url = "https://tfs.example.com:8443/tfs".into();
         let err = FetchTransport::new(&s, &fake, PAGE).err().unwrap();
@@ -520,7 +455,6 @@ pub(crate) mod tests {
             err.message,
             "You opened Azure DevOps at https://tfs.example.com, but its Public URL is https://tfs.example.com:8443. Open Azure DevOps at https://tfs.example.com:8443, or ask an admin to update the Public URL.",
         );
-        // Default port and case are normalised by the URL parser.
         let mut s = target();
         s.connection.server_url = "https://TFS.example.com:443/tfs".into();
         assert!(FetchTransport::new(&s, &fake, PAGE).is_ok());
@@ -541,13 +475,11 @@ pub(crate) mod tests {
     #[test]
     fn marketplace_cdn_page_may_reach_services_only() {
         let fake = FakeBackend::default();
-        // Same origin (Server) stays allowed, on Services too.
         assert!(FetchTransport::new(&target(), &fake, PAGE).is_ok());
         let dev = services_target("https://dev.azure.com", "example-org");
         assert!(
             FetchTransport::new(&dev, &fake, PageOrigin::Page("https://dev.azure.com")).is_ok()
         );
-        // CDN page + dev.azure.com/<org>, or <org>.visualstudio.com.
         assert!(FetchTransport::new(&dev, &fake, CDN).is_ok());
         let legacy = services_target("https://example-org.visualstudio.com", "DefaultCollection");
         assert!(FetchTransport::new(&legacy, &fake, CDN).is_ok());
@@ -559,7 +491,6 @@ pub(crate) mod tests {
         .is_ok());
 
         let refused: Vec<(Target, PageOrigin)> = vec![
-            // CDN page, other host.
             (target(), CDN),
             (
                 services_target("https://dev.azure.com.evil.example", "o"),
@@ -572,13 +503,11 @@ pub(crate) mod tests {
             (services_target("https://a.b.visualstudio.com", "c"), CDN),
             (services_target("https://dev.azure.com:8443", "o"), CDN),
             (services_target("https://dev.azure.com/extra", "o"), CDN),
-            // Foreign page that is not the CDN, Services collection.
             (dev.clone(), PageOrigin::Page("https://other.example.com")),
             (
                 dev.clone(),
                 PageOrigin::Page("https://example-org.visualstudio.com"),
             ),
-            // Lookalike CDN origins.
             (
                 dev.clone(),
                 PageOrigin::Page("https://gallerycdn.vsassets.io.evil.com"),
@@ -636,7 +565,6 @@ pub(crate) mod tests {
                 "{page:?} {}",
                 t.connection.server_url
             );
-            // A CDN page gets the short message; any other page the Public URL one.
             let PageOrigin::Page(origin) = page else {
                 unreachable!()
             };
@@ -678,7 +606,7 @@ pub(crate) mod tests {
 
     #[test]
     fn api_version_is_probed_downward_and_decided_once() {
-        // 25H2 answers an unknown version with 400 VssVersionOutOfRangeException.
+        // Azure DevOps Server 25H2 answers an unknown version with 400 VssVersionOutOfRangeException.
         let fake = FakeBackend::answering(&[(400, VERSION_ERROR), (404, "{}")]);
         let t = FetchTransport::new(&target(), &fake, PAGE).unwrap();
         let err = block_on(t.get(&Scope::Project, "wit/fields", &[])).unwrap_err();
@@ -691,7 +619,6 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(versions, ["7.1", "7.0", "7.0"]);
 
-        // A configured version above the known ones walks down to 7.1; the bottom fails.
         let fake = FakeBackend::answering(&[(400, VERSION_ERROR); 6]);
         let mut s = target();
         s.connection.api_version = "99.0".into();
@@ -706,7 +633,7 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(versions, ["99.0", "7.1", "7.0", "6.0", "5.0"]);
 
-        // A 401 or 5xx proves nothing: the next request probes again.
+        // A 401 or 5xx does not settle the API version; the next request probes again.
         let fake = FakeBackend::answering(&[(503, ""), (400, VERSION_ERROR), (200, "{}")]);
         let t = FetchTransport::new(&target(), &fake, PAGE).unwrap();
         assert!(block_on(t.get(&Scope::Project, "wit/fields", &[])).is_err());
@@ -722,14 +649,12 @@ pub(crate) mod tests {
             let result = block_on(t.get(&Scope::Project, "wit/fields", &[]));
             (result, fake.sent())
         };
-        // 401, then success with the second, fresh token.
         let (result, sent) = get(&[(401, ""), (200, "[1]")]);
         assert_eq!(result.unwrap(), b"[1]");
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0].authorization, format!("Bearer {TOKEN}"));
         assert_eq!(sent[1].authorization, format!("Bearer {TOKEN}1"));
         assert_eq!(sent[0].url, sent[1].url);
-        // 401 twice: one retry only, then Auth.
         let (result, sent) = get(&[(401, ""), (401, ""), (200, "{}")]);
         assert_eq!(result.unwrap_err().code, ErrorCode::Auth);
         assert_eq!(sent.len(), 2);
@@ -746,8 +671,7 @@ pub(crate) mod tests {
             assert_eq!(result.unwrap_err().code, code, "{status}");
             assert_eq!(sent.len(), 1, "{status}");
         }
-        // A readable 302 with `WWW-Authenticate` (Services' answer to a wrong token): Auth,
-        // one send, not followed.
+        // Azure DevOps Services answers a wrong token with a 302 and WWW-Authenticate; map to Auth without following.
         let fake = FakeBackend {
             challenge: true,
             ..FakeBackend::answering(&[(302, "<html></html>")])
@@ -763,7 +687,6 @@ pub(crate) mod tests {
 
     #[test]
     fn no_token_text_in_any_error() {
-        // The server echoes the token back bare and with its scheme.
         let echo = format!(
             r#"{{"message":"token {TOKEN} rejected; header Bearer {TOKEN}1; raw {TOKEN}1"}}"#
         );
@@ -779,7 +702,6 @@ pub(crate) mod tests {
             assert!(!text.contains(TOKEN), "{text}");
         }
 
-        // A token that cannot go in a header: refused without echoing it.
         for bad in ["", "  ", "a\nb", "tök", "a b"] {
             let err = bearer(&Secret::new(bad)).unwrap_err();
             assert_eq!(err.code, ErrorCode::Auth);
@@ -805,7 +727,6 @@ pub(crate) mod tests {
         let body = block_on(t.get(&Scope::Collection, "projects", &[])).unwrap();
         assert_eq!(body, br#"{"value":[]}"#);
         assert_eq!(*fake.sleeps.lock().unwrap(), [Duration::from_secs(3)]);
-        // Each attempt is a new request, with a fresh token.
         let sent = fake.sent();
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0].url, sent[1].url);
