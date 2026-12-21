@@ -21,71 +21,57 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
-.ov-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.3rem;
-  box-sizing: border-box;
-  height: auto;
+.ov-grid .ov-card {
   min-height: 8.5rem;
-  margin: 0;
-  padding: 0.8rem 0.9rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--fg);
-  font: inherit;
-  text-align: left;
-  white-space: normal;
   cursor: pointer;
 }
-.ov-card:hover {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+.ov-grid .ov-card:hover {
+  outline: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line));
 }
-.ov-card:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.ov-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  flex: 1;
 }
-.ov-title {
+/* Three classes: the card header sets its own colour on its text. */
+.ov-grid .ov-card .ov-title {
   color: var(--muted);
-  font-size: var(--fs-caption);
-  font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
 }
-.ov-figure {
-  font-size: var(--fs-display);
-  font-weight: 650;
-  line-height: 1.2;
+.ov-body .ov-figure,
+.ov-body .ov-line {
+  margin: 0;
 }
-.ov-pending {
+/* Three classes: the card's own `.fui-Text` rule sets their colour to the card's. */
+.ov-card .ov-body .ov-pending {
   color: var(--muted);
 }
-.ov-pace-behind {
+.ov-card .ov-body .ov-pace-behind {
   color: var(--behind);
 }
-.ov-pace-on,
-.ov-pace-ahead {
+.ov-card .ov-body .ov-pace-on,
+.ov-card .ov-body .ov-pace-ahead {
   color: var(--s-completed);
 }
 .ov-line {
   max-width: 100%;
 }
-.ov-sub,
-.ov-worst,
-.ov-empty,
-.ov-link {
+.ov-card .ov-body .ov-sub,
+.ov-card .ov-body .ov-worst,
+.ov-card .ov-body .ov-empty {
   color: var(--muted);
 }
-.ov-worst {
+.ov-body .ov-worst {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ov-link {
-  margin-top: auto;
-  font-size: var(--fs-caption);
+.ov-card .ov-link {
+  min-width: 0;
+  padding-inline: 0;
+  color: var(--muted);
 }
 .ov-card:hover .ov-link {
   color: var(--accent);
