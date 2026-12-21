@@ -47,7 +47,8 @@ import { brief, capped, cardOf, columnName, lineage, ref, type Context } from '.
 
 function capArgs(args: { cap_unit?: WaveCapUnit; cap_limit?: number }): { unit: WaveCapUnit; capLimit: number } {
   const unit: WaveCapUnit = args.cap_unit ?? 'none';
-  if (unit !== 'none' && args.cap_limit === undefined) throw new ToolError('cap_limit is needed with cap_unit.');
+  if (unit !== 'none' && args.cap_limit === undefined)
+    throw new ToolError('cap_limit is required when cap_unit is set.');
   return { unit, capLimit: unit === 'none' ? 0 : (args.cap_limit ?? 0) };
 }
 

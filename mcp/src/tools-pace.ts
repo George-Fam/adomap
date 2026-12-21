@@ -67,7 +67,7 @@ const PACE_NOTE =
   'project through adomap-cli: past instants from the app cache, the others (always "now") from the server, read-only.';
 
 const WORKING_DAYS_NOTE =
-  'Working days only changes nothing here: no team calendar, or no non-working day in the sprint.';
+  'Showing working days only has no effect here: there is no team calendar, or no non-working days in this sprint.';
 
 function paceOf(ctx: Context, sprint: number): PaceInput {
   const { model, links, asOf, doc } = ctx;
@@ -89,7 +89,7 @@ function pointsOff(ctx: Context): string | null {
   const at = pointsLevel(ctx.doc.profile, ctx.model, ctx.byId.values());
   // Points below the cards: the points tools count there (`pointsArg`).
   if (at.kind === 'here' || at.level > ctx.model.cardLevel) return null;
-  return `${at.note} Ask with card_level "${ctx.doc.profile.levels[at.level]?.name ?? ''}".`;
+  return `${at.note} Try again with card_level "${ctx.doc.profile.levels[at.level]?.name ?? ''}".`;
 }
 
 function paceArg(ctx: Context, sprint?: string): PaceInput {
@@ -620,7 +620,7 @@ export const getCycleTime = defineTool({
           percentile_days: round1(t.trend.before),
         },
         percentile_days: round1(t.trend.now),
-        rule: `about the same within ${TREND_TOLERANCE * 100}% of before or 1 day, whichever is more`,
+        rule: `about the same within ${TREND_TOLERANCE * 100}% of the previous period or 1 day, whichever is more`,
       },
       outliers: {
         rule: `over ${OUTLIER_FACTOR} times the ${CYCLE_PERCENT}th percentile`,

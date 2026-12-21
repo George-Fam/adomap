@@ -71,7 +71,7 @@ export const getBlockers = defineTool({
             })),
             more: b.more,
           }
-        : { off: 'The profile names no blocked states and no blocked flag field.' },
+        : { off: 'The profile has no blocked states and no blocked flag field.' },
       external_dependencies: haveDeps
         ? {
             open: d.items.map((r) => ({
@@ -87,7 +87,7 @@ export const getBlockers = defineTool({
             more_open: d.more,
             closed: deps.closed.length,
           }
-        : { off: 'The profile names no dependency types.' },
+        : { off: 'The profile has no dependency types.' },
       waiting_on_predecessors: { items: w.items, more: w.more },
     };
   },
