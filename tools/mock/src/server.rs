@@ -1038,6 +1038,15 @@ impl Shared {
         if self.category(&it.kind, &v.state) != Some("Completed") {
             v.closed_date = None;
         }
+        // The server cannot link to a parent that did not exist yet at this instant.
+        if let Some(p) = v.parent {
+            let born = self.revisions[p as usize - 1]
+                .first()
+                .and_then(|n| crate::util::iso_secs(&self.sc.revisions[*n].date));
+            if born.is_some_and(|b| b > at) {
+                v.parent = None;
+            }
+        }
         seen.then_some(v)
     }
 
