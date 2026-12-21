@@ -174,10 +174,6 @@ body {
 .ws-view > .map-root {
   flex: 1;
 }
-.ws-panel {
-  flex: 0 0 22rem;
-  min-height: 0;
-}
 
 @container ws-toolbar (max-width: 56rem) {
   .ws-totals {

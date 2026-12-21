@@ -22,12 +22,6 @@ export function uid(prefix: string): string {
   return `${prefix}-${seq}`;
 }
 
-export function button(label: string, onClick: () => void, cls = ''): HTMLButtonElement {
-  const b = h('button', { type: 'button', class: cls }, label);
-  b.addEventListener('click', onClick);
-  return b;
-}
-
 export function banner(kind: 'error' | 'warning' | 'info', text: string): HTMLElement {
   return h('div', { class: `banner ${kind}`, role: kind === 'error' ? 'alert' : 'status' }, text);
 }
