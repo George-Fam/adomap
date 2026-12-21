@@ -35,7 +35,7 @@ import { isDialogOpen } from '../app/dialogs';
 import { useAppState, useHost } from '../app/hooks';
 import type { AppHost as ShellOptions, HostMode } from '../app/host';
 import { Fetched } from './fetched';
-import { mountWorkspace, type Workspace } from '../workspace';
+import { Workspace } from '../workspace';
 
 export type { AppHost as ShellOptions } from '../app/host';
 
@@ -153,26 +153,6 @@ function RedetectBanner({ st, options }: { st: AppState; options: ShellOptions }
       </MessageBarActions>
     </MessageBar>
   );
-}
-
-/** The data the workspace draws. */
-interface WorkspaceInput {
-  snapshot: NonNullable<AppSnapshot['data']>;
-  profile: Profile;
-  fetchedAt: number | null;
-}
-
-/** Transition only: the imperative workspace, mounted once, given each new input. */
-function LegacyWorkspace({ store, input }: { store: Store; input: WorkspaceInput }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const workspace = useRef<Workspace | null>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    workspace.current ??= mountWorkspace(el, store);
-    workspace.current.update(input.snapshot, input.profile, input.fetchedAt);
-  }, [store, input]);
-  return <div ref={ref} className="legacy-island" />;
 }
 
 /** The page under the providers: the header, the banners and the workspace. */
@@ -340,7 +320,7 @@ export function Shell() {
       {!snap && <Spinner className="empty" size="small" label="Loading…" />}
       <EmptyState className="empty" text={empty} hidden={empty === ''} />
       <section id="map-root" aria-label="Work item map" hidden={!drawable}>
-        {shown && <LegacyWorkspace store={store} input={shown} />}
+        {shown && <Workspace store={store} settings={snap?.settings ?? null} input={shown} />}
       </section>
     </>
   );

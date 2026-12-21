@@ -93,3 +93,6 @@ export interface MapViewState {
   /** Row keys (group item id, or null for "Ungrouped") shown as a thin collapsed band. */
   collapsed: ReadonlySet<number | null>;
 }
+
+/** A filter of the cards a content view shows. */
+export type Visible = (id: number) => boolean;
