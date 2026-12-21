@@ -37,7 +37,8 @@ import { customNames, type CustomNames, type Target } from './detectionNotes';
 import * as edit from './profileEdit';
 import { mergeDetected, mergeLine } from './profileMerge';
 import { nameList, ProfilesList } from './profileList';
-import { EditorSections, Guide, jumpToTarget, NotesPanel, ProfileName, sectionItem } from './legacy';
+import { Guide, jumpToTarget, NotesPanel } from './legacy';
+import { EditorSections, ProfileName, sectionItem } from './profileSections';
 
 /** Who saved the shared profile last, and when (Unix seconds). */
 export interface SavedInfo {
