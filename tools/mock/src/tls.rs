@@ -1,4 +1,3 @@
-//! A throwaway CA and a server certificate for `127.0.0.1` / `localhost`, generated per start.
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair,
     KeyUsagePurpose, PKCS_ECDSA_P256_SHA256,

@@ -1,10 +1,3 @@
-//! `cargo run -p adomap-mock -- [--tls] [--pat TOKEN] [--bearer TOKEN] [--cors-origin ORIGIN]
-//! [--print-requests] [--fixed-dates] [--throttle-first N] [--port N] [--scenario FILE]`: serve the scenario (the bundled one, or a
-//! scenario JSON file of the same format) for manual runs and the extension's end-to-end test.
-//! `--bearer`, `--cors-origin`, `--print-requests` and `--throttle-first` (answer the first N
-//! requests with a 429 and `Retry-After: 1`) are dev and test options, off by default.
-//! The scenario's dates are shifted so its newest change is today; `--fixed-dates` serves them
-//! as written.
 use adomap_mock::{MockServer, Options, SCENARIO};
 use std::io::Write;
 
@@ -16,8 +9,6 @@ fn usage() -> ! {
     std::process::exit(2);
 }
 
-/// `scheme://host[:port]` with an http(s) scheme, as browsers send in `Origin`: no user info, no
-/// path (not even `/`), no query or fragment.
 fn is_origin(s: &str) -> bool {
     let Ok(uri) = s.parse::<axum::http::Uri>() else {
         return false;
