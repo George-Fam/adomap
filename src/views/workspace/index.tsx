@@ -70,7 +70,7 @@ import { renderMap } from '../map';
 import { renderOverview } from '../overview';
 import { renderPanel } from '../panel';
 import { renderRoadmap } from '../roadmap';
-import { renderRollup } from '../rollup';
+import { RollupView } from '../rollup';
 import { renderSprint } from '../sprint';
 import { TableView } from '../table';
 import { renderWaves } from '../waves';
@@ -408,8 +408,6 @@ export function Workspace({
             open: (v, anchor) => openRef.current(v, anchor),
             workingOnly: recallRef.current().pace?.workingOnly ?? false,
           });
-        case 'rollup':
-          return renderRollup(host, c, actions);
         case 'roadmap':
           return renderRoadmap(host, full, actions);
         case 'waves':
@@ -434,6 +432,8 @@ export function Workspace({
     switch (view) {
       case 'table':
         return <TableView {...props} />;
+      case 'rollup':
+        return <RollupView {...props} />;
       default:
         return <LegacyContent render={legacy} visible={visible} selected={selBox} />;
     }

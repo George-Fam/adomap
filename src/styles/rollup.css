@@ -3,90 +3,100 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  /* The columns after the name, shared by the header and every row. */
+  --ru-cols: 7rem 8.5rem minmax(8rem, 14rem) minmax(8rem, 12rem);
 }
 
 .ru-bar {
   display: flex;
   gap: 1rem;
   align-items: center;
-  padding: 0.35rem 0.75rem;
+  padding: 0.2rem 0.75rem;
   color: var(--muted);
-}
-.ru-check {
-  display: inline-flex;
-  gap: 0.35rem;
-  align-items: center;
 }
 .ru-list {
   flex: 1;
   min-height: 0;
   overflow: auto;
-}
-.ru-row {
-  display: grid;
-  grid-template-columns: minmax(16rem, 1fr) 7rem 8.5rem minmax(8rem, 14rem) minmax(8rem, 12rem);
-  gap: 0.75rem;
-  align-items: center;
-  padding: 0.2rem 0.75rem;
-  border-bottom: 1px solid var(--line);
+  /* The same gutter as the header: its columns stay over the rows' with a classic scrollbar. */
+  scrollbar-gutter: stable;
+  /* Rows open and close in place: no scroll anchoring, which would move the list to keep a row
+     below them still and take the row just clicked away from the pointer. */
+  overflow-anchor: none;
 }
 .ru-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.3rem 0 0.3rem 2.5rem;
   background: var(--head);
   color: var(--muted);
   font-weight: 600;
-  margin: 0 0rem;
+  border-bottom: 1px solid var(--line);
 }
-.ru-list > .ru-row:hover {
-  background: var(--bg-alt);
+.ru-head > :first-child {
+  flex: 1;
+  min-width: 16rem;
 }
-.ru-group {
+.ru-head .ru-cells,
+.ru-layout .ru-cells {
+  display: grid;
+  grid-template-columns: var(--ru-cols);
+  gap: 0.75rem;
+  align-items: center;
+}
+.ru-head .ru-cells,
+.ru-root .ru-layout .ru-cells {
+  flex: none;
+  padding-inline: 0.75rem;
+}
+.ru-layout .ru-main {
+  flex: 1;
+  min-width: 0;
+}
+.ru-root .ru-row {
+  border-bottom: 1px solid var(--line);
+}
+.ru-root .ru-group > .ru-layout {
   background: var(--head);
   font-weight: 600;
+}
+.ru-root .ru-group > .ru-layout:hover {
+  background: var(--bg-alt);
+}
+/* The host theme maps Fluent's Background3 and Background4 to its own palette; the rows keep Fluent's stock values. */
+html[data-fluent='ado'][data-theme='light'] .ru-root .ru-group > .ru-layout {
+  background: #f5f5f5;
+}
+html[data-fluent='ado'][data-theme='light'] .ru-root .ru-group > .ru-layout:hover {
+  background: #f0f0f0;
+}
+html[data-fluent='ado'][data-theme='dark'] .ru-root .ru-group > .ru-layout {
+  background: #141414;
+}
+html[data-fluent='ado'][data-theme='dark'] .ru-root .ru-group > .ru-layout:hover {
+  background: #0a0a0a;
 }
 .ru-dim {
   opacity: 0.55;
 }
-.ru-selected {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+.ru-root .ru-selected > .ru-layout {
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .ru-name {
   display: flex;
   gap: 0.4rem;
   align-items: center;
-  min-width: 0;
-  padding-left: calc(var(--depth, 0) * 1.25rem);
-}
-.ru-chev,
-.ru-chev-gap {
-  flex: none;
-  width: 1.4rem;
-  height: 1.4rem;
-}
-.ru-chev {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--fg);
-  cursor: pointer;
+  min-width: 16rem;
 }
 .ru-title {
-  height: auto;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--fg);
-  font: inherit;
-  font-weight: inherit;
-  text-align: left;
-  cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+  cursor: pointer;
 }
 .ru-title:hover {
   color: var(--accent);
@@ -101,10 +111,8 @@
   font-weight: 400;
 }
 .ru-id,
-.ru-note {
-  flex: none;
-}
-.ru-state {
+.ru-note,
+.ru-name .state-badge {
   flex: none;
 }
 .ru-prog {
@@ -135,57 +143,37 @@
   gap: 0.25rem;
   align-items: center;
 }
-.ru-badge {
+/* The flags: a tint badge in the flag's own colour, as the state badges. */
+.ru-root .ru-badge {
   --chip: var(--muted);
+  border-color: color-mix(in srgb, var(--chip) 30%, transparent);
+  background: color-mix(in srgb, var(--chip) 16%, transparent);
+  color: color-mix(in srgb, var(--chip) 72%, var(--fg));
 }
-.ru-blocked {
+.ru-badge.ru-blocked {
   --chip: var(--blocked);
 }
-.ru-late {
+.ru-badge.ru-late,
+.ru-badge.ru-dep,
+.ru-badge.ru-unplanned {
   --chip: var(--behind);
 }
-.ru-dep,
-.ru-unplanned {
-  --chip: var(--behind);
-}
-.ru-fold .ru-chev + .ru-chev-gap,
 .ru-fold .ru-title-plain,
-.ru-doneline {
+.ru-done .ru-title-plain {
   color: var(--muted);
 }
-.ru-forecast {
+.ru-forecast .ru-title-plain {
   color: var(--muted);
   font-style: italic;
 }
-.ru-empty {
-  margin: 1rem;
-  color: var(--muted);
-}
-/* A group's header row folds the group: a click anywhere but on the title, or Enter / Space. */
-.ru-toggles {
-  cursor: pointer;
-}
-.ru-toggles:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.ru-toggles .ru-chev {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-/* A group's forecast hint: muted text like the rest of the Sprints column; the button looks like a link. */
+/* A group's forecast hint: muted text like the rest of the Sprints column. */
 .ru-hint {
   color: var(--muted);
   font-weight: 400;
 }
-.ru-hint-btn {
+.ru-hint .ru-hint-btn {
+  min-width: 0;
   height: auto;
   padding: 0;
-  border: none;
-  background: none;
   color: var(--accent);
-  font: inherit;
-  text-decoration: underline;
-  cursor: pointer;
 }
