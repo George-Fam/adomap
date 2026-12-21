@@ -7,52 +7,40 @@
   min-height: 0;
 }
 
-.wv-bar {
-  display: flex;
+.wv-bar.fui-Toolbar {
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem 0.75rem;
-  padding: 0.35rem 0.75rem;
+  gap: 0.25rem 0.5rem;
+  padding: 0.25rem 0.75rem;
   border-bottom: 1px solid var(--line);
 }
-.wv-bar button[aria-pressed='true'] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
+.wv-count {
+  margin-right: 0.25rem;
 }
-.wv-bar [hidden] {
-  display: none;
-}
-.wv-zoom {
-  display: inline-flex;
-}
-.wv-zoom button {
-  min-width: 2rem;
-  border-radius: 0;
-}
-.wv-zoom button:first-child {
-  border-radius: var(--radius) 0 0 var(--radius);
-}
-.wv-zoom button:last-child {
-  border-radius: 0 var(--radius) var(--radius) 0;
-}
-.wv-zoom button + button {
-  margin-left: -1px;
-}
+.wv-zoom,
 .wv-cap {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.25rem;
 }
-.wv-cap-limit {
-  width: 4.5em;
+.wv-cap-unit.fui-Dropdown {
+  min-width: 7.5rem;
+}
+.wv-cap-limit.fui-Input {
+  width: 5em;
+  min-width: 0;
+}
+.wv-cap .fui-InfoLabel {
+  display: inline-flex;
+  align-items: center;
+}
+.wv-cap-info {
+  white-space: pre-line;
 }
 .wv-hint,
-.wv-note {
+.wv-note,
+.wv-zoomlabel {
   color: var(--muted);
-}
-.wv-note:empty {
-  display: none;
 }
 
 /*
@@ -130,7 +118,6 @@
 }
 .wv-zoomlabel {
   min-width: 3em;
-  color: var(--muted);
 }
 
 /* Wave headers and lane labels: placed in real pixels by the script, text at its normal size. */
@@ -339,13 +326,23 @@ button.wv-lane-inner:focus-visible {
   font-size: 0.923em;
   line-height: 1.2;
 }
-/* The shared chip, at the zoomed card size; its colour comes from the card (`s-*`, `is-blocked`). */
-.wv-chip {
+/* The state badge, at the zoomed card size; its colour comes from the card (`s-*`, `is-blocked`). */
+.wv-chip.fui-Badge {
+  display: inline-block;
   flex: none;
   max-width: 10em;
+  min-width: 0;
+  height: auto;
+  padding: 0.1em 0.45em;
   font-size: inherit;
+  line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wv-done {
+  flex: none;
+  color: var(--muted);
 }
 .wv-id {
   font-weight: 600;

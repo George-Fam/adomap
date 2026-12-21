@@ -28,13 +28,6 @@ export function button(label: string, onClick: () => void, cls = ''): HTMLButton
   return b;
 }
 
-export function select(options: Array<[string, string]>, value: string): HTMLSelectElement {
-  const s = h('select');
-  for (const [v, l] of options) s.append(h('option', { value: v }, l));
-  s.value = value;
-  return s;
-}
-
 export function banner(kind: 'error' | 'warning' | 'info', text: string): HTMLElement {
   return h('div', { class: `banner ${kind}`, role: kind === 'error' ? 'alert' : 'status' }, text);
 }
