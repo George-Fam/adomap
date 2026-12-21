@@ -87,7 +87,7 @@ export function settingsFromHost(
   try {
     url = new URL(host.collectionUrl);
   } catch {
-    throw appError('invalid_input', 'The collection URL from the host is not a valid URL.');
+    throw appError('invalid_input', 'The collection URL from Azure DevOps is not valid.');
   }
   const services = servicesOrganization(host.collectionUrl);
   let serverUrl: string;
@@ -98,11 +98,12 @@ export function settingsFromHost(
   } else {
     const segments = url.pathname.split('/').filter((s) => s !== '');
     const last = segments.pop();
-    if (!last) throw appError('invalid_input', 'The collection URL from the host has no collection.');
+    if (!last)
+      throw appError('invalid_input', 'The collection URL from Azure DevOps does not include a collection name.');
     try {
       collection = decodeURIComponent(last);
     } catch {
-      throw appError('invalid_input', 'The collection name in the host URL is not valid.');
+      throw appError('invalid_input', 'The collection name in the Azure DevOps URL is not valid.');
     }
     serverUrl = `${url.origin}${segments.length ? `/${segments.join('/')}` : ''}`;
   }
@@ -507,7 +508,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     },
 
     async openItem(id: number): Promise<null> {
-      if (!Number.isSafeInteger(id) || id <= 0) throw appError('invalid_input', 'Invalid work item id.');
+      if (!Number.isSafeInteger(id) || id <= 0) throw appError('invalid_input', 'Invalid work item ID.');
       const [form, nav] = await Promise.all([
         service<IWorkItemFormNavigationService>(SERVICE.workItemForm),
         service<IHostNavigationService>(SERVICE.hostNavigation),
@@ -523,7 +524,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
         nav.navigate(itemUrl(id));
         return null;
       }
-      throw appError('unexpected', `Work item ${id} could not be opened: the host offers no navigation service.`);
+      throw appError('unexpected', `Could not open work item ${id}: Azure DevOps navigation is unavailable.`);
     },
 
     profileMeta: () => profiles.meta(),

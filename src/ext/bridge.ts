@@ -77,6 +77,6 @@ export function parseBridgeJson<T>(json: string, what: string): T {
   try {
     return JSON.parse(json) as T;
   } catch {
-    throw appError('unexpected', `The wasm bridge returned an unreadable ${what}.`);
+    throw appError('unexpected', `Could not read the ${what}. Reload the page and try again.`);
   }
 }

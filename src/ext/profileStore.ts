@@ -69,7 +69,7 @@ export interface HostProject {
 export function profileDocumentId(projectId: string): string {
   const id = `${LEGACY_PREFIX}${projectId}`;
   if (!projectId || id.length > MAX_DOC_ID) {
-    throw storageError('The project id does not fit an extension data document id.');
+    throw storageError('The project ID cannot be used in Azure DevOps extension storage.');
   }
   return id;
 }
@@ -195,8 +195,8 @@ function conflictError(meta: ProfileMeta | null): AppError {
     ? `${shown} saved the shared profile on ${new Date(meta.saved_at * 1000).toLocaleString()}`
     : 'Someone else saved the shared profile';
   return storageError(
-    `${who} after you opened it, so yours was not saved. ` +
-      'Save again to overwrite their version, or reload the hub to see theirs.',
+    `${who} after you opened it, so your changes were not saved. ` +
+      'Save again to overwrite their version, or reload the hub to load their version.',
   );
 }
 
@@ -215,7 +215,8 @@ export function createProfileStore(
   readOnly = false,
 ) {
   const legacyId = profileDocumentId(host.id);
-  if (host.id.length > MAX_DOC_ID) throw storageError('The project id does not fit an extension data document id.');
+  if (host.id.length > MAX_DOC_ID)
+    throw storageError('The project ID cannot be used in Azure DevOps extension storage.');
 
   let profiles = new Map<string, Entry<{ profile: Profile; meta: ProfileMeta | null }>>();
   let defaults: Entry<CollectionDefaults> = { value: defaultsOf(null), etag: undefined };
@@ -233,7 +234,7 @@ export function createProfileStore(
       return fn(await service.getExtensionDataManager(extensionId, await sdk.getAccessToken()));
     };
     return withTimeout(run(), DATA_TIMEOUT_MS, () =>
-      storageError(`${what} could not be ${action}: Azure DevOps did not answer in time.`),
+      storageError(`${what} could not be ${action}: Azure DevOps did not respond in time. Try again.`),
     );
   }
 
@@ -419,7 +420,7 @@ export function createProfileStore(
       if (entry) found.set(d.id, entry);
       else
         unreadable.push(
-          `A shared profile (${redact(String(d.id)).slice(0, MAX_DOC_ID)}) could not be read and is ignored.`,
+          `Shared profile "${redact(String(d.id)).slice(0, MAX_DOC_ID)}" could not be read and was skipped.`,
         );
     }
     return {
@@ -448,7 +449,7 @@ export function createProfileStore(
 
     const mine = projects.get(host.id);
     if (!mine) {
-      const legacy = await read('The shared profile of this project', LEGACY_COLLECTION, legacyId);
+      const legacy = await read('The shared profile for this project', LEGACY_COLLECTION, legacyId);
       const old = legacy ? readProfile(legacy.profile) : null;
       if (legacy && old) {
         // Legacy profiles stay untouched until the user saves, which migrates them.
@@ -457,7 +458,7 @@ export function createProfileStore(
       } else {
         if (legacy) {
           notes.push(
-            'The old profile of this project could not be read. Open Profile to detect or load a new one, then save it.',
+            'The previous profile for this project could not be read. Open Profile to detect or load a new one, then save it.',
           );
         }
         // So that other projects count this one. Best effort: the page works without it.
@@ -500,7 +501,7 @@ export function createProfileStore(
 
   // Re-read remote state without replacing local etags so other unsaved edits still conflict-check.
   async function remove(id: string): Promise<void> {
-    if (!isValidProfileId(id)) throw appError('invalid_input', 'The profile id is not valid.');
+    if (!isValidProfileId(id)) throw appError('invalid_input', 'The profile ID is not valid.');
     writable('The shared profile');
     checkUnused(id, effective(), projects, exists);
     const now = await fetchAll();
@@ -539,9 +540,9 @@ export function createProfileStore(
       const saved = await write('The shared profile', PROFILES_COLLECTION, doc, undefined);
       profiles.set(id, { value, etag: saved?.__etag });
     } catch (e) {
-      throw storageError(`${lead}, and it could not be put back. ${failure('It', 'saved', e).message}`);
+      throw storageError(`${lead}, and it could not be restored. ${failure('It', 'saved', e).message}`);
     }
-    throw storageError(`${lead}, so it was put back.`);
+    throw storageError(`${lead}, so it was restored.`);
   }
 
   async function refused(p: Profile): Promise<AppError> {
@@ -559,7 +560,7 @@ export function createProfileStore(
     const meta = stamp();
     const legacyOverlay = fallback?.overlay;
     const isNew = profile.id === '';
-    if (!isNew && !isValidProfileId(profile.id)) throw appError('invalid_input', 'The profile id is not valid.');
+    if (!isNew && !isValidProfileId(profile.id)) throw appError('invalid_input', 'The profile ID is not valid.');
     // While the legacy profile is used, the project resolves to no shared profile.
     const decided = fallback
       ? prepareSave(NO_DEFAULTS, { ...hostState(), profile_id: null }, profile, exists)

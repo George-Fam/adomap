@@ -58,9 +58,7 @@ export function widgetBody(kind: WidgetKind, view: WidgetView, deps: RenderDeps)
   if (kind === 'heldup') {
     const held = heldUp(view.ctx);
     if (!held.hasBlocked && !held.hasDeps) {
-      return message(
-        'Mark which states mean blocked and which types are external dependencies in Boards → adomap → Profile.',
-      );
+      return message('Set blocked states or external dependency types in Boards → adomap → Profile.');
     }
     return { kind, view, held, deps };
   }

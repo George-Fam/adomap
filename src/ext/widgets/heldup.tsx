@@ -26,7 +26,7 @@ export function HeldUpBody({ held, profile, deps }: { held: HeldUp; profile: Pro
       </p>
       <p className="aw-split">{parts.join(' · ')}</p>
       {w ? (
-        <Tooltip content={`${lead}: #${w.item.id} ${w.item.title}. Open it.`} relationship="description">
+        <Tooltip content={`${lead}: #${w.item.id} ${w.item.title}. Select to open.`} relationship="description">
           <Button className="aw-worst" appearance="outline" onClick={() => deps.openItem(w.item.id)}>
             <span className="aw-worst-lead">{lead}</span>
             <span className="aw-worst-title">{`#${w.item.id} ${w.item.title}`}</span>
