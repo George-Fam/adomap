@@ -34,10 +34,8 @@ import {
   type LanesModel,
 } from './lanes';
 
-/** The lanes of the Roadmap and what they need besides the view context. */
 export interface LanesInput {
   snapshot: Snapshot;
-  /** The active project's team is empty: an "Other" lane holds what no selected team does. */
   wholeProject: boolean;
 }
 
@@ -46,7 +44,6 @@ const fmtRange = (a: number, b: number): string =>
 
 const laneName = (l: Lane): string => (l.other ? 'Other' : l.team);
 
-/** The Roadmap's conflict kinds (`findConflicts`), worded for a cross-lane dependency. */
 const CONFLICT_NOTE: Record<ConflictKind, string> = {
   unplanned: 'no sprint yet',
   same: "starts in the predecessor's last sprint",
@@ -88,9 +85,8 @@ function LanesBoard({
   sel: ContentViewProps['selected'];
 }) {
   const [showDone, setShowDone] = useState(false);
-  /** The lanes unticked, by name: they stay off across refreshes and go with another project's lanes. */
+  // Store unticked lane names so unticked lanes stay off across refreshes while new lanes default on.
   const [off, setOff] = useState<ReadonlySet<string>>(() => new Set());
-  /** The scroll area's width: 0 until measured. */
   const [width, setWidth] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -180,14 +176,12 @@ function LanesBoard({
   );
 }
 
-/** "2-week sprints" when every dated sprint of the lane has the same length in whole weeks. */
 function cadenceOf(sprints: readonly LaneSprint[]): string {
   const weeks = new Set(sprints.map((s) => Math.round((s.end - s.start) / (7 * DAY))));
   const [w] = [...weeks];
   return weeks.size === 1 && w !== undefined && w > 0 ? `${w}-week sprints` : '';
 }
 
-/** Each lane takes one of six colours, by position; "Other" is neutral. */
 function laneClass(l: Lane): string {
   return l.other ? 'ln-other' : `ln-t${l.index % 6}`;
 }
@@ -198,17 +192,14 @@ interface Paint {
   ppd: number;
   label: number;
   w: number;
-  /** The lanes ticked in the Lanes menu. */
   lanes: Lane[];
   cards: LaneCard[];
   actions: ViewActions;
-  /** Each card's links, both ways. */
   links: Map<LaneCard, { waits: LaneLink[]; holds: LaneLink[] }>;
 }
 
 const X = (p: Paint, t: number): number => Math.round(((t - p.axis.start) / DAY) * p.ppd);
 
-/** Month ticks along the shared date axis. */
 function MonthAxis({ p }: { p: Paint }) {
   const ticks: Array<{ t: number; text: string }> = [];
   const d = new Date(p.axis.start);
@@ -231,13 +222,11 @@ function MonthAxis({ p }: { p: Paint }) {
   );
 }
 
-/** Left and width of a span of time, in px of the track. */
 const box = (p: Paint, start: number, end: number): { left: string; width: string } => ({
   left: `${X(p, start)}px`,
   width: `${X(p, end) - X(p, start)}px`,
 });
 
-/** The sprint headers whose dates do not fit (`lane:start`), measured for one paint. */
 type Narrow = { p: Paint | null; keys: ReadonlySet<string> };
 
 function SprintCells({
@@ -263,7 +252,6 @@ function SprintCells({
             title={`${l.team}: ${s.name}, ${fmtRange(s.start, s.end)}`}
           >
             <b>{s.name}</b>
-            {/* In full, then (measured for this paint) the first day only if too narrow. */}
             <span
               ref={(e) => {
                 if (e) spans.current.set(`${l.index}:${s.start}`, e);
@@ -285,7 +273,6 @@ function SprintCells({
   );
 }
 
-/** The header of a Later or Unplanned column, after the lane's sprints. */
 function ExtraCell({ p, x }: { p: Paint; x: LaneExtra }) {
   return (
     <div className="ln-sprint ln-extra" style={box(p, x.start, x.end)} title={x.name}>
@@ -294,7 +281,6 @@ function ExtraCell({ p, x }: { p: Paint; x: LaneExtra }) {
   );
 }
 
-/** Faint sprint boundaries of a lane (and its current sprint's tint) behind its rows. */
 function Bands({ p, l }: { p: Paint; l: Lane }) {
   return (
     <div className="ln-bands">
@@ -314,7 +300,6 @@ function Bands({ p, l }: { p: Paint; l: Lane }) {
 
 const NO_LINKS = { waits: [] as LaneLink[], holds: [] as LaneLink[] };
 
-/** Each card's links: those it waits on and those it holds up. */
 function linkIndex(data: LanesModel): Paint['links'] {
   const out: Paint['links'] = new Map();
   const of = (c: LaneCard) => {
@@ -454,7 +439,7 @@ function LabelCell({ c, p }: { c: LaneCard; p: Paint }) {
   );
 }
 
-/** Draws the links into `sv`, an empty `<svg>` that React renders and never fills. */
+// Populates sv imperatively; React must keep the <svg> empty so reconciliation does not clash.
 function arrows(sv: SVGSVGElement, host: HTMLElement, p: Paint, rows: Map<number, HTMLElement>): void {
   sv.replaceChildren();
   sv.setAttribute('width', '0');
@@ -462,7 +447,7 @@ function arrows(sv: SVGSVGElement, host: HTMLElement, p: Paint, rows: Map<number
   const base = host.getBoundingClientRect();
   sv.setAttribute('width', String(host.scrollWidth));
   sv.setAttribute('height', String(host.scrollHeight));
-  // Ids unique in the page; the class draws the tip.
+  // Marker ids must be unique across the page so url(#...) does not resolve to another SVG's marker.
   const ids = { ok: uid('ln-ah-ok'), clash: uid('ln-ah-clash') };
   sv.append(svg('defs', {}, ...(['ok', 'clash'] as const).map((k) => arrowMarker(ids[k], `ln-ah-${k}`))));
   // Every bar measured first, then the paths added: no layout between two measures.
@@ -493,7 +478,6 @@ function arrows(sv: SVGSVGElement, host: HTMLElement, p: Paint, rows: Map<number
   }
 }
 
-/** One lane per team, stacked, on the shared axis. The arrows are drawn by hand once the bars are laid out. */
 function Body({ p, selected }: { p: Paint; selected: number | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -503,8 +487,7 @@ function Body({ p, selected }: { p: Paint; selected: number | null }) {
     const body = ref.current;
     const sv = svgRef.current;
     if (!body || !sv) return;
-    // A sprint too narrow for its dates shows its first day; the cell's title has both. Measured
-    // with the dates in full (this paint is not measured yet), drawn again before it shows.
+    // Measure full sprint date ranges before paint; shorten any that overflow to their start date.
     const keys = new Set<string>();
     for (const [k, e] of spans.current) if (e.scrollWidth > e.clientWidth) keys.add(k);
     setNarrow({ p, keys });
@@ -521,7 +504,6 @@ function Body({ p, selected }: { p: Paint; selected: number | null }) {
     for (const b of ref.current?.querySelectorAll<HTMLElement>('.ln-card[data-id] .ln-bar') ?? [])
       b.setAttribute('aria-pressed', String(b.closest<HTMLElement>('.ln-card')?.dataset['id'] === String(selected)));
   });
-  // The lanes' headers and the cards' bodies, kept across selections: a selection only marks a row.
   const heads = useMemo(
     () => new Map(p.data.lanes.map((l) => [l.index, <SprintCells p={p} l={l} narrow={narrow} spans={spans} />])),
     [p, narrow],

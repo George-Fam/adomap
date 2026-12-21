@@ -1,4 +1,3 @@
-/** The blocked mark of a bar: a small stop sign in the app's critical colour, labelled for screen readers. */
 export function BlockedMark() {
   return (
     <svg className="rm-blocked-icon" viewBox="0 0 12 12" width={14} height={14} role="img" aria-label="blocked">

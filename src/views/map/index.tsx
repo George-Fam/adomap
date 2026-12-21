@@ -17,8 +17,6 @@ type Props = ContentViewProps & { state: MapViewState };
 
 export function MapView(props: Props) {
   const { ctx, actions } = props;
-  // The whole project: the default team's sprints; a card of another team's sprint sits in the
-  // first one its dates overlap.
   const { axis, m } = useMemo(() => {
     const a = defaultTeamAxis(ctx.model, ctx.forecastTeams);
     return { axis: a, m: withoutIdleColumns(a?.model ?? ctx.model) };
@@ -33,7 +31,6 @@ export function MapView(props: Props) {
   return <Board {...props} m={m} axisTeam={axis?.team ?? null} />;
 }
 
-/** A card's content: id and wave badge, title, state, assignee and points. */
 function CardBody({
   it,
   m,
@@ -45,8 +42,7 @@ function CardBody({
   cycleIds: Set<number>;
   profile: Profile;
 }) {
-  // Fluent badges, coloured by their meaning. A native title: the badge sits in the card's button and
-  // takes no focus, so a Tooltip on it would never show from the keyboard.
+  // Native title instead of Tooltip: the badge sits inside the card button and cannot take focus.
   let badge: ReactNode = null;
   if (m.waves) {
     const w = m.waves.get(it.id);
@@ -90,7 +86,6 @@ function Board({
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  /** The arrows' drawing and chain highlight, set up once the cards are in the document. */
   const arrows = useRef<{ draw(): void; chain(id: number | null): void } | null>(null);
   const hovered = useRef<number | null>(null);
   const edges: readonly Edge[] = m.edges;
@@ -100,7 +95,6 @@ function Board({
     .filter((k) => state.collapsed.has(k))
     .join(',');
 
-  // The cards' static parts, kept across renders: a filter or a selection only touches the card buttons.
   const cards = useMemo(() => {
     const typeColor = new Map(profile.types.map((t) => [t.name, hexColor(t.color)]));
     const cycleIds = new Set(m.cycles.flat());
@@ -126,7 +120,6 @@ function Board({
     if (!grid || !scroll) return;
     const cardEls = new Map<number, HTMLElement>();
     for (const c of grid.querySelectorAll<HTMLElement>('.map-card')) cardEls.set(Number(c.dataset['id']), c);
-    // Arrow overlay
     const svg = svgRef.current;
     const paths: Arrow[] = [];
     if (svg) {
@@ -239,7 +232,6 @@ function Board({
           onMouseOver={(e) => hover(idOf(e.target))}
           onMouseLeave={() => hover(null)}
           onFocus={(e) => hover(idOf(e.target))}
-          // Focus moving to another card inside: its own focus shows its chain.
           onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && hover(null)}
         >
           <div className="map-corner map-head" />

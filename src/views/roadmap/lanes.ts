@@ -10,7 +10,6 @@ import { itemTeams, snapshotTeams } from '../../domain/teams';
 import { childrenIndex, descendantsIn, isDone } from '../../domain/workspace';
 import { computeCard, type RoadmapCard } from './model';
 
-/** The width of a Later or Unplanned column on the axis, in days. */
 const EXTRA_DAYS = 21;
 
 export interface LaneSprint {
@@ -20,24 +19,15 @@ export interface LaneSprint {
   end: number;
 }
 
-/** A team's lane, or the "Other" lane of the whole project (items no selected team holds). */
 export interface Lane {
-  /** The team name; '' for the Other lane. */
   team: string;
-  /** Position among the lanes, for the lane's colour. */
   index: number;
   other: boolean;
-  /** The team's sprints with dates, in the server's order. None for the Other lane. */
   sprints: LaneSprint[];
 }
 
-/**
- * A column after the dated axis, shared by every lane: an iteration without dates (a backlog
- * "Later") or, with `path` null, "Unplanned". Its `start` and `end` are synthetic, after the axis.
- */
 export interface LaneExtra {
   name: string;
-  /** Iteration path; null for Unplanned. */
   path: string | null;
   start: number;
   end: number;
@@ -47,17 +37,12 @@ export interface LaneCard {
   card: WorkItem;
   d: RoadmapCard;
   lane: Lane;
-  /** The other selected teams whose scope holds the card too. */
   alsoIn: string[];
-  /** Index of the card's group (row level) in the model. */
   group: number;
-  /** From the work's sprints (in any lane); null when nothing planned has dates. */
   from: number | null;
   to: number | null;
-  /** First instant of the last sprint of its work; null with `to`. */
   lastFrom: number | null;
   open: boolean;
-  /** Ids outside the selected teams (`Snapshot.outside_dependencies`) the card waits on, or holds up. */
   waitsOn: number[];
   blocks: number[];
 }
@@ -65,30 +50,20 @@ export interface LaneCard {
 export interface LaneLink {
   pred: LaneCard;
   succ: LaneCard;
-  /** The planning conflict, by the Roadmap's rules (`timeConflict`); null when the plan respects it. */
   conflict: ConflictKind | null;
-  /** `conflict` is not null. */
   clash: boolean;
 }
 
 export interface LanesModel {
   lanes: Lane[];
   cards: LaneCard[];
-  /** Dependencies between cards of different lanes. */
   links: LaneLink[];
-  /** The shared date axis: first and last instant. Null when nothing has dates. */
   axis: { start: number; end: number } | null;
-  /** The Later and Unplanned columns after the axis, in order; only those a card sits in. */
   extras: LaneExtra[];
   now: number;
 }
 
-/**
- * The team that owns a card, among `candidates` (the selected teams whose scope holds it, in
- * selection order): the team whose sprints hold most of its work (`held`, items per team),
- * else the team with the fewest members (the most specific scope, `size`), else the first.
- * Null without candidates.
- */
+// Tie-break: team holding the most work in its sprints, then smallest team (most specific scope), then selection order.
 export function owningTeam(
   candidates: readonly string[],
   held: ReadonlyMap<string, number>,
@@ -114,12 +89,6 @@ function dated(it: Iteration): LaneSprint | null {
   return start !== null && end !== null && end > start ? { name: it.name, path: it.path, start, end } : null;
 }
 
-/**
- * The Roadmap's lanes (#153): one per team of the snapshot (`Snapshot.teams`, primary first),
- * plus "Other" for the whole project (`wholeProject`). Each card of `model` (built on every
- * fetched item) gets one owning lane (`owningTeam`); its bar runs from the first to the last
- * sprint of its work, looked up across every lane's sprints, on a shared date axis.
- */
 export function buildLanes(
   snapshot: Snapshot,
   model: MapModel,
@@ -138,7 +107,6 @@ export function buildLanes(
   if (other) lanes.push(other);
   const names = teams.map((t) => t.team);
 
-  // Every known sprint by path, for the dates of any item's iteration.
   const byPath = new Map<string, LaneSprint>();
   for (const it of [...snapshot.iterations, ...teams.flatMap((t) => t.iterations)]) {
     const s = dated(it);
@@ -203,7 +171,6 @@ export function buildLanes(
     }
   });
 
-  // Later columns follow the dated axis, in the server's order, then Unplanned when a card has no sprint.
   const extras: LaneExtra[] = [];
   let at = datedEnd;
   for (const path of undated.keys()) {
@@ -265,12 +232,11 @@ function timeSpan(c: LaneCard): { from: number; lastFrom: number; to: number } |
     : { from: c.from, lastFrom: c.lastFrom, to: c.to };
 }
 
-/** `Snapshot.outside_dependencies`; absent from a snapshot cached before 0.7. */
+// Absent from snapshots cached before 0.7.
 function outsideLinks(snapshot: Snapshot): Dependency[] {
   return snapshot.outside_dependencies ?? [];
 }
 
-/** The card an item rolls up to: itself, or its nearest ancestor that is a card. */
 function cardOf(id: number, byId: Map<number, WorkItem>, cards: Map<number, LaneCard>): LaneCard | null {
   const seen = new Set<number>();
   let cur = byId.get(id);

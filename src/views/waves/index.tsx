@@ -35,10 +35,10 @@ import { scheduleWaves } from './schedule';
 import { clampScale, fitScale, scrollAfterZoom } from './viewport';
 
 const DRAG_THRESHOLD = 3;
-/** Card font size at scale 1, in px. Card sizes in waves.css are in em of this. */
+// Card font size at scale 1, in px; card sizes in waves.css are in em of this.
 const BASE_FONT = 13;
 
-/** Settings kept while the app runs, so a data refresh does not reset them. Null: default. */
+// Kept at module scope so data refreshes do not reset view toggles or zoom.
 let showUnlinkedPref: boolean | null = null;
 let showDonePref = false;
 let allArrowsPref = false;
@@ -105,10 +105,9 @@ function Waves({
   const [allArrows, setAllArrows] = useState(allArrowsPref);
   const [scale, setScale] = useState(scalePref);
   const [wavePrefs, setWavePrefs] = useState<WavePrefs>(loadWavePrefs);
-  /** The limit as typed, kept while it is not a valid number. */
+  // Raw input text so invalid edits can be typed before reverting on blur.
   const [limitText, setLimitText] = useState(() => String(wavePrefs.capLimit));
   const capUnitId = useId();
-  /** The board's inner width, for the spare width the columns share. 0 until measured. */
   const [boardW, setBoardW] = useState(0);
 
   const viewRef = useRef<HTMLDivElement>(null);
@@ -117,14 +116,11 @@ function Waves({
   const headRef = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  /** The arrows and cards drawn by hand, set up once the cards are in the document. */
   const gfx = useRef<{ paths: Arrow[]; cardEls: Map<number, HTMLElement>; tipId: string; tipOnId: string } | null>(
     null,
   );
   const hovered = useRef<number | null>(null);
-  /** The latest scale and layout, for the wheel and key handlers. */
   const latest = useRef({ scale, layout: null as ReturnType<typeof layoutWaves> | null, selected: sel.id });
-  /** The scroll position to set once a zoom is drawn. */
   const pendingScroll = useRef<{ left: number; top: number } | null>(null);
 
   const sched = useMemo(
@@ -162,8 +158,8 @@ function Waves({
   const onCycle = cycleIds.size;
   const behind = allCards.filter((c) => !waves.has(c.id) && !cycleIds.has(c.id)).length;
 
-  // Positions and sizes at the current scale. All in real pixels: nothing is bitmap-scaled.
-  // When the waves fit, the columns share the spare width (cards keep their size).
+  // Zoom multiplies positions and sizes in real pixels rather than CSS transform, so nothing is bitmap-scaled.
+  // When the waves fit inside the board, distribute spare width across columns while keeping card sizes fixed.
   const s = scale;
   const geo = useMemo(() => {
     const nCols = l.columns.length;
@@ -178,24 +174,20 @@ function Waves({
     return { extra, totalW: l.width * s + extra * nCols, colAt };
   }, [l, s, boardW]);
   const { extra, totalW, colAt } = geo;
-  // The laid-out cards' positions at this scale.
   const placed = useMemo(() => {
     const out = new Map<number, CSSProperties>();
     for (const [id, p] of l.cards) out.set(id, vars({ '--x': px(p.x * s + colAt(p.x) * extra), '--y': px(p.y * s) }));
     return out;
   }, [l, s, colAt, extra]);
-  /** Each card's last position: a hidden card keeps it, so hiding and showing touch only `hidden`. */
+  // Remember each card's last position so toggling visibility only flips hidden.
   const [kept, setKept] = useState(() => ({ from: placed, pos: placed as ReadonlyMap<number, CSSProperties> }));
   if (kept.from !== placed) {
-    // Only the cards still on the board: those of older data go.
     const ids = new Set(allCards.map((it) => it.id));
     setKept({ from: placed, pos: new Map([...[...kept.pos].filter(([id]) => ids.has(id)), ...placed]) });
   }
   const lastPos = kept.pos;
   const boxes = new Map(l.lanes.map((b) => [b.lane, b]));
 
-  // The cards' classes, titles and bodies, kept until the plan changes: a filter, a selection or a
-  // zoom only touches their position, `hidden` and the selected mark.
   const cardParts = useMemo(() => {
     const waveText = (id: number): string => {
       if (cycleIds.has(id)) return 'on a dependency cycle';
@@ -251,8 +243,7 @@ function Waves({
     });
   }
 
-  // Scrolling: the strips follow the board. A strip scrolled by the browser (focus on a lane label)
-  // moves the board instead.
+  // Keep header and label strips synced with the board; focus inside a strip can scroll it directly.
   const syncStrips = useCallback((): void => {
     const board = boardRef.current;
     const head = headRef.current;
@@ -262,7 +253,6 @@ function Waves({
     if (label.scrollTop !== board.scrollTop) label.scrollTop = board.scrollTop;
   }, []);
 
-  // Zoom: lay out again at the new scale, keep the anchor point still.
   const zoomTo = useCallback((next: number, ax: number, ay: number): void => {
     const board = boardRef.current;
     const from = latest.current.scale;
@@ -293,7 +283,6 @@ function Waves({
     setScale(to);
   }
 
-  // The hand-drawn parts: arrows, strips, wheel zoom and drag to pan.
   useLayoutEffect(() => {
     const view = viewRef.current;
     const board = boardRef.current;
@@ -333,7 +322,6 @@ function Waves({
     label.addEventListener('scroll', onLabel);
     head.addEventListener('scroll', onHead);
 
-    // Wheel zoom is batched per frame.
     let wheel = { factor: 1, ax: 0, ay: 0 };
     let frame = 0;
     const onWheel = (e: WheelEvent): void => {
@@ -352,7 +340,6 @@ function Waves({
     };
     view.addEventListener('wheel', onWheel, { passive: false });
 
-    // Drag the background to pan (scrolls the board).
     const stopPan = dragToPan(view, board, {
       activeClass: 'is-dragging',
       ignore: 'button',
@@ -360,7 +347,6 @@ function Waves({
       capture: 'down',
     });
 
-    // The spare width depends on the board: lay the columns out again when it changes.
     setBoardW(board.clientWidth);
     const sizeObs =
       typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => setBoardW(board.clientWidth));
@@ -378,7 +364,6 @@ function Waves({
     };
   }, [allCards, edges, syncStrips, zoomTo]);
 
-  // The arrows at the current layout and scale, then the scroll a zoom asked for.
   useLayoutEffect(() => {
     const g = gfx.current;
     const svg = svgRef.current;
@@ -407,7 +392,6 @@ function Waves({
     syncStrips();
   }, [l, s, geo, syncStrips]);
 
-  // What the handlers read, as of the last render.
   useLayoutEffect(() => {
     latest.current = { scale, layout: l, selected: sel.id };
   });
@@ -418,7 +402,6 @@ function Waves({
     if (card && !card.hidden) card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [sel]);
 
-  // Hover and keyboard focus show a card's chain.
   const idOf = (t: EventTarget | null): number | null => {
     const c = t instanceof Element ? t.closest<HTMLElement>('.wv-card') : null;
     return c ? Number(c.dataset['id']) : null;
@@ -522,7 +505,6 @@ function Waves({
               aria-label="Wave limit"
               value={limitText}
               onChange={(_, d) => onCap(wavePrefs.capUnit, d.value)}
-              // A limit that is not a whole number above 0 is not taken: the field shows the one in use again.
               onBlur={() => setLimitText(String(wavePrefs.capLimit))}
             />
           )}
@@ -548,8 +530,7 @@ function Waves({
         )}
         {capParts.length > 0 && <Caption1 className="wv-note">{capParts.join(' · ')}</Caption1>}
       </Toolbar>
-      {/* A 2 x 2 grid: corner, wave header strip, lane label strip, board. The board is the scroll
-          container; the strips clip and follow its scroll, so cards never slide under them. */}
+      {/* Separate scroll strips instead of sticky headers so cards never slide underneath them. */}
       <div
         className="wv-view"
         tabIndex={0}
@@ -637,7 +618,6 @@ function Waves({
             }}
             onPointerLeave={() => hover(null)}
             onFocus={(e) => hover(idOf(e.target))}
-            // Focus moving to another card inside: its own focus shows its chain.
             onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && hover(null)}
           >
             {lanesIn.map((lane, i) => {

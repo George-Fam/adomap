@@ -1,60 +1,35 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { Edge } from './layout';
 
-/** Per-wave limit unit: none (earliest start), card count, or story points. */
 export type WaveCapUnit = 'none' | 'cards' | 'points';
 
 export interface WaveCap {
   unit: WaveCapUnit;
-  /** Capacity per wave, > 0. Ignored when `unit` is `none`. */
   limit: number;
 }
 
 export interface ScheduleInput {
-  /** Earliest-start waves from `buildMap` (card id -> 0-based wave). Cards on or behind a cycle have none. */
   waves: ReadonlyMap<number, number>;
-  /** Card dependencies, [predecessor, successor]. */
   edges: readonly Edge[];
-  /** Card id -> item, for state, points, priority and rank. */
   items: ReadonlyMap<number, WorkItem>;
-  /** Completed or removed: placed as early as possible and never counted against the limit. */
   isDone: (it: WorkItem) => boolean;
-  /** Cards that compete for capacity. Others are placed as early as possible, like done cards. Default: all. */
   counts?: (id: number) => boolean;
   cap: WaveCap;
 }
 
 export interface Schedule {
-  /** Card id -> wave (0-based). The same map as the input when there is no limit. */
   waves: ReadonlyMap<number, number>;
-  /** Open cards moved right by the limit alone: id -> the wave they were ready in (0-based). */
   deferred: ReadonlyMap<number, number>;
-  /** Points charged for an open card without points (points mode only, else null). */
   unestimatedCost: number | null;
-  /** Open, counted cards without points (points mode only, else 0). */
   unestimated: number;
 }
 
-/**
- * Points charged for a card without points: the mean of the open cards that have points, or 1 when
- * none has. Not 0 (unestimated cards would then never fill a wave) and not a fixed 1 (that is tiny
- * on a 1-21 scale and large on a 0.5-3 scale). The mean keeps the team's own scale.
- */
+// Use the mean (not 0 or a fixed 1) so unestimated cards still consume capacity on the team's point scale.
 export function unestimatedCost(points: readonly number[]): number {
   if (points.length === 0) return 1;
   return points.reduce((a, b) => a + b, 0) / points.length;
 }
 
-/**
- * Packs cards into waves with at most `cap.limit` cards (or points) of open work per wave.
- *
- * List scheduling: a card is ready in wave n when every predecessor sits in a wave before n. Ready
- * open cards are taken in order of (1) the longest chain of open successors, (2) priority (lower
- * first, missing last), (3) rank (lower first, missing last), (4) id. In points mode a card that does
- * not fit is skipped and a smaller one may fill the gap; a card larger than the limit on its own
- * still goes, alone, in the first wave where it comes first. Cards not taken wait for the next wave.
- * Done and non-counted cards take no capacity. With no limit the input waves come back unchanged.
- */
 export function scheduleWaves(input: ScheduleInput): Schedule {
   const { waves, cap } = input;
   if (cap.unit === 'none' || !(cap.limit > 0)) {
@@ -81,7 +56,7 @@ export function scheduleWaves(input: ScheduleInput): Schedule {
   };
   const competes = (id: number): boolean => isOpen(id) && counts(id);
 
-  // Longest chain of open successors. Successors always have a later base wave: go from the right.
+  // Successors always have a later base wave, so iterating right-to-left computes longest open chain in one pass.
   const depth = new Map<number, number>();
   const byWaveDesc = [...ids].sort((a, b) => (waves.get(b) ?? 0) - (waves.get(a) ?? 0));
   for (const id of byWaveDesc) {
@@ -90,7 +65,6 @@ export function scheduleWaves(input: ScheduleInput): Schedule {
     depth.set(id, d);
   }
 
-  // Cost of a card in the limit's unit.
   let unestimated = 0;
   let missingCost: number | null = null;
   if (cap.unit === 'points') {
@@ -124,14 +98,12 @@ export function scheduleWaves(input: ScheduleInput): Schedule {
 
   const placed = new Map<number, number>();
   const deferred = new Map<number, number>();
-  /** Wave a card became ready in: one after its latest predecessor. */
   const readyIn = (id: number): number => {
     let w = 0;
     for (const p of preds.get(id) ?? []) w = Math.max(w, (placed.get(p) ?? 0) + 1);
     return w;
   };
   const left = new Map<number, number>(ids.map((id) => [id, preds.get(id)?.length ?? 0]));
-  /** Ready, not yet placed. */
   let pool = ids.filter((id) => left.get(id) === 0);
   const release = (id: number, into: number[]): void => {
     for (const s of succs.get(id) ?? []) {
@@ -169,8 +141,7 @@ export function scheduleWaves(input: ScheduleInput): Schedule {
     pool = [...open.filter((id) => !placed.has(id)), ...next];
     for (const id of pool) {
       if (placed.has(id) || deferred.has(id)) continue;
-      // Ready in this wave or earlier but not placed: the limit held it back. Cards released by
-      // this wave are only ready in the next one.
+      // Distinguish cards held back by the limit from cards newly released for the next wave.
       if (readyIn(id) <= wave) deferred.set(id, readyIn(id));
     }
   }
