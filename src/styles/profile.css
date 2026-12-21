@@ -131,3 +131,66 @@
   gap: var(--spacingVerticalS);
   padding-bottom: var(--spacingVerticalM);
 }
+.profile-levels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacingVerticalS);
+}
+.profile-level {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacingVerticalXS);
+}
+.profile-level .fui-Input {
+  flex: 1;
+  min-width: 10rem;
+}
+.profile-table .profile-col-pick {
+  width: 12rem;
+}
+.profile-table .profile-col-check {
+  width: 6rem;
+}
+.profile-table .fui-Dropdown {
+  min-width: 0;
+  width: 100%;
+}
+.profile-table .fui-TableCell[role='rowheader'] {
+  overflow-wrap: anywhere;
+}
+.profile-sub-row .fui-TableCell[role='rowheader'] {
+  padding-left: var(--spacingHorizontalXXL);
+  color: var(--colorNeutralForeground3);
+}
+.profile-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacingHorizontalXS);
+  padding-block: var(--spacingVerticalXXS);
+}
+.profile-sub {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacingVerticalS);
+}
+.profile-sub h3,
+.profile-sub h4 {
+  margin: var(--spacingVerticalS) 0 0;
+}
+/* Label and value side by side. */
+.profile-kv.fui-Field {
+  grid-template-columns: 10rem minmax(0, 1fr);
+}
+.profile-code textarea {
+  font-family: var(--fontFamilyMonospace);
+}
+.profile-types {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--spacingHorizontalXXS);
+}
+.profile-level .fui-TagGroup {
+  flex-wrap: wrap;
+  min-width: 0;
+}
