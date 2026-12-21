@@ -79,7 +79,7 @@ function ForecastSection({ item, ctx, actions }: Props) {
         Forecast
       </Subtitle2>
       <Body1 as="p" className="panel-muted" id="panel-forecast-help">
-        When the story points under this item are likely done, from the pace of past sprints. Loads the backlog history.
+        Estimated completion for the points under this item, based on past sprint pace. Loads backlog history.
       </Body1>
       {!shown && (
         <Button aria-describedby="panel-forecast-help" onClick={() => setShown(true)}>

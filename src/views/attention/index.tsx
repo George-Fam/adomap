@@ -124,7 +124,7 @@ export function AttentionView({ ctx, actions, visible, selected }: ContentViewPr
   return (
     <div className="att">
       <div className="att-head">
-        <Body1Strong className="att-total">{`${sum} to look at`}</Body1Strong>
+        <Body1Strong className="att-total">{`${sum} to review`}</Body1Strong>
         <div className="att-chips">
           {shown.map(({ r, hits }) => (
             <Button
@@ -200,7 +200,7 @@ export function AttentionView({ ctx, actions, visible, selected }: ContentViewPr
       </div>
       {off.length > 0 && (
         <Caption1 as="p" className="att-foot">
-          {`Not checked: ${off.map((r) => `${r.title} (${r.off})`).join(', ')} (field not set in profile).`}
+          {`Not checked: ${off.map((r) => `${r.title} (needs ${r.off})`).join(', ')}. Set missing fields in Profile.`}
         </Caption1>
       )}
     </div>
