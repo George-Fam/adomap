@@ -40,14 +40,12 @@ const BASE_COL = 150;
 const LABEL_W = 260;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2;
-/** A re-render this soon after the last one is a data refresh: keep the user's scroll. */
+// A remount within this window is treated as a data refresh so scroll position is kept.
 const REFRESH_MS = 1500;
-/** The last scroll, with its project: another project's is not taken. */
 let kept: { left: number; at: number; project: string | undefined } | null = null;
-/** "All arrows" is kept while the app runs, as in the Waves. */
+// Kept at module scope so refreshes do not reset the toggle.
 let allArrowsPref = false;
 
-/** The planning conflicts button: red, outlined, in every state (rest, hover, pressed). */
 const crit = {
   color: 'var(--crit)',
   ...shorthands.borderColor('var(--crit)'),
@@ -63,10 +61,8 @@ const useStyles = makeStyles({
   },
 });
 
-/** The grid placement of an element spanning columns `first` to `last`. */
 const place = (first: number, last: number): string => `${first + 2} / ${last + 3}`;
 
-/** `findConflicts` on a date axis: `timeConflict` for each edge between two shown cards. */
 function timeConflicts(
   edges: ReadonlyArray<readonly [number, number]>,
   shown: ReadonlyMap<number, unknown>,
@@ -87,21 +83,18 @@ interface Row {
   data: RoadmapCard;
 }
 
-/** Everything derived from the view context: built once per render of the view. */
 interface Plan {
   model: MapModel;
   axis: TeamAxis | null;
   cols: readonly MapColumn[];
   cardCount: number;
   conflicts: Conflict[];
-  /** A card's sprint span (null when unplanned or not a card). */
   spanOf: (id: number) => { first: number; last: number } | null;
   groups: Array<{ key: string; title: string; id: number | null; rows: Row[] }>;
 }
 
 function plan(ctx: ViewContext): Plan {
   const { profile, asOf } = ctx;
-  // The whole project: the default team's sprints, others' placed by their dates.
   const axis = defaultTeamAxis(ctx.model, ctx.forecastTeams);
   const model = withoutIdleColumns(axis?.model ?? ctx.model);
   const placeOf = axis?.placeOn(model.columns);
@@ -109,7 +102,6 @@ function plan(ctx: ViewContext): Plan {
   const n = cols.length;
   const cardCount = model.groups.reduce((k, g) => k + g.cells.reduce((m, c) => m + c.length, 0), 0);
   const kids = childrenIndex(ctx.byId.values());
-  // Every card is computed first: the planning conflicts must be known before the bars are built.
   const dataById = new Map<number, RoadmapCard>();
   for (const g of model.groups)
     for (const c of g.cells.flat()) dataById.set(c.id, computeCard(c, kids, cols, profile, asOf, placeOf));
@@ -144,7 +136,6 @@ function plan(ctx: ViewContext): Plan {
   return { model, axis: axis ?? null, cols, cardCount, conflicts, spanOf, groups };
 }
 
-/** The Roadmap of one team or the whole project; the team lanes are `LanesView`. */
 export function RoadmapView(props: ContentViewProps) {
   const { ctx, actions } = props;
   const p = useMemo(() => plan(ctx), [ctx]);
@@ -163,7 +154,6 @@ export function RoadmapView(props: ContentViewProps) {
   return <Board {...props} p={p} />;
 }
 
-/** The static part of a card's row: label, background cells, bar, unplanned hatch and target tick. */
 function RowBody({
   row: { card, data: d },
   p,
@@ -264,12 +254,10 @@ function RowBody({
   );
 }
 
-/** The header row: the label column's name and one cell per sprint. */
 function HeadRow({ p, ctx }: { p: Plan; ctx: ViewContext }) {
   const { axis, cols } = p;
   return (
     <div className="rm-row rm-headrow">
-      {/* The label column lists the cards: named by their level, from the profile. */}
       <div className="rm-label rm-headcell">
         {ctx.profile.levels[p.model.cardLevel]?.name ?? 'Cards'}
         {axis && (
@@ -309,10 +297,8 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
   const gridRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const deps = useRef<Deps | null>(null);
-  /** Row elements by card id, filled once the rows are in the document (they stay, hidden or not). */
   const rowEls = useRef(new Map<number, HTMLElement>());
 
-  // The rows' static parts, kept across renders: a filter or a selection only touches the row elements.
   const bodies = useMemo(() => {
     const conflictsOf = new Map<number, Conflict[]>();
     for (const c of conflicts)
@@ -355,7 +341,6 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
     [],
   );
 
-  // The row elements, again whenever the rows are drawn anew.
   useLayoutEffect(() => {
     const grid = gridRef.current;
     rowEls.current.clear();
@@ -363,9 +348,7 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
       rowEls.current.set(Number(r.dataset['id']), r);
   }, [p.groups]);
 
-  /** The selection, for the lines drawn again from scratch. */
   const selNow = useRef<number | null>(null);
-  // The dependency lines: drawn by hand over the grid, from the rows' measured positions.
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     const grid = gridRef.current;
@@ -396,8 +379,6 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
     };
   }, [model.edges, ctx.links, conflicts, actions]);
 
-  // Open with the current sprint near the left and one past column before it. A refresh keeps the
-  // scroll the user left. Drag to pan, ctrl+wheel to zoom.
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     if (!scroll) return;
@@ -437,7 +418,6 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
     };
   }, [cols, ctx.asOf, ctx.projectName, zoomBy]);
 
-  // The lines follow what is shown and the column width.
   useLayoutEffect(() => deps.current?.redraw(), [visible, showDone, colW]);
   useLayoutEffect(() => {
     allArrowsPref = allArrows;
@@ -455,7 +435,6 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
     if (r && !r.hidden) r.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [sel]);
 
-  // Hover or keyboard focus on a card shows its chain, like a selection.
   const onOver = (e: { target: EventTarget }): void => {
     const row = (e.target as HTMLElement).closest<HTMLElement>('.rm-card');
     deps.current?.hover(row ? Number(row.dataset['id']) : null);
@@ -522,7 +501,6 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
           onMouseOver={onOver}
           onMouseLeave={onLeave}
           onFocus={onOver}
-          // Focus moving to another card inside: its own focus shows its chain.
           onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && onLeave()}
         >
           {bodies.head}

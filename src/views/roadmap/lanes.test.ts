@@ -27,7 +27,6 @@ const sprint = (path: string, start: string, finish: string): Iteration => ({
   start: `${start}T00:00:00Z`,
   finish: `${finish}T00:00:00Z`,
 });
-// Team A on two-week sprints, team B on three-week ones, a week out of step.
 const a = [sprint('P\\A1', '2026-01-05', '2026-01-16'), sprint('P\\A2', '2026-01-19', '2026-01-30')];
 const b = [sprint('P\\B1', '2026-01-12', '2026-01-30'), sprint('P\\B2', '2026-02-02', '2026-02-20')];
 
@@ -83,12 +82,9 @@ describe('owningTeam', () => {
 describe('buildLanes', () => {
   it('puts each card in one owning lane, with the others it is also in', () => {
     const snap = snapshot([
-      // In both scopes, its stories in B's sprints: owned by B, also in A.
       it_(1, { item_type: 'Feature', teams: ['A', 'B'] }),
       it_(2, { parent: 1, iteration: 'P\\B1', teams: ['A', 'B'] }),
-      // In both scopes, no sprint of either: the fewer members (B has fewer).
       it_(3, { item_type: 'Feature', teams: ['A', 'B'] }),
-      // A context parent without a team: its stories' team.
       it_(4, { item_type: 'Feature' }),
       it_(5, { parent: 4, iteration: 'P\\A2', teams: ['A'] }),
       it_(6, { teams: ['A'] }),
@@ -101,7 +97,6 @@ describe('buildLanes', () => {
     expect(owner(3)?.lane.team).toBe('B');
     expect(owner(4)?.lane.team).toBe('A');
     expect(owner(4)?.alsoIn).toEqual([]);
-    // Dates from the sprints of any lane: B1 runs 12 to 30 January.
     expect(owner(1)?.from).toBe(Date.parse('2026-01-12T00:00:00Z'));
     expect(owner(1)?.to).toBe(Date.parse('2026-01-31T00:00:00Z'));
     expect(owner(3)?.from).toBeNull();
@@ -126,7 +121,6 @@ describe('buildLanes', () => {
     );
     const m = lanesOf(snap);
     const pairs = m.links.map((l) => [l.pred.card.id, l.succ.card.id, l.conflict]);
-    // B1 ends 30 January, A2 starts the 19th, during B1: same sprint. A1 ends before B2. 1 -> 3 is in one lane.
     expect(pairs).toEqual([
       [1, 2, 'same'],
       [4, 3, null],
@@ -174,7 +168,6 @@ describe('primaryOnly', () => {
     expect(main.items.map((i) => i.id)).toEqual([1, 2, 4]);
     expect(main.dependencies).toEqual([]);
     expect(main.outside_dependencies).toEqual([{ predecessor: 3, successor: 2 }]);
-    // The whole project, or a snapshot without lanes, is shown as it is.
     expect(primaryOnly(snap, true)).toBe(snap);
     expect(primaryOnly({ ...snap, teams: snap.teams.slice(0, 1) }, false).items).toHaveLength(4);
   });

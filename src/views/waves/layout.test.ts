@@ -13,7 +13,6 @@ function input(over: Partial<WaveInput>): WaveInput {
 }
 
 describe('layoutWaves', () => {
-  // Lane A: 1 -> 2 -> 3, lane B: 4 (unlinked), 5 and 6 in a cycle, 7 after it.
   const edges: Edge[] = [
     [1, 2],
     [2, 3],
@@ -50,7 +49,6 @@ describe('layoutWaves', () => {
     const l = layoutWaves(input({ lanes, waves, edges, showUnlinked: false, visible: (id) => id < 4 }));
     expect(l.cards.has(4)).toBe(false);
     expect(l.lanes.map((b) => b.lane)).toEqual([0]);
-    // Columns without a shown card go too.
     expect(l.columns.map((c) => c.wave)).toEqual([0, 1, 2]);
     expect(l.columns.map((c) => c.count)).toEqual([1, 1, 1]);
   });
@@ -62,12 +60,10 @@ describe('layoutWaves', () => {
     expect(l.columns[0]?.width).toBeGreaterThan(2 * CARD_W);
     const xs = new Set([...l.cards.values()].map((p) => p.x));
     expect(xs.size).toBe(2);
-    // Exactly the tallest cell (5 rows) plus padding.
     expect(l.lanes[0]?.height).toBe(5 * CARD_H + 4 * 6 + 2 * PAD);
   });
 
   it('orders a cell by the height of its predecessors, then rank', () => {
-    // Wave 0: 1 (rank 1), 2 (rank 2). Wave 1: 3 after 2, 4 after 1.
     const cs = [card(1, 1), card(2, 2), card(3), card(4)];
     const l = layoutWaves(
       input({
@@ -93,7 +89,6 @@ describe('layoutWaves', () => {
 describe('viewport', () => {
   it('keeps the point under the cursor when zooming', () => {
     const s = scrollAfterZoom({ left: 100, top: 40 }, 1, 2, 50, 60);
-    // Board point under the anchor: (150, 100) at scale 1, (300, 200) at scale 2.
     expect(s.left + 50).toBe(300);
     expect(s.top + 60).toBe(200);
     expect(scrollAfterZoom({ left: 0, top: 0 }, 2, 1, 10, 10)).toEqual({ left: 0, top: 0 });

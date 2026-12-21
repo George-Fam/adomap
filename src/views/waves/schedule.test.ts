@@ -25,7 +25,6 @@ function card(id: number, o: Opts = {}): WorkItem {
 
 const isDone = (it: WorkItem): boolean => it.state_category === 'completed' || it.state_category === 'removed';
 
-/** Earliest-start waves, as `buildMap` computes them, for a small DAG. */
 function earliest(ids: number[], edges: readonly Edge[]): Map<number, number> {
   const w = new Map<number, number>();
   const pending = new Set(ids);
@@ -83,16 +82,13 @@ describe('scheduleWaves', () => {
   it('caps by card count, spilling into later waves', () => {
     const cards = [card(1), card(2), card(3), card(4), card(5)];
     const s = run(cards, [[1, 5]], { unit: 'cards', limit: 2 });
-    // Wave 1: 1 (it has a successor), then 2 by id. Wave 2: 3 and 4 by id; 5 spills to wave 3.
     expect(wavesOf(s.waves)).toEqual({ 1: 0, 2: 0, 3: 1, 4: 1, 5: 2 });
-    // Ready wave (0-based) of each card held back by the limit alone.
     expect(wavesOf(s.deferred)).toEqual({ 3: 0, 4: 0, 5: 1 });
   });
 
   it('caps by points and fills a gap with a smaller card', () => {
     const cards = [card(1, { points: 3 }), card(2, { points: 3 }), card(3, { points: 1 })];
     const s = run(cards, [], { unit: 'points', limit: 4 });
-    // By id: 1 (3 pt) fits, 2 (3 pt) does not, 3 (1 pt) fills the gap.
     expect(wavesOf(s.waves)).toEqual({ 1: 0, 2: 1, 3: 0 });
     expect(wavesOf(s.deferred)).toEqual({ 2: 0 });
   });
@@ -102,7 +98,6 @@ describe('scheduleWaves', () => {
     const s = run(cards, [], { unit: 'points', limit: 5 });
     expect(s.unestimatedCost).toBe(3);
     expect(s.unestimated).toBe(1);
-    // 1 (2) + 3 (3) = 5 fits; 2 (4) waits. The done card costs nothing.
     expect(wavesOf(s.waves)).toEqual({ 1: 0, 2: 1, 3: 0, 4: 0 });
   });
 
@@ -115,7 +110,6 @@ describe('scheduleWaves', () => {
   it('places a card larger than the limit alone in its wave', () => {
     const cards = [card(1, { points: 10, priority: 1 }), card(2, { points: 1 }), card(3, { points: 20 })];
     const s = run(cards, [], { unit: 'points', limit: 5 });
-    // 1 comes first (priority) and goes alone; 2 next; 3 alone after.
     expect(wavesOf(s.waves)).toEqual({ 1: 0, 2: 1, 3: 2 });
   });
 
@@ -132,7 +126,6 @@ describe('scheduleWaves', () => {
   });
 
   it('breaks ties by open successor chain, then priority, then rank, then id', () => {
-    // 10 heads a chain 10 -> 11 -> 12; 20 has one open successor and one done one.
     const cards = [
       card(10, { priority: 4 }),
       card(11),
@@ -155,12 +148,9 @@ describe('scheduleWaves', () => {
     ];
     const s = run(cards, edges, { unit: 'cards', limit: 1 });
     const first = [10, 20, 30, 31, 32, 33, 34, 35].sort((a, b) => (s.waves.get(a) ?? 0) - (s.waves.get(b) ?? 0));
-    // Depth: 10 (2) > 20 (1) > the rest (0). Then priority 1, then priority 2 by rank (1, 5, missing), then
-    // no priority by id.
     expect(first).toEqual([10, 20, 30, 32, 31, 33, 34, 35]);
     expect(s.waves.get(10)).toBe(0);
     expect(s.waves.get(20)).toBe(1);
-    // Every wave holds at most one open card.
     const open = cards.filter((c) => !isDone(c));
     const perWave = new Map<number, number>();
     for (const c of open) perWave.set(s.waves.get(c.id) ?? -1, (perWave.get(s.waves.get(c.id) ?? -1) ?? 0) + 1);
@@ -187,7 +177,6 @@ describe('scheduleWaves', () => {
       cap: { unit: 'cards', limit: 1 },
     });
     expect(wavesOf(s.waves)).toEqual({ 1: 0, 2: 1, 3: 2 });
-    // Late only because of a dependency: not deferred.
     expect(s.deferred.size).toBe(0);
   });
 });

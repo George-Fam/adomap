@@ -6,9 +6,7 @@ import { columnEnd, columnStart, currentIndex, isFinished, localDayStart } from 
 import { descendantsIn, isBlocked, isDependencyItem, isDone, isLate, tally } from '../../domain/workspace';
 
 export interface RoadmapCard {
-  /** First and last column of the work, or null when nothing is planned. */
   span: { first: number; last: number } | null;
-  /** Open work with no iteration (hatch segment in the Unplanned column). */
   openUnplanned: number;
   pct: number;
   count: number;
@@ -17,16 +15,9 @@ export interface RoadmapCard {
   donePoints: number;
   blocked: number;
   openDeps: number;
-  /** Column holding the target and the 0..1 position inside it; null when there is no target. */
   target: { column: number; frac: number; late: boolean } | null;
 }
 
-/**
- * Column holding the target date and the 0..1 position in it; the first in column order wins when
- * several hold it. Outside every column: before all, the earliest start; after all, the latest
- * end; in a gap, the nearer of the latest end before it and the earliest start after it. Null
- * when no column has dates.
- */
 export function targetPlace(iso: string, columns: readonly MapColumn[]): { column: number; frac: number } | null {
   const t = localDayStart(iso);
   if (t === null) return null;
@@ -47,10 +38,8 @@ export function targetPlace(iso: string, columns: readonly MapColumn[]): { colum
   return null;
 }
 
-/** The columns an iteration path covers; undefined: none (Unplanned). */
 export type Placer = (path: string) => { first: number; last: number } | undefined;
 
-/** `columns`' own placement: an iteration sits in its one column. */
 function columnPlacer(columns: readonly MapColumn[]): Placer {
   const columnOf = columnIndex(columns);
   return (path) => {
@@ -59,10 +48,6 @@ function columnPlacer(columns: readonly MapColumn[]): Placer {
   };
 }
 
-/**
- * `place`: where an iteration sits, when it is not simply its column (the whole project's axis on
- * the default team's sprints, where another team's sprint covers the columns its dates overlap).
- */
 export function computeCard(
   card: WorkItem,
   kids: Map<number, WorkItem[]>,
@@ -129,11 +114,6 @@ export function computeCard(
   };
 }
 
-/**
- * A card's plan on a date axis (`TimeSpan`), from the iterations of its work (itself when it has
- * none below, its own iteration when none of them is placed), as `computeCard` reads them. Null
- * when nothing of it has dates. `timeOf`: an iteration's dates, `end` the first instant after it.
- */
 export function cardTimeSpan(
   card: WorkItem,
   kids: Map<number, WorkItem[]>,
@@ -158,7 +138,6 @@ export function cardTimeSpan(
   return { from, lastFrom, to };
 }
 
-/** Current sprint: see currentIndex. Past: that day is over. */
 export function columnTiming(columns: readonly MapColumn[], i: number, asOf: string): 'past' | 'current' | 'future' {
   if (currentIndex(columns, asOf) === i) return 'current';
   return isFinished(columns[i] as MapColumn, asOf) ? 'past' : 'future';

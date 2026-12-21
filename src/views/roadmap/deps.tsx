@@ -1,6 +1,3 @@
-// Dependency lines and planning conflicts on the Roadmap. Lines are drawn on demand: the chain of the
-// hovered, focused or selected bar, or every line with the "All arrows" toggle. Conflicts stay
-// emphasised, and the toolbar chip counts them and walks through them.
 import type { MapColumn } from '../../domain/mapModel';
 import type { Conflict, ConflictKind } from '../../domain/roadmapConflicts';
 import { chain, type Links } from '../../domain/workspace';
@@ -17,7 +14,6 @@ const KIND_LABEL: Record<ConflictKind, string> = {
   before: 'Too early',
 };
 
-/** The sentence for a conflict: the pill's tooltip and the bars' accessible description. */
 export function conflictText(
   c: Conflict,
   cols: readonly MapColumn[],
@@ -36,7 +32,6 @@ export function conflictText(
   return `${title(c.succ)} starts in ${sName}, before ${title(c.pred)} ends in ${pName}`;
 }
 
-/** The mark of a conflicting bar: a warning sign and a count. Soft (orange): only "no sprint yet" conflicts. */
 export function ConflictMark({ n, soft }: { n: number; soft: boolean }) {
   return (
     <span
@@ -56,17 +51,14 @@ export function ConflictMark({ n, soft }: { n: number; soft: boolean }) {
 export interface DepsHost {
   scroll: HTMLElement;
   grid: HTMLElement;
-  /** The empty layer for lines and pills, in the grid. */
   wrap: HTMLElement;
-  /** Width of the pinned label column: lines never draw over it. */
+  // Width of the pinned label column; dependency lines are clipped so they never draw over it.
   labelW: number;
   edges: ReadonlyArray<readonly [number, number]>;
   links: Links;
   conflicts: readonly Conflict[];
-  /** The bar (null when unplanned) and row of a card, when its row is shown. */
   anchor(id: number): { bar: HTMLElement | null; row: HTMLElement } | null;
   select(id: number): void;
-  /** Initial state of "All arrows". */
   allArrows: boolean;
 }
 
@@ -74,9 +66,7 @@ export interface Deps {
   redraw(): void;
   setSelected(id: number | null): void;
   hover(id: number | null): void;
-  /** Turn "All arrows" on or off. */
   setAll(on: boolean): void;
-  /** Select and reveal the next planning conflict (the toolbar chip). */
   next(): void;
   destroy(): void;
 }
@@ -101,13 +91,11 @@ export function attachDeps(host: DepsHost): Deps {
     paths,
   );
   const pills = h('div', { class: `${NS}-pills`, 'aria-hidden': 'true' });
-  // One layer for lines and pills, clipped to the sprint area.
   const { wrap } = host;
   wrap.append(layer, pills);
 
   const focus = (): number | null => hovered ?? selected;
 
-  /** The toolbar chip: conflicts whose successor is shown, in order; the cursor walks them. */
   function next(): void {
     const shown = conflicts.filter((c) => host.anchor(c.succ)?.bar);
     if (shown.length === 0) return;
@@ -117,7 +105,7 @@ export function attachDeps(host: DepsHost): Deps {
     reveal(c.succ);
   }
 
-  /** Scroll a bar into the sprint area: beside the pinned labels, not under them. */
+  // Scroll past the pinned label column so the bar is not hidden under it.
   function reveal(id: number): void {
     const a = host.anchor(id);
     if (!a) return;
@@ -141,13 +129,12 @@ export function attachDeps(host: DepsHost): Deps {
         open: false,
       };
     }
-    // No sprint: the line starts at the label, with an open circle.
     const r = a.row.getBoundingClientRect();
     const lab = a.row.querySelector('.rm-label')?.getBoundingClientRect();
     return { x: (lab ? lab.right : r.left) + 10 - g.left, y: r.top + r.height / 2 - g.top, open: true };
   };
 
-  /** A conflict cannot run forwards: it is drawn as a bracket on the left of both bars. */
+  // A backwards conflict cannot curve forwards, so draw a left-side bracket.
   function bracket(p: Pt, s: Pt): string {
     const bx = Math.min(p.x, s.x) - 14;
     const r = Math.min(8, Math.abs(s.y - p.y) / 2);
@@ -186,7 +173,6 @@ export function attachDeps(host: DepsHost): Deps {
     const drawn = list.flatMap(([p, s]) => {
       const c = bad.get(`${p}>${s}`);
       const inChain = !!near && near.has(p) && near.has(s);
-      // Off: the chain only, and the conflicts inside it. On: everything.
       if (!all && !inChain) return [];
       const back = !!c && c.kind !== 'unplanned';
       const a = point(p, back ? 'left' : 'out');
