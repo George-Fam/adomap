@@ -1,8 +1,8 @@
 import { tauriClient } from './api/commands';
 import { createStore } from './state/store';
-import { autoRefresh, mountShell, onMapData, start, type ShellOptions } from './views/shell/shell';
+import { mountApp } from './views/app/app';
+import { autoRefresh, start, type ShellOptions } from './views/shell/shell';
 import { useHostFiles } from './views/shared/exportActions';
-import { mountWorkspace, type Workspace } from './views/workspace';
 import './styles/index.css';
 import './styles/settings.css';
 
@@ -17,14 +17,7 @@ useHostFiles(tauriClient);
 
 const root = document.getElementById('app');
 if (root) {
-  mountShell(root, shell);
-  let workspace: Workspace | null = null;
-  onMapData((snapshot, profile) => {
-    const container = document.getElementById('map-root');
-    if (!container || !snapshot.data) return;
-    workspace ??= mountWorkspace(container, store);
-    workspace.update(snapshot.data, profile, snapshot.fetched_at);
-  });
+  mountApp(root, shell);
   void start(shell);
   autoRefresh(store, AUTO_REFRESH_MS);
 }
