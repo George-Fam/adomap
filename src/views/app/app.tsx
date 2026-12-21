@@ -1,15 +1,30 @@
+import { FluentProvider } from '@fluentui/react-components';
+import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../styles/app.css';
+import '../../styles/fluent.css';
+import { useFluentTheme, useThemeVariables } from '../shared/theme';
 import { ShellRoot } from '../shell/root';
 import { HostContext } from './hooks';
 import type { AppHost } from './host';
 
+/** The providers every React subtree of the page sits under: the host and its store, the Fluent theme. */
+export function AppProviders({ host, children }: { host: AppHost; children: ReactNode }) {
+  const { theme, variant } = useFluentTheme(host.mode ?? 'desktop');
+  useThemeVariables(theme, variant);
+  return (
+    <HostContext value={host}>
+      <FluentProvider theme={theme}>{children}</FluentProvider>
+    </HostContext>
+  );
+}
+
 /** The page: the shell (header, banners, workspace). */
 export function App({ host }: { host: AppHost }) {
   return (
-    <HostContext value={host}>
+    <AppProviders host={host}>
       <ShellRoot />
-    </HostContext>
+    </AppProviders>
   );
 }
 
