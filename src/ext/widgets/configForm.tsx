@@ -27,13 +27,10 @@ export function ConfigForm({ team, names, dashboardTeam, failure, onChange, onSh
     // The class on a wrapper: Fluent copies the provider's class onto its portal nodes.
     <FluentProvider theme={theme}>
       <div className="aw-config">
-        <Field
-          label="Team"
-          hint="The sprint shown is the team’s current one. Data comes from the profile saved in Boards → adomap."
-        >
+        <Field label="Team" hint="Uses the team's current sprint and the profile saved in Boards → adomap.">
           {names ? (
             <Select value={value} onChange={(_, d) => commit(d.value)}>
-              <option value="">{dashboardTeam ? `Dashboard's team (${dashboardTeam})` : "Dashboard's team"}</option>
+              <option value="">{dashboardTeam ? `Dashboard team (${dashboardTeam})` : 'Dashboard team'}</option>
               {names.map((n) => (
                 <option key={n} value={n}>
                   {n}
@@ -42,12 +39,12 @@ export function ConfigForm({ team, names, dashboardTeam, failure, onChange, onSh
             </Select>
           ) : (
             // Each change is told at once: the host enables its Save on it, and saves what it was last told.
-            <Input value={value} placeholder="Dashboard's team" onChange={(_, d) => commit(d.value)} />
+            <Input value={value} placeholder="Dashboard team" onChange={(_, d) => commit(d.value)} />
           )}
         </Field>
         {failure && (
           <MessageBar intent="error">
-            <MessageBarBody>{`The teams could not be listed: ${failure}`}</MessageBarBody>
+            <MessageBarBody>{`Could not load teams: ${failure}`}</MessageBarBody>
           </MessageBar>
         )}
       </div>

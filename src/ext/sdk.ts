@@ -86,7 +86,7 @@ export async function connectHost(sdk: ExtSdk, beforeLoaded?: () => void): Promi
     const location = await sdk.getService<ILocationService>(SERVICE.location);
     const collectionUrl = await location.getResourceAreaLocation(CORE_AREA_ID);
     if (typeof collectionUrl !== 'string' || collectionUrl === '') {
-      throw appError('unexpected', 'The host did not give the collection URL.');
+      throw appError('unexpected', 'Azure DevOps did not return the collection URL.');
     }
     const user = sdk.getUser();
     const ctx: HostContext = {
@@ -112,10 +112,10 @@ async function readProject(sdk: ExtSdk): Promise<{ id: string; name: string }> {
   const pageData = await sdk.getService<IProjectPageService>(SERVICE.pageData);
   const p = await pageData.getProject();
   if (p?.id && p.name) return { id: p.id, name: p.name };
-  throw appError('unexpected', 'The host did not say which project this hub is in.');
+  throw appError('unexpected', 'Azure DevOps did not identify the current project.');
 }
 
 function asHostError(e: unknown): AppError {
   if (isAppError(e)) return appError(e.code, redact(e.message));
-  return appError('unexpected', `The Azure DevOps host could not be read: ${redact(errorText(e))}`);
+  return appError('unexpected', `Could not read the Azure DevOps context: ${redact(errorText(e))}`);
 }
