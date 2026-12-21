@@ -44,28 +44,20 @@ const READY = 'var(--s-proposed)';
 const PROGRESS = 'var(--s-in_progress)';
 const BLOCKED = 'var(--blocked)';
 const IDEAL = 'var(--fg)';
-/** The usual sprint's median line, labelled "usual" at its right end; `.burndown-usual*` in burndown.css. */
 const USUAL = 'var(--muted)';
-/** Points completed and added per day (#101); `.burndown-bar*` in burndown.css. */
 const DONE = 'var(--s-completed)';
 const ADDED = 'var(--behind)';
-/** The sprint's total scope: a step line over the stack, a marker where it changed (#104); `.burndown-scope*`. */
 const SCOPE = 'var(--fg)';
-/** At most this many cards per kind in a scope marker's tooltip; the day's list has them all. */
 const TIP_CARDS = 6;
-/** The per-day bars under the burndown: their height, and the gap above them (px). */
 const BARS = 72;
 const GAP = 22;
-/** The shade of a non-working day, as `.burndown-off` (burndown.css) fills it. */
 const OFF = 'var(--off-day)';
 
-/** A card title short enough for a tooltip row. */
 function clip(title: string): string {
   return title.length > 36 ? `${title.slice(0, 35)}…` : title;
 }
 
 type Plan = Extract<ReturnType<typeof burndownPlan>, { bounds: unknown }>;
-/** The usual sprint's finished sprints' answers (null: failed), the sprint's own history. */
 interface Loaded {
   past: (readonly HistorySnapshot[] | null)[] | null;
   history: SprintHistory | null;
@@ -73,7 +65,6 @@ interface Loaded {
 
 const Note = ({ text }: { text: string }) => <p className="sprint-muted pace-note">{text}</p>;
 
-/** What stands in for the chart before it can draw: the plan's note, or the points being elsewhere. */
 function precheck(ctx: PaceContext): { note: string } | { plan: Plan; input: PaceInput } {
   const input = pointsInput(ctx);
   const plan = burndownPlan(input);
@@ -105,7 +96,6 @@ export const burndown: PaceChart = {
   },
 };
 
-/** The burndown in the page, or in a dashboard widget. */
 export function BurndownView({ ctx }: { ctx: PaceContext }) {
   const pre = useMemo(() => precheck(ctx), [ctx]);
   return 'note' in pre ? <Note text={pre.note} /> : <Live ctx={ctx} plan={pre.plan} input={pre.input} />;
@@ -113,7 +103,6 @@ export function BurndownView({ ctx }: { ctx: PaceContext }) {
 
 const NONE: Loaded = { past: null, history: null };
 
-/** In the page: asks for the sprint's history and the usual sprint's at once, draws as they come in. */
 function Live({ ctx, plan, input }: { ctx: PaceContext; plan: Plan; input: PaceInput }) {
   // With the requests they answer: answers for another sprint are not shown, those for the same
   // requests stay while asked again (a widget resized, a refresh).
@@ -145,7 +134,7 @@ function Body({ ctx, plan, input, loaded }: { ctx: PaceContext; plan: Plan; inpu
   const snaps = history.snapshots;
   if (!snaps) return line;
   if (snaps.every((x) => x.items.length === 0)) {
-    // Every instant holds nothing: a chart would be an empty 0 to 1 plot; then why there is no usual sprint.
+    // Skip the chart when every snapshot is empty to avoid an empty 0 to 1 plot.
     const why = past ? usualFrom(input, usualPlan(input), past, [], false, 0) : null;
     return (
       <>
@@ -165,7 +154,6 @@ function Body({ ctx, plan, input, loaded }: { ctx: PaceContext; plan: Plan; inpu
   );
 }
 
-/** The overlays on (the image's from `headless`, else the view's) and the way to turn one on or off. */
 function useOverlays(ctx: PaceContext): { overlays: ReadonlySet<Overlay>; toggle: (o: Overlay) => void } {
   const { headless, prefs } = ctx;
   const [on, setOn] = useState<ReadonlySet<Overlay>>(() => new Set(prefs?.overlays ?? []));
@@ -191,9 +179,7 @@ function BurndownChart(props: {
   const { overlays, toggle: toggleOverlay } = useOverlays(ctx);
   // The day picked for its list; forgotten when the axis or the sprint changes (its days are others).
   const [pickedAt, setPicked] = useState<{ x: number; only: boolean; plan: Plan } | null>(null);
-  // The series, kept while only the day picked or the overlays change.
   const { view, points, usual, flow, scope } = useMemo(() => {
-    // The switch only when it changes something: some days are working days, some are not.
     const view = burndownDays(calendar, plan.bounds, live);
     const sources = usualPlan(input);
     const base = sprintStart(plan, snaps, input.profile, countsIn(input));
@@ -213,7 +199,6 @@ function BurndownChart(props: {
   const showUsual = overlays.has('usual');
   const showScope = overlays.has('scope');
   const showDays = overlays.has('per_day');
-  /** The usual sprint when it is drawn. */
   const band = showUsual ? found : null;
   const below = showDays ? GAP + BARS : 0;
   const last = points.length - 1;
@@ -234,7 +219,6 @@ function BurndownChart(props: {
     ...(showScope ? reached.map((p) => scopeTotal(p) * 1.06) : []),
     ...(band?.band.map((b) => band.start * b.median) ?? []),
   );
-  /** The usual sprint at a point, in this sprint's points. */
   const usualAt = (p: Point): { median: number; low: number; high: number } | null => {
     const b = found?.band[p.x];
     // To a tenth, as the table shows numbers, so a share of 27.98 points reads 28.
@@ -263,7 +247,6 @@ function BurndownChart(props: {
       ...(showScope ? [{ label: 'Scope', value: pts(scopeTotal(p)), color: SCOPE }] : []),
     ],
   });
-  /** A scope marker's tooltip: what changed the scope that day, card by card. */
   const scopeTip = (p: Point, sp: ScopePoint): Tip => {
     const d = scopeSums(sp);
     const cards = (list: readonly ScopeCard[], value: (c: ScopeCard) => string): Tip['rows'] => [
@@ -307,7 +290,6 @@ function BurndownChart(props: {
       'one counts at the end of the working day before it, where the next working day starts.'
     : `Story points remaining in the sprint at its start and at the end of each of its ${last} days, ${split}, ` +
       `against the ideal line down to zero${shaded ? ', which goes down on working days only; non-working days are shaded' : ''}.`;
-  // The status line above the chart: how this sprint compares with the usual one, or why there is none.
   const line =
     usual === null ? (
       <p className="sprint-muted pace-note burndown-usual-line">Loading the last sprints for the usual pace…</p>
@@ -353,7 +335,6 @@ function BurndownChart(props: {
       );
   };
 
-  /** The per-day bars, `BARS` px tall from `top`: completed above the zero line, added below it. */
   const days = (o: { x: ScaleLinear<number, number>; step: number; width: number; top: number; plot: Plot }) => {
     const { x, step, top } = o;
     const most = (k: 'completed' | 'added'): number => Math.max(0, ...flow.map((d) => d[k] ?? 0));
@@ -400,7 +381,6 @@ function BurndownChart(props: {
     };
     return (
       <>
-        {/* The unit; the values at the ends of the scale when the bars carry none; the zero line across. */}
         <text className="chart-unit" x={0} y={top - 6} textAnchor="start">
           pts per day
         </text>
@@ -429,7 +409,6 @@ function BurndownChart(props: {
               )}
               {bar(d, d.completed, 'completed')}
               {bar(d, d.added ?? 0, 'added')}
-              {/* One focusable column per day, over the bars. */}
               <rect
                 className="burndown-hit burndown-bar-hit"
                 x={x(d.x - 1)}
@@ -450,7 +429,6 @@ function BurndownChart(props: {
 
   const draw = (plot: Plot) => {
     const { width, height: full } = plot;
-    // The burndown on top, the per-day bars under it; the time axis under both.
     const height = full - below;
     const y = linearScale(peak, height);
     const x = scaleLinear().domain([0, last]).range([0, width]);
@@ -484,7 +462,6 @@ function BurndownChart(props: {
     const end = points.at(-1);
     return (
       <>
-        {/* Behind everything: one light band per non-working day. */}
         {shaded &&
           points.map((p) =>
             !p.off ? null : (
@@ -499,7 +476,7 @@ function BurndownChart(props: {
         <AxisLeft scale={y} width={width} unit="pts" />
         <DayAxis x={x} full={full} points={points} step={step} />
         <StackedArea xs={xs} series={series} y={y} />
-        {/* The usual sprint's median over the layers, under their own edges, "usual" at its right end. */}
+        {/* Usual median above the area fills but below the layer edge lines. */}
         {band && (
           <Line
             points={points.map((p) => ({ x: x(p.x), y: y(usualAt(p)?.median ?? 0) }))}
@@ -519,14 +496,12 @@ function BurndownChart(props: {
           </text>
         )}
         {edges}
-        {/* Flat over non-working days (all days), straight over working days (working days only). */}
         <Line
           points={points.filter((p) => idealAt(p) !== null).map((p) => ({ x: x(p.x), y: y(ideal(p)) }))}
           color={IDEAL}
           dashed
           width={1.25}
         />
-        {/* The total scope over the stack: flat through a day, a step at its end where it changed. */}
         {showScope &&
           reached.slice(0, -1).map((a, i) => {
             const b = reached[i + 1] as Point;
@@ -558,7 +533,6 @@ function BurndownChart(props: {
           />
         )}
         {picked !== null && <line className="burndown-pick" x1={x(picked)} x2={x(picked)} y1={0} y2={height} />}
-        {/* One focusable column per reached point, over the plot. */}
         {reached.map((p) => {
           const x0 = Math.max(0, x(p.x) - step / 2);
           const x1 = Math.min(width, x(p.x) + step / 2);
@@ -580,7 +554,7 @@ function BurndownChart(props: {
             />
           );
         })}
-        {/* A marker where the scope changed, over the columns, with what changed in its tooltip. */}
+        {/* Rendered after the day hit columns so scope markers receive hover and click events. */}
         {reached.map((p) => {
           const sp = scopeOf(p);
           if (!showScope || !sp || p.x === 0 || !scopeChanged(sp)) return null;
@@ -614,7 +588,6 @@ function BurndownChart(props: {
         exportProject={ctx.view.projectName}
         summary={`${summary}${usualSummary}${scopeSummary}${barsSummary}${running ? ` The last point is as of now, as ${only ? 'the next working day has not started' : 'today is not over'}.` : ''} Select a day to list what was completed, added, removed, re-estimated or became blocked or waiting.`}
         height={(ctx.headless?.height ?? 260) + below}
-        // In rows, so ten entries stay readable: the stack and the day marks, the lines over it, the bars under it.
         legend={[
           { label: 'Ready', color: READY },
           { label: 'In progress', color: PROGRESS },
@@ -622,7 +595,6 @@ function BurndownChart(props: {
           ...(shaded ? [{ label: 'Non-working day', color: OFF }] : []),
           ...(running ? [{ label: 'So far (dashed edge)', color: 'var(--muted)', kind: 'dashed' as const }] : []),
           { label: 'Ideal', color: IDEAL, kind: 'dashed' },
-          // The overlays are buttons, off until asked for; an image has no buttons, only the ones drawn.
           ...overlayEntries(),
           ...(showDays
             ? [
@@ -678,7 +650,6 @@ function BurndownChart(props: {
   );
 }
 
-/** The list of what changed on the picked day, under the chart. */
 function DayList(props: { ctx: PaceContext; p: Point; scope: ScopePoint | undefined; onClose: () => void }) {
   const { ctx, p, scope } = props;
   const pts = (n: number): string => `${formatNumber(n)} pts`;

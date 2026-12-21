@@ -38,7 +38,6 @@ function fmt(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
-/** The measures of a sprint: points or items, per the profile. */
 function useUnits(ctx: ViewContext) {
   const usePoints = ctx.profile.fields.points !== null;
   return { usePoints, unit: usePoints ? 'pts' : 'items', val: (a: Amount): number => (usePoints ? a.points : a.count) };
@@ -95,7 +94,6 @@ function Bar({ s, ctx }: { s: Summary; ctx: ViewContext }) {
   );
 }
 
-/** A "By group" row: its name, a bar of its work by status and its done / committed figures; its cards when open. */
 function GroupRow(p: {
   groupKey: number | null;
   name: string;
@@ -136,9 +134,7 @@ function GroupRow(p: {
   );
 }
 
-/** Prefs of the Pace panel kept for the view's life, reported through `actions.remember`. */
 function pacePrefs(state: SprintViewState, actions: ViewActions): PacePrefs {
-  // The Pace choices are the project's: absent ones take the defaults, not another project's.
   let paceOpen = state.pace?.open ?? false;
   let teamsOpen = state.pace?.teamsOpen ?? false;
   let workingOnly = state.pace?.workingOnly ?? false;
@@ -179,10 +175,6 @@ function pacePrefs(state: SprintViewState, actions: ViewActions): PacePrefs {
   };
 }
 
-/**
- * The Sprint view. `memory` is what the active project remembers (#58): the sprint shown first and
- * the Pace panel's choices; the view reports a change through `actions.remember`.
- */
 export function SprintView({
   ctx,
   actions,
@@ -195,11 +187,9 @@ export function SprintView({
   const sprints = useMemo(() => sprintIndices(model.columns), [model]);
   const selected = sel.id;
   const root = useRef<HTMLDivElement>(null);
-  /** The Pace choices, made again (from what is remembered) when the actions remember elsewhere. */
   const [paced, setPaced] = useState(() => ({ remember: actions.remember, prefs: pacePrefs(state, actions) }));
   if (paced.remember !== actions.remember) setPaced({ remember: actions.remember, prefs: pacePrefs(state, actions) });
   const prefs = paced.prefs;
-  /** History answers shared by the pace charts until the next data update gives another context. */
   const [shared, setShared] = useState(() => ({
     ctx,
     load: actions.loadHistory,
@@ -208,10 +198,8 @@ export function SprintView({
   if (shared.ctx !== ctx || shared.load !== actions.loadHistory)
     setShared({ ctx, load: actions.loadHistory, history: sharedHistory(actions.loadHistory) });
   const history = shared.history;
-  // Open group rows, kept while the sprint changes.
   const [openGroups, setOpenGroups] = useState<string[]>([]);
 
-  // Everything that depends on the filters only (not on the sprint shown or the selection).
   const work = useMemo(() => {
     const cardsIn = (col: number, group?: number): WorkItem[] => {
       const out: WorkItem[] = [];
@@ -230,18 +218,13 @@ export function SprintView({
         )
       : null;
     const pointedLevel = pointed && pointed.model.cardLevel !== model.cardLevel ? pointed : null;
-    /** The summary's items in column `col` and what they are called. */
     const summaryWork = (col: number): { items: WorkItem[]; noun?: (n: number) => string } => {
       if (!pointedLevel) return { items: cardsIn(col) };
       const items = (pointedLevel.model.groups[0]?.cells[col] ?? []).filter((it) => pointedLevel.visible(it.id));
       const level = pointedLevel.model.cardLevel;
       return { items, noun: (n) => levelNoun(profile, level, n) };
     };
-    /**
-     * The By group rows' work in column `col`: each group's cards, and what its summary counts (the
-     * cards, or their items of the pointed level as the summary counts them, `pointedWork`). Pointed
-     * items with no card ancestor in any group go to the Ungrouped row, so the rows add up to the summary.
-     */
+    // Pointed items with no card ancestor go to Ungrouped so the rows add up to the summary.
     const groupWork = (col: number): { gi: number | null; cards: WorkItem[]; work: WorkItem[] }[] => {
       const rows = model.groups.map((_, gi) => ({
         gi: gi as number | null,
@@ -273,10 +256,7 @@ export function SprintView({
     return { cardsIn, pointedLevel, summaryWork, groupWork };
   }, [ctx, model, profile, usePoints, visible]);
 
-  /**
-   * The sprint shown, by path: a refresh that adds or drops columns keeps it. The remembered one,
-   * else the current or next with open work; one that went away gives the default again.
-   */
+  // Keyed by iteration path rather than column index so a refresh that adds or drops columns keeps the selection.
   const firstSprint = (): number | null => {
     const openIn = model.columns.map((_, i) =>
       work.cardsIn(i).some((it) => it.state_category !== 'completed' && it.state_category !== 'removed'),
@@ -291,7 +271,6 @@ export function SprintView({
   const found = sprints.find((i) => model.columns[i]?.path === picked);
   const chosen = found ?? firstSprint();
 
-  /** The Sprint view's selection path: the picker, the arrows and the pace charts all end here. */
   const go = useCallback(
     (i: number): void => {
       const path = model.columns[i]?.path;
@@ -308,7 +287,6 @@ export function SprintView({
       b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [sel]);
 
-  // Kept across selections: every sprint's summary (for the plan lines) and the shown sprint's groups.
   const perSprint = useMemo(() => {
     const out = new Map<number, Summary>();
     for (const i of sprints)
@@ -330,7 +308,6 @@ export function SprintView({
     const sum = work.summaryWork(chosen);
     return { s: summarize(sum.items, model.columns[chosen]?.finish ?? null, profile), noun: sum.noun };
   }, [work, chosen, model, profile]);
-  // Drawn again only when the sprint or the filters change, not on a selection.
   const pace = useMemo<PaceContext | null>(
     () =>
       chosen === null
@@ -366,7 +343,6 @@ export function SprintView({
   const level = profile.levels[model.cardLevel]?.name;
   const onItem = (id: number): void => actions.select(id);
 
-  // Carry-over.
   const carry = finished
     ? items.filter((it) => {
         const b = classify(it, finish, profile);
@@ -375,7 +351,6 @@ export function SprintView({
     : [];
   const carryTotal = carry.reduce((n, it) => n + (usePoints ? (it.points ?? 0) : 1), 0);
 
-  // Plan: on the level the summary counts (`summaryWork`): the cards, or their items that carry the points.
   const avg = recentAverage(before);
   const planLine = (idx: number, label: string) => {
     const c = model.columns[idx];
@@ -441,7 +416,6 @@ export function SprintView({
           }
         />
       )}
-      {/* Summary: the committed total and a bar of it by status (shared with the dashboard widget). */}
       <SummaryBar summary={summary.s} usePoints={usePoints} noun={summary.noun} />
       <PacePanel ctx={pace} />
       <section className="sprint-section">

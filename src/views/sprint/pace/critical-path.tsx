@@ -11,7 +11,7 @@ import { paceInput, withWidth, type PaceChart, type PaceContext } from './types'
 const OPEN = 'var(--accent)';
 const LATE = 'var(--behind)';
 const CAPACITY = 'var(--s-completed)';
-/** About how wide a label character is (12px caption), in px. */
+// Approximate width of a 12px caption character in px.
 const CHAR = 7.2;
 
 export const criticalPath: PaceChart = {
@@ -110,10 +110,8 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
         const rowH = Math.min(34, (height - 22) / 2);
         const chainY = 4;
         const capY = chainY + rowH + 12;
-        // The days left (or the points the team usually finishes in them), one block per day.
         const block = inDays ? 1 : perDay;
-        // The chain: its items end to end. A label that fits whole goes inside its bar; the others go
-        // above it (see below), never cut to a bare "#93 N…" inside a bar too short for it.
+        // Place labels above the bar when the full text does not fit, rather than truncating inside a short bar.
         const above: { x: number; text: string }[] = [];
         let sum = 0;
         const bars = chain.map((it, k) => {
@@ -122,7 +120,6 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
           sum += n;
           const w = Math.max(3, x(from + n) - x(from));
           const isLateItem = late.has(it.id);
-          // Inside when the id and the whole title fit (about 6.5 px a character); else above the bar.
           const text = `#${it.id} ${it.title}`;
           const inside = x(from) + 6 + text.length * CHAR <= x(from) + w - 4;
           if (!inside) above.push({ x: x(from), text });
@@ -199,9 +196,7 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
               </text>
             )}
             {bars}
-            {/* Labels above their bars, left-aligned on them: each as long as the room before the next one
-                (the title cut short, the id kept); left out when not even the id fits. The tooltip and the
-                table have every title in full. */}
+            {/* Fit each above-bar label into the space before the next one; drop it if not even the id fits (tooltip and table have the full title). */}
             {above.map((a, i) => {
               const next = above[i + 1]?.x ?? width + 8;
               const room = Math.floor((next - a.x - 8) / CHAR);
@@ -213,7 +208,6 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
                 </text>
               );
             })}
-            {/* The end of the days left (or of the pace) across both rows: what lies right of it does not fit. */}
             <line
               className="chart-ref-line"
               x1={x(capacity)}

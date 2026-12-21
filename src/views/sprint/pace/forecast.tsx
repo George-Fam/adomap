@@ -24,7 +24,6 @@ import { tipProps, type Tip } from '../../shared/chart/tooltip';
 import { pointsAt } from './points-note';
 import { pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
 
-/** Past this many forecast sprints the median line has no per-sprint markers. */
 const MAX_MARKED = 16;
 
 const REMAINING = 'var(--accent)';
@@ -34,10 +33,8 @@ const RULE = 'var(--muted)';
 const Note = ({ text }: { text: string }) => <p className="sprint-muted pace-note">{text}</p>;
 
 type Plan = ReturnType<typeof forecastPlan>;
-/** What the chart draws once the backlog history is in, or the note in its place. */
 type Loaded = { note: string } | { d: Drawn };
 
-/** What stands in for the chart before it can ask for the history: the plan's note, or the points being elsewhere. */
 function precheck(ctx: PaceContext): { note: string } | { input: PaceInput; plan: Plan } {
   const input = pointsInput(ctx);
   const plan = forecastPlan(input);
@@ -47,7 +44,6 @@ function precheck(ctx: PaceContext): { note: string } | { input: PaceInput; plan
   return at.kind === 'here' ? { input, plan } : { note: at.note };
 }
 
-/** The backlog history at the plan's boundaries, then the forecast of the backlog or of `item`. */
 async function load(ctx: PaceContext, pre: { input: PaceInput; plan: Plan }, item?: ItemScope): Promise<Loaded> {
   const { input, plan } = pre;
   const result = await ctx.history({ instants: plan.boundaries.map((b) => b.instant), iteration: null });
@@ -56,7 +52,6 @@ async function load(ctx: PaceContext, pre: { input: PaceInput; plan: Plan }, ite
   return 'note' in d ? { note: d.note } : { d };
 }
 
-/** The forecast chart of the whole backlog, or of one work item's descendants (`item`). */
 export function forecastChart(item?: ItemScope): PaceChart {
   return {
     id: 'forecast',
@@ -74,13 +69,10 @@ export function forecastChart(item?: ItemScope): PaceChart {
 
 export const forecast: PaceChart = forecastChart();
 
-/**
- * The forecast in the page: asks for the backlog history, draws once it is in. Another `ctx` or
- * `item` asks again (pass them stable between renders).
- */
+// Pass stable ctx and item references; changing either triggers a new history fetch.
 export function ForecastView({ ctx, item }: { ctx: PaceContext; item?: ItemScope }) {
   const pre = useMemo(() => precheck(ctx), [ctx]);
-  /** The answer, with what it answers: one for another context or item is not shown. */
+  // Tag the answer with what it answers so results for another context or item are not shown.
   const [loaded, setLoaded] = useState<{ for: unknown[]; l: Loaded } | null>(null);
   useEffect(() => {
     if ('note' in pre) return;
@@ -110,7 +102,6 @@ function Drawing({ ctx, d }: { ctx: PaceContext; d: Drawn }) {
   // The one-line answer, under the chart (beside velocity, the two plots stay aligned).
   const sentence = forecastSentence(d);
 
-  // The whole project with its teams: the past points are the default team's sprint starts.
   const sprintsOf = d.sprintsOf ? ` of ${d.sprintsOf}` : '';
   const historyRows = points.map((p) => [p.b.label, day(p.b.at, now), fmt(p.remaining), '', '']);
   const forecastRows = sim
@@ -174,7 +165,7 @@ function Drawing({ ctx, d }: { ctx: PaceContext; d: Drawn }) {
 }
 
 const fmt = formatNumber;
-/** Forecast values in whole points: the simulation's decimals are not information. */
+// Forecast values in whole points: the simulation's decimals are not information.
 const pts = (n: number): string => String(Math.round(n));
 
 function ForecastMarks({ ctx, d, plot }: { ctx: PaceContext; d: Drawn; plot: Plot }) {
@@ -212,7 +203,6 @@ function ForecastMarks({ ctx, d, plot }: { ctx: PaceContext; d: Drawn; plot: Plo
   const x = timeScale(new Date(start), new Date(end), width);
   const top = Math.max(1, ...points.map((p) => p.remaining), ...(sim?.bands.map((b) => b.high) ?? []));
   const y = linearScale(top, height);
-  // History: area and line through the boundaries.
   const xy = points.map((p) => ({ x: x(p.b.at), y: y(p.remaining) }));
   const ks = sim ? sim.bands.map((_, k) => k) : [];
   const forward = sim !== null && left > 0;
@@ -222,7 +212,6 @@ function ForecastMarks({ ctx, d, plot }: { ctx: PaceContext; d: Drawn; plot: Plo
       <AxisBottom scale={x} height={height} />
       <Area points={xy.map((p) => ({ x: p.x, y0: y(0), y1: p.y }))} color={REMAINING} />
       <Line points={xy} color={REMAINING} />
-      {/* Forecast: the band, the median, the outcome rules. */}
       {forward && (
         <Area
           points={ks.map((k) => ({
@@ -288,7 +277,6 @@ function ForecastMarks({ ctx, d, plot }: { ctx: PaceContext; d: Drawn; plot: Plo
   );
 }
 
-/** The 50% and 85% rules, each with a wider invisible target and its tooltip. */
 function Outcomes(props: {
   sim: NonNullable<Drawn['sim']>;
   x: (k: number) => number;
