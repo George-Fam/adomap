@@ -1,5 +1,4 @@
 import type { Amount, Bucket, Summary } from '../../domain/sprintReview';
-import { h } from '../shared/dom';
 
 /** Bucket names as the Sprint view shows them. */
 export const BUCKET_LABEL: Record<Bucket, string> = {
@@ -64,88 +63,4 @@ export function summaryBarModel(s: Summary, usePoints: boolean): SummaryBarModel
   const legend = LEGEND_BUCKETS.map(entry).map((e) => ({ ...e, zero: e.value === 0 && e.count === 0 }));
   const chips = CHIP_BUCKETS.map(entry).filter((e) => e.value > 0 || e.count > 0);
   return { total, items, segments, legend, chips };
-}
-
-function fmt(n: number): string {
-  return Number.isInteger(n) ? String(n) : n.toFixed(1);
-}
-
-/** "8 pts, 3 items" with points, "3 items" without. */
-function amountText(e: BucketEntry, usePoints: boolean, noun: (n: number) => string): string {
-  const n = `${e.count} ${noun(e.count)}`;
-  return usePoints ? `${fmt(e.value)} pts, ${n}` : n;
-}
-
-/**
- * The Sprint summary bar: "<n> pts committed · <m> items" (`noun` names the items: the level the
- * summary counts, when not the cards), a segmented bar of the committed work
- * by status, and a legend with labelled values. Every colour has its text: the legend and chips
- * name each bucket, and the bar has a text label with the same figures.
- */
-export function renderSummaryBar(
-  s: Summary,
-  usePoints: boolean,
-  noun: (n: number) => string = (n) => (n === 1 ? 'item' : 'items'),
-): HTMLElement {
-  const m = summaryBarModel(s, usePoints);
-  const unit = usePoints ? 'pts' : noun(m.total);
-  const count = (n: number): string => `${n} ${noun(n)}`;
-  const wrap = h('section', { class: 'sprint-sum', 'aria-label': 'Sprint summary' });
-
-  const head = h('div', { class: 'sprint-sum-head' });
-  head.append(
-    h('span', { class: 'sprint-sum-total' }, fmt(m.total)),
-    h('span', { class: 'sprint-sum-unit' }, `${unit} committed`),
-  );
-  if (usePoints) head.append(h('span', { class: 'sprint-sum-sub' }, `· ${count(m.items)}`));
-  if (m.chips.length > 0) {
-    const chips = h('span', { class: 'sprint-sum-chips' });
-    for (const c of m.chips) {
-      chips.append(
-        h(
-          'span',
-          { class: 'chip sprint-sum-chip', 'data-bucket': c.bucket },
-          h('i', { class: 'sprint-sum-sq', 'aria-hidden': 'true' }),
-          `${c.label} `,
-          h('b', {}, usePoints ? `${fmt(c.value)} pts` : fmt(c.count)),
-          usePoints ? ` (${count(c.count)})` : '',
-        ),
-      );
-    }
-    head.append(chips);
-  }
-
-  const bar = h('div', { class: 'sprint-bar sprint-sum-bar', role: 'img' });
-  bar.setAttribute(
-    'aria-label',
-    m.total > 0
-      ? `Committed by status: ${m.segments.map((g) => `${g.label} ${amountText(g, usePoints, noun)}`).join('; ')}`
-      : 'Nothing committed',
-  );
-  for (const g of m.segments) {
-    const seg = h('span', { class: `sprint-seg sprint-seg-${g.bucket}` });
-    seg.style.setProperty('--w', `${g.percent}%`);
-    seg.title = `${g.label}: ${amountText(g, usePoints, noun)}`;
-    bar.append(seg);
-  }
-
-  const legend = h('ul', { class: 'sprint-sum-legend', 'aria-label': 'By status' });
-  for (const e of m.legend) {
-    const li = h(
-      'li',
-      {
-        class: `sprint-sum-key${e.zero ? ' zero' : ''}`,
-        'data-bucket': e.bucket,
-        title: amountText(e, usePoints, noun),
-      },
-      h('i', { class: 'sprint-sum-sq', 'aria-hidden': 'true' }),
-      h('b', {}, fmt(e.value)),
-      ` ${e.label.toLowerCase()}`,
-      usePoints && h('span', { class: 'sprint-sum-n' }, `(${count(e.count)})`),
-    );
-    legend.append(li);
-  }
-
-  wrap.append(head, bar, legend);
-  return wrap;
 }
