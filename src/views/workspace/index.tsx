@@ -66,7 +66,7 @@ import { isDialogOpen } from '../app/dialogs';
 import { mapOptionsFor, viewContext } from '../context';
 import { AttentionView } from '../attention';
 import { BlockersView } from '../blockers';
-import { renderMap } from '../map';
+import { MapView } from '../map';
 import { OverviewView } from '../overview';
 import { renderPanel } from '../panel';
 import { renderRoadmap } from '../roadmap';
@@ -405,14 +405,12 @@ export function Workspace({
           return renderRoadmap(host, full, actions);
         case 'waves':
           return renderWaves(host, c, actions);
-        case 'map':
-          return renderMap(host, c, mapState, actions);
         case 'sprint':
           return renderSprint(host, c, actions, recallRef.current());
       }
       throw new Error(`${view} is drawn by React`);
     },
-    [view, built, actions, mapState],
+    [view, built, actions],
   );
 
   /** The content view of `view`. */
@@ -436,6 +434,8 @@ export function Workspace({
             workingOnly={recall().pace?.workingOnly ?? false}
           />
         );
+      case 'map':
+        return <MapView {...props} state={mapState} />;
       default:
         return <LegacyContent render={legacy} visible={visible} selected={selBox} />;
     }
