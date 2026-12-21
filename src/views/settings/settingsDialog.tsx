@@ -142,7 +142,7 @@ function AddedStep({
                 });
               }}
             >
-              Use the collection default
+              Use collection default
             </Button>
           </>
         ) : (
@@ -345,7 +345,7 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
                 label="Authentication"
                 hint={
                   services
-                    ? 'Azure DevOps Services takes a personal access token or a Microsoft Entra ID sign-in. Windows integrated sign-in applies to Azure DevOps Server only.'
+                    ? 'Azure DevOps Services supports a personal access token or Microsoft Entra ID. Windows integrated sign-in is for Azure DevOps Server only.'
                     : undefined
                 }
               >
@@ -365,14 +365,14 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
                 (signedIn ? (
                   <MessageBar intent="success">
                     <MessageBarBody>
-                      Signed in with Microsoft Entra ID. The sign-in is kept in the OS keyring; Forget token signs out.
+                      Signed in with Microsoft Entra ID. Stored in the OS keyring; select Forget token to sign out.
                     </MessageBarBody>
                   </MessageBar>
                 ) : (
                   <Text size={200} className="settings-hint">
-                    Select Sign in with Microsoft to sign in in your browser. If that cannot work here, select Use a
-                    code instead: adomap shows a web address and a code to enter there, in any browser; then select
-                    Refresh. The sign-in is kept in the OS keyring.
+                    Select Sign in with Microsoft to sign in using your browser. If that does not work, select Use a
+                    code instead to get a link and code you can enter in any browser, then select Refresh. Your sign-in
+                    is stored in the OS keyring.
                   </Text>
                 ))}
               {signInShown && (
@@ -392,7 +392,7 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
                     )}
                   </div>
                   <Text size={200} className="settings-hint">
-                    Opens your browser to sign in with your Microsoft account, then comes back here.
+                    Opens your browser to sign in with your Microsoft account, then returns here.
                   </Text>
                 </div>
               )}

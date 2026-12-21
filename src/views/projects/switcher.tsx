@@ -77,7 +77,7 @@ export function PendingSelect({
       ))}
       {matches.length === 0 && (
         <Option key="__none" value="__none" text="" disabled>
-          No match
+          No matches
         </Option>
       )}
     </Combobox>

@@ -207,8 +207,8 @@ function TypesSection({ p, apply }: SectionProps) {
   return (
     <Section value="types" section="types" title="Types">
       <Hint>
-        Detection hides the types the closest preset hides (such as Task), because most maps do not need them. Untick
-        Hidden to show a type. External dependency: the type stands for work outside the team.
+        Detection hides the same types as the closest preset, since most maps do not need them. Clear Hidden to show a
+        type. Mark a type as External if it represents work outside the team.
       </Hint>
       <Table size="small" className="profile-table" aria-label="Types">
         <TableHead cols={['Type', 'Level', 'Hidden', 'External']} />
@@ -260,7 +260,7 @@ function LinksSection({ p, apply }: SectionProps) {
         label="Parent"
         orientation="horizontal"
         className="profile-kv"
-        hint="Reference names, as on the server. The link on a child that points to its parent."
+        hint="Server reference name for the link from a child item to its parent."
       >
         <Input
           aria-label="Parent link"
@@ -492,8 +492,8 @@ function FieldsSection({
         Fields
       </Text>
       <Hint>
-        Reference names, as on the server. Leave a field empty if the server does not have it or you do not use it: an
-        emptied field is not filled from the server.
+        Server reference names. Leave a field empty if the server does not have it or you do not use it. Cleared fields
+        are not filled in again during detection.
       </Hint>
       {optionalFields.map(([key, label, example]) => (
         <Field key={key} label={label} orientation="horizontal" className="profile-kv">
@@ -564,7 +564,7 @@ export function EditorSections(props: EditorProps) {
         <FieldsSection p={p} apply={apply} customText={props.customText} onCommit={props.onCommit} />
         <Field
           label="Area path"
-          hint="Only items under this area path, for this project only. Empty for all. Uses the area path field above."
+          hint="Limit to items under this area path (this project only). Leave empty for all items. Uses the area path field above."
         >
           <Input
             autoComplete="off"
@@ -584,7 +584,7 @@ export function EditorSections(props: EditorProps) {
         </Field>
         <Field
           label="WIQL filter"
-          hint="Extra condition joined with AND to the generated WHERE clause, for this project only. Empty for none."
+          hint="Extra condition joined with AND to the WHERE clause (this project only). Leave empty for none."
         >
           <Textarea
             rows={3}
