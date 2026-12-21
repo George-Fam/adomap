@@ -44,7 +44,8 @@
   },
   "type": "module",
   "dependencies": {
-    "azure-devops-extension-sdk": "^5.0.0"
+    "azure-devops-extension-sdk": "^5.0.0",
+    "preact": "^11.3.0"
   },
   "overrides": {
     "azure-devops-extension-api": {

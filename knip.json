@@ -8,7 +8,7 @@
     "extension/dev-widgets.ts",
     "public/theme.js"
   ],
-  "project": ["src/**/*.ts", "extension/*.ts", "public/*.js", "*.config.ts"],
+  "project": ["src/**/*.{ts,tsx}", "extension/*.ts", "public/*.js", "*.config.ts"],
   "ignoreDependencies": ["adomap-wasm-pkg"],
   "ignoreExportsUsedInFile": true
 }
