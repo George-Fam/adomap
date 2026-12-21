@@ -35,6 +35,7 @@ import type { AppState, Store } from '../../state/store';
 import { useAppState } from '../app/hooks';
 import { openProfile } from '../profile/profileView';
 import { closesOn, openDialog } from './dialog';
+import { TokenField } from './tokenField';
 
 export interface SettingsOptions {
   /** First launch: the dialog cannot be dismissed without saving. */
@@ -207,11 +208,8 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
   const clearToken = (): void => {
     if (token.current) token.current.value = '';
   };
-  const [tokenHint] = useState(() =>
-    store.get().snapshot?.has_token
-      ? 'A token is stored. Leave empty to keep it.'
-      : 'No token stored yet. Stored in the OS keyring only.',
-  );
+  /** A save with the form runs: the token field is disabled until it ends (and is emptied). */
+  const [saving, setSaving] = useState(false);
   const [added, setAdded] = useState<{ name: string; notice: ProfileNotice } | null>(null);
   const serverEdited = useRef(false);
 
@@ -252,7 +250,7 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
       : base;
     return {
       settings: { ...edited, theme: f.theme, diagnose: f.diagnose },
-      token: token.current?.value ?? '',
+      token: f.auth === 'pat' ? (token.current?.value ?? '') : '',
     };
   }
 
@@ -261,7 +259,9 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
   // is fetched.
   function signIn(): void {
     splitOrganization();
+    setSaving(true);
     void store.saveSettings(formBody()).then(async (ok) => {
+      setSaving(false);
       if (!ok || !dlg.isOpen()) return;
       clearToken();
       if (!(await store.entraSignIn()) || !dlg.isOpen()) return;
@@ -275,7 +275,9 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
   // fails: saves the form, then a refresh starts the code sign-in, whose steps the banner shows.
   function useCode(): void {
     splitOrganization();
+    setSaving(true);
     void store.saveSettings(formBody()).then((ok) => {
+      setSaving(false);
       // Closed while saving: what follows is no longer asked for.
       if (!ok || !dlg.isOpen()) return;
       clearToken();
@@ -293,7 +295,9 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
     if (connection) splitOrganization();
     const before = activeProject(store.get().snapshot?.settings ?? cur)?.id;
     const body = formBody();
+    setSaving(true);
     void store.saveSettings(body).then(async (ok) => {
+      setSaving(false);
       if (!ok || !dlg.isOpen()) return;
       clearToken();
       // A new project: learn its GUID and process first, so a shared profile is found.
@@ -464,19 +468,16 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
           </Field>
           {connection && (
             <>
-              <Field label="Token" hint={tokenHint}>
-                {/* Uncontrolled: the token is never copied into state nor rendered back. */}
-                {(control) => (
-                  <input
-                    {...control}
-                    ref={token}
-                    type="password"
-                    autoComplete="new-password"
-                    spellCheck={false}
-                    disabled={fields.auth !== 'pat'}
-                  />
-                )}
-              </Field>
+              <TokenField
+                inputRef={token}
+                hint={
+                  state.snapshot?.has_token
+                    ? 'A token is stored. Leave empty to keep it.'
+                    : 'No token stored yet. Stored in the OS keyring only.'
+                }
+                pat={fields.auth === 'pat'}
+                saving={saving}
+              />
               <div className="settings-row">
                 <Button
                   disabled={!state.snapshot?.has_token}
