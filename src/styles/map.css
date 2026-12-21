@@ -1,7 +1,7 @@
 .map-root {
-  --map-line: var(--line, #d8d8dc);
-  --map-muted: var(--muted, #6b6b70);
-  --map-hl: var(--accent, #0b6bcb);
+  --map-line: var(--line);
+  --map-muted: var(--muted);
+  --map-hl: var(--accent);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -10,9 +10,6 @@
 
 .map-note {
   color: var(--map-muted);
-  margin: 1rem;
-}
-.map-note {
   margin: 0 0 0.5rem;
   padding: 0 0.75rem;
 }
@@ -60,7 +57,9 @@
   overflow-wrap: anywhere;
 }
 .map-rowtitle {
+  min-width: 0;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .map-rowmeta {
   margin-top: 0.15rem;
@@ -136,14 +135,7 @@
   white-space: nowrap;
 }
 .map-badge {
-  --chip: var(--muted);
   margin-left: auto;
-}
-.map-badge.cycle {
-  --chip: var(--crit);
-}
-.map-badge.behind {
-  --chip: var(--behind);
 }
 .map-card.is-cycle {
   border-color: var(--crit);
@@ -192,7 +184,7 @@
 .map-rowtoggle {
   display: flex;
   height: auto;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 0.35rem;
   width: 100%;
   padding: 0;
@@ -201,9 +193,14 @@
   color: inherit;
   font: inherit;
   text-align: left;
+  white-space: normal;
   cursor: pointer;
 }
 .map-chevron {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 1lh;
   color: var(--map-muted);
 }
 .map-rowhead.is-collapsed {
