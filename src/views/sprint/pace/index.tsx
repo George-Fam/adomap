@@ -24,9 +24,9 @@ function LegacyChart({ chart, ctx }: { chart: PaceChart; ctx: PaceContext }) {
   useEffect(() => {
     const host = ref.current;
     if (!host) return;
-    const view = chart.render(host, ctx);
+    const view = chart.render?.(host, ctx);
     return () => {
-      view.destroy();
+      view?.destroy();
       host.replaceChildren();
     };
   }, [chart, ctx]);
@@ -48,8 +48,9 @@ function PaceCharts({ ctx, charts }: { ctx: PaceContext; charts: readonly PaceCh
             id={`pace-${chart.id}`}
             title={chart.title}
             className={chart.wide ? 'pace-wide' : undefined}
+            hostClass={chart.hostClass}
           >
-            <LegacyChart chart={chart} ctx={ctx} />
+            {chart.View ? <chart.View ctx={ctx} /> : <LegacyChart chart={chart} ctx={ctx} />}
           </ChartRegion>
         ))}
     </>

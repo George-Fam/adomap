@@ -26,7 +26,7 @@ function BurndownView({ ctx }: { ctx: PaceContext }) {
     let view: { destroy(): void } | null = null;
     let gone = false;
     void import('../../views/sprint/pace/burndown').then(({ burndown }) => {
-      if (!gone) view = burndown.render(host, ctx);
+      if (!gone) view = burndown.render?.(host, ctx) ?? null;
     });
     return () => {
       gone = true;
