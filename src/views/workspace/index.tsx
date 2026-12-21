@@ -67,7 +67,7 @@ import { mapOptionsFor, viewContext } from '../context';
 import { AttentionView } from '../attention';
 import { BlockersView } from '../blockers';
 import { renderMap } from '../map';
-import { renderOverview } from '../overview';
+import { OverviewView } from '../overview';
 import { renderPanel } from '../panel';
 import { renderRoadmap } from '../roadmap';
 import { RollupView } from '../rollup';
@@ -394,8 +394,6 @@ export function Workspace({
   }, [deselect, actions]);
 
   // Transition only: the views not converted to React yet, drawn by `renderX(host, ...)`.
-  const openRef = useRef(openView);
-  openRef.current = openView;
   const recallRef = useRef(recall);
   recallRef.current = recall;
   const legacy = useCallback(
@@ -403,11 +401,6 @@ export function Workspace({
       const c = built.ctx;
       const full = built.fullCtx;
       switch (view) {
-        case 'overview':
-          return renderOverview(host, c, actions, {
-            open: (v, anchor) => openRef.current(v, anchor),
-            workingOnly: recallRef.current().pace?.workingOnly ?? false,
-          });
         case 'roadmap':
           return renderRoadmap(host, full, actions);
         case 'waves':
@@ -435,6 +428,14 @@ export function Workspace({
         return <AttentionView {...props} />;
       case 'blockers':
         return <BlockersView {...full} />;
+      case 'overview':
+        return (
+          <OverviewView
+            {...props}
+            open={(v, anchor) => openView(v, anchor)}
+            workingOnly={recall().pace?.workingOnly ?? false}
+          />
+        );
       default:
         return <LegacyContent render={legacy} visible={visible} selected={selBox} />;
     }
