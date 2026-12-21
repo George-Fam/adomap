@@ -9,6 +9,6 @@
     "public/theme.js"
   ],
   "project": ["src/**/*.{ts,tsx}", "extension/*.ts", "public/*.js", "*.config.ts"],
-  "ignoreDependencies": ["adomap-wasm-pkg", "@fluentui-contrib/react-data-grid-react-window"],
+  "ignoreDependencies": ["adomap-wasm-pkg"],
   "ignoreExportsUsedInFile": true
 }

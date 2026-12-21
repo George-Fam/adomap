@@ -96,3 +96,17 @@ export interface MapViewState {
 
 /** A filter of the cards a content view shows. */
 export type Visible = (id: number) => boolean;
+
+/**
+ * The props of a React content view (`XView`). The workspace
+ * renders it again with a new `visible` or `selected` only; keep the heavy parts memoised on `ctx`
+ * so filtering and selection do not rebuild them. `selected` is a new object on every selection,
+ * of the same card again too: an effect on it scrolls the card into view again. A view with more
+ * inputs (the Overview's `open`, the Map's rows, the Sprint view's memory) adds its own props.
+ */
+export interface ContentViewProps {
+  ctx: ViewContext;
+  actions: ViewActions;
+  visible: Visible;
+  selected: { id: number | null };
+}

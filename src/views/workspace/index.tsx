@@ -60,7 +60,7 @@ import {
 import { levelOptions, loadCollapsed, saveCollapsed, type LevelPrefs } from '../../state/mapPrefs';
 import { createProjectMemory, type ProjectMemory } from '../../state/projectPrefs';
 import '../../styles/workspace.css';
-import type { ContentView, ViewActions, ViewContext } from '../contract';
+import type { ContentView, ContentViewProps, ViewActions, ViewContext } from '../contract';
 import { LegacyContent } from '../app/bridge';
 import { isDialogOpen } from '../app/dialogs';
 import { mapOptionsFor, viewContext } from '../context';
@@ -72,7 +72,7 @@ import { renderPanel } from '../panel';
 import { renderRoadmap } from '../roadmap';
 import { renderRollup } from '../rollup';
 import { renderSprint } from '../sprint';
-import { renderTable } from '../table';
+import { TableView } from '../table';
 import { renderWaves } from '../waves';
 import { renamedProjects, type ProjectMemoryStore } from './memory';
 import { FiltersPopover } from './filtersPopover';
@@ -416,8 +416,6 @@ export function Workspace({
           return renderWaves(host, c, actions);
         case 'map':
           return renderMap(host, c, mapState, actions);
-        case 'table':
-          return renderTable(host, c, actions);
         case 'blockers':
           return renderBlockers(host, full, actions);
         case 'attention':
@@ -425,13 +423,20 @@ export function Workspace({
         case 'sprint':
           return renderSprint(host, c, actions, recallRef.current());
       }
+      throw new Error(`${view} is drawn by React`);
     },
     [view, built, actions, mapState],
   );
 
   /** The content view of `view`. */
-  function content(): ReactNode {
-    return <LegacyContent render={legacy} visible={visible} selected={selBox} />;
+  function content(b: typeof built): ReactNode {
+    const props: ContentViewProps = { ctx: b.ctx, actions, visible, selected: selBox };
+    switch (view) {
+      case 'table':
+        return <TableView {...props} />;
+      default:
+        return <LegacyContent render={legacy} visible={visible} selected={selBox} />;
+    }
   }
 
   // Hidden, not disabled, where the view does not use them; their values stay.
@@ -690,7 +695,7 @@ export function Workspace({
       <div className="ws-body">
         <div className="ws-content" id={ids.panel} role="tabpanel" aria-labelledby={ids.tab.get(view)}>
           <div className="ws-view" key={session.round}>
-            {content()}
+            {content(built)}
           </div>
         </div>
         <LegacyPanel ctx={built.fullCtx} id={sel} actions={actions} />
