@@ -1,0 +1,4 @@
+/* Transition only: the element a part not converted to React yet draws into takes no box of its own. */
+.legacy-island {
+  display: contents;
+}

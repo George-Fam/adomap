@@ -1,8 +1,8 @@
 import { toAppError } from '../api/client';
 import { createStore } from '../state/store';
 import { banner } from '../views/shared/dom';
-import { autoRefresh, mountShell, onMapData, start, type ShellOptions } from '../views/shell/shell';
-import { mountWorkspace, type Workspace } from '../views/workspace';
+import { mountApp } from '../views/app/app';
+import { autoRefresh, start, type ShellOptions } from '../views/shell/shell';
 import { bridgeError, type WasmBridge } from './bridge';
 import { createExtClient, type ExtClientDeps } from './extClient';
 import { redact } from './safety';
@@ -63,14 +63,7 @@ export async function bootExtension(opts: BootOptions): Promise<void> {
     cacheState: () => client.cacheState(),
   };
 
-  mountShell(root, shell);
-  let workspace: Workspace | null = null;
-  onMapData((snapshot, profile) => {
-    const container = document.getElementById('map-root');
-    if (!container || !snapshot.data) return;
-    workspace ??= mountWorkspace(container, store);
-    workspace.update(snapshot.data, profile, snapshot.fetched_at);
-  });
+  mountApp(root, shell);
   await start(shell);
   autoRefresh(store, AUTO_REFRESH_MS);
 }
