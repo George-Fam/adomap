@@ -29,7 +29,7 @@ import type { ContentView, ViewActions, ViewContext } from '../contract';
 import { mapOptionsFor, viewContext } from '../context';
 import { renderAttention } from '../attention';
 import { renderBlockers } from '../blockers';
-import { renderMap } from '../map';
+import { renderMap, type MapContentView } from '../map';
 import { renderOverview } from '../overview';
 import { renderPanel } from '../panel';
 import { Imperative, mount } from '../shared/preact';
@@ -114,7 +114,7 @@ function WorkspaceView({
   const [data, setData] = useState<Data | null>(null);
   /** Bumped when the levels change: the model is built again. */
   const [levelsVer, setLevelsVer] = useState(0);
-  /** Bumped when a Map row is collapsed or expanded: the content view is drawn again. */
+  /** Bumped when a Map row is collapsed or expanded: the Map draws its rows again, in place. */
   const [collapsedVer, setCollapsedVer] = useState(0);
   /** The one-time note after an upgrade (#136): the label of the view it opened on; null: none. */
   const [hint, setHint] = useState<string | null>(null);
@@ -132,6 +132,8 @@ function WorkspaceView({
     opened: null as { anchor?: string } | null,
   }).current;
   const content = useRef<ContentView | null>(null);
+  /** The Map, while it is the content view: told when rows are collapsed or expanded. */
+  const mapView = useRef<MapContentView | null>(null);
   const panel = useRef<HTMLElement>(null);
   const tabs = useRef<TabsHandle>({}).current;
   const ids = useTabIds();
@@ -314,6 +316,8 @@ function WorkspaceView({
     setLevelsVer((n) => n + 1);
   }
 
+  // Rows collapsed or expanded: the Map draws them in place (focus and scroll kept).
+  useLayoutEffect(() => mapView.current?.refresh(), [collapsedVer]);
   // Filtering and selection reach the content view without drawing it again.
   useLayoutEffect(() => {
     content.current?.setFilter(visible);
@@ -364,7 +368,7 @@ function WorkspaceView({
       rollup: () => renderRollup(host, c, actions),
       roadmap: () => renderRoadmap(host, full, actions),
       waves: () => renderWaves(host, c, actions),
-      map: () => renderMap(host, c, { collapsed }, actions),
+      map: () => (mapView.current = renderMap(host, c, { collapsed }, actions)),
       table: () => renderTable(host, c, actions),
       blockers: () => renderBlockers(host, full, actions),
       attention: () => renderAttention(host, c, actions),
@@ -377,6 +381,7 @@ function WorkspaceView({
     return () => {
       cv.destroy();
       content.current = null;
+      mapView.current = null;
     };
   }
 
@@ -570,7 +575,7 @@ function WorkspaceView({
       </div>
       <div class="ws-body">
         <div class="ws-content" id={ids.panel} role="tabpanel" aria-labelledby={ids.tab.get(view)}>
-          {built && <Imperative class="ws-view" deps={[view, built, collapsedVer]} build={drawContent} />}
+          {built && <Imperative class="ws-view" deps={[view, built]} build={drawContent} />}
         </div>
         {/* Drawn by `renderPanel`, which shows and hides it. */}
         <aside class="ws-panel" aria-label="Work item details" hidden ref={panel} />

@@ -1,7 +1,6 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { chain, isBlocked, linksOf } from '../../domain/workspace';
-import { h } from './dom';
 
 export type Edge = readonly [predecessor: number, successor: number];
 
@@ -39,11 +38,6 @@ export function stateClasses(item: WorkItem, profile: Profile): string[] {
   const cls = [`s-${item.state_category}`];
   if (isBlocked(item, profile)) cls.push('is-blocked');
   return cls;
-}
-
-/** A state `<span>` carrying `baseClass`, `s-<category>`, and optional `is-blocked`. */
-export function stateChip(item: WorkItem, profile: Profile, baseClass: string): HTMLSpanElement {
-  return h('span', { class: `${baseClass} ${stateClasses(item, profile).join(' ')}` }, item.state);
 }
 
 function r(n: number): number {
