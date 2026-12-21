@@ -36,7 +36,7 @@ function velocityOf(
   | { note: string }
   | { teams: TeamVelocity[]; all: AllTeamsVelocity | null }
   | { data: ReturnType<typeof velocityData> } {
-  if (!ctx.usePoints) return { note: 'Velocity needs story points; this profile has no points field.' };
+  if (!ctx.usePoints) return { note: 'Velocity needs points; this profile has no points field.' };
   const at = pointsAt(ctx);
   if (at.kind !== 'here') return { note: at.note };
   const input = pointsInput(ctx);
@@ -60,7 +60,7 @@ function Velocity({ ctx }: { ctx: PaceContext }) {
       width={ctx.headless?.width}
       exportProject={ctx.view.projectName}
       summary={
-        `Story points done in each of the last ${finished.length} finished sprints` +
+        `Points done in each of the last ${finished.length} finished sprints` +
         (avg ? `, ${averageLabel}` : '') +
         (running ? ', and in the running sprint so far' : '') +
         '. Select a bar to open that sprint.'
@@ -72,7 +72,7 @@ function Velocity({ ctx }: { ctx: PaceContext }) {
         ...(average === null ? [] : [{ label: averageLabel, color: AVERAGE, kind: 'dashed' as const }]),
       ]}
       table={{
-        caption: 'Story points done per sprint',
+        caption: 'Points done per sprint',
         columns: ['Sprint', 'Points done', 'Status'],
         rows: data.map((d) => [d.name, fmt(d.value), status(d)]),
       }}
@@ -340,7 +340,7 @@ function AllTeams({ ctx, all, teamNames }: { ctx: PaceContext; all: AllTeamsVelo
       ]}
       opts={{
         summary:
-          `Story points done per sprint by all teams together, on ${all.team}'s sprints` +
+          `Points done per sprint by all teams together, on ${all.team}'s sprints` +
           (avg ? `, ${avg}` : '') +
           '. Select a bar to open that sprint.',
         legend: [
@@ -351,7 +351,7 @@ function AllTeams({ ctx, all, teamNames }: { ctx: PaceContext; all: AllTeamsVelo
           ...(all.average ? [{ label: avg, color: AVERAGE, kind: 'dashed' as const }] : []),
         ],
         table: {
-          caption: `Story points done per sprint, all teams, on ${all.team}'s sprints`,
+          caption: `Points done per sprint, all teams, on ${all.team}'s sprints`,
           columns: ['Sprint', 'Status', 'All teams', ...teamNames],
           rows: all.entries.map((d) => [
             d.name,
@@ -386,7 +386,7 @@ function ByTeam({ ctx, shown }: { ctx: PaceContext; shown: TeamVelocity[] }) {
       }))}
       opts={{
         summary:
-          `Story points done per sprint by each team, on its own sprints: ` +
+          `Points done per sprint by each team, on its own sprints: ` +
           shown
             .map(
               (t) =>
@@ -402,7 +402,7 @@ function ByTeam({ ctx, shown }: { ctx: PaceContext; shown: TeamVelocity[] }) {
             : []),
         ],
         table: {
-          caption: 'Story points done per sprint, by team',
+          caption: 'Points done per sprint, by team',
           columns: ['Team', 'Sprint', 'Points done', 'Status'],
           rows: shown.flatMap((t) => t.data.entries.map((d) => [t.team, d.name, fmt(d.value), status(d)])),
         },

@@ -47,7 +47,7 @@ function precheck(ctx: PaceContext): { note: string } | { input: PaceInput; plan
 async function load(ctx: PaceContext, pre: { input: PaceInput; plan: Plan }, item?: ItemScope): Promise<Loaded> {
   const { input, plan } = pre;
   const result = await ctx.history({ instants: plan.boundaries.map((b) => b.instant), iteration: null });
-  if (isAppError(result)) return { note: `Could not load the backlog history: ${result.message}` };
+  if (isAppError(result)) return { note: `Could not load backlog history (${result.message}). Refresh to try again.` };
   const d = item ? forecastItem(input, plan, result, item) : forecastFrom(input, plan, result);
   return 'note' in d ? { note: d.note } : { d };
 }
@@ -85,7 +85,7 @@ export function ForecastView({ ctx, item }: { ctx: PaceContext; item?: ItemScope
     };
   }, [ctx, pre, item]);
   const shown = 'note' in pre ? pre : loaded && loaded.for[0] === pre && loaded.for[1] === item ? loaded.l : null;
-  return shown ? <Shown ctx={ctx} loaded={shown} /> : <Note text="Loading the backlog history…" />;
+  return shown ? <Shown ctx={ctx} loaded={shown} /> : <Note text="Loading backlog history…" />;
 }
 
 function Shown({ ctx, loaded }: { ctx: PaceContext; loaded: Loaded }) {
@@ -124,7 +124,7 @@ function Drawing({ ctx, d }: { ctx: PaceContext; d: Drawn }) {
         width={ctx.headless?.width}
         exportProject={ctx.view.projectName}
         summary={
-          `Remaining story points of ${d.item ? d.item.label : d.filtered ? 'the backlog with the current filters' : 'the whole backlog'} at the start of each of the last ${points.length - 1} sprints${sprintsOf} and now` +
+          `Remaining points of ${d.item ? d.item.label : d.filtered ? 'the backlog with the current filters' : 'the whole backlog'} at the start of each of the last ${points.length - 1} sprints${sprintsOf} and now` +
           (sim ? `, then the forecast: ${sentence}` : `. ${sentence}`)
         }
         height={260}
@@ -148,8 +148,8 @@ function Drawing({ ctx, d }: { ctx: PaceContext; d: Drawn }) {
         ]}
         table={{
           caption: sim
-            ? `Remaining story points, then the forecast: the median and the 15% to 85% range of ${sim.runs.toLocaleString('en')} runs over ${sim.sample} sprint velocities`
-            : 'Remaining story points',
+            ? `Remaining points, then the forecast: the median and the 15% to 85% range of ${sim.runs.toLocaleString('en')} runs over ${sim.sample} sprint velocities`
+            : 'Remaining points',
           columns: ['When', 'Date', 'Remaining pts', 'Likely range pts', 'Runs done'],
           rows: [...historyRows, ...forecastRows],
         }}
