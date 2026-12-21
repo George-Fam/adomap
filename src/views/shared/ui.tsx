@@ -43,7 +43,7 @@ export function NoMatch({
   const clear = actions.clearFilters;
   return (
     <EmptyState
-      text="No card matches the filters."
+      text="No cards match the filters."
       action={clear ? { label: 'Clear filters', run: () => clear() } : undefined}
       hidden={hidden}
       className={className}
@@ -104,13 +104,13 @@ export function ExportButtons({ table, fileName }: { table: () => CsvTable; file
           Export CSV
         </Button>
       )}
-      <Tooltip content="Copy the table to the clipboard, tab-separated" relationship="description">
+      <Tooltip content="Copy table as tab-separated values" relationship="description">
         <Button
           size="small"
           icon={<CopyRegular />}
           onClick={() =>
             void copyText(toTsv(table())).then((ok) =>
-              notify(ok ? 'Copied.' : 'Could not copy.', ok ? 'success' : 'error'),
+              notify(ok ? 'Copied.' : 'Could not copy to clipboard.', ok ? 'success' : 'error'),
             )
           }
         >
