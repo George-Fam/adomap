@@ -1,6 +1,6 @@
-import { pointsLevel, type PointsLevel } from '../../../domain/pace/points';
-import { button, h } from '../../shared/dom';
-import type { PaceChartView, PaceContext } from './types';
+import { pointsLevel, type PointsLevel } from '../../../../domain/pace/points';
+import { button, h } from '../../../shared/dom';
+import type { PaceChartView, PaceContext } from '../types';
 
 /** Where the story points are, for the panel and its points charts (`pointsLevel`). */
 export function pointsAt(ctx: PaceContext): PointsLevel {

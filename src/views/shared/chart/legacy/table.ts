@@ -1,4 +1,4 @@
-import { h } from '../dom';
+import { h } from '../../dom';
 
 export interface TableData {
   /** Names the table for screen readers (also shown above it). */

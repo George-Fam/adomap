@@ -1,7 +1,7 @@
 import { shareHistory } from '../../../domain/pace/share';
 import { chartRegion } from '../../shared/chart';
 import { h } from '../../shared/dom';
-import { pointsBanner } from './points-note';
+import { pointsBanner } from './legacy/points-note';
 import type { PaceChart, PaceChartView, PaceContext } from './types';
 import { burndown } from './burndown';
 import { criticalPath } from './critical-path';

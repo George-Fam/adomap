@@ -9,16 +9,16 @@ import {
   type FlowCategory,
   type FlowPoint,
 } from '../../../domain/pace/cumulativeFlow';
-import { axisLeft } from '../../shared/chart/axes';
-import { mountChart, type ChartHandle } from '../../shared/chart/frame';
+import { axisLeft } from '../../shared/chart/legacy/axes';
+import { mountChart, type ChartHandle } from '../../shared/chart/legacy/frame';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
-import { drawLine, drawStackedArea, type Point as XY } from '../../shared/chart/marks';
+import { drawLine, drawStackedArea, type Point as XY } from '../../shared/chart/legacy/marks';
 import { s } from '../../shared/chart/svg';
 import { h } from '../../shared/dom';
-import { daysControls, drawDayAxis } from './days';
+import { daysControls, drawDayAxis } from './legacy/days';
 import { countsIn } from '../../../domain/pace/input';
-import { pointsElsewhere } from './points-note';
-import { historyLine, loadSprintHistory } from './sprint-history';
+import { pointsElsewhere } from './legacy/points-note';
+import { historyLine, loadSprintHistory } from './legacy/sprint-history';
 import { pointsInput, type PaceChart, type PaceContext } from './types';
 
 /** What each category is called, and its colour (the state colours the rest of the app uses). */

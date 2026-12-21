@@ -1,9 +1,9 @@
-import '../../../styles/chart.css';
-import { h, uid } from '../dom';
+import '../../../../styles/chart.css';
+import { h, uid } from '../../dom';
 import { legend, type LegendItem } from './legend';
-import { exportFileName } from '../../../domain/export/files';
-import { exportActions } from '../exportActions';
-import { s } from './svg';
+import { exportFileName } from '../../../../domain/export/files';
+import { exportActions } from '../../exportActions';
+import { s } from '../svg';
 import { dataTable, type TableData } from './table';
 import { createTooltip, type Tooltip } from './tooltip';
 

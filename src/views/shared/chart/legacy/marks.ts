@@ -1,8 +1,8 @@
 /** Marks: bars, line, area, stacked area, dots and a reference line. Colours are CSS values (`var(--…)`). */
 import type { ScaleLinear } from 'd3-scale';
 import { area, curveLinear, curveMonotoneX, curveStepAfter, line, stack } from 'd3-shape';
-import type { Bar } from './layout';
-import { s } from './svg';
+import type { Bar } from '../layout';
+import { s } from '../svg';
 
 export interface Point {
   x: number;

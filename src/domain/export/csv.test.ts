@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
 import type { Snapshot } from '../../api/generated/Snapshot';
-import type { TableData } from '../../views/shared/chart/table';
+import type { TableData } from '../../views/shared/chart/legacy/table';
 import { workItem } from '../../testing/workItem';
 import { buildMap } from '../mapModel';
 import { cellText, tableColumns, tableRows } from '../tableModel';

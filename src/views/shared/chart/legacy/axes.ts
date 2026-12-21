@@ -1,7 +1,7 @@
 import type { ScaleBand, ScaleLinear, ScaleTime } from 'd3-scale';
-import { dayMonth } from '../format';
-import { formatNumber, labelEvery, thinLabels, timeTicks, truncate } from './layout';
-import { s } from './svg';
+import { dayMonth } from '../../format';
+import { formatNumber, labelEvery, thinLabels, timeTicks, truncate } from '../layout';
+import { s } from '../svg';
 
 type XScale = ScaleBand<string> | ScaleLinear<number, number> | ScaleTime<number, number>;
 

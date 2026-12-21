@@ -2,11 +2,11 @@ import type { WorkItem } from '../../../api/generated/WorkItem';
 import { criticalPath as computeCriticalPath } from '../../../domain/pace/criticalPath';
 import { plural } from '../../../domain/pace/stats';
 import { h } from '../../shared/dom';
-import { axisBottom } from '../../shared/chart/axes';
-import { mountChart } from '../../shared/chart/frame';
+import { axisBottom } from '../../shared/chart/legacy/axes';
+import { mountChart } from '../../shared/chart/legacy/frame';
 import { formatNumber, linearScale, truncate } from '../../shared/chart/layout';
 import { s } from '../../shared/chart/svg';
-import type { Tip } from '../../shared/chart/tooltip';
+import type { Tip } from '../../shared/chart/legacy/tooltip';
 import { paceInput, type PaceChart } from './types';
 
 const OPEN = 'var(--accent)';
