@@ -14,28 +14,22 @@ import {
 import { daysSince, descendants, isBlocked, isDone, isInProgress, isLate, tellsBlocked } from '../../domain/workspace';
 import { plural } from '../shared/format';
 
-/** Days without a change before an item in progress is stale, when the Attention view opens. */
 export const DEFAULT_STALE_DAYS = 14;
 
-/** What the rules need, free of the DOM and of the map model. */
 export interface AttentionInput {
-  /** Every item, any level. */
   items: readonly WorkItem[];
-  /** Card-level items with the index of their column and whether they sit under a group. */
   cards: ReadonlyArray<{ item: WorkItem; column: number; grouped: boolean }>;
   columns: readonly MapColumn[];
   profile: Profile;
   asOf: string;
-  /** Card ids with no open predecessor. */
   ready: ReadonlySet<number>;
-  /** Days without change for the stale rule. */
   staleDays: number;
 }
 
 export interface Hit {
   id: number;
   detail: string;
-  /** True for card-level items: only those obey the workspace filters. */
+  // Only card-level hits obey the workspace filters.
   card: boolean;
 }
 
@@ -56,16 +50,13 @@ export interface RuleResult {
   key: RuleKey;
   title: string;
   hits: Hit[];
-  /** Why the rule did not run; null when it did. */
   off: string | null;
 }
 
-/** Index of the sprint that contains `asOf`, or -1. */
 export function currentColumn(columns: readonly MapColumn[], asOf: string): number {
   return currentIndex(columns, asOf);
 }
 
-/** Index of the first sprint that starts after `asOf`, or -1. */
 export function nextColumn(columns: readonly MapColumn[], asOf: string): number {
   const now = Date.parse(asOf);
   let best = -1;
@@ -110,7 +101,6 @@ export function ruleCarryOver(inp: AttentionInput): Hit[] {
   return out;
 }
 
-/** Closed after the end of its sprint, in the last two sprints that have started. */
 export function ruleDoneLate(inp: AttentionInput): Hit[] {
   const now = Date.parse(inp.asOf);
   const recent = inp.columns
@@ -188,7 +178,6 @@ export function ruleBlockedNoReason(inp: AttentionInput): Hit[] {
     .map((it) => ({ id: it.id, detail: `${it.state}, no reason`, card: false }));
 }
 
-/** Open, ready cards not planned in a sprint, best first. */
 export function ruleNext(inp: AttentionInput, limit = 10): Hit[] {
   const rank = (n: number | null): number => n ?? Number.POSITIVE_INFINITY;
   return inp.cards
@@ -203,7 +192,6 @@ export function ruleNext(inp: AttentionInput, limit = 10): Hit[] {
     }));
 }
 
-/** Runs every rule. A rule whose data is absent comes back with `off` set and no hits. */
 export function runRules(inp: AttentionInput): RuleResult[] {
   const f = inp.profile.fields;
   const dated = inp.columns.some(hasDates);

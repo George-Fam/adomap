@@ -15,11 +15,8 @@ import {
 
 export interface BlockedRow {
   item: WorkItem;
-  /** Days in the current state, null when no date is known. */
   age: number | null;
-  /** Title of the parent, if known. */
   parentTitle: string | null;
-  /** Open cards downstream plus open descendants. */
   holdsUp: number;
 }
 
@@ -28,9 +25,7 @@ export interface DependencyRow {
   age: number | null;
   late: boolean;
   parentTitle: string | null;
-  /** Titles of the successors (cards only). */
   waiting: WorkItem[];
-  /** Open descendants of the parent, the item itself excluded. */
   affects: number;
 }
 
@@ -39,11 +34,9 @@ export interface Inputs {
   profile: Profile;
   links: Links;
   asOf: string;
-  /** Ids of the cards of the map model. */
   cardIds: ReadonlySet<number>;
 }
 
-/** Open descendants of `id`, `id` itself excluded. Cycle safe. */
 export function openDescendants(id: number, kids: ReadonlyMap<number, WorkItem[]>): number {
   return descendantsIn(id, kids).filter((it) => !isDone(it)).length;
 }
@@ -76,7 +69,6 @@ export function blockedRows(inp: Inputs): BlockedRow[] {
   return rows.sort((a, b) => ageKey(b.age) - ageKey(a.age) || a.item.id - b.item.id);
 }
 
-/** Open ones first (oldest first), then closed ones. */
 export function dependencyRows(inp: Inputs): { open: DependencyRow[]; closed: DependencyRow[] } {
   const kids = childrenIndex(inp.byId.values());
   const open: DependencyRow[] = [];

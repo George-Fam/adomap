@@ -23,7 +23,6 @@ import { EmptyState, NoMatch, StateBadge } from '../shared/ui';
 
 const THRESHOLDS = [7, 14, 30] as const;
 
-/** One hit: drawn again only when its selection changes. */
 const Hit = memo(function Hit({
   hit,
   ctx,
@@ -62,13 +61,11 @@ const Hit = memo(function Hit({
   );
 });
 
-/** "What needs my action this week?": rule hits grouped by rule. */
 export function AttentionView({ ctx, actions, visible, selected }: ContentViewProps) {
   const [staleDays, setStaleDays] = useState<number>(DEFAULT_STALE_DAYS);
   const [collapsed, setCollapsed] = useState(() => new Set<string>());
   const body = useRef<HTMLDivElement>(null);
-  /** The rule whose section a chip asked to show, scrolled to once it is open. */
-  /** A section opened from its chip: scrolled to once drawn open (a new object each time). */
+  // Boxed as an object so re-opening the same section still triggers the scroll effect.
   const [scrollTo, setScrollTo] = useState<{ key: string } | null>(null);
 
   const cards = useMemo(
