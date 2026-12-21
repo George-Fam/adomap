@@ -48,12 +48,12 @@ const px = (n: number): string => `${Math.round(n * 100) / 100}px`;
 const vars = (v: Record<string, string>): CSSProperties => v as CSSProperties;
 
 const CAP_TITLE =
-  'Most open work per wave, e.g. the number of people or parallel agents. Unlimited: every card at its earliest wave.\n' +
-  'When more cards are ready than fit, they go by longest chain of open successors, then priority, then rank, then id; ' +
-  'the rest wait for the next wave and are marked "deferred by wave limit".\n' +
-  'Done and removed cards, and hidden unlinked cards, take no capacity.\n' +
-  'Points: a card without points counts as the average points of the open cards that have them (1 if none has). ' +
-  'A card larger than the limit still gets a wave of its own.';
+  'Maximum open work per wave, for example the number of people or parallel agents. Unlimited places every card in its earliest wave.\n' +
+  'When more cards are ready than fit, cards are ordered by longest chain of open successors, then priority, rank, and ID. ' +
+  'The rest move to a later wave and are marked "deferred by wave limit".\n' +
+  'Done, removed, and hidden unlinked cards do not use capacity.\n' +
+  'Points: a card without points counts as the average of open cards with points (or 1 if none have points). ' +
+  'A card larger than the limit still gets its own wave.';
 
 const CAP_UNITS: ReadonlyArray<[WavePrefs['capUnit'], string]> = [
   ['none', 'Unlimited'],
@@ -190,7 +190,7 @@ function Waves({
 
   const cardParts = useMemo(() => {
     const waveText = (id: number): string => {
-      if (cycleIds.has(id)) return 'on a dependency cycle';
+      if (cycleIds.has(id)) return 'in a dependency cycle';
       const w = sched.waves.get(id);
       return w === undefined ? 'after a dependency cycle' : `wave ${w + 1}`;
     };
@@ -455,7 +455,7 @@ function Waves({
         {nUnlinked > 0 && edges.length > 0 && (
           <Tooltip
             relationship="description"
-            content="Cards with no dependency link at all. They can start any time, so they go in wave 1."
+            content="Cards with no dependency links. They can start any time, so they appear in wave 1."
           >
             <ToolbarToggleButton name="show" value="unlinked" appearance="subtle" icon={<LinkDismissRegular />}>
               {`Unlinked cards: ${showUnlinked ? 'shown' : 'hidden'} (${nUnlinked})`}
@@ -465,7 +465,7 @@ function Waves({
         {edges.length > 0 && (
           <Tooltip
             relationship="description"
-            content="Draw every dependency faintly. Off: only the chain of the hovered or selected card."
+            content="Show all dependency arrows faintly. When off, only the hovered or selected card's chain is shown."
           >
             <ToolbarToggleButton name="show" value="arrows" appearance="subtle" icon={<FlowRegular />}>
               All arrows
@@ -526,7 +526,7 @@ function Waves({
         <Caption1 className="wv-zoomlabel" aria-live="polite">{`${Math.round(s * 100)}%`}</Caption1>
         <Caption1 className="wv-hint">Drag or scroll to pan, Ctrl + wheel to zoom</Caption1>
         {onCycle + behind > 0 && (
-          <Caption1 className="wv-note">{`${onCycle} on a dependency cycle, ${behind} after one: no wave, see the last column`}</Caption1>
+          <Caption1 className="wv-note">{`${onCycle} in a dependency cycle, ${behind} after a cycle (no wave; shown in the last column)`}</Caption1>
         )}
         {capParts.length > 0 && <Caption1 className="wv-note">{capParts.join(' · ')}</Caption1>}
       </Toolbar>

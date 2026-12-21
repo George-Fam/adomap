@@ -65,7 +65,7 @@ export function LanesView({ ctx, actions, input, visible, selected }: ContentVie
   if (!axis)
     return (
       <div className="rm-root ln-root">
-        <EmptyState text="No sprint has dates, so there is no timeline. Set start and finish dates on the iterations." />
+        <EmptyState text="No sprints have dates, so there is no timeline. Set start and finish dates on the iterations." />
       </div>
     );
   return <LanesBoard data={data} axis={axis} actions={actions} visible={visible} sel={selected} />;
@@ -149,7 +149,7 @@ function LanesBoard({
                   name="lanes"
                   value={String(l.index)}
                   className={`ln-item ${laneClass(l)}`}
-                  title={l.other ? 'Items no selected team holds' : l.team}
+                  title={l.other ? 'Items not in a selected team' : l.team}
                   icon={<span className="ln-swatch" />}
                   secondaryContent={cadenceOf(l.sprints) || undefined}
                 >
@@ -338,7 +338,7 @@ function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
           }
           onClick={select}
         >
-          unplanned
+          Unplanned
         </button>
       </div>
     );
@@ -351,7 +351,7 @@ function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
     (c.d.blocked > 0 ? `, ${c.d.blocked} blocked` : '') +
     (waits.length > 0 ? `, waits on ${waits.length}` : '') +
     (holds.length > 0 ? `, holds up ${holds.length}` : '') +
-    (clashes > 0 ? `, ${plural(clashes, 'planning clash', 'planning clashes')}` : '');
+    (clashes > 0 ? `, ${plural(clashes, 'planning conflict', 'planning conflicts')}` : '');
   const depMark = (list: LaneLink[], word: 'needs' | 'blocks') => {
     if (!list.length) return null;
     const clash = list.some((l) => l.clash);
@@ -416,7 +416,7 @@ function LabelCell({ c, p }: { c: LaneCard; p: Paint }) {
         {c.card.title}
       </button>
       {c.alsoIn.length > 0 && (
-        <span className="ln-also" title={`Also in ${names}`} aria-label={`also in ${names}`}>
+        <span className="ln-also" title={`Also in ${names}`} aria-label={`Also in ${names}`}>
           {c.alsoIn.map((team) => {
             const lane = p.data.lanes.find((x) => x.team === team);
             return lane ? <i key={team} className={`ln-dot ${laneClass(lane)}`} /> : null;
@@ -428,7 +428,7 @@ function LabelCell({ c, p }: { c: LaneCard; p: Paint }) {
         <button
           className="ln-outside"
           type="button"
-          title={`${lines.join('\n')}\nClick to open #${first}.`}
+          title={`${lines.join('\n')}\nSelect to open #${first}.`}
           aria-label={`${lines.join('; ')}. Open #${first}`}
           onClick={() => p.actions.openItem(first)}
         >

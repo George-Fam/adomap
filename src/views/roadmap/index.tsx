@@ -148,7 +148,7 @@ export function RoadmapView(props: ContentViewProps) {
   if (p.cols.every((c) => !c.start && !c.finish))
     return (
       <div className="rm-root">
-        <EmptyState text="No sprint has dates, so there is no timeline. Set start and finish dates on the iterations." />
+        <EmptyState text="No sprints have dates, so there is no timeline. Set start and finish dates on the iterations." />
       </div>
     );
   return <Board {...props} p={p} />;
@@ -263,7 +263,7 @@ function HeadRow({ p, ctx }: { p: Plan; ctx: ViewContext }) {
         {axis && (
           <div
             className="rm-axisnote"
-            title={`The columns are ${axis.team}'s sprints. Work in another team's sprint spans the columns its dates overlap.`}
+            title={`Columns show ${axis.team}'s sprints. Work from another team's sprint spans the columns its dates overlap.`}
           >
             {`${axis.team}'s sprints`}
           </div>
@@ -455,7 +455,7 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
         {model.edges.length > 0 && (
           <Tooltip
             relationship="description"
-            content="Draw every dependency. Off: only the chain of the hovered or selected bar."
+            content="Show all dependency arrows. When off, only the hovered or selected bar's chain is shown."
           >
             <ToolbarToggleButton name="show" value="arrows" appearance="subtle" icon={<FlowRegular />}>
               All arrows
@@ -463,7 +463,7 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
           </Tooltip>
         )}
         {conflicts.length > 0 && (
-          <Tooltip relationship="description" content="Select the first planning conflict; click again for the next">
+          <Tooltip relationship="description" content="Jump to the first planning conflict; select again for the next">
             <ToolbarButton className={styles.conflicts} icon={<WarningRegular />} onClick={() => deps.current?.next()}>
               {plural(conflicts.length, 'planning conflict')}
             </ToolbarButton>
@@ -489,7 +489,7 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
       </Toolbar>
       <NoMatch actions={actions} hidden={shown > 0 || onlyDone} />
       <EmptyState
-        text="Every matching card is done."
+        text="All matching cards are done."
         action={{ label: 'Show done', run: () => setShowDone(true) }}
         hidden={!onlyDone}
       />
