@@ -73,7 +73,7 @@ import { renderRoadmap } from '../roadmap';
 import { RollupView } from '../rollup';
 import { renderSprint } from '../sprint';
 import { TableView } from '../table';
-import { renderWaves } from '../waves';
+import { WavesView } from '../waves';
 import { renamedProjects, type ProjectMemoryStore } from './memory';
 import { FiltersPopover } from './filtersPopover';
 import { useTabIds, ViewTabs, type TabsHandle } from './tabs';
@@ -403,8 +403,6 @@ export function Workspace({
       switch (view) {
         case 'roadmap':
           return renderRoadmap(host, full, actions);
-        case 'waves':
-          return renderWaves(host, c, actions);
         case 'sprint':
           return renderSprint(host, c, actions, recallRef.current());
       }
@@ -436,6 +434,8 @@ export function Workspace({
         );
       case 'map':
         return <MapView {...props} state={mapState} />;
+      case 'waves':
+        return <WavesView {...props} />;
       default:
         return <LegacyContent render={legacy} visible={visible} selected={selBox} />;
     }
