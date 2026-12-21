@@ -21,6 +21,9 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* Rows open and close in place: no scroll anchoring, which would move the list to keep a row
+     below them still and take the row just clicked away from the pointer. */
+  overflow-anchor: none;
 }
 .ru-row {
   display: grid;

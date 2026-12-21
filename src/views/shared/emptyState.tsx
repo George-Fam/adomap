@@ -18,6 +18,44 @@ export function noMatchState(actions: ViewActions): HTMLElement {
   return emptyState('No card matches the filters.', clear ? { label: 'Clear filters', run: () => clear() } : undefined);
 }
 
+/** `emptyState` as a component: one line and at most one action. */
+export function Empty({
+  text,
+  action,
+  hidden,
+  class: cls,
+}: {
+  text: string;
+  action?: { label: string; run: () => void } | undefined;
+  hidden?: boolean;
+  /** Classes added after `es`. */
+  class?: string;
+}) {
+  return (
+    <div class={cls ? `es ${cls}` : 'es'} role="status" hidden={hidden}>
+      <p class="es-text">{text}</p>
+      {action && (
+        <button type="button" class="" onClick={action.run}>
+          {action.label}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** "No card matches the filters" with a Clear filters action when the host offers one. */
+export function NoMatch({ actions, hidden, class: cls }: { actions: ViewActions; hidden?: boolean; class?: string }) {
+  const clear = (actions as ClearableActions).clearFilters;
+  return (
+    <Empty
+      text="No card matches the filters."
+      action={clear ? { label: 'Clear filters', run: () => clear() } : undefined}
+      hidden={hidden}
+      class={cls}
+    />
+  );
+}
+
 /**
  * The view has no cards at the chosen levels. Say which level, and offer the highest other level
  * that has items (read from the profile's levels and the loaded items).

@@ -1,6 +1,9 @@
 import { render, type ComponentChild, type ComponentChildren, type VNode } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { Profile } from '../../api/generated/Profile';
+import type { WorkItem } from '../../api/generated/WorkItem';
 import type { ContentView } from '../contract';
+import { stateClasses } from './helpers';
 
 /**
  * Preact glue for views still mounted through the imperative contracts (`ContentView`, dialogs).
@@ -78,6 +81,27 @@ export function useViewHandle(handle: ViewHandle): { visible: Visible; sel: { id
   return { visible, sel };
 }
 
+/** Renders its children as given. Used memoised (`useMemo(() => <Frozen>...</Frozen>)`): Preact skips a reused vnode. */
+export function Frozen({ children }: { children: ComponentChildren }) {
+  return <>{children}</>;
+}
+
+/**
+ * An element built by imperative code, in place: a `<span class={cls}>` host takes the children of
+ * what `make` returns (a `<span class={cls}>` too), so the markup is the same as appending it.
+ * Built once.
+ */
+export function Adopted({ cls, make }: { cls: string; make: () => HTMLElement }) {
+  const host = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    el.append(...make().childNodes);
+    return () => el.replaceChildren();
+  }, []);
+  return <span class={cls} ref={host} />;
+}
+
 /** A plain `type="button"` button, as `button()` in dom.ts draws it. */
 export function Button(props: {
   onClick: () => void;
@@ -144,4 +168,9 @@ export function Banner({
       {children}
     </div>
   );
+}
+
+/** A state `<span>` carrying `base`, `s-<category>` and optional `is-blocked` (`stateClasses`). */
+export function StateChip({ item, profile, base }: { item: WorkItem; profile: Profile; base: string }) {
+  return <span class={`${base} ${stateClasses(item, profile).join(' ')}`}>{item.state}</span>;
 }
