@@ -154,24 +154,30 @@ body {
   color: var(--muted);
   font-size: var(--fs-caption);
 }
-.aw-worst {
+/* The page's provider has no box (not through its `className`, which Fluent copies onto portals). */
+.adomap-widget > .fui-FluentProvider {
+  display: contents;
+}
+/* Fluent's Button, laid out as a card of three lines (two-class selector over its own rules). */
+.aw-worst.fui-Button {
   display: grid;
+  justify-content: stretch;
   gap: 2px;
+  height: auto;
+  min-width: 0;
+  max-width: none;
   margin-top: 2px;
   padding: 5px 8px;
-  border: 1px solid var(--line);
   border-left: 3px solid var(--blocked);
-  border-radius: var(--radius);
   background: var(--bg-alt);
-  color: var(--fg);
-  font: inherit;
+  font-weight: normal;
   text-align: left;
-  cursor: pointer;
-  min-width: 0;
+  white-space: normal;
 }
-.aw-worst:hover,
-.aw-worst:focus-visible {
+.aw-worst.fui-Button:hover,
+.aw-worst.fui-Button:focus-visible {
   border-color: var(--accent);
+  border-left-color: var(--blocked);
 }
 .aw-worst-lead {
   color: var(--muted);
@@ -193,32 +199,15 @@ body {
   display: none;
 }
 /* One cell: the count and its split only. */
-.adomap-widget[data-cols='1'] .aw-worst,
+.adomap-widget[data-cols='1'] .aw-worst.fui-Button,
 .adomap-widget[data-cols='1'] .aw-foot {
   display: none;
 }
 
 /* The configuration page, inside the dashboard's configuration panel. */
-.adomap-widget-config {
+.aw-config {
   display: grid;
-  gap: 0.5rem;
-  padding: 0.25rem 0;
+  gap: 12px;
+  padding: 4px 0;
   background: transparent;
-}
-.adomap-widget-config .field {
-  display: grid;
-  gap: 0.25rem;
-}
-.adomap-widget-config label {
-  font-weight: 600;
-}
-.adomap-widget-config select,
-.adomap-widget-config input {
-  height: var(--control-h);
-  font: inherit;
-}
-.adomap-widget-config .hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--fs-caption);
 }
