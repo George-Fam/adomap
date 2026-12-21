@@ -9,6 +9,6 @@
     "public/theme.js"
   ],
   "project": ["src/**/*.ts", "extension/*.ts", "public/*.js", "*.config.ts"],
-  "ignoreDependencies": ["adomap-wasm-pkg"],
+  "ignoreDependencies": ["adomap-wasm-pkg", "react", "react-dom", "@types/react", "@types/react-dom", "@fluentui/react-components", "@fluentui/react-icons"],
   "ignoreExportsUsedInFile": true
 }

@@ -28,6 +28,8 @@
     "@types/d3-scale": "^4.0.9",
     "@types/d3-shape": "^3.2.0",
     "@types/d3-time": "^3.0.4",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "azure-devops-extension-api": "^5.282.0",
     "d3-scale": "^4.0.3",
     "d3-shape": "^3.2.1",
@@ -44,7 +46,11 @@
   },
   "type": "module",
   "dependencies": {
-    "azure-devops-extension-sdk": "^5.0.0"
+    "@fluentui/react-components": "^9.75.3",
+    "@fluentui/react-icons": "^2.0.348",
+    "azure-devops-extension-sdk": "^5.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "overrides": {
     "azure-devops-extension-api": {
