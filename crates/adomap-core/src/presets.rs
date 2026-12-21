@@ -1,4 +1,3 @@
-//! Built-in presets: data files in `crates/adomap-core/presets/`, compiled in. The last fallback.
 use crate::domain::profile::Profile;
 
 const FILES: &[&str] = &[
@@ -8,7 +7,6 @@ const FILES: &[&str] = &[
     include_str!("../presets/basic.json"),
 ];
 
-/// The built-in presets (Agile, Scrum, CMMI, Basic), parsed.
 pub fn builtin() -> Vec<Profile> {
     FILES
         .iter()

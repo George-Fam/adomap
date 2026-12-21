@@ -1,4 +1,3 @@
-//! A secret value (token, `Authorization` header value). Never serialised, never printed.
 use std::fmt;
 
 /// Holds a secret. `Debug` is redacted and there is no `Display` or `Serialize`.

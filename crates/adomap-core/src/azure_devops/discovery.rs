@@ -1,20 +1,3 @@
-//! Process discovery (wave 1, `discovery` worker). Fallback chain: backlog configuration,
-//! type categories, levels inferred from parent links (`domain::infer`), then the closest
-//! preset. Each fallback and each mismatch becomes a `DetectionNote`; nothing is hard-coded.
-//! Also the projects of a collection with their process, and the teams of a project
-//! (`list_projects`, `project_info`, `list_teams`).
-//!
-//! Dependency links: every enabled work item link pair with the `dependency` topology is a
-//! candidate (a server has several, e.g. for test cases), and only the candidates that link at
-//! least two items of the levels' types in the project are kept. Remote (cross-organization)
-//! link types, which Services lists and WIQL link queries reject, are never candidates. When
-//! the count query is refused for one link type it names, it is retried without that type (a
-//! few times); when the links cannot be counted, the candidates a preset lists are kept.
-//!
-//! Type, state, field and link names come from the server or from the presets (data). The only
-//! literals are REST API vocabulary: state category names, the `Effort` and `Order` backlog
-//! field roles, the `dependency` topology, the `workItemLink` usage, the WIQL link type
-//! pseudo-field, the text field types and the stock field namespaces (to tell custom text fields).
 use std::collections::{BTreeMap, BTreeSet};
 
 use futures_util::{future, stream, StreamExt, TryStreamExt};
@@ -34,24 +17,17 @@ use super::transport::{Scope, Transport};
 use super::wiql::{self, decode, field as wiql_field, quote as wiql_quote};
 use super::wire;
 
-/// Most dependency link types left out of the counting query after the server refused them.
 const MAX_SKIPPED_LINK_TYPES: usize = 3;
-/// Most parent links read to infer or cross-check levels.
 const LINK_SAMPLE_CAP: usize = 2000;
 /// `backlogFields.typeFields` role of the field the backlog uses as effort (points).
 const EFFORT_ROLE: &str = "Effort";
 /// `backlogFields.typeFields` role of the field that orders the backlog (rank).
 const ORDER_ROLE: &str = "Order";
-/// Relation type topology of predecessor/successor links.
 const DEPENDENCY_TOPOLOGY: &str = "dependency";
-/// Relation type usage of links between work items.
 const WORK_ITEM_LINK_USAGE: &str = "workItemLink";
 /// WIQL pseudo-field holding a link's type in `FROM WorkItemLinks` queries.
 const WIQL_LINK_TYPE: &str = "System.Links.LinkType";
 
-/// The reference names of the project's fields: one `GET wit/fields`. Detection reads it, and
-/// the hosts read it on load to fill new optional fields of a saved profile
-/// (`profile_rules::fill_new_fields`).
 pub async fn field_names<T: Transport>(transport: &T) -> Result<BTreeSet<String>, AppError> {
     Ok(list_fields(transport)
         .await?
@@ -60,7 +36,6 @@ pub async fn field_names<T: Transport>(transport: &T) -> Result<BTreeSet<String>
         .collect())
 }
 
-/// The project's fields with their type: one `GET wit/fields`.
 async fn list_fields<T: Transport>(transport: &T) -> Result<Vec<wire::Field>, AppError> {
     let list: wire::List<wire::Field> =
         get_json(transport, &Scope::Project, "wit/fields", &[]).await?;
@@ -73,9 +48,7 @@ const TEXT_FIELD_TYPES: [&str; 3] = ["string", "plainText", "html"];
 /// other field was added for the project (e.g. `Custom.`).
 const STOCK_FIELD_NAMESPACES: [&str; 2] = ["System.", "Microsoft."];
 
-/// The reference names of the custom text fields among `fields`, by display name: fields of a
-/// text type (`TEXT_FIELD_TYPES`) outside the stock namespaces (`STOCK_FIELD_NAMESPACES`).
-/// Decided from the field metadata only, never from a field's name.
+/// Sorted by display name; decided from field metadata only, never from the field's name.
 fn custom_text_fields(fields: &[wire::Field]) -> Vec<String> {
     let mut found: Vec<&wire::Field> = fields
         .iter()
@@ -212,7 +185,6 @@ pub async fn detect<T: Transport>(
     };
     let pairs = sample.as_deref().unwrap_or(&[]);
 
-    // Levels: backlog configuration, type categories, parent links, closest preset.
     let mut levels = Vec::new();
     if let Some(cfg) = &backlog {
         levels = backlog_levels(cfg, &known, &mut notes);
@@ -340,7 +312,6 @@ pub async fn detect<T: Transport>(
 struct Notes(Vec<DetectionNote>);
 
 impl Notes {
-    /// What was used or found; about no part of the profile to review.
     fn info(&mut self, message: impl Into<String>) {
         self.push(
             NoteSeverity::Info,
@@ -349,7 +320,6 @@ impl Notes {
             message.into(),
         );
     }
-    /// A fallback or a mismatch, about the parts of the profile in `targets` (first: where to look).
     fn warn(&mut self, targets: &[NoteTarget], message: impl Into<String>) {
         self.push(
             NoteSeverity::Warning,
@@ -358,7 +328,6 @@ impl Notes {
             message.into(),
         );
     }
-    /// Something left for the user to set by hand, at `severity`: the parts in `targets`.
     fn not_detected(
         &mut self,
         severity: NoteSeverity,
@@ -383,7 +352,6 @@ impl Notes {
     }
 }
 
-/// The target of one optional field.
 const fn field(field: OptionalField) -> NoteTarget {
     NoteTarget::Field { field }
 }
@@ -432,11 +400,8 @@ fn parse_category(s: &str) -> Option<StateCategory> {
     }
 }
 
-/// The fields each type uses, by type name, for the types the list gave them for.
 type TypeFields = BTreeMap<String, BTreeSet<String>>;
 
-/// Enabled types with colours and states (per-type states endpoint when the list has none),
-/// and the fields of those the list gives fields for.
 async fn load_types<T: Transport>(
     transport: &T,
     notes: &mut Notes,
@@ -548,10 +513,7 @@ fn keep_known(levels: Vec<Level>, known: &BTreeSet<String>) -> Vec<Level> {
 /// team created through REST is until someone sets it (seen on Server 25H2).
 const NO_BACKLOG_ITERATION: &str = "TF400497";
 
-/// The target's team, or else the project's default team, then that team's backlog
-/// configuration. Without a team the project-scoped route is tried (the server is expected
-/// to use the default team). A team named in the settings whose backlog cannot be read falls
-/// back to the project-scoped route, with a warning.
+/// Without a team, the project-scoped route falls back to the project's default team on the server.
 async fn load_backlog<T: Transport>(
     transport: &T,
     target: &Target,
@@ -720,8 +682,7 @@ fn apply_mapped_states(
     }
 }
 
-/// Levels from type categories. Categories group types; their order comes from the sampled
-/// parent links, or else from the closest preset's levels. Empty when neither orders them.
+/// Categories have no inherent order; order them from sampled parent links, or else the closest preset.
 async fn category_levels<T: Transport>(
     transport: &T,
     types: &[TypeDef],
@@ -749,7 +710,6 @@ async fn category_levels<T: Transport>(
             return Ok(Vec::new());
         }
     };
-    // Each known type in its first category; categories in server order, by reference name.
     let mut cat_of: BTreeMap<&str, &str> = BTreeMap::new();
     let mut groups: Vec<(&wire::WorkItemTypeCategory, Vec<String>)> = Vec::new();
     for c in &cats {
@@ -832,8 +792,6 @@ async fn category_levels<T: Transport>(
     Ok(levels)
 }
 
-/// Parent links (child type, parent type) from a WIQL link query and a batch read of the
-/// items' types. Returns the sample, capped, and the number of links the query returned.
 async fn sample_parent_pairs<T: Transport>(
     transport: &T,
     fields: &FieldMap,
@@ -893,7 +851,6 @@ async fn sample_parent_pairs<T: Transport>(
     Ok((pairs, total))
 }
 
-/// Parent link from the closest preset; dependency pairs from the server's relation types.
 fn link_map(
     preset: &Profile,
     presets: &[Profile],
@@ -958,10 +915,8 @@ fn forward_names<'a>(pairs: impl IntoIterator<Item = &'a DependencyLink>) -> Str
     }
 }
 
-/// Keeps the candidate pairs with at least one link between two items whose types are on the
-/// levels (of any type when there are no levels). The server has dependency-topology link
-/// types for other purposes (tests, shared steps), so the data decides. When the links cannot
-/// be counted, keeps the candidates a preset lists. Notes say what was kept and left out.
+/// The server has dependency-topology link types for tests and shared steps, so keep only pairs
+/// with links between level items (or preset pairs if counting fails).
 async fn used_dependencies<T: Transport>(
     transport: &T,
     fields: &FieldMap,
@@ -1056,7 +1011,6 @@ fn refused_link_type(e: &AppError, candidates: &[DependencyLink]) -> Option<usiz
     }
 }
 
-/// Says which link types the server refused in the counting query and were left out.
 fn skipped_note(skipped: &[DependencyLink], notes: &mut Notes) {
     if !skipped.is_empty() {
         notes.warn(
@@ -1069,8 +1023,6 @@ fn skipped_note(skipped: &[DependencyLink], notes: &mut Notes) {
     }
 }
 
-/// Links per candidate pair (either end) between items of the levels' types, from one WIQL
-/// link query on the project.
 async fn count_dependency_links<T: Transport>(
     transport: &T,
     fields: &FieldMap,
@@ -1117,9 +1069,6 @@ async fn count_dependency_links<T: Transport>(
     Ok(counts)
 }
 
-/// Pairs dependency-topology link types through their opposite end and forward flag, leaving
-/// out remote (cross-organization) ones. `None` when any of them cannot be paired from the
-/// server's data.
 fn server_dependency_pairs(rels: &[wire::RelationType]) -> Option<Vec<DependencyLink>> {
     let deps: Vec<&wire::RelationType> = rels
         .iter()
@@ -1163,11 +1112,7 @@ fn server_dependency_pairs(rels: &[wire::RelationType]) -> Option<Vec<Dependency
     Some(out)
 }
 
-/// System fields from the closest preset. Points: the backlog's effort field, else the first
-/// preset candidate the server has. Priority and the optional date fields: the first preset
-/// candidate the server has. Rank: the backlog's order field if the server has it, else the
-/// first preset candidate the server has. Blocked reason and external owner are custom fields
-/// with no standard name, so they are left for the user.
+/// Blocked reason and external owner are custom fields with no standard name, so they are left unset.
 fn field_map(
     preset: &Profile,
     presets: &[Profile],
@@ -1292,10 +1237,7 @@ fn field_map(
     f
 }
 
-/// The Yes/No blocked field: the first reference name the presets give `blocked_flag` (the
-/// closest preset first) that the server lists and a type of the levels uses. When the type list
-/// gave no fields (older servers), the server's field list alone decides, with a note. `None`
-/// when the fields could not be listed: the warning about them says so.
+/// Older servers omit fields from the type list; when empty, fall back to the server's field list alone.
 fn blocked_flag(
     preset: &Profile,
     presets: &[Profile],
@@ -1357,11 +1299,8 @@ fn blocked_flag(
     }
 }
 
-// ---- Projects and teams of the collection ----------------------------------------------------
-
 /// Page size for `projects` and `teams` (the server's default `$top` is 100).
 const LIST_PAGE: usize = 100;
-/// Most per-project requests in flight at once in `list_projects`.
 const LIST_CONCURRENCY: usize = 8;
 /// Most pages read from one list, so a server that ignores `$skip` cannot loop forever.
 const LIST_MAX_PAGES: usize = 100;
@@ -1369,11 +1308,7 @@ const LIST_MAX_PAGES: usize = 100;
 /// answers for a missing or hidden project (Server 25H2). The status mapping keeps the message.
 const PROJECT_MISSING: &str = "VS800075";
 
-/// Every page of a `{ count, value }` list under the collection, paged with `$top` and
-/// `$skip` (both work on Server 25H2, for projects and teams). The server also sends an
-/// `x-ms-continuationtoken` header (the next skip) on a partial page; it is not used:
-/// `Transport::get` returns the body only. Stops at a short page, or at a page that brings no
-/// new `key`.
+/// Uses `$top`/`$skip` because `Transport::get` returns only the body, not `x-ms-continuationtoken`.
 async fn get_all_pages<R: DeserializeOwned, T: Transport>(
     transport: &T,
     resource: &str,
@@ -1405,11 +1340,6 @@ async fn get_all_pages<R: DeserializeOwned, T: Transport>(
     Ok(all)
 }
 
-/// The projects of the collection (`GET {collection}/_apis/projects`, the server's default
-/// state filter: well-formed projects), each with its process, sorted by name. Ids are
-/// lowercase. The process comes from `projects/{id}?includeCapabilities=true`; it is left
-/// empty when that cannot be read or does not say. Network, TLS and authentication errors
-/// stop the listing.
 pub async fn list_projects<T: Transport>(transport: &T) -> Result<Vec<ProjectInfo>, AppError> {
     let projects: Vec<wire::Project> =
         get_all_pages(transport, "projects", |p: &wire::Project| p.id.clone()).await?;
@@ -1431,11 +1361,8 @@ pub async fn list_projects<T: Transport>(transport: &T) -> Result<Vec<ProjectInf
     Ok(out)
 }
 
-/// (template type id lowercase, template name) of a project; empty strings when unknown.
-/// Checked on Server 25H2: `capabilities.processTemplate` gives both, an inherited process its
-/// own id, for a Reader too. There is no fallback: `projects/{id}/properties` is preview only
-/// there (400 at the app's api-version), and its `System.Process Template` named one process
-/// for every project.
+/// Checked on Server 25H2: `capabilities.processTemplate` gives both (even for an inherited
+/// process as a Reader). No fallback to `projects/{id}/properties`: preview-only (400) there.
 async fn project_process<T: Transport>(
     transport: &T,
     id: &str,
@@ -1446,7 +1373,6 @@ async fn project_process<T: Transport>(
     Ok(process_of(&p))
 }
 
-/// `GET {collection}/_apis/projects/{project}?includeCapabilities=true`.
 async fn get_project<T: Transport>(
     transport: &T,
     project: &str,
@@ -1461,7 +1387,6 @@ async fn get_project<T: Transport>(
     .await
 }
 
-/// (template type id lowercase, template name) from a project's capabilities.
 fn process_of(p: &wire::Project) -> (String, String) {
     let t = p
         .capabilities
@@ -1483,10 +1408,6 @@ fn process_of(p: &wire::Project) -> (String, String) {
     })
 }
 
-/// One project of the collection, by name or id, with its process: a single
-/// `GET projects/{project}?includeCapabilities=true` (the server takes either; checked on
-/// Server 25H2 for the id). The id is lowercase; the process is empty when the server does not
-/// say. A missing or hidden project is `NotFound` (404 on 25H2).
 pub async fn project_info<T: Transport>(
     transport: &T,
     project: &str,
@@ -1514,10 +1435,6 @@ pub async fn project_info<T: Transport>(
     })
 }
 
-/// The teams of a project (`GET {collection}/_apis/projects/{id}/teams`), sorted by name.
-/// The default team comes from `projects/{id}` (`defaultTeam`); when that cannot be read, no
-/// team is marked default. A missing or hidden project is `NotFound`: Server 25H2 answers the
-/// team list with 400 `ProjectDoesNotExistException` (VS800075), and `projects/{id}` with 404.
 pub async fn list_teams<T: Transport>(
     transport: &T,
     project_id: &str,
@@ -1528,7 +1445,6 @@ pub async fn list_teams<T: Transport>(
     let project = encode_segment(project_id.trim());
     let teams_resource = format!("projects/{project}/teams");
     let project_resource = format!("projects/{project}");
-    // Both at once: the team list and the project (for its default team).
     let (teams, default) = future::join(
         get_all_pages(transport, &teams_resource, |t: &wire::Team| t.id.clone()),
         soft(get_json::<wire::Project, _>(
@@ -1585,22 +1501,17 @@ mod tests {
     use crate::azure_devops::transport::PostEndpoint;
     use crate::presets;
 
-    // Synthetic process: Alpha > Beta > Gamma, Delta beside Gamma, Leaf below.
     const TYPE_FIELD: &str = "Ex.Type";
     const PARENT: &str = "Ex.Links.Up";
     const PARENT_OPP: &str = "Ex.Links.Down";
 
-    /// Serves canned JSON by (scope, resource); missing ones are 404. WIQL and batch are
-    /// answered from `links`, `deps` (`None`: the dependency query fails) and `item_types`.
     #[derive(Default)]
     struct FakeTransport {
         gets: HashMap<(String, String), Result<Value, ErrorCode>>,
         links: Vec<(u32, u32)>,
         deps: Option<Vec<(u32, u32, &'static str)>>,
         item_types: HashMap<u32, String>,
-        /// Failures with a message, checked before `gets`.
         errors: HashMap<(String, String), AppError>,
-        /// Link types the dependency count query is refused for (400 naming the first).
         refused: Vec<&'static str>,
     }
 
@@ -1658,7 +1569,6 @@ mod tests {
                 PostEndpoint::Wiql => {
                     let q = body["query"].as_str().unwrap();
                     if !q.contains(&format!("'{PARENT}'")) {
-                        // The dependency count: link types ORed, both ends on the levels.
                         assert!(q.contains(&format!("[Source].[{TYPE_FIELD}] IN (")), "{q}");
                         if let Some(r) = self.refused.iter().find(|r| q.contains(&format!("'{r}'")))
                         {
@@ -1715,8 +1625,6 @@ mod tests {
         Target::new(connection, "Demo")
     }
 
-    /// A built-in preset with this test's levels, types and links. Its system fields stay;
-    /// the type field and the optional fields the tests look at are the synthetic ones.
     fn preset(id: &str, levels: &[&[&str]], extra: &[&str], points: &str) -> Profile {
         let s = |x: &str| x.to_string();
         let names: Vec<&str> = levels
@@ -1834,7 +1742,6 @@ mod tests {
                     { "name": "Blocked by", "referenceName": "Ex.Dep.Back", "attributes": { "usage": "workItemLink", "topology": "dependency", "isForward": false, "oppositeEndReferenceName": "Ex.Dep.Ahead" } },
                     { "name": "Blocks", "referenceName": "Ex.Dep.Ahead", "attributes": { "usage": "workItemLink", "topology": "dependency", "isForward": true, "oppositeEndReferenceName": "Ex.Dep.Back" } },
                     { "name": "Off", "referenceName": "Ex.Dep.Off", "attributes": { "usage": "workItemLink", "topology": "dependency", "enabled": false } },
-                    // A second dependency-topology pair that no item uses.
                     { "name": "Checked by", "referenceName": "Ex.Check.By", "attributes": { "usage": "workItemLink", "topology": "dependency", "isForward": true, "oppositeEndReferenceName": "Ex.Check.Of" } },
                     { "name": "Checks", "referenceName": "Ex.Check.Of", "attributes": { "usage": "workItemLink", "topology": "dependency", "isForward": false, "oppositeEndReferenceName": "Ex.Check.By" } },
                     { "name": "Hyperlink", "referenceName": "Ex.Url", "attributes": { "usage": "resourceLink" } }
@@ -1914,7 +1821,6 @@ mod tests {
         );
         assert_eq!(p.levels[0].name, "Alphas");
         assert!(p.types.iter().all(|t| t.name != "Retired"));
-        // Per-type states endpoint used for Gamma; mapped states override and extend Beta.
         assert_eq!(p.category_of("Gamma", "Shut"), Some(StateCategory::Removed));
         assert_eq!(
             p.category_of("Beta", "Doing"),
@@ -1925,13 +1831,9 @@ mod tests {
             Some(StateCategory::Proposed)
         );
         assert_eq!(p.types[0].color, "111111");
-        // Fields: system ones from the closest preset, points from the backlog's effort role,
-        // no priority candidate on the server.
         assert_eq!(p.fields.item_type, TYPE_FIELD);
         assert_eq!(p.fields.points.as_deref(), Some("Ex.Effort"));
         assert_eq!(p.fields.priority, None);
-        // Optional fields: preset candidates the server lists, rank from the backlog's order
-        // role, custom fields never taken from presets.
         assert_eq!(p.fields.changed_date.as_deref(), Some("Ex.Changed"));
         assert_eq!(p.fields.closed_date.as_deref(), Some("Ex.Closed"));
         assert_eq!(p.fields.state_change_date, None);
@@ -1951,8 +1853,6 @@ mod tests {
             NoteSeverity::Info,
             "Blocked reason, external owner"
         ));
-        // Links: parent from the preset, dependencies paired by the server's data and kept
-        // only when items on the levels use them.
         assert_eq!(p.links.parent, PARENT);
         assert_eq!(
             p.links.dependencies,
@@ -1983,13 +1883,11 @@ mod tests {
             NoteSeverity::Info,
             "Closest preset: close (preset)"
         ));
-        // Cross-check: Gamma directly under Alpha skips a level.
         assert!(has_note(
             &d,
             NoteSeverity::Warning,
             "skip a level: Gamma under Alpha (1 link)"
         ));
-        // Kinds: the page groups notes by them.
         let kind = |text: &str| {
             d.notes
                 .iter()
@@ -2003,7 +1901,6 @@ mod tests {
         assert_eq!(kind("skip a level"), Some(NoteKind::Warning));
         assert_eq!(kind("Closest preset"), Some(NoteKind::Info));
         assert_eq!(d.closest_preset.as_deref(), Some("close"));
-        // Targets: the page leads from a note to these parts of the profile.
         let targets = |text: &str| {
             d.notes
                 .iter()
@@ -2099,15 +1996,12 @@ mod tests {
             NoteSeverity::Warning,
             "Levels from type categories"
         ));
-        // No effort role: the closest preset's points field is missing, another preset's exists.
         assert_eq!(d.profile.fields.points.as_deref(), Some("Ex.Size"));
-        // No backlog order role: the preset's rank candidate, which the server lists.
         assert_eq!(d.profile.fields.backlog_rank.as_deref(), Some("Ex.Order"));
     }
 
     #[tokio::test]
     async fn parent_links_when_categories_are_missing() {
-        // No project, backlog or categories: all 404 in the fake.
         let d = detect(&base(), &target(), &presets(), || NOW)
             .await
             .unwrap();
@@ -2145,7 +2039,6 @@ mod tests {
         );
         t.links.clear();
         let d = detect(&t, &target(), &presets(), || NOW).await.unwrap();
-        // Preset levels kept where the server has the types.
         assert_eq!(
             level_types(&d),
             vec![vec!["Alpha"], vec!["Beta"], vec!["Gamma"], vec!["Leaf"]]
@@ -2195,8 +2088,6 @@ mod tests {
         ));
     }
 
-    /// The base relation types plus a synthetic dependency pair `Ex.Far.*`, flagged remote
-    /// when `remote`.
     fn with_far_pair(t: FakeTransport, remote: bool) -> FakeTransport {
         let mut rels = t.gets[&(
             "collection".to_string(),
@@ -2220,7 +2111,6 @@ mod tests {
     #[tokio::test]
     async fn remote_link_types_are_not_dependency_candidates() {
         let mut t = with_far_pair(with_backlog(base()), true);
-        // The server would refuse them in the count query.
         t.refused = vec!["Ex.Far.Ahead", "Ex.Far.Back"];
         let d = detect(&t, &target(), &presets(), || NOW).await.unwrap();
         assert_eq!(
@@ -2240,7 +2130,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_link_type_the_count_query_is_refused_for_is_skipped() {
-        // Not flagged remote, yet refused: retried without it, the others still counted.
         let mut t = with_far_pair(with_backlog(base()), false);
         t.refused = vec!["Ex.Far.Ahead"];
         let d = detect(&t, &target(), &presets(), || NOW).await.unwrap();
@@ -2264,8 +2153,6 @@ mod tests {
         assert!(!has_note(&d, NoteSeverity::Warning, "could not be counted"));
     }
 
-    /// `with_backlog(base())` with a typed field list (the flag `flag` when set) and a types list
-    /// giving each type its fields from `type_fields`.
     fn with_flag_fields(flag: Option<&str>, type_fields: &[(&str, &[&str])]) -> FakeTransport {
         let system = presets::builtin().remove(0).fields;
         let mut fields: Vec<Value> = [
@@ -2325,7 +2212,6 @@ mod tests {
         };
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
 
-        // A type of the levels uses the field a preset names: set.
         let t = with_flag_fields(Some("Ex.Blocked"), &[("Beta", &["Ex.Blocked"])]);
         let d = detect(&t, &target(), &presets, || NOW).await.unwrap();
         assert_eq!(d.profile.fields.blocked_flag.as_deref(), Some("Ex.Blocked"));
@@ -2334,14 +2220,11 @@ mod tests {
             NoteSeverity::Info,
             "Blocked flag field: Ex.Blocked."
         ));
-        // Custom text fields by display name (the synthetic type field is one); stock, non-text
-        // and untyped fields left out.
         assert_eq!(
             d.custom_text_fields,
             names(&["Ex.Type", "Ex.Notes", "Ex.Blocked", "Ex.Reason"])
         );
 
-        // Listed, but used only by a type outside the levels: unset, with a note.
         let t = with_flag_fields(Some("Ex.Blocked"), &[("Loose", &["Ex.Blocked"])]);
         let d = detect(&t, &target(), &presets, || NOW).await.unwrap();
         assert_eq!(d.profile.fields.blocked_flag, None);
@@ -2352,7 +2235,6 @@ mod tests {
             "{message}"
         );
 
-        // The types list gives no fields: the field list alone decides, and says so.
         let t = with_flag_fields(Some("Ex.Blocked"), &[]);
         let d = detect(&t, &target(), &presets, || NOW).await.unwrap();
         assert_eq!(d.profile.fields.blocked_flag.as_deref(), Some("Ex.Blocked"));
@@ -2362,7 +2244,6 @@ mod tests {
             "did not say which types use it"
         ));
 
-        // Not on the server: unset, with a note for the details only.
         let t = with_flag_fields(None, &[("Beta", &["Ex.Other"])]);
         let d = detect(&t, &target(), &presets, || NOW).await.unwrap();
         assert_eq!(d.profile.fields.blocked_flag, None);

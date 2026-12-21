@@ -1,15 +1,12 @@
-//! Error as the page sees it: a stable code and a displayable message.
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// Cause of a failure; the page uses it to decide what to do, the message is for display.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
     NoToken,
-    /// No saved process profile: detect one or load a preset.
     NoProfile,
     InvalidInput,
     Network,
@@ -19,9 +16,8 @@ pub enum ErrorCode {
     NotFound,
     Server,
     Unexpected,
-    /// The WIQL query matched more work items than the server allows (20,000): narrow the scope.
+    /// The WIQL query matched more than Azure DevOps's 20,000-item limit.
     QueryTooLarge,
-    /// A request the read-only allowlist refused to send.
     Blocked,
     Keyring,
     Storage,

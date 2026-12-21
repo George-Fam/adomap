@@ -1,25 +1,4 @@
-//! Read-only access to the process profiles the web extension shares in Azure DevOps extension
-//! data (`src/ext/profileStore.ts` writes them), so a host without local profiles can use the
-//! team's. Only `GET`s, through the `Transport` and so through `request::check_allowed`.
-//!
-//! Layout, at the default (collection) scope of the extension (`ExtensionId`, by default
-//! `DEFAULT_PUBLISHER.DEFAULT_EXTENSION`; a test build may be packaged under another publisher):
-//!
-//! - `PROFILES_COLLECTION`: one document per profile, its id the profile id, the profile under
-//!   `profile`.
-//! - `SETTINGS_COLLECTION` / `SETTINGS_DOC_ID`: `default_profile_id` and `process_defaults`.
-//! - `PROJECTS_COLLECTION`: one document per project, its id the project GUID: `profile_id`
-//!   (the pin), `process_template_id` and `overlay`.
-//! - `LEGACY_COLLECTION` (before #83): one document per project, `profile-{GUID}`, holding its
-//!   profile and overlay. The hub moves it on the project's first profile save in the new
-//!   layout; until then the extension uses it as it is, and so does `read_shared` (read only,
-//!   never moved).
-//!
-//! Profiles may still be in format 1: they are upgraded as the extension does (the WIQL filter
-//! of a format-1 profile becomes the project's overlay, `migrate::profile_from_v1`).
-//!
-//! The extension data API is a preview API: its `api-version` needs `-preview.1`
-//! (`data_api_version`). The caller builds a transport with that version.
+//! The extension data API is preview-only: its `api-version` needs `-preview.1` (`data_api_version`).
 use std::collections::BTreeMap;
 
 use serde_json::Value;
@@ -43,26 +22,18 @@ const LEGACY_PREFIX: &str = "profile-";
 /// Id given to a project's pre-#83 profile (which has none), pinned on it for this read.
 pub const LEGACY_PROFILE_ID: &str = "legacy-project-profile";
 
-/// What the extension shares for one project: the collection defaults, the project's
-/// document and every readable profile.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SharedProfiles {
     pub default_profile_id: Option<String>,
-    /// Process template id (lowercase) to profile id.
     pub process_defaults: BTreeMap<String, String>,
     pub project: SharedProject,
-    /// The readable profiles, each with its document id as `id`.
     pub profiles: Vec<Profile>,
-    /// One line per profile document that could not be read (ignored).
     pub warnings: Vec<String>,
 }
 
-/// A project's document; all empty when it has none.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SharedProject {
-    /// The profile pinned on the project.
     pub profile_id: Option<String>,
-    /// Lowercase; empty when unknown.
     pub process_template_id: String,
     pub overlay: ProjectOverlay,
 }
@@ -85,7 +56,6 @@ impl Default for ExtensionId {
 }
 
 impl ExtensionId {
-    /// `publisher.id`, as the extension's context names it (e.g. `GeorgeFam.ado-map`).
     pub fn parse(text: &str) -> Result<Self, AppError> {
         let segment = |s: &str| {
             (1..=64).contains(&s.len())
@@ -111,14 +81,11 @@ impl std::fmt::Display for ExtensionId {
     }
 }
 
-/// `{version}-preview.1` for the numeric part of `version` (`7.1` or `7.1-preview.2` give
-/// `7.1-preview.1`).
 pub fn data_api_version(version: &str) -> String {
     let numeric = version.trim().split('-').next().unwrap_or_default();
     format!("{numeric}-preview.1")
 }
 
-/// The resource (under the collection's `_apis/`) of a collection's documents, or of one.
 pub fn document_resource(extension: &ExtensionId, collection: &str, id: Option<&str>) -> String {
     let mut out = format!(
         "ExtensionManagement/InstalledExtensions/{}/{}/Data/Scopes/Default/Current/Collections/{collection}/Documents",
@@ -131,7 +98,6 @@ pub fn document_resource(extension: &ExtensionId, collection: &str, id: Option<&
     out
 }
 
-/// The body, or `None` when the server says there is no such document or collection (404).
 /// Seen on Azure DevOps Server 25H2: a missing collection of an installed extension is 404 with
 /// the typeKey `DocumentCollectionDoesNotExistException` (a missing document likewise, with
 /// `DocumentDoesNotExistException`), so empty here. An extension that is not installed under
@@ -161,8 +127,7 @@ fn non_empty(v: &Value) -> Option<String> {
     v.as_str().filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-/// `default_profile_id` and `process_defaults` of the settings document, as the extension
-/// reads them (`defaultsOf`).
+/// Matches the extension's `defaultsOf`.
 pub fn parse_defaults(doc: &Value) -> (Option<String>, BTreeMap<String, String>) {
     let mut defaults = BTreeMap::new();
     if let Some(map) = doc.get("process_defaults").and_then(Value::as_object) {
@@ -189,9 +154,7 @@ fn overlay_of(doc: &Value) -> ProjectOverlay {
         .unwrap_or_default()
 }
 
-/// A stored profile in the current format, as the extension upgrades it (`upgradeProfile`): a
-/// format-1 profile comes with the overlay holding its WIQL filter. `None` if it is no valid
-/// profile (`Profile::validate`, the id aside).
+/// Matches the extension's `upgradeProfile`: a format-1 profile moves its WIQL filter to the overlay.
 pub fn upgrade_profile(v: &Value) -> Option<(Profile, Option<ProjectOverlay>)> {
     let (profile, overlay) = if v.get("format").and_then(Value::as_u64) == Some(1) {
         let (p, o) = profile_from_v1(v).ok()?;
@@ -240,9 +203,7 @@ fn documents(body: &Value) -> &[Value] {
         .unwrap_or_default()
 }
 
-/// The profiles of the profile documents, each with its document id, upgraded
-/// (`upgrade_profile`; a shared profile's own WIQL filter is dropped, as the extension does); a
-/// document that holds no valid profile is a warning.
+/// Drops any v1 WIQL filter on shared profiles, matching the extension.
 pub fn parse_profiles(body: &Value) -> (Vec<Profile>, Vec<String>) {
     let mut profiles = Vec::new();
     let mut warnings = Vec::new();
@@ -273,7 +234,6 @@ pub fn parse_profiles(body: &Value) -> (Vec<Profile>, Vec<String>) {
     (profiles, warnings)
 }
 
-/// The pre-#83 document of a project: its profile (id `LEGACY_PROFILE_ID`) and overlay.
 pub fn parse_legacy(doc: &Value) -> Option<(Profile, ProjectOverlay)> {
     let (profile, v1_overlay) = upgrade_profile(&doc["profile"])?;
     let profile = Profile {
@@ -283,11 +243,6 @@ pub fn parse_legacy(doc: &Value) -> Option<(Profile, ProjectOverlay)> {
     Some((profile, v1_overlay.unwrap_or_else(|| overlay_of(doc))))
 }
 
-/// Reads the shared profiles, the collection defaults and the document of the project
-/// `project_id` (its GUID): three `GET`s. A missing document or collection counts as empty.
-/// A project without a document is read in the pre-#83 layout too (a fourth `GET`): its profile
-/// there, if any, is pinned on it for this read (as `LEGACY_PROFILE_ID`), with its overlay, as
-/// the extension uses it until the hub moves it.
 pub async fn read_shared<T: Transport>(
     transport: &T,
     extension: &ExtensionId,
@@ -362,7 +317,6 @@ mod tests {
     const PROJECT: &str = "00000000-0000-4000-8000-000000000001";
     const AGILE: &str = "5b1c0000-0000-4000-8000-0000000000a1";
 
-    /// Serves `docs` by resource; anything else is `NotFound`. Records what was asked.
     struct Fake {
         docs: HashMap<String, Result<Value, ErrorCode>>,
         asked: Mutex<Vec<String>>,
@@ -417,12 +371,10 @@ mod tests {
             .ends_with("/Collections/adomap-process-profiles/Documents"));
         assert_eq!(data_api_version("7.1"), "7.1-preview.1");
         assert_eq!(data_api_version(" 7.0-preview.2 "), "7.0-preview.1");
-        // Same extension as the manifest.
         let manifest: Value =
             serde_json::from_str(include_str!("../../../../extension/vss-extension.json")).unwrap();
         assert_eq!(manifest["publisher"], DEFAULT_PUBLISHER);
         assert_eq!(manifest["id"], DEFAULT_EXTENSION);
-        // Another publisher (a test build), checked as one path segment each.
         let other = ExtensionId::parse(" Test_Pub.ado-map ").unwrap();
         assert_eq!(other.to_string(), "Test_Pub.ado-map");
         assert!(document_resource(&other, SETTINGS_COLLECTION, None)
@@ -481,7 +433,6 @@ mod tests {
             shared.warnings
         );
         assert_eq!(t.asked.lock().unwrap().len(), 3);
-        // A bare array is a list too.
         let (profiles, _) = parse_profiles(&json!([profile_doc("p1")]));
         assert_eq!(profiles[0].id, "p1");
     }
@@ -503,7 +454,6 @@ mod tests {
             .is_err());
     }
 
-    /// A format-1 profile as the extension stored it before format 2 (WIQL filter inside).
     fn v1_profile() -> Value {
         let mut p = serde_json::to_value(crate::presets::builtin().remove(0)).unwrap();
         let o = p.as_object_mut().unwrap();
@@ -544,7 +494,6 @@ mod tests {
         );
         assert_eq!(shared.project.overlay.area_path, "");
         assert!(shared.warnings.is_empty());
-        // A format-2 legacy profile keeps the document's overlay; an unreadable one is a warning.
         let (_, overlay) = parse_legacy(
             &json!({ "profile": profile_doc("x")["profile"], "overlay": { "area_path": "A" } }),
         )

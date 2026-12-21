@@ -2,17 +2,8 @@
 import type { DayRange } from "./DayRange";
 import type { Weekday } from "./Weekday";
 
-/**
- * When the team works: its working days of the week (team settings) and the team days off of
- * its sprints. Read from the server, never assumed.
- */
 export type TeamCalendar = { 
 /**
- * Days of the week the team works, Sunday first, never empty.
+ * Sunday first, never empty.
  */
-working_days: Array<Weekday>, 
-/**
- * Team days off of the team's sprints (not each member's). Empty when there are none or
- * they could not be read (`Snapshot::warnings` says which).
- */
-days_off: Array<DayRange>, };
+working_days: Array<Weekday>, days_off: Array<DayRange>, };

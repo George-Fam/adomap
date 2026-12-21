@@ -2,32 +2,8 @@
 import type { Dependency } from "./Dependency";
 import type { HistoryItem } from "./HistoryItem";
 
+export type HistorySnapshot = { instant: string, past: boolean, items: Array<HistoryItem>, 
 /**
- * Everything the query matched at one instant.
+ * Outside-selection predecessors, for dependency status only; never counted in chart totals.
  */
-export type HistorySnapshot = { 
-/**
- * Canonical form: `YYYY-MM-DDTHH:MM:SSZ`.
- */
-instant: string, 
-/**
- * Whether the instant was past when fetched (`is_past`): its data never changes, and the
- * hosts cache it. `false` for "now" (and the last `PAST_MARGIN_SECS`), fetched each time.
- */
-past: boolean, 
-/**
- * The items matching the profile's query, the project overlay and the team (as
- * `fetch::fetch_teams` selects them), and `HistoryRequest::iteration`, at the instant.
- * Hidden states are left out, as in a `Snapshot`.
- */
-items: Array<HistoryItem>, 
-/**
- * The predecessors (by the profile's dependency links) of `items` that are not in
- * `items` (another sprint, outside the iteration filter), at the instant, so a chart can
- * tell whether an item waited on an open dependency. Never counted in a chart's totals.
- */
-predecessors: Array<HistoryItem>, 
-/**
- * Dependency links at the instant between the items of `items` and `predecessors`.
- */
-dependencies: Array<Dependency>, };
+predecessors: Array<HistoryItem>, dependencies: Array<Dependency>, };

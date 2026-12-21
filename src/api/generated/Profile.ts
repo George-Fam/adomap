@@ -5,60 +5,12 @@ import type { LinkMap } from "./LinkMap";
 import type { ProfileOrigin } from "./ProfileOrigin";
 import type { TypeDef } from "./TypeDef";
 
+export type Profile = { format: number, id: string, name: string, origin: ProfileOrigin, 
 /**
- * A process profile: the part shared by every project on the same process. What only
- * concerns one project is in its `settings::ProjectOverlay`.
+ * Lowercase process `templateTypeId`; empty for presets and pre-0.4 profiles.
  */
-export type Profile = { 
+process_template_id: string, levels: Array<Level>, types: Array<TypeDef>, hidden_types: Array<string>, hidden_states: Array<string>, links: LinkMap, fields: FieldMap, blocked_states: Array<string>, dependency_types: Array<string>, 
 /**
- * File format version, `PROFILE_FORMAT` when written by this build.
- */
-format: number, 
-/**
- * Id of the saved profile (`settings::is_valid_id`); the desktop stores it as
- * `profiles/<id>.json`. Empty for a profile not saved yet (detected, preset, imported):
- * saving it assigns one.
- */
-id: string, 
-/**
- * Display name, e.g. "Detected from Demo" or "Agile (preset)".
- */
-name: string, origin: ProfileOrigin, 
-/**
- * Process template id (`templateTypeId`, lowercase) the profile was detected from.
- * Empty when unknown (presets, profiles from before 0.4).
- */
-process_template_id: string, 
-/**
- * Hierarchy levels, top-down (for example portfolio levels, then requirements, then tasks).
- */
-levels: Array<Level>, 
-/**
- * Every known work item type, with its states. Types not in any level are still mapped.
- */
-types: Array<TypeDef>, 
-/**
- * Types left out of the query and the map, in every project using the profile. A project
- * hides more with its overlay.
- */
-hidden_types: Array<string>, 
-/**
- * States (by name, any type) left out of the map, in every project using the profile.
- */
-hidden_states: Array<string>, links: LinkMap, fields: FieldMap, 
-/**
- * States (by name, any type) that mean "blocked". Set by the user; detection leaves it empty.
- */
-blocked_states: Array<string>, 
-/**
- * Work item types that stand for an external dependency. Set by the user; detection leaves
- * it empty.
- */
-dependency_types: Array<string>, 
-/**
- * Keys of optional `FieldMap` entries (e.g. `activated_date`) the user left empty on
- * purpose: the hosts never fill them from the server (`profile_rules::fill_new_fields`).
- * Set by the profile editor; choosing a field removes its key. Unknown keys are kept and
- * ignored. Added in 0.5; older profiles read with none.
+ * Optional `FieldMap` keys the user left empty on purpose; hosts never auto-fill them.
  */
 declined_fields: Array<string>, };

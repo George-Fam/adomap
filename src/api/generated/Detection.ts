@@ -2,24 +2,4 @@
 import type { DetectionNote } from "./DetectionNote";
 import type { Profile } from "./Profile";
 
-/**
- * Result of "Detect process": a profile to review, and what the user should know about it.
- */
-export type Detection = { profile: Profile, notes: Array<DetectionNote>, 
-/**
- * Short name ("Agile") of the preset sharing the most types with the server, which the system
- * fields and the parent link came from. `None` when no preset shares a type. Added in 0.6.
- */
-closest_preset: string | null, 
-/**
- * Reference names of the project's custom text fields (a text type, outside the `System.`
- * and `Microsoft.` namespaces), by display name: suggestions for the blocked reason field,
- * never chosen. Empty when the fields could not be listed. Added in 0.7.
- */
-custom_text_fields: Array<string>, 
-/**
- * Reference names of every field the server lists for the project, sorted: the page keeps a
- * field the user picked on a re-detect only if the server still has it. Empty when the fields
- * could not be listed. Added in 0.7.
- */
-server_fields: Array<string>, };
+export type Detection = { profile: Profile, notes: Array<DetectionNote>, closest_preset: string | null, custom_text_fields: Array<string>, server_fields: Array<string>, };

@@ -1,28 +1,6 @@
-//! Request rules every `Transport` applies (security-sensitive). Kept here, once, so the
-//! native transport (`adomap-app`, reqwest) and the browser transport (`adomap-wasm`, `fetch`)
-//! cannot drift apart.
-//!
-//! - URLs: `Roots` from the `Target` (connection and project), `api_url`, `with_api_version`.
-//! - Read-only allowlist: `check_allowed` only, and tested here. A transport sends only what
-//!   an `AllowedRequest` holds, and `AllowedRequest::new` is the only way to build one: it runs
-//!   `check_allowed` on the final URL (with `api-version`). Build one per URL, and send every
-//!   auth round of that URL from it.
-//! - Redirects: never followed, so a `3xx` cannot lead a request outside the allowlist. The
-//!   native transport uses `reqwest::redirect::Policy::none()`; a browser `fetch` transport
-//!   must set `redirect: "manual"` or `"error"`. `map_reply` turns a `3xx` into an error: an
-//!   auth error when it carries `WWW-Authenticate` (Azure DevOps Services sends a missing or
-//!   wrong token to sign-in with a `302`), a wrong-address error otherwise.
-//! - `api-version`: `connection.api_version` (the default when empty), probing downward (7.1,
-//!   7.0, 6.0, 5.0) when the server rejects it, decided once per transport (`ApiVersion`,
-//!   `execute`). Each host gives only its authenticated send loop (`SendAuthenticated`), which
-//!   receives an `AllowedRequest` built by `execute`; `get`, `post`, the allowlist check and
-//!   the probe are here.
-//! - Throttling (`super::throttle`): `execute` waits and sends again after a `429` (or a `503`
-//!   with `Retry-After`); after a `2xx` that signals throttling it sends the collection's
-//!   requests one at a time (`throttle::Gate`) and waits as asked, within bounds. The host gives
-//!   the clock and the sleep (`SendAuthenticated::now_unix_ms`, `sleep`).
-//! - Status mapping (`map_status`) and redaction (`redact`, `scrub_sent`, `network_error`):
-//!   never let a token, an `Authorization` value or a URL with credentials reach an error message.
+//! Shared request and security rules kept in one place so native and browser transports cannot drift apart.
+//! Redirects are never followed (reqwest `Policy::none()`, browser `fetch` `redirect: "manual"`
+//! or `"error"`) so a `3xx` cannot escape the read-only allowlist.
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -41,12 +19,9 @@ use super::transport::{MaybeSend, MaybeSync, PostEndpoint, Scope};
 /// Known `api-version` values, highest first. The probe walks down this list.
 const API_VERSIONS: [&str; 4] = ["7.1", "7.0", "6.0", "5.0"];
 
-/// The addresses requests may go to, derived from the target.
 #[derive(Debug, Clone)]
 pub struct Roots {
-    /// `{server}/{collection}/`
     collection: Url,
-    /// `{server}/{collection}/{project}/`, `None` when no project is set.
     project: Option<Url>,
 }
 
@@ -70,7 +45,6 @@ impl Roots {
         })
     }
 
-    /// `{server}/{collection}/`: the origin and path prefix every request must stay under.
     pub fn collection(&self) -> &Url {
         &self.collection
     }
@@ -81,7 +55,6 @@ impl Roots {
             .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "No project is set."))
     }
 
-    /// Root URL of a `Scope`, ending with `/`.
     pub fn scope(&self, scope: &Scope) -> Result<Url, AppError> {
         match scope {
             Scope::Collection => Ok(self.collection.clone()),
@@ -103,7 +76,6 @@ impl Roots {
     }
 }
 
-/// `base` + one percent-encoded segment + trailing slash. `base` may or may not end with `/`.
 fn child_dir(base: &Url, segment: &str) -> Result<Url, AppError> {
     let mut url = base.clone();
     url.path_segments_mut()
@@ -147,7 +119,6 @@ pub fn api_url(root: &Url, resource: &str, query: &[(&str, &str)]) -> Result<Url
     Ok(url)
 }
 
-/// `url` with `api-version` appended as the last query parameter.
 pub fn with_api_version(url: &Url, version: &str) -> Url {
     let mut url = url.clone();
     url.query_pairs_mut().append_pair("api-version", version);
@@ -232,7 +203,6 @@ impl AllowedRequest {
         Ok(AllowedRequest { method, url })
     }
 
-    /// `"GET"`, `"OPTIONS"` or `"POST"`.
     pub fn method(&self) -> &'static str {
         self.method
     }
@@ -248,7 +218,6 @@ fn parse_version(v: &str) -> Option<(u32, u32)> {
     Some((major.parse().ok()?, minor.parse().ok()?))
 }
 
-/// The next lower known `api-version` after `current`, or `None` at the bottom.
 pub fn next_version(current: &str) -> Option<&'static str> {
     let current = parse_version(current)?;
     API_VERSIONS
@@ -278,8 +247,6 @@ pub fn proves_version(status: u16) -> bool {
     }
 }
 
-/// The `api-version` of one transport: the configured one (`api_version_or_default`), until a
-/// response proves which one the server accepts (`execute`). Decided once.
 #[derive(Debug)]
 pub struct ApiVersion {
     configured: String,
@@ -294,7 +261,6 @@ impl ApiVersion {
         }
     }
 
-    /// The version the server accepted, once known.
     pub fn decided(&self) -> Option<String> {
         crate::lock_unpoisoned(&self.decided).clone()
     }
@@ -307,20 +273,13 @@ impl ApiVersion {
     }
 }
 
-/// The host side of a transport: its roots, its `api-version` state, and one authenticated
-/// request. The send loops of the hosts differ (handshake rounds and tracing on the desktop, a
-/// fresh host token and one retry in the browser), so each host keeps its own.
+/// Host-specific transport hooks; each host keeps its own auth loop because native handshakes and browser tokens differ.
 pub trait SendAuthenticated: MaybeSend + MaybeSync {
     fn roots(&self) -> &Roots;
 
     fn api_version(&self) -> &ApiVersion;
 
-    /// Sends `request` (`api-version` included) with `body`, answering auth challenges.
-    /// `execute` builds the `AllowedRequest` (`AllowedRequest::new` runs the allowlist), so no
-    /// host can send an unchecked request.
-    /// Returns the first non-401 response: status, body and throttling headers
-    /// (`throttle::RateHeaders::NAMES`). Every credential sent (and every token received) is
-    /// added to `sent`, so `execute` can remove it from the error.
+    /// Every credential sent (and token received) must be pushed to `sent` so `execute` can scrub it from errors.
     fn send_authenticated(
         &self,
         request: &AllowedRequest,
@@ -328,21 +287,14 @@ pub trait SendAuthenticated: MaybeSend + MaybeSync {
         sent: &mut Vec<Secret>,
     ) -> impl Future<Output = Result<Reply, AppError>> + MaybeSend;
 
-    /// Waits `duration` without blocking the runtime (the throttling waits of `execute`).
     fn sleep(&self, duration: Duration) -> impl Future<Output = ()> + MaybeSend;
 
-    /// The current time, Unix milliseconds (`Retry-After` dates and the backoff jitter).
     fn now_unix_ms(&self) -> u64;
 
-    /// The throttling state this host's requests share. Default: the collection's, one per
-    /// collection URL in the process (`throttle::gate_for`).
     fn throttle_gate(&self) -> Arc<throttle::Gate> {
         throttle::gate_for(self.roots().collection().as_str())
     }
 
-    /// Called before `execute` waits `wait` after a response with `status` to `request`: a
-    /// throttled answer (`retry` is the attempt about to be sent) or a paced `2xx` (`retry`
-    /// is `None`). For diagnostics only. Default: nothing.
     fn waiting(
         &self,
         request: &AllowedRequest,
@@ -354,14 +306,11 @@ pub trait SendAuthenticated: MaybeSend + MaybeSync {
         let _ = (request, status, wait, retry, sent);
     }
 
-    /// Called when the allowlist refuses `method` `url` (`api-version` included), before
-    /// anything is sent. `err` is the `Blocked` error `execute` returns. Default: nothing.
     fn refused(&self, method: &str, url: &Url, err: &AppError, sent: &[Secret]) {
         let _ = (method, url, err, sent);
     }
 }
 
-/// `Transport::get` of every host.
 pub async fn get<S: SendAuthenticated>(
     host: &S,
     scope: &Scope,
@@ -373,7 +322,6 @@ pub async fn get<S: SendAuthenticated>(
     execute(host, "GET", url, None).await
 }
 
-/// `Transport::post` of every host.
 pub async fn post<S: SendAuthenticated>(
     host: &S,
     endpoint: PostEndpoint,
@@ -386,9 +334,7 @@ pub async fn post<S: SendAuthenticated>(
     execute(host, "POST", url, Some(&body)).await
 }
 
-/// Sends with the `api-version` probe. `url` has no `api-version` yet. Each URL goes through
-/// `AllowedRequest::new` before the host sees it; a refusal is `ErrorCode::Blocked`. Every
-/// credential sent is removed from the error, should the server echo it back.
+/// Runs every URL through `AllowedRequest::new` and scrubs any echoed credentials from errors.
 pub async fn execute<S: SendAuthenticated>(
     host: &S,
     method: &str,
@@ -442,14 +388,6 @@ async fn execute_probing<S: SendAuthenticated>(
     }
 }
 
-/// One request through the host's send loop, honouring throttling (`super::throttle`): after
-/// a throttled answer, waits as asked (or a backoff) and sends again, up to
-/// `throttle::MAX_ATTEMPTS` sends; then, or when the server asks for a wait over
-/// `throttle::MAX_RETRY_WAIT`, fails with `throttle::throttled_error`. While the collection's
-/// gate is serial, waits for its slot and its `not_before` instant before sending. A `2xx` that
-/// signals throttling (`throttle::signalled`) makes the gate serial and sets that instant; a
-/// `2xx` without a signal ends serial mode and pauses on a low `X-RateLimit-Remaining`
-/// (`throttle::pace`).
 async fn send_throttled<S: SendAuthenticated>(
     host: &S,
     allowed: &AllowedRequest,
@@ -498,9 +436,6 @@ async fn send_throttled<S: SendAuthenticated>(
     }
 }
 
-/// The slot of `gate` while it is serial, once the request holding it is done and the gate's
-/// `not_before` instant is past (that wait is told to `waiting` as a paced `200`); `None`
-/// when the gate is (or becomes) normal.
 async fn take_slot<'g, S: SendAuthenticated>(
     host: &S,
     gate: &'g throttle::Gate,
@@ -520,21 +455,15 @@ async fn take_slot<'g, S: SendAuthenticated>(
     None
 }
 
-/// How a send failed before any response, for `network_error`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetworkFailure {
-    /// No answer in time.
     Timeout,
-    /// No connection to the server.
     Connect,
-    /// The request could not be handed to the network.
     Send,
-    /// The connection broke (while sending or reading the answer).
     Broken,
 }
 
-/// The error of a failed send, with `detail` (raw text of the cause, e.g. the innermost
-/// error) redacted and shortened by `short_detail`. A timeout carries no detail.
+/// Redacts and shortens `detail`; timeouts carry no detail.
 pub fn network_error(failure: NetworkFailure, detail: &str) -> AppError {
     let message = match failure {
         NetworkFailure::Timeout => {
@@ -547,9 +476,6 @@ pub fn network_error(failure: NetworkFailure, detail: &str) -> AppError {
     AppError::new(ErrorCode::Network, with_detail(message, detail))
 }
 
-/// `message (detail)`, with `detail` redacted and shortened, before the final period of a
-/// `message` that ends with one ("Could not connect to the server (detail)."); `message` alone
-/// when the detail is empty.
 pub fn with_detail(message: &str, detail: &str) -> String {
     let detail = short_detail(detail);
     // A detail that is itself a sentence would end in ".)." otherwise.
@@ -568,14 +494,8 @@ pub fn short_detail(text: &str) -> String {
     redact(text).chars().take(200).collect()
 }
 
-/// Removes credentials from text that may end up in an error message: the rest of the line
-/// after an `Authorization` header name (also at the end of a longer key, `proxyAuthorization:`),
-/// the whole credential after an auth scheme (`Basic`, `Bearer`, `Negotiate`, `NTLM`, any case,
-/// after any white space or `%20`, `%09`, `%0A`, `%0D`, `+`, `%2B`, quoted or not), the value of a
-/// `token`, `pat`, `password`, `secret`, `apikey`, `api_key` or `api-key` key (`key=value`,
-/// `key: value`, `"key": "value"`, `key%3Dvalue`; also `accesstoken`, `client_secret`...), and
-/// the user information of URLs. Shared cases and known limits:
-/// `crates/adomap-core/testdata/redaction.json`.
+/// Redacts `Authorization` headers, auth-scheme credentials, secret key/value pairs, and URL
+/// userinfo. Shared cases and known limits: `crates/adomap-core/testdata/redaction.json`.
 pub fn redact(text: &str) -> String {
     redact_schemes(&redact_userinfo(text))
 }
@@ -596,10 +516,8 @@ const KEYS: [(&str, bool); 7] = [
 ];
 /// Quotes before or after a key or a value, JSON-escaped too (`\"`).
 const QUOTES: [char; 4] = ['"', '\'', '`', '\\'];
-/// Quotes that end a value.
 const CLOSE: [char; 3] = ['"', '\'', '`'];
 
-/// End of the run of characters of `text` starting at `from` that `stop` does not match.
 fn run_end(text: &str, from: usize, stop: impl Fn(char) -> bool) -> usize {
     text[from..].find(stop).map_or(text.len(), |e| from + e)
 }
@@ -632,8 +550,6 @@ fn redact_userinfo(text: &str) -> String {
     out
 }
 
-/// Length of what joins a key to its value in `after` (lower case): `=`, `:`, `%3d` or `%3a`,
-/// with quotes and white space around (`": "`). `None` when there is none.
 fn key_separator(after: &str) -> Option<usize> {
     let a = after
         .trim_start_matches(QUOTES)
@@ -651,9 +567,7 @@ fn key_separator(after: &str) -> Option<usize> {
     Some(after.len() - b.len())
 }
 
-/// Start and end of the credential after an auth scheme at `i`, if one is there. Everything
-/// up to the next blank or quote is the credential, whatever it looks like; when encoded, also
-/// up to the next query parameter.
+/// Redacts everything after an auth scheme up to the next blank or quote (or `&`/`#` when encoded), regardless of shape.
 fn credential(text: &str, lower: &str, i: usize) -> Option<(usize, usize)> {
     let rest = &lower[i..];
     let after = i + SCHEMES.iter().find(|s| rest.starts_with(**s))?.len();
@@ -676,7 +590,6 @@ fn credential(text: &str, lower: &str, i: usize) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
-/// Start of the value of a secret key at `i` (after its separator), if one is there.
 fn key_value_start(text: &str, lower: &str, i: usize) -> Option<usize> {
     let boundary = !text[..i].ends_with(|c: char| c.is_ascii_alphanumeric());
     let rest = &lower[i..];
@@ -802,9 +715,6 @@ pub fn sign_in_redirect_error() -> AppError {
     )
 }
 
-/// Maps a final (non-401) reply to the body or an error: `map_status`, except that a `3xx`
-/// with a `WWW-Authenticate` challenge is an auth error (`sign_in_redirect_error`). The
-/// redirect is never followed either way.
 pub fn map_reply(reply: Reply) -> Result<Vec<u8>, AppError> {
     if (300..400).contains(&reply.status) && reply.challenged {
         return Err(sign_in_redirect_error());
@@ -812,7 +722,6 @@ pub fn map_reply(reply: Reply) -> Result<Vec<u8>, AppError> {
     map_status(reply.status, reply.body)
 }
 
-/// Maps a final (non-401) response to the body or an error.
 pub fn map_status(status: u16, body: Vec<u8>) -> Result<Vec<u8>, AppError> {
     let code = status;
     match status {
@@ -860,12 +769,10 @@ pub fn map_status(status: u16, body: Vec<u8>) -> Result<Vec<u8>, AppError> {
     }
 }
 
-/// 2xx.
 fn is_success(status: u16) -> bool {
     (200..300).contains(&status)
 }
 
-/// The `message` of an Azure DevOps error body, redacted and shortened.
 fn server_message(body: &[u8]) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
     let message = value.get("message")?.as_str()?;
@@ -911,7 +818,6 @@ fn sent_secrets(header: &Secret) -> Vec<String> {
     out
 }
 
-/// `s` percent-encoded: every byte but the unreserved characters, as `%XX`.
 fn percent_encode(s: &str, upper: bool) -> String {
     s.bytes()
         .map(|b| match b {
@@ -924,8 +830,6 @@ fn percent_encode(s: &str, upper: bool) -> String {
         .collect()
 }
 
-/// `err` with every sent secret removed from its message. `sent`: each `Authorization`
-/// value sent for the request.
 pub fn scrub_sent(mut err: AppError, sent: &[Secret]) -> AppError {
     for secret in sent.iter().flat_map(sent_secrets) {
         if err.message.contains(&secret) {
@@ -1002,7 +906,6 @@ mod tests {
             r.post_path(PostEndpoint::Wiql).unwrap(),
             "/tfs/Default%20Collection/My%20Project/_apis/wit/wiql"
         );
-        // Server at the root, trailing slash.
         let root_target = target_at(
             "https://tfs.example.com/",
             "DefaultCollection",
@@ -1050,7 +953,6 @@ mod tests {
             }
         };
         assert!(ok("GET", &format!("{base}/_apis/projects?api-version=7.1")));
-        // Project list, process and teams (`discovery::list_projects`, `list_teams`).
         let id = "00000000-0000-4000-8000-000000000001";
         for res in [
             "projects?%24top=100&%24skip=0",
@@ -1061,7 +963,6 @@ mod tests {
             assert!(!ok("POST", &format!("{base}/_apis/{res}")), "{res}");
             assert!(!ok("PATCH", &format!("{base}/_apis/{res}")), "{res}");
         }
-        // Team settings (`fetch`, a named team; the route without a team segment is a GET too).
         for res in [
             "My%20Project/Team%20A/_apis/work/teamsettings/iterations",
             "My%20Project/Team%20A/_apis/work/teamsettings/teamfieldvalues",
@@ -1083,7 +984,6 @@ mod tests {
             "POST",
             &format!("{base}/My%20Project/_apis/wit/workitemsbatch")
         ));
-        // Outside the collection, other origins, credentials, dot segments.
         assert!(!ok(
             "GET",
             "https://tfs.example.com/tfs/Other/_apis/projects"
@@ -1111,7 +1011,6 @@ mod tests {
             "https://u:p@tfs.example.com/tfs/Default%20Collection/_apis"
         ));
         assert!(!ok("GET", &format!("{base}/_apis#x")));
-        // Encoded separators and dots, raw backslash.
         for path in [
             "_apis/wit%2f..%2fx",
             "_apis/wit%2Fx",
@@ -1126,7 +1025,6 @@ mod tests {
             "POST",
             &format!("{base}/My%20Project/_apis/wit%2Fwiql")
         ));
-        // POST only to the two endpoints.
         assert!(!ok(
             "POST",
             &format!("{base}/My%20Project/_apis/wit/workitems/1")
@@ -1137,7 +1035,6 @@ mod tests {
         ));
         assert!(!ok("POST", &format!("{base}/Other/_apis/wit/wiql")));
         assert!(!ok("POST", &format!("{base}/_apis/wit/wiql")));
-        // No other method, anywhere.
         for m in [
             "PUT", "PATCH", "DELETE", "HEAD", "get", "post", "CONNECT", "TRACE", "",
         ] {
@@ -1146,7 +1043,6 @@ mod tests {
                 "{m}"
             );
         }
-        // Without a project there is no POST target.
         let no_project = Roots::from_target(&Target {
             project: String::new(),
             ..target()
@@ -1177,7 +1073,6 @@ mod tests {
         let root = r.scope(&Scope::Collection).unwrap();
         let version = data_api_version("7.1");
         let project = "00000000-0000-4000-8000-000000000001";
-        // The reads `extension_data::read_shared` makes, as built for the transport.
         for resource in [
             document_resource(
                 &ExtensionId::default(),
@@ -1194,11 +1089,9 @@ mod tests {
         ] {
             let u = with_api_version(&api_url(&root, &resource, &[]).unwrap(), &version);
             assert!(ok("GET", &u), "{u}");
-            // A write to the same document or collection is refused.
             for m in ["POST", "PUT", "PATCH", "DELETE"] {
                 assert!(!ok(m, &u), "{m} {u}");
             }
-            // Only under this server and collection.
             for other in [
                 "https://other.example.com/tfs/Default%20Collection/",
                 "https://tfs.example.com/tfs/Other/",
@@ -1208,7 +1101,6 @@ mod tests {
                 assert!(!ok("GET", &u), "{u}");
             }
         }
-        // An id that would step out of the collection's documents is refused.
         let escape = url(&format!(
             "{root}_apis/{}/..%2F..%2Fadomap-settings",
             document_resource(&ExtensionId::default(), PROJECTS_COLLECTION, None)
@@ -1228,17 +1120,14 @@ mod tests {
         let get = format!("{base}/_apis/projects?api-version=7.1");
         assert_eq!(build("GET", &get).unwrap().method(), "GET");
         let refused = [
-            // Refused method.
             build("DELETE", &wiql),
             build("PATCH", &get),
             build("get", &get),
-            // Refused POST path.
             build(
                 "POST",
                 &format!("{base}/My%20Project/_apis/wit/workitems/1"),
             ),
             build("POST", &get),
-            // Outside the roots.
             build("GET", "https://tfs.example.com/tfs/Other/_apis/projects"),
             build(
                 "GET",
@@ -1290,7 +1179,6 @@ mod tests {
         assert_eq!(code(302), Some(ErrorCode::Unexpected));
         assert_eq!(code(500), Some(ErrorCode::Server));
         assert_eq!(code(400), Some(ErrorCode::Unexpected));
-        // A 5xx keeps the body's message, redacted, so a cause such as TF400497 is visible.
         let e = map_status(
             500,
             br#"{"message":"TF400497: invalid. Authorization: Basic OmFiYw=="}"#.to_vec(),
@@ -1320,7 +1208,6 @@ mod tests {
         .unwrap_err()
         .message;
         assert!(!message.contains("OmFiYw"), "{message}");
-        // Echoes of a sent credential, percent-encoded too, are removed.
         let sent = [Secret::new("Basic OjErYS9i")]; // `:1+a/b`
         let err = AppError::new(
             ErrorCode::Auth,
@@ -1332,11 +1219,8 @@ mod tests {
         );
     }
 
-    /// Method and body of one send.
     type SentRequest = (&'static str, Option<Vec<u8>>);
 
-    /// A host answering from a queue (then `200 {}`), recording every send and every wait.
-    /// Its sleep returns at once.
     struct ThrottleHost {
         roots: Roots,
         version: ApiVersion,
@@ -1344,9 +1228,8 @@ mod tests {
         sends: Mutex<Vec<SentRequest>>,
         sleeps: Mutex<Vec<Duration>>,
         waits: Mutex<Vec<(u16, Duration, Option<usize>)>>,
-        /// Its own, so the tests do not share the collection's.
+        /// Per-test gate so parallel tests do not share the process-wide collection gate.
         gate: Arc<throttle::Gate>,
-        /// Unix milliseconds; each sleep moves it on.
         clock: std::sync::atomic::AtomicU64,
         in_flight: std::sync::atomic::AtomicUsize,
         most_in_flight: std::sync::atomic::AtomicUsize,
@@ -1470,8 +1353,6 @@ mod tests {
 
     #[test]
     fn redirect_with_a_challenge_is_an_auth_error() {
-        // Azure DevOps Services: a wrong or missing token gets a 302 to sign-in that carries
-        // `WWW-Authenticate`. One send, not followed, the auth error, no version decided.
         let h = host(vec![reply(302, &[]).with_challenge(true)]);
         let err = get_projects(&h).unwrap_err();
         assert_eq!(err.code, ErrorCode::Auth);
@@ -1480,12 +1361,10 @@ mod tests {
             .starts_with("The token is missing, invalid or expired"));
         assert_eq!(h.sends(), 1);
         assert!(h.version.decided().is_none());
-        // A redirect without a challenge still points at the address.
         let h = host(vec![reply(301, &[])]);
         let err = get_projects(&h).unwrap_err();
         assert_eq!(err.code, ErrorCode::Unexpected);
         assert!(err.message.contains("Check the server address"));
-        // A challenge on any other status changes nothing.
         let code = |r: Reply| map_reply(r).err().map(|e| e.code);
         assert_eq!(code(reply(200, &[]).with_challenge(true)), None);
         assert_eq!(
@@ -1500,7 +1379,6 @@ mod tests {
 
     #[test]
     fn throttled_requests_wait_as_asked_then_succeed() {
-        // `Retry-After` in seconds, then a 200: one wait, two sends.
         let h = host(vec![reply(429, &[("Retry-After", "2")])]);
         assert_eq!(get_projects(&h).unwrap(), b"{}");
         assert_eq!(h.sends(), 2);
@@ -1509,10 +1387,8 @@ mod tests {
             *h.waits.lock().unwrap(),
             [(429, Duration::from_secs(2), Some(2))]
         );
-        // A 429 does not decide the api-version; the 200 after it does.
         assert!(h.version.decided().is_some());
 
-        // As an HTTP date, against the host's clock; a 503 with `Retry-After` too.
         let h = host(vec![
             reply(429, &[("retry-after", "Sat, 19 Dec 2026 12:00:05 GMT")]),
             reply(503, &[("Retry-After", "1")]),
@@ -1521,7 +1397,6 @@ mod tests {
         assert_eq!(h.sends(), 3);
         assert_eq!(h.sleeps(), [Duration::from_secs(5), Duration::from_secs(1)]);
 
-        // No `Retry-After`: a backoff with jitter.
         let h = host(vec![reply(429, &[])]);
         assert!(get_projects(&h).is_ok());
         let wait = h.sleeps()[0];
@@ -1530,7 +1405,6 @@ mod tests {
             "{wait:?}"
         );
 
-        // The read-only POST queries are sent again, with the same body.
         let h = host(vec![reply(429, &[("Retry-After", "1")])]);
         let query = serde_json::json!({"query": "q"});
         assert!(block_on(post(&h, PostEndpoint::Wiql, &query)).is_ok());
@@ -1541,7 +1415,6 @@ mod tests {
 
     #[test]
     fn throttling_gives_up_with_a_clear_error() {
-        // At most `MAX_ATTEMPTS` sends, then the server's last figure.
         let h = host(vec![
             reply(429, &[("Retry-After", "3")]),
             reply(429, &[("Retry-After", "3")]),
@@ -1556,7 +1429,6 @@ mod tests {
         assert_eq!(h.sends(), throttle::MAX_ATTEMPTS);
         assert_eq!(h.sleeps().len(), throttle::MAX_ATTEMPTS - 1);
 
-        // A wait over the maximum is not made.
         let h = host(vec![reply(429, &[("Retry-After", "120")])]);
         let err = get_projects(&h).unwrap_err();
         assert!(
@@ -1566,7 +1438,6 @@ mod tests {
         );
         assert_eq!((h.sends(), h.sleeps().len()), (1, 0));
 
-        // A 503 without `Retry-After` and other 4xx (with one) are not retried.
         for (status, code) in [
             (503, ErrorCode::Server),
             (400, ErrorCode::Unexpected),
@@ -1586,7 +1457,6 @@ mod tests {
 
     #[test]
     fn delayed_successes_are_paced() {
-        // The next request waits.
         let h = host(vec![reply(200, &[("X-RateLimit-Delay", "0.500")])]);
         assert!(get_projects(&h).is_ok());
         assert!(h.sleeps().is_empty());
@@ -1640,24 +1510,18 @@ mod tests {
                 .filter(|d| *d != throttle::SLOT_POLL)
                 .collect()
         };
-        // `Retry-After` on a 200: serial mode, and the next request waits, at most
-        // `MAX_GATE_WAIT`.
         assert!(get_projects(&h).is_ok());
         assert!(h.gate.is_serial() && h.sleeps().is_empty());
-        // Four at once go one at a time, each after the wait the one before asked for.
         assert!(many(4).iter().all(Result::is_ok));
         assert_eq!(h.most_in_flight.load(SeqCst), 1);
         let two = Duration::from_secs(2);
         assert_eq!(waits(), [throttle::MAX_GATE_WAIT, two, two, two]);
-        // The next one waits too; its 200 has no signal and ends serial mode.
         assert!(get_projects(&h).is_ok());
         assert_eq!(waits().last(), Some(&two));
         assert!(!h.gate.is_serial());
-        // Concurrency is back.
         assert!(many(3).iter().all(Result::is_ok));
         assert_eq!(h.most_in_flight.load(SeqCst), 3);
 
-        // A 429 starts serial mode too; a signalled 200 after its retry keeps it.
         let h = host(vec![reply(429, &[("Retry-After", "1")]), delayed()]);
         assert!(get_projects(&h).is_ok());
         assert!(h.gate.is_serial());

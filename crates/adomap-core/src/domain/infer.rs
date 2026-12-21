@@ -1,27 +1,17 @@
-//! Level inference from the data (wave 1, `discovery` worker). Pure functions, no I/O.
-//! Used when the server gives no backlog configuration or type categories, and to cross-check
-//! detected levels against actual parent links.
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::profile::{DetectionNote, Level, NoteKind, NoteSeverity, NoteTarget};
 
-/// One parent link seen in the data, by type name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParentPair {
     pub child_type: String,
     pub parent_type: String,
 }
 
-/// How many examples a warning lists before "and N more".
 const MAX_EXAMPLES: usize = 5;
 
-/// Orders types into levels, top-down, from the parent links seen. Types in a cycle or with
-/// conflicting evidence are reported by `check_levels`, not dropped silently.
-///
-/// Each pair counts as one link. Links from a type to itself are ignored for ordering. When
-/// types point at each other, the direction with more links wins; remaining cycles are broken by
-/// dropping their weakest edge. A type's level is the longest parent chain above it, so a link
-/// that skips a level does not pull its child up.
+/// Breaks two-way conflicts by majority and remaining cycles by dropping the weakest edge.
+/// Assigns each type the longest parent chain above it so level-skipping links do not pull a child up.
 pub fn infer_levels(pairs: &[ParentPair]) -> Vec<Level> {
     let mut nodes: BTreeSet<&str> = BTreeSet::new();
     let mut counts: BTreeMap<(&str, &str), usize> = BTreeMap::new();
@@ -41,7 +31,6 @@ pub fn infer_levels(pairs: &[ParentPair]) -> Vec<Level> {
         .map(|(&k, &n)| (k, n))
         .collect();
 
-    // Longer cycles: drop the weakest edge on a cycle until none is left.
     while let Some(edge) = edges
         .iter()
         .filter(|(&(c, p), _)| reaches(&edges, p, c))
@@ -103,8 +92,6 @@ fn reaches(edges: &BTreeMap<(&str, &str), usize>, from: &str, to: &str) -> bool 
     false
 }
 
-/// Mismatches between `levels` and the data: a child at the same level as or above its parent,
-/// a skipped level, a type in the data but in no level. One warning per kind of mismatch.
 pub fn check_levels(levels: &[Level], pairs: &[ParentPair]) -> Vec<DetectionNote> {
     let level_of = |t: &str| levels.iter().position(|l| l.types.iter().any(|x| x == t));
     let mut inverted: BTreeMap<(&str, &str), usize> = BTreeMap::new();
@@ -215,7 +202,6 @@ mod tests {
 
     #[test]
     fn infer_orders_by_longest_chain_so_a_skip_does_not_pull_up() {
-        // Gamma once directly under Alpha (a skipped level), usually under Beta.
         let p = pairs(&[
             ("Beta", "Alpha", 3),
             ("Gamma", "Beta", 4),
