@@ -17,123 +17,37 @@
 .tbl-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   border-top: 1px solid var(--line);
-  container: tbl / inline-size;
 }
-/* Narrow: drop the least important columns so the table fits without a sideways scroll. */
-@container tbl (max-width: 56rem) {
-  .tbl .col-assignee,
-  .tbl .col-iter,
-  .tbl .col-waits,
-  .tbl .col-wave,
-  .tbl .col-type {
-    display: none;
-  }
-  .tbl .col-title {
-    min-width: 10rem;
-  }
-}
-.tbl {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-}
-.tbl th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  padding: 0;
-  background: var(--bg-alt);
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  white-space: nowrap;
-}
-.tbl-sort {
-  all: unset;
-  box-sizing: border-box;
-  display: block;
-  width: 100%;
-  padding: 0.4rem 0.6rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-.tbl-sort:hover {
-  color: var(--accent);
-}
-.tbl-sort:focus-visible,
-.tbl-id:focus-visible,
-.tbl-row:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.tbl th[aria-sort='ascending'] .tbl-sort::after {
-  content: ' \25B2';
-  font-size: 0.7em;
-}
-.tbl th[aria-sort='descending'] .tbl-sort::after {
-  content: ' \25BC';
-  font-size: 0.7em;
-}
-.tbl td {
-  padding: 0.35rem 0.6rem;
-  border-bottom: 1px solid var(--line);
-  vertical-align: top;
-}
-.tbl .col-title {
-  min-width: 16rem;
-  max-width: 40rem;
-}
-.tbl .col-num,
-.tbl .col-id {
-  text-align: right;
-  white-space: nowrap;
-}
-.tbl .col-state,
-.tbl .col-wave,
-.tbl .col-type,
-.tbl .col-iter {
-  white-space: nowrap;
-}
-.tbl-row {
-  cursor: pointer;
-}
-.tbl-row:hover td {
-  background: var(--bg-alt);
-}
-.tbl-row.hidden {
+.tbl-scroll[hidden] {
   display: none;
 }
-.tbl-row.sel td {
-  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+/* The header stays in sight: only the rows' list below it scrolls. */
+.tbl .tbl-head {
+  background: var(--surface);
 }
-.tbl-row.done td {
-  opacity: 0.6;
+.tbl .tbl-row {
+  box-sizing: border-box;
 }
-.tbl-id {
-  all: unset;
-  color: var(--accent);
-  cursor: pointer;
-  text-decoration: underline;
-}
-.tbl td.s-proposed {
-  color: var(--s-proposed);
-}
-.tbl td.s-in_progress {
-  color: var(--s-in_progress);
-}
-.tbl td.s-resolved {
-  color: var(--s-resolved);
-}
-.tbl td.s-completed {
-  color: var(--s-completed);
-}
-.tbl td.s-removed {
-  color: var(--s-removed);
-  text-decoration: line-through;
-}
-/* A blocked item's state: the critical colour, never the in-progress one. */
-.tbl td.is-blocked {
-  color: var(--blocked);
+.tbl .tbl-hcell {
   font-weight: 600;
+  white-space: nowrap;
+}
+.tbl .col-num.tbl-cell,
+.tbl .col-num .tbl-hbtn {
+  justify-content: flex-end;
+}
+.tbl .col-num .tbl-layout {
+  flex: 1;
+  justify-content: flex-end;
+}
+.tbl .tbl-cell {
+  min-width: 0;
+}
+.tbl .tbl-row {
+  cursor: pointer;
+}
+.tbl-row.done .tbl-cell {
+  opacity: 0.6;
 }

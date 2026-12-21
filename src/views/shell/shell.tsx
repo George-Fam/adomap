@@ -36,6 +36,7 @@ import { useAppSlotsOpen } from '../app/outlet';
 import { useAppState, useHost } from '../app/hooks';
 import type { AppHost as ShellOptions, HostMode } from '../app/host';
 import { Fetched } from './fetched';
+import { ShellToaster } from './toaster';
 import { Workspace } from '../workspace';
 
 export type { AppHost as ShellOptions } from '../app/host';
@@ -156,7 +157,7 @@ function RedetectBanner({ st, options }: { st: AppState; options: ShellOptions }
   );
 }
 
-/** The page under the providers: the header, the banners and the workspace. */
+/** The page under the providers: the header, the banners, the workspace and the toaster. */
 export function Shell() {
   const options = useHost();
   const { store } = options;
@@ -323,6 +324,7 @@ export function Shell() {
       <section id="map-root" aria-label="Work item map" hidden={!drawable}>
         {shown && <Workspace store={store} settings={snap?.settings ?? null} input={shown} />}
       </section>
+      <ShellToaster />
     </>
   );
 }
