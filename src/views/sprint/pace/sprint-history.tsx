@@ -2,7 +2,6 @@ import { isAppError } from '../../../api/client';
 import type { HistoryRequest } from '../../../api/generated/HistoryRequest';
 import type { HistorySnapshot } from '../../../api/generated/HistorySnapshot';
 import { noHistoryNote } from '../../../domain/pace/noHistory';
-import { h } from '../../shared/dom';
 import type { PaceContext } from './types';
 
 /** What the burndown and the cumulative flow draw: the history to plot, and the line to show above or instead. */
@@ -28,9 +27,20 @@ export async function loadSprintHistory(
 }
 
 /** The line for a history that is not drawn whole: the load error, or the note. */
-export function historyLine(history: SprintHistory): HTMLElement | null {
+export function HistoryLine({ history }: { history: SprintHistory }) {
   if ('error' in history) {
-    return h('p', { class: 'burndown-state sprint-muted', role: 'status' }, history.error);
+    return (
+      <p class="burndown-state sprint-muted" role="status">
+        {history.error}
+      </p>
+    );
   }
-  return history.note ? h('p', { class: 'sprint-muted pace-note' }, history.note) : null;
+  return history.note ? <p class="sprint-muted pace-note">{history.note}</p> : null;
 }
+
+/** What stands in for the chart while the history loads. */
+export const Loading = () => (
+  <p class="burndown-state sprint-muted" role="status">
+    Loading history…
+  </p>
+);

@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { render } from 'preact';
-import { useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import '../../styles/panel.css';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { chain, isBlocked, isDone, isLate, isReady } from '../../domain/workspace';
@@ -8,9 +8,9 @@ import type { ViewActions, ViewContext } from '../contract';
 import { hexColor } from '../shared/helpers';
 import { eventDay, isoDay, waveLabel } from '../shared/format';
 import { canForecast, paceContextOf } from '../shared/itemForecast';
-import { forecastChart } from '../sprint/pace/forecast';
+import { ForecastChart } from '../sprint/pace/forecast';
 import { itemScope } from '../../domain/pace/itemForecast';
-import { Imperative, StateChip } from '../shared/preact';
+import { StateChip } from '../shared/preact';
 
 interface Props {
   ctx: ViewContext;
@@ -57,10 +57,12 @@ function LinkList({
 /**
  * The "Forecast" section of an epic or feature: a button, since the chart needs the backlog history.
  * The history is shared with the Rollup and the Pace panel, so asking again is cheap. The chart is
- * imperative, drawn again when the data changes, destroyed with the panel's item.
+ * drawn again when the data changes, destroyed with the panel's item.
  */
 function ForecastSection({ item, ctx, actions }: Props) {
   const [shown, setShown] = useState(false);
+  // Stable between renders: a new context or item draws the chart afresh.
+  const pace = useMemo(() => ({ ctx: paceContextOf(ctx, actions), item: itemScope(item) }), [ctx, item]);
   return (
     <section class="panel-forecast">
       <h3>Forecast</h3>
@@ -72,13 +74,7 @@ function ForecastSection({ item, ctx, actions }: Props) {
           Show forecast
         </button>
       )}
-      <Imperative
-        class="panel-forecast-body"
-        deps={[shown, ctx, item]}
-        build={(host) =>
-          shown ? forecastChart(itemScope(item)).render(host, paceContextOf(ctx, actions)).destroy : undefined
-        }
-      />
+      <div class="panel-forecast-body">{shown && <ForecastChart ctx={pace.ctx} item={pace.item} />}</div>
     </section>
   );
 }

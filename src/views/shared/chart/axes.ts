@@ -58,23 +58,3 @@ export function axisBottom(g: SVGElement, scale: XScale, height: number, opts: A
   }
   g.append(axis);
 }
-
-/** The value axis on the left, with horizontal grid lines `width` px across the plot. */
-export function axisLeft(
-  g: SVGElement,
-  scale: ScaleLinear<number, number>,
-  width: number,
-  opts: AxisOptions & { grid?: boolean; unit?: string } = {},
-): void {
-  const axis = s('g', { class: 'chart-axis chart-axis-y' });
-  const fmt = opts.format ?? formatNumber;
-  for (const v of opts.tickValues ?? scale.ticks(opts.ticks ?? 4)) {
-    const y = scale(v);
-    if (opts.grid !== false || v === 0) {
-      axis.append(s('line', { class: v === 0 ? 'chart-axis-line' : 'chart-grid', x1: 0, x2: width, y1: y, y2: y }));
-    }
-    axis.append(s('text', { class: 'chart-tick', x: -8, y, dy: '0.32em', 'text-anchor': 'end' }, fmt(v)));
-  }
-  if (opts.unit) axis.append(s('text', { class: 'chart-unit', x: 0, y: -12, 'text-anchor': 'start' }, opts.unit));
-  g.append(axis);
-}

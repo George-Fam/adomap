@@ -35,7 +35,7 @@ import { tipProps, type Tip } from '../../shared/chart/ui/tooltip';
 import { DayAxis, DaysControls, useRedraw, useWorkingOnly } from './day-axis';
 import type { Overlay } from './overlays';
 import { pointsAt } from './points-note';
-import { loadSprintHistory, type SprintHistory } from './sprint-history';
+import { HistoryLine, Loading, loadSprintHistory, type SprintHistory } from './sprint-history';
 import { pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
 
 const READY = 'var(--s-proposed)';
@@ -131,21 +131,8 @@ function Live({ ctx, plan, input }: { ctx: PaceContext; plan: Plan; input: PaceI
 
 function Body({ ctx, plan, input, loaded }: { ctx: PaceContext; plan: Plan; input: PaceInput; loaded: Loaded }) {
   const { history, past } = loaded;
-  if (!history) {
-    return (
-      <p class="burndown-state sprint-muted" role="status">
-        Loading history…
-      </p>
-    );
-  }
-  const line =
-    'error' in history ? (
-      <p class="burndown-state sprint-muted" role="status">
-        {history.error}
-      </p>
-    ) : history.note ? (
-      <Note text={history.note} />
-    ) : null;
+  if (!history) return <Loading />;
+  const line = <HistoryLine history={history} />;
   const snaps = history.snapshots;
   if (!snaps) return line;
   if (snaps.every((x) => x.items.length === 0)) {
