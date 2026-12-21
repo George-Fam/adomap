@@ -16,10 +16,7 @@ import { projectNames } from '../../domain/projects';
 import type { Store } from '../../state/store';
 import { useAppState } from '../app/hooks';
 import { plural } from '../shared/format';
-/**
- * "Atlas, Borealis and Cygnus", or "Atlas and 2 others" when only some of the `total` projects
- * have a known name (the web extension counts projects it has no settings entry for).
- */
+// The web extension counts projects it has no settings entry for, so total can exceed names.length.
 export function nameList(names: string[], total: number): string {
   const unnamed = total - names.length;
   const parts = unnamed > 0 ? [...names, plural(unnamed, 'other')] : names;
@@ -27,7 +24,6 @@ export function nameList(names: string[], total: number): string {
   return parts.length === 1 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
-/** "2 projects: Atlas, Borealis", or "0 projects". */
 function usedBy(settings: Settings | null | undefined, ids: string[]): string {
   const names = projectNames(settings, ids);
   const count = plural(ids.length, 'project');
@@ -35,12 +31,10 @@ function usedBy(settings: Settings | null | undefined, ids: string[]): string {
   return names.length === ids.length ? `${count}: ${names.join(', ')}` : nameList(names, ids.length);
 }
 
-/** "Delete" then, in its place, "Confirm delete", focused (leaving it cancels it). */
 function DeleteButtons({ store, id, name, busy }: { store: Store; id: string; name: string; busy: boolean }) {
   const [armed, setArmed] = useState(false);
   const confirm = useRef<HTMLButtonElement>(null);
   const del = useRef<HTMLButtonElement>(null);
-  /** Disarmed with Escape: the focus goes back to Delete. */
   const back = useRef(false);
   useLayoutEffect(() => {
     if (armed) confirm.current?.focus();
@@ -81,14 +75,9 @@ function DeleteButtons({ store, id, name, busy }: { store: Store; id: string; na
 
 export interface ProfilesListProps {
   store: Store;
-  /** Makes the profile `id` the collection default. */
   makeDefault(id: string): void;
 }
 
-/**
- * Every saved profile, the projects using it, and which one is the collection default: the
- * `profiles` item of the dialog's accordion.
- */
 export function ProfilesList({ store, makeDefault }: ProfilesListProps) {
   const snap = useAppState((s) => s.snapshot);
   const busy = useAppState((s) => s.busy);

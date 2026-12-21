@@ -32,24 +32,21 @@ import { saveText } from '../shared/exportActions';
 import { reasonSuggestions, type Target } from './detectionNotes';
 import * as edit from './profileEdit';
 
-/** How a section changes the draft. `live`: a keystroke; the notes panel waits for the change. */
 export type Apply = (next: Profile, live?: boolean) => void;
 interface SectionProps {
   p: Profile;
   apply: Apply;
 }
 
-/** View state kept by the dialog across re-renders and Detect or preset: categories per type. */
+// Lifted to the dialog so the per-type view survives Detect and preset changes.
 export interface EditorUi {
   perType: boolean;
 }
 
-/** The accordion item a part of the editor is in. */
 export function sectionItem(section: Target['section']): string {
   return section === 'links' || section === 'fields' ? 'advanced' : section;
 }
 
-/** A Fluent `Dropdown` over `[value, label]` options. */
 function Pick(props: { options: Array<[string, string]>; value: string; label: string; onPick: (v: string) => void }) {
   const shown = props.options.find(([v]) => v === props.value)?.[1] ?? '';
   return (
@@ -68,7 +65,6 @@ function Pick(props: { options: Array<[string, string]>; value: string; label: s
   );
 }
 
-/** An icon button, named by its tooltip. */
 function IconButton(props: { label: string; icon: ReactElement; disabled?: boolean; onClick: () => void }) {
   return (
     <Tooltip content={props.label} relationship="label">
@@ -77,7 +73,7 @@ function IconButton(props: { label: string; icon: ReactElement; disabled?: boole
   );
 }
 
-/** A section of the editor: an accordion item whose panel carries `data-section` (Review and Set lead there). */
+// Review and Set scroll to sections by querying data-section.
 function Section(props: { value: string; title: string; section?: string; children: ReactNode }) {
   return (
     <AccordionItem value={props.value}>
@@ -95,7 +91,6 @@ const Hint = ({ children }: { children: ReactNode }) => (
   </Text>
 );
 
-/** Level names and order, and the types on each level (a type dismissed goes to no level). */
 function LevelsSection({ p, apply, onCommit }: SectionProps & { onCommit: () => void }) {
   // A key per level that moves with it: after Move up, the focus stays on the moved level's button.
   // Levels replaced from elsewhere (another count) get positional keys until the next edit here.
@@ -190,7 +185,7 @@ function Check(props: { label: string; checked: boolean; on: (v: boolean) => voi
   );
 }
 
-/** Same column widths in the types and states tables, so their columns line up. */
+// Same column widths in the types and states tables, so their columns line up.
 function TableHead({ cols }: { cols: [string, string, string, string] }) {
   return (
     <TableHeader>
@@ -344,7 +339,6 @@ function StatesSection({
         <TableBody>
           {rows.map((row) => {
             const mixed = new Set(row.uses.map((u) => u.category)).size > 1;
-            // Mixed rows always show their types; "Set categories per type" opens the others too.
             const open = (mixed || perType) && row.uses.length > 1;
             return (
               <Fragment key={row.name}>
@@ -409,7 +403,6 @@ function StatesSection({
           })}
         </TableBody>
       </Table>
-      {/* Hidden when no state is shared. */}
       {rows.some((r) => r.uses.length > 1) && (
         <div>
           <Link as="button" aria-expanded={perType} onClick={() => onPerType(!perType)}>
@@ -421,7 +414,6 @@ function StatesSection({
   );
 }
 
-/** Optional field inputs: key, label, placeholder (an example reference name only). */
 const optionalFields: Array<[edit.OptionalField, string, string]> = [
   ['priority', 'Priority', 'Microsoft.VSTS.Common.Priority'],
   ['points', 'Points', 'Microsoft.VSTS.Scheduling.StoryPoints'],
@@ -437,11 +429,7 @@ const optionalFields: Array<[edit.OptionalField, string, string]> = [
   ['area_path', 'Area path', 'System.AreaPath'],
 ];
 
-/**
- * An optional field's input. `setField` trims, so the input keeps the text as typed while it
- * reads as the field's value, and shows the value when it changed elsewhere (a suggestion picked).
- * With suggestions (the blocked reason), a combobox that offers them and takes any text.
- */
+// Keep raw typed text while it trims to the stored value, so trailing spaces are not eaten mid-typing.
 function FieldInput(props: {
   field: edit.OptionalField;
   p: Profile;
@@ -457,7 +445,6 @@ function FieldInput(props: {
     setText(v);
     props.apply(edit.setField(props.p, props.field, v), true);
   };
-  // Left empty on purpose: "Not used", and never filled from the server.
   const placeholder = edit.isDeclined(props.p, props.field) ? 'Not used' : props.example;
   if (props.suggestions.length > 0)
     return (
@@ -473,7 +460,6 @@ function FieldInput(props: {
           if (d.optionText !== undefined) typed(d.optionText);
           props.onCommit();
         }}
-        // Once the field is set (on leaving it), its "set by hand" row goes.
         onBlur={props.onCommit}
       >
         {props.suggestions.map((r) => (
@@ -488,7 +474,6 @@ function FieldInput(props: {
       placeholder={placeholder}
       value={shown}
       onChange={(_, d) => typed(d.value)}
-      // Once the field is set (on leaving it), its "set by hand" row goes.
       onBlur={props.onCommit}
     />
   );
@@ -500,7 +485,6 @@ function FieldsSection({
   customText,
   onCommit,
 }: SectionProps & { customText: readonly string[]; onCommit: () => void }) {
-  // The blocked reason offers the project's custom text fields first (none is chosen for the user).
   const suggested = reasonSuggestions(p, customText);
   return (
     <section className="profile-sub" data-section="fields">
@@ -533,11 +517,9 @@ export interface EditorProps {
   ui: EditorUi;
   setUi: (key: keyof EditorUi, on: boolean) => void;
   customText: readonly string[];
-  /** A text field was left: the notes panel takes the draft's keystrokes. */
   onCommit: () => void;
   overlay: ProjectOverlay;
   setOverlay: (next: ProjectOverlay) => void;
-  /** The area path was left: a profile without an area path field takes the presets' one. */
   onAreaPathChange: () => void;
   ioText: string;
   setIoText: (text: string) => void;
@@ -545,17 +527,14 @@ export interface EditorProps {
   note: (kind: 'error' | 'info', text: string) => void;
 }
 
-/** The profile's name, above the sections. */
 export function ProfileName({ p, apply }: SectionProps) {
   return (
     <Field label="Profile name">
-      {/* Focused when the editor replaces the guide (a preset or a detection). */}
       <Input autoFocus value={p.name} onChange={(_, d) => apply(edit.setName(p, d.value), true)} />
     </Field>
   );
 }
 
-/** The profile editor's sections: items of the dialog's accordion. */
 export function EditorSections(props: EditorProps) {
   const { p, apply, ui, setUi, overlay, setOverlay, note } = props;
   const areaEdited = useRef(false);

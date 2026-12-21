@@ -44,19 +44,15 @@ import { useAppState } from '../app/hooks';
 import { closesOn, openDialog } from '../settings/dialog';
 
 export interface ProjectsOptions {
-  /** After a save that changed the active project (its cache is shown, not fetched yet). */
   onActiveChanged?: () => void;
-  /** After every successful save (the tracked projects or their scopes may have changed). */
   onSaved?: () => void;
 }
 
-/** A project's team list: loading, loaded, or the failure. */
 type Teams = 'loading' | TeamInfo[] | AppError;
 
 const pickOf = (picks: ReadonlyMap<string, ProjectPick>, r: ProjectRow): ProjectPick =>
   picks.get(r.id) ?? { tracked: r.entry !== null, team: r.entry?.team ?? '' };
 
-/** The team picker of a row: the whole project first, then the teams by name (`teamOptions`). */
 function TeamCell({
   r,
   p,
@@ -78,7 +74,6 @@ function TeamCell({
         <Dropdown
           aria-label={`Scope of ${r.name}`}
           disabled={!p.tracked}
-          // The full name, should the column cut it.
           title={label}
           value={label}
           selectedOptions={[p.team]}
@@ -108,21 +103,16 @@ function ProjectsView({ store, opts, close, isOpen }: { store: Store; opts: Proj
   const state = useAppState();
   const [server, setServer] = useState<ProjectInfo[] | null>(null);
   const [loading, setLoading] = useState(true);
-  /** Why the project list could not be loaded, shown in the dialog only. */
   const [loadError, setLoadError] = useState<AppError | null>(null);
   const [teams, setTeams] = useState<ReadonlyMap<string, Teams>>(new Map());
-  /** The team lists as last set, read by `loadTeams` at once (a load already running is not started again). */
   const latestTeams = useRef(teams);
   const [picks, setPicks] = useState<ReadonlyMap<string, ProjectPick>>(new Map());
-  /** The picks as last set, read when the project list arrives. */
   const latestPicks = useRef(picks);
-  /** Saving would untrack projects: ask first. */
   const [confirming, setConfirming] = useState(false);
 
   const saveBtn = useRef<HTMLButtonElement>(null);
 
-  // While confirming: Save. A control that went away (Cancel and Back swap) leaves the focus
-  // nowhere: Save then. A list open outside the surface (a Dropdown's) keeps it.
+  // Focus Save when confirming or when swapping Cancel/Back drops focus; leave open Dropdown popovers alone.
   useLayoutEffect(() => {
     const lost = document.activeElement === null || document.activeElement === document.body;
     if (confirming || lost) saveBtn.current?.focus();
@@ -135,7 +125,6 @@ function ProjectsView({ store, opts, close, isOpen }: { store: Store; opts: Proj
     setTeams(next);
   }, []);
 
-  /** Loads the team list of a project the server names, while the dialog is open: once, or again after a failure. */
   const loadTeams = useCallback(
     (r: ProjectRow): void => {
       const guid = r.guid;
@@ -190,7 +179,6 @@ function ProjectsView({ store, opts, close, isOpen }: { store: Store; opts: Proj
     const before = shown(settings.projects.find((e) => e.id === settings.active_project));
     const hadData = !!store.get().snapshot?.data;
     void store.saveSettings({ settings: p.next, token: '' }).then((ok) => {
-      // Closed while saving: what follows is no longer asked for.
       if (!isOpen()) return;
       if (!ok) {
         setConfirming(false);
@@ -268,8 +256,7 @@ function ProjectsView({ store, opts, close, isOpen }: { store: Store; opts: Proj
   let warning: string | null = null;
   if (confirming && dropped.length > 0) {
     const names = dropped.map((d) => d.name).join(', ');
-    // The active project is untracked: say which one is shown instead.
-    // Compared by entry: an active entry that only learnt its GUID stays the active one.
+    // Compared via keptIds: an active entry that only learnt its GUID is still the active project.
     const nextActive =
       s?.active_project && plan && !plan.keptIds.has(s.active_project)
         ? plan.next.projects.find((e) => e.id === plan.next.active_project)
@@ -343,7 +330,6 @@ function ProjectsView({ store, opts, close, isOpen }: { store: Store; opts: Proj
 
 interface DialogHandle {
   close: () => void;
-  /** False once closed: the steps after an await stop there. */
   isOpen: () => boolean;
 }
 
@@ -365,11 +351,6 @@ function ProjectsDialog({ store, opts, onClose }: { store: Store; opts: Projects
   );
 }
 
-/**
- * Opens the Projects dialog (desktop): the projects of the collection, which ones are tracked,
- * the team of each, and the profile each uses. Untracking a project deletes its cache and its
- * overlay; profiles are kept.
- */
 export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
   store.clearError();
   openDialog('projects', (close) => <ProjectsDialog store={store} opts={opts} onClose={close} />);
