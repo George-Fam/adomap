@@ -174,7 +174,7 @@ function LanePicker({ store, state, teams }: { store: Store; state: AppState; te
         </MenuList>
         {full && (
           <Caption1 as="p" className="lanes-note" role="status">
-            {`${MAX_LANES} teams at most, the primary one included.`}
+            {`Up to ${MAX_LANES} teams total, including the primary team.`}
           </Caption1>
         )}
       </MenuPopover>

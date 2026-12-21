@@ -86,12 +86,12 @@ export function ProfilesList({ store, makeDefault }: ProfilesListProps) {
   if (list.length === 0 || !settings) return null;
   return (
     <AccordionItem value="profiles">
-      <AccordionHeader>Profiles of this collection</AccordionHeader>
+      <AccordionHeader>Profiles in this collection</AccordionHeader>
       <AccordionPanel className="profile-panel">
         <Text size={200} className="settings-hint">
-          A project uses the profile pinned on it, else the profile of its process, else the collection default.
+          Each project uses its pinned profile, or its process profile, or the collection default.
         </Text>
-        <Table size="small" aria-label="Profiles of this collection">
+        <Table size="small" aria-label="Profiles in this collection">
           <TableBody>
             {list.map((p) => {
               const isDefault = settings.default_profile_id === p.id;

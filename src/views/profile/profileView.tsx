@@ -211,7 +211,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
     if (!Array.isArray(all)) {
       setMessage({
         kind: 'error',
-        text: `This project has an area path, but the profile names no area path field, and the presets could not be read (${all.message}). Set it under Fields.`,
+        text: `This project has an area path, but the profile has no area path field set, and presets could not be loaded (${all.message}). Set the area path field under Fields.`,
       });
       return;
     }
@@ -219,7 +219,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
     if (!field) {
       setMessage({
         kind: 'error',
-        text: 'This project has an area path, but the profile names no area path field. Set it under Fields.',
+        text: 'This project has an area path, but the profile has no area path field set. Set it under Fields.',
       });
       return;
     }
@@ -227,9 +227,9 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
     setMessage({
       kind: 'info',
       text:
-        `The profile named no area path field: it now uses ${field} (see Fields). Save to keep it.` +
+        `Set the area path field to ${field} (under Fields). Select Save profile to keep it.` +
         (users() > 1
-          ? ' The profile is shared: on Save, choose to change it for all its projects or to fork a copy for this one.'
+          ? ' Because this profile is shared, you can update it for all projects or save a copy for this project only.'
           : ''),
     });
   }
@@ -313,7 +313,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
   const useDefault = (): void => {
     if (unknownProcess) void keepCollectionDefault(unknownProcess.templateId, unknownProcess.profileId);
   };
-  const keepDefault = unknownProcess && <Button onClick={useDefault}>Use the collection default</Button>;
+  const keepDefault = unknownProcess && <Button onClick={useDefault}>Use collection default</Button>;
   const n = users();
   const sharedName = snap?.profile?.name ?? '';
 
@@ -420,7 +420,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
         {draft && askShared && n > 1 && (
           <MessageBar intent="warning" layout="multiline">
             <MessageBarBody>
-              {`"${sharedName}" is used by ${n} projects. Change it for all ${n} projects, or fork a copy for this project only?`}
+              {`"${sharedName}" is used by ${n} projects. Update it for all ${n} projects, or save a copy for this project only?`}
             </MessageBarBody>
           </MessageBar>
         )}
@@ -430,15 +430,15 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
           <>
             <Button onClick={() => setAskShared(false)}>Back</Button>
             <Button disabled={busy} onClick={() => saveDraft(true)}>
-              Fork a copy for this project
+              Save a copy for this project
             </Button>
             <Button appearance="primary" ref={mainBtn} disabled={busy} onClick={() => saveDraft(false)}>
-              {`Change it for all ${n} projects`}
+              {`Update for all ${n} projects`}
             </Button>
           </>
         ) : (
           <>
-            {draft && !unknownProcess && <Button onClick={toGuide}>Detect or preset…</Button>}
+            {draft && !unknownProcess && <Button onClick={toGuide}>Detect or pick a preset…</Button>}
             <Button onClick={close}>Close</Button>
             <Button appearance="primary" ref={mainBtn} disabled={!draft} disabledFocusable={busy} onClick={save}>
               Save profile

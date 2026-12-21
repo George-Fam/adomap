@@ -177,7 +177,7 @@ function validate(o: unknown): asserts o is Profile {
   const bad = (path: string, want: string): never => {
     throw new Error(`Invalid profile: ${path} must be ${want}.`);
   };
-  if (!isObj(o)) throw new Error('This JSON is not an adomap profile.');
+  if (!isObj(o)) throw new Error('This JSON is not an adomap profile. Paste a profile exported from adomap.');
   if (o.format !== 1 && o.format !== 2) bad('format', '1 or 2');
   if (!isStr(o.name)) bad('name', 'a string');
   if (o.format === 1 && !isStr(o.wiql_filter)) bad('wiql_filter', 'a string');
@@ -228,7 +228,7 @@ export function parseProfile(text: string): ParsedProfile {
   try {
     v = JSON.parse(text);
   } catch {
-    throw new Error('Not valid JSON.');
+    throw new Error('Invalid JSON. Check the pasted text and try again.');
   }
   validate(v);
   const o = v;

@@ -229,7 +229,7 @@ export function NotesPanel(props: NotesProps) {
       {sorted.warnings.length > 0 && (
         <div className="pn-block">
           <Text as="h3" weight="semibold">
-            Check
+            Needs review
           </Text>
           <ul className="pn-list">
             {sorted.warnings.map((n, i) => (
@@ -248,7 +248,7 @@ export function NotesPanel(props: NotesProps) {
       {rows.length > 0 && (
         <div className="pn-block">
           <Text as="h3" weight="semibold">
-            Not detected: set by hand
+            Not detected: set manually
           </Text>
           <ul className="pn-list">
             {rows.map((r) => (

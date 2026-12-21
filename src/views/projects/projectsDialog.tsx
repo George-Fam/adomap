@@ -88,8 +88,8 @@ function TeamCell({
         {list === 'loading' && <Spinner size="extra-tiny" label="Loading teams…" />}
         {list && list !== 'loading' && !Array.isArray(list) && (
           <div className="settings-row">
-            <Text size={200} className="projects-warn">{`Teams could not be loaded: ${list.message}`}</Text>
-            <Button size="small" aria-label={`Retry loading the teams of ${r.name}`} onClick={onRetry}>
+            <Text size={200} className="projects-warn">{`Could not load teams: ${list.message}`}</Text>
+            <Button size="small" aria-label={`Retry loading teams for ${r.name}`} onClick={onRetry}>
               Retry
             </Button>
           </div>
@@ -229,7 +229,7 @@ function ProjectsView({ store, opts, close, isOpen }: { store: Store; opts: Proj
               <>
                 {' '}
                 <Badge appearance="tint" size="small">
-                  active
+                  Active
                 </Badge>
               </>
             )}
@@ -270,18 +270,18 @@ function ProjectsView({ store, opts, close, isOpen }: { store: Store; opts: Proj
       <DialogTitle>Projects</DialogTitle>
       <DialogContent className="settings-form">
         <Text>
-          Tick the projects of the collection to track. Whole project shows all its work items; a team shows only its
-          area paths and sprints. Each project uses the profile pinned on it, else the profile of its process, else the
-          collection default.
+          Select the projects in this collection to track. Whole project shows all work items; a team shows only its
+          area paths and sprints. Each project uses its pinned profile, or its process profile, or the collection
+          default.
         </Text>
         {err && (
           <MessageBar intent="error">
             <MessageBarBody>{err.message}</MessageBarBody>
           </MessageBar>
         )}
-        {loading && <Spinner size="tiny" labelPosition="after" label="Loading the projects of the collection…" />}
+        {loading && <Spinner size="tiny" labelPosition="after" label="Loading projects…" />}
         {s && next && (
-          <Table size="small" className="projects-table" aria-label="Projects of the collection">
+          <Table size="small" className="projects-table" aria-label="Projects in this collection">
             <TableHeader>
               <TableRow>
                 <TableHeaderCell className="projects-track">Track</TableHeaderCell>
@@ -295,7 +295,7 @@ function ProjectsView({ store, opts, close, isOpen }: { store: Store; opts: Proj
         )}
         {none && (
           <MessageBar intent="warning">
-            <MessageBarBody>Track at least one project.</MessageBarBody>
+            <MessageBarBody>Select at least one project to track.</MessageBarBody>
           </MessageBar>
         )}
         {warning !== null && (

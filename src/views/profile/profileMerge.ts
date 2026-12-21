@@ -40,7 +40,7 @@ function mergeLevels(base: Profile, det: Profile, newTypes: readonly string[], n
   const gone = named.filter((t) => !onServer.has(t));
   if (gone.length > 0) {
     notes.push(
-      `Your levels name ${plural(gone.length, 'a type', 'types')} the server no longer has (${gone.join(', ')}): the detected levels are used.`,
+      `Your levels include ${plural(gone.length, 'a type', 'types')} no longer on the server (${gone.join(', ')}). Detected levels are used instead.`,
     );
     return det.levels;
   }
@@ -59,7 +59,7 @@ function mergeLevels(base: Profile, det: Profile, newTypes: readonly string[], n
     }
     const level = levels[at];
     if (level) level.types.push(t);
-    else notes.push(`The new type ${t} is on no level of yours: set its level under Types.`);
+    else notes.push(`New type ${t} is not assigned to a level. Set its level under Types.`);
   }
   return levels;
 }
@@ -103,7 +103,7 @@ export function mergeDetected(base: Profile, det: Profile, serverFields: readonl
   const goneTypes = base.dependency_types.filter((t) => !typeNames.includes(t));
   if (goneTypes.length > 0)
     notes.push(
-      `The server no longer has ${plural(goneTypes.length, 'the external type', 'the external types')} ${goneTypes.join(', ')}: unticked.`,
+      `The server no longer has ${plural(goneTypes.length, 'the external type', 'the external types')} ${goneTypes.join(', ')}. Cleared.`,
     );
 
   const hidden_states = choose(detStates, baseStates, base.hidden_states, det.hidden_states);
@@ -113,7 +113,7 @@ export function mergeDetected(base: Profile, det: Profile, serverFields: readonl
   const goneStates = base.blocked_states.filter((s) => !detStates.includes(s));
   if (goneStates.length > 0)
     notes.push(
-      `The server no longer has ${plural(goneStates.length, 'the blocked state', 'the blocked states')} ${goneStates.join(', ')}: unticked.`,
+      `The server no longer has ${plural(goneStates.length, 'the blocked state', 'the blocked states')} ${goneStates.join(', ')}. Cleared.`,
     );
   if (categories) kept.push('state categories');
 
@@ -145,7 +145,7 @@ export function mergeDetected(base: Profile, det: Profile, serverFields: readonl
       // area path, come from the presets and may be missing from the list).
       if (listed.size > 0 && !listed.has(b) && b !== d) {
         fields[k] = d;
-        notes.push(`The server no longer lists the ${words} field ${b}: ${d ? `it is now ${d}` : 'cleared'}.`);
+        notes.push(`The server no longer lists the ${words} field ${b}. ${d ? `Switched to ${d}.` : 'Cleared.'}`);
       } else {
         fields[k] = b;
         if (listed.size === 0) unchecked = true;
@@ -159,7 +159,7 @@ export function mergeDetected(base: Profile, det: Profile, serverFields: readonl
       addedFields.push(words);
     }
   }
-  if (unchecked) notes.push('The server did not list its fields: your field names are kept unchecked.');
+  if (unchecked) notes.push('The server did not list its fields. Your field names were kept without verification.');
 
   if (baseTypes.size > 0) {
     if (newTypes.length > 0) added.push(`${plural(newTypes.length, 'type')} ${newTypes.join(', ')}`);

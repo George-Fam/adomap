@@ -87,28 +87,28 @@ export function unsetRows(
   if (fieldUnset(p, 'blocked_reason'))
     rows.push({
       id: 'blocked_reason',
-      label: 'The field that holds the blocked reason',
+      label: 'Blocked reason field',
       target: { section: 'fields', field: 'blocked_reason' },
       suggestions: reasonSuggestions(p, customText),
     });
   if (fieldUnset(p, 'external_owner'))
     rows.push({
       id: 'external_owner',
-      label: 'The field that holds the external owner',
+      label: 'External owner field',
       target: { section: 'fields', field: 'external_owner' },
       suggestions: reasonSuggestions(p, customText, 'external_owner'),
     });
   if (p.types.length > 0 && p.dependency_types.length === 0)
     rows.push({
       id: 'dependency_types',
-      label: 'Which types stand for work outside the team',
+      label: 'Which types represent work outside the team',
       target: { section: 'types', column: 'external' },
       picks: custom.types,
     });
   if (fieldUnset(p, 'points'))
-    rows.push({ id: 'points', label: 'The points field', target: { section: 'fields', field: 'points' } });
+    rows.push({ id: 'points', label: 'Points field', target: { section: 'fields', field: 'points' } });
   if (fieldUnset(p, 'priority'))
-    rows.push({ id: 'priority', label: 'The priority field', target: { section: 'fields', field: 'priority' } });
+    rows.push({ id: 'priority', label: 'Priority field', target: { section: 'fields', field: 'priority' } });
   return rows;
 }
 
