@@ -1180,6 +1180,7 @@ mod tests {
         fn fake_start(
             scheme: Scheme,
             host: &str,
+            _spn: Option<&str>,
         ) -> Result<Option<Box<dyn AuthContext>>, AppError> {
             assert_eq!(host, "127.0.0.1");
             SEEN.with(|s| s.borrow_mut().push(format!("start {scheme:?}")));
@@ -1208,7 +1209,7 @@ mod tests {
         async fn legs_share_one_http1_connection() {
             let dir = tempfile::tempdir().unwrap();
             let (stub, settings) = tls_stub(Final::Token(SERVER_FINAL.into()), &dir).await;
-            let auth = NegotiateAuthenticator::with_start(fake_start);
+            let auth = NegotiateAuthenticator::with_start(fake_start, None);
             let transport = HttpTransport::new(&settings, &auth).unwrap();
             let body = serde_json::json!({"query": "SELECT [System.Id] FROM WorkItems"});
             transport.post(PostEndpoint::Wiql, &body).await.unwrap();
@@ -1255,7 +1256,7 @@ mod tests {
             for last in [Final::NoToken, Final::Token("forged".into())] {
                 let dir = tempfile::tempdir().unwrap();
                 let (stub, settings) = tls_stub(last, &dir).await;
-                let auth = NegotiateAuthenticator::with_start(fake_start);
+                let auth = NegotiateAuthenticator::with_start(fake_start, None);
                 let transport = HttpTransport::new(&settings, &auth).unwrap();
                 let err = transport
                     .get(&Scope::Project, "wit/fields", &[])
@@ -1270,7 +1271,7 @@ mod tests {
         async fn tokens_and_challenges_echoed_by_the_server_are_removed() {
             let dir = tempfile::tempdir().unwrap();
             let (_stub, settings) = tls_stub(Final::EchoError, &dir).await;
-            let auth = NegotiateAuthenticator::with_start(fake_start);
+            let auth = NegotiateAuthenticator::with_start(fake_start, None);
             let tracer = Arc::new(Tracer::new(dir.path(), || true));
             let transport = HttpTransport::new(&settings, &auth)
                 .unwrap()
@@ -1308,7 +1309,7 @@ mod tests {
                 auth: AuthKind::Windows,
                 ..Connection::default()
             });
-            let auth = NegotiateAuthenticator::with_start(fake_start);
+            let auth = NegotiateAuthenticator::with_start(fake_start, None);
             let err = HttpTransport::new(&settings, &auth).err().unwrap();
             assert_eq!(err.code, ErrorCode::InvalidInput);
             assert_eq!(
