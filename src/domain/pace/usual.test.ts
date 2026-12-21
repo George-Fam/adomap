@@ -194,7 +194,7 @@ describe('usualPlan and usualFrom', () => {
     const sources = usualPlan(input(3));
     const one = [answer(1, 4, sources[0]?.plan.request.instants ?? []), null];
     expect(usualFrom(input(3), sources, one, [pt(0, 5), pt(1, 5)], false, 5)).toEqual({
-      note: 'No usual sprint: it needs 2 finished sprints with history; there is 1.',
+      note: 'No usual pace: needs 2 finished sprints with history; there is 1.',
     });
   });
 });

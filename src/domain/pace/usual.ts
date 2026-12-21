@@ -183,7 +183,7 @@ export function usualFrom(
   if (curves.length < USUAL_MIN) {
     const n = curves.length;
     return {
-      note: `No usual sprint: it needs ${USUAL_MIN} finished sprints with history; there ${n === 1 ? 'is 1' : `are ${n === 0 ? 'none' : n}`}.`,
+      note: `No usual pace: needs ${USUAL_MIN} finished sprints with history; there ${n === 1 ? 'is 1' : `are ${n === 0 ? 'none' : n}`}.`,
     };
   }
   const last = Math.max(1, points.length - 1);

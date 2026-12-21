@@ -28,7 +28,7 @@ export function tidyDeclined(declined: readonly string[], fields: Profile['field
 const DETECTED_FIELDS: ReadonlyArray<readonly [keyof Profile['fields'], string]> = [
   ['target_date', 'target date'],
   ['changed_date', 'changed date'],
-  ['blocked_flag', 'Blocked flag'],
+  ['blocked_flag', 'blocked flag'],
   ['state_change_date', 'state change date'],
   ['activated_date', 'activated date'],
   ['closed_date', 'closed date'],
@@ -52,5 +52,5 @@ export function redetectFields(profile: Profile, presets: readonly Profile[]): s
 
 export function redetectText(fields: readonly string[]): string {
   const them = fields.length === 1 ? 'it' : 'them';
-  return `This profile may be from an older version of adomap: no field is set for ${fields.join(', ')}. Detect process to look for ${them} on the server.`;
+  return `No field is set for ${fields.join(', ')} (this profile may be from an older version of adomap). Select Detect process to look for ${them} on the server.`;
 }

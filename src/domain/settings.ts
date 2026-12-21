@@ -110,7 +110,7 @@ export function profileNotice(snapshot: AppSnapshot | null | undefined): Profile
   if (source === 'collection_default') {
     return {
       kind: 'unknown_process',
-      text: `No profile for the process of ${project.name} yet. It uses the collection default, "${profile.name}".`,
+      text: `${project.name} has no profile for its process yet. Using collection default "${profile.name}".`,
       templateId: project.process_template_id,
       profileId: profile.id,
     };

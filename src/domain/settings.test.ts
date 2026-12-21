@@ -40,7 +40,7 @@ describe('profileNotice', () => {
   it('offers a choice when the process has no profile', () => {
     expect(profileNotice(snap('c', 'collection_default', ['a', 'b', 'c']))).toEqual({
       kind: 'unknown_process',
-      text: 'No profile for the process of C yet. It uses the collection default, "Agile".',
+      text: 'C has no profile for its process yet. Using collection default "Agile".',
       templateId: 't2',
       profileId: 'p',
     });

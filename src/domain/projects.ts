@@ -154,7 +154,8 @@ export function profileUse(
 
 export function profileUseText(use: ProfileUse | null): string {
   if (!use) return 'No profile yet';
-  const how = use.others === 0 ? 'own' : `shared with ${use.others} other project${use.others === 1 ? '' : 's'}`;
+  const how =
+    use.others === 0 ? 'this project only' : `shared with ${use.others} other project${use.others === 1 ? '' : 's'}`;
   const via = use.source === 'collection_default' ? ', collection default' : use.source === 'pinned' ? ', pinned' : '';
   return `${use.name} (${how}${via})`;
 }
