@@ -1,4 +1,3 @@
-/** SVG element helper, the counterpart of `h` for the SVG namespace. Text goes through text nodes. */
 type Child = Node | string | null | undefined | false;
 
 const NS = 'http://www.w3.org/2000/svg';

@@ -23,7 +23,6 @@
 .tbl-scroll[hidden] {
   display: none;
 }
-/* The header stays in sight: only the rows' list below it scrolls. */
 .tbl .tbl-head {
   background: var(--surface);
 }

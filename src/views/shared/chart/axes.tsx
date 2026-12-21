@@ -6,24 +6,20 @@ import { formatNumber, labelEvery, thinLabels, timeTicks, truncate } from './lay
 type XScale = ScaleBand<string> | ScaleLinear<number, number> | ScaleTime<number, number>;
 
 interface AxisOptions {
-  /** Tick label for a value. Default: numbers as `12` or `12.5`, dates as `3 Feb`. */
   format?: (value: number) => string;
-  /** About how many ticks on a linear axis. A time axis picks its own: days apart enough for their labels. */
   ticks?: number;
-  /** Explicit tick values on a continuous axis (for example `dayTicks`). */
   tickValues?: readonly number[];
 }
 
-/** About how wide a caption character is (12px labels), in px. */
+// Approximate width in px of one 12px caption character.
 const CHAR = 7.2;
-/** A date label ("30 Sep") with room around it, in px. */
+// Width of a date label ("30 Sep") plus padding, in px.
 const DATE_LABEL = 6 * CHAR + 12;
 
 function dayLabel(v: number | Date): string {
   return dayMonth(new Date(v));
 }
 
-/** The ticks of a bottom axis: x in px and the label (null: a mark without a label). */
 function bottomTicks(scale: XScale, opts: AxisOptions): Array<[number, string | null]> {
   if ('bandwidth' in scale) {
     const keys = scale.domain();
@@ -41,7 +37,6 @@ function bottomTicks(scale: XScale, opts: AxisOptions): Array<[number, string | 
     opts.tickValues ??
     (time ? timeTicks(d0, d1, Math.abs(x1 - x0), DATE_LABEL) : scale.ticks(opts.ticks ?? 6)).map(Number);
   const fmt = opts.format ?? (time ? dayLabel : formatNumber);
-  // Labels that would overlap the one before are left out (their tick marks stay).
   const labels = values.map(fmt);
   const xs = values.map((v) => scale(v));
   const shown = thinLabels(
@@ -51,7 +46,6 @@ function bottomTicks(scale: XScale, opts: AxisOptions): Array<[number, string | 
   return values.map((_, i) => [xs[i] ?? 0, shown[i] ? (labels[i] ?? '') : null]);
 }
 
-/** The x axis along the bottom of the plot (`height` px tall): band, linear or time scale. */
 export function AxisBottom(props: { scale: XScale; height: number } & AxisOptions) {
   const [x0, x1] = props.scale.range() as [number, number];
   return (
@@ -71,7 +65,6 @@ export function AxisBottom(props: { scale: XScale; height: number } & AxisOption
   );
 }
 
-/** The value axis on the left, with horizontal grid lines `width` px across the plot. */
 export function AxisLeft(
   props: { scale: ScaleLinear<number, number>; width: number; grid?: boolean; unit?: string } & AxisOptions,
 ) {

@@ -41,7 +41,6 @@ describe('project memory', () => {
     expect(m.takeUpgradeHint()).toBe(true);
     expect(m.takeUpgradeHint()).toBe(false);
     expect(s.data.has('adomap.view')).toBe(true);
-    // Migrated once: the old keys are not read again.
     const again = createProjectMemory(s);
     expect(again.recall('c')).toEqual({});
     expect(again.takeUpgradeHint()).toBe(false);

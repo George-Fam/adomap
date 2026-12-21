@@ -1,4 +1,3 @@
-/* The page fills the window; only the content view and the panel scroll. */
 html,
 body {
   height: 100%;
@@ -18,10 +17,6 @@ body {
   flex-direction: column;
   height: 100%;
 }
-/*
- * Two rows: the view tabs (grouped under muted captions) with the totals; then the view's purpose
- * line and the controls it uses. The tab row never wraps: at narrow widths it scrolls sideways.
- */
 .ws-toolbar {
   display: flex;
   flex-direction: column;
@@ -68,7 +63,6 @@ body {
   gap: 0.5rem 0.9rem;
   min-height: var(--control-h);
 }
-/* Beside the controls while it has room for most of its text, else on a line of its own. */
 .ws-purpose {
   flex: 1 1 16rem;
   min-width: 0;
@@ -96,7 +90,6 @@ body {
 .ws-fbadge {
   margin-left: 2px;
 }
-/* The Filters popover (narrow toolbar): the level selects and filters stacked. */
 .ws-fpop {
   display: flex;
   flex-direction: column;

@@ -9,11 +9,7 @@ import type { PaceContext } from '../sprint/pace/types';
 
 type Load = ViewActions['loadHistory'];
 
-/**
- * History answers shared by everything that forecasts in one workspace context (the detail panel and
- * the Rollup): the request is the same for every item, so the first forecast loads and the others
- * reuse it. A new context (a data update) starts again.
- */
+// Deduplicate history requests across detail panel and Rollup per ViewContext; WeakMap resets on new data.
 const loaders = new WeakMap<ViewContext, Load>();
 const childIndexes = new WeakMap<ViewContext, ReturnType<typeof childrenIndex>>();
 
@@ -26,7 +22,6 @@ export function historyOf(ctx: ViewContext, actions: Pick<ViewActions, 'loadHist
   return load;
 }
 
-/** Whether the forecast applies to `item`: not a card, with card-level descendants below it. */
 export function canForecast(ctx: ViewContext, item: WorkItem): boolean {
   let kids = childIndexes.get(ctx);
   if (!kids) {
@@ -36,7 +31,6 @@ export function canForecast(ctx: ViewContext, item: WorkItem): boolean {
   return isForecastable(item, ctx, kids);
 }
 
-/** The context a pace chart draws with, outside the Sprint view. */
 export function paceContextOf(
   ctx: ViewContext,
   actions: Pick<ViewActions, 'loadHistory' | 'select' | 'openItem'>,
@@ -53,7 +47,6 @@ export function paceContextOf(
   };
 }
 
-/** The forecast of `item`, or the note saying why there is none (including a failed history load). */
 export async function itemForecast(
   ctx: ViewContext,
   actions: Pick<ViewActions, 'loadHistory'>,

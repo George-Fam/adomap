@@ -8,7 +8,6 @@ const col = (n: number, start: string, finish: string): MapColumn => ({
   finish,
 });
 
-/** Four two-week sprints, 5 January to 27 February 2026, for the forecast tests. */
 export const FORECAST_COLUMNS: MapColumn[] = [
   col(1, '2026-01-05', '2026-01-16'),
   col(2, '2026-01-19', '2026-01-30'),
@@ -16,10 +15,10 @@ export const FORECAST_COLUMNS: MapColumn[] = [
   col(4, '2026-02-16', '2026-02-27'),
 ];
 
-/** Between sprint 2 and sprint 3: no running sprint, so the first forecast sprint is a whole one. */
+// Between sprint 2 and sprint 3 so there is no running sprint and the first forecast sprint is whole.
 export const FORECAST_AS_OF = '2026-01-31T12:00:00Z';
 
-/** The start of sprint 2 and now; always 10 pts a sprint, so the percentiles are known. */
+// Constant 10 pts per sprint so the forecast percentiles are deterministic.
 export const TEN_A_SPRINT: ForecastPlan = {
   boundaries: [
     {

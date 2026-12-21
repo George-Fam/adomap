@@ -1,4 +1,3 @@
-/** Marks as components: line, area, stacked area, bar, dots and reference lines. Colours are CSS values (`var(--…)`). */
 import type { ReactNode, SVGProps } from 'react';
 import type { ScaleLinear } from 'd3-scale';
 import { area, curveLinear, curveMonotoneX, curveStepAfter, line, stack } from 'd3-shape';
@@ -15,7 +14,6 @@ const CURVES = { linear: curveLinear, monotone: curveMonotoneX, step: curveStepA
 
 type Extra<E extends SVGElement> = Omit<SVGProps<E>, 'ref'>;
 
-/** One bar's rectangle (see `barsLayout`); `rest` adds classes, a tooltip's props... */
 export function BarRect({ bar: b, fill, className: cls, ...rest }: { bar: Bar; fill: string } & Extra<SVGRectElement>) {
   return (
     <rect
@@ -31,7 +29,6 @@ export function BarRect({ bar: b, fill, className: cls, ...rest }: { bar: Bar; f
   );
 }
 
-/** A line through `points`. `dashed` for ideal and forecast lines. */
 export function Line(props: {
   points: readonly Point[];
   color: string;
@@ -57,7 +54,6 @@ export function Line(props: {
 
 type Edge = { x: number; y0: number; y1: number };
 
-/** The area between `y0` and `y1`, filled with `color` at low opacity (or `opacity`). */
 export function Area(props: { points: readonly Edge[]; color: string; curve?: Curve; opacity?: number }) {
   const d = area<Edge>()
     .x((p) => p.x)
@@ -74,7 +70,6 @@ export function Area(props: { points: readonly Edge[]; color: string; curve?: Cu
   );
 }
 
-/** Stacked areas: `series[k].values[i]` at `xs[i]` (px), on the value scale `y`; the first series at the bottom. */
 export function StackedArea(props: {
   xs: readonly number[];
   series: readonly { color: string; values: readonly number[] }[];
@@ -100,7 +95,6 @@ export function StackedArea(props: {
   );
 }
 
-/** A horizontal reference line at pixel `y`, `width` px long, labelled above its right end when `label` is given. */
 export function RefLine(props: { y: number; width: number; label?: string; color: string; dashed?: boolean }) {
   return (
     <g className="chart-ref">
@@ -121,7 +115,6 @@ export function RefLine(props: { y: number; width: number; label?: string; color
   );
 }
 
-/** A round marker on a line or area; `rest` adds a tooltip's props. */
 export function Dot({
   at,
   color,
@@ -131,11 +124,6 @@ export function Dot({
   return <circle className="chart-dot" cx={at.x} cy={at.y} r={r} fill={color} {...rest} />;
 }
 
-/**
- * A vertical rule (now, a forecast outcome) at pixel `x`, the plot's `height` tall, with its label
- * above the plot when `label` is given; `anchor` aligns the label (default `middle`). `children` go
- * first in the group (a wider target), `rest` adds a tooltip's props.
- */
 export function VRule({
   x,
   height,

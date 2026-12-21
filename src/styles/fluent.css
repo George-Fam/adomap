@@ -1,10 +1,6 @@
 /*
- * Our variables on Fluent's tokens, defined here only. `src/views/shared/theme.ts` writes the
- * active Fluent theme's tokens on `<html>` and sets `data-fluent`; our own CSS (charts, boards,
- * layout) keeps using `--fg`, `--accent`, ... and so follows the same theme as the Fluent
- * components. Semantic and chart colours (`--s-*`, `--blocked`, `--behind`, `--late`, `--forecast`,
- * `--crit`, `--todo`) stay ours. `html:root` outranks the `:root[data-...]` palettes of index.css.
- * The MCP images read index.css only: they keep its literal palette.
+ * Maps app tokens to Fluent tokens written on <html> by theme.ts.
+ * html:root outranks :root[data-...] in index.css; MCP images read index.css only.
  */
 html:root[data-fluent] {
   --bg: var(--colorNeutralBackground2);

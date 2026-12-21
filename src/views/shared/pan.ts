@@ -1,25 +1,17 @@
-/** Drag the background of a scroll area to pan it. */
 export interface PanOptions {
-  /** Added to `target` while a drag is in progress. */
   activeClass: string;
-  /** Presses starting inside a match of this selector do not start a drag. */
   ignore: string;
-  /** Pointer travel, in px, before a press becomes a drag. */
   threshold: number;
-  /** Capture the pointer on press (`down`) or when the drag starts (`move`). */
   capture: 'down' | 'move';
 }
 
-/** The content follows the pointer from where the press began. Returns a function that removes the listeners. */
 export function dragToPan(target: HTMLElement, scroller: HTMLElement, opts: PanOptions): () => void {
   interface Drag {
     id: number;
-    /** Pointer and scroll position the pan is measured from. */
     x: number;
     y: number;
     left: number;
     top: number;
-    /** Last pointer position, and the scroll position this helper last set. */
     lastX: number;
     lastY: number;
     setLeft: number;

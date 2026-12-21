@@ -1,4 +1,3 @@
-/* Sprint burndown (views/sprint/pace/burndown.ts). */
 .burndown .chart-area {
   fill-opacity: 0.5;
 }
@@ -16,7 +15,6 @@
   fill: color-mix(in srgb, var(--fg) 5%, transparent);
   filter: none;
 }
-/* A non-working day, on every day chart (burndown, its per-day bars, cumulative flow): `--off-day`. */
 .burndown-off {
   fill: var(--off-day);
   pointer-events: none;
@@ -110,7 +108,7 @@
 .burndown-open {
   flex: none;
 }
-/* The usual sprint (#100): a thin grey median line, dotted against the dashed ideal and the solid layer edges, and its label. */
+/* Dotted to distinguish the usual-sprint median from the dashed ideal and solid layer edges. */
 .burndown .burndown-usual-median {
   stroke-dasharray: 1.5 3;
   stroke-linecap: round;
@@ -132,7 +130,6 @@
 .burndown-usual-line.pace-note {
   margin: 0 0 0.6rem;
 }
-/* Points completed and added per day (#101): the day not over is lighter, with a dashed edge. */
 .burndown-bar {
   stroke-width: 0;
   pointer-events: none;
@@ -150,7 +147,6 @@
   fill: color-mix(in srgb, var(--fg) 6%, transparent);
   pointer-events: none;
 }
-/* Scope change (#104): the total scope's step line, its markers and their values. */
 .burndown-scope {
   pointer-events: none;
 }

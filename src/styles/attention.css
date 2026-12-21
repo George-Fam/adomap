@@ -50,7 +50,6 @@
   border-bottom: 1px solid var(--line);
   cursor: pointer;
 }
-/* Narrow: the type and the state go (the row's label still says them); the reason stays. */
 @container (max-width: 44rem) {
   .att-body .att-row {
     grid-template-columns: 4rem minmax(0, 1fr) minmax(0, 12rem);

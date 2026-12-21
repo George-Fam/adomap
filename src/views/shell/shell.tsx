@@ -41,12 +41,11 @@ import { Workspace } from '../workspace';
 
 export type { AppHost as ShellOptions } from '../app/host';
 
-/** Profile dialog options from the shell options, plus `onSaved`. */
 function profileOptions(options: ShellOptions, onSaved?: () => void): ProfileOptions {
   return { onSaved, savedInfo: options.profileMeta };
 }
 
-/** Mirrors the chosen theme into the local copy `public/theme.js` reads before first paint. */
+// Mirrors the chosen theme for public/theme.js to read before first paint.
 export function applyTheme(theme: Theme): void {
   const root = document.documentElement;
   try {
@@ -62,12 +61,10 @@ export function applyTheme(theme: Theme): void {
   }
 }
 
-/** Whether the desktop app signs in with Entra ID: its `no_token` errors say how to sign in. */
 function signsInWithEntra(snap: AppSnapshot | null | undefined): boolean {
   return snap?.settings?.connection.auth === 'entra';
 }
 
-/** Whether the desktop app signs in with Entra ID and has no sign-in kept: sign-in comes first. */
 function needsEntraSignIn(snap: AppSnapshot | null | undefined): boolean {
   return signsInWithEntra(snap) && !snap?.has_token;
 }
@@ -93,15 +90,9 @@ function hint(e: AppError, mode: HostMode, entra: boolean): string {
   }
 }
 
-/**
- * The re-detect prompt for a profile from an older version (`redetectFields`), unless dismissed
- * for this profile in this project. Its button opens the profile with a detection to review;
- * the profile changes only when the user saves it.
- */
 function RedetectBanner({ st, options }: { st: AppState; options: ShellOptions }) {
   const { store } = options;
   const redetect = useMemo(() => createRedetectMemory(), []);
-  /** The presets: asked once, when there is a profile. Null until then or on failure. */
   const [presets, setPresets] = useState<Profile[] | null>(null);
   const asked = useRef(false);
   const [, setDismissed] = useState(0);
@@ -157,7 +148,6 @@ function RedetectBanner({ st, options }: { st: AppState; options: ShellOptions }
   );
 }
 
-/** The page under the providers: the header, the banners, the workspace and the toaster. */
 export function Shell() {
   const options = useHost();
   const { store } = options;
@@ -165,7 +155,6 @@ export function Shell() {
   const st = useAppState();
   const scope = useRef<ScopeHandle>(null);
 
-  /** After the Projects dialog made another project active: fetch it if it can be. */
   async function afterSwitch(): Promise<void> {
     const snap = store.get().snapshot;
     if (snap?.profile && snap.has_token) await store.refresh();
@@ -180,10 +169,6 @@ export function Shell() {
     else if (e?.code === 'no_profile') openProfile(store, profileOptions(options, afterProfileSave));
   }
 
-  /**
-   * After "Save profile": the Refresh button's refresh, since the profile names what is fetched
-   * (fields such as the blocked flag come from the server). Only with a profile and a token.
-   */
   function afterProfileSave(): void {
     const snap = store.get().snapshot;
     if (snap?.profile && snap.has_token) void doRefresh();
@@ -191,16 +176,12 @@ export function Shell() {
 
   const snap = st.snapshot;
   const name = activeProject(snap?.settings)?.name ?? '';
-  // Without data or a profile (new project, new profile) the old workspace must not stay
-  // on screen. Forgetting what was drawn makes the next data render again.
   const drawable = !!(snap?.data && snap.profile);
 
   const theme = snap?.settings?.theme;
   useLayoutEffect(() => {
     if (theme) applyTheme(theme);
   }, [theme]);
-  // A new object when the data or the profile changes, and when they come back after a gap: the
-  // workspace takes them in again then.
   const data = snap?.data;
   const profile = snap?.profile;
   const fetchedAt = snap?.fetched_at ?? null;
@@ -232,7 +213,6 @@ export function Shell() {
     bars.push(
       <MessageBar key="error" intent="error" politeness="assertive">
         <MessageBarBody>{extra ? `${error.message} ${extra}` : error.message}</MessageBarBody>
-        {/* Entra ID with no sign-in (desktop): sign in in the browser from here, then the profile or the data. */}
         {signIn && (
           <MessageBarActions>
             <Button
@@ -263,16 +243,13 @@ export function Shell() {
   return (
     <>
       <header className="bar">
-        {/* The extension sits under Azure DevOps's breadcrumb, which names the project: no visible title (#138).
-            The breadcrumb is in Azure DevOps's page, not in this frame, so the frame keeps a heading for screen readers. */}
+        {/* Azure DevOps already shows a breadcrumb title outside this iframe; keep an sr-only h1 for screen readers. */}
         {desktop ? <h1>adomap</h1> : <h1 className="sr-only">{name ? `adomap – ${name}` : 'adomap'}</h1>}
         {/* The switcher names the active project itself. */}
         <span className="project" hidden={!desktop || switcherShown(st)}>
           {name}
         </span>
-        {/* Desktop: several projects are tracked, one is shown. The web extension stays on its own. */}
         {desktop && <ProjectSwitcher store={store} state={st} />}
-        {/* The active project's scope, the whole project or one team (the extension keeps it per user). */}
         <ScopeSwitch store={store} state={st} ref={scope} />
         <Fetched fetchedAt={snap?.fetched_at ?? null} cached={options.cacheState?.().cached ?? false} />
         <Toolbar aria-label="Actions" className="bar-actions">
@@ -329,10 +306,6 @@ export function Shell() {
   );
 }
 
-/**
- * First-launch flow: settings, then sign-in (Entra ID), then profile, then data. In extension
- * mode the host provides the settings, so the connection dialog is never forced open.
- */
 export async function start(options: ShellOptions): Promise<void> {
   const { store } = options;
   const desktop = (options.mode ?? 'desktop') === 'desktop';
@@ -343,7 +316,6 @@ export async function start(options: ShellOptions): Promise<void> {
     if (desktop) openSettings(store, { required: true, onSaved: () => void afterSettings(options) });
     return;
   }
-  // Entra ID without a sign-in: Settings, where Sign in with Microsoft leads on to the profile.
   if (desktop && needsEntraSignIn(snap)) {
     openSettings(store, { required: false, onSaved: () => void afterSettings(options) });
     return;
@@ -367,12 +339,6 @@ async function afterSettings(options: ShellOptions): Promise<void> {
   else if (snap?.profile && snap.has_token) await store.refresh();
 }
 
-/**
- * Refreshes the active project in the background every `ms` while the page is open (read-only
- * requests); the other tracked projects are fetched when they are switched to. Skips a
- * tick while busy, while a dialog is open, or before there are settings, a profile and a token.
- * Returns the function that stops it.
- */
 export function autoRefresh(store: Store, ms: number): () => void {
   const timer = setInterval(() => {
     const { snapshot, busy } = store.get();

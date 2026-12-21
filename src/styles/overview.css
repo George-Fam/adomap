@@ -1,4 +1,3 @@
-/* The Overview (#136): six signal cards filling the content width: one column when narrow, two from 46rem (about 640 px at the 14 px root size), three from 82rem (about 1150 px: 1440 windows). */
 .ov {
   flex: 1;
   min-height: 0;

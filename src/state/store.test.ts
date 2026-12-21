@@ -5,7 +5,6 @@ import type { SettingsForm } from '../api/generated/SettingsForm';
 import { DEFAULT_SETTINGS, EMPTY_OVERLAY } from '../domain/settings';
 import { createStore } from './store';
 
-/** A fake host: every call is a mock the tests program. */
 const api = {
   getState: vi.fn(),
   refresh: vi.fn(),
@@ -130,7 +129,6 @@ describe('store', () => {
     expect(saved?.token).toBe('');
     expect(saved?.settings.active_project).toBe('guid-a');
     expect(saved?.settings.projects[0]).toMatchObject({ id: 'guid-a', process_template_id: 't1' });
-    // Known now: no second lookup.
     await s.learnProject();
     expect(api.listProjects).toHaveBeenCalledTimes(1);
   });

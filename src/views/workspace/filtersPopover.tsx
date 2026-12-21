@@ -2,13 +2,6 @@ import { Button, CounterBadge, Popover, PopoverSurface, PopoverTrigger } from '@
 import { FilterRegular } from '@fluentui/react-icons';
 import { useState, type ReactNode } from 'react';
 
-/**
- * The toolbar's level selects and filters (#138), `children`. Wide, they sit inline in the toolbar.
- * In a `narrow` toolbar they move into a popover under a "Filters" button, with a badge of the
- * `count` filters set and "Clear filters" (enabled with a filter set or a search `query`). The
- * popover moves the focus into it on open, closes on Escape and on an outside click, and gives the
- * focus back to the button.
- */
 export function FiltersPopover({
   count,
   query,
@@ -25,7 +18,7 @@ export function FiltersPopover({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  // Hidden (a view without filters) or wide again, it closes: it does not come back open.
+  // Reset open state so the popover does not reopen when becoming narrow again.
   if (open && (hidden || !narrow)) setOpen(false);
 
   if (hidden) return null;

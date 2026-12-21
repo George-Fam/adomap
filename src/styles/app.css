@@ -6,14 +6,12 @@
   display: contents;
 }
 
-/* `StateBadge`: the state chip's colours (`--chip`, from `.s-<category>` / `.is-blocked`) on a Fluent tint badge. */
 .state-badge.fui-Badge {
   border-color: color-mix(in srgb, var(--chip, var(--muted)) 30%, transparent);
   background: color-mix(in srgb, var(--chip, var(--muted)) 16%, transparent);
   color: color-mix(in srgb, var(--chip, var(--muted)) 72%, var(--fg));
 }
 
-/* `ExportButtons`; the copy fallback's hidden textarea (`copyText`). */
 .export-actions {
   display: inline-flex;
   flex-wrap: wrap;

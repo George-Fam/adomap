@@ -1,9 +1,4 @@
-/*
- * The dashboard widgets (src/ext/widgets/): a fixed-size frame the dashboard sizes in cells
- * (`data-cols` / `data-rows` on the root). The page tokens apply; the light or dark palette follows
- * the Azure DevOps theme (`followHostTheme`). Nothing scrolls: what does not fit is cut, so each
- * size shows a layout chosen for it.
- */
+/* Fixed-size dashboard frame: nothing scrolls, so each cell size needs its own layout. */
 html,
 body {
   height: 100%;
@@ -84,7 +79,6 @@ body {
   font-size: var(--fs-caption);
 }
 
-/* Sprint summary: the Sprint view's card without its border, as the widget is the card. */
 .adomap-widget .sprint-sum {
   margin: 0;
   padding: 0;
@@ -96,14 +90,12 @@ body {
   gap: 0.1rem 0.9rem;
   font-size: var(--fs-caption);
 }
-/* Two cells wide: the item counts of the legend and the chips do not fit; their titles keep them. */
 .adomap-widget[data-cols='2'] .sprint-sum-n,
 .adomap-widget[data-cols='2'] .sprint-sum-chips,
 .adomap-widget[data-cols='2'] .aw-sprint-range {
   display: none;
 }
 
-/* Sprint burndown: the chart without its table, its switches or its day list (the hub has them). */
 .adomap-widget .aw-chart {
   flex: 1 1 auto;
   min-height: 0;
@@ -133,7 +125,6 @@ body {
   font-size: var(--fs-caption);
 }
 
-/* Held up: the count, its split, and the worst item. */
 .aw-count {
   display: flex;
   align-items: baseline;
@@ -158,7 +149,6 @@ body {
 .adomap-widget > .fui-FluentProvider {
   display: contents;
 }
-/* Fluent's Button, laid out as a card of three lines (two-class selector over its own rules). */
 .aw-worst.fui-Button {
   display: grid;
   justify-content: stretch;
@@ -194,17 +184,14 @@ body {
   white-space: nowrap;
   overflow: hidden;
 }
-/* One row high: the worst item in two lines, its kind in its tooltip. */
 .adomap-widget[data-rows='1'] .aw-worst-lead {
   display: none;
 }
-/* One cell: the count and its split only. */
 .adomap-widget[data-cols='1'] .aw-worst.fui-Button,
 .adomap-widget[data-cols='1'] .aw-foot {
   display: none;
 }
 
-/* The configuration page, inside the dashboard's configuration panel. */
 .aw-config {
   display: grid;
   gap: 12px;

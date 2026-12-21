@@ -2,15 +2,12 @@ import { webDarkTheme, webLightTheme, type Theme } from '@fluentui/react-compone
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { HostMode } from '../app/host';
 
-/** `ado`: Fluent's tokens taken from the Azure DevOps host theme (extension); `stock`: Fluent's web themes (desktop). */
 export type FluentVariant = 'stock' | 'ado';
 
-/** Fluent's web theme for light or dark. */
 export function stockTheme(dark: boolean): Theme {
   return dark ? webDarkTheme : webLightTheme;
 }
 
-/** The desktop's theme: Fluent's web theme with the system UI font first. */
 function desktopTheme(dark: boolean): Theme {
   const base = stockTheme(dark);
   return { ...base, fontFamilyBase: `system-ui, ${base.fontFamilyBase}` };
@@ -18,10 +15,7 @@ function desktopTheme(dark: boolean): Theme {
 
 const mix = (c: string, pct: number, over: string): string => `color-mix(in srgb, ${c} ${pct}%, ${over})`;
 
-/**
- * Fluent's tokens from the Azure DevOps theme variables the SDK writes on `:root`. Each falls back to the stock token when the
- * host does not set the variable. Status, palette and shadow tokens stay stock.
- */
+// Maps Azure DevOps SDK variables on :root to Fluent tokens; status, palette and shadow tokens intentionally stay stock.
 export function adoTheme(dark: boolean): Theme {
   const base = stockTheme(dark);
   const host = (name: string, fallback: string): string => `var(--${name}, ${fallback})`;
@@ -84,7 +78,6 @@ export function adoTheme(dark: boolean): Theme {
   };
 }
 
-/** The page palette: `data-theme` on `<html>` (the shell, the host theme), else the OS preference. */
 function readPage(): { dark: boolean; host: boolean } {
   const root = document.documentElement;
   const forced = root.dataset.theme;
@@ -92,10 +85,6 @@ function readPage(): { dark: boolean; host: boolean } {
   return { dark, host: root.dataset.host === 'ado' };
 }
 
-/**
- * The Fluent theme of the page, following light and dark (`data-theme`, the OS) and, in the
- * extension, the host theme when one is detected (`data-host='ado'`, set by `src/ext/theme.ts`).
- */
 export function useFluentTheme(mode: HostMode): { theme: Theme; variant: FluentVariant } {
   const [page, setPage] = useState(readPage);
   useEffect(() => {
@@ -121,11 +110,7 @@ export function useFluentTheme(mode: HostMode): { theme: Theme; variant: FluentV
   return { theme, variant };
 }
 
-/**
- * Writes `theme`'s tokens as CSS variables on `<html>` (`--colorBrandBackground`, ...) and marks it
- * `data-fluent`, so `src/styles/fluent.css` points our own variables (`--fg`, `--accent`, ...) at
- * them: the page outside Fluent components (charts, boards, the body) follows the same theme.
- */
+// Syncs Fluent tokens onto <html> with data-fluent so src/styles/fluent.css can map app variables to them.
 export function useThemeVariables(theme: Theme, variant: FluentVariant): void {
   useLayoutEffect(() => {
     const root = document.documentElement;

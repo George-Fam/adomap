@@ -15,20 +15,6 @@ import './styles/index.css';
 import './styles/sprint.css';
 import './styles/widget.css';
 
-/**
- * Dev only (`npm run ext:dev`, then `extension/dev-widgets.html`): a fake dashboard. The page shows
- * each widget at each of its sizes, one frame each (as the dashboard does), and the configuration
- * page; each frame runs the widget with the in-memory SDK host of the tests, against adomap-mock
- * through the Vite proxy (start it with `--bearer synthetic-token-0000-not-real`).
- *
- * Parameters: `theme=light|dark` (the host theme); `setup=0` (no shared profile: the set-up note);
- * `flags=0` (no blocked states or dependency types in the profile);
- * `team=` (the dashboard's team, default the scenario's); `collection=`, `project=`, `projectId=`
- * as on `dev.html`. A frame gets `frame=<kind>|config`, `cols=` and `rows=`.
- *
- * Each frame detects a profile from the mock and keeps it in its in-memory extension data, as if
- * the hub had saved it (one document, so all frames share one cache key).
- */
 const params = new URLSearchParams(location.search);
 const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
 const collection = params.get('collection') ?? 'DefaultCollection';
@@ -44,7 +30,7 @@ const WIDGET_TITLES: Record<WidgetKind, string> = {
 };
 let seeded: Map<string, { id: string; __etag: number; [k: string]: unknown }> | null = null;
 
-/** The host theme as the SDK applies it: CSS variables on `:root`, which `followHostTheme` reads. */
+// The SDK exposes the host theme via --background-color on :root, which followHostTheme reads.
 document.documentElement.style.setProperty('--background-color', theme === 'dark' ? '#1f1f1f' : '#ffffff');
 
 if (frameKind) void runFrame(frameKind);
@@ -94,15 +80,13 @@ function sdkFor(host: { register(id: string, o: unknown): void }): WidgetSdk {
   };
 }
 
-/** As if the hub had saved a profile: the detected one, as the collection default. */
 async function seedProfile(host: HostContext): Promise<void> {
   if (params.get('setup') === '0' || !seeded) return;
   const bridge = await loadBridge();
   const s = JSON.stringify(settingsFromHost(host, 'system', location.protocol));
   const detected = JSON.parse(await bridge.detect_profile(s, async () => TOKEN)) as { profile: Profile };
-  // Detection leaves these to the user (Profile → Blocked states / Dependency types); a user of the
-  // synthetic scenario would pick the ones named so. `flags=0` keeps them empty.
-  // As saved: one document, the same for every frame (detection stamps its time).
+  // Detection leaves blocked states and dependency types to the user; populate them from the scenario unless flags=0.
+  // Use a fixed saved_at so all frames share one cache key.
   const p: Profile = { ...detected.profile, origin: { kind: 'edited' } };
   if (params.get('flags') !== '0') {
     const states = new Set(p.types.flatMap((t) => t.states.map((st) => st.name)));
@@ -138,7 +122,6 @@ async function runFrame(kind: string): Promise<void> {
     customSettings: serializeConfig({ team: '' }),
   };
   const sdk = sdkFor({ register: () => undefined });
-  // The collection URL from the fake location service, for the seed.
   await seedProfile({
     projectId,
     projectName: project,

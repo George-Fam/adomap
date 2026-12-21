@@ -3,14 +3,12 @@ import { useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, typ
 import { VIEW_GROUPS, type ViewMode } from '../../domain/workspace';
 import { uid } from '../shared/dom';
 
-/** The ids of the tab list's parts: each view's tab, each group's caption, and the panel. */
 export interface TabIds {
   panel: string;
   tab: ReadonlyMap<ViewMode, string>;
   caption: ReadonlyMap<string, string>;
 }
 
-/** Ids for one tab list and its panel, the same on every render. */
 export function useTabIds(): TabIds {
   return useMemo(
     () => ({
@@ -22,19 +20,10 @@ export function useTabIds(): TabIds {
   );
 }
 
-/** What the workspace may ask of the tab list. */
 export interface TabsHandle {
-  /** Moves the keyboard focus to the selected tab. */
   focus?: () => void;
 }
 
-/**
- * The view switcher (#136): one ARIA tab list, its tabs grouped by purpose (Progress, Plan, Act,
- * Items) under muted captions. Manual activation: the arrow keys, Home and End move the focus,
- * Enter or Space (a click) opens the view, since a view may take a while to draw. Only the
- * selected tab is in the Tab order. The tabs control the panel `ids.panel`, labelled by the
- * selected tab.
- */
 export function ViewTabs({
   view,
   ids,
@@ -54,7 +43,6 @@ export function ViewTabs({
   );
   useImperativeHandle(ref, () => ({ focus: () => current()?.focus() }), [current]);
 
-  // At narrow widths the tab list scrolls: keep the selected tab in sight.
   useLayoutEffect(() => {
     current()?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [current]);

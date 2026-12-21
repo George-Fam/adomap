@@ -19,19 +19,15 @@ export interface Tip {
 }
 
 interface BindOptions {
-  /** A click, or Enter / Space on the focused mark. Makes the mark a button. */
   onActivate?: () => void;
-  /** The mark's accessible text; default is derived from the tip. */
   label?: string;
 }
 
-/** The text a screen reader gets for a mark: `Title: label value, label value`. */
 function tipText(tip: Tip): string {
   const rows = tip.rows.map((r) => `${r.label} ${r.value}`).join(', ');
   return tip.title ? `${tip.title}: ${rows}` : rows;
 }
 
-/** The chart's tooltip, shared by its marks; the chart frame gives it to them (`Plot.tip`). */
 export interface TipApi {
   show(tip: Tip, anchor: { x: number; y: number }): void;
   hide(): void;
@@ -40,7 +36,7 @@ export interface TipApi {
 
 type Shown = { tip: Tip; anchor: { x: number; y: number } } | null;
 
-/** What the tooltip shows, outside React state: showing a tip redraws only the box. */
+// External store so hovering a mark only re-renders TooltipBox, not the chart SVG.
 function tipStore() {
   let shown: Shown = null;
   const listeners = new Set<() => void>();
@@ -59,7 +55,6 @@ function tipStore() {
 
 type TipStore = ReturnType<typeof tipStore>;
 
-/** A stable `TipApi` for `stage`, and the box that shows it. */
 export function useTooltip(stage: RefObject<HTMLElement | null>): { api: TipApi; box: ReactElement } {
   const [store] = useState(tipStore);
   const api = useMemo<TipApi>(
@@ -72,7 +67,6 @@ export function useTooltip(stage: RefObject<HTMLElement | null>): { api: TipApi;
 function TooltipBox({ store, stage }: { store: TipStore; stage: RefObject<HTMLElement | null> }) {
   const shown = useSyncExternalStore(store.subscribe, store.get, store.get);
   const box = useRef<HTMLDivElement>(null);
-  // Placed once drawn: its size is the browser's.
   useLayoutEffect(() => {
     const el = box.current;
     const host = stage.current;
@@ -100,11 +94,6 @@ function TooltipBox({ store, stage }: { store: TipStore; stage: RefObject<HTMLEl
   );
 }
 
-/**
- * The props that make an SVG mark focusable and show `tip` on hover and focus (Escape or leaving
- * hides it); with `onActivate`, a button (click, Enter, Space). Rendered to a string (an image),
- * only the attributes remain.
- */
 export function tipProps(api: TipApi, tip: Tip, opts: BindOptions = {}): Omit<SVGProps<SVGElement>, 'ref'> {
   const at = (e: PointerEvent): { x: number; y: number } => {
     const r = api.stage.current?.getBoundingClientRect();

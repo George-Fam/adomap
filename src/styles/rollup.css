@@ -3,7 +3,6 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  /* The columns after the name, shared by the header and every row. */
   --ru-cols: 7rem 8.5rem minmax(8rem, 14rem) minmax(8rem, 12rem);
 }
 
@@ -143,7 +142,6 @@ html[data-fluent='ado'][data-theme='dark'] .ru-root .ru-group > .ru-layout:hover
   gap: 0.25rem;
   align-items: center;
 }
-/* The flags: a tint badge in the flag's own colour, as the state badges. */
 .ru-root .ru-badge {
   --chip: var(--muted);
   border-color: color-mix(in srgb, var(--chip) 30%, transparent);
@@ -166,7 +164,6 @@ html[data-fluent='ado'][data-theme='dark'] .ru-root .ru-group > .ru-layout:hover
   color: var(--muted);
   font-style: italic;
 }
-/* A group's forecast hint: muted text like the rest of the Sprints column. */
 .ru-hint {
   color: var(--muted);
   font-weight: 400;

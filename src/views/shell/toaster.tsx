@@ -2,7 +2,6 @@ import { Toast, Toaster, ToastTitle, useId, useToastController } from '@fluentui
 import { useEffect } from 'react';
 import { setToastSink } from '../shared/toast';
 
-/** The page's one `Toaster`, bottom end, behind `notify` (`shared/toast.ts`). */
 export function ShellToaster() {
   const id = useId('toaster');
   const { dispatchToast } = useToastController(id);

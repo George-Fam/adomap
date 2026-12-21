@@ -50,7 +50,6 @@ describe('time ticks', () => {
 
   it('never puts two ticks on a day, and has one for a range within a day', () => {
     const at = new Date(2026, 11, 7, 9);
-    // One item: a range of a few hours drawn 600 px wide.
     expect(timeTicks(at, new Date(2026, 11, 7, 15), 600, 51)).toEqual([at]);
     const week = timeTicks(new Date(2026, 11, 6, 12), new Date(2026, 11, 13, 12), 2000, 51).map(day);
     expect(week).toEqual(['12/7', '12/8', '12/9', '12/10', '12/11', '12/12', '12/13']);
