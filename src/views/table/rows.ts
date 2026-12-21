@@ -8,7 +8,7 @@ export interface SortState {
   dir: SortDir;
 }
 
-/** Waves in order, then cycle members, then cards behind a cycle. */
+// Order: numbered waves, then cycle members, then cards behind a cycle.
 function waveKey(r: TableRow): number {
   if (r.wave !== null) return r.wave;
   return r.inCycle ? Number.MAX_SAFE_INTEGER - 1 : Number.MAX_SAFE_INTEGER;
@@ -43,7 +43,6 @@ function compareKey(key: ColumnKey, a: TableRow, b: TableRow): number {
   }
 }
 
-/** Group, iteration, wave, id. */
 export function defaultCompare(a: TableRow, b: TableRow): number {
   return a.groupIndex - b.groupIndex || a.column - b.column || waveKey(a) - waveKey(b) || a.item.id - b.item.id;
 }
@@ -53,7 +52,6 @@ const missing = (key: ColumnKey, r: TableRow): boolean =>
   (key === 'priority' && r.item.priority === null) ||
   (key === 'assignee' && r.item.assignee === null);
 
-/** Stable sort on a copy. Empty values go last in both directions; ties fall back to the default order. */
 export function sortRows(rows: readonly TableRow[], sort: SortState | null): TableRow[] {
   const out = [...rows];
   if (sort === null) return out.sort(defaultCompare);
@@ -66,7 +64,6 @@ export function sortRows(rows: readonly TableRow[], sort: SortState | null): Tab
   });
 }
 
-/** Click on a header: a new column sorts ascending, the same column flips the direction. */
 export function nextSort(cur: SortState | null, key: ColumnKey): SortState {
   if (cur !== null && cur.key === key) return { key, dir: cur.dir === 'asc' ? 'desc' : 'asc' };
   return { key, dir: 'asc' };

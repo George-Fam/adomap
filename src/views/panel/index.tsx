@@ -69,11 +69,6 @@ function LinkList({
   );
 }
 
-/**
- * The "Forecast" section of an epic or feature: a button, since the chart needs the backlog history.
- * The history is shared with the Rollup and the Pace panel, so asking again is cheap. The chart is
- * drawn again when the data changes, destroyed with the panel's item.
- */
 function ForecastSection({ item, ctx, actions }: Props) {
   const [shown, setShown] = useState(false);
   // Stable between renders: a new context or item draws the chart afresh.
@@ -100,7 +95,6 @@ function ForecastSection({ item, ctx, actions }: Props) {
   );
 }
 
-/** The item's fields, as label and value. */
 function fieldsOf({ ctx, item, actions }: Props): [string, ReactNode][] {
   const id = item.id;
   const fields: [string, ReactNode][] = [];
@@ -195,11 +189,6 @@ function PanelBody({ ctx, item, actions }: Props) {
   );
 }
 
-/**
- * The detail panel of item `id`: an overlay drawer at the end of the window, closed for none or an
- * item not in `ctx`. Another item starts afresh (its Forecast section closed). Closing (Escape, the
- * backdrop, the close button) clears the selection; the focus goes back where it was when it opened.
- */
 export function DetailPanel({ ctx, id, actions }: { ctx: ViewContext; id: number | null; actions: ViewActions }) {
   const item = id === null ? undefined : ctx.byId.get(id);
   const open = item !== undefined;

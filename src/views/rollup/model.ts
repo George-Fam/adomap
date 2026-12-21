@@ -8,12 +8,10 @@ import { columnEnd, columnStart, isFinished, time } from '../../domain/sprints';
 import { descendantsIn, isBlocked, isDependencyItem, isDone, isLate, tally, type Tally } from '../../domain/workspace';
 import { plural } from '../shared/format';
 
-/** Every descendant of `id`, tolerant of loops, in rank order. */
 export function descendantsOf(id: number, kids: ReadonlyMap<number, WorkItem[]>): WorkItem[] {
   return descendantsIn(id, kids).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.id - b.id);
 }
 
-/** Iteration path -> column index (first match); anything else is the trailing unplanned column. */
 export function columnLookup(columns: readonly MapColumn[]): (iteration: string) => number {
   const idx = columnIndex(columns);
   const unplanned = columns.length - 1;
@@ -25,13 +23,11 @@ export interface Summary {
   blocked: number;
   deps: number;
   late: number;
-  /** Columns (not unplanned) of the first and last open work; null when none. */
   first: number | null;
   last: number | null;
   unplanned: boolean;
 }
 
-/** `work` drives progress and the sprint span; `subtree` drives the badges. */
 export function summarize(
   work: readonly WorkItem[],
   subtree: readonly WorkItem[],
@@ -71,7 +67,6 @@ export interface Forecast {
   sprints: number;
 }
 
-/** Average closed per completed sprint (its finish day is over) against what remains. Null when not computable. */
 export function forecast(work: readonly WorkItem[], columns: readonly MapColumn[], asOf: string): Forecast | null {
   const counted = work.filter((w) => w.state_category !== 'removed');
   const usePoints = counted.some((w) => (w.points ?? 0) > 0);
@@ -81,10 +76,6 @@ export function forecast(work: readonly WorkItem[], columns: readonly MapColumn[
   return { perSprint, unit: usePoints ? 'pts' : 'items', remaining, sprints: Math.ceil(remaining / perSprint) };
 }
 
-/**
- * Closed per completed sprint of `columns` (0 without one: `finished` says) and what remains, of
- * `counted` (removed left out). `dated`: only the sprints with both dates count (a team's history).
- */
 function paceOf(
   counted: readonly WorkItem[],
   columns: readonly MapColumn[],
@@ -112,40 +103,25 @@ function paceOf(
   return { perSprint: closed / sprints.length, remaining, finished: sprints.length };
 }
 
-/** One team's part of a whole-project rollup forecast (`teamsForecast`). */
 export interface TeamPart {
   team: string;
   remaining: number;
   perSprint: number;
   sprints: number;
-  /** The first instant after the last of those sprints (ms), its own sprints then its usual length. */
   end: number;
-  /** Past its last planned sprint. */
   extrapolated: boolean;
 }
 
-/** The rollup forecast of the whole project at each team's own pace. */
 export interface TeamsForecast {
   unit: 'pts' | 'items';
   remaining: number;
-  /** When the last team is done: the latest `TeamPart.end`. */
   end: number;
   extrapolated: boolean;
-  /** The teams with work left, the default team first. */
   parts: TeamPart[];
-  /** Teams with work left but too little history, counted at the default team's pace, and why. */
   moved: { team: string; remaining: number; why: string }[];
-  /** The default team. */
   fallback: string;
 }
 
-/**
- * `forecast` for the whole project with its teams (`ForecastTeams`): each item counts for the team
- * that owns it, each team's average over its own finished sprints, and the work is done when the
- * last team is (its sprints: `futureSprints`). A team with fewer than `MIN_SPRINTS` finished sprints
- * with dates, or nothing closed in them, counts at the default team's pace. Null when not computable
- * (the default team's pace unknown, or nothing left).
- */
 export function teamsForecast(work: readonly WorkItem[], teams: ForecastTeams, asOf: string): TeamsForecast | null {
   const counted = work.filter((w) => w.state_category !== 'removed');
   const usePoints = counted.some((w) => (w.points ?? 0) > 0);
@@ -209,7 +185,6 @@ export function teamsForecast(work: readonly WorkItem[], teams: ForecastTeams, a
   };
 }
 
-/** The rollup's line for `teamsForecast`: when the last team is done, and each team's part. */
 export function teamsForecastText(f: TeamsForecast, asOf: string): string {
   const n = (v: number): string => String(Math.round(v * 10) / 10);
   const by = day(lastDay(f.end), time(asOf) ?? f.end);

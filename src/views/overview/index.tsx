@@ -20,11 +20,8 @@ import { plural } from '../shared/format';
 import { DEFAULT_STALE_DAYS } from '../attention/model';
 import { overviewSignals, type Signal, type Worst } from './model';
 
-/** What the Overview needs from the workspace besides the view contract. */
 export interface OverviewOptions {
-  /** Opens a view; `anchor`: the id of the part to scroll to (an Attention rule). */
   open(view: ViewMode, anchor?: string): void;
-  /** The Sprint view's "Working days only" choice, for the pace verdict. */
   workingOnly: boolean;
 }
 
@@ -42,7 +39,6 @@ interface CardSpec {
   anchor?: string;
 }
 
-/** "#12 Title, 9 days in Blocked". */
 const worstText = (w: Worst): string => `Worst: #${w.item.id} ${w.item.title}, ${w.detail}`;
 
 const Figure = ({ text, cls = '' }: { text: string; cls?: string }) => (
@@ -56,10 +52,7 @@ const Line = ({ text, cls = '' }: { text: string; cls?: string }) => (
   </Body1>
 );
 
-/**
- * A signal card: a click anywhere opens its view; the footer button is the keyboard's way there
- * (the card itself is no tab stop).
- */
+// The card is not a tab stop; the footer button provides keyboard access without nested interactive elements.
 function Card(props: {
   spec: CardSpec;
   empty: boolean;
@@ -102,7 +95,6 @@ function Card(props: {
   );
 }
 
-/** A count card: the figure, what it counts, the worst item; or the empty or off sentence. */
 function CountCard(p: {
   spec: CardSpec;
   sig: Signal;
@@ -134,7 +126,6 @@ function CountCard(p: {
 const paceSpec: CardSpec = { key: 'pace', title: 'Sprint pace', view: 'sprint' };
 const NO_SPRINT: SprintPace = { kind: 'none', sprint: null, note: 'No iterations in this project.' };
 
-/** The pace card: the sprint running at the as-of time (as the Sprint view opens), from history. */
 function PaceCard({ ctx, actions, options }: { ctx: ViewContext; actions: ViewActions; options: OverviewOptions }) {
   const sprint = useMemo(() => {
     const cardsIn = (col: number): WorkItem[] => ctx.model.groups.flatMap((g) => g.cells[col] ?? []);
@@ -190,7 +181,6 @@ function PaceCard({ ctx, actions, options }: { ctx: ViewContext; actions: ViewAc
   );
 }
 
-/** The Overview's props: the content view's, and what it needs from the workspace. */
 type OverviewProps = ContentViewProps & OverviewOptions;
 
 export function OverviewView({ ctx, actions, open: openView, workingOnly }: OverviewProps) {

@@ -38,7 +38,6 @@ import { tableToCsvTable } from '../../domain/export/csv';
 import { exportFileName } from '../../domain/export/files';
 import { ExportButtons, NoCards, NoMatch, StateBadge } from '../shared/ui';
 
-/** Below this width the least important columns are left out, so the table fits without a sideways scroll. */
 const NARROW_PX = 56 * 14;
 const NARROW_HIDDEN = new Set<ColumnKey>(['assignee', 'iteration', 'waits', 'wave', 'type']);
 
@@ -55,25 +54,20 @@ const SIZES: Record<ColumnKey, TableColumnSizingOptions[string]> = {
   wave: { minWidth: 56, idealWidth: 80, defaultWidth: 80 },
   waits: { minWidth: 56, idealWidth: 100, defaultWidth: 100 },
 };
-/** What the table asks of the rows' list (react-window's `FixedSizeList`). */
 interface ScrollList {
   scrollToItem(index: number, align: 'smart'): void;
 }
 
-/** A row's height at the grid's small size, its bottom border included: the virtualized list places rows by it. */
+// Must match the rendered small-size row height plus its bottom border for react-window positioning.
 const ROW_PX = 35;
 const NUMERIC = new Set<ColumnKey>(['id', 'points', 'priority']);
 
-/** The rows come sorted (`sortRows`); the grid keeps their order. Two parameters: the grid sorts on a compare that takes them. */
+// Rows are pre-sorted by sortRows; Fluent DataGrid requires a two-argument compare to enable sorting.
 const keepOrder = (_a: TableRow, _b: TableRow): number => 0;
 
 const cellClass = (key: TableColumnId): string =>
   NUMERIC.has(key as ColumnKey) ? `tbl-cell col-${String(key)} col-num` : `tbl-cell col-${String(key)}`;
 
-/**
- * One row: the same until the data or the columns change, so a filter or a selection does not draw
- * it again (the grid marks the selected row through its own context).
- */
 const Row = memo(function Row({ r, style }: { r: TableRow; style: CSSProperties }) {
   return (
     <DataGridRow<TableRow>
@@ -117,7 +111,6 @@ function columnsOf(cols: TableColumn[], ctx: ViewContext, actions: ViewActions):
   );
 }
 
-/** Every card in a sortable grid, with the CSV export. */
 export function TableView({ ctx, actions, visible, selected }: ContentViewProps) {
   const { model, profile } = ctx;
   const rows = useMemo(() => tableRows(model, ctx.links), [model, ctx.links]);
@@ -155,7 +148,7 @@ export function TableView({ ctx, actions, visible, selected }: ContentViewProps)
     [shownCols],
   );
   const selectedItems = useMemo(() => new Set<TableRowId>(selected.id === null ? [] : [selected.id]), [selected]);
-  /** No card at this level: the grid and its refs are not rendered, they are measured once it is. */
+  // Used as an effect dependency so ResizeObserver attaches once the grid renders.
   const empty = rows.length === 0;
 
   useLayoutEffect(() => {
@@ -164,7 +157,6 @@ export function TableView({ ctx, actions, visible, selected }: ContentViewProps)
     if (!el || !box) return;
     const ro = new ResizeObserver(() => {
       setNarrow(el.clientWidth < NARROW_PX);
-      // The rows' list scrolls itself, below the header: it takes the rest of the height.
       const head = box.querySelector<HTMLElement>('.tbl-head')?.offsetHeight ?? 0;
       setBodyHeight(Math.max(ROW_PX, box.clientHeight - head));
     });
@@ -178,13 +170,7 @@ export function TableView({ ctx, actions, visible, selected }: ContentViewProps)
     scroller.current?.querySelector('[role="grid"]')?.setAttribute('aria-rowcount', String(shownRows.length + 1));
   }, [empty, shownRows.length]);
 
-  /**
-   * Keys that move between rows, which may leave the drawn rows: the list scrolls to the row
-   * first, then the row (or, from a cell, the cell of the same column) takes the focus. Left to
-   * the browser, Up and Down past the drawn rows would scroll the list instead until the focused
-   * row is dropped and the focus lost. In a cell, Home and End stay in the row (Ctrl moves to the
-   * first or last row).
-   */
+  // Scroll virtualized rows into view before focusing; otherwise moving past rendered rows drops the focused element.
   const onGridKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
     const target = e.target as HTMLElement;
     const row = target.closest<HTMLElement>('.tbl-row[aria-rowindex]');
@@ -220,7 +206,7 @@ export function TableView({ ctx, actions, visible, selected }: ContentViewProps)
     });
   };
 
-  /** The rows shown, for the selection's scroll: a filter alone does not scroll. */
+  // Ref avoids scrolling to the selection when only the filter changes.
   const shownNow = useRef(shownRows);
   useLayoutEffect(() => {
     shownNow.current = shownRows;
@@ -235,7 +221,7 @@ export function TableView({ ctx, actions, visible, selected }: ContentViewProps)
   const onSortChange: DataGridProps['onSortChange'] = (_, data) => {
     if (data.sortColumn !== undefined) setSort((s) => nextSort(s, data.sortColumn as ColumnKey));
   };
-  // Single selection opens the detail panel; a click on the selected row selects it again.
+  // Fluent clears selectedItems when clicking the selected row; fall back to selected.id to re-select it.
   const onSelectionChange: DataGridProps['onSelectionChange'] = (_, data) => {
     const [id] = [...data.selectedItems];
     actions.select(typeof id === 'number' ? id : selected.id);

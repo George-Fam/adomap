@@ -41,7 +41,6 @@ function days(n: number | null): string {
 
 type Row = { item: WorkItem };
 
-/** A column: its header, its width and its cell. */
 interface Col<R> {
   id: string;
   label: string;
@@ -63,7 +62,6 @@ function Guide({ text: t }: { text: string }) {
   );
 }
 
-/** One grid row, the same until the data changes (the grid marks the selection itself). */
 const GridRow = memo(function GridRow({ r }: { r: Row }) {
   return (
     <DataGridRow<Row> className="blk-row" data-id={r.item.id} selectionCell={null}>
@@ -72,7 +70,6 @@ const GridRow = memo(function GridRow({ r }: { r: Row }) {
   );
 });
 
-/** Rows in a grid: a click or Space on a row selects its item; the links inside select theirs. */
 function Grid<R extends Row>({
   label,
   rows,
@@ -131,7 +128,6 @@ function Grid<R extends Row>({
   );
 }
 
-/** Blocked items and external dependencies, with what each holds up. */
 export function BlockersView({ ctx, actions, visible, selected }: ContentViewProps) {
   const body = useRef<HTMLDivElement>(null);
 

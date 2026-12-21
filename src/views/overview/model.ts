@@ -1,7 +1,3 @@
-/**
- * The Overview's signals (#136), each computed by the view its card opens: Blockers' blocked and
- * dependency rows, Attention's rules, the toolbar's tally. No DOM.
- */
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex } from '../../domain/mapModel';
 import { columnEnd, hasDates, localDayEnd } from '../../domain/sprints';
@@ -18,13 +14,11 @@ import {
 } from '../attention/model';
 import { blockedRows, dependencyRows } from '../blockers/model';
 
-/** The item a card names as the worst, and why. */
 export interface Worst {
   item: WorkItem;
   detail: string;
 }
 
-/** A count with its worst item, or why it cannot be counted (`off`: the profile lacks a field). */
 export interface Signal {
   count: number;
   worst: Worst | null;
@@ -32,21 +26,15 @@ export interface Signal {
 }
 
 export interface OverviewSignals {
-  /** Open items in a blocked state plus open external dependencies; worst: the longest blocked. */
   heldUp: Signal & { blocked: number; dependencies: number };
-  /** Open items past their target date; worst: the most days late. */
   late: Signal;
-  /** In progress without a change for `DEFAULT_STALE_DAYS` (Attention's threshold when it opens); worst: the longest unchanged. */
   stale: Signal;
-  /** Open items in finished sprints; worst: the one in the oldest sprint. */
   carriedOver: Signal;
-  /** The cards at the card level. */
   done: Tally;
 }
 
 type Inputs = Pick<ViewContext, 'model' | 'profile' | 'byId' | 'links' | 'ready' | 'asOf'>;
 
-/** The hit whose item has the smallest `key` (ties: the lowest id), as a worst item; null without hits. */
 function worstOf(
   hits: readonly Hit[],
   byId: ReadonlyMap<number, WorkItem>,

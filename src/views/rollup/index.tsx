@@ -46,30 +46,25 @@ interface CardInfo {
 
 type HintState = { text: string; title: string } | 'loading';
 
-/** `set` with `key` added or removed. */
 function flipped<T>(set: Set<T>, key: T): Set<T> {
   const next = new Set(set);
   if (!next.delete(key)) next.add(key);
   return next;
 }
 
-/** One entry of the tree, before it is laid out (`flatten`). `kids`: a branch. */
 interface Entry {
   value: string;
   kind: 'group' | 'card' | 'leaf' | 'fold' | 'line';
   item: WorkItem | null;
   title: string;
-  /** Open unless toggled (groups), closed unless toggled (cards, folds). */
   openByDefault?: boolean;
   dim?: boolean;
   note?: string;
   summary?: Summary;
   kids?: () => Entry[];
-  /** A line's look: the forecast sentence or the "n done" count. */
   line?: 'forecast' | 'done';
 }
 
-/** An entry in the drawn order, with its place in the tree. */
 interface Node extends Entry {
   level: number;
   parent: string | undefined;
@@ -88,7 +83,6 @@ function flatten(entries: Entry[], level: number, parent: string | undefined, to
 
 const NO_HINTS: ReadonlyMap<number, HintState> = new Map();
 
-/** What every row needs from the view, the same between renders of one context. */
 interface Env {
   ctx: ViewContext;
   select: (id: number) => void;
@@ -147,11 +141,7 @@ function Flags({ s, self, asOf }: { s: Summary; self: WorkItem | null; asOf: str
   );
 }
 
-/**
- * A group's forecast hint (`≈ Sprint 14 (50%)`), on demand: a button per group row, never history for
- * every group on load. The history request is the same for every item and shared (panel, Pace), so
- * the first click loads it and the next ones only compute.
- */
+// Forecasts load on demand rather than on view load; the history request is shared across items and views so later clicks only compute.
 function Hint({ it, state, onStart }: { it: WorkItem; state: HintState | undefined; onStart: () => void }) {
   if (state === undefined)
     return (
@@ -191,7 +181,6 @@ function Hint({ it, state, onStart }: { it: WorkItem; state: HintState | undefin
   );
 }
 
-/** The columns after the name: progress, done, flags, sprints. */
 function Cells({ n, env, hint }: { n: Node; env: Env; hint: HintState | undefined }) {
   const { model, asOf } = env.ctx;
   const it = n.item;
@@ -226,11 +215,6 @@ function Cells({ n, env, hint }: { n: Node; env: Env; hint: HintState | undefine
   );
 }
 
-/**
- * One tree item. On an item's row the title opens the item (and Enter does); elsewhere a click, the
- * arrow keys and the chevron fold or unfold it. Drawn again only when its node, its selection or
- * its forecast hint changes.
- */
 const Row = memo(function Row({
   n,
   env,
@@ -296,17 +280,15 @@ const Row = memo(function Row({
   );
 });
 
-/** Progress per group and card, down to the items below the cards, in a tree. */
 export function RollupView({ ctx, actions, visible, selected }: ContentViewProps) {
   const { model, profile, asOf } = ctx;
   const [toggled, setToggled] = useState(() => new Set<string>());
   const [hideDone, setHideDone] = useState(true);
-  /** The forecast hints asked for, with the context they were computed in: new data drops them. */
+  // Paired with ctx so new data drops stale hints without an effect.
   const [hintsOf, setHints] = useState(() => ({ ctx, map: new Map<number, HintState>() }));
   const hints = hintsOf.ctx === ctx ? hintsOf.map : NO_HINTS;
   const list = useRef<HTMLDivElement>(null);
 
-  // Per data update: the tree, each card's descendants and the summaries that do not depend on the filter.
   const { kids, infoOf, summaryOf, cardSummary, leafSummary, flat, env } = useMemo(() => {
     const kids = childrenIndex(ctx.byId.values());
     const columnOf = columnLookup(model.columns);
@@ -341,7 +323,6 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
           setHints((cur) => ({ ctx, map: new Map(cur.ctx === ctx ? cur.map : []).set(it.id, h) }));
         put('loading');
         void itemForecast(ctx, actions, it).then((r) => {
-          // Computed for data since replaced: not shown.
           setHints((cur) => {
             if (cur.ctx !== ctx) return cur;
             const done: HintState = 'note' in r ? { text: 'no forecast', title: r.note } : forecastHint(r);
@@ -368,7 +349,6 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
 
   const forecastText = useCallback(
     (work: WorkItem[]): string | null => {
-      // The whole project with its teams: each team at its own pace, on its own sprints.
       if (ctx.forecastTeams) {
         const t = teamsForecast(work, ctx.forecastTeams, asOf);
         return t && teamsForecastText(t, asOf);
@@ -381,7 +361,6 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
     [ctx.forecastTeams, model.columns, asOf],
   );
 
-  // Per filter: each group's shown cards, summary and forecast (not again for a selection or a fold).
   const groups = useMemo(
     () =>
       model.groups.map((g) => {
@@ -401,7 +380,6 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
     [model.groups, visible, flat, infoOf, kids, summaryOf, forecastText],
   );
 
-  // The rows in drawn order: again for a filter, a fold or Hide done, not for a selection.
   const nodes = useMemo(() => {
     const leaf = (it: WorkItem, card: WorkItem): Entry => ({
       value: `l:${card.id}:${it.id}`,
