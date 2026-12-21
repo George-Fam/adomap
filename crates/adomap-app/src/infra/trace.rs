@@ -1,34 +1,5 @@
-//! Diagnose mode: a metadata-only trace of every HTTP exchange the native transport makes
-//! (security-sensitive: the trace must never hold a credential).
-//!
-//! - On when the app was started with `--diagnose`, or when `Settings::diagnose` is set. The
-//!   check runs each time a transport is built, so a saved toggle applies from the next
-//!   refresh or detection on.
-//! - One file per session, `traces/trace-<unix seconds>-<pid>.log` in the app data directory,
-//!   owner-only on Unix, created at the first traced event. Older trace files are deleted so
-//!   that at most `KEEP` remain.
-//! - Format: JSON Lines. A header line (`{"adomap": <version>, "trace_format": 2}`), then one
-//!   object per event: `exchange` (a response: each auth round and `api-version` probe),
-//!   `error` (a request that got no usable response) and `wait` (a throttling wait).
-//! - Metadata only. No body, no message from the server, no free text: nothing needs
-//!   scrubbing. Every value is a number, a Boolean, a fixed word, a short checked token, a
-//!   GUID, an HTTP date or a shape hint (`{project: len 5, space}`). A value that fails its
-//!   check is written as `<value>`.
-//!   - Path: a template (`template`). The collection, project and team segments (and any
-//!     segment that is one of those names or a lane team's) become hints; after `_apis/` a
-//!     segment stays only when it is in `VOCABULARY` or a number; a GUID becomes `{id}`,
-//!     anything else a `{name: …}` hint. Never the scheme, host or user information.
-//!   - Query: the values of `KEPT_QUERY` keys; the number of `ids` and `fields`; any other
-//!     key with `<value>`.
-//!   - Response headers: the media type, challenge scheme names, `Retry-After`,
-//!     `X-RateLimit-*`, GUID-shaped correlation ids, and on a `3xx` whether `Location` stays
-//!     on the same host and its scheme. No other header, no request header.
-//!   - Error responses (`4xx`, `5xx`): the leading `TFnnnnnn` / `VSnnnnnn` code of the JSON
-//!     body's `message` (nothing else of it) and the `typeKey` when it is an identifier.
-//!   - App errors: the `ErrorCode`, the app's own sentence (cut before any detail: `(` or
-//!     `: `) and the failure kind (timeout, connect, a TLS kind).
-//! - Last guard: every string and key of an event goes through `request::scrub_sent` with the
-//!   credentials sent and challenges received for the request.
+//! Metadata-only HTTP diagnostic trace: never record credentials, response bodies, free text, or host/user identifiers.
+
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -45,19 +16,12 @@ use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::secret::Secret;
 use crate::domain::settings::Target;
 
-/// Folder of the trace files, in the app data directory.
 const DIR: &str = "traces";
-/// Trace files kept, the current one included.
 const KEEP: usize = 5;
-/// Version of the line format, in the header line.
 const TRACE_FORMAT: u32 = 2;
-/// Query keys whose value is written, when it is a short token.
 const KEPT_QUERY: [&str; 6] = ["api-version", "$top", "$skip", "$depth", "$expand", "asOf"];
-/// Query keys whose value is a comma-separated list: written as its length.
 const COUNTED_QUERY: [&str; 2] = ["ids", "fields"];
-/// Longest token written as is.
 const MAX_TOKEN: usize = 40;
-/// Rate-limit headers and their key in `ratelimit`.
 const RATE_HEADERS: [(&str, &str); 5] = [
     ("x-ratelimit-resource", "resource"),
     ("x-ratelimit-delay", "delay"),
@@ -65,20 +29,16 @@ const RATE_HEADERS: [(&str, &str); 5] = [
     ("x-ratelimit-remaining", "remaining"),
     ("x-ratelimit-reset", "reset"),
 ];
-/// Correlation headers (written when they are a GUID) and their key.
 const ID_HEADERS: [(&str, &str); 3] = [
     ("activityid", "activity_id"),
     ("x-vss-e2eid", "e2e_id"),
     ("x-tfs-processid", "process_id"),
 ];
-/// Challenge headers and their key: scheme names only.
 const CHALLENGE_HEADERS: [(&str, &str); 2] = [
     ("www-authenticate", "authenticate"),
     ("proxy-authenticate", "proxy_authenticate"),
 ];
-/// Scheme names written from a challenge header; any other first word is `<other>`.
 const SCHEMES: [&str; 6] = ["Negotiate", "NTLM", "Basic", "Bearer", "Digest", "Kerberos"];
-/// URL path segments written as they are: the app's resource names.
 const VOCABULARY: [&str; 32] = [
     "_apis",
     "wit",
@@ -113,7 +73,7 @@ const VOCABULARY: [&str; 32] = [
     "properties",
     "processes",
 ];
-/// After these resource segments comes a name or id, never a `VOCABULARY` word.
+// Segments after these are user names or IDs, never vocabulary words.
 const NAME_AFTER: [&str; 5] = [
     "projects",
     "workitemtypes",
@@ -121,16 +81,12 @@ const NAME_AFTER: [&str; 5] = [
     "collections",
     "documents",
 ];
-/// After these resource segments, a number is an id and stays.
+// Numeric segments after these are work item IDs and may be kept.
 const ID_AFTER: [&str; 1] = ["workitems"];
-/// Longest `typeKey` written.
 const MAX_TYPE_KEY: usize = 100;
-/// The app's own error sentences that can reach the trace (transport, allowlist and sign-in
-/// errors), as they start. An error whose message starts with one (then ends or goes on
-/// with a non-alphanumeric character) is written as that entry, the longest that matches;
-/// any other message as `<value>`. Only these constants are ever written, never the message.
+// Security allowlist: only these static prefixes are written to traces, never raw error text
+// (must stay in sync with transport and auth errors).
 const FIXED_MESSAGES: [&str; 54] = [
-    // Transport (`http`, `request`).
     "The secure connection to the server failed",
     "Could not read the CA certificate file",
     "The CA certificate setting must name a PEM file of at most 1 MiB",
@@ -148,7 +104,6 @@ const FIXED_MESSAGES: [&str; 54] = [
     "Invalid REST resource path",
     "Could not encode the request",
     "Blocked a request outside the read-only allowlist",
-    // Token, Windows and Kerberos sign-in.
     "No personal access token is saved for this server",
     "Windows sign-in is not supported on this platform",
     "The server did not prove its identity at Windows sign-in",
@@ -157,7 +112,6 @@ const FIXED_MESSAGES: [&str; 54] = [
     "Windows sign-in failed",
     "Kerberos sign-in failed",
     "Kerberos sign-in did not authenticate the server",
-    // Entra ID sign-in.
     "Entra ID sign-in is for Azure DevOps Services over HTTPS only",
     "No Entra ID sign-in is saved for this connection",
     "No Entra ID access token is available",
@@ -188,7 +142,6 @@ const FIXED_MESSAGES: [&str; 54] = [
     "The Microsoft sign-in service gave an unexpected sign-in address",
     "The Microsoft sign-in service gave an unexpected sign-in code",
 ];
-/// Media types written as they are; any other is `<other>`.
 const MEDIA_TYPES: [&str; 7] = [
     "application/json",
     "application/problem+json",
@@ -198,16 +151,15 @@ const MEDIA_TYPES: [&str; 7] = [
     "text/plain",
     "text/xml",
 ];
-/// Longest rate-limit value written.
 const MAX_RATE_VALUE: usize = 20;
-/// The fixed messages of `request::network_error` and the failure kind each one names.
+// Must stay in sync with `request::network_error`.
 const NETWORK_KINDS: [(&str, &str); 4] = [
     ("The server did not answer in time", "timeout"),
     ("Could not connect to the server", "connect"),
     ("Could not send the request", "send"),
     ("The connection to the server failed", "broken"),
 ];
-/// The TLS reasons of `http::tls_reason` and the kind each one names.
+// Must stay in sync with `http::tls_reason`.
 const TLS_KINDS: [(&str, &str); 12] = [
     ("not issued by a trusted authority", "unknown_issuer"),
     ("certificate has expired", "expired"),
@@ -223,10 +175,8 @@ const TLS_KINDS: [(&str, &str); 12] = [
     ("TLS handshake failed", "handshake"),
 ];
 
-/// Whether diagnose mode is on right now.
 type Enabled = Box<dyn Fn() -> bool + Send + Sync>;
 
-/// The session's trace file and the switch that turns it on.
 pub struct Tracer {
     dir: PathBuf,
     file_name: String,
@@ -235,9 +185,6 @@ pub struct Tracer {
     file: Mutex<Option<fs::File>>,
 }
 
-/// What the path templates need from the target, decoded: the segments of the collection
-/// root (a virtual directory first, if any), the project name, and the team names (the
-/// target's team and lane teams). Compared ignoring ASCII case.
 #[derive(Debug, Clone, Default)]
 pub struct Names {
     prefix: Vec<String>,
@@ -269,7 +216,6 @@ impl Names {
         }
     }
 
-    /// The hint of a collection, project or team name, if `name` (decoded) is one.
     fn known(&self, name: &str) -> Option<String> {
         let same = |s: &String| s.eq_ignore_ascii_case(name);
         if self.project.as_ref().is_some_and(same) {
@@ -286,40 +232,30 @@ impl Names {
 
 static TRACER: OnceLock<Arc<Tracer>> = OnceLock::new();
 
-/// Sets the session's tracer. Later calls are ignored.
 pub fn install(tracer: Tracer) {
     let _ = TRACER.set(Arc::new(tracer));
 }
 
-/// The session's tracer, if one is installed and diagnose mode is on.
 pub fn active() -> Option<Arc<Tracer>> {
     TRACER.get().filter(|t| (t.enabled)()).cloned()
 }
 
-/// The request an event is about.
 pub struct Request<'a> {
     pub method: &'a str,
     pub url: &'a Url,
     pub names: &'a Names,
 }
 
-/// One response, as the transport received it.
 pub struct Exchange<'a> {
-    /// 0 for the first request, then one per answered challenge.
     pub round: usize,
-    /// From sending this round's request to the end of its response.
     pub duration: Duration,
     pub status: u16,
     pub headers: &'a HeaderMap,
-    /// `None` when the body was not read (rejected before it, or reading it failed).
     pub body: Option<&'a [u8]>,
-    /// Why the response was not used, if it was not.
     pub error: Option<&'a AppError>,
 }
 
 impl Tracer {
-    /// `data_dir`: the app data directory. `enabled`: whether diagnose mode is on, asked
-    /// each time a transport is built.
     pub fn new(data_dir: &Path, enabled: impl Fn() -> bool + Send + Sync + 'static) -> Self {
         let started = crate::services::unix_now();
         Tracer {
@@ -331,21 +267,15 @@ impl Tracer {
         }
     }
 
-    /// The session's trace file (it exists once an event was traced).
     pub fn path(&self) -> PathBuf {
         self.dir.join(&self.file_name)
     }
 
-    /// Writes one exchange. `sent`: every credential sent and challenge received so far for
-    /// this request.
     pub fn record(&self, request: &Request<'_>, exchange: &Exchange<'_>, sent: &[Secret]) {
         let event = exchange_event(self.elapsed(), request, exchange);
         self.write(event, sent);
     }
 
-    /// Writes a request that got no usable response. `duration`: from sending this round's
-    /// request to the failure, `None` when the failure is not the send's. `sent`: as for
-    /// `record`.
     pub fn record_error(
         &self,
         request: &Request<'_>,
@@ -363,8 +293,6 @@ impl Tracer {
         self.write(Value::Object(event), sent);
     }
 
-    /// Writes a wait of `request::execute` after a response with `status` (already written):
-    /// a throttled answer before attempt `retry`, or a pause after a delayed `2xx` (`None`).
     pub fn record_wait(
         &self,
         request: &Request<'_>,
@@ -392,8 +320,7 @@ impl Tracer {
         round3(self.start.elapsed().as_secs_f64())
     }
 
-    /// Appends `event` as one line, after the last guard. A trace failure never fails the
-    /// request: it is dropped.
+    // Trace write errors are ignored so diagnostics never fail a request.
     fn write(&self, mut event: Value, sent: &[Secret]) {
         unsent(&mut event, sent);
         let Ok(mut line) = serde_json::to_string(&event) else {
@@ -409,7 +336,6 @@ impl Tracer {
         }
     }
 
-    /// Creates the session's file (owner-only on Unix), after deleting the oldest ones.
     fn open(&self) -> std::io::Result<fs::File> {
         fs::create_dir_all(&self.dir)?;
         #[cfg(unix)]
@@ -437,7 +363,6 @@ impl Tracer {
         Ok(file)
     }
 
-    /// Deletes the oldest trace files so that, with this session's, at most `KEEP` remain.
     fn prune(&self) {
         let Ok(entries) = fs::read_dir(&self.dir) else {
             return;
@@ -461,7 +386,6 @@ impl Tracer {
     }
 }
 
-/// `{label: len 12, space, non-ascii, symbol}`: what a name looks like, not what it is.
 fn hint(label: &str, name: &str) -> String {
     let mut out = format!("{{{label}: len {}", name.chars().count());
     if name.contains(char::is_whitespace) {
@@ -480,10 +404,6 @@ fn hint(label: &str, name: &str) -> String {
     out
 }
 
-/// The path of `url` as a template, and whether it is outside the collection root.
-/// Segments are compared decoded and ignoring ASCII case. A known name (collection, project,
-/// team) is always its hint, before any vocabulary word; after a `NAME_AFTER` word comes a
-/// hint (or `{id}`); a number stays only after an `ID_AFTER` word.
 fn template(url: &Url, names: &Names) -> (String, bool) {
     let segments: Vec<String> = url
         .path_segments()
@@ -524,6 +444,7 @@ fn template(url: &Url, names: &Names) -> (String, bool) {
     let mut previous: Option<&str> = None;
     for s in rest {
         let after = |words: &[&str]| previous.is_some_and(|w| words.contains(&w));
+        // Known collection, project, and team names take precedence over `VOCABULARY` so matching names do not leak.
         let known = names.known(s);
         let word = vocabulary(s).filter(|_| known.is_none() && !after(&NAME_AFTER));
         out.push(if s.is_empty() {
@@ -544,7 +465,6 @@ fn template(url: &Url, names: &Names) -> (String, bool) {
     (format!("/{}", out.join("/")), !under_root)
 }
 
-/// The `VOCABULARY` word `segment` is, ignoring ASCII case.
 fn vocabulary(segment: &str) -> Option<&'static str> {
     VOCABULARY
         .iter()
@@ -561,7 +481,6 @@ fn is_guid(s: &str) -> bool {
         })
 }
 
-/// A short token (`7.1`, `100`, `relations`, `2026-01-05T00:00:00Z`): written as is.
 fn is_token(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= MAX_TOKEN
@@ -569,7 +488,6 @@ fn is_token(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b':' | b'-' | b'_' | b'+'))
 }
 
-/// A query key the trace may name: ASCII letters, digits, `$`, `-`, `_`.
 fn is_query_key(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= MAX_TOKEN
@@ -577,8 +495,6 @@ fn is_query_key(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'$' | b'-' | b'_'))
 }
 
-/// The query: the values of `KEPT_QUERY` keys, the length of `COUNTED_QUERY` lists, other
-/// keys with `<value>`; keys of another shape counted.
 fn query(url: &Url) -> (Map<String, Value>, usize) {
     let mut kept = Map::new();
     let mut other = 0;
@@ -599,7 +515,6 @@ fn query(url: &Url) -> (Map<String, Value>, usize) {
     (kept, other)
 }
 
-/// The fields every event about a request has.
 fn request_fields(kind: &str, elapsed: f64, request: &Request<'_>) -> Map<String, Value> {
     let (path, outside_root) = template(request.url, request.names);
     let (kept, other) = query(request.url);
@@ -654,7 +569,6 @@ fn exchange_event(elapsed: f64, request: &Request<'_>, x: &Exchange<'_>) -> Valu
     Value::Object(event)
 }
 
-/// The response headers the trace keeps, each checked, into `event`.
 fn header_fields(headers: &HeaderMap, url: &Url, status: u16, event: &mut Map<String, Value>) {
     let text = |name: &str| {
         headers
@@ -718,7 +632,6 @@ fn header_fields(headers: &HeaderMap, url: &Url, status: u16, event: &mut Map<St
     }
 }
 
-/// `Wed, 21 Oct 2026 07:28:00 GMT`.
 fn is_http_date(s: &str) -> bool {
     let b = s.as_bytes();
     let alpha = |r: std::ops::Range<usize>| {
@@ -744,8 +657,6 @@ fn is_http_date(s: &str) -> bool {
         && &b[25..] == b" GMT"
 }
 
-/// A redirect's target: whether it stays on the request's host, and its scheme. Never the
-/// host, the path or the query.
 fn location(url: &Url, value: Option<&str>) -> Value {
     let Some(target) = value.and_then(|v| url.join(v).ok()) else {
         return json!("<value>");
@@ -759,7 +670,6 @@ fn location(url: &Url, value: Option<&str>) -> Value {
     json!({ "same_host": same_host, "scheme": scheme })
 }
 
-/// `X-RateLimit-Resource`: upper-case letters, digits and `/` (`ATCPU`).
 fn is_rate_resource(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= MAX_TOKEN
@@ -767,7 +677,6 @@ fn is_rate_resource(s: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'/')
 }
 
-/// The other `X-RateLimit-*` values: a decimal number (`0.5`, `150`, `1767225600`).
 fn is_rate_number(s: &str) -> bool {
     let mut parts = s.splitn(2, '.');
     let whole = parts.next().unwrap_or("");
@@ -775,9 +684,7 @@ fn is_rate_number(s: &str) -> bool {
     s.len() <= MAX_RATE_VALUE && digits(whole) && parts.next().is_none_or(digits)
 }
 
-/// The scheme of each challenge in a `*-Authenticate` value (`Negotiate <token>, NTLM`): a
-/// known scheme name, or `<other>`. Parameters (`realm="a, b"`) are skipped; commas inside
-/// quotes do not split.
+// Commas inside quoted parameters (such as `realm="a, b"`) do not split challenges.
 fn challenge_schemes(value: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(value);
     let mut parts = Vec::new();
@@ -812,8 +719,6 @@ fn challenge_schemes(value: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// The server error code and `typeKey` of an Azure DevOps error body, each only when it
-/// has its expected shape. Nothing else of the body.
 fn error_body(body: &[u8]) -> (Option<String>, Option<String>) {
     // Some Azure DevOps error bodies start with a UTF-8 byte order mark.
     let json = body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(body);
@@ -833,7 +738,6 @@ fn error_body(body: &[u8]) -> (Option<String>, Option<String>) {
     (code, type_key)
 }
 
-/// The `TF400813` or `VS800075` code a message starts with.
 fn message_code(message: &str) -> Option<&str> {
     let code = message.trim_start().split([':', ' ']).next()?;
     let digits = code
@@ -843,15 +747,12 @@ fn message_code(message: &str) -> Option<&str> {
         .then_some(code)
 }
 
-/// `VssVersionOutOfRangeException`: ASCII letters, digits and `_`, a letter first.
 fn is_identifier(s: &str) -> bool {
     s.len() <= MAX_TYPE_KEY
         && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// `{code, message, failure}` of an app error: the code, the app's sentence (a
-/// `FIXED_MESSAGES` entry), and the failure kind when the error names one.
 fn error_value(err: &AppError) -> Value {
     let mut out = Map::new();
     out.insert("code".into(), json!(format!("{:?}", err.code)));
@@ -865,8 +766,7 @@ fn error_value(err: &AppError) -> Value {
     Value::Object(out)
 }
 
-/// The `FIXED_MESSAGES` entry `message` starts with, the longest one. The read-only
-/// allowlist's refusal names the method (`Blocked a GET request …`): its entry has none.
+// The read-only allowlist refusal embeds the HTTP method, so normalize it to the fixed entry.
 fn fixed_message(message: &str) -> Option<&'static str> {
     let message = message.trim();
     if message.starts_with("Blocked a ")
@@ -885,7 +785,6 @@ fn fixed_message(message: &str) -> Option<&'static str> {
         .copied()
 }
 
-/// `timeout`, `connect`, `send`, `broken` for a network error; a TLS kind for a TLS error.
 fn failure_kind(err: &AppError) -> Option<&'static str> {
     let table: &[(&str, &'static str)] = match err.code {
         ErrorCode::Network => &NETWORK_KINDS,
@@ -898,7 +797,6 @@ fn failure_kind(err: &AppError) -> Option<&'static str> {
         .map(|(_, kind)| *kind)
 }
 
-/// `%XX` sequences decoded; invalid UTF-8 replaced.
 fn decode(segment: &str) -> String {
     let value = segment.as_bytes();
     let hex = |b: u8| (b as char).to_digit(16);
@@ -929,8 +827,7 @@ fn round3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
 
-/// Last guard: every string and key of `value` without any credential sent or challenge
-/// received for the request.
+// Defense in depth: scrub any sent credentials or received challenges from all trace strings and keys.
 fn unsent(value: &mut Value, sent: &[Secret]) {
     if sent.is_empty() {
         return;
@@ -952,9 +849,6 @@ fn unsent(value: &mut Value, sent: &[Secret]) {
     }
 }
 
-/// Test support: checks every line of a trace against the format. The first line is the
-/// header; every event key is known, and every string has its key's shape (a hint, a
-/// vocabulary word, a number, a token, a GUID, an HTTP date, a fixed word).
 #[cfg(test)]
 pub(crate) fn assert_schema(trace: &str) {
     let mut lines = trace.lines();
@@ -1034,7 +928,6 @@ fn schema_value(key: &str, value: &Value) -> bool {
     }
 }
 
-/// An empty segment, a vocabulary word, a number, `{id}` or a hint.
 #[cfg(test)]
 fn is_template_segment(s: &str) -> bool {
     let is_hint = || {
@@ -1075,8 +968,6 @@ mod tests {
         map
     }
 
-    /// `Default Collection` under `/tfs` on a synthetic host, project `Atlas Ünits`, team
-    /// `Team A`, lane team `Lane B`.
     fn names() -> Names {
         let target = Target {
             connection: Connection {
@@ -1163,7 +1054,6 @@ mod tests {
             })
         );
         assert_eq!(other, 1);
-        // A query key shaped like a token reaches the event, and the last guard removes it.
         let request = Request {
             method: "GET",
             url: &url,
@@ -1174,8 +1064,6 @@ mod tests {
         assert!(!value.to_string().contains(TOKEN), "{value}");
     }
 
-    /// Names made of digits or equal to a vocabulary word, and percent-encoding or case
-    /// variants of the target's names, are hints; a number stays only in an id position.
     #[test]
     fn digit_and_vocabulary_names_are_hinted() {
         let target = Target {
@@ -1229,7 +1117,6 @@ mod tests {
                 assert!(!written.contains(digits), "{written}");
             }
         }
-        // Percent-encoding and case variants of the collection and project segments.
         let url = Url::parse(
             "https://tfs.example.test/tfs/default%20COLLECTION/atlas%20%c3%9cnits/Team%20a/_apis/wit/fields",
         )
@@ -1308,13 +1195,11 @@ mod tests {
         ] {
             assert!(!text.contains(leak), "{leak} in {text}");
         }
-        // Seconds, and anything else.
         for (raw, written) in [("120", "120"), ("soon", "<value>"), ("", "<value>")] {
             let map = headers(&[("retry-after", raw)]);
             let value = event("https://tfs.example.test/x", &exchange(429, &map, b""));
             assert_eq!(value["retry_after"], written, "{raw}");
         }
-        // Rate limits: numbers only, and an upper-case resource; media types from a list.
         let map = headers(&[
             ("x-ratelimit-resource", "ATCPU"),
             ("x-ratelimit-limit", "Synthetic"),
@@ -1376,11 +1261,9 @@ mod tests {
             assert_eq!(value["error_code"], code, "{body}");
             assert_eq!(value["type_key"], type_key, "{body}");
         }
-        // Not an error response: the body is not read for codes.
         let value = event(url, &exchange(200, &map, br#"{"message":"TF400813"}"#));
         assert_eq!(value["error_code"], Value::Null);
 
-        // App errors: the code, the sentence before any detail, the failure kind.
         let cases = [
             (
                 AppError::new(ErrorCode::Network, "Could not connect to the server (dns error: tfs.example.test)."),
@@ -1402,7 +1285,6 @@ mod tests {
                 AppError::new(ErrorCode::NoToken, "To sign in, open https://login.example.test and enter SYNTHCODE"),
                 json!({ "code": "NoToken", "message": "<value>" }),
             ),
-            // Only the app's known sentences: plain words from elsewhere are not written.
             (
                 AppError::new(ErrorCode::NotFound, "Project Synthetic Secret not found."),
                 json!({ "code": "NotFound", "message": "<value>" }),

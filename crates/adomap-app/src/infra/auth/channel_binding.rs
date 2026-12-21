@@ -1,12 +1,5 @@
-//! TLS channel binding `tls-server-end-point` (RFC 5929, section 4) from the server's leaf
-//! certificate, for Negotiate (IIS Extended Protection).
-//!
-//! The hash is SHA-256 when the certificate's signature uses MD5 or SHA-1, otherwise the
-//! signature's own hash. The binding is undefined (`None`) for signatures without a single
-//! hash (EdDSA, RSASSA-PSS) and for algorithms not listed here: with such a server certificate
-//! no binding is sent, so IIS with Extended Protection set to Require refuses the sign-in.
-//! The signature algorithm is read with a small DER walk of the certificate's outer structure
-//! only.
+//! When the certificate signature algorithm has no defined RFC 5929 binding, no binding is sent and IIS with Extended Protection set to Require refuses sign-in.
+
 use sha2::{Digest, Sha224, Sha256, Sha384, Sha512};
 
 const PREFIX: &[u8] = b"tls-server-end-point:";
@@ -19,8 +12,6 @@ enum Hash {
     Sha512,
 }
 
-/// `tls-server-end-point:` followed by the certificate hash, or `None` when the binding is
-/// undefined or the certificate cannot be read.
 pub fn tls_server_end_point(cert_der: &[u8]) -> Option<Vec<u8>> {
     let hash = binding_hash(signature_algorithm(cert_der)?)?;
     let digest = match hash {
@@ -34,7 +25,7 @@ pub fn tls_server_end_point(cert_der: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The hash for a signature algorithm OID (content bytes), per RFC 5929.
+// RFC 5929 section 4: MD5 and SHA-1 upgrade to SHA-256; algorithms without a single hash are undefined.
 fn binding_hash(oid: &[u8]) -> Option<Hash> {
     const RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01]; // 1.2.840.113549.1.1
     const ECDSA: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04]; // 1.2.840.10045.4
@@ -75,8 +66,7 @@ fn binding_hash(oid: &[u8]) -> Option<Hash> {
     None
 }
 
-/// The content bytes of `signatureAlgorithm.algorithm` in
-/// `Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm, signatureValue }`.
+// Walks outer DER Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm, signatureValue }.
 fn signature_algorithm(der: &[u8]) -> Option<&[u8]> {
     const SEQUENCE: u8 = 0x30;
     const OID: u8 = 0x06;
@@ -90,8 +80,6 @@ fn signature_algorithm(der: &[u8]) -> Option<&[u8]> {
     (!oid.is_empty()).then_some(oid)
 }
 
-/// One DER element with tag `tag` at the start of `input`: (content, what follows). Definite
-/// lengths only, up to 4 length bytes, all within `input`.
 fn element(input: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
     let (&first, rest) = input.split_first()?;
     if first != tag {
@@ -119,7 +107,6 @@ fn element(input: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
 mod tests {
     use super::*;
 
-    /// DER element with `tag` and `content` (any length).
     fn der(tag: u8, content: &[u8]) -> Vec<u8> {
         let mut out = vec![tag];
         let len = content.len();
@@ -138,8 +125,6 @@ mod tests {
         out
     }
 
-    /// A synthetic certificate skeleton: the outer structure with the given signature OID,
-    /// a TBS of `tbs_len` filler bytes and a dummy signature. Not a valid certificate.
     fn skeleton(oid: &[u8], tbs_len: usize) -> Vec<u8> {
         let tbs = der(0x30, &vec![0x02; tbs_len]);
         let mut alg = der(0x06, oid);
@@ -158,7 +143,6 @@ mod tests {
     #[test]
     fn hash_follows_the_signature_algorithm() {
         let oid = |last: u8| [RSA.as_slice(), &[last]].concat();
-        // MD5 and SHA-1 move up to SHA-256; long-form lengths in the TBS.
         for last in [0x04, 0x05, 0x0b] {
             let cert = skeleton(&oid(last), 300);
             assert_eq!(
@@ -182,7 +166,6 @@ mod tests {
             tls_server_end_point(&ecdsa_sha1).map(|b| b.len()),
             Some(PREFIX.len() + 32)
         );
-        // RSASSA-PSS and Ed448: undefined.
         assert_eq!(tls_server_end_point(&skeleton(&oid(0x0a), 10)), None);
         assert_eq!(
             tls_server_end_point(&skeleton(&[0x2b, 0x65, 0x71], 10)),
@@ -215,11 +198,9 @@ mod tests {
     fn malformed_input_gives_no_binding() {
         let good = skeleton(&[RSA.as_slice(), &[0x0b]].concat(), 10);
         assert!(tls_server_end_point(&good).is_some());
-        // Every truncation fails cleanly.
         for len in 0..good.len() {
             assert_eq!(tls_server_end_point(&good[..len]), None, "{len}");
         }
-        // Trailing data, wrong outer tag, indefinite and oversized lengths.
         assert_eq!(
             tls_server_end_point(&[good.clone(), vec![0]].concat()),
             None
@@ -232,7 +213,6 @@ mod tests {
             tls_server_end_point(&[0x30, 0x85, 0xff, 0xff, 0xff, 0xff, 0xff]),
             None
         );
-        // Empty OID.
         assert_eq!(tls_server_end_point(&skeleton(&[], 10)), None);
     }
 }

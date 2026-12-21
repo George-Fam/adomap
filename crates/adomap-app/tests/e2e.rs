@@ -1,6 +1,3 @@
-//! End to end: the real adapter (`AzureDevOpsSource`, PAT auth, built-in presets) against the
-//! in-process mock server serving `tools/scenario/scenario.json`. Expected values are derived
-//! from the scenario file, not retyped.
 use std::collections::BTreeMap;
 
 use adomap_app::domain::dto::SettingsForm;
@@ -85,8 +82,6 @@ async fn detect(settings: &Target, auth: &dyn Authenticator) -> Detection {
         .unwrap_or_else(|e| panic!("detect: {e}"))
 }
 
-/// Levels top-down as the scenario's backlogs say: portfolio by rank (highest first), then
-/// requirements, then tasks.
 fn expected_levels(sc: &Value) -> Vec<Vec<String>> {
     let b = &sc["process"]["backlogs"];
     let mut portfolio: Vec<&Value> = b["portfolio"].as_array().unwrap().iter().collect();
@@ -104,7 +99,6 @@ fn check_detection(d: &Detection) {
     let levels: Vec<Vec<String>> = p.levels.iter().map(|l| l.types.clone()).collect();
     assert_eq!(levels, expected_levels(&sc), "levels");
 
-    // Every state of every type, custom ones included, in the scenario's category.
     for t in sc["process"]["types"].as_array().unwrap() {
         for st in t["states"].as_array().unwrap() {
             assert_eq!(
@@ -119,8 +113,6 @@ fn check_detection(d: &Detection) {
 
     let story_points = field_ref(&sc, "Story Points");
     assert_eq!(p.fields.points, story_points, "points field");
-    // Standard optional fields come from the presets when the server lists them; rank from the
-    // backlog's order role. Custom ones and the blocked/dependency lists are left to the user.
     assert_eq!(p.fields.changed_date, field_ref(&sc, "Changed Date"));
     assert_eq!(
         p.fields.state_change_date,
@@ -132,12 +124,9 @@ fn check_detection(d: &Detection) {
     assert_eq!(p.fields.backlog_rank, field_ref(&sc, "Stack Rank"));
     assert_eq!(p.fields.blocked_reason, None);
     assert_eq!(p.fields.external_owner, None);
-    // The stock Yes/No Blocked field: listed and used by level types (`types` in the scenario).
     assert_eq!(p.fields.blocked_flag, field_ref(&sc, "Blocked"));
     assert!(p.blocked_states.is_empty() && p.dependency_types.is_empty());
 
-    // Of the dependency-topology pairs, only the one the items use: its forward end
-    // ("Successor") is stored on the predecessor. The others are named in a note.
     let links = sc["process"]["linkTypes"].as_array().unwrap();
     let fwd = links
         .iter()
@@ -178,7 +167,6 @@ fn check_detection(d: &Detection) {
     );
 }
 
-/// Reference name of the scenario field with this display name.
 fn field_ref(sc: &Value, name: &str) -> Option<String> {
     sc["process"]["fields"]
         .as_array()
@@ -207,8 +195,6 @@ fn check_snapshot(
     check_snapshot_of(snap, profile, with_deps, None);
 }
 
-/// Whether the scenario item `it` is in one of `team`'s areas (`UNDER` with children, `=`
-/// without). Items without `area` sit in the project root.
 fn in_team_areas(sc: &Value, team: &Value, it: &Value) -> bool {
     let area = it["area"].as_str().unwrap_or(s(&sc["project"]));
     team["areas"].as_array().unwrap().iter().any(|a| {
@@ -217,8 +203,6 @@ fn in_team_areas(sc: &Value, team: &Value, it: &Value) -> bool {
     })
 }
 
-/// Keys of the scenario items a team's fetch selects: those in its areas, then their parents
-/// up the hierarchy (fetched as context), as long as their type is on a level of `profile`.
 fn team_keys(sc: &Value, team: &Value, profile: &Profile) -> std::collections::BTreeSet<String> {
     let items = sc["items"].as_array().unwrap();
     let mut keys: std::collections::BTreeSet<String> = items
@@ -245,7 +229,6 @@ fn team_keys(sc: &Value, team: &Value, profile: &Profile) -> std::collections::B
     }
 }
 
-/// The scenario team with this name.
 fn scenario_team(sc: &Value, name: &str) -> Value {
     sc["teams"]
         .as_array()
@@ -256,9 +239,6 @@ fn scenario_team(sc: &Value, name: &str) -> Value {
         .clone()
 }
 
-/// The snapshot holds the scenario's items, iterations and dependencies, or with `team` only
-/// the items in its areas and their parents (`team_keys`), its sprints as the iterations, and
-/// the links between those items. Warnings are not checked here.
 fn check_snapshot_of(
     snap: &adomap_app::domain::work_item::Snapshot,
     profile: &Profile,
@@ -320,7 +300,6 @@ fn check_snapshot_of(
             it["assignee"].as_str(),
             "{key} assignee"
         );
-        // Optional values: the scenario's value when the profile names the field, else none.
         let f = &profile.fields;
         let opt = |named: &Option<String>, k: &str| {
             named
@@ -376,7 +355,6 @@ fn check_snapshot_of(
             )
         })
         .collect();
-    // The team's sprints in its order, else every iteration.
     let all = sc["iterations"].as_array().unwrap();
     let chosen: Vec<&Value> = match team {
         None => all.iter().collect(),
@@ -404,7 +382,6 @@ fn check_snapshot_of(
 
     let mut deps = snap.dependencies.clone();
     deps.sort_by_key(|d| (d.predecessor, d.successor));
-    // Links between two fetched items only.
     let fetched = |id: &u32| expected.iter().any(|(e, _)| e == id);
     let mut expected_deps: Vec<Dependency> = if with_deps {
         sc["dependencies"]
@@ -424,7 +401,6 @@ fn check_snapshot_of(
     assert_eq!(deps, expected_deps, "dependencies");
 }
 
-/// Every request is a GET, or a POST to exactly the project's WIQL or batch endpoint.
 fn check_read_only(mock: &MockServer) {
     let sc = scenario();
     let project_root = format!("/{}/{}/_apis/wit/", s(&sc["collection"]), s(&sc["project"]));
@@ -450,7 +426,6 @@ async fn plain_http_detect_then_fetch_is_read_only() {
     let auth = pat_auth(&settings, PAT);
     let d = detect(&settings, auth.as_ref()).await;
     check_detection(&d);
-    // The user names the custom fields, as in the profile editor.
     let sc = scenario();
     let mut profile = d.profile.clone();
     profile.fields.blocked_reason = field_ref(&sc, "Blocked Reason");
@@ -491,7 +466,6 @@ async fn lane_teams_come_in_one_fetch() {
                 .unwrap_or_else(|e| panic!("fetch: {e}"))
         }
     };
-    // The keys of the scenario items a team's query returns: in its areas, of a fetched type.
     let members = |name: &str| -> Vec<u32> {
         let team = scenario_team(&sc, name);
         let mut v: Vec<u32> = sc["items"]
@@ -529,7 +503,6 @@ async fn lane_teams_come_in_one_fetch() {
                 .collect()
         };
 
-    // Atlas Data, plus Atlas Platform (its own three-week sprints) as a lane.
     let (data, platform) = ("Atlas Data", "Atlas Platform");
     let start = mock.requests().len();
     let snap = fetch(Target {
@@ -546,16 +519,12 @@ async fn lane_teams_come_in_one_fetch() {
             (platform.to_string(), sprints(platform)),
         ]
     );
-    // The primary team's sprints stay the columns.
     let columns: Vec<String> = snap.iterations.iter().map(|i| i.path.clone()).collect();
     assert_eq!(columns, sprints(data));
     assert_eq!(with_team(&snap, data), members(data));
     assert_eq!(with_team(&snap, platform), members(platform));
-    // A parent outside both teams' areas came as context, with no team.
     let e1 = snap.items.iter().find(|i| i.id == ids["E1"]).unwrap();
     assert!(e1.teams.is_empty());
-    // S42 (Platform) before F6 (Data) links the two lanes; S43 and S44 wait on nothing here
-    // but come before items of an unselected team: outside dependencies, ids only.
     let dep = |p: &str, q: &str| Dependency {
         predecessor: ids[p],
         successor: ids[q],
@@ -564,8 +533,6 @@ async fn lane_teams_come_in_one_fetch() {
     let mut outside = snap.outside_dependencies.clone();
     outside.sort_by_key(|d| (d.predecessor, d.successor));
     assert_eq!(outside, vec![dep("S43", "S37"), dep("S44", "S39")]);
-    // Per team: its area paths and its sprints; the calendar of the primary team only. One
-    // WIQL query each, then the union in one batch (and the context parents).
     let log: Vec<_> = mock.requests()[start..].to_vec();
     let team_gets = |name: &str| -> Vec<String> {
         let prefix = format!(
@@ -605,8 +572,6 @@ async fn lane_teams_come_in_one_fetch() {
     assert_eq!(posts("/wiql"), 2);
     assert!(posts("/workitemsbatch") >= 2, "the union, then the parents");
 
-    // The whole project with both teams as lanes: every item, the teams' members marked, and
-    // items in no selected team (the "Other" lane) unmarked.
     let all = fetch(Target {
         lane_teams: vec![data.into(), platform.into()],
         ..project.clone()
@@ -654,9 +619,6 @@ async fn team_scoped_fetch_and_fallback() {
     let project_path = format!("/{}/{}", s(&sc["collection"]), s(&sc["project"]));
     let settings_of = |team: &str| format!("{project_path}/{team}/_apis/work/teamsettings/");
 
-    // No team: the whole project, the default team's working days (`work/teamsettings`
-    // without a team segment), no team days off, and for the forecasts each team's area paths
-    // and sprints only.
     let all = fetch(default_team.clone()).await;
     check_snapshot(&all, &profile, true);
     assert!(team_requests(&format!("{project_path}/"))
@@ -693,8 +655,6 @@ async fn team_scoped_fetch_and_fallback() {
     assert_eq!(names, working(&sc["teams"][0]));
     assert!(calendar.days_off.is_empty());
 
-    // The default team by name: its areas cover every item; its sprints are its own (the
-    // project also holds another team's iterations).
     let first = s(&sc["teams"][0]["name"]).to_string();
     assert_eq!(first, s(&sc["team"]));
     let snap = fetch(Target {
@@ -705,7 +665,6 @@ async fn team_scoped_fetch_and_fallback() {
     assert!(snap.warnings.is_empty(), "warnings: {:?}", snap.warnings);
     check_snapshot_of(&snap, &profile, true, Some(&sc["teams"][0]));
     assert_eq!(snap.items.len(), all.items.len());
-    // Areas, sprints, and the team days off of each of its sprints with dates.
     let iterations = sc["iterations"].as_array().unwrap();
     let dated = sc["teams"][0]["iterations"]
         .as_array()
@@ -717,7 +676,6 @@ async fn team_scoped_fetch_and_fallback() {
                 .any(|i| i["path"] == **p && !i["start"].is_null())
         })
         .count();
-    // Plus the area paths and sprints the whole-project fetch above read for the forecasts.
     let requests = team_requests(&settings_of(&first.replace(' ', "%20")));
     assert_eq!(requests.len(), 2 + 2 + dated, "{requests:?}");
     let calendar = snap.calendar.as_ref().expect("the team's calendar");
@@ -731,7 +689,6 @@ async fn team_scoped_fetch_and_fallback() {
         (s(&off["start"]), s(&off["end"]))
     );
 
-    // Another team: its areas (and their items' parents) and its sprints only.
     let name = s(&sc["teams"][1]["name"]).to_string();
     let team = scenario_team(&sc, &name);
     let snap = fetch(Target {
@@ -742,16 +699,13 @@ async fn team_scoped_fetch_and_fallback() {
     assert!(snap.warnings.is_empty(), "warnings: {:?}", snap.warnings);
     check_snapshot_of(&snap, &profile, true, Some(&team));
     assert!(!snap.items.is_empty() && snap.items.len() < all.items.len());
-    // A parent outside the team's areas came as context.
     let keys = key_ids(&sc);
     let outside = sc["items"].as_array().unwrap().iter().find(|it| {
         snap.items.iter().any(|w| w.id == keys[s(&it["key"])]) && !in_team_areas(&sc, &team, it)
     });
     assert!(outside.is_some(), "no parent outside the team's areas");
     assert!(snap.iterations.len() < all.iterations.len());
-    // The scenario gives this team no working days: no calendar, no days off read.
     assert_eq!(snap.calendar, None);
-    // The same two requests the whole-project fetch made for the forecasts, then its own.
     let encoded = name.replace(' ', "%20");
     let pair = vec![
         format!("{}teamfieldvalues", settings_of(&encoded)),
@@ -762,8 +716,6 @@ async fn team_scoped_fetch_and_fallback() {
         [pair.clone(), pair].concat()
     );
 
-    // A team the server does not know (404): the project scope, with a warning for each part
-    // (areas, sprints, working days).
     let snap = fetch(Target {
         team: "No Such Team".into(),
         ..default_team.clone()
@@ -843,7 +795,6 @@ async fn wrong_pat_is_an_auth_error() {
     assert_eq!(err.code, ErrorCode::Auth, "{}", err.message);
     assert!(!err.message.contains("not-the-synthetic-pat"));
 
-    // Fetch with a valid profile fails the same way.
     let good = pat_auth(&settings, PAT);
     let profile = detect(&settings, good.as_ref()).await.profile;
     let err = AzureDevOpsSource
@@ -860,8 +811,6 @@ async fn wrong_pat_is_an_auth_error() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn api_version_probe_steps_down() {
-    // A server whose latest version is 7.1, in preview: plain 7.1 is refused with the
-    // preview error, as the 25H2 VM refuses plain 7.2.
     let mock = mock(Options {
         max_api_version: "7.1".into(),
         ..Options::default()
@@ -892,7 +841,6 @@ async fn api_version_probe_steps_down() {
                 .to_string()
         })
         .collect();
-    // One rejected 7.1 per transport (detect, then fetch), everything else on 7.0.
     assert_eq!(
         versions.iter().filter(|v| *v == "7.1").count(),
         2,
@@ -915,7 +863,6 @@ async fn without_dependencies_the_snapshot_has_none() {
     let settings = settings(&mock);
     let auth = pat_auth(&settings, PAT);
     let d = detect(&settings, auth.as_ref()).await;
-    // No dependency links in the data: no dependency link type is detected.
     assert!(d.profile.links.dependencies.is_empty());
     assert!(d.notes.iter().any(|n| n
         .message
@@ -970,7 +917,6 @@ async fn projects_with_their_process_and_teams() {
         assert!(!p.process_name.is_empty(), "{}", p.name);
     }
 
-    // The teams of a project with a second team: the default one is marked.
     let other = sc["otherProjects"]
         .as_array()
         .unwrap()
@@ -997,7 +943,6 @@ async fn projects_with_their_process_and_teams() {
         .map(|t| (t.name.clone(), t.is_default))
         .collect();
     assert_eq!(got, expected_teams);
-    // A missing project: the server answers its teams with a 400, the app says not found.
     let missing = AzureDevOpsSource
         .list_teams(
             &settings.connection,
@@ -1010,7 +955,7 @@ async fn projects_with_their_process_and_teams() {
     assert!(mock.requests().iter().all(|r| r.method == "GET"));
 }
 
-/// Tokens in memory: the e2e tests never touch the OS keyring.
+// In-memory store so e2e tests never touch the OS keyring.
 #[derive(Default)]
 struct MemSecrets(std::sync::Mutex<std::collections::HashMap<String, String>>);
 
@@ -1028,7 +973,6 @@ impl SecretStore for MemSecrets {
     }
 }
 
-/// Settings with `name` added in front, typed in by name (no GUID, no process yet) and active.
 fn with_project(settings: Settings, name: &str) -> SettingsForm {
     let mut settings = settings;
     settings.projects.insert(
@@ -1052,8 +996,6 @@ fn with_project(settings: Settings, name: &str) -> SettingsForm {
 
 type DesktopApp = AppService<AzureDevOpsSource, DefaultAuthFactory, MemSecrets, FileStore>;
 
-/// The desktop app's use cases on files in `dir`, with the scenario's project typed in by name
-/// (no GUID, no process yet) and the PAT saved.
 fn desktop_app(mock: &MockServer, dir: &std::path::Path) -> DesktopApp {
     let app = AppService::new(
         AzureDevOpsSource,
@@ -1082,7 +1024,6 @@ async fn projects_on_one_process_share_its_profile() {
         &state.settings.unwrap().active().unwrap().id
     ));
 
-    // Detection learns the project's GUID and process; the saved profile is that process's.
     let detected = app.detect_profile().await.unwrap();
     let snap = app.save_profile(detected.profile, None, None).unwrap();
     let settings_now = snap.settings.unwrap();
@@ -1094,7 +1035,6 @@ async fn projects_on_one_process_share_its_profile() {
     assert_eq!(shared.process_template_id, agile);
     app.refresh().await.unwrap();
 
-    // A second project on the same process: once its process is learnt, it shares the profile.
     let borealis = s(&sc["otherProjects"][0]["name"]);
     let snap = app
         .save_settings(with_project(settings_now.clone(), borealis))
@@ -1113,7 +1053,6 @@ async fn projects_on_one_process_share_its_profile() {
         .projects;
     assert_eq!(shared_by.len(), 2);
 
-    // A project on another process falls back to the collection default.
     let cygnus = s(&sc["otherProjects"][1]["name"]);
     app.save_settings(with_project(snap.settings.unwrap(), cygnus))
         .unwrap();
@@ -1130,7 +1069,6 @@ async fn projects_on_one_process_share_its_profile() {
         .all(|r| r.method != "PATCH" && r.method != "PUT" && r.method != "DELETE"));
 }
 
-/// The scenario item `key` in `snap.items`, if there.
 fn history_item<'a>(
     snap: &'a HistorySnapshot,
     ids: &BTreeMap<String, u32>,
@@ -1139,7 +1077,6 @@ fn history_item<'a>(
     snap.items.iter().find(|i| i.id == ids[key])
 }
 
-/// Midnight UTC at the end of each of the 11 days of Sprint 8, as written (`fixed_dates`).
 fn sprint_8_days() -> Vec<String> {
     (14..=24)
         .map(|d| format!("2026-04-{d:02}T00:00:00Z"))
@@ -1174,13 +1111,10 @@ async fn sprint_history_follows_the_revisions() {
     let at = &result.snapshots;
     assert_eq!(at.len(), 11);
     assert!(at.iter().all(|s| s.past));
-    // Day `day` of the sprint (1-based), at its end.
     let item = |day: usize, key: &str| history_item(&at[day - 1], &ids, key);
     let points = |day: usize, key: &str| item(day, key).and_then(|i| i.points);
     let state = |day: usize, key: &str| item(day, key).map(|i| i.state.as_str());
-    // Re-estimated 3 to 5 on day 2.
     assert_eq!((points(1, "S32"), points(2, "S32")), (Some(3.0), Some(5.0)));
-    // S33 blocked on day 2 by the new S34, unblocked when S34 closed on day 4.
     assert_eq!(state(1, "S33"), Some("Active"));
     assert!(item(1, "S34").is_none(), "S34 does not exist on day 1");
     let blocker = Dependency {
@@ -1192,7 +1126,6 @@ async fn sprint_history_follows_the_revisions() {
     for day in 2..=3 {
         assert_eq!(state(day, "S33"), Some("Blocked"), "day {day}");
         assert_eq!(state(day, "S34"), Some("Blocked"), "day {day}");
-        // The Blocked field said Yes while blocked.
         assert_eq!(
             (flag(day, "S33"), flag(day, "S34")),
             (Some(true), Some(true))
@@ -1208,7 +1141,6 @@ async fn sprint_history_follows_the_revisions() {
         item(4, "S34").unwrap().state_category,
         StateCategory::Completed
     );
-    // S36 added on day 3; S37 moved in on day 4; S41 moved out on day 2.
     assert!(item(2, "S36").is_none());
     assert_eq!(
         (state(3, "S36"), points(3, "S36")),
@@ -1218,7 +1150,6 @@ async fn sprint_history_follows_the_revisions() {
     assert_eq!(item(4, "S37").unwrap().iteration, r"Atlas\Sprint 8");
     assert!(item(1, "S41").is_some());
     assert!(item(2, "S41").is_none());
-    // S31 done on day 3; S33 done on 04-20 (day 8 ends on 04-21).
     assert_eq!(
         (state(2, "S31"), state(3, "S31")),
         (Some("Active"), Some("Completed"))
@@ -1227,8 +1158,6 @@ async fn sprint_history_follows_the_revisions() {
         (state(7, "S33"), state(8, "S33")),
         (Some("Active"), Some("Completed"))
     );
-    // Inside one sprint, the only predecessors outside it are the other team's: S44 before
-    // S39, and S43 before S37 once S37 moved in (day 4). The parent link is read.
     let outside_of = |day: usize| -> Vec<u32> {
         let mut v: Vec<u32> = at[day - 1].predecessors.iter().map(|i| i.id).collect();
         v.sort_unstable();
@@ -1239,8 +1168,6 @@ async fn sprint_history_follows_the_revisions() {
     let parent = s(&sc["items"][ids["S31"] as usize - 1]["parent"]);
     assert_eq!(item(1, "S31").unwrap().parent, Some(ids[parent]));
 
-    // Sprint 4: S10 waits on S17 and F6 on F5, both in Sprint 3, and F6 on S42 (the other
-    // team's Platform 2): predecessors outside the sprint.
     let result = history(HistoryRequest {
         instants: vec!["2026-02-20T00:00:00Z".into()],
         iteration: Some(r"Atlas\Sprint 4".into()),
@@ -1256,7 +1183,6 @@ async fn sprint_history_follows_the_revisions() {
         successor: ids["S10"],
     }));
 
-    // A future instant is set apart, not asked for.
     let before = mock.requests().len();
     let result = history(HistoryRequest {
         instants: vec!["2999-01-01T00:00:00.000Z".into()],
@@ -1291,7 +1217,6 @@ async fn history_is_kept_with_the_project_cache() {
     };
     let fetched = app.history(request.clone()).await.unwrap();
     assert_eq!(fetched.snapshots.len(), 11);
-    // Past snapshots come from the cache, across a refresh too: no request.
     let before = posts();
     assert_eq!(app.history(request.clone()).await.unwrap(), fetched);
     assert_eq!(posts(), before);
@@ -1299,7 +1224,6 @@ async fn history_is_kept_with_the_project_cache() {
     let refreshed = posts();
     assert_eq!(app.history(request.clone()).await.unwrap(), fetched);
     assert_eq!(posts(), refreshed);
-    // "Now" is never cached; the past ones still are. The order is the request's.
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -1316,16 +1240,12 @@ async fn history_is_kept_with_the_project_cache() {
     assert_eq!(result.snapshots[0].instant, now);
     assert!(!result.snapshots[0].past);
     assert_eq!(result.snapshots[1..], fetched.snapshots[..]);
-    // One instant: one WIQL query, one batch, and one batch of the predecessors outside the
-    // sprint (the other team's S43 and S44).
     assert_eq!(posts(), refreshed + 3);
-    // Another iteration filter is another cache key.
     let other = HistoryRequest {
         iteration: Some(r"Atlas\Sprint 7".into()),
         ..request.clone()
     };
     assert_ne!(app.history(other).await.unwrap(), fetched);
-    // Another team is another scope; switching back finds the project's past snapshots again.
     let pick = |team: &str| {
         let mut settings = app.load_state().settings.unwrap();
         settings.projects[0].team = team.into();
@@ -1349,7 +1269,6 @@ async fn history_is_kept_with_the_project_cache() {
     assert_eq!(posts(), before);
     pick("");
     app.refresh().await.unwrap();
-    // A changed overlay drops the project's cache, history included.
     let overlay = ProjectOverlay {
         wiql_filter: "[System.Title] <> ''".into(),
         ..ProjectOverlay::default()

@@ -1,18 +1,5 @@
-//! Negotiate (SPNEGO) and NTLM over HTTP, the platform-independent part (security-sensitive).
-//! Experimental until checked against a real server.
-//!
-//! - No pre-emptive header: the first request goes without `Authorization`; the server's
-//!   `401` names the schemes. `Negotiate` is used whenever it is offered, whatever the header
-//!   order; `NTLM` only when the server offers NTLM alone.
-//! - Each `WWW-Authenticate` token of a later `401` is fed to the security context; its answer
-//!   goes back as `Authorization: <scheme> <base64>`.
-//! - The final response's token (mutual authentication) must complete the context, else the
-//!   response is rejected (`finish`).
-//! - The TLS channel binding (RFC 5929 `tls-server-end-point`) is passed on every step.
-//! - Linux: GSSAPI, Kerberos through SPNEGO, the user's `kinit` cache (`gssapi.rs`).
-//!   Windows: SSPI, `Negotiate`, or `NTLM` when the server offers only that (`sspi.rs`).
-//!   Other platforms: not supported.
-//! - No token, challenge or header value ever goes into an error message.
+//! Experimental until verified against a real server; never include tokens, challenges, or header values in error messages.
+
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 
@@ -22,7 +9,6 @@ use crate::services::ports::{AuthExchange, Authenticator};
 
 use super::channel_binding::tls_server_end_point;
 
-/// An HTTP auth scheme this module answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scheme {
     Negotiate,
@@ -38,31 +24,22 @@ impl Scheme {
     }
 }
 
-/// One client security context (GSSAPI or SSPI), for one handshake.
 pub trait AuthContext: Send {
-    /// One step. `input`: the server's token (`None` on the first step). `binding`: the
-    /// channel binding application data. Returns the token to send, if any.
     fn step(
         &mut self,
         input: Option<&[u8]>,
         binding: Option<&[u8]>,
     ) -> Result<Option<Vec<u8>>, AppError>;
-    /// Whether the context is established (for Kerberos: the server proved its identity).
     fn is_complete(&self) -> bool;
-    /// Whether the context reports that it authenticated the server (mutual authentication).
-    /// GSSAPI: always, else the step fails. SSPI: the flag it reports, which it also sets for
-    /// NTLM, so this does not tell Kerberos from NTLM.
     fn mutual_auth(&self) -> bool;
 }
 
-/// Starts a context for `scheme` and the server `host`. `Ok(None)`: scheme not supported here.
 pub type Start = fn(Scheme, &str) -> Result<Option<Box<dyn AuthContext>>, AppError>;
 
 pub struct NegotiateAuthenticator {
     start: Start,
 }
 
-/// The platform's security contexts: GSSAPI on Linux, SSPI on Windows, none elsewhere.
 #[cfg(target_os = "linux")]
 const PLATFORM: Option<Start> = Some(super::gssapi::start);
 #[cfg(windows)]
@@ -71,7 +48,6 @@ const PLATFORM: Option<Start> = Some(super::sspi::start);
 const PLATFORM: Option<Start> = None;
 
 impl NegotiateAuthenticator {
-    /// The authenticator for this platform, or `NotImplemented`.
     pub fn new() -> Result<Self, AppError> {
         PLATFORM.map(Self::with_start).ok_or_else(|| {
             AppError::new(
@@ -111,8 +87,6 @@ fn not_verified() -> AppError {
     )
 }
 
-/// The (scheme, token) pairs of one `WWW-Authenticate` value that this module answers. A value
-/// may hold several challenges separated by commas.
 fn challenges(value: &str) -> impl Iterator<Item = (Scheme, Option<&str>)> {
     value.split(',').filter_map(|part| {
         let part = part.trim();
@@ -144,8 +118,6 @@ fn header(scheme: Scheme, token: &[u8]) -> Secret {
 }
 
 impl AuthExchange for NegotiateExchange {
-    /// `challenge`: all `WWW-Authenticate` values of the response, joined with `, ` (the
-    /// transport does that), so the scheme is chosen from everything the server offers.
     fn next(&mut self, challenge: Option<&str>) -> Result<Option<Secret>, AppError> {
         // Nothing pre-emptive: the server names the scheme first.
         let Some(value) = challenge else {
@@ -165,10 +137,8 @@ impl AuthExchange for NegotiateExchange {
                 } else {
                     return Ok(None);
                 };
-                // A token on the first challenge is not expected; the context starts without
-                // input either way.
+                // First challenge carries no token; start context without input.
                 let Some(mut context) = (self.start)(scheme, &self.host)? else {
-                    // Only NTLM is offered and this platform has none (Linux: Kerberos only).
                     return Err(AppError::new(
                         ErrorCode::Auth,
                         "The server offers only NTLM for Windows sign-in, which this platform \
@@ -238,11 +208,8 @@ mod tests {
 
     use super::*;
 
-    /// Steps the fake contexts took with a channel binding.
     static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-    /// A fake two-leg mechanism: sends `c1`, expects `s1`, sends `c2`, expects `s2` (mutual).
-    /// NTLM (any platform here) completes after `c2` with no server token.
     struct Fake {
         scheme: Scheme,
         step: u8,
@@ -306,7 +273,6 @@ mod tests {
             .unwrap()
     }
 
-    /// A platform without NTLM (Linux) facing a server that offers only NTLM says so.
     #[test]
     fn ntlm_only_server_without_ntlm_support_is_explained() {
         fn kerberos_only(
@@ -330,11 +296,9 @@ mod tests {
     fn two_legs_then_mutual_token() {
         let mut ex = exchange();
         assert!(ex.next(None).unwrap().is_none());
-        // Other schemes are skipped.
         assert!(ex.next(Some("Basic realm=\"x\"")).unwrap().is_none());
         let first = ex.next(Some("Negotiate, NTLM")).unwrap().unwrap();
         assert_eq!(first.expose(), format!("Negotiate {}", b64("c1")));
-        // A challenge for the other scheme is ignored once a context runs.
         assert!(ex
             .next(Some(&format!("NTLM {}", b64("s1"))))
             .unwrap()
@@ -344,13 +308,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(second.expose(), format!("Negotiate {}", b64("c2")));
-        // Not established yet without the server's final token.
         assert_eq!(ex.finish(&[]).unwrap_err().code, ErrorCode::Auth);
         ex.finish(&[format!("Negotiate {}", b64("s2"))]).unwrap();
     }
 
-    /// Negotiate whenever offered, in either order, alone or among other schemes, in one
-    /// value or several joined; NTLM only when it is the only one.
     #[test]
     fn negotiate_is_preferred_whatever_the_order() {
         let negotiate = format!("Negotiate {}", b64("c1"));
@@ -401,11 +362,9 @@ mod tests {
             .unwrap();
         assert_eq!(second.expose(), format!("NTLM {}", b64("c2")));
         ex.finish(&[]).unwrap();
-        // A bare scheme after a token: refused, nothing more to send.
         let mut ex = exchange();
         ex.next(Some("Negotiate")).unwrap().unwrap();
         assert!(ex.next(Some("Negotiate")).unwrap().is_none());
-        // No challenge answered: the response is accepted as is.
         exchange().finish(&[]).unwrap();
     }
 

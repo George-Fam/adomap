@@ -1,10 +1,3 @@
-//! Azure DevOps Server adapter.
-//!
-//! - `http`: the native `Transport` (TLS, auth handshake, `api-version` probe). It applies the
-//!   request rules of `adomap_core::azure_devops::request`, the read-only allowlist included.
-//! - From `adomap-core`, shared with the web extension: `transport` (the trait), `request`
-//!   (URLs, allowlist, probe, status mapping, redaction), `wire` (REST bodies), `fetch` (WIQL
-//!   then `workitemsbatch` in chunks of 200) and `discovery` (process discovery into a `Profile`, the projects and teams of a collection).
 pub mod http;
 
 pub use adomap_core::azure_devops::{discovery, fetch, history, request, transport, wire};

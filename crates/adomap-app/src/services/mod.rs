@@ -8,7 +8,6 @@ use crate::domain::secret::Secret;
 use crate::domain::settings::Settings;
 use crate::services::ports::SecretStore;
 
-/// The current time in Unix seconds; 0 if the clock is before 1970.
 pub fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -16,8 +15,6 @@ pub fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-/// Reads a connection's PAT from `secrets`: under its current key first, then under
-/// `Settings::legacy_keyring_account` if set (read-only). Returns `(token, from_legacy)`.
 pub fn read_pat_token<K: SecretStore>(
     secrets: &K,
     settings: &Settings,

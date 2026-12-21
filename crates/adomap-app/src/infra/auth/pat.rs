@@ -1,4 +1,5 @@
-//! Personal access token: one step, `Basic base64(":" + token)`, sent pre-emptively.
+//! Azure DevOps PAT auth uses pre-emptive HTTP Basic with an empty username.
+
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 
@@ -13,8 +14,6 @@ pub struct PatAuthenticator {
 }
 
 impl PatAuthenticator {
-    /// Fails with `NoToken` when there is no token, or an empty one. The service checks for a
-    /// missing token first; this check also refuses an empty one.
     pub fn new(token: Option<&Secret>) -> Result<Self, AppError> {
         let Some(token) = token.filter(|t| !t.expose().trim().is_empty()) else {
             return Err(AppError::new(
@@ -44,13 +43,11 @@ mod tests {
         let auth = PatAuthenticator::new(Some(&Secret::new("abc"))).unwrap();
         let mut exchange = auth.begin("tfs.example.com").unwrap();
         let first = exchange.next(None).unwrap().unwrap();
-        // base64(":abc")
         assert_eq!(first.expose(), "Basic OmFiYw==");
         assert!(exchange
             .next(Some("Basic realm=\"tfs.example.com\""))
             .unwrap()
             .is_none());
-        // A new handshake starts again with the header.
         assert!(auth
             .begin("tfs.example.com")
             .unwrap()

@@ -1,6 +1,5 @@
-//! Negotiate on Linux: GSSAPI (MIT krb5), SPNEGO with Kerberos, using the default credential
-//! (the user's `kinit` ticket cache). Kerberos only: an NTLM-only server is not answered.
-//! Not checked against a real realm yet.
+//! Kerberos only (SPNEGO via MIT krb5); NTLM-only servers are not answered, and this path is not yet verified against a real realm.
+
 use libgssapi::context::{ClientCtx, CtxFlags, SecurityContext};
 use libgssapi::name::Name;
 use libgssapi::oid::{GSS_MECH_SPNEGO, GSS_NT_HOSTBASED_SERVICE};
@@ -24,7 +23,6 @@ fn failed(err: libgssapi::error::Error) -> AppError {
     )
 }
 
-/// A context for `HTTP@<host>` (host-based service name), or `None` for NTLM.
 pub fn start(scheme: Scheme, host: &str) -> Result<Option<Box<dyn AuthContext>>, AppError> {
     if scheme != Scheme::Negotiate {
         return Ok(None);
@@ -77,13 +75,10 @@ impl AuthContext for GssContext {
 mod tests {
     use super::*;
 
-    /// Set in the child process that runs the check (see below).
     const CHILD: &str = "ADOMAP_GSSAPI_TEST_CHILD";
 
-    /// Without a ticket cache the first step fails with an `Auth` error. Runs against the
-    /// host's libgssapi_krb5 with an empty cache, so it needs no realm. `KRB5CCNAME` must not
-    /// be set in this multi-threaded test process, so the test binary runs itself again,
-    /// filtered to this test, with the variable set for that child only.
+    // Re-executes in a child process because KRB5CCNAME must not be mutated in a multi-threaded
+    // test runner.
     #[test]
     fn no_ticket_is_an_auth_error_and_ntlm_is_not_answered() {
         assert!(start(Scheme::Ntlm, "tfs.example.com").unwrap().is_none());
@@ -100,7 +95,6 @@ mod tests {
                 .unwrap();
             let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(output.status.success(), "{stdout}");
-            // The filter matched: the child ran exactly this test.
             assert!(stdout.contains("1 passed"), "{stdout}");
             return;
         }

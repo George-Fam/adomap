@@ -1,5 +1,4 @@
-//! The token lives in the system keyring, one entry per server and collection (account
-//! `Connection::token_key`; before 0.4 it was the server URL). It never goes through a file or a log.
+//! Tokens live in the system keyring only and never touch files or logs.
 use keyring::Entry;
 
 use crate::domain::error::{AppError, ErrorCode};
@@ -12,7 +11,6 @@ fn keyring_error(message: &str) -> AppError {
     AppError::new(ErrorCode::Keyring, message)
 }
 
-/// Secret Service (Linux), Keychain (macOS) or Credential Manager (Windows).
 #[derive(Clone, Default)]
 pub struct KeyringSecretStore;
 
