@@ -49,17 +49,7 @@
   font-weight: 600;
 }
 .burndown-day-close {
-  height: auto;
   margin-left: auto;
-  padding: 0 0.4rem;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  cursor: pointer;
-}
-.burndown-day-close:hover {
-  color: var(--fg);
 }
 .burndown-day-group {
   margin: 0.4rem 0 0;
@@ -102,9 +92,7 @@
 .burndown-card:hover {
   background: var(--head);
 }
-.burndown-card:focus-visible,
-.burndown-open:focus-visible,
-.burndown-day-close:focus-visible {
+.burndown-card:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -121,17 +109,6 @@
 }
 .burndown-open {
   flex: none;
-  height: auto;
-  padding: 0 0.3rem;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--fs-caption);
-  cursor: pointer;
-}
-.burndown-open:hover {
-  color: var(--accent);
 }
 /* The usual sprint (#100): a thin grey median line, dotted against the dashed ideal and the solid layer edges, and its label. */
 .burndown .burndown-usual-median {

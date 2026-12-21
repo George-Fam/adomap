@@ -1,5 +1,5 @@
 import { FluentProvider } from '@fluentui/react-components';
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { levelNoun } from '../../domain/pace/points';
 import type { Summary } from '../../domain/sprintReview';
@@ -14,28 +14,8 @@ import { MIN_PLOT_PX, RESERVED_PX, spanPx, type RenderDeps, type WidgetBody } fr
 
 /** Loaded when a Held up widget is drawn: the other widgets draw no Fluent control. */
 const HeldUpBody = lazy(() => import('./heldup').then((m) => ({ default: m.HeldUpBody })));
-/**
- * Transition only: the burndown chart not converted to React yet, drawn by its `render` into an
- * element React leaves empty. Loaded when a Burndown widget is drawn: the chart and its scales.
- */
-function BurndownView({ ctx }: { ctx: PaceContext }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const host = ref.current;
-    if (!host) return;
-    let view: { destroy(): void } | null = null;
-    let gone = false;
-    void import('../../views/sprint/pace/burndown').then(({ burndown }) => {
-      if (!gone) view = burndown.render?.(host, ctx) ?? null;
-    });
-    return () => {
-      gone = true;
-      view?.destroy();
-      host.replaceChildren();
-    };
-  }, [ctx]);
-  return <div ref={ref} />;
-}
+/** Loaded when a Burndown widget is drawn: the chart and its scales. */
+const BurndownView = lazy(() => import('../../views/sprint/pace/burndown').then((m) => ({ default: m.BurndownView })));
 
 export interface WidgetScreen {
   /** The name the dashboard gives the widget. */

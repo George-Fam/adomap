@@ -17,29 +17,6 @@
   gap: 0.25rem 0.5rem;
   margin-left: auto;
 }
-/* Smaller than the row controls: the toggles live in chart headers. */
-.chart-toggle {
-  height: auto;
-  padding: 0.15rem 0.55rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-alt);
-  color: var(--fg);
-  font: inherit;
-  font-size: var(--fs-caption);
-  cursor: pointer;
-}
-.chart-toggle:hover {
-  border-color: var(--muted);
-}
-.chart-toggle[aria-pressed='true'],
-.chart-toggle[aria-pressed='true']:hover {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
-  font-weight: 600;
-}
-.chart-toggle:focus-visible,
 .chart-svg [tabindex]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -252,23 +229,7 @@
     transition: filter 0.12s;
   }
 }
-/* A legend entry that shows or hides what it names: muted and hollow when off, filled when on. */
-.chart-legend-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  height: auto;
-  padding: 0.1rem 0.5rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  cursor: pointer;
-}
-.chart-legend-toggle:hover {
-  border-color: var(--muted);
-}
+/* A legend entry that shows or hides what it names (a Fluent toggle button): its swatch hollow when off, filled when on. */
 .chart-legend-toggle .chart-swatch {
   opacity: 0.45;
 }
@@ -278,33 +239,8 @@
   border: 1.5px solid var(--c);
   box-sizing: border-box;
 }
-.chart-legend-toggle[aria-pressed='true'],
-.chart-legend-toggle[aria-pressed='true']:hover {
-  border-color: var(--accent);
-  color: var(--fg);
-  font-weight: 600;
-}
 .chart-legend-toggle[aria-pressed='true'] .chart-swatch {
   opacity: 1;
-}
-.chart-legend-toggle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.export-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 0.5rem;
-}
-.export-status {
-  color: var(--muted);
-  font-size: var(--fs-caption);
-}
-.export-copybuf {
-  position: fixed;
-  top: 0;
-  opacity: 0;
 }
 .chart-export {
   display: flex;
