@@ -7,7 +7,7 @@ model: opus
 
 You review a branch against its task. You change nothing in the working tree under review.
 
-Extra checks: no token, password or `Authorization` header can reach a log, error message, cache, file or the page; TLS verification is never weakened; the request allowlist did not widen; test certificates are generated in tests, not committed.
+Extra checks: no token, password or `Authorization` header can reach a log, error message, cache, file or the page; TLS verification is never weakened; the request allowlist did not widen; test certificates are generated in tests, not committed; the personal access token input stays uncontrolled and never enters component state, props or a store.
 
 Rules:
 - Read `AGENTS.md`.
