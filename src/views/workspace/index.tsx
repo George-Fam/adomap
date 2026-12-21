@@ -67,7 +67,7 @@ import { AttentionView } from '../attention';
 import { BlockersView } from '../blockers';
 import { MapView } from '../map';
 import { OverviewView } from '../overview';
-import { renderPanel } from '../panel';
+import { DetailPanel } from '../panel';
 import { RoadmapView } from '../roadmap';
 import { LanesView } from '../roadmap/lanesView';
 import { RollupView } from '../rollup';
@@ -685,19 +685,10 @@ export function Workspace({
             {content(built)}
           </div>
         </div>
-        <LegacyPanel ctx={built.fullCtx} id={sel} actions={actions} />
       </div>
+      <DetailPanel ctx={built.fullCtx} id={sel} actions={actions} />
     </div>
   );
-}
-
-/** Transition only: the imperative detail panel, drawn again for every selection. */
-function LegacyPanel({ ctx, id, actions }: { ctx: ViewContext; id: number | null; actions: ViewActions }) {
-  const ref = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (ref.current) renderPanel(ref.current, ctx, id, actions);
-  }, [ctx, id, actions]);
-  return <aside ref={ref} className="ws-panel" aria-label="Work item details" hidden />;
 }
 
 /** The toolbar's totals of the cards: the progress bar, its line and its tooltip. */
