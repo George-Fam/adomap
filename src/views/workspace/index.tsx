@@ -65,7 +65,7 @@ import { LegacyContent } from '../app/bridge';
 import { isDialogOpen } from '../app/dialogs';
 import { mapOptionsFor, viewContext } from '../context';
 import { AttentionView } from '../attention';
-import { renderBlockers } from '../blockers';
+import { BlockersView } from '../blockers';
 import { renderMap } from '../map';
 import { renderOverview } from '../overview';
 import { renderPanel } from '../panel';
@@ -414,8 +414,6 @@ export function Workspace({
           return renderWaves(host, c, actions);
         case 'map':
           return renderMap(host, c, mapState, actions);
-        case 'blockers':
-          return renderBlockers(host, full, actions);
         case 'sprint':
           return renderSprint(host, c, actions, recallRef.current());
       }
@@ -427,6 +425,7 @@ export function Workspace({
   /** The content view of `view`. */
   function content(b: typeof built): ReactNode {
     const props: ContentViewProps = { ctx: b.ctx, actions, visible, selected: selBox };
+    const full: ContentViewProps = { ...props, ctx: b.fullCtx };
     switch (view) {
       case 'table':
         return <TableView {...props} />;
@@ -434,6 +433,8 @@ export function Workspace({
         return <RollupView {...props} />;
       case 'attention':
         return <AttentionView {...props} />;
+      case 'blockers':
+        return <BlockersView {...full} />;
       default:
         return <LegacyContent render={legacy} visible={visible} selected={selBox} />;
     }
