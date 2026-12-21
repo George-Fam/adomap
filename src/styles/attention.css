@@ -1,19 +1,16 @@
 .att {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  padding: 0.6rem 0.9rem;
 }
 .att-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.6rem;
-  position: sticky;
-  top: -0.6rem;
-  background: var(--bg);
-  padding: 0.4rem 0;
-  z-index: 1;
+  padding: 0.4rem 0.9rem;
+  border-bottom: 1px solid var(--line);
 }
 .att-chips {
   display: flex;
@@ -21,96 +18,77 @@
   gap: 0.3rem;
   flex: 1;
 }
-/* Filters, not states: buttons with the control radius, shorter than the row controls. */
-.att-chip,
-.att-thr-btn {
-  height: auto;
-  font: inherit;
-  border: 1px solid var(--line);
-  background: var(--bg-alt);
-  color: var(--fg);
-  border-radius: var(--radius);
-  padding: 0.2rem 0.6rem;
-  cursor: pointer;
-}
-.att-chip.zero {
+.att-thr-label {
   color: var(--muted);
+  margin-right: 0.25rem;
 }
-.att-thr {
-  display: flex;
-  align-items: center;
-  gap: 0.3rem;
-}
-.att-thr-btn[aria-pressed='true'] {
-  background: var(--accent);
-  color: var(--accent-fg);
-  border-color: var(--accent);
+.att-body {
+  container-type: inline-size;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.3rem 0.9rem 0.6rem;
 }
 .att-group {
-  margin: 0.6rem 0;
+  margin: 0.3rem 0;
 }
-.att-group-head {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  width: 100%;
-  height: auto;
-  font: inherit;
+.att-title {
   font-weight: 600;
-  background: var(--bg-alt);
-  color: var(--fg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 0.3rem 0.5rem;
-  cursor: pointer;
-  text-align: left;
 }
-.att-count {
-  margin-left: auto;
-  color: var(--muted);
-  font-weight: normal;
+.att-group-head .att-count {
+  margin-left: 0.5rem;
 }
-.att-row {
+.att-body .att-panel {
+  margin: 0;
+}
+.att-body .att-row {
   display: grid;
-  grid-template-columns: 4.5rem minmax(0, 1fr) 8rem 7rem 14rem;
+  grid-template-columns: 4.5rem minmax(0, 1fr) 8rem 8rem 14rem;
   gap: 0.6rem;
-  align-items: baseline;
-  width: 100%;
-  height: auto;
-  font: inherit;
-  text-align: left;
-  color: var(--fg);
-  background: transparent;
-  border: 0;
+  align-items: center;
+  padding: 0.3rem 0.5rem;
   border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  padding: 0.25rem 0.5rem;
   cursor: pointer;
 }
-.att-row:hover {
+/* Narrow: the type and the state go (the row's label still says them); the reason stays. */
+@container (max-width: 44rem) {
+  .att-body .att-row {
+    grid-template-columns: 4rem minmax(0, 1fr) minmax(0, 12rem);
+  }
+  .att-body .att-row > .att-type,
+  .att-body .att-row > .att-state {
+    display: none;
+  }
+}
+.att-body .att-row:hover {
   background: var(--bg-alt);
 }
-.att-row.selected {
+.att-body .att-row:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.att-row > span {
+.att-body .att-row.selected {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.att-body .att-row > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.att-id {
+.att-id,
+.att-type {
   color: var(--muted);
-}
-/* A blocked item's state reads as blocked. */
-.att-state.is-blocked {
-  color: var(--blocked);
-  font-weight: 600;
 }
 .att-detail {
   color: var(--behind);
 }
 .att-none,
 .att-foot {
+  display: block;
+  color: var(--muted);
   padding: 0.3rem 0.5rem;
+  margin: 0;
+}
+.att-foot {
+  padding: 0.3rem 0.9rem;
 }
