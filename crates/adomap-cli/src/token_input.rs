@@ -1,27 +1,17 @@
-//! Reads the token for `login` from stdin: never from the arguments or the environment.
-//!
-//! - Piped: the first line.
-//! - A terminal: typed without echo, restored afterwards, also on an error. If echo cannot be
-//!   turned off, nothing is read.
-//!   - Unix: with `stty` (no terminal crate is linked). If the process is stopped at the
-//!     prompt (Ctrl-C, a kill), a small `sh` watchdog puts the terminal back.
-//!   - Windows: the console mode without `ENABLE_ECHO_INPUT`, put back also on Ctrl-C (a
-//!     console control handler).
-//!
-//! The token is held as a `Secret` and never put in an error message.
+//! Reads tokens only from stdin (never arguments or environment), refuses to read if terminal
+//! echo cannot be disabled, and never includes the token in error messages.
 use std::io::{BufRead, IsTerminal, Read};
 
 use adomap_app::domain::error::{AppError, ErrorCode};
 use adomap_app::domain::secret::Secret;
 
-/// Longest line read. Azure DevOps tokens are well under it.
+// Azure DevOps tokens are well under 1024 bytes.
 const MAX_LEN: usize = 1024;
 
 fn invalid(message: &str) -> AppError {
     AppError::new(ErrorCode::InvalidInput, message)
 }
 
-/// Reads the token. `prompt` is shown on stderr when stdin is a terminal.
 pub fn read_token(prompt: &str) -> Result<Secret, AppError> {
     let stdin = std::io::stdin();
     let line = if stdin.is_terminal() {
@@ -35,7 +25,6 @@ pub fn read_token(prompt: &str) -> Result<Secret, AppError> {
     parse(line)
 }
 
-/// One line, at most `MAX_LEN` bytes (a longer one is refused without keeping it).
 fn read_line(input: &mut impl BufRead) -> Result<String, AppError> {
     let mut buf = Vec::new();
     input
@@ -51,8 +40,6 @@ fn read_line(input: &mut impl BufRead) -> Result<String, AppError> {
     String::from_utf8(buf).map_err(|_| invalid("The token on stdin is not valid text."))
 }
 
-/// The token in `line`: surrounding blanks (and the line end) dropped. Empty, or with a blank
-/// or a control character inside, is refused.
 fn parse(line: String) -> Result<Secret, AppError> {
     let token = line.trim();
     if token.is_empty() {
@@ -109,7 +96,6 @@ fn read_hidden(stdin: &std::io::Stdin) -> Result<String, AppError> {
         .spawn()
         .map_err(|_| no_echo())?;
 
-    /// Restores the terminal when dropped, then lets the watchdog go.
     struct Restore<'a, F: Fn(&[&str]) -> Option<std::process::Output>> {
         stty: &'a F,
         saved: String,
@@ -118,7 +104,6 @@ fn read_hidden(stdin: &std::io::Stdin) -> Result<String, AppError> {
     impl<F: Fn(&[&str]) -> Option<std::process::Output>> Drop for Restore<'_, F> {
         fn drop(&mut self) {
             let _ = (self.stty)(&[self.saved.as_str()]);
-            // Closing its stdin ends the watchdog (it restores once more, harmlessly).
             drop(self.watchdog.stdin.take());
             let _ = self.watchdog.wait();
         }
@@ -140,7 +125,6 @@ fn read_hidden(stdin: &std::io::Stdin) -> Result<String, AppError> {
     read_line(&mut stdin.lock())
 }
 
-/// Console echo off on Windows, while the token is typed.
 #[cfg(windows)]
 mod console {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -151,12 +135,10 @@ mod console {
         ENABLE_ECHO_INPUT, STD_INPUT_HANDLE,
     };
 
-    /// The console input mode before echo was turned off, and whether it is still to be put
-    /// back: shared with the Ctrl-C handler, which runs on its own thread.
+    // Shared with the Windows Ctrl-C handler, which runs on its own thread.
     static SAVED: AtomicU32 = AtomicU32::new(0);
     static CHANGED: AtomicBool = AtomicBool::new(false);
 
-    /// Puts the saved mode back, once.
     fn restore() {
         if CHANGED.swap(false, Ordering::SeqCst) {
             // SAFETY: plain Win32 calls on the process's own stdin handle.
@@ -168,18 +150,15 @@ mod console {
         }
     }
 
-    /// Ctrl-C, Ctrl-Break or the console closing: echo back on, then the next handler (the
-    /// default one, which ends the process) runs.
+    // Return FALSE so the default console handler still terminates the process.
     unsafe extern "system" fn on_control(_event: u32) -> BOOL {
         restore();
         BOOL(0)
     }
 
-    /// Echo off from `new` until dropped (or until the process is stopped from the console).
     pub struct NoEcho;
 
     impl NoEcho {
-        /// `None` when stdin is not a console whose mode can be changed.
         pub fn new() -> Option<Self> {
             // SAFETY: plain Win32 calls on the process's own stdin handle; `mode` outlives the
             // call that writes it; `on_control` only touches atomics and the console mode.

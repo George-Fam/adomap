@@ -1,6 +1,3 @@
-//! Read-only views of the app's files and of the keyring for the CLI. Decorators in the
-//! composition root (this binary), not infra adapters: they wrap `FileStore` and the keyring
-//! and never write to either.
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -15,22 +12,7 @@ use adomap_app::services::ports::{
     AuthFactory, Authenticator, CacheStore, ProfileStore, SecretStore, SettingsStore,
 };
 
-/// `FileStore`, read only, with the selected project active.
-///
-/// - Settings are read from disk with `active_project` replaced by the selected project's id,
-///   so the use cases (which work on the active project) serve the project chosen with
-///   `--project`. With `with_team`, that project's team is replaced too (`--team`).
-/// - Every save, delete or clear (a refresh learns a project's GUID and process, and caches
-///   what it fetched) is kept in memory for this run only. Reads see those changes, so a run
-///   stays consistent with itself, and the app's files are never changed: the app may be
-///   running and holds its own view of them.
-///
-/// - Without files (`detached`, a connection given on the command line), nothing is read from
-///   disk: the settings are the ones given, and profiles and caches only what this run keeps.
-/// - With the team's shared profiles (`use_shared`), the app's profile files are hidden, so
-///   the project resolves among the shared ones only.
-///
-/// Clones share the same state.
+// Writes stay in memory because the desktop app may be running and owns the files on disk.
 #[derive(Clone)]
 pub struct SelectedProject {
     files: Option<FileStore>,
@@ -39,17 +21,11 @@ pub struct SelectedProject {
 
 #[derive(Default)]
 struct Memory {
-    /// Id of the selected project; `None` keeps the app's active project.
     selected: Option<String>,
-    /// The team for this run (`""`: the whole project); `None` keeps the saved one.
     team: Option<String>,
-    /// The settings as last saved in this run.
     settings: Option<Settings>,
-    /// Profiles saved (`Some`) or deleted (`None`) in this run, by id.
     profiles: BTreeMap<String, Option<Profile>>,
-    /// Caches saved (`Some`) or cleared (`None`) in this run, by project id.
     caches: BTreeMap<String, Option<Cache>>,
-    /// Whether the profile files are hidden (`use_shared`).
     hide_profile_files: bool,
 }
 
@@ -64,13 +40,11 @@ impl SelectedProject {
         }
     }
 
-    /// The active project's team replaced by `team` for this run; `None` keeps the saved one.
     pub fn with_team(self, team: Option<String>) -> Self {
         self.memory().team = team;
         self
     }
 
-    /// No files: `settings` (with their active project) and nothing else.
     pub fn detached(settings: Settings) -> Self {
         SelectedProject {
             files: None,
@@ -81,8 +55,6 @@ impl SelectedProject {
         }
     }
 
-    /// The team's shared profiles in place of the profile files, and `settings` (their pins
-    /// and defaults the shared ones), for this run.
     pub fn use_shared(&self, settings: Settings, profiles: Vec<Profile>) {
         let mut memory = self.memory();
         memory.settings = Some(settings);
@@ -93,7 +65,6 @@ impl SelectedProject {
             .collect();
     }
 
-    /// The profile files, unless hidden.
     fn profile_files(&self, memory: &Memory) -> Option<&FileStore> {
         self.files.as_ref().filter(|_| !memory.hide_profile_files)
     }
@@ -189,15 +160,9 @@ impl CacheStore for SelectedProject {
     }
 }
 
-/// The keyring, read only: a decorator in the composition root, like `SelectedProject`.
-///
-/// `get` reads the entry asked for, so the service's fallback to a token saved by 0.3 (under
-/// `Settings::legacy_keyring_account`) works. A `set` or `delete` (the service moves such a
-/// token to the connection's key when a request needs it) is kept in memory for this run only:
-/// the keyring, which the app also reads, stays as it was.
+// Keeps set/delete in memory (e.g. legacy 0.3 token migration) so the keyring stays untouched.
 pub struct ReadOnlySecrets<K> {
     keyring: K,
-    /// Entries set (`Some`) or deleted (`None`) in this run, by key.
     changed: Mutex<BTreeMap<String, Option<Secret>>>,
 }
 
@@ -232,9 +197,8 @@ impl<K: SecretStore> SecretStore for ReadOnlySecrets<K> {
     }
 }
 
-/// The app's authenticators (`DefaultAuthFactory`) without the interactive Entra ID sign-in
-/// the desktop app drives step by step (`AuthFactory::sign_in` keeps its default, `NoToken`):
-/// on the command line, `login --entra` signs in.
+// Omits DefaultAuthFactory::sign_in (leaving the NoToken default): the CLI signs in via
+// `login --entra`, not the desktop app's interactive flow.
 #[derive(Clone, Copy, Default)]
 pub struct CliAuth;
 
