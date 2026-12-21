@@ -10,15 +10,10 @@ import { cumulativeFlow } from './cumulative-flow';
 import { forecast } from './forecast';
 import { velocity } from './velocity';
 
-/**
- * The charts of the Pace panel, in display order. To add one: a file `pace/<name>.ts` exporting a
- * `PaceChart`, and one line here.
- */
 export const CHARTS: readonly PaceChart[] = [burndown, cumulativeFlow, velocity, forecast, criticalPath];
 
 export { shareHistory as sharedHistory };
 
-/** The charts, drawn while the panel is open. With the points on another level: the note once, and only the charts that do not count points. */
 function PaceCharts({ ctx, charts }: { ctx: PaceContext; charts: readonly PaceChart[] }) {
   if (charts.length === 0) return <p className="pace-empty sprint-muted">No pace charts yet.</p>;
   const elsewhere = pointsAt(ctx).kind !== 'here';
@@ -42,10 +37,6 @@ function PaceCharts({ ctx, charts }: { ctx: PaceContext; charts: readonly PaceCh
   );
 }
 
-/**
- * The collapsible "Pace" panel of the Sprint view: one titled region per chart of `CHARTS`. The
- * charts are drawn only while the panel is open (they may load history).
- */
 export function PacePanel({ ctx, charts = CHARTS }: { ctx: PaceContext; charts?: readonly PaceChart[] }) {
   const [open, setOpen] = useState(ctx.prefs?.open ?? false);
   return (

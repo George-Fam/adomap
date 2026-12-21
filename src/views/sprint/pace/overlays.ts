@@ -1,7 +1,3 @@
-/**
- * The burndown's overlays, off until asked for: the usual sprint's line, the scope line with its
- * markers, and the per-day bars.
- */
 export type Overlay = 'usual' | 'scope' | 'per_day';
 
 export function parseOverlays(names: readonly string[] | undefined): Set<Overlay> {

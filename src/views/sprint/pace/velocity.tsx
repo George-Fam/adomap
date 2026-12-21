@@ -30,7 +30,6 @@ export const velocity: PaceChart = {
   image: (ctx) => Promise.resolve((width) => <Velocity ctx={withWidth(ctx, width)} />),
 };
 
-/** What the velocity chart draws for `ctx`: a note, the teams' series, or the series of the sprints. */
 function velocityOf(
   ctx: PaceContext,
 ):
@@ -41,7 +40,6 @@ function velocityOf(
   const at = pointsAt(ctx);
   if (at.kind !== 'here') return { note: at.note };
   const input = pointsInput(ctx);
-  // The whole project with its teams: each team on its own sprints.
   const teams = teamVelocities(input);
   if (teams && teams.length > 0) return { teams, all: allTeamsVelocity(input, teams) };
   return { data: velocityData(input) };
@@ -100,7 +98,6 @@ function Velocity({ ctx }: { ctx: PaceContext }) {
   );
 }
 
-/** A series of bars with their values, an average line, the bars linking to their sprint. */
 function Bars(props: {
   ctx: PaceContext;
   data: readonly Entry[];
@@ -110,7 +107,6 @@ function Bars(props: {
   average: number | null;
   tip: Plot['tip'];
   tipOf(d: Entry): Tip;
-  /** Reads out a bar, for the screen reader. */
   label(d: Entry): string;
   unit?: string;
 }) {
@@ -168,25 +164,20 @@ function Bars(props: {
   );
 }
 
-/** Space above each panel for its name, and between panels. */
 const PANEL_TITLE = 24;
 const PANEL_GAP = 14;
-/** Plot height of one panel. */
 const PANEL_PLOT = 120;
 const PANEL = PANEL_TITLE + PANEL_PLOT + 30;
 
-/** One panel of a chart: a title over a series of bars and its average line. */
 interface Panel {
   title: string;
   entries: Entry[];
   average: number | null;
   tip(d: Entry): Tip;
   label(d: Entry): string;
-  /** Stack each bar by these teams (`parts` of the entry), in this order, instead of one total. */
   stack?: Array<{ team: string; color: string }>;
 }
 
-/** Several panels in one chart, on one shared scale. */
 function Panels(props: { ctx: PaceContext; panels: Panel[]; opts: Pick<ChartProps, 'summary' | 'legend' | 'table'> }) {
   const { ctx, panels } = props;
   const top = Math.max(1, ...panels.flatMap((p) => [p.average ?? 0, ...p.entries.map((d) => d.value)]));
@@ -229,7 +220,7 @@ function Panels(props: { ctx: PaceContext; panels: Panel[]; opts: Pick<ChartProp
   );
 }
 
-/** The Roadmap lane's colour of a team: by its position among the snapshot's teams. */
+// Match each team's Roadmap lane colour by its position in forecastTeams.
 function teamColor(ctx: PaceContext, team: string): string {
   const i = Math.max(0, ctx.view.forecastTeams?.teams.findIndex((t) => t.team === team) ?? 0);
   return TEAM_COLORS[i % TEAM_COLORS.length] ?? DONE;
@@ -237,7 +228,6 @@ function teamColor(ctx: PaceContext, team: string): string {
 
 type Parts = Array<{ team: string; value: number }>;
 
-/** Bars stacked by team: one segment per team, the total over the stack. A running sprint is lighter and dashed. */
 function Stack(props: {
   ctx: PaceContext;
   panel: Panel;
@@ -272,8 +262,7 @@ function Stack(props: {
         const color = st?.color ?? DONE;
         // An empty segment is drawn hidden, as a gap in the order.
         if (!d || !st || b.value === 0) return <BarRect key={i} bar={b} fill={color} visibility="hidden" />;
-        // Styles in sprint.css (`.chart-seg`): a hairline between segments, the running sprint
-        // lighter and dashed in the team's colour (`--c`), the selected sprint outlined.
+        // .chart-seg in sprint.css reads --c for the team colour.
         const cls = [
           'chart-seg',
           d.running && 'chart-bar-running',
@@ -326,7 +315,6 @@ function Stack(props: {
 
 const status = (d: Entry): string => (d.running ? 'running' : 'finished');
 
-/** The all-teams panel: the teams' points done on the default team's sprints. */
 function AllTeams({ ctx, all, teamNames }: { ctx: PaceContext; all: AllTeamsVelocity; teamNames: string[] }) {
   const avg = all.average ? `avg of last ${all.average.n}: ${fmt(all.average.value)} pts` : '';
   const partsOf = (d: Entry): Parts => all.entries.find((e) => e.name === d.name && e.index === d.index)?.parts ?? [];
@@ -377,7 +365,6 @@ function AllTeams({ ctx, all, teamNames }: { ctx: PaceContext; all: AllTeamsVelo
   );
 }
 
-/** One panel per team, each on its own sprints. */
 function ByTeam({ ctx, shown }: { ctx: PaceContext; shown: TeamVelocity[] }) {
   const nameOf = (t: TeamVelocity): string => (t.isDefault && shown.length > 1 ? `${t.team} (default team)` : t.team);
   const avgOf = (t: TeamVelocity): string =>
@@ -424,11 +411,6 @@ function ByTeam({ ctx, shown }: { ctx: PaceContext; shown: TeamVelocity[] }) {
   );
 }
 
-/**
- * The whole project's velocity: "All teams" on the default team's sprints first, then the per-team
- * panels under a "By team" disclosure, closed unless remembered open. The image (`ctx.headless`) is
- * the "All teams" chart alone, or the per-team one when there is no all-teams series.
- */
 function Teams({ ctx, teams, all }: { ctx: PaceContext; teams: TeamVelocity[]; all: AllTeamsVelocity | null }) {
   const [open, setOpen] = useState(ctx.prefs?.teamsOpen ?? false);
   const shown = teams.filter((t) => t.data.entries.length > 0);

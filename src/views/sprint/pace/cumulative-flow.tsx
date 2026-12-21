@@ -21,21 +21,18 @@ import { pointsAt } from './points-note';
 import { HistoryLine, Loading, loadSprintHistory, type SprintHistory } from './sprint-history';
 import { pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
 
-/** What each category is called, and its colour (the state colours the rest of the app uses). */
 const LAYERS: Record<FlowCategory, { label: string; color: string }> = {
   completed: { label: 'Completed', color: 'var(--s-completed)' },
   resolved: { label: 'Resolved', color: 'var(--s-resolved)' },
   in_progress: { label: 'In progress', color: 'var(--s-in_progress)' },
   proposed: { label: 'Not started', color: 'var(--s-proposed)' },
 };
-/** The shade of a non-working day, as `.burndown-off` (burndown.css) fills it. */
 const OFF = 'var(--off-day)';
 
 type Plan = Extract<ReturnType<typeof burndownPlan>, { bounds: unknown }>;
 
 const Note = ({ text }: { text: string }) => <p className="sprint-muted pace-note">{text}</p>;
 
-/** What stands in for the chart before it can draw: the plan's note, or the points being elsewhere. */
 function precheck(ctx: PaceContext): { note: string } | { plan: Plan } {
   const plan = burndownPlan(pointsInput(ctx));
   if ('note' in plan) return { note: plan.note.replace('burndown', 'cumulative flow') };
@@ -43,11 +40,6 @@ function precheck(ctx: PaceContext): { note: string } | { plan: Plan } {
   return at.kind === 'here' ? { plan } : { note: at.note };
 }
 
-/**
- * Story points per state category and day over the sprint, stacked, "completed" at the bottom. The
- * history is the burndown's request (answered once for both), the day axis and the "Working days
- * only" choice are the burndown's too. Wide, like the burndown: it is a time axis of up to 60 days.
- */
 export const cumulativeFlow: PaceChart = {
   id: 'cumulative-flow',
   title: 'Cumulative flow',
@@ -69,7 +61,6 @@ function CumulativeFlowView({ ctx }: { ctx: PaceContext }) {
   return 'note' in pre ? <Note text={pre.note} /> : <Live ctx={ctx} plan={pre.plan} />;
 }
 
-/** In the page: asks for the sprint's history, draws once it is in. */
 function Live({ ctx, plan }: { ctx: PaceContext; plan: Plan }) {
   // With the request it answers: another sprint's history is not shown.
   const key = JSON.stringify(plan.request);
@@ -143,7 +134,6 @@ function rowLabel(p: FlowPoint): string {
   return p.sofar ? `${base} (so far)` : base;
 }
 
-/** The series for the chosen days, kept while only the table toggle or the width change. */
 function flowModel(ctx: PaceContext, plan: Plan, snaps: readonly HistorySnapshot[], only: boolean) {
   const view = burndownDays(ctx.view.calendar, plan.bounds, only);
   const points = cumulativeFlowSeries(plan, snaps, countsIn(pointsInput(ctx)), view);
@@ -209,7 +199,6 @@ function FlowMarks({ m, plot }: { m: ReturnType<typeof flowModel>; plot: Plot })
       <DayAxis x={x} full={height} points={points} step={step} />
       <StackedArea xs={xs} series={series} y={y} />
       {edges}
-      {/* One focusable column per reached point, over the plot. */}
       {reached.map((p) => {
         const f = p.flow;
         if (!f) return null;

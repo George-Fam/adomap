@@ -6,11 +6,6 @@ function fmt(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
-/**
- * The Sprint summary bar (`summaryBarModel`): "<n> pts committed · <m> items" (`noun` names the
- * items: the level the summary counts, when not the cards), a segmented bar of the committed work by
- * status, and a legend with labelled values.
- */
 export function SummaryBar({
   summary,
   usePoints,

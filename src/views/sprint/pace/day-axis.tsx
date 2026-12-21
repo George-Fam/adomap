@@ -7,10 +7,6 @@ import { AxisBottom } from '../../shared/chart/axes';
 import { dayMonth } from '../../shared/format';
 import type { PaceContext } from './types';
 
-/**
- * The time axis of the day-based charts: marks on the day boundaries (where the points are), each
- * day's date in the middle of its column. Dates are thinned to fit `step` px per day.
- */
 export function DayAxis(props: {
   x: ScaleLinear<number, number>;
   full: number;
@@ -33,16 +29,11 @@ export function DayAxis(props: {
   );
 }
 
-/** A way to redraw the calling component. */
 export function useRedraw(): () => void {
   const [, bump] = useReducer((n: number) => n + 1, 0);
   return useCallback(() => bump(), []);
 }
 
-/**
- * The "Working days only" choice of the day-based charts (burndown, cumulative flow): the image's
- * from `headless`, else the view's, followed as it changes (the charts showing it share it).
- */
 export function useWorkingOnly(ctx: PaceContext): boolean {
   const redraw = useRedraw();
   const prefs = ctx.prefs;
@@ -50,7 +41,6 @@ export function useWorkingOnly(ctx: PaceContext): boolean {
   return ctx.headless?.workingOnly ?? prefs?.workingOnly ?? false;
 }
 
-/** The chart header's day controls: the switch when it changes something, a note without a team calendar. */
 export function DaysControls(props: {
   ctx: PaceContext;
   calendar: TeamCalendar | null;
