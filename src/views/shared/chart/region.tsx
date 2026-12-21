@@ -14,15 +14,31 @@
  * accessible (focusable marks, `aria-label`s, the table fallback). Each chart file draws through
  * these helpers, never with its own scales or colours.
  */
-import { h } from '../dom';
+import { Body1Strong } from '@fluentui/react-components';
+import type { ReactNode } from 'react';
 
 /**
- * A titled, labelled region for one chart: `region` (a `section` named by its heading) and
- * `host`, the empty element the chart draws into. `id` must be unique in the page.
+ * A titled, labelled region for one chart: a `section` named by its heading, around the chart
+ * (`children`, in a host with class `hostClass`). `id` must be unique in the page.
  */
-export function chartRegion(id: string, title: string): { region: HTMLElement; host: HTMLElement } {
-  const heading = h('h4', { class: 'chart-title', id: `${id}-title` }, title);
-  const host = h('div', { class: 'chart-host' });
-  const region = h('section', { class: 'chart-region', id, 'aria-labelledby': heading.id }, heading, host);
-  return { region, host };
+export function ChartRegion(props: {
+  id: string;
+  title: string;
+  className?: string;
+  hostClass?: string;
+  children: ReactNode;
+}) {
+  const titleId = `${props.id}-title`;
+  return (
+    <section
+      className={props.className ? `chart-region ${props.className}` : 'chart-region'}
+      id={props.id}
+      aria-labelledby={titleId}
+    >
+      <Body1Strong as="h4" className="chart-title" id={titleId}>
+        {props.title}
+      </Body1Strong>
+      <div className={props.hostClass ? `chart-host ${props.hostClass}` : 'chart-host'}>{props.children}</div>
+    </section>
+  );
 }

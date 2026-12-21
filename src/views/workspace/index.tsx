@@ -60,8 +60,7 @@ import {
 import { levelOptions, loadCollapsed, saveCollapsed, type LevelPrefs } from '../../state/mapPrefs';
 import { createProjectMemory, type ProjectMemory } from '../../state/projectPrefs';
 import '../../styles/workspace.css';
-import type { ContentView, ContentViewProps, ViewActions, ViewContext } from '../contract';
-import { LegacyContent } from '../app/bridge';
+import type { ContentViewProps, ViewActions, ViewContext } from '../contract';
 import { isDialogOpen } from '../app/dialogs';
 import { mapOptionsFor, viewContext } from '../context';
 import { AttentionView } from '../attention';
@@ -72,7 +71,7 @@ import { renderPanel } from '../panel';
 import { RoadmapView } from '../roadmap';
 import { LanesView } from '../roadmap/lanesView';
 import { RollupView } from '../rollup';
-import { renderSprint } from '../sprint';
+import { SprintView } from '../sprint';
 import { TableView } from '../table';
 import { WavesView } from '../waves';
 import { renamedProjects, type ProjectMemoryStore } from './memory';
@@ -394,30 +393,11 @@ export function Workspace({
     return () => document.removeEventListener('keydown', onKey);
   }, [deselect, actions]);
 
-  // Transition only: the views not converted to React yet, drawn by `renderX(host, ...)`.
-  const recallRef = useRef(recall);
-  recallRef.current = recall;
-  const legacy = useCallback(
-    (host: HTMLElement): ContentView => {
-      if (view !== 'sprint') throw new Error(`${view} is drawn by React`);
-      return renderSprint(host, built.ctx, actions, recallRef.current());
-    },
-    [view, built, actions],
-  );
-
   /** The content view of `view`. */
   function content(b: typeof built): ReactNode {
     const props: ContentViewProps = { ctx: b.ctx, actions, visible, selected: selBox };
     const full: ContentViewProps = { ...props, ctx: b.fullCtx };
     switch (view) {
-      case 'table':
-        return <TableView {...props} />;
-      case 'rollup':
-        return <RollupView {...props} />;
-      case 'attention':
-        return <AttentionView {...props} />;
-      case 'blockers':
-        return <BlockersView {...full} />;
       case 'overview':
         return (
           <OverviewView
@@ -426,15 +406,23 @@ export function Workspace({
             workingOnly={recall().pace?.workingOnly ?? false}
           />
         );
-      case 'map':
-        return <MapView {...props} state={mapState} />;
-      case 'waves':
-        return <WavesView {...props} />;
+      case 'rollup':
+        return <RollupView {...props} />;
       case 'roadmap':
         // Several teams fetched: one lane per team (#153).
         return b.fullCtx.lanes ? <LanesView {...full} input={b.fullCtx.lanes} /> : <RoadmapView {...full} />;
-      default:
-        return <LegacyContent render={legacy} visible={visible} selected={selBox} />;
+      case 'waves':
+        return <WavesView {...props} />;
+      case 'map':
+        return <MapView {...props} state={mapState} />;
+      case 'table':
+        return <TableView {...props} />;
+      case 'blockers':
+        return <BlockersView {...full} />;
+      case 'attention':
+        return <AttentionView {...props} />;
+      case 'sprint':
+        return <SprintView {...props} memory={recall()} />;
     }
   }
 

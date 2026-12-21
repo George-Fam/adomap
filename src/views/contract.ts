@@ -72,16 +72,6 @@ export interface ViewActions {
   remember?: (patch: SprintViewState) => void;
 }
 
-/** A rendered content view. Filtering and selection must not rebuild the DOM. */
-export interface ContentView {
-  /** Show only the cards for which `visible(id)` is true; update any "n of m" count the view owns. */
-  setFilter(visible: (id: number) => boolean): void;
-  /** Mark the selected card (null for none) and scroll it into view if hidden off-screen. */
-  setSelected(id: number | null): void;
-  /** Remove listeners and observers. The container is emptied by the next render. */
-  destroy(): void;
-}
-
 /**
  * Sprint-only state the active project remembers (#58), handed to the Sprint view when it renders.
  * An absent part takes the view's default; a sprint that no longer exists is ignored.
