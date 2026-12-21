@@ -1,8 +1,10 @@
-//! Kerberos only (SPNEGO via MIT krb5); NTLM-only servers are not answered, and this path is not yet verified against a real realm.
+//! Kerberos only (SPNEGO by default, or the krb5 mechanism directly when an SPN override is set); NTLM-only servers are not answered. Verified against a test Active Directory realm and IIS (Azure DevOps Server).
 
 use libgssapi::context::{ClientCtx, CtxFlags, SecurityContext};
 use libgssapi::name::Name;
-use libgssapi::oid::{GSS_MECH_SPNEGO, GSS_NT_HOSTBASED_SERVICE};
+use libgssapi::oid::{
+    GSS_MECH_KRB5, GSS_MECH_SPNEGO, GSS_NT_HOSTBASED_SERVICE, GSS_NT_KRB5_PRINCIPAL,
+};
 
 use crate::domain::error::{AppError, ErrorCode};
 
@@ -23,20 +25,36 @@ fn failed(err: libgssapi::error::Error) -> AppError {
     )
 }
 
-pub fn start(scheme: Scheme, host: &str) -> Result<Option<Box<dyn AuthContext>>, AppError> {
+pub fn start(
+    scheme: Scheme,
+    host: &str,
+    spn: Option<&str>,
+) -> Result<Option<Box<dyn AuthContext>>, AppError> {
     if scheme != Scheme::Negotiate {
         return Ok(None);
     }
-    let target = Name::new(
-        format!("HTTP@{host}").as_bytes(),
-        Some(GSS_NT_HOSTBASED_SERVICE),
-    )
-    .map_err(failed)?;
+    // An explicit SPN uses the krb5 principal type to skip DNS canonicalization and the krb5
+    // mechanism directly (no SPNEGO) so GSSAPI cannot fall back to another mechanism such as
+    // gss-ntlmssp. Without an override, a host-based name lets MIT Kerberos resolve the host
+    // per krb5.conf over SPNEGO.
+    let (target, mech) = match spn {
+        Some(spn) => (
+            Name::new(spn.as_bytes(), Some(GSS_NT_KRB5_PRINCIPAL)),
+            GSS_MECH_KRB5,
+        ),
+        None => (
+            Name::new(
+                format!("HTTP@{host}").as_bytes(),
+                Some(GSS_NT_HOSTBASED_SERVICE),
+            ),
+            GSS_MECH_SPNEGO,
+        ),
+    };
     let ctx = ClientCtx::new(
         None,
-        target,
+        target.map_err(failed)?,
         CtxFlags::GSS_C_MUTUAL_FLAG,
-        Some(GSS_MECH_SPNEGO),
+        Some(mech),
     );
     Ok(Some(Box::new(GssContext { ctx })))
 }
@@ -81,7 +99,9 @@ mod tests {
     // test runner.
     #[test]
     fn no_ticket_is_an_auth_error_and_ntlm_is_not_answered() {
-        assert!(start(Scheme::Ntlm, "tfs.example.com").unwrap().is_none());
+        assert!(start(Scheme::Ntlm, "tfs.example.com", None)
+            .unwrap()
+            .is_none());
         if std::env::var_os(CHILD).is_none() {
             let dir = tempfile::tempdir().unwrap();
             let cache = format!("FILE:{}", dir.path().join("none").display());
@@ -98,16 +118,18 @@ mod tests {
             assert!(stdout.contains("1 passed"), "{stdout}");
             return;
         }
-        let mut ctx = start(Scheme::Negotiate, "tfs.example.com")
-            .unwrap()
-            .unwrap();
-        let err = ctx.step(None, None).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Auth);
-        assert!(
-            err.message.starts_with("Kerberos sign-in failed"),
-            "{}",
-            err.message
-        );
-        assert!(!ctx.is_complete());
+        for spn in [None, Some("HTTP/tfs01.example.com")] {
+            let mut ctx = start(Scheme::Negotiate, "tfs.example.com", spn)
+                .unwrap()
+                .unwrap();
+            let err = ctx.step(None, None).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Auth);
+            assert!(
+                err.message.starts_with("Kerberos sign-in failed"),
+                "{}",
+                err.message
+            );
+            assert!(!ctx.is_complete());
+        }
     }
 }

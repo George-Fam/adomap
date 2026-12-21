@@ -5,6 +5,7 @@ use base64::Engine;
 
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::secret::Secret;
+use crate::domain::settings::check_kerberos_spn_host;
 use crate::services::ports::{AuthExchange, Authenticator};
 
 use super::channel_binding::tls_server_end_point;
@@ -34,10 +35,12 @@ pub trait AuthContext: Send {
     fn mutual_auth(&self) -> bool;
 }
 
-pub type Start = fn(Scheme, &str) -> Result<Option<Box<dyn AuthContext>>, AppError>;
+/// Platform auth context constructor; the third argument is the optional Kerberos SPN override.
+pub type Start = fn(Scheme, &str, Option<&str>) -> Result<Option<Box<dyn AuthContext>>, AppError>;
 
 pub struct NegotiateAuthenticator {
     start: Start,
+    spn: Option<String>,
 }
 
 #[cfg(target_os = "linux")]
@@ -48,24 +51,31 @@ const PLATFORM: Option<Start> = Some(super::sspi::start);
 const PLATFORM: Option<Start> = None;
 
 impl NegotiateAuthenticator {
-    pub fn new() -> Result<Self, AppError> {
-        PLATFORM.map(Self::with_start).ok_or_else(|| {
-            AppError::new(
+    pub fn new(spn: Option<String>) -> Result<Self, AppError> {
+        PLATFORM
+            .map(|start| Self::with_start(start, spn))
+            .ok_or_else(|| {
+                AppError::new(
                 ErrorCode::NotImplemented,
                 "Windows sign-in is not supported on this platform. Use a personal access token.",
             )
-        })
+            })
     }
 
-    pub fn with_start(start: Start) -> Self {
-        NegotiateAuthenticator { start }
+    pub fn with_start(start: Start, spn: Option<String>) -> Self {
+        NegotiateAuthenticator { start, spn }
     }
 }
 
 impl Authenticator for NegotiateAuthenticator {
     fn begin(&self, host: &str) -> Result<Box<dyn AuthExchange>, AppError> {
+        if let Some(spn) = &self.spn {
+            // Re-check against the host the transport actually connects to, in case it differs from settings.
+            check_kerberos_spn_host(spn, host)?;
+        }
         Ok(Box::new(NegotiateExchange {
             host: host.to_string(),
+            spn: self.spn.clone(),
             start: self.start,
             binding: None,
             active: None,
@@ -75,6 +85,7 @@ impl Authenticator for NegotiateAuthenticator {
 
 struct NegotiateExchange {
     host: String,
+    spn: Option<String>,
     start: Start,
     binding: Option<Vec<u8>>,
     active: Option<(Scheme, Box<dyn AuthContext>)>,
@@ -137,8 +148,17 @@ impl AuthExchange for NegotiateExchange {
                 } else {
                     return Ok(None);
                 };
+                if scheme == Scheme::Ntlm && self.spn.is_some() {
+                    return Err(AppError::new(
+                        ErrorCode::Auth,
+                        "The server offers only NTLM, which cannot be used with a Kerberos SPN \
+                         override. Clear the Kerberos SPN in Settings, or ask the server \
+                         administrator to enable Negotiate (Kerberos).",
+                    ));
+                }
                 // First challenge carries no token; start context without input.
-                let Some(mut context) = (self.start)(scheme, &self.host)? else {
+                let Some(mut context) = (self.start)(scheme, &self.host, self.spn.as_deref())?
+                else {
                     return Err(AppError::new(
                         ErrorCode::Auth,
                         "The server offers only NTLM for Windows sign-in, which this platform \
@@ -258,8 +278,13 @@ mod tests {
         }
     }
 
-    fn fake_start(scheme: Scheme, host: &str) -> Result<Option<Box<dyn AuthContext>>, AppError> {
+    fn fake_start(
+        scheme: Scheme,
+        host: &str,
+        spn: Option<&str>,
+    ) -> Result<Option<Box<dyn AuthContext>>, AppError> {
         assert_eq!(host, "tfs.example.com");
+        assert_eq!(spn, None);
         Ok(Some(Box::new(Fake { scheme, step: 0 })))
     }
 
@@ -268,7 +293,7 @@ mod tests {
     }
 
     fn exchange() -> Box<dyn AuthExchange> {
-        NegotiateAuthenticator::with_start(fake_start)
+        NegotiateAuthenticator::with_start(fake_start, None)
             .begin("tfs.example.com")
             .unwrap()
     }
@@ -278,18 +303,48 @@ mod tests {
         fn kerberos_only(
             scheme: Scheme,
             host: &str,
+            spn: Option<&str>,
         ) -> Result<Option<Box<dyn AuthContext>>, AppError> {
             if scheme == Scheme::Ntlm {
                 return Ok(None);
             }
-            fake_start(scheme, host)
+            fake_start(scheme, host, spn)
         }
-        let mut ex = NegotiateAuthenticator::with_start(kerberos_only)
+        let mut ex = NegotiateAuthenticator::with_start(kerberos_only, None)
             .begin("tfs.example.com")
             .unwrap();
         let err = ex.next(Some("NTLM")).unwrap_err();
         assert_eq!(err.code, ErrorCode::Auth);
         assert!(err.message.contains("offers only NTLM"));
+    }
+
+    #[test]
+    fn spn_override_reaches_negotiate_only() {
+        fn with_spn(
+            scheme: Scheme,
+            host: &str,
+            spn: Option<&str>,
+        ) -> Result<Option<Box<dyn AuthContext>>, AppError> {
+            assert_eq!(scheme, Scheme::Negotiate);
+            assert_eq!(spn, Some("HTTP/tfs01.example.com"));
+            fake_start(scheme, host, None)
+        }
+        let auth =
+            NegotiateAuthenticator::with_start(with_spn, Some("HTTP/tfs01.example.com".into()));
+        for offer in ["Negotiate", "NTLM, Negotiate"] {
+            let mut ex = auth.begin("tfs.example.com").unwrap();
+            assert!(ex.next(Some(offer)).unwrap().is_some(), "{offer}");
+        }
+        let err = auth
+            .begin("tfs.example.com")
+            .unwrap()
+            .next(Some("NTLM"))
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Auth);
+        for other in ["tfs.other.org", "127.0.0.1"] {
+            let err = auth.begin(other).err().unwrap();
+            assert_eq!(err.code, ErrorCode::InvalidInput, "{other}");
+        }
     }
 
     #[test]

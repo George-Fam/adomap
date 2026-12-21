@@ -112,6 +112,7 @@ pub fn from_v1(settings: &[u8], profile: Option<&[u8]>) -> Result<Migrated, AppE
                 api_version: old.api_version,
                 allow_http: old.allow_http,
                 ca_cert_path: old.ca_cert_path,
+                kerberos_spn: None,
             },
             theme: old.theme,
             // 0.3 kept one token per server; with one connection, that entry is its token.
