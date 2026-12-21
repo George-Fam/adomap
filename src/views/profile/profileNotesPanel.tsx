@@ -27,19 +27,16 @@ import {
 import * as edit from './profileEdit';
 import type { Apply } from './profileSections';
 
-/** Most custom text fields a "set by hand" row offers; the field's list has them all. */
 const MAX_ROW_SUGGESTIONS = 4;
 
 export interface GuideProps {
   presets: Profile[] | null;
-  /** "Use the collection default", when offered. */
   keepDefault: ReactNode;
   onDetect(): void;
   onLoadPresets(): void;
   onUsePreset(p: Profile | undefined): void;
 }
 
-/** The "Detect process" / "Load preset" starting step when there is no draft profile. */
 export function Guide({ presets, keepDefault, onDetect, onLoadPresets, onUsePreset }: GuideProps) {
   const [pick, setPick] = useState('0');
   return (
@@ -86,11 +83,6 @@ function flash(el: HTMLElement): void {
   el.addEventListener('animationend', () => el.classList.remove('pn-flash'), { once: true });
 }
 
-/**
- * Scrolls to the part of the editor `t` names, opens the accordion item it is in (`open`, which
- * renders it at once), and marks it for a moment; a field or a checkbox column takes the focus.
- * False when it is not on the page.
- */
 export function jumpToTarget(body: HTMLElement, t: Target, open: (section: Target['section']) => void): boolean {
   open(t.section);
   const section = body.querySelector<HTMLElement>(`[data-section="${t.section}"]`);
@@ -111,9 +103,7 @@ export function jumpToTarget(body: HTMLElement, t: Target, open: (section: Targe
 }
 
 export interface NotesProps {
-  /** The profile the panel reflects: the draft, but a field's keystrokes count on leaving it. */
   p: Profile;
-  /** The draft, which a suggestion picked edits. */
   draft: Profile;
   notes: readonly DetectionNote[];
   closestPreset: string | null;
@@ -121,12 +111,10 @@ export interface NotesProps {
   customText: readonly string[];
   custom: CustomNames;
   apply: Apply;
-  /** Goes to the part of the editor `t` names; false when it is not on the page. */
   jump: (t: Target) => boolean;
-  /** The warnings opened with Review (by index); kept by the dialog across Detect or preset. */
   openNotes: ReadonlySet<number>;
   onOpenNote: (i: number, open: boolean) => void;
-  /** Whether "Detection details" is open; kept by the dialog across detections. */
+  // Kept by the dialog so the open state survives re-detection.
   details: boolean;
   onDetails: (open: boolean) => void;
 }
@@ -149,8 +137,6 @@ function Warning({
   const [missing, setMissing] = useState(false);
   const id = useId();
   const target = reviewTarget(n);
-  // Review goes to the part of the profile the warning is about, and shows all of its text;
-  // when no part can be told, it only shows or hides the text.
   const review = (): void => {
     setOpen(target ? true : !open);
     if (target && !jump(target)) setMissing(true);
@@ -177,7 +163,6 @@ function TodoRow({ r, draft, apply, jump }: { r: UnsetRow } & Pick<NotesProps, '
   const id = useId();
   const key = r.target.field;
   const column = r.target.column;
-  // Offered, never chosen: a click sets the field (or ticks the box), like typing it.
   const fields = key ? (r.suggestions ?? []).slice(0, MAX_ROW_SUGGESTIONS) : [];
   const names = column ? (r.picks ?? []).slice(0, MAX_ROW_SUGGESTIONS) : [];
   return (
@@ -222,10 +207,6 @@ function TodoRow({ r, draft, apply, jump }: { r: UnsetRow } & Pick<NotesProps, '
   );
 }
 
-/**
- * The notes of "Detect process": a summary line, the warnings to check (each with Review), what
- * is left to set by hand (each with Set, gone once set), and the other notes folded.
- */
 export function NotesPanel(props: NotesProps) {
   const { p, merged } = props;
   const sorted = sortNotes(props.notes);

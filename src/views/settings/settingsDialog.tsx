@@ -38,19 +38,12 @@ import { closesOn, openDialog } from './dialog';
 import { TokenField } from './tokenField';
 
 export interface SettingsOptions {
-  /** First launch: the dialog cannot be dismissed without saving. */
   required: boolean;
   onSaved?: () => void;
-  /**
-   * Show the connection and token controls (server URL, collection, project, authentication,
-   * API version, plain HTTP, CA certificate, token). Default true. False in the web extension,
-   * whose host provides the connection: only the theme is shown, and the saved form carries
-   * the current connection values unchanged and an empty token.
-   */
   connection?: boolean;
 }
 
-/** The dialog's fields, except the token, which stays in its input only. */
+// Excludes the token, which must stay in its native input and never enter React state.
 interface Fields {
   server: string;
   collection: string;
@@ -61,11 +54,9 @@ interface Fields {
   ca: string;
   theme: Theme;
   diagnose: boolean;
-  /** An organization URL typed as the server is split into server and collection: this says so. */
   orgNote: string;
 }
 
-/** Services: a personal access token or Entra ID; Server: a token or Windows sign-in. */
 function fitAuth(auth: AuthKind, server: string): AuthKind {
   const services = isServicesHost(server);
   if (services && auth === 'windows') return 'pat';
@@ -73,9 +64,7 @@ function fitAuth(auth: AuthKind, server: string): AuthKind {
   return auth;
 }
 
-/** What the steps of the dialog ask of it. */
 interface DialogHandle {
-  /** False once closed: the steps after an await stop there. */
   isOpen(): boolean;
   close(): void;
 }
@@ -85,7 +74,6 @@ interface Props {
   opts: SettingsOptions;
   dlg: DialogHandle;
   connection: boolean;
-  /** The settings as the dialog opened. */
   cur: Settings;
 }
 
@@ -98,7 +86,6 @@ function ErrorBox({ state }: { state: AppState }) {
   );
 }
 
-/** After adding a project: the profile it uses, or detect / preset / collection default. */
 function AddedStep({
   store,
   opts,
@@ -146,8 +133,7 @@ function AddedStep({
               appearance="primary"
               ref={last}
               onClick={() => {
-                // A known process takes the collection default as its own, so the next project
-                // on it reuses the profile. While the process is unknown there is nothing to record.
+                // Record the collection default for this process so future projects on it reuse the profile.
                 const s = store.get().snapshot?.settings;
                 if (!notice.templateId || !s) return done();
                 const next = withProcessDefault(s, notice.templateId, notice.profileId);
@@ -195,7 +181,6 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
       orgNote: '',
     };
   });
-  /** The fields as last set, read by the handlers right after a change (before the next render). */
   const latest = useRef(fields);
   const set = (patch: Partial<Fields>): void => {
     const next = { ...latest.current, ...patch };
@@ -203,17 +188,14 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
     latest.current = next;
     setFields(next);
   };
-  /** The token stays in its input (never in state) until it is sent, then the input is cleared. */
   const token = useRef<HTMLInputElement>(null);
   const clearToken = (): void => {
     if (token.current) token.current.value = '';
   };
-  /** A save with the form runs: the token field is disabled until it ends (and is emptied). */
   const [saving, setSaving] = useState(false);
   const [added, setAdded] = useState<{ name: string; notice: ProfileNotice } | null>(null);
   const serverEdited = useRef(false);
 
-  /** Splits an organization URL in the server field into server and collection, with a note. */
   function splitOrganization(): void {
     const typed = latest.current.server;
     const org = servicesOrganization(typed);
@@ -225,13 +207,11 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
     });
   }
 
-  /** The form to save: the settings as saved now, with the fields of the dialog. */
   function formBody(): SettingsForm {
     // The settings as saved now, not as the dialog opened: a refresh or detection since may
     // have learnt the project's GUID or process. Only the fields of the form change.
     const base = store.get().snapshot?.settings ?? cur;
     const f = latest.current;
-    // The extension shows no connection fields: they keep their values.
     const edited = connection
       ? withProjectName(
           {
@@ -254,9 +234,6 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
     };
   }
 
-  // Entra ID (desktop): saves the form, then signs in in the system browser. Signed in: the
-  // dialog closes and the next step runs (first launch: the profile), else a profiled project
-  // is fetched.
   function signIn(): void {
     splitOrganization();
     setSaving(true);
@@ -271,14 +248,11 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
     });
   }
 
-  // Entra ID (desktop), the fallback for a directory or a machine where the browser sign-in
-  // fails: saves the form, then a refresh starts the code sign-in, whose steps the banner shows.
   function useCode(): void {
     splitOrganization();
     setSaving(true);
     void store.saveSettings(formBody()).then((ok) => {
       setSaving(false);
-      // Closed while saving: what follows is no longer asked for.
       if (!ok || !dlg.isOpen()) return;
       clearToken();
       dlg.close();
@@ -305,7 +279,6 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
       if (!dlg.isOpen()) return;
       const snapAfter = store.get().snapshot;
       const project = activeProject(snapAfter?.settings);
-      // A project was added: say which profile it uses, or offer a choice for an unknown process.
       const notice = profileNotice(snapAfter);
       if (connection && project && project.id !== before && notice) {
         setAdded({ name: project.name, notice });
@@ -388,7 +361,6 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
                   ))}
                 </Dropdown>
               </Field>
-              {/* Entra ID: no token to type. The sign-in: in the browser, or with a code (the fallback). */}
               {entra &&
                 (signedIn ? (
                   <MessageBar intent="success">
@@ -406,7 +378,6 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
               {signInShown && (
                 <div className="settings-signin">
                   <div className="settings-row">
-                    {/* Signed in, it signs in again (another account): no longer the main action. */}
                     <Button
                       appearance={signedIn ? 'secondary' : 'primary'}
                       disabledFocusable={state.busy}
@@ -490,7 +461,6 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
                   Forget token
                 </Button>
               </div>
-              {/* Diagnose mode (desktop): a redacted trace of every request, in the app data directory. */}
               <div className="settings-row">
                 <Checkbox
                   label="Diagnose mode"
@@ -513,7 +483,6 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
   );
 }
 
-/** The dialog around the form: modal, and not dismissible on first launch. */
 function SettingsDialog(props: Omit<Props, 'dlg'> & { onClose: () => void }) {
   const { opts, onClose } = props;
   const open = useRef(true);
@@ -537,7 +506,6 @@ function SettingsDialog(props: Omit<Props, 'dlg'> & { onClose: () => void }) {
   );
 }
 
-/** Opens the settings dialog. Backend validation errors are shown inside it. */
 export function openSettings(store: Store, opts: SettingsOptions): void {
   const connection = opts.connection ?? true;
   const snap = store.get().snapshot;

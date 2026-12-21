@@ -1,10 +1,7 @@
 import { Field } from '@fluentui/react-components';
 import { useCallback, useLayoutEffect, type RefObject } from 'react';
 
-/**
- * The personal access token field: a native password input read through `inputRef` on save.
- * Not Fluent's `Input`, which keeps its value in React state.
- */
+// Uses a native password input read via ref instead of Fluent Input, which stores values in React state.
 export function TokenField({
   inputRef,
   hint,
@@ -13,9 +10,8 @@ export function TokenField({
 }: {
   inputRef: RefObject<HTMLInputElement | null>;
   hint: string;
-  /** The authentication is a personal access token: otherwise the field is disabled and emptied. */
   pat: boolean;
-  /** A save is running: the field is disabled, so nothing typed then is wiped when it ends. */
+  // Disabled while saving so input typed mid-save is not wiped when the save clears the field.
   saving: boolean;
 }) {
   // Emptied when it goes (Cancel, Escape, the dialog closed while a save runs).
@@ -36,7 +32,6 @@ export function TokenField({
   }, [pat, inputRef]);
   return (
     <Field label="Token" hint={hint}>
-      {/* Uncontrolled: the token is never copied into state nor rendered back. */}
       {(control) => (
         <input
           {...control}

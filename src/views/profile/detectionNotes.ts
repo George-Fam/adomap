@@ -5,46 +5,27 @@ import type { Profile } from '../../api/generated/Profile';
 import { plural } from '../shared/format';
 import { isDeclined, type OptionalField } from './profileEdit';
 
-/**
- * How the Profile dialog sorts the notes of "Detect process": a summary line, what needs a look
- * (warnings), what the profile still leaves empty and the user sets by hand, and the rest as
- * details. Pure: the dialog draws it and jumps to the fields.
- */
-
-/** A part of the profile editor a note or a row leads to. */
 export type Section = 'levels' | 'types' | 'states' | 'links' | 'fields';
 
 export interface Target {
   section: Section;
-  /** An optional field input under Fields. */
   field?: OptionalField;
-  /** A checkbox column of the types or states table. */
   column?: 'blocked' | 'external';
 }
 
-/** Something detection never sets, still empty in the profile being edited. */
 export interface UnsetRow {
   id: string;
   label: string;
   target: Target;
-  /** Reference names to offer for the field (`reasonSuggestions`), never chosen for the user. */
   suggestions?: string[];
-  /** State or type names to offer for the checkbox column (`customNames`), never ticked for the user. */
   picks?: string[];
 }
 
-/** The custom states and types of the project, to offer for the blocked and external columns. */
 export interface CustomNames {
   states: string[];
   types: string[];
 }
 
-/**
- * The states and types of `p` that no preset knows (presets are data: the stock processes), in
- * profile order, without the hidden ones: a custom state such as a "Blocked" one, a custom type
- * standing for outside work. Offered for the blocked states and the dependency types, never
- * chosen. None when the presets could not be read (`presets` empty).
- */
 export function customNames(p: Profile, presets: readonly Profile[]): CustomNames {
   if (presets.length === 0) return { states: [], types: [] };
   const stockTypes = new Set(presets.flatMap((x) => x.types.map((t) => t.name)));
@@ -56,15 +37,14 @@ export function customNames(p: Profile, presets: readonly Profile[]): CustomName
   return { states, types };
 }
 
-/** A note's kind; a note from an older host without one reads as `info`. */
+// Older hosts omit kind.
 export function noteKind(n: DetectionNote): NoteKind {
   return (n.kind as NoteKind | undefined) ?? 'info';
 }
 
-/** A note's targets; a note from an older host without them is about no part. */
+// Older hosts omit targets.
 const noteTargets = (n: DetectionNote): readonly NoteTarget[] => (n.targets as NoteTarget[] | undefined) ?? [];
 
-/** The part of the editor a note target names. */
 export function toTarget(t: NoteTarget): Target {
   switch (t.part) {
     case 'blocked_states':
@@ -78,14 +58,8 @@ export function toTarget(t: NoteTarget): Target {
   }
 }
 
-/** An optional field still empty and not left empty on purpose. */
 const fieldUnset = (p: Profile, key: OptionalField): boolean => p.fields[key] === null && !isDeclined(p, key);
 
-/**
- * The custom text fields of the project (`Detection.custom_text_fields`, decided by the host from
- * the field metadata) to suggest for the blocked reason: in their order, without those the profile
- * already maps to another field.
- */
 export function reasonSuggestions(p: Profile, customText: readonly string[], key: string = 'blocked_reason'): string[] {
   const used = new Set(
     Object.entries(p.fields)
@@ -95,14 +69,7 @@ export function reasonSuggestions(p: Profile, customText: readonly string[], key
   return [...new Set(customText)].filter((r) => !used.has(r));
 }
 
-/**
- * What the profile leaves empty that the user sets by hand: the blocked states, the blocked reason
- * and external owner fields, the dependency types, and the points and priority fields. Each row
- * goes once it is set (a field left empty on purpose counts as set). The blocked reason row offers
- * the project's custom text fields (`customText`, see `reasonSuggestions`); the blocked states and
- * dependency types rows offer the custom states and types (`custom`, see `customNames`). The blocked flag field
- * has no row: most processes have none, and detection sets it when the server has the stock one.
- */
+// blocked_flag has no row: most processes lack one, and detection sets the stock field when present.
 export function unsetRows(
   p: Profile,
   customText: readonly string[] = [],
@@ -145,26 +112,16 @@ export function unsetRows(
   return rows;
 }
 
-/**
- * The part of the editor a warning is about (its first target), or null when it names none: the
- * dialog then only expands the note.
- */
 export function reviewTarget(n: DetectionNote): Target | null {
   const t = noteTargets(n)[0];
   return t ? toTarget(t) : null;
 }
 
-/** The note targets the `unsetRows` stand for. */
 const ROW_TARGET = (t: NoteTarget): boolean =>
   t.part === 'blocked_states' ||
   t.part === 'dependency_types' ||
   (t.part === 'field' && ['blocked_reason', 'external_owner', 'points', 'priority'].includes(t.field));
 
-/**
- * Whether a `not_detected` note is only about the `unsetRows` (blocked states or reason, external
- * owner, dependency types, the points or priority field): those rows stand for it. Any other one
- * (e.g. date fields, dependency link types) goes to the details.
- */
 export function coveredByRows(n: DetectionNote): boolean {
   const targets = noteTargets(n);
   return targets.length > 0 && targets.every(ROW_TARGET);
@@ -172,7 +129,6 @@ export function coveredByRows(n: DetectionNote): boolean {
 
 export interface SortedNotes {
   warnings: DetectionNote[];
-  /** Info notes and `not_detected` notes no row stands for, in their order. */
   details: DetectionNote[];
 }
 
@@ -187,11 +143,6 @@ export function sortNotes(notes: readonly DetectionNote[]): SortedNotes {
   return { warnings, details };
 }
 
-/**
- * "Detected from the server, closest to Agile: 4 levels, 9 types, a points field, 1 dependency
- * link type." From the detected profile and the closest preset's name, in plain words (no
- * reference names).
- */
 export function summaryLine(p: Profile, closestPreset: string | null = null): string {
   const shown = p.types.filter((t) => !p.hidden_types.includes(t.name)).length;
   const types =

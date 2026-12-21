@@ -3,7 +3,6 @@ import type { Profile } from '../../api/generated/Profile';
 import type { StateCategory } from '../../api/generated/StateCategory';
 import { isStr, strings, tidyDeclined, upgradeProfile } from '../../domain/profileUpgrade';
 
-/** Pure profile edits. Each returns a new profile marked as edited. */
 const edited = (p: Profile): Profile => ({ ...p, origin: { kind: 'edited' } });
 
 export function renameLevel(p: Profile, i: number, name: string): Profile {
@@ -26,13 +25,12 @@ export function addLevel(p: Profile): Profile {
   return edited({ ...p, levels: [...p.levels, { name: `Level ${p.levels.length + 1}`, types: [] }] });
 }
 
-/** Only empty levels can be removed, so no type is lost. */
+// Only empty levels can be removed, so no type is lost.
 export function removeLevel(p: Profile, i: number): Profile {
   if (p.levels[i]?.types.length !== 0) return p;
   return edited({ ...p, levels: p.levels.filter((_, k) => k !== i) });
 }
 
-/** Moves a type to level `to` (a type is in at most one level); `null` unassigns it. */
 export function moveType(p: Profile, type: string, to: number | null): Profile {
   const levels = p.levels.map((l, k) => {
     const rest = l.types.filter((t) => t !== type);
@@ -60,7 +58,6 @@ export function setDependencyType(p: Profile, type: string, on: boolean): Profil
   return edited({ ...p, dependency_types: toggle(p.dependency_types, type, on) });
 }
 
-/** Field map entries the user may leave empty (`null`). */
 export type { OptionalField };
 
 export const OPTIONAL_FIELDS: readonly OptionalField[] = [
@@ -78,10 +75,7 @@ export const OPTIONAL_FIELDS: readonly OptionalField[] = [
   'area_path',
 ];
 
-/**
- * Sets an optional field. Left empty, its key joins `declined_fields`, so it is never filled
- * from the server; given a name, its key leaves the list.
- */
+// Clearing a field records it in declined_fields so detection will not fill it from the server.
 export function setField(p: Profile, key: OptionalField, value: string): Profile {
   const v = value.trim();
   return edited({
@@ -91,24 +85,14 @@ export function setField(p: Profile, key: OptionalField, value: string): Profile
   });
 }
 
-/** Whether the user left the optional field `key` empty on purpose. */
 export const isDeclined = (p: Profile, key: OptionalField): boolean => p.declined_fields.includes(key);
 
-/**
- * The area path field a profile without one (a profile from 0.3) can take, from the presets (data):
- * the field of the preset the profile came from, else of the first preset that names one. Null
- * when no preset names one.
- */
 export function presetAreaPathField(p: Profile, presets: readonly Profile[]): string | null {
   const origin = p.origin.kind === 'preset' ? p.origin.id : null;
   const own = presets.find((x) => x.origin.kind === 'preset' && x.origin.id === origin)?.fields.area_path;
   return own || presets.find((x) => x.fields.area_path)?.fields.area_path || null;
 }
 
-/**
- * Whether a project with area path `areaPath` needs an area path field the profile does not name
- * (else the fetch fails with "the profile names no area path field").
- */
 export function needsAreaPathField(p: Profile, areaPath: string): boolean {
   return areaPath.trim() !== '' && !p.fields.area_path;
 }
@@ -142,7 +126,6 @@ export function removeDependencyLink(p: Profile, i: number): Profile {
   return edited({ ...p, links: { ...p.links, dependencies: p.links.dependencies.filter((_, k) => k !== i) } });
 }
 
-/** Sets the category of state `s` of type `t` only. */
 export function setStateCategory(p: Profile, t: number, s: number, category: StateCategory): Profile {
   const types = p.types.map((d, k) =>
     k === t ? { ...d, states: d.states.map((st, j) => (j === s ? { ...st, category } : st)) } : d,
@@ -150,7 +133,6 @@ export function setStateCategory(p: Profile, t: number, s: number, category: Sta
   return edited({ ...p, types });
 }
 
-/** Sets the category of every state with this name, in every type. */
 export function setCategoryByName(p: Profile, name: string, category: StateCategory): Profile {
   const types = p.types.map((d) => ({
     ...d,
@@ -159,13 +141,7 @@ export function setCategoryByName(p: Profile, name: string, category: StateCateg
   return edited({ ...p, types });
 }
 
-/**
- * A preset names the states of the stock process. A server whose process renames or adds some
- * (a state "Completed" where the stock one has "Closed") leaves those unknown, and an unknown
- * state counts as proposed. This adds what the detected profile has and the preset lacks (types
- * on no level, and states of the types both have) with the server's categories, and keeps
- * everything else of the preset.
- */
+// Unknown states count as proposed, so server states missing from the preset are added with their categories.
 export function addServerStates(preset: Profile, detected: Profile): Profile {
   const types = preset.types.map((t) => {
     const d = detected.types.find((x) => x.name === t.name);
@@ -176,7 +152,6 @@ export function addServerStates(preset: Profile, detected: Profile): Profile {
   return { ...preset, types: [...types, ...added] };
 }
 
-/** One row per distinct state name: the types that have it and their categories, in profile order. */
 export interface StateRow {
   name: string;
   uses: Array<{ type: string; t: number; s: number; category: StateCategory }>;
@@ -198,7 +173,6 @@ const CORE_FIELDS = ['id', 'project', 'title', 'item_type', 'state', 'iteration'
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** Throws naming the first bad path, e.g. `types[1].states[0].category`. */
 function validate(o: unknown): asserts o is Profile {
   const bad = (path: string, want: string): never => {
     throw new Error(`Invalid profile: ${path} must be ${want}.`);
@@ -243,17 +217,12 @@ function validate(o: unknown): asserts o is Profile {
   for (const k of CORE_FIELDS) if (!isStr(o.fields[k])) bad(`fields.${k}`, 'a string');
 }
 
-/** A pasted profile, and the WIQL filter of a format-1 profile (null for format 2). */
 export interface ParsedProfile {
   profile: Profile;
-  /** Format 1 kept the project's WIQL filter in the profile; it now belongs to the project. */
+  // Format 1 stored the project's WIQL filter inside the profile.
   wiqlFilter: string | null;
 }
 
-/**
- * Parses pasted JSON (format 2, or format 1 as exported before 0.4); throws an Error with a
- * readable message naming the bad path. The profile is for the current one, so it has no id.
- */
 export function parseProfile(text: string): ParsedProfile {
   let v: unknown;
   try {
@@ -263,7 +232,7 @@ export function parseProfile(text: string): ParsedProfile {
   }
   validate(v);
   const o = v;
-  // Profiles written before the optional fields and lists existed: fill them as the backend does.
+  // Backfill optional fields and lists missing from older profiles to match the backend.
   const fields = { ...(o.fields as Profile['fields']) };
   for (const k of OPTIONAL_FIELDS) {
     const v: unknown = fields[k];
