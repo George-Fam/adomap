@@ -306,6 +306,18 @@ pub async fn list_projects(
 }
 
 #[wasm_bindgen(unchecked_return_type = "string")]
+pub async fn project_info(
+    settings_json: String,
+    project_id: String,
+    #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
+) -> Result<JsValue, JsValue> {
+    run_api(get_token, async |backend, page| {
+        api::project_info(&settings_json, &project_id, backend, page).await
+    })
+    .await
+}
+
+#[wasm_bindgen(unchecked_return_type = "string")]
 pub async fn list_teams(
     settings_json: String,
     project_id: String,

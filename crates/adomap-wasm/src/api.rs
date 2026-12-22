@@ -192,6 +192,21 @@ pub async fn list_projects<B: Backend>(
     .map_err(|e| error_json(&e))
 }
 
+pub async fn project_info<B: Backend>(
+    settings_json: &str,
+    project_id: &str,
+    backend: B,
+    page: PageOrigin<'_>,
+) -> Result<String, String> {
+    async {
+        let target = collection(settings_json)?;
+        let transport = FetchTransport::new(&target, backend, page)?;
+        to_json(&discovery::project_info(&transport, project_id).await?)
+    }
+    .await
+    .map_err(|e| error_json(&e))
+}
+
 pub async fn list_teams<B: Backend>(
     settings_json: &str,
     project_id: &str,

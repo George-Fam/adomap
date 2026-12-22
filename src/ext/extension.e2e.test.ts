@@ -77,6 +77,7 @@ const T1 = '00000000-0000-4000-8000-0000000000a1';
 const T2 = '00000000-0000-4000-8000-0000000000a2';
 const PROJECT_B = '00000000-0000-4000-8000-0000000000e3';
 const PROJECT_OLD = '00000000-0000-4000-8000-0000000000e4';
+const MOCK_PROJECT = '00000000-0000-4000-8000-000000000001';
 const docsIn = (docs: Map<string, ExtDocument>, collection: string): string[] =>
   [...docs.keys()].filter((k) => k.startsWith(`${collection}/`));
 const idOf = new Map(sc.items.map((it, i) => [it.key, i + 1]));
@@ -210,6 +211,17 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     return { sdk: fake.sdk, host: await connectHost(fake.sdk), projectProcess: async () => template };
   }
 
+  // The log comes from the mock's stdout, which may lag the last response: send a marker
+  // request and wait until it is logged, so every earlier request is in the log too.
+  async function logged(): Promise<string[]> {
+    const seen = requests.length;
+    await fetch(`${baseUrl}${MARKER}`).then((r) => r.arrayBuffer());
+    for (let i = 0; i < 100 && !requests.includes(`GET ${MARKER}`, seen); i++)
+      await new Promise((r) => setTimeout(r, 20));
+    expect(requests.at(-1)).toBe(`GET ${MARKER}`);
+    return requests.filter((r) => !r.includes(MARKER));
+  }
+
   it('detects, saves (validated), refreshes, and sends only allowed requests', async () => {
     const fake = fakeSdk({
       project: { id: '00000000-0000-4000-8000-0000000000e2', name: sc.project },
@@ -334,17 +346,11 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     expect((await createExtClient(oldDeps).getState()).profile?.id).toBe(movedId);
     expect(docsIn(fake.data.docs, PROFILES_COLLECTION)).toHaveLength(count);
 
-    // The log comes from the mock's stdout, which may lag the last response: send a marker
-    // request and wait until it is logged, so every earlier request is in the log too.
-    await fetch(`${baseUrl}${MARKER}`).then((r) => r.arrayBuffer());
-    for (let i = 0; i < 100 && !requests.includes(`GET ${MARKER}`); i++) await new Promise((r) => setTimeout(r, 20));
-    expect(requests.at(-1)).toBe(`GET ${MARKER}`);
-    const sent = requests.slice(0, -1);
+    const sent = await logged();
 
     const projectRoot = `/${encodeURIComponent(sc.collection)}/${encodeURIComponent(sc.project)}/_apis/wit/`;
     const allowedPosts = [`${projectRoot}wiql`, `${projectRoot}workitemsbatch`];
     expect(sent.length).toBeGreaterThan(0);
-    expect(sent.every((r) => !r.includes(MARKER))).toBe(true);
     for (const r of sent) {
       const [method = '', target = ''] = r.split(' ');
       const path = target.split('?')[0];
@@ -352,4 +358,26 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     }
     expect(sent.some((r) => r.startsWith('POST '))).toBe(true);
   }, 60_000);
+
+  it('reads only its own project to learn the process', async () => {
+    const fake = fakeSdk({
+      project: { id: MOCK_PROJECT, name: sc.project },
+      services: {
+        [SERVICE.location]: { getResourceAreaLocation: async () => `${baseUrl}/${encodeURIComponent(sc.collection)}` },
+      },
+    });
+    const before = (await logged()).length;
+    const client = createExtClient({
+      sdk: fake.sdk,
+      bridge,
+      host: await connectHost(fake.sdk),
+      themeStorage: null,
+      pageProtocol: 'http:',
+    });
+    const state = await client.getState();
+    expect(state.settings?.projects[0]?.process_template_id).not.toBe('');
+    const sent = (await logged()).slice(before);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(`/_apis/projects/${MOCK_PROJECT}?`);
+  });
 });
