@@ -6,6 +6,7 @@ import type { Snapshot } from '../api/generated/Snapshot';
 import { redact } from './safety';
 
 export type GetToken = () => Promise<string>;
+export type SnapshotParts = 'all' | 'burndown' | 'cards';
 
 // Bridge rejects with JSON AppError; asks for the token via get_token per request and never retains it.
 export interface WasmBridge {
@@ -14,7 +15,12 @@ export interface WasmBridge {
   read_stored_profile(profile_json: string): string;
   check_history_request(request_json: string): void;
   detect_profile(settings_json: string, get_token: GetToken): Promise<string>;
-  fetch_snapshot(settings_json: string, profile_json: string, get_token: GetToken): Promise<string>;
+  fetch_snapshot(
+    settings_json: string,
+    profile_json: string,
+    parts: SnapshotParts,
+    get_token: GetToken,
+  ): Promise<string>;
   fetch_history(
     settings_json: string,
     profile_json: string,

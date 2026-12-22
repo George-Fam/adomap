@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { SnapshotParts } from '../bridge';
 import { createExtClient } from '../extClient';
 import {
   LEGACY_COLLECTION,
@@ -14,7 +15,10 @@ import { createSharedLock, memoryLockStore } from './lock';
 
 const NOW_MS = 1_800_000_000_000;
 
-function frame(shared: { cache: ReturnType<typeof memoryCacheStorage>; store: ReturnType<typeof memoryLockStore> }) {
+function frame(
+  shared: { cache: ReturnType<typeof memoryCacheStorage>; store: ReturnType<typeof memoryLockStore> },
+  parts?: SnapshotParts,
+) {
   const fake = fakeSdk();
   const { bridge, seen } = fakeBridge();
   let now = NOW_MS;
@@ -29,6 +33,7 @@ function frame(shared: { cache: ReturnType<typeof memoryCacheStorage>; store: Re
       cache: shared.cache,
       readOnly: true,
       team: 'Team A',
+      parts,
     });
   const lock = createSharedLock({ locks: null, store: shared.store, channel: null, pollMs: 1 });
   return {
@@ -91,6 +96,16 @@ describe('widget data', () => {
     const out = await Promise.all(frames.map((f) => f.load()));
     expect(out.map((d) => d.kind)).toEqual(['ready', 'ready', 'ready']);
     expect(frames.reduce((n, f) => n + f.seen.profiles.length, 0)).toBe(1);
+  });
+
+  it('never keeps a partial snapshot, which the hub would read', async () => {
+    const s = shared();
+    const f = frame(s, 'cards');
+    f.saveProfile();
+    await f.load();
+    await f.load();
+    expect(f.seen.parts).toEqual(['cards', 'cards']);
+    expect(s.cache.entries.size).toBe(0);
   });
 
   it('uses a legacy profile as it is, without moving it', async () => {

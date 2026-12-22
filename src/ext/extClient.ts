@@ -15,7 +15,15 @@ import type { TeamInfo } from '../api/generated/TeamInfo';
 import type { SettingsForm } from '../api/generated/SettingsForm';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { Theme } from '../api/generated/Theme';
-import { bridgeError, isSnapshot, parseBridgeJson, readStoredProfile, type GetToken, type WasmBridge } from './bridge';
+import {
+  bridgeError,
+  isSnapshot,
+  parseBridgeJson,
+  readStoredProfile,
+  type GetToken,
+  type SnapshotParts,
+  type WasmBridge,
+} from './bridge';
 import {
   createProfileStore,
   DATA_TIMEOUT_MS,
@@ -78,6 +86,8 @@ export interface ExtClientDeps {
   // Reused across widget redraws, which construct a fresh client each time.
   fieldLookup?: FieldLookup;
   team?: string;
+  // A partial snapshot is never cached because the hub reads the same cache and needs the whole one.
+  parts?: SnapshotParts;
 }
 
 export interface ExtClient extends Client {
@@ -192,7 +202,9 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       return null;
     }
   })();
-  const cache: SnapshotCache | null = cacheStorage ? createSnapshotCache(cacheStorage, now, isSnapshot) : null;
+  const parts = deps.parts ?? 'all';
+  const cache: SnapshotCache | null =
+    cacheStorage && parts === 'all' ? createSnapshotCache(cacheStorage, now, isSnapshot) : null;
   const historyCache = cacheStorage ? createHistoryCache(cacheStorage, now) : null;
   const account = accountPrefix(host.userId);
   if (cacheStorage && account) void dropUnownedEntries(cacheStorage);
@@ -406,7 +418,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       if (!profile) throw appError('no_profile', 'No process profile yet.');
       const s = JSON.stringify(settings());
       const p = JSON.stringify(profile);
-      const snap = await bridgeCall<Snapshot>(() => bridge.fetch_snapshot(s, p, getToken), 'snapshot');
+      const snap = await bridgeCall<Snapshot>(() => bridge.fetch_snapshot(s, p, parts, getToken), 'snapshot');
       data = snap;
       fetchedAt = Math.floor(now() / 1000);
       cached = false;
