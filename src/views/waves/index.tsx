@@ -20,6 +20,7 @@ import {
   ZoomOutRegular,
 } from '@fluentui/react-icons';
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { historicalOrder } from '../../domain/mapModel';
 import { isDone } from '../../domain/workspace';
 import { loadWavePrefs, saveWavePrefs, type WavePrefs } from '../../state/mapPrefs';
 import '../../styles/waves.css';
@@ -71,7 +72,7 @@ export function WavesView(props: ContentViewProps) {
     return (
       <EmptyState text="No dependencies between the cards shown, so there are no waves. Check the link types in Profile → Dependency types." />
     );
-  return <Waves {...props} waves={waves} />;
+  return <Waves {...props} openWaves={waves} />;
 }
 
 function Waves({
@@ -79,9 +80,9 @@ function Waves({
   actions,
   visible,
   selected: sel,
-  waves,
+  openWaves,
 }: ContentViewProps & {
-  waves: Map<number, number>;
+  openWaves: Map<number, number>;
 }) {
   const { model, profile } = ctx;
   const fixed = useMemo(() => {
@@ -91,17 +92,20 @@ function Waves({
       lanesIn,
       allCards,
       linked: linkedIds(model.edges),
-      cycleIds: new Set(model.cycles.flat()),
       doneIds: new Set(allCards.filter(isDone).map((c) => c.id)),
       itemsById: new Map(allCards.map((c) => [c.id, c])),
     };
   }, [model]);
-  const { lanesIn, allCards, linked, cycleIds, doneIds, itemsById } = fixed;
+  const { lanesIn, allCards, linked, doneIds, itemsById } = fixed;
   const edges = model.edges;
   const total = allCards.length;
 
   const [showUnlinked, setShowUnlinked] = useState(() => showUnlinkedPref ?? edges.length === 0);
   const [showDone, setShowDone] = useState(showDonePref);
+  const { waves, cycleIds } = useMemo(() => {
+    const order = showDone ? historicalOrder(model) : { waves: openWaves, cycles: model.cycles };
+    return { waves: order.waves, cycleIds: new Set(order.cycles.flat()) };
+  }, [model, openWaves, showDone]);
   const [allArrows, setAllArrows] = useState(allArrowsPref);
   const [scale, setScale] = useState(scalePref);
   const [wavePrefs, setWavePrefs] = useState<WavePrefs>(loadWavePrefs);
@@ -130,11 +134,12 @@ function Waves({
         edges,
         items: itemsById,
         isDone,
+        history: showDone,
         // Hidden unlinked cards are out of the plan: they take no capacity.
         counts: (id) => showUnlinked || linked.has(id),
         cap: { unit: wavePrefs.capUnit, limit: wavePrefs.capLimit },
       }),
-    [waves, edges, itemsById, linked, showUnlinked, wavePrefs],
+    [waves, edges, itemsById, linked, showDone, showUnlinked, wavePrefs],
   );
   const l = useMemo(
     () =>
@@ -445,7 +450,11 @@ function Waves({
         {doneIds.size > 0 && (
           <Tooltip
             relationship="description"
-            content="Completed and removed cards. Hiding them does not change readiness: a card is ready when no predecessor is open."
+            content={
+              'Completed and removed cards. When hidden, waves count open work only. ' +
+              'Showing them numbers waves by the whole dependency chain, including finished work. ' +
+              'Either way, readiness does not change: a card is ready when no predecessor is open.'
+            }
           >
             <ToolbarToggleButton name="show" value="done" appearance="subtle" icon={<CheckmarkCircleRegular />}>
               {`Done cards: ${showDone ? 'shown' : 'hidden'} (${doneIds.size})`}
