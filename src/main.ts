@@ -18,4 +18,5 @@ if (root) {
   mountApp(root, shell);
   void start(shell);
   autoRefresh(store, AUTO_REFRESH_MS);
+  window.addEventListener('focus', () => void store.recheck());
 }

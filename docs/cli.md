@@ -18,10 +18,10 @@ Signed Windows builds sign `adomap-cli.exe` too. To build from source, see [CONT
 
 `adomap-cli` reads the desktop app's data directory (`io.github.adomap` under `$XDG_DATA_HOME` or `~/.local/share` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows) and OS keyring.
 
-- Never modifies the app's files or cache, so it is safe to run while the app is open.
+- `snapshot`, `export`, and `history` never modify the app's files or cache, so they are safe to run while the app is open.
 - `snapshot` without `--refresh` reads local files only (no keyring, no network).
 - With `--refresh` or `history`, it sends read-only requests through the same allowlist as the app; fetched data is printed, not cached.
-- Only `login` and `logout` modify the OS keyring.
+- Only `login` and `logout` modify local state: they update the OS keyring and clear the app's saved work item data (requiring a writable data folder).
 
 ### Shared profiles from the web extension
 
@@ -64,6 +64,7 @@ One JSON object on stdout (shortened here):
   "overlay": { "wiql_filter": "", "area_path": "", "hidden_types": [], "hidden_states": [] },
   "fetched_at": 1797647780,
   "refreshed": true,
+  "sign_in": 1,
   "snapshot": { "items": [], "dependencies": [], "iterations": [], "warnings": [], "calendar": null }
 }
 ```
@@ -72,6 +73,7 @@ One JSON object on stdout (shortened here):
 - `profile`, `overlay`, `profile_source`, and `snapshot` match the generated TypeScript types in `src/api/generated/`.
 - `overlay` is already applied to `snapshot`.
 - `fetched_at`: Unix seconds of the fetch. `refreshed`: whether this run fetched fresh data.
+- `sign_in`: number that changes at each sign-in, so readers can drop data from an earlier sign-in.
 
 ## `adomap-cli export`
 
@@ -106,6 +108,7 @@ adomap-cli logout [--server <url> --collection <name> [--ca-file <pem>]]
 - **Personal access token**: `login` reads a token from stdin (never an argument or environment variable; input is not echoed in a terminal), checks it with one read-only request, and saves it in the OS keyring under the same entry the desktop app uses. If terminal echo does not return after interruption, run `stty sane`.
 - **Microsoft Entra ID (`--entra`, Services only)**: uses the device-code flow for a work or school account (personal Microsoft accounts are not supported; some organizations block device code). `login --entra` prints a URL and code to enter in any browser, waits for sign-in, checks it with one read-only request, and saves the refresh token in the OS keyring (`entra:` prefix). The only identity requests go to `https://login.microsoftonline.com/organizations`. Without `--server`, a desktop connection already set to Entra ID uses this flow automatically.
 - **Logout**: `logout` deletes the connection's PAT and Entra ID sign-in from the OS keyring (including any unmigrated 0.3 token).
+- Both `login` and `logout` clear the app's saved work item data and need a writable data folder.
 
 ```sh
 # Linux, macOS: type the token (not echoed) or pipe it
@@ -133,7 +136,7 @@ adomap-cli snapshot --server https://tfs.example.com/tfs --collection DefaultCol
 
 ## Errors
 
-Errors print one line on stderr with exit code 1 (usage errors exit with code 2). Output never includes a token, `Authorization` header, or URL with credentials.
+Errors print on stderr with exit code 1 (usage errors exit with code 2). Output never includes a token, `Authorization` header, or URL with credentials.
 
 ```text
 adomap-cli: error [no_token]: No access token saved for this server. Save one in the adomap app (Settings), or run adomap-cli login (login --entra for an Entra ID sign-in).
@@ -144,7 +147,7 @@ adomap-cli: error [no_token]: No access token saved for this server. Save one in
 | `invalid_input`: no adomap settings | Open the app once and choose a project, or pass `--server` and `--collection`. |
 | `storage`: settings could not be read | Open the app once to migrate older settings, or re-enter damaged settings in the app. |
 | `not_found`: no tracked project / no team | Pick a name or ID from the list in the error message. |
-| `not_found`: no cached data | Run with `--refresh`, or refresh the project in the app. |
+| `not_found`: no cached data | Run with `--refresh`, or refresh the project in the app. Also prints `adomap-cli: sign_in <n>` on stderr. |
 | `no_profile` | Detect a process or load a preset in the app, or save a shared profile in the web extension and run with `--refresh`. |
 | `no_token`, `auth` | Save a valid token in **Settings**, or run `adomap-cli login` (or `login --entra`). |
 | `forbidden` or `auth` on shared profiles | Add the **Extension Data (Read)** scope to your token. |

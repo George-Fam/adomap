@@ -88,9 +88,10 @@ enum Sub {
     /// Save a token (read from stdin) or an Entra ID sign-in in the keyring
     ///
     /// Read a personal access token from stdin, check it with one read-only request, and save
-    /// it in the system keyring (the only thing adomap-cli writes). Token scopes: Work Items
-    /// (Read); also Extension Data (Read) to use the profiles the web extension shares (always
-    /// needed with --server).
+    /// it in the system keyring. Also clears adomap's saved work item data and writes
+    /// cache/sign-in.json (a number, nothing from the token). Token scopes: Work Items (Read);
+    /// also Extension Data (Read) to use the profiles the web extension shares (always needed
+    /// with --server).
     ///
     /// With --entra (Azure DevOps Services only): sign in with Microsoft Entra ID instead.
     /// adomap-cli shows a web address and a code to enter there in any browser, waits for the
@@ -99,6 +100,9 @@ enum Sub {
     /// too when set to Entra ID.
     Login(LoginOpts),
     /// Delete the connection's token and Entra ID sign-in from the keyring
+    ///
+    /// Also clears adomap's saved work item data and writes cache/sign-in.json (a number,
+    /// nothing from the token).
     Logout(ConnectionOpts),
 }
 

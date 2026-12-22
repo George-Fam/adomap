@@ -141,6 +141,19 @@ describe('store', () => {
     expect(s.get().snapshot?.data).toBeNull();
   });
 
+  it('recheck drops data the host no longer has, and keeps it otherwise', async () => {
+    vi.mocked(api.getState)
+      .mockResolvedValueOnce(snap({ data }))
+      .mockResolvedValueOnce(snap({ data }))
+      .mockResolvedValue(snap());
+    const s = createStore(api);
+    await s.load();
+    await s.recheck();
+    expect(s.get().snapshot?.data).toBe(data);
+    await s.recheck();
+    expect(s.get().snapshot?.data).toBeNull();
+  });
+
   it('takes the host state when a request completed the Entra sign-in or a sign-in change failed', async () => {
     const settings = { ...DEFAULT_SETTINGS, connection: { ...DEFAULT_SETTINGS.connection, auth: 'entra' as const } };
     vi.mocked(api.getState)
