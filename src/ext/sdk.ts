@@ -9,7 +9,8 @@ export interface ExtSdk {
   notifyLoadSucceeded(): Promise<void>;
   notifyLoadFailed(e: Error | string): Promise<void>;
   getWebContext(): { project?: { id: string; name: string } | null };
-  getUser(): { name: string; displayName: string };
+  // Optional because it is unverified whether Azure DevOps Server always returns a stable user id.
+  getUser(): { id?: string; name: string; displayName: string };
   getExtensionContext(): { id: string };
   getService<T>(contributionId: string): Promise<T>;
   getAccessToken(): Promise<string>;
@@ -73,6 +74,8 @@ export interface HostContext {
   projectName: string;
   collectionUrl: string;
   userName: string;
+  // Empty when the host provides no user id.
+  userId: string;
   extensionId: string;
 }
 
@@ -94,6 +97,7 @@ export async function connectHost(sdk: ExtSdk, beforeLoaded?: () => void): Promi
       projectName: project.name,
       collectionUrl: collectionUrl.endsWith('/') ? collectionUrl : `${collectionUrl}/`,
       userName: user.displayName || user.name,
+      userId: typeof user.id === 'string' ? user.id.trim().toLowerCase() : '',
       extensionId: sdk.getExtensionContext().id,
     };
     beforeLoaded?.();

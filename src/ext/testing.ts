@@ -8,11 +8,14 @@ import { SERVICE, type ExtDocument, type ExtSdk, type HostContext, type IExtensi
 export const TOKEN = 'synthetic-token-0000-not-real';
 export const PROJECT_ID = '00000000-0000-4000-8000-000000000001';
 
+export const USER_ID = '00000000-0000-4000-8000-0000000000aa';
+
 export const HOST: HostContext = {
   projectId: PROJECT_ID,
   projectName: 'Demo Project',
   collectionUrl: 'https://tfs.example.com/tfs/Default%20Collection/',
   userName: 'Test User',
+  userId: USER_ID,
   extensionId: 'example-publisher.adomap',
 };
 
@@ -169,7 +172,7 @@ export function fakeSdk(opts: FakeSdkOptions = {}) {
       calls.push('getWebContext');
       return { project };
     },
-    getUser: () => ({ name: 'test.user', displayName: 'Test User' }),
+    getUser: () => ({ id: USER_ID, name: 'test.user', displayName: 'Test User' }),
     getExtensionContext: () => ({ id: 'example-publisher.adomap' }),
     async getService<T>(id: string): Promise<T> {
       calls.push(`getService:${id}`);
