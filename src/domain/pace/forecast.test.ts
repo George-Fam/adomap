@@ -10,6 +10,7 @@ import {
   forecastSentence,
   subtree,
   type Boundary,
+  NO_PAST_NOTE,
   type Forecast,
   type ForecastPlan,
   type ItemScope,
@@ -191,10 +192,11 @@ describe('forecastFrom', () => {
     warnings: [],
   });
 
-  it('says history is missing instead of a rise from 0 when only now holds items', () => {
-    expect(forecastFrom(input, plan, answer([0, 0, 3]))).toEqual({
-      note: 'No history before 20 Dec: the forecast needs past sprints.',
-    });
+  it('forecasts from now, without a rise from 0, when only now holds items', () => {
+    const d = ok(forecastFrom(input, { ...plan, sample: TEN_A_SPRINT.sample }, answer([0, 0, 3])));
+    expect(d.points.map((p) => [p.b.label, p.remaining])).toEqual([['Now', 15]]);
+    expect(d.sim?.done50).toBe(2);
+    expect(d.notes).toEqual([NO_PAST_NOTE]);
   });
 
   it('draws as before once a past boundary holds items', () => {

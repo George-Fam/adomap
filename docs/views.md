@@ -29,6 +29,7 @@ Forecasts estimate when remaining work will finish using Monte Carlo simulation 
 - **Per-item forecast**: open any epic or feature in the item detail panel and choose **Forecast -> Show forecast** (or click **Forecast** on a Rollup group row).
 - **Whole project scope**: each team runs at its own pace on its own sprints, and outcomes are calendar dates. The project date is when the last team finishes. A team with fewer than 3 finished sprints with dates (or no points done) counts at the default team's pace, with a note.
 - **Points on a lower level**: when **Cards** is set to a level without story points (such as Features) and a level below carries points (such as Stories), forecasts and pace charts use the lower level's points automatically. In **Sprint**, the header, **By group**, and **Plan** lines also count those points, and the toolbar totals show the lower level name in parentheses (for example, `(Stories)`).
+- **Projects without history**: when none of the recent sprint starts have history (for example, a freshly imported project), forecasts still run from the points left now using the pace of finished sprints (at least 3 finished sprints with dates), without drawing a past remaining line. Items closed after their sprint ended do not count as done in that sprint, so an import that sets every closed date to the import day yields no pace and no forecast dates.
 
 ![Forecast chart showing remaining points and likely completion dates](images/forecast.png)
 
