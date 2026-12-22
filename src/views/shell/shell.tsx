@@ -25,19 +25,19 @@ import { redetectFields, redetectText } from '../../domain/profileUpgrade';
 import { activeProject } from '../../domain/settings';
 import { createRedetectMemory } from '../../state/projectPrefs';
 import type { AppState, Store } from '../../state/store';
-import { openProfile, type ProfileOptions } from '../profile/profileView';
-import { openProjects } from '../projects/projectsDialog';
+import type { ProfileOptions } from '../profile/profileView';
 import { ScopeSwitch, type ScopeHandle } from '../projects/scope';
 import { ProjectSwitcher, switcherShown } from '../projects/switcher';
-import { openSettings } from '../settings/settingsDialog';
 import { EmptyState } from '../shared/ui';
 import { isDialogOpen } from '../app/dialogs';
+import { openProfile, openProjects, openSettings } from '../app/openDialogs';
 import { useAppSlotsOpen } from '../app/outlet';
 import { useAppState, useHost } from '../app/hooks';
 import type { AppHost as ShellOptions, HostMode } from '../app/host';
 import { Fetched } from './fetched';
 import { ShellToaster } from './toaster';
 import { Workspace } from '../workspace';
+import { loadRememberedView } from '../workspace/parts';
 
 export type { AppHost as ShellOptions } from '../app/host';
 
@@ -320,6 +320,7 @@ export async function start(options: ShellOptions): Promise<void> {
     openSettings(store, { required: false, onSaved: () => void afterSettings(options) });
     return;
   }
+  loadRememberedView(activeProject(snap.settings)?.id);
   if (!snap.profile)
     openProfile(
       store,

@@ -39,7 +39,7 @@ export default defineConfig({
     outDir: '../dist-ext',
     emptyOutDir: true,
     target: 'es2022',
-    modulePreload: false,
+    modulePreload: { polyfill: false },
     assetsInlineLimit: 0,
     rollupOptions: {
       // The hub, the three dashboard widgets (#150) and their configuration page.
