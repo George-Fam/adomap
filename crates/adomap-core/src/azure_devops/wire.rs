@@ -93,6 +93,21 @@ pub struct Revision {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct Update {
+    pub id: u32,
+    pub rev: u32,
+    #[serde(default)]
+    pub fields: BTreeMap<String, FieldChange>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldChange {
+    #[serde(default)]
+    pub new_value: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct LinkEvent {
     pub attributes: LinkEventAttributes,
 }

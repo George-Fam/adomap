@@ -612,9 +612,11 @@ mod tests {
     struct FeedFake {
         revisions: Vec<Value>,
         links: Vec<Value>,
+        moved: Vec<Value>,
         current: Vec<u32>,
         refused: bool,
         project: &'static str,
+        stuck: bool,
         page: usize,
         log: Mutex<Vec<String>>,
     }
@@ -631,6 +633,19 @@ mod tests {
                 _ if self.refused => return Err(AppError::new(ErrorCode::Forbidden, "No.")),
                 "wit/reporting/workitemrevisions" => &self.revisions,
                 "wit/reporting/workitemlinks" => &self.links,
+                "wit/workItems/3/revisions" | "wit/workItems/5/revisions" => {
+                    let skip = query.iter().find(|(k, _)| *k == "$skip").unwrap().1;
+                    let skip: usize = if self.stuck { 0 } else { skip.parse().unwrap() };
+                    let id = if resource.contains("/3/") { 3 } else { 5 };
+                    let own = self.moved.iter().filter(|r| r["id"] == id);
+                    let page: Vec<&Value> = own.skip(skip).take(200).collect();
+                    return Ok(json!({ "value": page }).to_string().into_bytes());
+                }
+                "wit/workItems/3/updates" | "wit/workItems/5/updates" => {
+                    let update = json!({ "id": 1, "rev": 2, "fields": {
+                        "System.AuthorizedDate": { "newValue": "2026-04-12T06:00:00Z" } } });
+                    return Ok(json!({ "value": [update] }).to_string().into_bytes());
+                }
                 _ => return Err(AppError::new(ErrorCode::NotFound, "Not found.")),
             };
             let token = query.iter().find(|(k, _)| *k == "continuationToken");
@@ -673,6 +688,15 @@ mod tests {
         v
     }
 
+    /// As one item's revisions come: with the changed date only.
+    fn unsaved(id: u32, rev: u32, changed: &str, more: Value) -> Value {
+        let mut v = row(id, rev, changed, "New", more);
+        let f = v["fields"].as_object_mut().unwrap();
+        let date = f.remove("System.AuthorizedDate").unwrap();
+        f.insert("System.ChangedDate".into(), date);
+        v
+    }
+
     fn link(kind: &str, ends: (u32, u32), date: &str, active: bool, to_project: &str) -> Value {
         json!({ "attributes": { "linkType": kind, "sourceId": ends.0, "targetId": ends.1,
             "isActive": active, "changedDate": date, "changedBy": { "displayName": "Someone" },
@@ -681,6 +705,7 @@ mod tests {
 
     fn feed_fake() -> FeedFake {
         let area = profile().fields.area_path.unwrap();
+        let project = profile().fields.project;
         let day = |d: u32, time: &str| format!("2026-04-{d:02}T{time}Z");
         FeedFake {
             // Not in date order, as the server may answer.
@@ -704,6 +729,8 @@ mod tests {
                     "New",
                     json!({ area: "$Removed" }),
                 ),
+                row(5, 1, &day(10, "08:00:00"), "New", json!({})),
+                row(5, 3, &day(13, "06:00:00"), "New", json!({})),
             ],
             links: vec![
                 link("Tree-Forward", (2, 1), &day(11, "00:00:00"), true, "p1"),
@@ -712,9 +739,23 @@ mod tests {
                 link("Rel.Succ", (3, 1), &day(12, "06:00:00"), false, "p1"),
                 link("Rel.Other", (4, 1), &day(10, "09:00:00"), true, "p1"),
             ],
-            current: vec![1, 3],
+            moved: vec![
+                unsaved(3, 1, &day(10, "08:00:00"), json!({})),
+                // Dated in the past: only its update tells when it was saved.
+                unsaved(
+                    3,
+                    2,
+                    &day(11, "06:00:00"),
+                    json!({ project.clone(): "Elsewhere" }),
+                ),
+                unsaved(5, 1, &day(10, "08:00:00"), json!({})),
+                unsaved(5, 2, &day(12, "06:00:00"), json!({ project: "Elsewhere" })),
+                unsaved(5, 3, &day(13, "06:00:00"), json!({})),
+            ],
+            current: vec![1, 5],
             refused: false,
             project: "Feed",
+            stuck: false,
             page: 3,
             log: Mutex::new(Vec::new()),
         }
@@ -756,23 +797,30 @@ mod tests {
         let got: Vec<Day> = vec![
             (vec![], vec![], 0),
             (
-                vec![(1, "New", Some(2)), (2, "New", None), (3, "New", None)],
+                vec![
+                    (1, "New", Some(2)),
+                    (2, "New", None),
+                    (3, "New", None),
+                    (5, "New", None),
+                ],
                 vec![],
                 1,
             ),
             // Saved at the instant itself: included.
             (
-                vec![(1, "Active", Some(2)), (2, "New", None), (3, "New", None)],
+                vec![
+                    (1, "Active", Some(2)),
+                    (2, "New", None),
+                    (3, "New", None),
+                    (5, "New", None),
+                ],
                 vec![],
                 1,
             ),
-            // Saved 3 ms after the instant: not yet.
-            (
-                vec![(1, "Active", Some(2)), (2, "New", None), (3, "New", None)],
-                vec![],
-                1,
-            ),
-            (vec![(1, "Closed", Some(2)), (3, "New", None)], vec![], 1),
+            // Saved 3 ms after the instant: not yet. 3 and 5 moved to another project the day before.
+            (vec![(1, "Active", Some(2)), (2, "New", None)], vec![3], 1),
+            // 5 came back.
+            (vec![(1, "Closed", Some(2)), (5, "New", None)], vec![3], 1),
         ];
         for (snap, (items, outside, deps)) in result.snapshots.iter().zip(got) {
             let found: Vec<_> = snap
@@ -791,9 +839,22 @@ mod tests {
         }
         let revisions = "wit/reporting/workitemrevisions";
         let links = "wit/reporting/workitemlinks";
+        let log = f.log.lock().unwrap();
         assert_eq!(
-            *f.log.lock().unwrap(),
+            log[..6],
             ["current", revisions, revisions, revisions, links, links]
+        );
+        let mut lookups = log[6..].to_vec();
+        lookups.sort();
+        let of = |id: u32, what: &str| format!("wit/workItems/{id}/{what}");
+        assert_eq!(
+            lookups,
+            [
+                of(3, "revisions"),
+                of(3, "updates"),
+                of(5, "revisions"),
+                of(5, "updates")
+            ]
         );
     }
 
@@ -835,29 +896,17 @@ mod tests {
             ..feed_fake()
         };
         let incomplete = FeedFake {
-            current: vec![1, 3, 9],
+            current: vec![1, 5, 9],
             ..feed_fake()
         };
         let by_id = FeedFake {
             project: "00000000-0000-4000-8000-000000000001",
             ..feed_fake()
         };
-        let left = FeedFake {
-            current: vec![1],
-            ..feed_fake()
-        };
         let date = "2026-04-10T08:00:00Z";
-        let away_and_back = FeedFake {
-            revisions: vec![
-                row(1, 1, date, "New", json!({})),
-                row(1, 3, date, "New", json!({})),
-            ],
-            links: vec![],
-            current: vec![1],
-            ..feed_fake()
-        };
-        let outside = FeedFake {
-            links: vec![link("Rel.Succ", (9, 1), date, true, "p2")],
+        let stuck = FeedFake {
+            moved: (1..=200).map(|n| unsaved(3, n, date, json!({}))).collect(),
+            stuck: true,
             ..feed_fake()
         };
         for (server, f, gets) in [
@@ -865,15 +914,18 @@ mod tests {
             ("costly", costly, 10),
             ("incomplete", incomplete, 5),
             ("by-id", by_id, 5),
-            ("left", left, 5),
-            ("away-and-back", away_and_back, 2),
-            ("outside", outside, 4),
         ] {
             feed_run(&f, server, &[april(10..=14), april(9..=13)], NOW);
             let log = f.log.lock().unwrap();
             let count = |s: &str| log.iter().filter(|l| l.starts_with(s)).count();
             assert_eq!((count("wit/"), count("per day")), (gets, 20), "{server}");
         }
+        // The lookups run side by side, so only the answer is fixed: the per-day method.
+        let run = feed_run(&stuck, "stuck", &[april(10..=14)], NOW);
+        assert_eq!(run[0].snapshots.len(), 5);
+        let log = stuck.log.lock().unwrap();
+        assert!(log.iter().filter(|l| *l == "per day").count() >= 10);
+        assert!(log.len() < 30);
     }
 
     #[test]
