@@ -8,6 +8,7 @@ declare module 'adomap-wasm-pkg/adomap_wasm.js' {
   export function fetch_snapshot(
     settings_json: string,
     profile_json: string,
+    parts: string,
     get_token: () => Promise<string>,
   ): Promise<string>;
   export function fetch_history(

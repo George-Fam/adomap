@@ -235,10 +235,11 @@ pub async fn detect_profile(
 pub async fn fetch_snapshot(
     settings_json: String,
     profile_json: String,
+    parts: String,
     #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
 ) -> Result<JsValue, JsValue> {
     run_api(get_token, async |backend, page| {
-        api::fetch_snapshot(&settings_json, &profile_json, backend, page).await
+        api::fetch_snapshot(&settings_json, &profile_json, &parts, backend, page, now).await
     })
     .await
 }

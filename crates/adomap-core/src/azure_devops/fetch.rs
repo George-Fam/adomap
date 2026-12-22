@@ -30,16 +30,39 @@ const TEAM_DAYS_OFF: &str = "work/teamsettings/iterations/teamdaysoff";
 const MAX_DAYS_OFF_SPRINTS: usize = 26;
 /// Future sprints kept in that window after the current one.
 const DAYS_OFF_FUTURE: usize = 4;
+/// Margin in days around sprint edges: the page picks the sprint in the viewer's time zone
+/// while this code compares UTC days, so near a boundary both neighbours are read.
+const SHOWN_SPRINT_MARGIN: i64 = 2;
 const DAYS_OFF_CONCURRENCY: usize = 4;
 const FORECAST_TEAMS_CONCURRENCY: usize = 4;
 
-/// A lane team uses the overlay's hidden types, states and WIQL filter, but not its area path
-/// (which narrows the primary team only).
+/// What a caller needs from a snapshot. `Burndown` and `Cards` serve dashboard widgets in
+/// sandboxed frames that cannot cache, so they skip forecast teams and unread calendar data
+/// (`Burndown` reads days off for the shown sprint only; `Cards` reads no calendar).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotParts {
+    All,
+    Burndown { now: u64 },
+    Cards,
+}
+
 pub async fn fetch_teams<T: Transport>(
     transport: &T,
     target: &Target,
     profile: &Profile,
     overlay: &ProjectOverlay,
+) -> Result<Snapshot, AppError> {
+    fetch_parts(transport, target, profile, overlay, SnapshotParts::All).await
+}
+
+/// A lane team uses the overlay's hidden types, states and WIQL filter, but not its area path
+/// (which narrows the primary team only).
+pub async fn fetch_parts<T: Transport>(
+    transport: &T,
+    target: &Target,
+    profile: &Profile,
+    overlay: &ProjectOverlay,
+    parts: SnapshotParts,
 ) -> Result<Snapshot, AppError> {
     let primary = TeamScope::of(target);
     let lanes: Vec<TeamScope> = target
@@ -133,12 +156,26 @@ pub async fn fetch_teams<T: Transport>(
             iterations: lane_iterations,
         });
     }
-    let calendar = team_calendar(transport, primary.as_ref(), &sprints, &mut warnings).await?;
+    let calendar = match parts {
+        SnapshotParts::Cards => None,
+        SnapshotParts::All | SnapshotParts::Burndown { .. } => {
+            let mut days_off = days_off_window(&sprints);
+            if let SnapshotParts::Burndown { now } = parts {
+                // The page's as-of date is the later of the fetch time and the newest item change.
+                let changed = items.iter().filter_map(|it| it.changed.as_deref());
+                let latest = changed.filter_map(day_number).max();
+                let today = latest.max(Some((now / 86_400) as i64)).unwrap_or_default();
+                let shown = shown_sprints(&sprints, today);
+                days_off.retain(|id| shown.contains(&id.as_str()));
+            }
+            team_calendar(transport, primary.as_ref(), days_off, &mut warnings).await?
+        }
+    };
     let (default_team, forecast_teams) = match &primary {
-        None => {
+        None if parts == SnapshotParts::All => {
             whole_project_teams(transport, target, profile, overlay, &items, &mut warnings).await?
         }
-        Some(_) => (None, Vec::new()),
+        _ => (None, Vec::new()),
     };
     Ok(Snapshot {
         items,
@@ -310,7 +347,7 @@ async fn project_iterations_once<T: Transport>(
 async fn team_calendar<T: Transport>(
     transport: &T,
     team: Option<&TeamScope>,
-    sprints: &[TeamSprint],
+    days_off: Vec<String>,
     warnings: &mut Vec<String>,
 ) -> Result<Option<TeamCalendar>, AppError> {
     let project = Scope::Project;
@@ -338,7 +375,7 @@ async fn team_calendar<T: Transport>(
         return Ok(None);
     }
     let days_off = match team {
-        Some(t) => team_days_off(transport, t, sprints, warnings).await?,
+        Some(t) => team_days_off(transport, t, days_off, warnings).await?,
         None => Vec::new(),
     };
     Ok(Some(TeamCalendar {
@@ -369,11 +406,11 @@ fn weekday(v: &Value) -> Option<Weekday> {
 async fn team_days_off<T: Transport>(
     transport: &T,
     team: &TeamScope,
-    sprints: &[TeamSprint],
+    sprint_ids: Vec<String>,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<DayRange>, AppError> {
     let scope = &team.scope;
-    let answers: Vec<Result<TeamDaysOff, AppError>> = stream::iter(days_off_window(sprints))
+    let answers: Vec<Result<TeamDaysOff, AppError>> = stream::iter(sprint_ids)
         .map(|id| async move {
             // Owned, so the future is `Send` for any lifetime (a `&str` item is not).
             let resource = format!("{TEAM_ITERATIONS}/{id}/teamdaysoff");
@@ -438,6 +475,52 @@ fn days_off_window(sprints: &[TeamSprint]) -> Vec<String> {
         .iter()
         .filter_map(|s| s.id.clone())
         .collect()
+}
+
+/// Covers the sprint `defaultSprint` in `src/domain/sprintReview.ts` picks (first running today,
+/// else last started, else first), plus any sprints overlapping its dates because their days off
+/// apply to the same days.
+fn shown_sprints(sprints: &[TeamSprint], today: i64) -> Vec<&str> {
+    let span = |s: &TeamSprint| {
+        let start = day_number(s.iteration.start.as_deref()?)?;
+        let finish = s.iteration.finish.as_deref().and_then(day_number);
+        Some((start, finish.unwrap_or(i64::MAX - SHOWN_SPRINT_MARGIN)))
+    };
+    let spans: Vec<(i64, i64)> = sprints.iter().filter_map(span).collect();
+    let started = |s: &(i64, i64), margin: i64| s.0 + margin <= today;
+    let current = |s: &(i64, i64), margin: i64| started(s, margin) && today <= s.1 - margin;
+    let mut shown: Vec<(i64, i64)> = Vec::new();
+    match spans.iter().position(|s| current(s, SHOWN_SPRINT_MARGIN)) {
+        Some(n) => shown.extend(
+            spans[..=n]
+                .iter()
+                .filter(|s| current(s, -SHOWN_SPRINT_MARGIN)),
+        ),
+        None => {
+            let last = spans.iter().rposition(|s| started(s, SHOWN_SPRINT_MARGIN));
+            shown.extend(spans.iter().enumerate().filter_map(|(n, s)| {
+                let latest = n >= last.unwrap_or(0) && started(s, -SHOWN_SPRINT_MARGIN);
+                let first = last.is_none() && n == 0;
+                (latest || first || current(s, -SHOWN_SPRINT_MARGIN)).then_some(*s)
+            }));
+        }
+    }
+    sprints
+        .iter()
+        .filter(|s| span(s).is_some_and(|s| shown.iter().any(|o| s.0 <= o.1 && o.0 <= s.1)))
+        .filter_map(|s| s.id.as_deref())
+        .collect()
+}
+
+fn day_number(iso: &str) -> Option<i64> {
+    let d = date_part(iso)?;
+    let month = d[5..7].parse().ok()?;
+    let day = d[8..].parse().ok()?;
+    Some(crate::civil::days_from_civil(
+        d[..4].parse().ok()?,
+        month,
+        day,
+    ))
 }
 
 /// `YYYY-MM-DD` at the start of an ISO 8601 date, never converted to a time zone.
@@ -1359,10 +1442,20 @@ mod tests {
         p: &Profile,
         o: &ProjectOverlay,
     ) -> Result<Snapshot, AppError> {
+        read_parts(f, t, p, o, SnapshotParts::All)
+    }
+
+    fn read_parts(
+        f: &Fake,
+        t: &Target,
+        p: &Profile,
+        o: &ProjectOverlay,
+        parts: SnapshotParts,
+    ) -> Result<Snapshot, AppError> {
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        rt.block_on(fetch_teams(f, t, p, o))
+        rt.block_on(fetch_parts(f, t, p, o, parts))
     }
 
     fn run(f: &Fake, p: &Profile) -> Snapshot {
@@ -1979,6 +2072,90 @@ mod tests {
         assert_eq!(ids(&past), names(0..24));
         let bare: Vec<TeamSprint> = (0..40).map(|n| sprint(n, None)).collect();
         assert_eq!(ids(&bare), names(14..40));
+    }
+
+    #[test]
+    fn burndown_and_cards_read_only_what_they_draw() {
+        const NOW: u64 = 1_776_643_200;
+        let sprints = |dates: &[(&str, &str, &str)]| {
+            let list = dates.iter().map(|(id, start, finish)| {
+                json!({ "id": id, "name": id, "path": format!("Atlas\\{id}"), "attributes": {
+                    "startDate": format!("{start}T00:00:00Z"), "finishDate": format!("{finish}T00:00:00Z") } })
+            });
+            body(json!({ "value": list.collect::<Vec<_>>() }))
+        };
+        let mut f = Fake::new(&[], |_| json!({ "value": [] }));
+        f.team_settings = body(json!({ "workingDays": ["monday"] }));
+        let mut read = |dates: &[(&str, &str, &str)], team: Target, parts| {
+            f.team_iterations = sprints(dates);
+            f.gets.lock().unwrap().clear();
+            let overlay = ProjectOverlay::default();
+            let snap = read_parts(&f, &team, &profile(), &overlay, parts).unwrap();
+            let gets = f.get_targets().into_iter().map(|(_, r)| r);
+            (snap, gets.collect::<Vec<_>>())
+        };
+        let days_off = |gets: &[String]| -> Vec<String> {
+            let ids = gets.iter().filter(|r| r.ends_with("/teamdaysoff"));
+            ids.map(|r| r.split('/').nth(3).unwrap().to_string())
+                .collect()
+        };
+        let burndown = SnapshotParts::Burndown { now: NOW };
+        let row = [
+            ("a", "2026-03-30", "2026-04-10"),
+            ("b", "2026-04-13", "2026-04-24"),
+            ("c", "2026-04-27", "2026-05-08"),
+        ];
+        assert_eq!(
+            days_off(&read(&row, team_a(), SnapshotParts::All).1),
+            ["a", "b", "c"]
+        );
+        let (snap, gets) = read(&row, team_a(), burndown);
+        assert_eq!(days_off(&gets), ["b"]);
+        assert!(snap.calendar.is_some());
+        let (snap, gets) = read(&row, team_a(), SnapshotParts::Cards);
+        assert_eq!(snap.calendar, None);
+        assert!(!gets.iter().any(|r| r == TEAM_SETTINGS), "{gets:?}");
+        for parts in [burndown, SnapshotParts::Cards] {
+            let gets = read(&row, target(), parts).1;
+            assert!(!gets.iter().any(|r| r.starts_with("projects/")), "{gets:?}");
+        }
+
+        for (dates, want) in [
+            (
+                [
+                    ("a", "2026-03-30", "2026-04-20"),
+                    ("b", "2026-04-20", "2026-05-01"),
+                    ("c", "2026-05-04", "2026-05-15"),
+                ],
+                vec!["a", "b"],
+            ),
+            (
+                [
+                    ("a", "2026-03-02", "2026-03-13"),
+                    ("b", "2026-03-16", "2026-03-27"),
+                    ("c", "2026-05-04", "2026-05-15"),
+                ],
+                vec!["b"],
+            ),
+            (
+                [
+                    ("a", "2026-05-04", "2026-05-15"),
+                    ("b", "2026-05-18", "2026-05-29"),
+                    ("c", "2026-05-11", "2026-05-22"),
+                ],
+                vec!["a", "c"],
+            ),
+            (
+                [
+                    ("a", "2026-04-13", "2026-04-24"),
+                    ("b", "2026-04-06", "2026-05-01"),
+                    ("c", "2026-04-27", "2026-05-08"),
+                ],
+                vec!["a", "b"],
+            ),
+        ] {
+            assert_eq!(days_off(&read(&dates, team_a(), burndown).1), want);
+        }
     }
 
     #[test]
