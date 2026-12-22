@@ -3,6 +3,7 @@ import { createStore } from '../state/store';
 import { banner } from '../views/shared/dom';
 import { mountApp } from '../views/app/app';
 import { autoRefresh, start, type ShellOptions } from '../views/shell/shell';
+import { loadRememberedView } from '../views/workspace/parts';
 import { bridgeError, type WasmBridge } from './bridge';
 import { createExtClient, type ExtClientDeps } from './extClient';
 import { redact } from './safety';
@@ -35,6 +36,7 @@ export async function bootExtension(opts: BootOptions): Promise<void> {
     fatal(root, `adomap could not start: ${redact(toAppError(e).message)}`);
     return;
   }
+  loadRememberedView(host.projectId);
   let bridge: WasmBridge;
   try {
     bridge = await bridgeLoad;

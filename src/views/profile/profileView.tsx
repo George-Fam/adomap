@@ -31,7 +31,7 @@ import {
 import { projectNames } from '../../domain/projects';
 import type { Store } from '../../state/store';
 import { useAppState } from '../app/hooks';
-import { closesOn, openDialog } from '../settings/dialog';
+import { closesOn } from '../settings/dialog';
 import '../../styles/profile.css';
 import { customNames, type CustomNames, type Target } from './detectionNotes';
 import * as edit from './profileEdit';
@@ -450,7 +450,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
   );
 }
 
-function ProfileDialog({ store, opts, onClose }: { store: Store; opts: ProfileOptions; onClose: () => void }) {
+export function ProfileDialog({ store, opts, onClose }: { store: Store; opts: ProfileOptions; onClose: () => void }) {
   return (
     <Dialog open modalType="modal" onOpenChange={(_, d) => closesOn(d) && onClose()}>
       <DialogSurface className="profile-dialog">
@@ -458,9 +458,4 @@ function ProfileDialog({ store, opts, onClose }: { store: Store; opts: ProfileOp
       </DialogSurface>
     </Dialog>
   );
-}
-
-export function openProfile(store: Store, opts: ProfileOptions = {}): void {
-  store.clearError();
-  openDialog('profile', (close) => <ProfileDialog store={store} opts={opts} onClose={close} />);
 }
