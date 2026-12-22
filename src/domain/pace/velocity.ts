@@ -52,24 +52,54 @@ export interface TeamVelocity {
   data: VelocityData;
 }
 
-export function teamVelocities(input: PaceInput, last = VELOCITY_SPRINTS): TeamVelocity[] | null {
+// Each team's own view: the same items re-bucketed into its own sprints, as its chart is drawn.
+function teamInputs(input: PaceInput): { team: string; isDefault: boolean; own: PaceInput }[] | null {
   const ft = input.teams;
   if (!ft) return null;
   const owner = (id: number): string => ft.owner.get(id) ?? ft.fallback;
-  const at = columnIndex(input.model.columns);
-  const out: TeamVelocity[] = [];
+  const out: { team: string; isDefault: boolean; own: PaceInput }[] = [];
   for (const t of ft.teams) {
     const isDefault = t.team === ft.fallback;
     const own = teamInput(input, t.iterations, (id) => owner(id) === t.team);
     if (!isDefault && !own.model.groups.some((g) => g.cells.some((c) => c.length > 0))) continue;
+    out.push({ team: t.team, isDefault, own });
+  }
+  return out;
+}
+
+export function teamVelocities(input: PaceInput, last = VELOCITY_SPRINTS): TeamVelocity[] | null {
+  const teams = teamInputs(input);
+  if (!teams) return null;
+  const at = columnIndex(input.model.columns);
+  const out: TeamVelocity[] = [];
+  for (const { team, isDefault, own } of teams) {
     const data = velocityData(own, last);
     const entries = data.entries.map((e) => {
       const col = own.model.columns[e.index];
       return { ...e, index: at.get(col?.path ?? '') ?? -1, finish: col?.finish ?? null };
     });
-    out.push({ team: t.team, isDefault, data: { ...data, entries } });
+    out.push({ team, isDefault, data: { ...data, entries } });
   }
   return out.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+}
+
+// True when the sprints the chart draws (its entries, per team) hold visible items and none has points; with no charted sprint or no item the chart keeps its own empty state.
+export function noPointedItems(input: PaceInput, last = VELOCITY_SPRINTS): boolean {
+  const teams = teamInputs(input);
+  const inputs = teams && teams.length > 0 ? teams.map((t) => t.own) : [input];
+  let any = false;
+  for (const own of inputs) {
+    for (const e of velocityData(own, last).entries) {
+      for (const g of own.model.groups) {
+        for (const it of g.cells[e.index] ?? []) {
+          if (!own.visible(it.id) || it.state_category === 'removed') continue;
+          if (it.points) return false;
+          any = true;
+        }
+      }
+    }
+  }
+  return any;
 }
 
 export interface AllTeamsEntry extends VelocityEntry {
