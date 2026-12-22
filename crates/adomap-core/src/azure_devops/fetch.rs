@@ -546,6 +546,14 @@ impl PathTerm {
         let field = wiql_field(&self.field)?;
         Ok(format!("{field} {op} {}", wiql_quote(&self.value)))
     }
+
+    fn matches(&self, value: &str) -> bool {
+        match value.strip_prefix(&self.value) {
+            Some("") => true,
+            Some(rest) => self.under && rest.starts_with('\\'),
+            None => false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -709,7 +717,7 @@ fn check_wiql_filter(filter: &str) -> Result<(), AppError> {
 }
 
 /// Falls back to built-in presets for 0.3 profiles that omit `area_path`, without hard-coding a field name.
-fn area_field(profile: &Profile) -> Option<String> {
+pub(crate) fn area_field(profile: &Profile) -> Option<String> {
     if let Some(field) = &profile.fields.area_path {
         return Some(field.clone());
     }
@@ -753,6 +761,59 @@ fn overlay_area(profile: &Profile, overlay: &ProjectOverlay) -> Result<Option<Pa
         under: true,
         value: area.to_string(),
     }))
+}
+
+pub(crate) struct Selection {
+    /// Conjunction of disjunctions (all terms in an inner list share one field); values are lowercased to match WIQL's case-insensitive comparison.
+    all: Vec<Vec<PathTerm>>,
+}
+
+impl Selection {
+    pub(crate) fn new(
+        target: &Target,
+        profile: &Profile,
+        overlay: &ProjectOverlay,
+        team_areas: Option<TeamAreas>,
+        iteration: Option<PathTerm>,
+    ) -> Result<Option<Self>, AppError> {
+        if !overlay.wiql_filter.trim().is_empty() {
+            return Ok(None);
+        }
+        let equals = |field: &str, value: &str| PathTerm {
+            field: field.to_string(),
+            under: false,
+            value: value.to_string(),
+        };
+        let types = visible_types(profile, overlay);
+        let f = &profile.fields;
+        let mut all = vec![
+            vec![equals(&f.project, target.project.trim())],
+            types.iter().map(|t| equals(&f.item_type, t)).collect(),
+        ];
+        match overlay_area(profile, overlay)? {
+            Some(area) => all.push(vec![area]),
+            None => all.extend(team_areas.map(|a| a.terms)),
+        }
+        all.extend(iteration.map(|i| vec![i]));
+        for t in all.iter_mut().flatten() {
+            t.value = t.value.to_lowercase();
+        }
+        Ok(Some(Selection { all }))
+    }
+
+    pub(crate) fn fields(&self) -> impl Iterator<Item = &str> {
+        self.all.iter().flatten().map(|t| t.field.as_str())
+    }
+
+    pub(crate) fn matches<'a>(&self, value: impl Fn(&str) -> Option<&'a str>) -> bool {
+        self.all.iter().all(|any| {
+            let value = any.first().and_then(|t| value(&t.field));
+            value.is_some_and(|v| {
+                let v = v.to_lowercase();
+                any.iter().any(|t| t.matches(&v))
+            })
+        })
+    }
 }
 
 /// The overlay's area path, when set, replaces `team_areas`; the two are never ANDed.
