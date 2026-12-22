@@ -4,8 +4,8 @@ import { Fragment, useLayoutEffect, useMemo, useRef, type CSSProperties, type Re
 import type { ContentViewProps, MapViewState } from '../contract';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { Profile } from '../../api/generated/Profile';
-import { placeByItems, type ItemsSpan } from '../../domain/cardSpan';
-import { withoutIdleColumns, type MapModel } from '../../domain/mapModel';
+import { placeByItems, withSpanColumns, type ItemsSpan } from '../../domain/cardSpan';
+import type { MapModel } from '../../domain/mapModel';
 import { defaultTeamAxis } from '../../domain/teamAxis';
 import { childrenIndex } from '../../domain/workspace';
 import '../../styles/map.css';
@@ -22,8 +22,10 @@ export function MapView(props: Props) {
   const { axis, m, fromItems } = useMemo(() => {
     const a = defaultTeamAxis(ctx.model, ctx.forecastTeams);
     const full = a?.model ?? ctx.model;
-    const placed = placeByItems(full, childrenIndex(ctx.byId.values()), a?.placeOn(full.columns));
-    return { axis: a, m: withoutIdleColumns(placed.model), fromItems: placed.fromItems };
+    const kids = childrenIndex(ctx.byId.values());
+    const place = a?.placeOn(full.columns);
+    const placed = placeByItems(full, kids, place);
+    return { axis: a, m: withSpanColumns(placed.model, kids, place), fromItems: placed.fromItems };
   }, [ctx]);
   const total = m.groups.reduce((n, g) => n + g.cells.reduce((k, c) => k + c.length, 0), 0);
   if (total === 0)
