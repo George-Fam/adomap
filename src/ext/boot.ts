@@ -55,5 +55,8 @@ export async function bootExtension(opts: BootOptions): Promise<void> {
 
   mountApp(root, shell);
   await start(shell);
+  // A fresh cache skips refresh, which would otherwise return the notice.
+  const notice = client.takeNotice();
+  if (notice) store.notify(notice);
   autoRefresh(store, AUTO_REFRESH_MS);
 }

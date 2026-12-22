@@ -90,7 +90,7 @@ Under **Not detected: set by hand**, adomap offers quick-pick chips for custom i
 
 Detection also finds the **Blocked flag (Yes/No)** field (`Microsoft.VSTS.CMMI.Blocked`, used by CMMI and Scrum tasks). If a saved profile looks like it is from an older version (a field every built-in preset names is unset), adomap shows a banner: "This profile may be from an older version of adomap: no field is set for `<fields>`. Detect process to look for them on the server." Choose **Detect process** to review the detected fields, or dismiss the banner for that project.
 
-When a new version of adomap adds an optional profile field (such as **Activated date**), a refresh fills it in from the server if the server has it, saves the profile, and shows a notice once. A field you set is never overwritten, and a field you empty is not filled again.
+When a new version of adomap adds an optional profile field (such as **Activated date**), the desktop app fills it in from the server on refresh if the server has it, saves the local profile, and shows a notice once. In the web extension, opening the hub fills missing fields from the server for that visit only and shows a notice once per browser; the filled fields are saved to the shared profile only when someone saves in **Profile**. In both, a field you set is never overwritten, and a field you empty is not filled again.
 
 From **Profile**, you can also set a collection default, export or download profile JSON (**Export JSON**, **Download**), or paste JSON to import (**Import pasted JSON**).
 

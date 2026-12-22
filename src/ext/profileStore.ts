@@ -490,6 +490,14 @@ export function createProfileStore(
     if (processDefaults[template] !== defaults.value.process_defaults[template]) adoptedDefault = { template, id };
   }
 
+  // Updates only the in-memory profile (persisted on the next save), and ignores stale references if it was replaced.
+  function showFilled(from: Profile, filled: Profile): boolean {
+    const entry = profiles.get(from.id);
+    if (entry?.value.profile !== from) return false;
+    profiles.set(from.id, { ...entry, value: { ...entry.value, profile: { ...filled, id: from.id } } });
+    return true;
+  }
+
   function checkUnused(
     id: string,
     d: CollectionDefaults,
@@ -675,6 +683,7 @@ export function createProfileStore(
     save,
     saveDefaults,
     remove,
+    showFilled,
     view,
     meta: (): ProfileMeta | null => view().stored?.meta ?? null,
     current: (): StoredProfile | null => view().stored,

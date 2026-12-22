@@ -18,12 +18,13 @@ import type { Theme } from '../api/generated/Theme';
 import { bridgeError, isSnapshot, parseBridgeJson, readStoredProfile, type GetToken, type WasmBridge } from './bridge';
 import {
   createProfileStore,
+  DATA_TIMEOUT_MS,
   type CollectionDefaults,
   type ProfileMeta,
   type ProfileView,
-  type StoredProfile,
 } from './profileStore';
 import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry, servicesOrganization } from '../domain/settings';
+import { createRedetectMemory } from '../state/projectPrefs';
 import { redact, withTimeout } from './safety';
 import {
   accountPrefix,
@@ -50,7 +51,16 @@ export const THEME_KEY = 'adomap.ext.theme';
 export const TEAM_KEY_PREFIX = 'adomap.ext.team.';
 export const LANES_KEY_PREFIX = 'adomap.ext.lanes.';
 const NAV_SERVICE_TIMEOUT_MS = 5_000;
+export const FILLED_SHOWN_KEY = 'adomap.ext.filledShown';
 const HISTORY_SCOPES = 4;
+const FILLED_NOTICE =
+  'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them for everyone.';
+
+// Shared for one page load so the server field list is fetched at most once, even after a failure.
+export interface FieldLookup {
+  names: string[] | null;
+  failed: boolean;
+}
 
 type ThemeStorage = Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem'>>;
 
@@ -63,8 +73,10 @@ export interface ExtClientDeps {
   pageProtocol?: string;
   projectProcess?: () => Promise<string>;
   cache?: CacheStorage | null;
-  // Widget mode: skips project setup and field fills, and refuses all profile saves and deletes.
+  // Widget mode: skips project setup and refuses profile writes; missing fields are still filled in memory.
   readOnly?: boolean;
+  // Reused across widget redraws, which construct a fresh client each time.
+  fieldLookup?: FieldLookup;
   team?: string;
 }
 
@@ -72,6 +84,7 @@ export interface ExtClient extends Client {
   profileMeta(): ProfileMeta | null;
   theme(): Theme;
   cacheState(): { cached: boolean; stale: boolean };
+  takeNotice(): string | null;
 }
 
 const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
@@ -200,7 +213,10 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   let shownDefaults: CollectionDefaults = { default_profile_id: null, process_defaults: {} };
   // Caches the last HISTORY_SCOPES scopes so switching teams back reuses past snapshots; never stores tokens or headers.
   const pastHistory = new Map<string, Map<string, HistorySnapshot>>();
-  const fieldLists = new Map<string, string[]>();
+  const lookup: FieldLookup = deps.fieldLookup ?? { names: null, failed: false };
+  const shownFills = createRedetectMemory(storage, FILLED_SHOWN_KEY);
+  let unshownFill: string | null = null;
+  let filled = false;
 
   function readTheme(): Theme {
     try {
@@ -311,25 +327,42 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     }
   }
 
-  // Skip legacy profiles (no id) because saving them would migrate them without user action.
-  async function fillProfile(stored: StoredProfile, s: string): Promise<{ profile: Profile; notice: string | null }> {
-    const { profile } = stored;
-    if (!profile.id || deps.readOnly) return { profile, notice: null };
-    const key = settings().projects[0]?.process_template_id || host.projectId;
+  // Fills missing fields in memory before cache lookup so visits share cache keys; legacy profiles (no id) stay untouched.
+  async function fillProfile(): Promise<void> {
+    const profile = profiles.current()?.profile;
+    if (!profile?.id || lookup.failed) return;
     try {
-      const known = JSON.stringify(fieldLists.get(key) ?? null);
-      const p = JSON.stringify(profile);
+      const [s, p, known] = [settings(), profile, lookup.names].map((v) => JSON.stringify(v)) as [
+        string,
+        string,
+        string,
+      ];
       const fill = await bridgeCall<ProfileFill>(
-        () => bridge.fill_profile_fields(s, p, known, getToken),
+        () =>
+          withTimeout(bridge.fill_profile_fields(s, p, known, getToken), DATA_TIMEOUT_MS, () =>
+            appError('unexpected', 'timeout'),
+          ),
         'profile fill',
       );
-      if (fill.fields) fieldLists.set(key, fill.fields);
-      if (!fill.profile) return { profile, notice: null };
-      await profiles.save(fill.profile, null);
-      return { profile: fill.profile, notice: fill.notice };
+      if (fill.fields) lookup.names = fill.fields;
+      if (!fill.profile || !profiles.showFilled(profile, fill.profile)) return;
+      filled = true;
+      const before = profile.fields;
+      const after = fill.profile.fields;
+      const keys = (Object.keys(after) as (keyof Profile['fields'])[]).filter((k) => after[k] !== before[k]);
+      const id = `${profile.id}:${keys.sort().join(',')}`;
+      if (!deps.readOnly && !shownFills.isDismissed(host.collectionUrl, id)) unshownFill = id;
     } catch {
-      return { profile, notice: null };
+      lookup.failed = true;
     }
+  }
+
+  // Keyed per collection because collections on one server share browser storage and may reuse profile ids.
+  function takeNotice(): string | null {
+    if (unshownFill === null) return null;
+    shownFills.dismiss(host.collectionUrl, unshownFill);
+    unshownFill = null;
+    return FILLED_NOTICE;
   }
 
   async function bridgeCall<T>(fn: () => Promise<string>, what: string): Promise<T> {
@@ -356,6 +389,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   const client: ExtClient = {
     async getState() {
       await loadProfile();
+      await fillProfile();
       await loadCache();
       return snapshot();
     },
@@ -367,10 +401,10 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
         if (profiles.current())
           throw appError('storage', 'The shared profile is available now. Reload the hub to use it.');
       }
-      const stored = profiles.current();
-      if (!stored) throw appError('no_profile', 'No process profile yet.');
+      await fillProfile();
+      const profile = profiles.current()?.profile;
+      if (!profile) throw appError('no_profile', 'No process profile yet.');
       const s = JSON.stringify(settings());
-      const { profile, notice } = await fillProfile(stored, s);
       const p = JSON.stringify(profile);
       const snap = await bridgeCall<Snapshot>(() => bridge.fetch_snapshot(s, p, getToken), 'snapshot');
       data = snap;
@@ -379,7 +413,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       cacheRead = true;
       // Keyed by the filled profile used for the fetch, matching what the next load will read.
       await cache?.write({ key: cacheKey(profile), scope: cacheScope(), snapshot: snap, fetched_at: fetchedAt });
-      return { data: snap, fetched_at: fetchedAt, profile: notice ? profile : null, notice };
+      return { data: snap, fetched_at: fetchedAt, profile: filled ? profile : null, notice: takeNotice() };
     },
 
     async history(request: HistoryRequest): Promise<HistoryResult> {
@@ -453,6 +487,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       }
       const { default_profile_id, process_defaults } = form.settings;
       await profiles.saveDefaults({ default_profile_id, process_defaults: { ...process_defaults } }, shownDefaults);
+      await fillProfile();
       // Only once the shared save went through, so a failed save changes nothing of the scope.
       if (picked !== team || JSON.stringify(pickedLanes) !== JSON.stringify(lanes)) {
         writeTeam(picked);
@@ -477,13 +512,16 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
         throw bridgeError(e);
       }
       await profiles.save(profile, overlay ?? null);
+      unshownFill = null;
       loadError = null;
+      await fillProfile();
       await cache?.dropScope(cacheScope());
       return snapshot();
     },
 
     async deleteProfile(id: string): Promise<AppSnapshot> {
       await profiles.remove(id);
+      await fillProfile();
       return snapshot();
     },
 
@@ -530,6 +568,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       throw appError('unexpected', `Could not open work item ${id}: Azure DevOps navigation is unavailable.`);
     },
 
+    takeNotice,
     profileMeta: () => profiles.meta(),
     theme: () => theme,
     cacheState: () => ({

@@ -155,6 +155,9 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       set({ error: null });
     },
     recheck,
+    notify(notice: string): void {
+      set({ notice });
+    },
     load: () => snapshotAction(() => client.getState()),
     refresh: (): Promise<boolean> => refresh(),
     codeSignIn: (): Promise<boolean> => refresh(true),
