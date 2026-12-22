@@ -23,9 +23,11 @@ import { shortDate, shortRange, plural } from '../shared/format';
 import { arrowMarker } from '../shared/graph';
 import { cubicPath } from '../shared/helpers';
 import { uid } from '../shared/dom';
+import { GroupHead, groupProgress } from './group';
 import { BlockedMark } from './marks';
 import {
   buildLanes,
+  laneGroups,
   type Lane,
   type LaneCard,
   type LaneExtra,
@@ -163,7 +165,7 @@ function LanesBoard({
         <Caption1 className="rm-count">{p ? `${p.cards.length} of ${data.cards.length}` : null}</Caption1>
       </Toolbar>
       <div
-        className="rm-scroll ln-scroll"
+        className={`rm-scroll ln-scroll${data.groups ? ' rm-grouped' : ''}`}
         tabIndex={0}
         role="region"
         aria-label="Roadmap, team lanes"
@@ -478,6 +480,18 @@ function arrows(sv: SVGSVGElement, host: HTMLElement, p: Paint, rows: Map<number
   }
 }
 
+function laneRows(p: Paint) {
+  const byLane = new Map<Lane, LaneCard[]>(p.lanes.map((l) => [l, []]));
+  for (const c of [...p.cards].sort((a, b) => (a.from ?? Infinity) - (b.from ?? Infinity))) byLane.get(c.lane)?.push(c);
+  const progressOf = (cards: readonly LaneCard[]): string => groupProgress(cards.map((c) => c.d));
+  return [...byLane].map(([lane, cards]) => ({
+    lane,
+    cards,
+    progress: progressOf(cards),
+    groups: p.data.groups && laneGroups(cards, p.data.groups).map((g) => ({ ...g, progress: progressOf(g.cards) })),
+  }));
+}
+
 function Body({ p, selected }: { p: Paint; selected: number | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -522,27 +536,32 @@ function Body({ p, selected }: { p: Paint; selected: number | null }) {
       ),
     [p],
   );
+  const rows = useMemo(() => laneRows(p), [p]);
   return (
     <div className="ln-body" ref={ref}>
       <div className="ln-row ln-stickyhead">
         <div className="ln-labelcell ln-headlabel">Team / card</div>
         <MonthAxis p={p} />
       </div>
-      {p.lanes.map((l) => {
-        const mine = p.cards.filter((c) => c.lane === l).sort((a, b) => (a.from ?? Infinity) - (b.from ?? Infinity));
+      {rows.map(({ lane: l, cards: mine, progress, groups }) => {
         if (!mine.length && l.other) return null;
-        const pts = mine.reduce((n, c) => n + c.d.points, 0);
-        const done = mine.reduce((n, c) => n + c.d.donePoints, 0);
-        const cnt = mine.reduce((n, c) => n + c.d.count, 0);
-        const dn = mine.reduce((n, c) => n + c.d.done, 0);
-        const pct = pts > 0 ? done / pts : cnt > 0 ? dn / cnt : 0;
+        const rowsOf = (cards: readonly LaneCard[]) =>
+          cards.map((c) => (
+            <div
+              key={c.card.id}
+              className={`ln-row ln-card${selected === c.card.id ? ' ln-sel' : ''}`}
+              data-id={String(c.card.id)}
+            >
+              {bodies.get(c.card.id)}
+            </div>
+          ));
         return (
           <section key={l.index} className={`ln-lane ${laneClass(l)}`} aria-label={laneName(l)}>
             <div className="ln-row ln-lanehead">
               <div className="ln-labelcell ln-lanetitle">
                 <span className="ln-swatch" />
                 <b title={laneName(l)}>{laneName(l)}</b>
-                <span className="ln-sub">{`${plural(mine.length, 'card')} · ${Math.round(pct * 100)}%`}</span>
+                <span className="ln-sub">{progress}</span>
               </div>
               {l.other ? (
                 <div className="ln-track ln-sub ln-othernote">Not in a selected team</div>
@@ -552,15 +571,14 @@ function Body({ p, selected }: { p: Paint; selected: number | null }) {
             </div>
             <div className="ln-rows">
               {bands.get(l.index)}
-              {mine.map((c) => (
-                <div
-                  key={c.card.id}
-                  className={`ln-row ln-card${selected === c.card.id ? ' ln-sel' : ''}`}
-                  data-id={String(c.card.id)}
-                >
-                  {bodies.get(c.card.id)}
-                </div>
-              ))}
+              {groups
+                ? groups.map((g) => (
+                    <div key={g.item?.id ?? 'u'} role="group" aria-label={g.item?.title ?? 'Ungrouped'}>
+                      <GroupHead item={g.item} progress={g.progress} actions={p.actions} />
+                      {rowsOf(g.cards)}
+                    </div>
+                  ))
+                : rowsOf(mine)}
             </div>
           </section>
         );

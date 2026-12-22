@@ -36,7 +36,7 @@ Forecasts estimate when remaining work will finish using Monte Carlo simulation 
 
 These views answer: when is work planned, and in what order can it run?
 
-- **Roadmap**: shows when each piece of work is planned, sprint by sprint, plotting each card as a bar across iterations with completion fill, target-date markers, blocked and external-dependency badges, and an unplanned column.
+- **Roadmap**: shows when each piece of work is planned, sprint by sprint, plotting each card as a bar across iterations with completion fill, target-date markers, blocked and external-dependency badges, and an unplanned column. Cards are grouped under **Rows** items, including in team lanes; each group header stays in view while scrolling, and selecting it opens the item.
   - **Dependency lines**: hover, focus, or select a card to draw its dependency chain, or click **All arrows** to draw every line. Planning conflicts are flagged on bars and lines (**No sprint yet**, **Same sprint**, **Too early**), with a count button (**N planning conflicts**) in the toolbar that steps through them.
 - **Map**: shows what is planned in which sprint and what depends on what, laying out groups as rows and iterations as columns with dependency arrows and wave badges. Use **Expanded rows** in the toolbar to choose which groups are expanded.
   - A card with its own sprint sits in that sprint; one without a sprint of its own sits in the first sprint of its planned items (matching where its **Roadmap** bar starts), marked **From items** (hover to see the first and last sprint). Only a card with nothing planned stays in **Unplanned**, and removed items are ignored.
