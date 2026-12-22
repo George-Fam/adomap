@@ -19,7 +19,13 @@ export interface PaceContext {
   // Never rejects; answers to the same request are cached and shared until the next data update.
   history(request: HistoryRequest): Promise<HistoryResult | AppError>;
   prefs?: PacePrefs;
-  headless?: { width: number; workingOnly: boolean; overlays?: readonly Overlay[]; height?: number };
+  headless?: {
+    width: number;
+    workingOnly: boolean;
+    overlays?: readonly Overlay[];
+    height?: number;
+    unit?: BurndownUnit;
+  };
 }
 
 export interface PacePrefs {

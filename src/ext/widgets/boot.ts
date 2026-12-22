@@ -24,6 +24,7 @@ export const HISTORY_LOCK = 'adomap.history';
 
 export const widgetContribution = (kind: WidgetKind): string => `adomap-widget-${kind}`;
 export const CONFIG_CONTRIBUTION = 'adomap-widget-config';
+export const BURNDOWN_CONFIG_CONTRIBUTION = 'adomap-widget-config-burndown';
 
 export interface WidgetBootOptions {
   sdk: WidgetSdk;

@@ -1,5 +1,6 @@
 import { Field, FluentProvider, Input, MessageBar, MessageBarBody, Select } from '@fluentui/react-components';
 import { useEffect, useState } from 'react';
+import { parseUnit, type BurndownUnit } from '../../domain/pace/unit';
 import '../../styles/fluent.css';
 import { useFluentTheme, useThemeVariables } from '../../views/shared/theme';
 
@@ -9,13 +10,17 @@ export interface ConfigFormProps {
   dashboardTeam: string;
   failure: string;
   onChange(team: string): void;
+  unit: BurndownUnit | null;
+  onUnit(unit: BurndownUnit): void;
   onShown(): void;
 }
 
-export function ConfigForm({ team, names, dashboardTeam, failure, onChange, onShown }: ConfigFormProps) {
+export function ConfigForm(props: ConfigFormProps) {
+  const { team, names, dashboardTeam, failure, onChange, onUnit, onShown } = props;
   const { theme, variant } = useFluentTheme('extension');
   useThemeVariables(theme, variant);
   const [value, setValue] = useState(team);
+  const [unit, setUnit] = useState(props.unit);
   useEffect(() => {
     onShown();
   }, [onShown, failure]);
@@ -42,6 +47,22 @@ export function ConfigForm({ team, names, dashboardTeam, failure, onChange, onSh
             <Input value={value} placeholder="Dashboard team" onChange={(_, d) => commit(d.value)} />
           )}
         </Field>
+        {unit && (
+          <Field label="Unit" hint="Count treats each item as 1, estimated or not, and works without a points field.">
+            <Select
+              value={unit}
+              onChange={(_, d) => {
+                const next = parseUnit(d.value);
+                if (!next) return;
+                setUnit(next);
+                onUnit(next);
+              }}
+            >
+              <option value="points">Points</option>
+              <option value="count">Count</option>
+            </Select>
+          </Field>
+        )}
         {failure && (
           <MessageBar intent="error">
             <MessageBarBody>{`Could not load teams: ${failure}`}</MessageBarBody>

@@ -5,6 +5,7 @@ import type { Profile } from '../../src/api/generated/Profile';
 import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { visibleLevels, type MapColumn, type MapOptions } from '../../src/domain/mapModel';
 import type { PaceInput } from '../../src/domain/pace/input';
+import type { BurndownUnit } from '../../src/domain/pace/unit';
 import { defaultSprint, sprintIndices } from '../../src/domain/sprintReview';
 import { isDone } from '../../src/domain/workspace';
 import { eventDay } from '../../src/views/shared/format';
@@ -24,6 +25,14 @@ export const NO_HISTORY: ToolEnv = {
   history: () => Promise.reject(new ToolError('No history available.')),
 };
 
+export interface ToolCharts {
+  charts: PaceChart[];
+  input: PaceInput;
+  workingOnly: boolean;
+  overlays?: readonly Overlay[];
+  unit?: BurndownUnit;
+}
+
 export interface Tool {
   name: string;
   description: string;
@@ -31,10 +40,7 @@ export interface Tool {
   inputSchema: z.ZodObject;
   run(ctx: Context, args: Args, env: ToolEnv): unknown;
   text?(result: object): string;
-  charts?(
-    ctx: Context,
-    args: Args,
-  ): { charts: PaceChart[]; input: PaceInput; workingOnly: boolean; overlays?: readonly Overlay[] };
+  charts?(ctx: Context, args: Args): ToolCharts;
   image?(
     ctx: Context,
     args: Args,
@@ -48,10 +54,7 @@ export function defineTool<S extends z.ZodObject>(spec: {
   precheck?: (args: z.infer<S>) => void;
   run: (ctx: Context, args: z.infer<S>, env: ToolEnv) => unknown;
   text?: (result: object) => string;
-  charts?: (
-    ctx: Context,
-    args: z.infer<S>,
-  ) => { charts: PaceChart[]; input: PaceInput; workingOnly: boolean; overlays?: readonly Overlay[] };
+  charts?: (ctx: Context, args: z.infer<S>) => ToolCharts;
   image?: (
     ctx: Context,
     args: z.infer<S>,

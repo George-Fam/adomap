@@ -44,7 +44,8 @@ export function bootWidget(opts: WidgetBootOptions, kind: WidgetKind): IConfigur
       throw e;
     }
     if (mine !== generation) return;
-    const team = resolveTeam(parseConfig(settings.customSettings), () => sdk.getTeamContext().name);
+    const config = parseConfig(settings.customSettings);
+    const team = resolveTeam(config, () => sdk.getTeamContext().name);
     const client = createExtClient({
       sdk,
       bridge: ready.bridge,
@@ -78,7 +79,7 @@ export function bootWidget(opts: WidgetBootOptions, kind: WidgetKind): IConfigur
     );
     const openItem = (id: number): void => void client.openItem(id).catch(() => undefined);
     const foot = footText(team || ready.host.projectName, data.fetchedAt, Math.floor(now() / 1000));
-    show(widgetBody(kind, view, { history, openItem }), foot, data.warnings.map(redact).join('\n'));
+    show(widgetBody(kind, view, { history, openItem }, config.unit), foot, data.warnings.map(redact).join('\n'));
   }
 
   const widget: IConfigurableWidget = {
