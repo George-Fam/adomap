@@ -42,13 +42,14 @@ export default defineConfig({
     modulePreload: false,
     assetsInlineLimit: 0,
     rollupOptions: {
-      // The hub, the three dashboard widgets (#150) and their configuration page.
+      // The hub, the three dashboard widgets (#150) and their configuration pages.
       input: [
         'hub.html',
         'widget-burndown.html',
         'widget-summary.html',
         'widget-heldup.html',
         'widget-config.html',
+        'widget-config-burndown.html',
       ].map((page) => here(`extension/${page}`)),
       output: {
         assetFileNames: (info) =>

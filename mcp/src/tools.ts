@@ -80,7 +80,7 @@ export async function toolImages(tool: Tool, doc: SnapshotDoc, args: Args, env: 
     return toContent(await renderCharts([{ svg: (w, t) => svg(subtitle, w, t) }], width, theme));
   }
   if (!tool.charts) return [];
-  const { charts, input, workingOnly, overlays } = tool.charts(ctx, parsed);
+  const { charts, input, workingOnly, overlays, unit } = tool.charts(ctx, parsed);
   const sprint = input.model.columns[input.sprint]?.name ?? '';
   const pace: PaceContext = {
     // Pass forecastTeams and team as in src/views/context.ts so rendered charts match the JSON and app hub.
@@ -93,6 +93,6 @@ export async function toolImages(tool: Tool, doc: SnapshotDoc, args: Args, env: 
     history: (req) => env.history(req).catch((e: unknown) => ({ code: 'unexpected', message: String(e) }) as const),
   };
   const subtitle = `${doc.project.name} · ${sprint} · as of ${ctx.asOf.slice(0, 10)}`;
-  const jobs = charts.map((chart) => ({ chart, ctx: pace, workingOnly, overlays, subtitle }));
+  const jobs = charts.map((chart) => ({ chart, ctx: pace, workingOnly, overlays, unit, subtitle }));
   return toContent(await renderCharts(jobs, width, theme));
 }

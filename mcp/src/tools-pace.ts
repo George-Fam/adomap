@@ -40,6 +40,7 @@ import {
   usualSentence,
   type Usual,
 } from '../../src/domain/pace/usual';
+import { inUnit } from '../../src/domain/pace/unit';
 import { allTeamsVelocity, teamVelocities, velocityData, VELOCITY_SPRINTS } from '../../src/domain/pace/velocity';
 import { burndown } from '../../src/views/sprint/pace/burndown';
 import { criticalPath as criticalPathChart } from '../../src/views/sprint/pace/critical-path';
@@ -110,11 +111,12 @@ function usualOut(
   usual: Usual,
   points: readonly { x: number; label: string; day: Date | null }[],
   start: number,
+  noun: 'points' | 'items',
 ): object {
   if ('note' in usual) return { note: usual.note };
   const pct = (share: number): number => round1(share * 100);
   return {
-    sprints: usual.curves.map((c) => ({ sprint: c.name, start_points: round1(c.start) })),
+    sprints: usual.curves.map((c) => ({ sprint: c.name, [`start_${noun}`]: round1(c.start) })),
     band: 'median and range (min to max) of the sprints, at the same share of the sprint elapsed',
     days: points.map((p) => {
       const b = usual.band[p.x];
@@ -123,7 +125,7 @@ function usualOut(
         label: p.label,
         elapsed_pct: pct(b?.f ?? 0),
         left_pct: { median: pct(b?.median ?? 0), low: pct(b?.low ?? 0), high: pct(b?.high ?? 0) },
-        points: {
+        [noun]: {
           median: round1(start * (b?.median ?? 0)),
           low: round1(start * (b?.low ?? 0)),
           high: round1(start * (b?.high ?? 0)),
@@ -171,7 +173,10 @@ export const getSprintBurndown = defineTool({
     'completed and added each day; and the scope: the total points of the sprint (open and completed) at each point, ' +
     'with the cards added, removed (moved out of the sprint or set to a removed state) and re-estimated since the ' +
     'point before (a re-estimate counts by its difference, apart from added and removed). ' +
-    'days_mode "working" leaves the non-working days out of the axis. The JSON is always complete. The image ' +
+    'days_mode "working" leaves the non-working days out of the axis. ' +
+    'unit "count" counts every work item as 1 in both JSON (unit "items", start_items and usual items fields, no ' +
+    're-estimates) and image, and works without points or when points are above card_level. The JSON is always ' +
+    'complete. The image ' +
     'draws the essentials (the three layers, the ideal line, non-working days) and, with `overlays`, any of: ' +
     '"usual" (the usual sprint\'s line), "scope" (the scope line and its markers), "per_day" (the per-day bars). ' +
     PACE_NOTE,
@@ -180,6 +185,12 @@ export const getSprintBurndown = defineTool({
       .enum(['all', 'working'])
       .optional()
       .describe('"all" (default): every day; "working": the team\'s working days only.'),
+    unit: z
+      .enum(['points', 'count'])
+      .optional()
+      .describe(
+        '"points" (default): story points; "count": work items (every item counts as 1, with or without an estimate), for both JSON and image.',
+      ),
     overlays: z
       .array(z.enum(['usual', 'scope', 'per_day']))
       .optional()
@@ -190,39 +201,37 @@ export const getSprintBurndown = defineTool({
     input: pointsArg(ctx, args.sprint),
     workingOnly: args.days_mode === 'working',
     overlays: [...new Set(args.overlays ?? [])],
+    unit: args.unit,
   }),
   async run(ctx, args, env) {
     const mode = args.days_mode ?? 'all';
     const input = pointsArg(ctx, args.sprint);
-    const plan = burndownPlan(input);
+    const unit = args.unit ?? 'points';
+    const noun = unit === 'count' ? 'items' : 'points';
+    const short = unit === 'count' ? 'items' : 'pts';
+    const plan = burndownPlan(input, unit);
     if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
-    const off = pointsOff(ctx);
+    const off = unit === 'points' ? pointsOff(ctx) : null;
     if (off) return { sprint: sprintOf(input), note: off, summary: off };
     const history = await env.history(plan.request);
+    const snaps = inUnit(history.snapshots, unit);
     const days = burndownDays(input.calendar, plan.bounds, mode === 'working');
     const counts = countsIn(input);
-    const points = burndownSeries(plan, history.snapshots, input.profile, counts, days);
+    const points = burndownSeries(plan, snaps, input.profile, counts, days);
     const start = points[0] ? burndownTotal(points[0]) : 0;
-    const sources = usualPlan(input);
+    const sources = usualPlan(input, unit);
     const past = await Promise.all(
       sources.map((src) =>
         env.history(src.plan.request).then(
-          (r) => r.snapshots,
+          (r) => inUnit(r.snapshots, unit),
           () => null,
         ),
       ),
     );
-    const usual = usualFrom(
-      input,
-      sources,
-      past,
-      points,
-      days.only,
-      sprintStart(plan, history.snapshots, input.profile, counts),
-    );
+    const usual = usualFrom(input, sources, past, points, days.only, sprintStart(plan, snaps, input.profile, counts));
     const flow = perDayFlow(points);
-    const scope = scopeSeries(plan, history.snapshots, counts, points);
-    const scopeLine = scopeSentence(scope);
+    const scope = scopeSeries(plan, snaps, counts, points);
+    const scopeLine = scopeSentence(scope, unit);
     const busiest = busiestDay(flow);
     const addedTotal = flow.reduce((a, d) => a + (d.added ?? 0), 0);
     const ids = (list: readonly { id: number }[]): number[] => list.map((m) => m.id);
@@ -232,11 +241,11 @@ export const getSprintBurndown = defineTool({
     const blocked = last?.remaining?.blocked ?? 0;
     return {
       sprint: sprintOf(input),
-      unit: 'points',
+      unit: noun,
       days_mode: days.only ? 'working' : 'all',
       ...(mode === 'working' && !days.only ? { note: WORKING_DAYS_NOTE } : {}),
       team_calendar: input.calendar !== null,
-      start_points: round1(start),
+      [`start_${noun}`]: round1(start),
       days: points.map((p) => {
         const r = p.remaining;
         const ev = p.events;
@@ -260,12 +269,16 @@ export const getSprintBurndown = defineTool({
           ...(ev && ev.blocked.length > 0 ? { became_blocked_or_waiting: ids(ev.blocked) } : {}),
         };
       }),
-      usual: usualOut(usual, points, 'note' in usual ? start : usual.start),
+      usual: usualOut(usual, points, 'note' in usual ? start : usual.start, noun),
       scope: scope.map((sp) => {
         const p = points[sp.x];
         const d = scopeSums(sp);
         const cards = (list: readonly ScopeCard[]) =>
-          list.map((c) => ({ id: c.id, points: round1(c.points), ...(c.why ? { why: c.why } : {}) }));
+          list.map((c) => ({
+            id: c.id,
+            ...(unit === 'points' ? { points: round1(c.points) } : {}),
+            ...(c.why ? { why: c.why } : {}),
+          }));
         return {
           day: p?.day ? localDay(p.day.getTime()) : null,
           label: p?.label ?? '',
@@ -299,13 +312,13 @@ export const getSprintBurndown = defineTool({
       warnings: history.warnings,
       summary:
         (last
-          ? `${sprint}: ${round1(burndownTotal(last))} of ${round1(start)} pts left at ${last.label === 'Start' ? 'the start' : `the end of ${last.label}${last.sofar ? ', so far' : ''}`} ` +
+          ? `${sprint}: ${round1(burndownTotal(last))} of ${round1(start)} ${short} left at ${last.label === 'Start' ? 'the start' : `the end of ${last.label}${last.sofar ? ', so far' : ''}`} ` +
             `(ideal ${round1(start * last.ideal)}), ${round1(blocked)} blocked or waiting; ${reached.length - 1} of ${points.length - 1} ${days.only ? 'working ' : ''}days reached.`
           : `${sprint}: no history for this sprint yet.`) +
         ('note' in usual ? ` ${usual.note}` : usual.status ? ` ${usualSentence(usual.status)}` : '') +
         (last && last.x > 0
-          ? ` Per day: ${busiest ? `most points completed on ${points[busiest.x]?.label ?? ''} (${round1(busiest.completed ?? 0)})` : 'no points completed yet'}` +
-            `, ${round1(addedTotal)} pts added after the start.`
+          ? ` Per day: ${busiest ? `most ${noun} completed on ${points[busiest.x]?.label ?? ''} (${round1(busiest.completed ?? 0)})` : `no ${noun} completed yet`}` +
+            `, ${round1(addedTotal)} ${short} added after the start.`
           : '') +
         (scopeLine ? ` ${scopeLine}` : ''),
     };
