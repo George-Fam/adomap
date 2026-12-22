@@ -129,6 +129,7 @@ async function runFrame(kind: string): Promise<void> {
     projectName: project,
     collectionUrl: `${location.origin}/${encodeURIComponent(collection)}/`,
     userName: 'Dev',
+    userId: '',
     extensionId: 'example-publisher.adomap',
   });
   if (kind.startsWith('config')) {

@@ -12,16 +12,22 @@ import {
   HISTORY_MAX_ENTRIES,
   memoryCacheStorage,
 } from './snapshotCache';
-import { fakeBridge, fakeSdk, HOST, memoryStorage, profile, SNAPSHOT, TOKEN } from './testing';
+import { fakeBridge, fakeSdk, HOST, memoryStorage, profile, SNAPSHOT, TOKEN, USER_ID } from './testing';
 
 const T0 = 1_800_000_000_000;
+const OTHER_USER = '00000000-0000-4000-8000-0000000000bb';
 
-function load(sdk: ReturnType<typeof fakeSdk>, cache: ReturnType<typeof memoryCacheStorage>, nowMs: number) {
+function load(
+  sdk: ReturnType<typeof fakeSdk>,
+  cache: ReturnType<typeof memoryCacheStorage>,
+  nowMs: number,
+  userId = USER_ID,
+) {
   const { bridge, seen } = fakeBridge();
   const client = createExtClient({
     sdk: sdk.sdk,
     bridge,
-    host: HOST,
+    host: { ...HOST, userId },
     themeStorage: memoryStorage(),
     now: () => nowMs,
     pageProtocol: 'https:',
@@ -84,6 +90,38 @@ describe('extension snapshot cache', () => {
     expect((await load(sdk, cache, T0).client.getState()).data).toBeNull();
   });
 
+  it('never shows one account the snapshot of another, and stores no user id', async () => {
+    const sdk = fakeSdk();
+    const cache = memoryCacheStorage();
+    const first = load(sdk, cache, T0);
+    await first.client.saveProfile(profile('Mine'));
+    await first.client.refresh();
+    expect((await load(sdk, cache, T0, OTHER_USER).client.getState()).data).toBeNull();
+    expect((await load(sdk, cache, T0).client.getState()).data).toEqual(SNAPSHOT);
+    expect(JSON.stringify([...cache.entries.values()])).not.toContain(USER_ID);
+  });
+
+  it('without a user id reads and keeps the entries of earlier versions; with one, never reads them and removes them', async () => {
+    const sdk = fakeSdk();
+    const cache = memoryCacheStorage();
+    const old = load(sdk, cache, T0, '');
+    await old.client.saveProfile(profile('Mine'));
+    await old.client.refresh();
+    const [key] = [...cache.entries.keys()];
+    expect(key).toMatch(/^\["https:/);
+    const past = { instant: 'x', past: true, items: [], predecessors: [], dependencies: [] };
+    cache.history.set('0a', { key: '0a', scope: '0a', snapshot: past, used_at: 1 });
+    expect((await load(sdk, cache, T0, '').client.getState()).data).toEqual(SNAPSHOT);
+    expect(cache.history.size).toBe(1);
+
+    const own = load(sdk, cache, T0);
+    expect((await own.client.getState()).data).toBeNull();
+    await own.client.refresh();
+    await vi.waitFor(() => expect(cache.history.size).toBe(0));
+    expect(cache.entries.has(key!)).toBe(false);
+    expect(cache.entries.size).toBe(1);
+  });
+
   it('keeps the last keys only, evicting the least recently used', async () => {
     const storage = memoryCacheStorage();
     let t = 1;
@@ -137,7 +175,11 @@ describe('extension snapshot cache', () => {
 });
 
 describe('extension past history cache', () => {
-  function historyLoad(sdk: ReturnType<typeof fakeSdk>, cache: ReturnType<typeof memoryCacheStorage>) {
+  function historyLoad(
+    sdk: ReturnType<typeof fakeSdk>,
+    cache: ReturnType<typeof memoryCacheStorage>,
+    userId = USER_ID,
+  ) {
     const asked: string[][] = [];
     const { bridge } = fakeBridge();
     const client = createExtClient({
@@ -157,7 +199,7 @@ describe('extension past history cache', () => {
           return JSON.stringify({ snapshots, future: [], warnings: [] });
         },
       },
-      host: HOST,
+      host: { ...HOST, userId },
       themeStorage: memoryStorage(),
       now: () => T0,
       pageProtocol: 'https:',
@@ -166,7 +208,7 @@ describe('extension past history cache', () => {
     return { client, asked };
   }
 
-  it('lets another frame find the past instants, but fetches "now" again; another scope or iteration misses', async () => {
+  it('lets another frame find the past instants, but fetches "now" again; another account, scope or iteration misses', async () => {
     const sdk = fakeSdk();
     const cache = memoryCacheStorage();
     const request: HistoryRequest = {
@@ -185,6 +227,11 @@ describe('extension past history cache', () => {
     const answer = await b.client.history(request);
     expect(b.asked).toEqual([['2031-01-01T00:00:00Z']]);
     expect(answer.snapshots.map((snap) => snap.instant)).toEqual(request.instants);
+
+    const other = historyLoad(sdk, cache, OTHER_USER);
+    await other.client.getState();
+    await other.client.history(request);
+    expect(other.asked).toEqual([request.instants]);
 
     await b.client.history({ ...request, iteration: null });
     expect(b.asked[1]).toEqual(request.instants);
