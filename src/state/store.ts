@@ -17,6 +17,7 @@ export interface AppState {
   busy: boolean;
   error: AppError | null;
   notice: string | null;
+  signIns: number;
 }
 
 type Listener = (state: AppState) => void;
@@ -26,7 +27,9 @@ export interface StoreOptions {
 }
 
 export function createStore(client: Client, options: StoreOptions = {}) {
-  let state: AppState = { snapshot: null, busy: false, error: null, notice: null };
+  let state: AppState = { snapshot: null, busy: false, error: null, notice: null, signIns: 0 };
+  let signedOut = false;
+  let signInChanges = 0;
   const listeners = new Set<Listener>();
 
   function set(patch: Partial<AppState>): void {
@@ -34,10 +37,33 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     for (const l of [...listeners]) l(state);
   }
 
+  function awaitingSignIn(): boolean {
+    const snap = state.snapshot;
+    return snap?.settings?.connection.auth === 'entra' && (signedOut || !snap.has_token);
+  }
+
+  // Any request can complete a pending Entra device-code sign-in, after which the host clears
+  // the previous account's data, so sync the page with host state.
+  async function call<T>(fn: () => Promise<T>): Promise<T> {
+    const waiting = awaitingSignIn();
+    try {
+      return await fn();
+    } catch (e) {
+      if (toAppError(e).code === 'no_token') signedOut = true;
+      throw e;
+    } finally {
+      const snap = waiting ? await client.getState().catch(() => null) : null;
+      if (snap?.has_token && awaitingSignIn()) {
+        signedOut = false;
+        set({ snapshot: snap, signIns: state.signIns + 1 });
+      }
+    }
+  }
+
   async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
     set({ busy: true, error: null });
     try {
-      const out = await fn();
+      const out = await call(fn);
       set({ busy: false });
       return out;
     } catch (e) {
@@ -53,13 +79,25 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     return true;
   }
 
+  // A failed sign-in change may already have cleared data or stored the token, so resync with host state.
+  async function signInAction(fn: () => Promise<AppSnapshot>): Promise<boolean> {
+    const snap = await run(fn);
+    signedOut = false;
+    signInChanges++;
+    set({ signIns: state.signIns + 1, ...(snap ? { snapshot: snap } : {}) });
+    if (!snap) await reload();
+    return !!snap;
+  }
+
   function mayLearn(): boolean {
     return !!options.hostLearnsProjects && needsLearning(state.snapshot?.settings);
   }
 
   async function reload(): Promise<void> {
+    const { signIns } = state;
     try {
-      set({ snapshot: await client.getState() });
+      const snapshot = await client.getState();
+      if (signIns === state.signIns) set({ snapshot });
     } catch {
       /* the next load shows it */
     }
@@ -68,9 +106,11 @@ export function createStore(client: Client, options: StoreOptions = {}) {
   async function refresh(codeSignIn = false): Promise<boolean> {
     const learn = mayLearn();
     const before = activeProject(state.snapshot?.settings);
+    const changesBefore = signInChanges;
     const r = await run(() => (codeSignIn ? client.refresh({ codeSignIn: true }) : client.refresh()));
-    if (learn) await reload();
-    if (!r || !state.snapshot) return false;
+    const changed = changesBefore !== signInChanges;
+    if (learn || changed) await reload();
+    if (changed || !r || !state.snapshot) return false;
     const now = activeProject(state.snapshot.settings);
     // Compared by id. A refresh that learnt the project's GUID changed its id, not its name.
     const same = now?.id === before?.id || (learn && !!now && now.name === before?.name);
@@ -82,7 +122,7 @@ export function createStore(client: Client, options: StoreOptions = {}) {
 
   async function quiet<T>(fn: () => Promise<T>): Promise<T | AppError> {
     try {
-      return await fn();
+      return await call(fn);
     } catch (e) {
       return toAppError(e);
     }
@@ -108,7 +148,11 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     load: () => snapshotAction(() => client.getState()),
     refresh: (): Promise<boolean> => refresh(),
     codeSignIn: (): Promise<boolean> => refresh(true),
-    saveSettings: (form: SettingsForm) => snapshotAction(() => client.saveSettings(form)),
+    saveSettings: (form: SettingsForm) => {
+      const auth = state.snapshot?.settings?.connection.auth;
+      const signIn = form.token.trim() !== '' || (auth !== undefined && auth !== form.settings.connection.auth);
+      return (signIn ? signInAction : snapshotAction)(() => client.saveSettings(form));
+    },
     async switchProject(id: string): Promise<boolean> {
       const settings = state.snapshot?.settings;
       if (!settings || state.busy || settings.active_project === id || !settings.projects.some((p) => p.id === id))
@@ -143,11 +187,11 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     listProjects: (): Promise<ProjectInfo[] | AppError> => quiet(() => client.listProjects()),
     history: (request: HistoryRequest): Promise<HistoryResult | AppError> => quiet(() => client.history(request)),
     listTeams: (projectId: string): Promise<TeamInfo[] | AppError> => quiet(() => client.listTeams(projectId)),
-    clearToken: () => snapshotAction(() => client.clearToken()),
+    clearToken: () => signInAction(() => client.clearToken()),
     browserSignIn: !!client.entraSignIn,
     entraSignIn: (): Promise<boolean> => {
       const signIn = client.entraSignIn?.bind(client);
-      return signIn ? snapshotAction(signIn) : Promise.resolve(false);
+      return signIn ? signInAction(signIn) : Promise.resolve(false);
     },
     saveProfile: (profile: Profile, overlay?: ProjectOverlay | null) =>
       snapshotAction(() => client.saveProfile(profile, overlay)),

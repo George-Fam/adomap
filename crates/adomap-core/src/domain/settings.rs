@@ -263,6 +263,8 @@ pub struct Target {
     pub project: String,
     pub team: String,
     pub lane_teams: Vec<String>,
+    /// Sign-in marker when the request started (0 if the host has none). Isolates shared reads across accounts and is never derived from a credential.
+    pub sign_in: u64,
 }
 
 impl Target {
@@ -272,6 +274,7 @@ impl Target {
             project: project.into(),
             team: String::new(),
             lane_teams: Vec::new(),
+            sign_in: 0,
         }
     }
 
@@ -302,6 +305,7 @@ impl Settings {
             // Trimmed once here, so detection and fetch name the same team.
             team: project.team.trim().to_string(),
             lane_teams: lane_teams(&project.team, &project.lane_teams),
+            sign_in: 0,
         }
     }
 

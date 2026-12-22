@@ -855,6 +855,7 @@ mod tests {
             project: project.into(),
             team: String::new(),
             lane_teams: Vec::new(),
+            sign_in: 0,
         }
     }
 

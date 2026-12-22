@@ -195,6 +195,7 @@ async fn rebuild<T: Transport>(
 fn project_key(target: &Target) -> String {
     let c = &target.connection;
     [
+        &target.sign_in.to_string(),
         c.server_url.trim_end_matches('/'),
         &c.collection,
         &target.project,
@@ -210,6 +211,11 @@ fn team_key(target: &Target, profile: &Profile) -> String {
 
 static TEAM_AREAS: SharedReads<TeamRead> = SharedReads::new(TEAM_AREAS_TTL_SECS, false);
 static FEEDS: SharedReads<FeedRead> = SharedReads::new(FEED_TTL_SECS, true);
+
+pub fn forget_shared_reads() {
+    TEAM_AREAS.forget();
+    FEEDS.forget();
+}
 
 async fn snapshot_at<T: Transport>(
     transport: &T,
@@ -601,6 +607,33 @@ mod tests {
         );
         rt.block_on(call(NOW + TEAM_AREAS_TTL_SECS)).unwrap();
         assert_eq!(f.gets.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_shared_read_is_not_reused_after_the_sign_in_changed() {
+        let f = fake(vec![1], |id| Some(story(id, vec![])));
+        let request = HistoryRequest {
+            instants: vec!["2026-04-14T00:00:00Z".into()],
+            iteration: None,
+        };
+        for (sign_in, reads) in [(1, 1), (1, 1), (2, 2)] {
+            let team = Target {
+                team: "Areas Per Sign-in".into(),
+                sign_in,
+                ..target()
+            };
+            fetch_history(
+                &f,
+                &team,
+                &profile(),
+                &ProjectOverlay::default(),
+                &request,
+                NOW,
+            )
+            .await
+            .unwrap();
+            assert_eq!(f.gets.lock().unwrap().len(), reads);
+        }
     }
 
     /// Only one finished feed is kept, so tests that count reads must not run side by side.
