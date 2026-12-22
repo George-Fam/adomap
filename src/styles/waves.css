@@ -131,10 +131,44 @@
   overflow: hidden;
   border-left: 1px solid var(--line);
 }
-.wv-head span {
-  color: var(--muted);
+/* Size container so narrow columns (low zoom) ellipsize the wave name before the count, drop the ' cards' unit, then shrink to caption size and swap to the short label. */
+.wv-head {
+  container-type: inline-size;
+}
+.wv-head strong {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.wv-head > span {
+  flex: none;
+  color: var(--muted);
+}
+/* Narrow columns show the short label (e.g. 'W10' instead of 'Wave 10') so the wave number is never ellipsized; the full name stays clipped in the DOM for screen readers (.wv-head-full under max-width: 100px), and the tooltip keeps the full text. */
+.wv-head-short {
+  display: none;
+}
+@container (max-width: 130px) {
+  .wv-head-unit {
+    display: none;
+  }
+}
+@container (max-width: 100px) {
+  .wv-head > strong,
+  .wv-head > span {
+    font-size: 11px;
+  }
+  .wv-head-short {
+    display: inline;
+  }
+  .wv-head-full {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 .wv-head.rest strong {
   color: var(--behind);
@@ -155,8 +189,8 @@
   top: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
-  padding: 0.5rem 0.6rem;
+  gap: calc(1px + 2px * var(--lk, 1));
+  padding: calc(2px + 6px * var(--lk, 1)) 0.6rem;
   width: 100%;
   height: auto;
   max-height: 100%;
@@ -183,15 +217,42 @@ button.wv-lane-inner:focus-visible {
 }
 .wv-lane-title {
   font-weight: 600;
+  font-size: calc(10px + (var(--fs-body) - 10px) * var(--lk, 1));
+  line-height: 1.25;
+  /* Overrides global button white-space: nowrap so the line clamp wraps. */
+  white-space: normal;
   display: -webkit-box;
-  -webkit-line-clamp: 4;
+  -webkit-line-clamp: var(--ln, 4);
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
 }
 .wv-lane-meta {
+  /* Never shrink vertically in the stacked layout so the count is not cut at the bottom. */
+  flex: none;
   color: var(--muted);
-  font-size: var(--fs-caption);
+  font-size: calc(10px + (var(--fs-caption) - 10px) * var(--lk, 1));
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+/* Shortest rows (see fitLane in viewport.ts): title and meta share one line, and only the title ellipsizes, never the meta. */
+.wv-lane.inline .wv-lane-inner {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+.wv-lane.inline .wv-lane-title {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.wv-lane.inline .wv-lane-meta {
+  flex: none;
 }
 
 .wv-band,
@@ -343,6 +404,8 @@ button.wv-lane-inner:focus-visible {
   white-space: nowrap;
 }
 .wv-title {
+  /* Overrides global button white-space: nowrap so the line clamp wraps. */
+  white-space: normal;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
