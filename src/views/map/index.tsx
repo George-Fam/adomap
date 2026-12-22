@@ -4,8 +4,10 @@ import { Fragment, useLayoutEffect, useMemo, useRef, type CSSProperties, type Re
 import type { ContentViewProps, MapViewState } from '../contract';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { Profile } from '../../api/generated/Profile';
+import { placeByItems, type ItemsSpan } from '../../domain/cardSpan';
 import { withoutIdleColumns, type MapModel } from '../../domain/mapModel';
 import { defaultTeamAxis } from '../../domain/teamAxis';
+import { childrenIndex } from '../../domain/workspace';
 import '../../styles/map.css';
 import { arrowPath, dependencyChain, hexColor, type Box, type Edge } from '../shared/helpers';
 import { shortRange, waveLabel } from '../shared/format';
@@ -17,9 +19,11 @@ type Props = ContentViewProps & { state: MapViewState };
 
 export function MapView(props: Props) {
   const { ctx, actions } = props;
-  const { axis, m } = useMemo(() => {
+  const { axis, m, fromItems } = useMemo(() => {
     const a = defaultTeamAxis(ctx.model, ctx.forecastTeams);
-    return { axis: a, m: withoutIdleColumns(a?.model ?? ctx.model) };
+    const full = a?.model ?? ctx.model;
+    const placed = placeByItems(full, childrenIndex(ctx.byId.values()), a?.placeOn(full.columns));
+    return { axis: a, m: withoutIdleColumns(placed.model), fromItems: placed.fromItems };
   }, [ctx]);
   const total = m.groups.reduce((n, g) => n + g.cells.reduce((k, c) => k + c.length, 0), 0);
   if (total === 0)
@@ -28,17 +32,25 @@ export function MapView(props: Props) {
         <NoCards ctx={ctx} actions={actions} />
       </div>
     );
-  return <Board {...props} m={m} axisTeam={axis?.team ?? null} />;
+  return <Board {...props} m={m} fromItems={fromItems} axisTeam={axis?.team ?? null} />;
+}
+
+function spanTitle({ first, last }: ItemsSpan): string {
+  return first === last
+    ? `This card has no sprint of its own. Its planned items are in ${first.name}.`
+    : `This card has no sprint of its own. Its planned items run from ${first.name} to ${last.name}.`;
 }
 
 function CardBody({
   it,
   m,
+  span,
   cycleIds,
   profile,
 }: {
   it: WorkItem;
   m: MapModel;
+  span: ItemsSpan | undefined;
   cycleIds: Set<number>;
   profile: Profile;
 }) {
@@ -61,6 +73,11 @@ function CardBody({
     <>
       <div className="map-card-top">
         <span className="map-id">{`#${it.id}`}</span>
+        {span && (
+          <span className="map-from-items" title={spanTitle(span)}>
+            From items
+          </span>
+        )}
         {badge}
       </div>
       <div className="map-card-title">{it.title}</div>
@@ -80,8 +97,9 @@ function Board({
   visible,
   selected: sel,
   m,
+  fromItems,
   axisTeam,
-}: Props & { m: MapModel; axisTeam: string | null }) {
+}: Props & { m: MapModel; fromItems: ReadonlyMap<number, ItemsSpan>; axisTeam: string | null }) {
   const { profile } = ctx;
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -108,11 +126,11 @@ function Board({
         out.set(it.id, {
           cls,
           style: accent ? ({ '--type-color': accent } as CSSProperties) : undefined,
-          body: <CardBody it={it} m={m} cycleIds={cycleIds} profile={profile} />,
+          body: <CardBody it={it} m={m} span={fromItems.get(it.id)} cycleIds={cycleIds} profile={profile} />,
         });
       }
     return out;
-  }, [m, profile]);
+  }, [m, fromItems, profile]);
 
   useLayoutEffect(() => {
     const grid = gridRef.current;
