@@ -15,6 +15,7 @@ import {
   SETTINGS_DOC_ID,
 } from './profileStore';
 import { SERVICE } from './sdk';
+import { memoryCacheStorage } from './snapshotCache';
 import { fakeBridge, fakeSdk, HOST, memoryStorage, profile, PROJECT_ID, TOKEN } from './testing';
 
 const NOW_MS = 1_800_000_000_000;
@@ -242,7 +243,7 @@ describe('extClient shared defaults and profiles', () => {
 
 describe('extClient new profile fields', () => {
   const ACTIVATED = 'Microsoft.VSTS.Common.ActivatedDate';
-  const NOTICE = 'Profile updated: Activated date set from the server.';
+  const NOTICE = 'Core notice, not shown here.';
   const SHARED_KEY = `${PROFILES_COLLECTION}/shared`;
   const activatedOf = (doc: unknown) => (doc as { profile: Profile }).profile.fields.activated_date;
 
@@ -280,26 +281,128 @@ describe('extClient new profile fields', () => {
     return { calls, override };
   }
 
-  it('fills a new field of a profile shared by an older version, saves its document and tells the user once', async () => {
+  it('shows and fetches with the filled profile, saves nothing by itself, and saves it when the user does', async () => {
     const { calls, override } = filling(['System.Title', ACTIVATED]);
     const { client, data, seen } = setup({}, override);
     seedOld(data);
     const store = createStore(client);
     await store.load();
-    expect(store.get().snapshot!.profile!.fields.activated_date).toBeNull();
-    expect(store.get().snapshot!.profile!.declined_fields).toEqual([]);
+    expect(store.get().snapshot!.profile!.fields.activated_date).toBe(ACTIVATED);
 
     expect(await store.refresh()).toBe(true);
-    expect(activatedOf(data.docs.get(SHARED_KEY))).toBe(ACTIVATED);
-    expect(data.docs.get(SHARED_KEY)!.__etag).toBe(2);
-    expect(store.get().notice).toBe(NOTICE);
-    expect(store.get().snapshot!.profile!.fields.activated_date).toBe(ACTIVATED);
+    expect(store.get().notice).toBe(
+      'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them for everyone.',
+    );
     expect(activatedOf({ profile: JSON.parse(seen.profiles.at(-1)!) })).toBe(ACTIVATED);
-
     expect(await store.refresh()).toBe(true);
     expect(store.get().notice).toBeNull();
-    expect(data.docs.get(SHARED_KEY)!.__etag).toBe(2);
+    await store.load();
+    expect(store.get().snapshot!.profile!.fields.activated_date).toBe(ACTIVATED);
+    expect(activatedOf(data.docs.get(SHARED_KEY))).toBeUndefined();
+    expect(data.docs.get(SHARED_KEY)!.__etag).toBe(1);
     expect(calls.reads).toBe(1);
+
+    expect(await store.saveProfile(store.get().snapshot!.profile!)).toBe(true);
+    expect(activatedOf(data.docs.get(SHARED_KEY))).toBe(ACTIVATED);
+    expect(data.docs.get(SHARED_KEY)!.__etag).toBe(2);
+  });
+
+  it('finds the snapshot and past days of the last visit under the filled profile, in the hub and in a widget', async () => {
+    const { override } = filling([ACTIVATED]);
+    const fake = fakeSdk();
+    seedOld(fake.data);
+    const cache = memoryCacheStorage();
+    const past = { instant: '2026-04-14T00:00:00Z', past: true, items: [], predecessors: [], dependencies: [] };
+    const fetch_history = vi.fn(async () => JSON.stringify({ snapshots: [past], future: [], warnings: [] }));
+    const bridge = { ...fakeBridge().bridge, ...override, fetch_history };
+    const visit = (readOnly: boolean) =>
+      createExtClient({ sdk: fake.sdk, bridge, host: HOST, themeStorage: null, now: () => NOW_MS, cache, readOnly });
+    const request: HistoryRequest = { instants: [past.instant], iteration: null };
+    const first = visit(false);
+    await first.getState();
+    await first.refresh();
+    await first.history(request);
+    const written = structuredClone([...fake.data.docs]);
+    for (const readOnly of [false, true]) {
+      const next = visit(readOnly);
+      expect((await next.getState()).data).not.toBeNull();
+      expect((await next.history(request)).snapshots).toEqual([past]);
+    }
+    expect(fetch_history).toHaveBeenCalledTimes(1);
+    expect([...fake.data.docs]).toEqual(written);
+  });
+
+  it('gives the notice once per browser for each set of filled fields, without a refresh, and never to a widget', async () => {
+    const { override } = filling([ACTIVATED]);
+    const fake = fakeSdk();
+    seedOld(fake.data);
+    const bridge = { ...fakeBridge().bridge, ...override };
+    const themeStorage = memoryStorage();
+    const open = async (more: Partial<Parameters<typeof createExtClient>[0]> = {}) => {
+      const client = createExtClient({ sdk: fake.sdk, bridge, host: HOST, themeStorage, cache: null, ...more });
+      await client.getState();
+      return client;
+    };
+    expect((await open({ readOnly: true })).takeNotice()).toBeNull();
+    const first = await open();
+    expect(first.takeNotice()).toBe(
+      'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them for everyone.',
+    );
+    expect((await first.refresh()).notice).toBeNull();
+    expect((await open()).takeNotice()).toBeNull();
+
+    const more: Partial<WasmBridge> = {
+      async fill_profile_fields(_s, p) {
+        const old = JSON.parse(p) as Profile;
+        const fields = { ...old.fields, activated_date: ACTIVATED, target_date: 'Custom.Target' };
+        return JSON.stringify({ profile: { ...old, fields }, notice: null, fields: [] });
+      },
+    };
+    expect((await open({ bridge: { ...bridge, ...more } })).takeNotice()).toBe(
+      'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them for everyone.',
+    );
+
+    for (let page = 0; page < 2; page++) {
+      const client = await open({ themeStorage: null });
+      expect(client.takeNotice()).toBe(
+        'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them for everyone.',
+      );
+      await client.getState();
+      expect(client.takeNotice()).toBeNull();
+    }
+  });
+
+  it('fills the profile the project resolves to after a settings save, with no second lookup', async () => {
+    const { calls, override } = filling([ACTIVATED]);
+    const { client, data, seen } = setup({}, override);
+    seedOld(data);
+    const other = data.docs.get(SHARED_KEY)!;
+    data.docs.set(`${PROFILES_COLLECTION}/other`, {
+      ...other,
+      id: 'other',
+      profile: { ...(other.profile as Profile), id: 'other', name: 'Other' },
+    });
+    const { settings } = await client.getState();
+    const next = await client.saveSettings({ settings: { ...settings!, default_profile_id: 'other' }, token: '' });
+    expect([next.profile?.id, next.profile?.fields.activated_date]).toEqual(['other', ACTIVATED]);
+    await client.history({ instants: ['2026-04-14T00:00:00Z'], iteration: null });
+    expect(JSON.parse(seen.profiles.at(-1)!)).toEqual(next.profile);
+    expect(calls.reads).toBe(1);
+    expect(activatedOf(data.docs.get(`${PROFILES_COLLECTION}/other`))).toBeUndefined();
+  });
+
+  it('asks the server once per page load, also when that fails', async () => {
+    const fill_profile_fields = vi.fn(async () => {
+      throw JSON.stringify({ code: 'network', message: 'offline' });
+    });
+    const { client, data } = setup({}, { fill_profile_fields });
+    seedOld(data);
+    const store = createStore(client);
+    await store.load();
+    expect(await store.refresh()).toBe(true);
+    expect(await store.refresh()).toBe(true);
+    expect(fill_profile_fields).toHaveBeenCalledTimes(1);
+    expect(store.get().snapshot!.profile!.fields.activated_date).toBeNull();
   });
 
   it('leaves the field unset when the server lacks it, and reads the field list once', async () => {
@@ -348,9 +451,9 @@ describe('extClient new profile fields', () => {
     data.docs.set(SHARED_KEY, { id: 'shared', format: 2, profile: theirs, saved_by: 'Other User', __etag: 5 });
 
     expect(await store.refresh()).toBe(true);
+    expect(await store.saveProfile(store.get().snapshot!.profile!)).toBe(false);
     expect(activatedOf(data.docs.get(SHARED_KEY))).toBe('Custom.Started');
     expect(data.docs.get(SHARED_KEY)!.__etag).toBe(5);
-    expect(store.get().notice).toBeNull();
   });
 });
 
