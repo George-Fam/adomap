@@ -44,7 +44,7 @@ Every host sends Azure DevOps REST requests through `adomap-core`'s `azure_devop
 
 ## Where data is stored
 
-- **Desktop and CLI:** app data directory (`io.github.adomap`) holds atomic `0700`/`0600` JSON files: `settings.json`, `legacy-keyring.json`, `profiles/<id>.json`, and `cache/<project id>.json` (which also caches past history instants older than 1 hour). PAT and Entra ID refresh tokens live only in the OS keyring.
+- **Desktop and CLI:** app data directory (`io.github.adomap`) holds atomic `0700`/`0600` JSON files: `settings.json`, `legacy-keyring.json`, `profiles/<id>.json`, and `cache/<project id>.json` (which also caches past history instants older than 1 hour). PAT and Entra ID refresh tokens live only in the OS keyring. Saving a new token (including a renewed token for the same account), forgetting it, changing the sign-in type, or signing in with Entra ID clears the saved work item caches so the next load is fresh.
 - **Web extension:** shared profiles are saved in Azure DevOps extension data through the Extension SDK data manager (outside `Transport`, the only write adomap makes). The last snapshot is cached in IndexedDB (`src/ext/snapshotCache.ts`, up to 5 keys, background refresh when older than 15 minutes, no tokens). Past history snapshots stay in memory for the page load.
 
 ## Hard rules

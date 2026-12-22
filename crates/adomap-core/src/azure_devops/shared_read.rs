@@ -125,7 +125,42 @@ impl<T: Clone> SharedReads<T> {
 }
 
 impl<T> SharedReads<T> {
+    /// Also drops in-progress entries so their results are not cached when they finish.
+    pub(crate) fn forget(&self) {
+        for (_, entry) in std::mem::take(&mut *self.lock()) {
+            if let Entry::Reading(wakers) = entry {
+                wakers.into_iter().for_each(Waker::wake);
+            }
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, Vec<(String, Entry<T>)>> {
         crate::lock_unpoisoned(&self.entries)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn forget_drops_a_finished_read_and_one_in_progress() {
+        static READS: SharedReads<u32> = SharedReads::new(60, false);
+        let kept = || READS.get("k".into(), 1, false, |_, _| true, || async { Ok(0) });
+        let read = |value, forget: bool| {
+            let read = move || async move {
+                if forget {
+                    READS.forget();
+                }
+                Ok(value)
+            };
+            READS.get("k".into(), 1, true, |_, _| true, read)
+        };
+        assert_eq!(read(1, false).await.unwrap(), Some(1));
+        assert_eq!(kept().await.unwrap(), Some(1));
+        READS.forget();
+        assert_eq!(kept().await.unwrap(), None);
+        assert_eq!(read(2, true).await.unwrap(), Some(2));
+        assert_eq!(kept().await.unwrap(), None);
     }
 }
