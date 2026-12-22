@@ -1,7 +1,7 @@
 //! No `windows_subsystem` attribute (unlike the desktop app), so parent processes can read
-//! stdout on Windows. Never writes local files because the desktop app may be running; only
-//! `login` and `logout` write to the keyring (a refresh token rotated during another command
-//! is kept for that run only).
+//! stdout on Windows. Read commands never write local files because the desktop app may be
+//! running (a refresh token rotated during one is kept for that run only); `login` and `logout`
+//! update the keyring, clear saved work item data, and write `cache/sign-in.json`.
 mod args;
 mod output;
 mod shared;
@@ -30,7 +30,7 @@ use adomap_app::infra::azure_devops::transport::{Scope, Transport};
 use adomap_app::infra::azure_devops::AzureDevOpsSource;
 use adomap_app::infra::file_store::FileStore;
 use adomap_app::infra::secret_store::KeyringSecretStore;
-use adomap_app::services::app_service::AppService;
+use adomap_app::services::app_service::{sign_in_marker, AppService};
 use adomap_app::services::ports::{
     AuthFactory, CacheStore, ProfileStore, SecretStore, SettingsStore,
 };
@@ -218,6 +218,8 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
         Some(wanted) => Some(find_project(&settings, wanted)?.id.clone()),
     };
     let store = SelectedProject::new(files.clone(), selected).with_team(a.team.clone());
+    // Read before the data so data from an earlier sign-in never carries a later marker.
+    let sign_in = Some(sign_in_marker(&files));
     if a.refresh {
         let legacy = files.migrated_from_v1();
         let service: Cli = AppService::new(
@@ -232,7 +234,7 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
             service.refresh().await
         })?;
     }
-    render(&store, a.refresh)
+    render(&store, a.refresh, sign_in)
 }
 
 fn history(a: &HistoryArgs) -> Result<String, AppError> {
@@ -480,12 +482,23 @@ fn detached_snapshot(
             store.clone(),
         );
         service.refresh().await?;
-        render(&store, true)
+        render(&store, true, None)
     })
 }
 
-/// Verifies the token with one read-only request before saving it to the keyring; writes no
-/// files.
+fn sign_ins(
+) -> Result<AppService<AzureDevOpsSource, CliAuth, KeyringSecretStore, SelectedProject>, AppError> {
+    let store = SelectedProject::new(FileStore::new(data_dir()?), None).writing_caches();
+    Ok(AppService::new(
+        AzureDevOpsSource,
+        CliAuth,
+        KeyringSecretStore,
+        store,
+    ))
+}
+
+/// Verifies the token with one read-only request before saving it to the keyring, clearing
+/// saved work item data, and updating `cache/sign-in.json`.
 fn login(a: &LoginArgs) -> Result<(), AppError> {
     let (connection, project) = match &a.connection.server {
         Some(c) => {
@@ -528,8 +541,8 @@ fn login(a: &LoginArgs) -> Result<(), AppError> {
         e
     };
     block_on(check_token(&connection, &token, project.as_deref())).map_err(scrub)?;
-    KeyringSecretStore
-        .set(&connection.token_key(), token.expose())
+    sign_ins()?
+        .store_token(&connection, &token)
         .map_err(scrub)?;
     eprintln!("adomap-cli: token checked and saved in the system keyring for {place}.");
     Ok(())
@@ -556,7 +569,7 @@ fn entra_login(connection: &Connection, project: Option<&str>) -> Result<(), App
         |interval| async move { std::thread::sleep(interval) },
     ))?;
     block_on(check_token(connection, &refresh_token, project))?;
-    KeyringSecretStore.set(&key, refresh_token.expose())?;
+    sign_ins()?.store_token(connection, &refresh_token)?;
     eprintln!(
         "adomap-cli: signed in with Entra ID; the sign-in is saved in the system keyring for {place}."
     );
@@ -611,7 +624,7 @@ fn is_project_list(body: &[u8]) -> bool {
 /// Also removes any legacy adomap 0.3 keyring entry for this connection, or the desktop app
 /// would still use it.
 fn logout(a: &ConnectionArgs) -> Result<(), AppError> {
-    let (connection, settings) = match &a.server {
+    let connection = match &a.server {
         Some(c) => {
             let app = match desktop_settings() {
                 Ok((_, s)) => Some(s),
@@ -622,27 +635,12 @@ fn logout(a: &ConnectionArgs) -> Result<(), AppError> {
                     None
                 }
             };
-            (app_spelling(cli_connection(c, false)?, app.as_ref()), app)
+            app_spelling(cli_connection(c, false)?, app.as_ref())
         }
-        None => {
-            let (_, s) = desktop_settings()?;
-            (s.connection.clone(), Some(s))
-        }
+        None => desktop_settings()?.1.connection,
     };
-    let legacy = settings
-        .filter(|s| s.connection.token_key() == connection.token_key())
-        .and_then(|s| s.legacy_keyring_account);
     let place = redact(&connection.token_key());
-    let mut deleted = false;
-    entra::forget(&connection.entra_token_key());
-    let keys = [connection.token_key(), connection.entra_token_key()];
-    for key in keys.into_iter().chain(legacy) {
-        if KeyringSecretStore.get(&key)?.is_some() {
-            KeyringSecretStore.delete(&key)?;
-            deleted = true;
-        }
-    }
-    if deleted {
+    if sign_ins()?.forget_token(&connection)? {
         eprintln!("adomap-cli: token or sign-in deleted from the system keyring for {place}.");
     } else {
         eprintln!("adomap-cli: no token or sign-in was saved for {place}.");
@@ -650,7 +648,11 @@ fn logout(a: &ConnectionArgs) -> Result<(), AppError> {
     Ok(())
 }
 
-fn render(store: &SelectedProject, refreshed: bool) -> Result<String, AppError> {
+fn render(
+    store: &SelectedProject,
+    refreshed: bool,
+    sign_in: Option<u64>,
+) -> Result<String, AppError> {
     let settings = SettingsStore::load(store).ok_or_else(|| {
         AppError::new(ErrorCode::InvalidInput, "Settings are not configured yet.")
     })?;
@@ -677,6 +679,10 @@ fn render(store: &SelectedProject, refreshed: bool) -> Result<String, AppError> 
     let cache = CacheStore::load(store, &project.id)
         .filter(|c| c.is_for(&settings.target(project)))
         .ok_or_else(|| {
+            // Parsed by adomap-mcp to drop snapshots held from an earlier sign-in.
+            if let Some(n) = sign_in {
+                eprintln!("adomap-cli: sign_in {n}");
+            }
             AppError::new(
                 ErrorCode::NotFound,
                 format!(
@@ -699,6 +705,7 @@ fn render(store: &SelectedProject, refreshed: bool) -> Result<String, AppError> 
         overlay: &project.overlay,
         fetched_at: cache.fetched_at,
         refreshed,
+        sign_in,
         snapshot: &cache.data,
     };
     serde_json::to_string(&out)

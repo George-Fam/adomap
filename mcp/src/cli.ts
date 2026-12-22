@@ -12,7 +12,9 @@ import { primaryOnly } from '../../src/domain/teams';
 
 export const SNAPSHOT_FORMATS: readonly number[] = [1, 2];
 
-export class ToolError extends Error {}
+export class ToolError extends Error {
+  signIn?: number;
+}
 
 export interface SnapshotDoc {
   format: number;
@@ -23,6 +25,7 @@ export interface SnapshotDoc {
   overlay: ProjectOverlay;
   fetched_at: number;
   refreshed: boolean;
+  sign_in?: number;
   snapshot: Snapshot;
 }
 
@@ -71,6 +74,7 @@ export function systemLookup(): Lookup {
   };
 }
 
+const SIGN_IN_LINE = /^adomap-cli: sign_in (\d+)$/m;
 const ERROR_LINE = /^adomap-cli: error \[([a-z_]+)\]: (.*)$/m;
 
 function hint(code: string, message: string, refresh: boolean): string {
@@ -89,7 +93,12 @@ interface CliResult {
 function parseOutput(result: CliResult, refresh: boolean): unknown {
   if (result.exitCode !== 0) {
     const m = ERROR_LINE.exec(result.stderr);
-    if (m) throw new ToolError(`adomap-cli: ${m[2]} [${m[1]}].${hint(m[1] ?? '', m[2] ?? '', refresh)}`);
+    if (m) {
+      const error = new ToolError(`adomap-cli: ${m[2]} [${m[1]}].${hint(m[1] ?? '', m[2] ?? '', refresh)}`);
+      const signIn = SIGN_IN_LINE.exec(result.stderr)?.[1];
+      if (signIn !== undefined) error.signIn = Number(signIn);
+      throw error;
+    }
     const first = result.stderr.split('\n').find((l) => l.trim() !== '') ?? '';
     if (result.exitCode === 2) {
       throw new ToolError(

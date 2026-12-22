@@ -24,6 +24,8 @@ pub struct SnapshotOutput<'a> {
     pub overlay: &'a ProjectOverlay,
     pub fetched_at: u64,
     pub refreshed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<u64>,
     pub snapshot: &'a Snapshot,
 }
 
@@ -67,6 +69,7 @@ mod tests {
             overlay: &overlay,
             fetched_at: 1,
             refreshed: false,
+            sign_in: Some(1),
             snapshot: &snapshot,
         };
         let v = serde_json::to_value(&out).unwrap();
@@ -83,6 +86,7 @@ mod tests {
                 "profile_source",
                 "project",
                 "refreshed",
+                "sign_in",
                 "snapshot"
             ]
         );

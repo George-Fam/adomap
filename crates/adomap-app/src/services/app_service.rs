@@ -2034,9 +2034,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_read_in_progress_when_the_sign_in_changes_is_not_kept() {
-        for history in [false, true] {
+        for (history, elsewhere) in [(false, false), (true, false), (false, true), (true, true)] {
             let mem = Mem::default();
             let app = with_data(&mem).await;
+            let cli = super::tests::app(&mem);
             mem.cache
                 .borrow_mut()
                 .get_mut("a")
@@ -2052,7 +2053,15 @@ mod tests {
                     app.refresh().await.map(|_| ())
                 }
             };
-            let change = async { app.save_settings(unchanged_form(&app, "secret")).unwrap() };
+            let change = async {
+                if elsewhere {
+                    let connection = app.settings().unwrap().connection;
+                    cli.store_token(&connection, &Secret::new("secret"))
+                        .unwrap();
+                    return app.load_state();
+                }
+                app.save_settings(unchanged_form(&app, "secret")).unwrap()
+            };
             let (read, snap) = tokio::join!(read, change);
             assert!(read.unwrap_err().message.contains("changed during"));
             assert!(snap.data.is_none());
@@ -2081,6 +2090,19 @@ mod tests {
         mem.keyring_down.set(true);
         assert_eq!(app.save_settings(form).unwrap_err().message, "keyring");
         assert!(stored().is_empty() && holds_nothing(&app, &mem));
+    }
+
+    #[tokio::test]
+    async fn a_token_forgotten_by_another_process_is_noticed_at_the_next_request() {
+        let mem = Mem::default();
+        let app = with_data(&mem).await;
+        let connection = app.settings().unwrap().connection;
+        assert!(super::tests::app(&mem).forget_token(&connection).unwrap());
+        assert!(app.load_state().data.is_none());
+        assert!(!app.parked_history().is_empty());
+        assert_eq!(app.refresh().await.unwrap_err().code, ErrorCode::NoToken);
+        assert!(holds_nothing(&app, &mem));
+        assert!(!super::tests::app(&mem).forget_token(&connection).unwrap());
     }
 
     #[derive(Default)]
