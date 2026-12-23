@@ -100,8 +100,20 @@ function LanesBoard({
     const days = (span.end - span.start) / DAY;
     const ppd = Math.max(4, (width - label - 4) / days);
     const lanes = data.lanes.filter((l) => !off.has(laneName(l)));
-    const cards = data.cards.filter((c) => !off.has(laneName(c.lane)) && visible(c.card.id) && (showDone || c.open));
-    return { data, axis: span, ppd, label, w: Math.round(days * ppd), lanes, cards, actions, links: linkIndex(data) };
+    const matching = data.cards.filter((c) => !off.has(laneName(c.lane)) && visible(c.card.id));
+    const cards = matching.filter((c) => showDone || c.open);
+    return {
+      data,
+      axis: span,
+      ppd,
+      label,
+      w: Math.round(days * ppd),
+      lanes,
+      cards,
+      matching,
+      actions,
+      links: linkIndex(data),
+    };
   }, [data, axis, actions, width, visible, off, showDone]);
 
   useLayoutEffect(() => {
@@ -196,6 +208,8 @@ interface Paint {
   w: number;
   lanes: Lane[];
   cards: LaneCard[];
+  // Every card that passes the filters, done ones included: progress covers them all.
+  matching: LaneCard[];
   actions: ViewActions;
   links: Map<LaneCard, { waits: LaneLink[]; holds: LaneLink[] }>;
 }
@@ -481,15 +495,27 @@ function arrows(sv: SVGSVGElement, host: HTMLElement, p: Paint, rows: Map<number
 }
 
 function laneRows(p: Paint) {
-  const byLane = new Map<Lane, LaneCard[]>(p.lanes.map((l) => [l, []]));
-  for (const c of [...p.cards].sort((a, b) => (a.from ?? Infinity) - (b.from ?? Infinity))) byLane.get(c.lane)?.push(c);
-  const progressOf = (cards: readonly LaneCard[]): string => groupProgress(cards.map((c) => c.d));
-  return [...byLane].map(([lane, cards]) => ({
-    lane,
-    cards,
-    progress: progressOf(cards),
-    groups: p.data.groups && laneGroups(cards, p.data.groups).map((g) => ({ ...g, progress: progressOf(g.cards) })),
-  }));
+  const split = (list: readonly LaneCard[]): Map<Lane, LaneCard[]> => {
+    const by = new Map<Lane, LaneCard[]>(p.lanes.map((l) => [l, []]));
+    for (const c of [...list].sort((a, b) => (a.from ?? Infinity) - (b.from ?? Infinity))) by.get(c.lane)?.push(c);
+    return by;
+  };
+  const allBy = split(p.matching);
+  return [...split(p.cards)].map(([lane, cards]) => {
+    const all = allBy.get(lane) ?? cards;
+    const allGroups = p.data.groups ? new Map(laneGroups(all, p.data.groups).map((a) => [a.item, a.cards])) : null;
+    return {
+      lane,
+      cards,
+      progress: groupProgress(all, cards),
+      groups:
+        p.data.groups &&
+        laneGroups(cards, p.data.groups).map((g) => ({
+          ...g,
+          progress: groupProgress(allGroups?.get(g.item) ?? g.cards, g.cards),
+        })),
+    };
+  });
 }
 
 function Body({ p, selected }: { p: Paint; selected: number | null }) {
@@ -561,7 +587,9 @@ function Body({ p, selected }: { p: Paint; selected: number | null }) {
               <div className="ln-labelcell ln-lanetitle">
                 <span className="ln-swatch" />
                 <b title={laneName(l)}>{laneName(l)}</b>
-                <span className="ln-sub">{progress}</span>
+                <span className="ln-sub" title={progress.title}>
+                  {progress.text}
+                </span>
               </div>
               {l.other ? (
                 <div className="ln-track ln-sub ln-othernote">Not in a selected team</div>
