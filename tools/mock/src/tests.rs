@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use crate::{MockServer, Options, SCENARIO};
+use crate::{link_loop, MockServer, Options, SCENARIO};
 
 async fn http(
     base: &str,
@@ -121,7 +121,7 @@ async fn wiql_then_batch() {
     assert_eq!(who["displayName"], "Morgan Example");
     assert!(who["id"].is_null() && who.get("uniqueName").is_none());
     let too_many: Vec<u32> = (1..=201).collect();
-    let (st, _, _) = http(
+    let (st, _, body) = http(
         &m.base_url,
         "POST",
         &format!("{base}/workitemsbatch?api-version=7.1"),
@@ -129,7 +129,8 @@ async fn wiql_then_batch() {
         Some(&json!({ "ids": too_many })),
     )
     .await;
-    assert_eq!(st, 400);
+    assert_eq!(st, 500);
+    assert!(body.contains("VS403474"), "{body}");
 }
 
 #[tokio::test]
@@ -351,4 +352,51 @@ async fn link_query_refuses_or_between_source_and_target() {
     let (source, target) = (types("Source"), types("Target"));
     assert_eq!(ask(&format!("({source} OR {target})")).await, 400);
     assert_eq!(ask(&format!("({source}) AND ({target})")).await, 200);
+}
+
+fn linked(links: &[(&str, &str)]) -> String {
+    let mut sc: Value = serde_json::from_str(SCENARIO).unwrap();
+    sc["dependencies"] = links
+        .iter()
+        .map(|(p, s)| json!({ "predecessor": p, "successor": s }))
+        .collect();
+    sc.to_string()
+}
+
+#[test]
+fn a_link_that_closes_a_loop_is_named_with_its_chain() {
+    assert_eq!(link_loop(SCENARIO), None);
+    assert_eq!(
+        link_loop(&linked(&[("S1", "S2"), ("S1", "S3"), ("S2", "S3")])),
+        None
+    );
+    for (links, chain) in [
+        (vec![("S1", "S2"), ("S2", "S1")], "(S2 -> S1 -> S2)"),
+        (
+            vec![("S1", "S2"), ("S2", "S3"), ("S1", "S4"), ("S3", "S1")],
+            "(S3 -> S1 -> S2 -> S3)",
+        ),
+        (vec![("S1", "S1")], "(S1 -> S1)"),
+    ] {
+        let refused = link_loop(&linked(&links)).unwrap();
+        assert!(
+            refused.contains(chain) && refused.contains("TF201035"),
+            "{refused}"
+        );
+    }
+}
+
+#[tokio::test]
+#[should_panic(expected = "TF201035")]
+async fn a_scenario_with_a_loop_does_not_start() {
+    MockServer::start(&linked(&[("S1", "S2"), ("S2", "S1")]), Options::default()).await;
+}
+
+#[tokio::test]
+async fn loops_are_served_when_allowed() {
+    let options = Options {
+        allow_link_loops: true,
+        ..Options::default()
+    };
+    MockServer::start(&linked(&[("S1", "S2"), ("S2", "S1")]), options).await;
 }

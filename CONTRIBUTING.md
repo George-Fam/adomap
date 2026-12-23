@@ -62,7 +62,7 @@ Then open **Profile** and choose **Detect process**.
 
 For TLS, add `--tls`. The mock prints a CA certificate. Save it as a `.pem` file and set it under **CA certificate (PEM file path)** in **Settings**. Use an `https://` URL and leave **Allow plain HTTP** unchecked.
 
-Mock options: `--tls`, `--pat TOKEN`, `--port N`, `--scenario FILE` (default `tools/scenario/scenario.json`).
+Mock options: `--tls`, `--pat TOKEN`, `--port N`, `--scenario FILE` (default `tools/scenario/scenario.json`), `--allow-link-loops` (serve items that wait on each other in a circle; without it, the mock refuses them like the real server).
 
 Dev and test options (off by default):
 
