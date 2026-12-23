@@ -99,7 +99,7 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
   const open = model.groups
     .flatMap((g) => g.cells[input.sprint] ?? [])
     .filter((it) => input.visible(it.id) && !isDone(it));
-  const chain = longestChain(open, input.links.after);
+  const chain = longestChain(open, input.links.open.after);
   if (chain.length < 2) {
     return {
       note:

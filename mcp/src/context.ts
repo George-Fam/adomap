@@ -7,8 +7,10 @@ import {
   childrenIndex,
   isReady,
   links,
+  waitsOn,
   type CardRow,
   type Links,
+  type Wait,
 } from '../../src/domain/workspace';
 import type { SnapshotDoc } from './cli';
 
@@ -17,6 +19,7 @@ export interface Context {
   model: MapModel;
   byId: Map<number, WorkItem>;
   links: Links;
+  waits: Map<number, Wait[]>;
   rows: CardRow[];
   cardIds: Set<number>;
   ready: Set<number>;
@@ -36,9 +39,10 @@ export function buildContext(doc: SnapshotDoc, options: MapOptions = {}): Contex
     model,
     byId,
     links: l,
+    waits: waitsOn(model),
     rows,
     cardIds: new Set(cards.map((c) => c.id)),
-    ready: new Set(cards.filter((c) => isReady(c.id, l, byId)).map((c) => c.id)),
+    ready: new Set(cards.filter((c) => isReady(c.id, l)).map((c) => c.id)),
     kids: childrenIndex(snapshot.items),
     asOf: asOfDate(snapshot.items, doc.fetched_at),
   };
@@ -58,6 +62,13 @@ export function brief(it: WorkItem): Brief {
 export function ref(ctx: Context, id: number): Brief | { id: number } {
   const it = ctx.byId.get(id);
   return it ? brief(it) : { id };
+}
+
+export function waitingOn(ctx: Context, card: number): Array<Brief | { id: number; in_done_card?: object }> {
+  return (ctx.waits.get(card) ?? []).map((w) => ({
+    ...ref(ctx, w.id),
+    ...(w.inDone === null ? {} : { in_done_card: ref(ctx, w.inDone) }),
+  }));
 }
 
 export function columnName(columns: readonly MapColumn[], i: number | null): string | null {

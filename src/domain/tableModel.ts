@@ -1,7 +1,7 @@
 import type { Profile } from '../api/generated/Profile';
 import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapModel } from './mapModel';
-import { cardRows, type Links } from './workspace';
+import { cardRows, waitsOn, type Wait } from './workspace';
 
 export type ColumnKey =
   'id' | 'title' | 'type' | 'group' | 'state' | 'iteration' | 'assignee' | 'points' | 'priority' | 'wave' | 'waits';
@@ -14,7 +14,7 @@ export interface TableRow {
   columnName: string;
   wave: number | null;
   inCycle: boolean;
-  waits: number[];
+  waits: Wait[];
 }
 
 export function waveLabel(r: { wave: number | null; inCycle: boolean }): string {
@@ -22,7 +22,8 @@ export function waveLabel(r: { wave: number | null; inCycle: boolean }): string 
   return r.inCycle ? 'Cycle' : 'After cycle';
 }
 
-export function tableRows(model: MapModel, links: Links): TableRow[] {
+export function tableRows(model: MapModel): TableRow[] {
+  const waits = waitsOn(model);
   const cycleIds = new Set(model.cycles.flat());
   return cardRows(model).map((c) => ({
     item: c.item,
@@ -32,7 +33,7 @@ export function tableRows(model: MapModel, links: Links): TableRow[] {
     columnName: model.columns[c.column]?.name ?? '',
     wave: model.waves?.get(c.item.id) ?? null,
     inCycle: cycleIds.has(c.item.id),
-    waits: links.before.get(c.item.id) ?? [],
+    waits: waits.get(c.item.id) ?? [],
   }));
 }
 
@@ -81,6 +82,6 @@ export function cellText(r: TableRow, key: ColumnKey): string {
     case 'wave':
       return waveLabel(r);
     case 'waits':
-      return r.waits.map((p) => `#${p}`).join(', ');
+      return r.waits.map((w) => (w.inDone === null ? `#${w.id}` : `#${w.id} in finished #${w.inDone}`)).join(', ');
   }
 }

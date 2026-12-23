@@ -14,7 +14,7 @@ import { CheckmarkRegular, DismissRegular, OpenRegular } from '@fluentui/react-i
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import '../../styles/panel.css';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { chain, isBlocked, isDone, isLate, isReady } from '../../domain/workspace';
+import { chain, heldText, isBlocked, isDone, isLate, isReady, waitsOn, type Wait } from '../../domain/workspace';
 import type { ViewActions, ViewContext } from '../contract';
 import { hexColor } from '../shared/helpers';
 import { eventDay, isoDay, waveLabel } from '../shared/format';
@@ -32,11 +32,13 @@ interface Props {
 function LinkList({
   title,
   ids,
+  waits = [],
   ctx,
   actions,
 }: {
   title: string;
   ids: number[];
+  waits?: Wait[];
   ctx: ViewContext;
   actions: ViewActions;
 }) {
@@ -60,6 +62,17 @@ function LinkList({
                   {`#${other}`}
                 </Link>
                 <span className="panel-link-title">{it ? ` ${it.title}` : ''}</span>
+                {waits.map(
+                  (w) =>
+                    w.inDone === other && (
+                      <Caption1 as="p" key={w.id} className="panel-held">
+                        <Link as="button" onClick={() => actions.select(w.id)}>
+                          {`#${w.id}`}
+                        </Link>
+                        {' still open'}
+                      </Caption1>
+                    ),
+                )}
               </li>
             );
           })}
@@ -159,11 +172,10 @@ function fieldsOf({ ctx, item, actions }: Props): [string, ReactNode][] {
   }
   if (item.tags.length > 0) row('Tags', item.tags.join(', '));
 
-  const open = (ctx.links.before.get(id) ?? []).filter((p) => {
-    const it = ctx.byId.get(p);
-    return it && !isDone(it);
-  }).length;
-  row('Ready', isReady(id, ctx.links, ctx.byId) ? 'Yes' : `No: waiting on ${open} open predecessor(s)`);
+  const waits = waitsOn(ctx.model).get(id) ?? [];
+  const open = waits.filter((w) => w.inDone === null).length;
+  const why = [open > 0 ? `${open} open predecessor(s)` : null, heldText(waits)].filter((w) => w !== null);
+  row('Ready', isReady(id, ctx.links) ? 'Yes' : `No: waiting on ${why.join(' and on ')}`);
   return fields;
 }
 
@@ -179,7 +191,13 @@ function PanelBody({ ctx, item, actions }: Props) {
       <Button icon={<OpenRegular />} onClick={() => actions.openItem(id)}>
         Open in browser
       </Button>
-      <LinkList title="Waits on" ids={ctx.links.before.get(id) ?? []} ctx={ctx} actions={actions} />
+      <LinkList
+        title="Waits on"
+        ids={ctx.links.before.get(id) ?? []}
+        waits={waitsOn(ctx.model).get(id)}
+        ctx={ctx}
+        actions={actions}
+      />
       <LinkList title="Blocks" ids={ctx.links.after.get(id) ?? []} ctx={ctx} actions={actions} />
       <Body1 as="p" className="panel-muted">
         {`Full chain: ${c.upstream.size} upstream, ${c.downstream.size} downstream.`}

@@ -350,3 +350,16 @@ button.wv-lane-inner:focus-visible {
   overflow-wrap: anywhere;
   line-height: 1.25;
 }
+.wv-card.is-held .wv-title {
+  -webkit-line-clamp: 2;
+}
+.wv-held {
+  flex: none;
+  margin-top: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--behind);
+  font-size: 0.85em;
+  line-height: 1.2;
+}

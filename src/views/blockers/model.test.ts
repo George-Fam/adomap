@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { workItem } from '../../testing/workItem';
 import type { Profile } from '../../api/generated/Profile';
+import { linksOf } from '../../domain/workspace';
 import { blockedRows, dependencyRows, summary } from './model';
 
 const mk = (id: number, o: Partial<WorkItem> = {}): WorkItem =>
@@ -20,7 +21,7 @@ describe('blockers model', () => {
   const inp = {
     byId: new Map(items.map((i) => [i.id, i])),
     profile,
-    links: { before: new Map([[3, [2]]]), after: new Map([[2, [3]]]) },
+    links: { ...linksOf([[2, 3]]), open: linksOf([[2, 3]]) },
     asOf: '2026-01-21T00:00:00Z',
     cardIds: new Set([2, 3, 4]),
   };

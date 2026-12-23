@@ -131,7 +131,16 @@ describe('usualPlan and usualFrom', () => {
   });
   const columns = Array.from({ length: 9 }, (_, k) => col(k + 1));
   const input = (sprint: number): PaceInput => ({
-    model: { columns, groups: [], groupLevel: 0, cardLevel: 1, waves: null, cycles: [], edges: [] } as MapModel,
+    model: {
+      columns,
+      groups: [],
+      groupLevel: 0,
+      cardLevel: 1,
+      waves: null,
+      cycles: [],
+      edges: [],
+      openLinks: [],
+    } as MapModel,
     profile,
     links: { preds: new Map(), succs: new Map() } as unknown as PaceInput['links'],
     asOf: iso(start(9) + 2 * DAY),

@@ -54,7 +54,7 @@ export function blockedRows(inp: Inputs): BlockedRow[] {
     if (isDone(item) || !isBlocked(item, inp.profile)) continue;
     let holds = openDescendants(item.id, kids);
     if (inp.cardIds.has(item.id)) {
-      for (const d of chain(item.id, inp.links).downstream) {
+      for (const d of chain(item.id, inp.links.open).downstream) {
         const o = inp.byId.get(d);
         if (o && !isDone(o)) holds += 1;
       }
@@ -76,7 +76,7 @@ export function dependencyRows(inp: Inputs): { open: DependencyRow[]; closed: De
   for (const item of inp.byId.values()) {
     if (!isDependencyItem(item, inp.profile)) continue;
     const parent = item.parent === null ? undefined : inp.byId.get(item.parent);
-    const waiting = (inp.links.after.get(item.id) ?? [])
+    const waiting = (inp.links.open.after.get(item.id) ?? [])
       .map((i) => inp.byId.get(i))
       .filter((o): o is WorkItem => o !== undefined);
     const row: DependencyRow = {
