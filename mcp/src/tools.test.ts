@@ -105,7 +105,7 @@ describe('tools on a synthetic snapshot', () => {
     expect(all.csv.split('\r\n')).toEqual([
       'ID,Title,Type,Features,State,Iteration,Assignee,Points,Wave,Waits on',
       '2,t2,Story,Feature one,Closed,Unplanned,,,W1,',
-      '3,t3,Story,Feature one,Blocked,Unplanned,,,W1,#2',
+      '3,t3,Story,Feature one,Blocked,Unplanned,,,W1,',
       '4,t4,Story,Feature one,New,Unplanned,,3,W2,#3',
       '',
     ]);

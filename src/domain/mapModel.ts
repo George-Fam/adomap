@@ -28,7 +28,16 @@ export interface MapModel {
   groups: MapGroup[];
   waves: Map<number, number> | null;
   cycles: number[][];
-  edges: Array<readonly [number, number]>;
+  edges: Edge[];
+  openLinks: OpenLink[];
+}
+
+type Edge = readonly [predecessor: number, successor: number];
+
+export interface OpenLink {
+  // Shares the tuple instance with MapModel.edges so callers can compare by reference.
+  edge: Edge;
+  items: Edge[];
 }
 
 export interface WaveOrder {
@@ -174,7 +183,8 @@ export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptio
 
   let waves: Map<number, number> | null = null;
   let cycles: number[][] = [];
-  const edges: Array<readonly [number, number]> = [];
+  const edges: Edge[] = [];
+  const openLinks: OpenLink[] = [];
   if (snapshot.dependencies.length > 0) {
     const cardIds = new Set(cards.map((c) => c.id));
     const cardOf = (id: number): number | null => {
@@ -184,23 +194,31 @@ export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptio
       const anc = ancestorIn(it, cardTypes);
       return anc && cardIds.has(anc.id) ? anc.id : null;
     };
-    const seen = new Set<string>();
+    const isOpen = (id: number): boolean => {
+      const it = byId.get(id);
+      return it !== undefined && !isDone(it);
+    };
+    const pairs = new Map<string, OpenLink>();
     for (const d of snapshot.dependencies) {
       const [a, b] = [cardOf(d.predecessor), cardOf(d.successor)];
-      if (a === null || b === null || a === b || seen.has(`${a}>${b}`)) continue;
-      seen.add(`${a}>${b}`);
-      edges.push([a, b] as const);
+      if (a === null || b === null || a === b) continue;
+      let pair = pairs.get(`${a}>${b}`);
+      if (!pair) {
+        pair = { edge: [a, b], items: [] };
+        pairs.set(`${a}>${b}`, pair);
+        edges.push(pair.edge);
+      }
+      // A link blocks only while both linked items are open; the state of their cards does not matter.
+      if (isOpen(d.predecessor) && isOpen(d.successor)) pair.items.push([d.predecessor, d.successor]);
     }
-    // Done cards (completed or removed) hold nothing back and wait on nothing, so only links between open cards
-    // order these waves. Done cards stay in the first wave, and a loop through one is not a cycle.
-    const open = new Set(cards.filter((c) => !isDone(c)).map((c) => c.id));
+    openLinks.push(...[...pairs.values()].filter((p) => p.items.length > 0));
     ({ waves, cycles } = layer(
       cards.map((c) => c.id),
-      edges.filter(([p, q]) => open.has(p) && open.has(q)),
+      openLinks.map((l) => l.edge),
     ));
   }
 
-  return { groupLevel, cardLevel, columns, groups: ordered.map(([, g]) => g), waves, cycles, edges };
+  return { groupLevel, cardLevel, columns, groups: ordered.map(([, g]) => g), waves, cycles, edges, openLinks };
 }
 
 // Whole chain including finished work. Computed only when done cards are shown so buildMap does not lay out twice.

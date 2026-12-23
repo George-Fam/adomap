@@ -27,7 +27,7 @@ export function viewContext(
     profile,
     byId,
     links: l,
-    ready: new Set(cards.filter((c) => isReady(c.id, l, byId)).map((c) => c.id)),
+    ready: new Set(cards.filter((c) => isReady(c.id, l)).map((c) => c.id)),
     asOf: asOfDate(snapshot.items, fetchedAt),
     // Absent from a snapshot cached by an older version (the extension's, say).
     calendar: snapshot.calendar ?? null,

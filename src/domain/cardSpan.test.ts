@@ -28,6 +28,7 @@ const modelOf = (card: WorkItem, columns = mapColumns([sprint('S1'), sprint('S2'
     waves: null,
     cycles: [],
     edges: [],
+    openLinks: [],
   };
 };
 const columnOf = (m: MapModel, id: number): string | undefined =>

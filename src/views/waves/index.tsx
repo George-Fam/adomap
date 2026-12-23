@@ -21,7 +21,7 @@ import {
 } from '@fluentui/react-icons';
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { historicalOrder } from '../../domain/mapModel';
-import { isDone } from '../../domain/workspace';
+import { heldText, isDone, waitsOn, openEdges } from '../../domain/workspace';
 import { loadWavePrefs, saveWavePrefs, type WavePrefs } from '../../state/mapPrefs';
 import '../../styles/waves.css';
 import type { ContentViewProps } from '../contract';
@@ -94,9 +94,10 @@ function Waves({
       linked: linkedIds(model.edges),
       doneIds: new Set(allCards.filter(isDone).map((c) => c.id)),
       itemsById: new Map(allCards.map((c) => [c.id, c])),
+      waits: waitsOn(model),
     };
   }, [model]);
-  const { lanesIn, allCards, linked, doneIds, itemsById } = fixed;
+  const { lanesIn, allCards, linked, doneIds, itemsById, waits } = fixed;
   const edges = model.edges;
   const total = allCards.length;
 
@@ -131,15 +132,14 @@ function Waves({
     () =>
       scheduleWaves({
         waves,
-        edges,
+        edges: showDone ? edges : openEdges(model),
         items: itemsById,
         isDone,
-        history: showDone,
         // Hidden unlinked cards are out of the plan: they take no capacity.
         counts: (id) => showUnlinked || linked.has(id),
         cap: { unit: wavePrefs.capUnit, limit: wavePrefs.capLimit },
       }),
-    [waves, edges, itemsById, linked, showDone, showUnlinked, wavePrefs],
+    [waves, edges, model, itemsById, linked, showDone, showUnlinked, wavePrefs],
   );
   const l = useMemo(
     () =>
@@ -160,8 +160,9 @@ function Waves({
     capParts.push(`${plural(sched.unestimated, 'open card')} without points counted as ${pts} pt each`);
   }
   const nWaves = l.columns.filter((c) => c.wave !== null).length;
-  const onCycle = cycleIds.size;
-  const behind = allCards.filter((c) => !waves.has(c.id) && !cycleIds.has(c.id)).length;
+  const inPlan = allCards.filter((c) => showDone || !doneIds.has(c.id));
+  const onCycle = inPlan.filter((c) => cycleIds.has(c.id)).length;
+  const behind = inPlan.filter((c) => !waves.has(c.id) && !cycleIds.has(c.id)).length;
 
   // Zoom multiplies positions and sizes in real pixels rather than CSS transform, so nothing is bitmap-scaled.
   // When the waves fit inside the board, distribute spare width across columns while keeping card sizes fixed.
@@ -204,15 +205,18 @@ function Waves({
         const done = isDone(it);
         const ready = !done && ctx.ready.has(it.id);
         const from = sched.deferred.get(it.id);
+        const held = done ? null : heldText(waits.get(it.id) ?? []);
         const cls = ['wv-card', ...stateClasses(it, profile)];
         if (done) cls.push('is-done');
         if (ready) cls.push('is-ready');
         if (cycleIds.has(it.id)) cls.push('is-cycle');
         else if (!waves.has(it.id)) cls.push('is-behind');
         if (from !== undefined) cls.push('is-deferred');
+        if (held !== null) cls.push('is-held');
         const more = [it.state, waveText(it.id)];
         if (ready) more.push('ready to start');
         if (from !== undefined) more.push(`ready in wave ${from + 1}, deferred by wave limit`);
+        if (held !== null) more.push(`waiting on ${held}`);
         const body = (
           <>
             <span className="wv-card-top">
@@ -229,12 +233,13 @@ function Waves({
               </span>
             </span>
             <span className="wv-title">{it.title}</span>
+            {held !== null && <span className="wv-held">{`Waiting on ${held}`}</span>}
           </>
         );
         return [it.id, { cls: cls.join(' '), title: `#${it.id} ${it.title}\n${more.join(' · ')}`, body }];
       }),
     );
-  }, [allCards, ctx.ready, sched, profile, cycleIds, waves]);
+  }, [allCards, ctx.ready, sched, profile, cycleIds, waves, waits]);
 
   function setChain(): void {
     const g = gfx.current;
@@ -453,7 +458,8 @@ function Waves({
             content={
               'Completed and removed cards. When hidden, waves count open work only. ' +
               'Showing them numbers waves by the whole dependency chain, including finished work. ' +
-              'Either way, readiness does not change: a card is ready when no predecessor is open.'
+              'Either way, readiness does not change: a card is ready when no link it waits on is open. ' +
+              'A link stops blocking once either linked item is done.'
             }
           >
             <ToolbarToggleButton name="show" value="done" appearance="subtle" icon={<CheckmarkCircleRegular />}>

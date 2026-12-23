@@ -13,7 +13,6 @@ export interface ScheduleInput {
   edges: readonly Edge[];
   items: ReadonlyMap<number, WorkItem>;
   isDone: (it: WorkItem) => boolean;
-  history: boolean;
   counts?: (id: number) => boolean;
   cap: WaveCap;
 }
@@ -50,8 +49,6 @@ export function scheduleWaves(input: ScheduleInput): Schedule {
   const seen = new Set<string>();
   for (const [p, s] of input.edges) {
     if (p === s || !waves.has(p) || !waves.has(s) || seen.has(`${p}>${s}`)) continue;
-    // The open-work order ignores links to or from done cards, as buildMap does. The historical order keeps them.
-    if (!input.history && !(isOpen(p) && isOpen(s))) continue;
     seen.add(`${p}>${s}`);
     preds.get(s)?.push(p);
     succs.get(p)?.push(s);
