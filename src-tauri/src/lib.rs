@@ -54,6 +54,8 @@ pub fn run() {
             app.manage(keyring.clone());
             let service: App =
                 AppService::new(AzureDevOpsSource, DefaultAuthFactory, keyring, files)
+                    // Only macOS asks for each read.
+                    .holding_sign_in(cfg!(target_os = "macos"))
                     .with_warnings(warnings)
                     .with_migrated_projects(&legacy);
             app.manage(service);

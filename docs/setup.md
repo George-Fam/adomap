@@ -38,7 +38,7 @@ Give the token these scopes:
 
 The desktop app stores the token in the OS keyring only, never in a file, cache, or log. Choose **Forget token** in **Settings** to remove it.
 
-At start, the system may ask for permission or a password to read the saved sign-in. On macOS, this happens when `adomap-cli` saved it; choose **Always Allow** in that dialog to stop the question on later starts. On Linux, the dialog asks for the password of a locked keyring. If you refuse, adomap offers **Try again**.
+At start, the system may ask for permission or a password to read the saved sign-in. macOS treats the app and `adomap-cli` from the same signed download as one program, so sharing the sign-in no longer asks. An earlier `adomap-cli` sign-in or an unsigned build can still prompt. Choose **Always Allow** to stop the question on later starts too, or **Allow** to stop it until adomap quits. On Linux, the dialog asks for the password of a locked keyring. If you refuse, adomap offers **Try again**.
 
 ### Microsoft Entra ID (Services only)
 

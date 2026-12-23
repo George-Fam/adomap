@@ -623,6 +623,10 @@ async fn serve(sh: &Shared, req: Request<Body>) -> Response<Body> {
     {
         return unauthorized(sh, &req);
     }
+    let refused = sh.options.refuse_path.lock().unwrap().clone();
+    if refused.is_some_and(|p| req.uri().path().contains(&p)) {
+        return unauthorized(sh, &req);
+    }
     if sh.options.throttle_first > 0 {
         use std::sync::atomic::Ordering;
         let n = sh.throttled.fetch_add(1, Ordering::Relaxed);
