@@ -27,7 +27,8 @@ import {
 import { shownSprint } from '../../domain/currentSprint';
 import { summaryWhy } from './summaryBar';
 import { pointsAmount } from '../../domain/pace/stats';
-import { pointedInput, pointedWork } from '../../domain/pace/points';
+import type { PaceInput } from '../../domain/pace/input';
+import { countedInput, levelName } from '../../domain/pace/points';
 import { unitOf, type BurndownUnit } from '../../domain/pace/unit';
 import { EmptyState } from '../shared/ui';
 import { PacePanel, sharedHistory } from './pace';
@@ -208,6 +209,7 @@ export function SprintView({
 }: ContentViewProps & { memory?: SprintViewState }) {
   const { model, profile } = ctx;
   const { hasField, usePoints, unit, val } = useUnits(ctx);
+  const unitName = usePoints ? 'Points' : 'Number';
   const sprints = useMemo(() => sprintIndices(model.columns), [model]);
   const selected = sel.id;
   const root = useRef<HTMLDivElement>(null);
@@ -224,69 +226,36 @@ export function SprintView({
   const history = shared.history;
   const [openGroups, setOpenGroups] = useState<string[]>([]);
 
+  // The summary and By group count the counted level, as the pace charts and the dashboard widget do; the lists show the
+  // cards themselves.
   const work = useMemo(() => {
-    const cardsIn = (col: number, group?: number): WorkItem[] => {
-      const out: WorkItem[] = [];
-      model.groups.forEach((g, gi) => {
-        if (group !== undefined && gi !== group) return;
-        for (const it of g.cells[col] ?? []) if (visible(it.id)) out.push(it);
-      });
-      return out;
+    const cards: PaceInput = {
+      model,
+      profile,
+      links: ctx.links,
+      asOf: ctx.asOf,
+      calendar: ctx.calendar,
+      sprint: 0,
+      usePoints: hasField,
+      visible,
+      units: ctx.units,
     };
-    // The summary counts the level below the cards that carries the story points when the cards
-    // have none, as the pace charts and the dashboard widget do (`pointedInput`).
-    const pointed = hasField
-      ? pointedInput(
-          {
-            model,
-            profile,
-            links: ctx.links,
-            asOf: ctx.asOf,
-            calendar: ctx.calendar,
-            sprint: 0,
-            usePoints: hasField,
-            visible,
-          },
-          ctx.byId.values(),
-        )
-      : null;
-    const pointedLevel = pointed && pointed.model.cardLevel !== model.cardLevel ? pointed : null;
-    const summaryWork = (col: number): { items: WorkItem[]; level: number } => {
-      if (!pointedLevel) return { items: cardsIn(col), level: model.cardLevel };
-      const items = (pointedLevel.model.groups[0]?.cells[col] ?? []).filter((it) => pointedLevel.visible(it.id));
-      const level = pointedLevel.model.cardLevel;
-      return { items, level };
+    const counted = countedInput(cards, ctx.byId.values());
+    const itemsIn = (from: PaceInput, col: number, group: number): WorkItem[] =>
+      (from.model.groups[group]?.cells[col] ?? []).filter((it) => from.visible(it.id));
+    const all = (from: PaceInput, col: number): WorkItem[] =>
+      from.model.groups.flatMap((_, group) => itemsIn(from, col, group));
+    return {
+      level: counted.model.cardLevel,
+      cardsIn: (col: number) => all(cards, col),
+      countedIn: (col: number) => all(counted, col),
+      groupsIn: (col: number) =>
+        counted.model.groups.map(({ item }, group) => ({
+          item,
+          cards: itemsIn(cards, col, group),
+          work: itemsIn(counted, col, group),
+        })),
     };
-    // Pointed items with no card ancestor go to Ungrouped so the rows add up to the summary.
-    const groupWork = (col: number): { gi: number | null; cards: WorkItem[]; work: WorkItem[] }[] => {
-      const rows = model.groups.map((_, gi) => ({
-        gi: gi as number | null,
-        cards: cardsIn(col, gi),
-        work: [] as WorkItem[],
-      }));
-      if (!pointedLevel) {
-        for (const r of rows) r.work = r.cards;
-        return rows;
-      }
-      const inCol = summaryWork(col).items;
-      const placed = new Set<number>();
-      model.groups.forEach((g, gi) => {
-        const cards = new Set(g.cells.flatMap((c) => c.map((it) => it.id)));
-        const under = new Set((pointedWork(profile, model, ctx.byId.values(), cards)?.items ?? []).map((it) => it.id));
-        const row = rows[gi];
-        if (!row) return;
-        row.work = inCol.filter((it) => under.has(it.id) && !placed.has(it.id));
-        for (const it of row.work) placed.add(it.id);
-      });
-      const rest = inCol.filter((it) => !placed.has(it.id));
-      if (rest.length > 0) {
-        const ungrouped = rows.find((r) => r.gi !== null && model.groups[r.gi]?.item === null);
-        if (ungrouped) ungrouped.work.push(...rest);
-        else rows.push({ gi: null, cards: [], work: rest });
-      }
-      return rows;
-    };
-    return { cardsIn, pointedLevel, summaryWork, groupWork };
   }, [ctx, model, profile, hasField, visible]);
 
   // Keyed by iteration path rather than column index so a refresh that adds or drops columns keeps the selection.
@@ -317,8 +286,7 @@ export function SprintView({
 
   const perSprint = useMemo(() => {
     const out = new Map<number, Summary>();
-    for (const i of sprints)
-      out.set(i, summarize(work.summaryWork(i).items, model.columns[i]?.finish ?? null, profile));
+    for (const i of sprints) out.set(i, summarize(work.countedIn(i), model.columns[i]?.finish ?? null, profile));
     return out;
   }, [work, sprints, model, profile]);
   const before = useMemo(
@@ -330,12 +298,8 @@ export function SprintView({
             .map((v) => v.value),
     [perSprint, chosen, usePoints, model, ctx.asOf],
   );
-  const groupRows = useMemo(() => (chosen === null ? [] : work.groupWork(chosen)), [work, chosen]);
-  const summary = useMemo(() => {
-    if (chosen === null) return null;
-    const sum = work.summaryWork(chosen);
-    return { s: summarize(sum.items, model.columns[chosen]?.finish ?? null, profile), level: sum.level };
-  }, [work, chosen, model, profile]);
+  const groupRows = useMemo(() => (chosen === null ? [] : work.groupsIn(chosen)), [work, chosen]);
+  const summary = chosen === null ? undefined : perSprint.get(chosen);
   const pace = useMemo<PaceContext | null>(
     () =>
       chosen === null
@@ -347,7 +311,6 @@ export function SprintView({
             visible,
             selectSprint: go,
             actions,
-            setCardLevel: (l) => actions.setCardLevel(l),
             history,
             prefs,
           },
@@ -377,7 +340,7 @@ export function SprintView({
         return b !== 'done' && b !== 'late' && b !== 'removed';
       })
     : [];
-  const carryTotal = carry.reduce((n, it) => n + (usePoints ? (it.points ?? 0) : 1), 0);
+  const carryTotal = val(summary.inProgress) + val(summary.blocked) + val(summary.notStarted);
 
   const avg = recentAverage(before);
   const planLine = (idx: number, label: string) => {
@@ -397,7 +360,6 @@ export function SprintView({
     );
   };
   const nextIdx = sprints[pos + 1];
-  const pl = work.pointedLevel;
 
   return (
     <div className="sprint-root" ref={root}>
@@ -444,7 +406,7 @@ export function SprintView({
           }
         />
       )}
-      <SummaryBar summary={summary.s} usePoints={usePoints} why={summaryWhy(ctx, summary.level)} />
+      <SummaryBar summary={summary} usePoints={usePoints} why={summaryWhy(ctx, work.level)} />
       <PacePanel ctx={pace} />
       <section className="sprint-section">
         <h3>By group</h3>
@@ -454,19 +416,16 @@ export function SprintView({
           openItems={openGroups}
           onToggle={(_, data) => setOpenGroups(data.openItems.map(String))}
         >
-          {groupRows.map(({ gi, cards, work: gw }) => {
+          {groupRows.map(({ item, cards, work: gw }) => {
             if (cards.length === 0 && gw.length === 0) return null;
-            const g = gi === null ? undefined : model.groups[gi];
-            const key = g?.item?.id ?? null;
+            const key = item?.id ?? null;
             return (
               <GroupRow
                 key={String(key)}
                 groupKey={key}
-                name={g?.item ? `#${g.item.id} ${g.item.title}` : 'Ungrouped'}
+                name={item ? `#${item.id} ${item.title}` : 'Ungrouped'}
                 summary={summarize(gw, finish, profile)}
-                nTitle={
-                  pl && usePoints ? `Points of ${profile.levels[pl.model.cardLevel]?.name ?? 'items'}` : undefined
-                }
+                nTitle={work.level === model.cardLevel ? undefined : `${unitName} of ${levelName(profile, work.level)}`}
                 items={cards.length > 0 ? cards : gw}
                 finish={finish}
                 selected={selected}

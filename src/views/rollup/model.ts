@@ -3,7 +3,7 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, mapColumns, type MapColumn, type MapModel } from '../../domain/mapModel';
 import { AVERAGE_METHOD_LABEL, day, lastDay, MIN_SPRINTS } from '../../domain/pace/forecast';
 import { formatNumber, pointsAmount } from '../../domain/pace/stats';
-import { pointedBelow } from '../../domain/pace/points';
+import { countedInput, levelItems } from '../../domain/pace/points';
 import { futureSprints } from '../../domain/pace/monteCarlo';
 import type { ForecastTeams } from '../../domain/pace/teamPace';
 import {
@@ -92,7 +92,9 @@ export function summarize(
   columnOf: (iteration: string) => number,
   ranks: readonly number[],
   self: WorkItem | null,
+  counted: readonly WorkItem[],
 ): Summary {
+  const { points, donePoints } = tally(counted);
   let blocked = 0;
   let deps = 0;
   let late = 0;
@@ -123,7 +125,8 @@ export function summarize(
   const selfCounted = self !== null && subtree.includes(self);
   const lateBelow = late - Number(ownLate && selfCounted);
   return {
-    tally: tally(work),
+    // Items of every level are done or not, but only one level has the points that count.
+    tally: { ...tally(work), points, donePoints },
     blocked,
     deps,
     late,
@@ -194,28 +197,20 @@ export interface Forecast {
   sprints: number;
 }
 
-// Use the forecast's level: the cards' own, or the nearest one below when no card has points.
-// A story's points then count and its tasks' points do not. Without any points in the project,
-// there is no such level and all work below a card counts.
-export function levelUnits(
-  units: PaceUnits,
-  profile: Profile,
-  model: Pick<MapModel, 'groupLevel' | 'cardLevel'>,
+// The items of the counted level for each group, in the order of the groups, as the Sprint view and the forecast count
+// them; items under no group come last. Null without points anywhere: then all work below a card counts.
+export function countedGroups(
+  input: Parameters<typeof countedInput>[0],
   items: Iterable<WorkItem>,
-): PaceUnits {
-  if (units.types === null) return units;
-  const level = pointedBelow(profile, model, items) ?? model.cardLevel;
-  return { ...units, types: new Set(profile.levels[level]?.types ?? []) };
+): WorkItem[][] | null {
+  if (!input.units || input.units.level === null) return null;
+  const { model, visible } = countedInput(input, items);
+  return model.groups.map((g) => g.cells.flat().filter((it) => visible(it.id)));
 }
 
-// `work` holds the items below a card, `subtree` also the card itself. With a counted level the card must be in, or a
-// story with tasks would be lost, and only the items of that level count, or tasks would inflate the total.
-function countable(
-  work: readonly WorkItem[],
-  subtree: readonly WorkItem[],
-  types: PaceUnits['types'] = null,
-): WorkItem[] {
-  return (types ? subtree.filter((w) => types.has(w.item_type)) : work).filter((w) => w.state_category !== 'removed');
+// The counted items of one item: itself or those below it.
+export function countedOf(profile: Profile, units: PaceUnits | undefined, subtree: readonly WorkItem[]): WorkItem[] {
+  return units && units.level !== null ? levelItems(profile, subtree, units.level) : [];
 }
 
 // Why there is no estimate although work is open.
@@ -233,15 +228,14 @@ function noEstimate(paces: readonly Pace[], unit: BurndownUnit, open: string): N
   return { none: `No estimate: ${why}. Open: ${open}.` };
 }
 
-// Null when nothing is open.
+// `items` are the counted ones, or all work below the cards when there is no counted level. Null when nothing is open.
 export function forecast(
-  work: readonly WorkItem[],
+  items: readonly WorkItem[],
   columns: readonly MapColumn[],
   asOf: string,
   units?: PaceUnits,
-  subtree: readonly WorkItem[] = work,
 ): Forecast | NoEstimate | null {
-  const counted = countable(work, subtree, units?.types);
+  const counted = notRemoved(items);
   const own = units?.unit === 'count' || !counted.some(hasPoints) ? 'count' : 'points';
   const { unit, left, leftOut } = queueOf(own, openWork(counted));
   const pace = paceOf(counted, columns, asOf, unit, false);
@@ -254,6 +248,7 @@ export function forecast(
 
 const amountOf = (w: WorkItem, unit: BurndownUnit): number => (unit === 'points' ? (w.points ?? 0) : 1);
 const hasPoints = (w: WorkItem): boolean => (w.points ?? 0) > 0;
+const notRemoved = (items: readonly WorkItem[]): WorkItem[] => items.filter((w) => w.state_category !== 'removed');
 
 function openWork(items: readonly WorkItem[], lent: (w: WorkItem) => boolean = () => false): OpenWork {
   const open = items.filter((w) => !isDone(w));
@@ -341,13 +336,12 @@ function whyBorrow(pace: Pace, unit: BurndownUnit, enough: number): string | nul
 }
 
 export function teamsForecast(
-  work: readonly WorkItem[],
+  items: readonly WorkItem[],
   teams: ForecastTeams,
   asOf: string,
   units?: PaceUnits,
-  subtree: readonly WorkItem[] = work,
 ): TeamsForecast | NoEstimate | null {
-  const counted = countable(work, subtree, units?.types);
+  const counted = notRemoved(items);
   if (counted.every(isDone)) return null;
   const pointed = counted.some(hasPoints);
   const ownUnit = (team: string): BurndownUnit =>
@@ -454,9 +448,11 @@ function unitReason(units: PaceUnits, unit: 'pts' | 'items', parts: readonly Tea
 export function estimateWhy(
   units: PaceUnits,
   f: { unit: 'pts' | 'items'; leftOut: number } & Partial<Pick<TeamsForecast, 'parts' | 'moved' | 'lender'>>,
+  level: string | null = null,
 ): string {
   const parts = [
     unitReason(units, f.unit, f.parts),
+    ...(level ? [level] : []),
     ...(f.moved ?? []).map((m) => borrowText(m, f.lender ?? '')),
     ...(f.leftOut > 0 ? [leftOutText(f.leftOut)] : []),
   ];

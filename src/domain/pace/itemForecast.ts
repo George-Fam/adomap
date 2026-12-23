@@ -13,7 +13,7 @@ import {
   type ItemScope,
 } from './forecast';
 import type { PaceInput } from './input';
-import { pointedBelow, pointedInput } from './points';
+import { countedInput, countedLevel } from './points';
 import type { ForecastTeams } from './teamPace';
 import { leftOutText, type PaceUnits } from './teamUnit';
 
@@ -29,19 +29,13 @@ export interface ForecastBase {
   units?: PaceUnits;
 }
 
-function cardTypes(base: Pick<ForecastBase, 'model' | 'profile' | 'byId'>): Set<string> {
-  const usePoints = base.profile.fields.points !== null;
-  const level = (usePoints ? pointedBelow(base.profile, base.model, base.byId.values()) : null) ?? base.model.cardLevel;
-  return new Set(base.profile.levels[level]?.types ?? []);
-}
-
-// Cards are single estimates, not plans, so only ancestors with card-level descendants can be forecast.
+// A counted item is one estimate, not a plan, so only an item with counted items below it can be forecast.
 export function isForecastable(
   item: WorkItem,
-  base: Pick<ForecastBase, 'model' | 'profile' | 'byId'>,
+  base: Pick<ForecastBase, 'model' | 'profile' | 'units'>,
   kids: ReadonlyMap<number, WorkItem[]>,
 ): boolean {
-  const types = cardTypes(base);
+  const types = new Set(base.profile.levels[countedLevel(base)]?.types ?? []);
   if (types.size === 0 || types.has(item.item_type)) return false;
   return descendantsIn(item.id, kids).some((d) => types.has(d.item_type));
 }
@@ -70,7 +64,7 @@ export function forecastInput(base: ForecastBase): PaceInput {
     team,
     units,
   };
-  return pointedInput(cards, byId.values());
+  return countedInput(cards, byId.values());
 }
 
 export function forecastHint(d: Forecast): { text: string; title: string } {

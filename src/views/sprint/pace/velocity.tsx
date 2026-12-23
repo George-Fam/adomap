@@ -15,9 +15,8 @@ import { Chart, type ChartProps, type Plot } from '../../shared/chart/frame';
 import { BarRect, RefLine } from '../../shared/chart/marks';
 import { tipProps, type Tip } from '../../shared/chart/tooltip';
 import { NO_POINTS_VELOCITY, unitOf, unitWords, type BurndownUnit } from '../../../domain/pace/unit';
-import { pointsAt } from './points-note';
 import { UnitLine } from './unit-line';
-import { paceUnit, pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
+import { paceUnit, countedPace, withWidth, type PaceChart, type PaceContext } from './types';
 
 const DONE = 'var(--s-completed)';
 const AVERAGE = 'var(--accent)';
@@ -28,7 +27,6 @@ const Note = ({ text }: { text: string }) => <p className="sprint-muted pace-not
 export const velocity: PaceChart = {
   id: 'velocity',
   title: 'Velocity',
-  points: true,
   View: Velocity,
   image: (ctx) => Promise.resolve((width) => <Velocity ctx={withWidth(ctx, width)} />),
 };
@@ -39,9 +37,7 @@ function velocityOf(
   | { note: string }
   | { teams: TeamVelocity[]; all: AllTeamsVelocity | null }
   | { data: ReturnType<typeof velocityData> } {
-  const at = pointsAt(ctx);
-  if (at.kind !== 'here') return { note: at.note };
-  const input = pointsInput(ctx);
+  const input = countedPace(ctx);
   if (unitOf(input) === 'points' && noPointedItems(input)) return { note: NO_POINTS_VELOCITY };
   const teams = teamVelocities(input);
   if (teams && teams.length > 0) return { teams, all: allTeamsVelocity(input) };

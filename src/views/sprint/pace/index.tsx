@@ -2,7 +2,6 @@ import { Accordion, AccordionHeader, AccordionItem, AccordionPanel } from '@flue
 import { Fragment, useState } from 'react';
 import { shareHistory } from '../../../domain/pace/share';
 import { ChartRegion } from '../../shared/chart/region';
-import { PointsBanner, pointsAt } from './points-note';
 import type { PaceChart, PaceContext } from './types';
 import { burndown } from './burndown';
 import { criticalPath } from './critical-path';
@@ -17,25 +16,21 @@ export { shareHistory as sharedHistory };
 
 function PaceCharts({ ctx, charts }: { ctx: PaceContext; charts: readonly PaceChart[] }) {
   if (charts.length === 0) return <p className="pace-empty sprint-muted">No pace charts yet.</p>;
-  const elsewhere = pointsAt(ctx).kind !== 'here';
   return (
     <>
-      <PointsBanner ctx={ctx} />
-      {charts
-        .filter((chart) => !(elsewhere && chart.points))
-        .map((chart) => (
-          <Fragment key={chart.id}>
-            {chart.id === 'velocity' && <SharedUnits ctx={ctx} />}
-            <ChartRegion
-              id={`pace-${chart.id}`}
-              title={chart.title}
-              className={chart.wide ? 'pace-wide' : undefined}
-              hostClass={chart.hostClass}
-            >
-              <chart.View ctx={ctx} />
-            </ChartRegion>
-          </Fragment>
-        ))}
+      {charts.map((chart) => (
+        <Fragment key={chart.id}>
+          {chart.id === 'velocity' && <SharedUnits ctx={ctx} />}
+          <ChartRegion
+            id={`pace-${chart.id}`}
+            title={chart.title}
+            className={chart.wide ? 'pace-wide' : undefined}
+            hostClass={chart.hostClass}
+          >
+            <chart.View ctx={ctx} />
+          </ChartRegion>
+        </Fragment>
+      ))}
     </>
   );
 }

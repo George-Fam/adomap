@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { HistoryItem } from '../../api/generated/HistoryItem';
 import type { Profile } from '../../api/generated/Profile';
+import type { Snapshot } from '../../api/generated/Snapshot';
 import { workItem } from '../../testing/workItem';
-import type { MapModel } from '../mapModel';
+import { buildMap, type MapModel } from '../mapModel';
 import { burndownSeries } from './burndown';
 import { flowOf } from './cumulativeFlow';
 import { countsIn } from './input';
-import { pointsLevel } from './points';
+import { countedInput, otherLevel } from './points';
+import { paceUnits } from './teamUnit';
 
 const profile = {
   levels: [
@@ -16,6 +18,7 @@ const profile = {
     { name: 'Tasks', types: ['Task'] },
   ],
   hidden_types: [],
+  hidden_states: [],
   blocked_states: [],
   fields: { points: 'Points' },
 } as unknown as Profile;
@@ -75,37 +78,42 @@ describe('countsIn', () => {
   });
 });
 
-describe('pointsLevel', () => {
+describe('the counted level', () => {
   const items = [
-    workItem(1, { item_type: 'Feature' }),
-    workItem(2, { item_type: 'Story', points: 3 }),
-    workItem(3, { item_type: 'Task' }),
+    workItem(1, { item_type: 'Epic', points: 90 }),
+    workItem(2, { item_type: 'Feature', parent: 1, points: 40 }),
+    workItem(3, { item_type: 'Story', parent: 2, points: 3 }),
+    workItem(4, { item_type: 'Story', parent: 2, points: 5 }),
+    workItem(5, { item_type: 'Story', parent: 1 }),
+    workItem(6, { item_type: 'Task', parent: 3, points: 1 }),
   ];
+  const at = (cardLevel: number, visible: (id: number) => boolean = () => true, list = items) => {
+    const snapshot = { items: list, dependencies: [], iterations: [] } as unknown as Snapshot;
+    const units = paceUnits(snapshot, profile, '2026-01-05T00:00:00Z');
+    const shown = { model: buildMap(snapshot, profile, { groupLevel: 0, cardLevel }), profile, units, visible };
+    const counted = countedInput(shown, list);
+    const ids = counted.model.groups.map((g) => [
+      g.item?.id ?? null,
+      ...g.cells
+        .flat()
+        .filter((it) => counted.visible(it.id))
+        .map((it) => it.id),
+    ]);
+    return { ids, other: otherLevel(shown) };
+  };
 
-  it('is here when the card level has points, or nothing does', () => {
-    expect(pointsLevel(profile, model(2), items)).toEqual({ kind: 'here' });
-    expect(pointsLevel(profile, model(1), [items[0] ?? workItem(9)])).toEqual({ kind: 'here' });
-    const none = { ...profile, fields: { points: null } } as unknown as Profile;
-    expect(pointsLevel(none, model(1), items)).toEqual({ kind: 'here' });
+  it('is the one where most items have points, for every choice of cards, and is named when it is another one', () => {
+    for (const cards of [1, 2, 3]) expect(at(cards).ids).toEqual([[1, 3, 4, 5]]);
+    expect([1, 2, 3].map((cards) => at(cards).other)).toEqual(['Stories', null, 'Stories']);
   });
 
-  it('names the nearest level below with points, else above (not above the rows)', () => {
-    expect(pointsLevel(profile, model(1), items)).toEqual({
-      kind: 'elsewhere',
-      level: 2,
-      note: 'Features have no points; points are on Stories.',
-      action: 'Show Stories',
-    });
-    expect(pointsLevel(profile, model(3, 1), items)).toMatchObject({ level: 2, action: 'Show Stories' });
-    expect(pointsLevel(profile, model(3, 3), items)).toEqual({ kind: 'here' });
+  it('is the cards when nothing has points', () => {
+    const bare = items.map((it) => ({ ...it, points: null }));
+    expect(at(1, undefined, bare)).toEqual({ ids: [[1, 2]], other: null });
   });
 
-  it('does not offer a level whose pointed items are all in hidden states', () => {
-    const hiddenStates = { ...profile, hidden_states: ['Removed'] } as unknown as Profile;
-    const removed = [
-      workItem(2, { item_type: 'Story', points: 3, state: 'Removed' }),
-      workItem(3, { item_type: 'Task' }),
-    ];
-    expect(pointsLevel(hiddenStates, model(1), removed)).toEqual({ kind: 'here' });
+  it('follows the filter on the cards, above or below it', () => {
+    expect(at(1, (id) => id !== 2).ids).toEqual([[1, 5]]);
+    expect(at(3, (id) => id !== 6 && id !== 4).ids).toEqual([[1, 5]]);
   });
 });

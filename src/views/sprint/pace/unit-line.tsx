@@ -8,6 +8,7 @@ import {
   MenuPopover,
   MenuTrigger,
 } from '@fluentui/react-components';
+import { otherLevelText } from '../../../domain/pace/points';
 import { unitWhy, whyText, type TeamUnit } from '../../../domain/pace/teamUnit';
 import { parseUnit, type BurndownUnit } from '../../../domain/pace/unit';
 import { useAppState } from '../../app/hooks';
@@ -89,19 +90,28 @@ export function SharedUnits({ ctx }: { ctx: PaceContext }) {
   );
 }
 
-export function UnitLine(props: { ctx: PaceContext; teams?: boolean; unit?: BurndownUnit; why?: string | null }) {
+// `cards`: the chart is about the cards shown, not about the counted level.
+export function UnitLine(props: {
+  ctx: PaceContext;
+  teams?: boolean;
+  unit?: BurndownUnit;
+  why?: string | null;
+  cards?: boolean;
+}) {
   const { ctx } = props;
   const { units } = ctx.view;
   if (ctx.headless || !units) return null;
   const unit = props.unit ?? paceUnit(ctx);
   const only = units.teams.length === 1 ? units.teams[0] : undefined;
+  const level = props.cards ? null : otherLevelText(ctx.view);
+  const why = [(props.why ?? unitWhy(units)).replace(/\.$/, ''), ...(level ? [level] : [])].join('. ');
   const each = props.teams && !only ? units.teams : [];
   return (
     <ul className={each.length > 0 ? 'pace-units pace-units-teams' : 'pace-units'} aria-label="Unit">
       {each.map((t) => (
         <Row key={t.team} ctx={ctx} of={t} team={t.team} unit={t.unit} why={whyText(t)} />
       ))}
-      <Row ctx={ctx} of={only} team={only ? only.team : 'All teams'} unit={unit} why={props.why ?? unitWhy(units)} />
+      <Row ctx={ctx} of={only} team={only ? only.team : 'All teams'} unit={unit} why={why} />
     </ul>
   );
 }

@@ -11,7 +11,7 @@ import { ChevronRightRegular } from '@fluentui/react-icons';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { isAppError } from '../../api/client';
 import { formatNumber } from '../../domain/pace/stats';
-import { PACE_WORD, sprintPace, type SprintPace } from '../../domain/overview/pace';
+import { PACE_WORD, paceMeasure, sprintPace, type SprintPace } from '../../domain/overview/pace';
 import { shownSprint } from '../../domain/currentSprint';
 import { type ViewMode } from '../../domain/workspace';
 import '../../styles/overview.css';
@@ -181,7 +181,7 @@ function PaceCard({ ctx, actions, options }: { ctx: ViewContext; actions: ViewAc
   return (
     <Card spec={paceSpec} empty={false} open={options.open}>
       <Figure text={PACE_WORD[pace.status.pace]} cls={`ov-pace-${pace.status.pace}`} />
-      <Line text={`${pace.sprint}: ${pace.status.label.toLowerCase()}, in ${pace.unit}`} />
+      <Line text={`${pace.sprint}: ${pace.status.label.toLowerCase()}, in ${paceMeasure(pace)}`} />
       <Line text={pace.status.rest} cls="ov-sub" />
     </Card>
   );
@@ -215,7 +215,9 @@ export function OverviewView({
   const pct = done.count ? Math.round((100 * done.done) / done.count) : 0;
   const doneParts = [`${done.done} of ${done.count} ${level} done`];
   if (ctx.profile.fields.points && done.points > 0)
-    doneParts.push(`${formatNumber(done.donePoints)} of ${formatNumber(done.points)} points`);
+    doneParts.push(
+      `${formatNumber(done.donePoints)} of ${formatNumber(done.points)} points${done.level ? ` (${done.level})` : ''}`,
+    );
   const open = options.open;
   return (
     <div className="ov">

@@ -27,7 +27,7 @@ export const criticalPath: PaceChart = {
 function Critical({ ctx }: { ctx: PaceContext }) {
   return (
     <>
-      <UnitLine ctx={ctx} />
+      <UnitLine ctx={ctx} cards />
       <Path ctx={ctx} />
     </>
   );
