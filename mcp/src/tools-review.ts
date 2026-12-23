@@ -137,7 +137,7 @@ export const getAttention = defineTool({
     'mismatch, lateTarget, blockedNoReason, and next. late overlaps carryOver and lateTarget, so adding rule ' +
     'counts double-counts items. Items snoozed in the app still appear here. A rule whose data the profile lacks ' +
     'says so in "off". to_review reasons also name a dependency risk: the date an item is needed by, and how many ' +
-    `days later its target is. ${REFRESH_NOTE}`,
+    `days later its target is, not for two items in one sprint without a target date. ${REFRESH_NOTE}`,
   inputSchema: schema({
     stale_days: z.number().int().min(1).max(3650).optional().describe('Days without change for "stale" (default 14).'),
     rules: z.array(z.enum(RULE_KEYS)).optional().describe('Only these rules (default all).'),

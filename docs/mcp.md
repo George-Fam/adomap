@@ -109,7 +109,7 @@ In points, `get_cumulative_flow` returns a `note` when no item in the selected s
 `assessed_target` and `link_dates` follow [target dates and dependency risk](views.md#target-dates-and-dependency-risk), with the same facts as the side panel:
 
 - `assessed_target`: `date`, `source` (`target date field` or `end of sprint`), `sprint` and `days_late`. Without a date, `cannot_assess` gives the reason. It is `null` for a done item without a date.
-- `link_dates`: one entry per open link, with `needed_by`, `predecessor_target`, `days_after_needed_by`, `dependency_risk` and `text`. When `days_after_needed_by` is `null`, a date is missing: this does not mean the link is on time.
+- `link_dates`: one entry per open link, with `needed_by`, `predecessor_target`, `days_after_needed_by`, `dependency_risk` and `text`. `needed_by` has `planned_item` when the date comes from open work inside the waiting item. When `days_after_needed_by` is `null`, a date is missing: this does not mean the link is on time.
 
 List outputs are capped by `limit`, while totals and `more` counts always cover all items.
 

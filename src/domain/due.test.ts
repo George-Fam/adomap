@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WorkItem } from '../api/generated/WorkItem';
 import { workItem } from '../testing/workItem';
 import { openItemLinks } from './linkItems';
-import { dueCheck, inAttention, isRisk, linkJudge, RISK_RULES, type RiskRules, sprintsByPath, targetOf } from './due';
+import { dueCheck, inAttention, isRisk, linkJudge, sprintsByPath, targetOf } from './due';
 
 // Fixtures are UTC instants; the zone rules are tested in sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');
@@ -37,8 +37,8 @@ describe('targetOf', () => {
 });
 
 describe('linkJudge', () => {
-  const judge = (items: WorkItem[], rules?: Partial<RiskRules>, linkItems = new Map<number, WorkItem>()) =>
-    linkJudge({ byId: new Map(items.map((it) => [it.id, it])), linkItems, sprints }, { ...RISK_RULES, ...rules });
+  const judge = (items: WorkItem[], linkItems = new Map<number, WorkItem>()) =>
+    linkJudge({ byId: new Map(items.map((it) => [it.id, it])), linkItems, sprints });
   const check = (pred: Partial<WorkItem>, succ: Partial<WorkItem>) =>
     judge([workItem(1, pred), workItem(2, succ)])(1, 2);
   const target = '2026-10-14T00:00:00Z';
@@ -75,29 +75,45 @@ describe('linkJudge', () => {
     const byId = new Map([story, waits].map((it) => [it.id, it]));
     const { exact } = openItemLinks([{ predecessor: 10, successor: 2 }], { byId, linkItems: new Map([[10, task]]) });
     expect(exact).toEqual([{ pred: 10, succ: 2, row: 1 }]);
-    const dates = judge([story, waits], {}, new Map([[10, task]]));
+    const dates = judge([story, waits], new Map([[10, task]]));
     expect(dates(10, 2)?.days).toBe(9);
     expect(dates(1, 2)).toBeNull();
   });
 
-  it('can leave out a link inside one sprint, but never one with a target date', () => {
-    const rules = { ...RISK_RULES, attentionListsSameSprint: false };
+  it('keeps a link inside one sprint out of Attention, but not one with a target date', () => {
     const listed = (pred: Partial<WorkItem>) => {
       const d = check(pred, { iteration: 'P\\S2' });
-      return d && inAttention(d, rules);
+      return d && inAttention(d);
     };
     expect(listed({ iteration: 'P\\S2' })).toBe(false);
     expect(listed({ iteration: 'P\\S2', target })).toBe(true);
   });
 
-  it('can take the earliest sprint of the open items inside a waiting item without a sprint', () => {
+  it('takes the earliest sprint with open work inside a waiting item without a sprint', () => {
     const items = [
       workItem(1, { target }),
       workItem(2, { iteration: 'P' }),
       workItem(3, { parent: 2, iteration: 'P\\S1', state_category: 'completed' }),
       workItem(4, { parent: 2, iteration: 'P\\S2' }),
     ];
-    expect(judge(items, { neededByFromInside: false })(1, 2)?.days).toBeNull();
-    expect(judge(items, { neededByFromInside: true })(1, 2)).toMatchObject({ planned: 4, days: 9 });
+    expect(judge(items)(1, 2)).toMatchObject({ planned: 4, days: 9 });
+    const elsewhere = [...items.slice(0, 3), workItem(4, { parent: 2, iteration: 'P\\T1' })];
+    expect(judge(elsewhere)(1, 2)).toMatchObject({ planned: 4, neededBy: { why: 'notLoaded' }, days: null });
+  });
+
+  it('names the first item of the backlog when two start on the same day, in any load order', () => {
+    const inside = [
+      workItem(4, { parent: 2, iteration: 'P\\S2', rank: 9 }),
+      workItem(5, { parent: 2, iteration: 'P\\S2', rank: 1 }),
+    ];
+    for (const order of [inside, [...inside].reverse()])
+      expect(judge([workItem(1, { target }), workItem(2, { iteration: 'P' }), ...order])(1, 2)?.planned).toBe(5);
+  });
+
+  it('does not rule a risk out for a waiting item in a sprint without dates when dates inside it are not loaded', () => {
+    const later = [workItem(1, { target }), workItem(2, { iteration: 'P\\Later' })];
+    expect(judge(later)(1, 2)).toMatchObject({ planned: 2, neededBy: { why: 'noDates' } });
+    const inside = workItem(3, { parent: 2, iteration: 'P\\Other\\T1' });
+    expect(judge([...later, inside])(1, 2)).toMatchObject({ planned: 3, neededBy: { why: 'notLoaded' }, days: null });
   });
 });

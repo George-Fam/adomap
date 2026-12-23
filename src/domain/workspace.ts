@@ -84,6 +84,13 @@ export function isInProgress(it: Pick<WorkItem, 'state_category'>): boolean {
   return it.state_category === 'in_progress' || it.state_category === 'resolved';
 }
 
+// The order of the backlog in Azure DevOps (Stack Rank or Backlog Priority, as the profile says); the server itself
+// answers in ID order. Items without a rank come last.
+export function byBacklog(a: Pick<WorkItem, 'id' | 'rank'>, b: Pick<WorkItem, 'id' | 'rank'>): number {
+  // Infinity - Infinity is NaN, which is falsy: ties fall through to the ID.
+  return (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.id - b.id;
+}
+
 export interface CardRow {
   item: WorkItem;
   group: WorkItem | null;

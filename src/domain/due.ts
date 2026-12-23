@@ -4,7 +4,7 @@ import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapColumn } from './mapModel';
 import { calendarDays, isFinished, localDayEnd, localDayStart } from './sprints';
 import { anyItem, type ItemMaps } from './linkItems';
-import { childrenIndex, descendantsIn, isDone } from './workspace';
+import { byBacklog, childrenIndex, descendantsIn, isDone } from './workspace';
 
 // Includes sprint dates from other teams in the loaded data; the main team's columns come last so they win on path collisions.
 export function sprintsByPath(
@@ -69,15 +69,6 @@ export function lateCheck(sprints: ReadonlyMap<string, MapColumn>, asOf: string)
   return (it) => dueCheck(it, sprints, asOf).late !== null;
 }
 
-// Two rules that are still open with the maintainer: change them here and nowhere else.
-export interface RiskRules {
-  // Attention lists a risk inside one sprint although the item waited on has no target date of its own.
-  attentionListsSameSprint: boolean;
-  // A waiting item in no sprint is needed-by the earliest sprint of the open items inside it.
-  neededByFromInside: boolean;
-}
-export const RISK_RULES: RiskRules = { attentionListsSameSprint: true, neededByFromInside: false };
-
 export interface LinkDates {
   pred: number;
   succ: number;
@@ -97,31 +88,35 @@ export function isRisk(d: LinkDates): d is Risk {
   return d.days !== null && d.days > 0;
 }
 
-export function inAttention(d: LinkDates, rules: RiskRules = RISK_RULES): d is Risk {
-  return isRisk(d) && (rules.attentionListsSameSprint || !d.sameSprint);
+// Work planned in one sprint is common and the Roadmap already calls it "Same sprint": Attention lists it only when
+// the item waited on has a target date of its own.
+export function inAttention(d: LinkDates): d is Risk {
+  return isRisk(d) && !d.sameSprint;
 }
 
 export type LinkJudge = (pred: number, succ: number) => LinkDates | null;
 
 // Judges one link by its two exact items, not by the cards around them; null when either is done or not loaded.
 // The item is needed at the start of the sprint the waiting item is in, because work cannot start before it is there.
-export function linkJudge(
-  ctx: ItemMaps & { sprints: ReadonlyMap<string, MapColumn> },
-  rules: RiskRules = RISK_RULES,
-): LinkJudge {
+export function linkJudge(ctx: ItemMaps & { sprints: ReadonlyMap<string, MapColumn> }): LinkJudge {
   const { sprints } = ctx;
   let kids: Map<number, WorkItem[]> | null = null;
   const startOf = (it: WorkItem): { it: WorkItem; day: Day } => {
     const own = { it, day: sprintDay(it, sprints, 'start') };
-    if (!rules.neededByFromInside || own.day.why !== 'noSprint') return own;
+    if (own.day.why === null || own.day.why === 'notLoaded') return own;
     kids ??= childrenIndex(ctx.byId.values());
-    let first = own;
-    for (const inside of descendantsIn(it.id, kids)) {
-      const day = isDone(inside) ? own.day : sprintDay(inside, sprints, 'start');
-      const [a, b] = [localDayStart(day.date), localDayStart(first.day.date)];
-      if (a !== null && (b === null || a < b)) first = { it: inside, day };
-    }
-    return first;
+    const inside = descendantsIn(it.id, kids)
+      .filter((k) => !isDone(k))
+      .sort(byBacklog)
+      .map((k) => ({ it: k, day: sprintDay(k, sprints, 'start') }));
+    const missing = (why: NoDay['why']) => inside.find((k) => k.day.why === why);
+    // Dates that are not loaded could still show a risk, so they are said before "no sprint" or "no dates".
+    if (own.day.why === 'noDates') return missing('notLoaded') ?? own;
+    // A feature often has no sprint while the work inside it does: it is needed when the first of that work starts.
+    const startsAt = (k: { day: Day }): number => localDayStart(k.day.date) ?? Infinity;
+    const first = Math.min(...inside.map(startsAt));
+    const dated = first === Infinity ? undefined : inside.find((k) => startsAt(k) === first);
+    return dated ?? missing('notLoaded') ?? missing('noDates') ?? own;
   };
   return (predId, succId) => {
     const [pred, succ] = [anyItem(ctx, predId), anyItem(ctx, succId)];
