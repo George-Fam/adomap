@@ -51,7 +51,7 @@ function contextOf(items: WorkItem[], links: Array<[number, number]>, iterations
     default_team: null,
     forecast_teams: [],
   } as unknown as Snapshot;
-  const ctx = viewContext(snapshot, profile, null, { groupLevel: 0, cardLevel: 0 });
+  const ctx = viewContext(snapshot, profile, null, { groupLevel: 0, cardLevel: 0 }, true);
   return { snapshot, ctx: lanes ? { ...ctx, lanes: { snapshot, wholeProject: false } } : ctx };
 }
 

@@ -207,6 +207,7 @@ export function Workspace({
         profile,
         fetchedAt,
         mapOptionsFor(snapshot, profile, levelOptions(profile, levels)),
+        wholeProject,
       );
       return { ...c, asOf: asOf ?? c.asOf, projectName };
     };
@@ -226,7 +227,7 @@ export function Workspace({
       fullCtx,
       team: listedTeam(all, wholeProject),
       prios: profile.fields.priority ? priorities(cards) : [],
-      totals: totalsOf(cards, ctx.model, ctx.byId.values(), profile),
+      totals: totalsOf(cards.filter(ctx.isOwn), ctx.model, ctx.byId.values(), profile),
     };
   }, [input, levels, projectName, wholeProject]);
 

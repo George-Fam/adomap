@@ -40,6 +40,7 @@ function input(items: WorkItem[], over: Partial<AttentionInput> = {}): Attention
   } as unknown as Profile;
   return {
     items,
+    loaded: items,
     cards: items.map((i) => ({
       item: i,
       column:
@@ -123,6 +124,24 @@ describe('attention rules', () => {
     ]);
     const onFeatures = feature(4, [done(null), done(null), done(null), done(null), open(null)], { points: 8 });
     expect(ruleNearlyDone(input(onFeatures, { profile })).map((h) => h.id)).toEqual([4]);
+  });
+
+  it('nearly done compares the percentage it shows', () => {
+    const profile = {
+      levels: [{ types: ['Feature'] }, { types: ['Story'] }],
+      hidden_types: [],
+      fields: {},
+    } as unknown as Profile;
+    const nearly = (done: number[], open: number): string[] => {
+      const below = [...done.map((points) => ({ points, state_category: 'completed' as const })), { points: open }];
+      const items = [
+        item(1, { item_type: 'Feature', points: null }),
+        ...below.map((k, i) => item(i + 2, { parent: 1, ...k })),
+      ];
+      return ruleNearlyDone(input(items, { profile })).map((h) => h.detail);
+    };
+    expect(nearly([0.7, 0.1], 0.2)).toEqual(['80% done, 1 open item left']);
+    expect(nearly([79], 21)).toEqual([]);
   });
 
   it('next skips planned cards and orders by rank, priority, id', () => {

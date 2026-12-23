@@ -47,10 +47,10 @@ const doc: SnapshotDoc = {
   },
 };
 
-const run = async (name: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
+const run = async (name: string, args: Record<string, unknown> = {}, from = doc): Promise<Record<string, unknown>> => {
   const tool = TOOLS.find((t) => t.name === name);
   if (!tool) throw new Error(name);
-  return (await runTool(tool, doc, args)) as Record<string, unknown>;
+  return (await runTool(tool, from, args)) as Record<string, unknown>;
 };
 
 describe('tools on a synthetic snapshot', () => {
@@ -123,6 +123,28 @@ describe('tools on a synthetic snapshot', () => {
     ]);
     expect(out.late_unknown).toBe(3);
     expect(await run('get_attention', { rules: ['late'] })).not.toHaveProperty('to_review');
+  });
+
+  it('get_attention, get_blockers: only items of the team in scope, not a parent loaded for context', async () => {
+    const [, ...below] = doc.snapshot.items.map((it) => ({ ...it, teams: ['Red'] }));
+    const parent = workItem(1, { item_type: 'Feature', state: 'Blocked', state_category: 'in_progress' });
+    const teams = [{ project: 'Demo', team: 'Red', iterations: [] }];
+    const scoped = {
+      ...doc,
+      project: { ...doc.project, team: 'Red' },
+      snapshot: { ...doc.snapshot, items: [parent, ...below], teams },
+    };
+    const ids = async (team: string): Promise<number[][]> => {
+      const d = { ...scoped, project: { ...scoped.project, team } };
+      const a = (await run('get_attention', {}, d)) as { to_review: { items: Array<{ id: number }> } };
+      const b = (await run('get_blockers', {}, d)) as { blocked: { items: Array<{ id: number }> } };
+      return [a.to_review.items, b.blocked.items].map((l) => l.map((r) => r.id).sort());
+    };
+    expect(await ids('Red')).toEqual([[3], [3]]);
+    expect(await ids('')).toEqual([
+      [1, 3],
+      [1, 3],
+    ]);
   });
 
   it('export_table: the Table view as CSV, filtered, with the columns the view shows', async () => {

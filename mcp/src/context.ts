@@ -14,6 +14,7 @@ import {
   type Links,
   type Wait,
 } from '../../src/domain/workspace';
+import { listedBy } from '../../src/domain/teams';
 import type { SnapshotDoc } from './cli';
 
 export interface Context {
@@ -27,6 +28,7 @@ export interface Context {
   rows: CardRow[];
   cardIds: Set<number>;
   ready: Set<number>;
+  isOwn: (item: WorkItem) => boolean;
   sprints: ReadonlyMap<string, MapColumn>;
   kids: Map<number, WorkItem[]>;
   asOf: string;
@@ -51,6 +53,7 @@ export function buildContext(doc: SnapshotDoc, options: MapOptions = {}): Contex
     rows,
     cardIds: new Set(cards.map((c) => c.id)),
     ready: new Set(cards.filter((c) => isReady(c.id, l)).map((c) => c.id)),
+    isOwn: listedBy(snapshot, (doc.project?.team ?? '').trim() === ''),
     sprints: snapshotSprints(model.columns, snapshot),
     kids: childrenIndex(counted),
     asOf: asOfDate(counted, doc.fetched_at),
