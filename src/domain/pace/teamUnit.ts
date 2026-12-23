@@ -1,0 +1,203 @@
+import type { Profile } from '../../api/generated/Profile';
+import type { Snapshot } from '../../api/generated/Snapshot';
+import type { WorkItem } from '../../api/generated/WorkItem';
+import { isShownCard, mapColumns, visibleLevels, type MapColumn } from '../mapModel';
+import { columnEnd, DAY, isFinished, time } from '../sprints';
+import { forecastTeams, snapshotTeam } from './teamPace';
+import type { BurndownUnit } from './unit';
+import { USUAL_SPRINTS } from './usual';
+
+export const POINTS_FROM = 80;
+export const POINTS_UNTIL = 70;
+export const MIN_CARDS = 10;
+export const KEEP_CARDS = 5;
+const CLOSED_WEEKS = 12;
+
+export type UnitWhy =
+  | { kind: 'no-field' }
+  | { kind: 'no-points' }
+  | { kind: 'few'; from: Looked; finished: number }
+  | { kind: 'share'; from: Looked; pointed: number; finished: number };
+
+export interface TeamUnit {
+  team: string;
+  unit: BurndownUnit;
+  why: UnitWhy;
+}
+
+export interface PaceUnits {
+  teams: TeamUnit[];
+  unit: BurndownUnit;
+  mixed: boolean;
+  // Types at the level carrying points; null when no items have points.
+  types: ReadonlySet<string> | null;
+}
+
+const hasPoints = (it: WorkItem): boolean => (it.points ?? 0) > 0;
+
+function pointedLevel(profile: Profile, items: readonly WorkItem[]): number | null {
+  if (!profile.fields.points) return null;
+  let best: { level: number; n: number } | null = null;
+  for (const level of visibleLevels(profile)) {
+    const types = new Set(profile.levels[level]?.types ?? []);
+    const n = items.filter((it) => types.has(it.item_type) && hasPoints(it)).length;
+    if (n > (best?.n ?? 0)) best = { level, n };
+  }
+  return best?.level ?? null;
+}
+
+type Looked = 'sprints' | 'weeks' | 'all';
+
+interface Tally {
+  pointed: number;
+  finished: number;
+}
+
+const WEEK = 7 * DAY;
+// 1970-01-05, a Monday.
+const MONDAY = 4 * DAY;
+
+const tallyOf = (items: readonly WorkItem[]): Tally => ({
+  pointed: items.filter(hasPoints).length,
+  finished: items.length,
+});
+
+function decide(
+  columns: readonly MapColumn[],
+  items: readonly WorkItem[],
+  asOf: string,
+): Pick<TeamUnit, 'unit' | 'why'> {
+  const done = items.filter((it) => it.state_category === 'completed');
+  const { from, steps, window } = periods(columns, done, asOf);
+  let unit: BurndownUnit = 'count';
+  let pointed = 0;
+  let finished = 0;
+  steps.forEach((s, k) => {
+    const old = steps[k - window];
+    pointed += s.pointed - (old?.pointed ?? 0);
+    finished += s.finished - (old?.finished ?? 0);
+    const [cards, share] = unit === 'points' ? [KEEP_CARDS, POINTS_UNTIL] : [MIN_CARDS, POINTS_FROM];
+    unit = finished >= cards && pointed * 100 >= share * finished ? 'points' : 'count';
+  });
+  const few = unit === 'count' && finished < MIN_CARDS;
+  return { unit, why: few ? { kind: 'few', from, finished } : { kind: 'share', from, pointed, finished } };
+}
+
+// Use finished sprints with dates first, then calendar weeks by completion date,
+// then all completed items if none have completion dates. Prefer items in the team's
+// own sprints; use all its items only if none in those sprints are completed,
+// because a default team's area often covers the whole project.
+function periods(
+  columns: readonly MapColumn[],
+  done: readonly WorkItem[],
+  asOf: string,
+): { from: Looked; steps: Tally[]; window: number } {
+  const past = columns
+    .filter((c) => c.path !== null && isFinished(c, asOf))
+    .sort((a, b) => (columnEnd(a) ?? 0) - (columnEnd(b) ?? 0));
+  if (past.length > 0) {
+    const steps = past.map((c) => tallyOf(done.filter((it) => it.iteration === c.path)));
+    return { from: 'sprints', steps, window: USUAL_SPRINTS };
+  }
+  const weekOf = (ms: number): number => Math.floor((ms - MONDAY) / WEEK);
+  const weeks = new Map<number, WorkItem[]>();
+  const paths = new Set(columns.map((c) => c.path));
+  const inSprints = done.filter((it) => paths.has(it.iteration));
+  const own = inSprints.length > 0 ? inSprints : done;
+  for (const it of own) {
+    const closed = time(it.closed);
+    if (closed === null) continue;
+    const week = weeks.get(weekOf(closed));
+    if (week) week.push(it);
+    else weeks.set(weekOf(closed), [it]);
+  }
+  if (weeks.size === 0) return { from: 'all', steps: [tallyOf(own)], window: 1 };
+  // Count only whole weeks starting on Monday (UTC). Like sprint boundaries,
+  // week boundaries limit unit changes, and UTC keeps the result the same on every host.
+  const now = weekOf(time(asOf) ?? 0);
+  const first = Math.min(now, ...weeks.keys());
+  const steps = Array.from({ length: now - first }, (_, k) => tallyOf(weeks.get(first + k) ?? []));
+  return { from: 'weeks', steps, window: CLOSED_WEEKS };
+}
+
+export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string): PaceUnits {
+  const shown = snapshot.items.filter(isShownCard(profile));
+  const level = pointedLevel(profile, shown);
+  const ft = forecastTeams(snapshot);
+  if (level === null) {
+    const why: UnitWhy = { kind: profile.fields.points === null ? 'no-field' : 'no-points' };
+    return {
+      teams: [{ team: snapshotTeam(snapshot) ?? '', unit: 'count', why }],
+      unit: 'count',
+      mixed: false,
+      types: null,
+    };
+  }
+  const types = new Set(profile.levels[level]?.types ?? []);
+  const cards = shown.filter((it) => types.has(it.item_type));
+  if (!ft) {
+    const only = { team: snapshotTeam(snapshot) ?? '', ...decide(mapColumns(snapshot.iterations), cards, asOf) };
+    return { teams: [only], unit: only.unit, mixed: false, types };
+  }
+  const teams = ft.teams.flatMap(({ team, iterations }) => {
+    const own = cards.filter((it) => (ft.owner.get(it.id) ?? ft.fallback) === team);
+    return own.length > 0 ? [{ team, ...decide(mapColumns(iterations), own, asOf) }] : [];
+  });
+  teams.sort((a, b) => Number(b.team === ft.fallback) - Number(a.team === ft.fallback));
+  // Too few finished cards establish no unit: one small team must not switch every chart to count.
+  // Include it when open work has no points, or a points chart would hide that work.
+  const open = cards.filter((it) => it.state_category !== 'completed' && it.state_category !== 'removed');
+  const noOpenPoints = open.length > 0 && !open.some(hasPoints);
+  const sure = teams.filter((t) => t.why.kind !== 'few' || noOpenPoints);
+  const voices = new Set((sure.length > 0 ? sure : teams).map((t) => t.unit));
+  return { teams, unit: voices.has('count') ? 'count' : 'points', mixed: voices.size > 1, types };
+}
+
+export function whyText({ unit, why }: Pick<TeamUnit, 'unit' | 'why'>): string {
+  switch (why.kind) {
+    case 'no-field':
+      return 'Automatic: no points field in the profile';
+    case 'no-points':
+      return 'Automatic: no cards in the project have points';
+    case 'few':
+      return fewText(why.from, why.finished);
+    case 'share': {
+      const pct = Math.floor((why.pointed * 100) / why.finished);
+      const near =
+        pct < POINTS_UNTIL || pct >= POINTS_FROM
+          ? ''
+          : unit === 'points'
+            ? `. Stay in points until below ${POINTS_UNTIL}%`
+            : `. Points start at ${POINTS_FROM}%`;
+      return `${shareText(why.from, pct, why.finished)}${near}`;
+    }
+  }
+}
+
+function fewText(from: Looked, finished: number): string {
+  const few = `Automatic: ${finished} finished ${finished === 1 ? 'card' : 'cards'}, ${MIN_CARDS} needed to use points.`;
+  if (from === 'weeks') return `${few} Last ${CLOSED_WEEKS} whole weeks; no finished sprint has dates`;
+  if (from === 'all') return `${few} All finished cards; no sprint or card completion dates`;
+  return `${few} Last ${USUAL_SPRINTS} finished sprints`;
+}
+
+function shareText(from: Looked, pct: number, finished: number): string {
+  if (from === 'weeks')
+    return `Automatic: ${pct}% of ${finished} finished cards have points. Last ${CLOSED_WEEKS} whole weeks; no finished sprint has dates`;
+  if (from === 'all')
+    return `Automatic: ${pct}% of ${finished} finished cards have points. All finished cards; no sprint or card completion dates`;
+  return `Automatic: ${pct}% of the last ${finished} finished cards have points`;
+}
+
+export const unitWhy = (units: PaceUnits): string => {
+  const only = units.teams.length === 1 ? units.teams[0] : undefined;
+  return only ? whyText(only) : projectWhyText(units);
+};
+
+function projectWhyText({ teams, unit, mixed }: PaceUnits): string {
+  if (mixed) return 'The teams do not use the same unit. The forecast still combines them by date.';
+  if (teams.length > 0 && teams.every((t) => t.why.kind === 'few'))
+    return 'No team has enough finished cards to assess points use, so the project uses count.';
+  const few = teams.filter((t) => t.why.kind === 'few' && t.unit !== unit).map((t) => t.team);
+  return `All teams with enough finished cards use ${unit}.${few.length > 0 ? ` Excluded from this choice (too few finished cards): ${few.join(', ')}.` : ''}`;
+}
