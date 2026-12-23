@@ -27,8 +27,10 @@ body {
 }
 .ws-tabrow {
   display: flex;
+  /* Wrap totals below the tabs instead of clipping or hiding them when space is tight. */
+  flex-wrap: wrap;
   align-items: flex-end;
-  gap: 0.9rem;
+  gap: 0.25rem 0.9rem;
   min-width: 0;
 }
 .ws-tabs {
@@ -130,9 +132,9 @@ body {
 
 .ws-totals {
   display: inline-flex;
-  /* Gives way to the tabs first. */
-  flex: 0 100 auto;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   align-items: center;
   align-self: flex-end;
@@ -168,11 +170,6 @@ body {
   flex: 1;
 }
 
-@container ws-toolbar (max-width: 56rem) {
-  .ws-totals {
-    display: none;
-  }
-}
 .ws-totals > span {
   overflow: hidden;
   text-overflow: ellipsis;

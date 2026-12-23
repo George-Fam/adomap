@@ -5,6 +5,12 @@
   min-height: 0;
   --ru-cols: 7rem 8.5rem minmax(8rem, 14rem) minmax(8rem, 12rem);
 }
+/* The columns always take their maximum, which pushed the badges under the Progress bar. */
+@media (max-width: 1000px) {
+  .ru-root {
+    --ru-cols: 7rem 8.5rem 8rem 10rem;
+  }
+}
 
 .ru-bar {
   display: flex;
@@ -110,9 +116,13 @@ html[data-fluent='ado'][data-theme='dark'] .ru-root .ru-group > .ru-layout:hover
   font-weight: 400;
 }
 .ru-id,
-.ru-note,
+.ru-note {
+  flex: none;
+}
+/* The badge keeps its width up to the cap; the title gives way. */
 .ru-name .state-badge {
   flex: none;
+  max-width: 9rem;
 }
 .ru-prog {
   position: relative;

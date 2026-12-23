@@ -10,7 +10,7 @@
 }
 .panel-fields {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 0.3rem 0.75rem;
   margin: 0 0 1rem;
 }
@@ -18,6 +18,7 @@
   color: var(--muted);
 }
 .panel-fields dd {
+  min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -80,4 +81,17 @@
 .panel-forecast-body .pace-forecast-line {
   margin: 0.5rem 0 0;
   overflow-wrap: anywhere;
+}
+/* Wrap the full state name here; elsewhere the badge truncates with an ellipsis and a title. */
+.panel-fields .panel-state.fui-Badge {
+  height: auto;
+  min-height: 1.25rem;
+  padding-block: 0.1rem;
+  text-align: left;
+}
+.panel-state .state-badge-text {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
 }

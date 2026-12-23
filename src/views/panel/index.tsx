@@ -136,7 +136,7 @@ function fieldsOf({ ctx, item, actions, planned }: Props & { planned: ItemsSpan 
     </span>,
   );
 
-  row('State', <StateBadge item={item} profile={ctx.profile} />);
+  row('State', <StateBadge item={item} profile={ctx.profile} className="panel-state" />);
 
   if (item.parent !== null) {
     const parentId = item.parent;

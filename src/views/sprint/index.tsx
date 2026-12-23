@@ -67,8 +67,12 @@ function ItemRow({
       onClick={() => onItem(it.id)}
     >
       <span className="sprint-item-id">{`#${it.id}`}</span>
-      <span className="sprint-item-title">{it.title}</span>
-      <span className="sprint-item-state">{it.state}</span>
+      <span className="sprint-item-title" title={it.title}>
+        {it.title}
+      </span>
+      <span className="sprint-item-state" title={it.state}>
+        {it.state}
+      </span>
       {usePoints && it.points !== null && <span className="sprint-item-pts">{`${fmt(it.points)} pts`}</span>}
     </button>
   );
@@ -112,7 +116,9 @@ function GroupRow(p: {
     <AccordionItem value={String(p.groupKey)} className="sprint-group">
       <AccordionHeader className="sprint-group-head">
         <span className="sprint-group-row">
-          <span className="sprint-group-name">{p.name}</span>
+          <span className="sprint-group-name" title={p.name}>
+            {p.name}
+          </span>
           <Bar s={gs} ctx={p.ctx} />
           <span className="sprint-group-n" title={p.nTitle}>
             {`${fmt(val(gs.done) + val(gs.late))} / ${fmt(val(committed(gs)))} ${unit}`}

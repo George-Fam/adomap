@@ -79,8 +79,8 @@ export function noCardsHint(ctx: ViewContext): { text: string; other?: { level: 
 export function StateBadge({ item, profile, className }: { item: WorkItem; profile: Profile; className?: string }) {
   const cls = ['state-badge', ...stateClasses(item, profile), className].filter(Boolean).join(' ');
   return (
-    <Badge appearance="tint" shape="rounded" className={cls}>
-      {item.state}
+    <Badge appearance="tint" shape="rounded" className={cls} title={item.state}>
+      <span className="state-badge-text">{item.state}</span>
     </Badge>
   );
 }

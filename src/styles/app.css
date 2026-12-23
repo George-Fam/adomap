@@ -23,3 +23,28 @@
   top: 0;
   opacity: 0;
 }
+
+/* Truncate long state names inside the badge instead of overflowing; full text is in the title attribute. */
+.state-badge.fui-Badge {
+  max-width: 100%;
+  min-width: 0;
+}
+.state-badge-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * Fluent places DialogActions in the second column of the dialog body grid, which squeezes
+ * buttons and wraps their labels. Span the full grid and wrap buttons as a row instead.
+ */
+.fui-DialogBody > .fui-DialogActions {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+}
+.fui-DialogActions .fui-Button {
+  flex: none;
+  white-space: nowrap;
+}

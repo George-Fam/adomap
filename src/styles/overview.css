@@ -63,9 +63,7 @@
   color: var(--muted);
 }
 .ov-body .ov-worst {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .ov-card .ov-link {
   min-width: 0;
