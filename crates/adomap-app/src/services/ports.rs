@@ -6,6 +6,7 @@ use crate::domain::cache::Cache;
 use crate::domain::dto::{ProjectInfo, TeamInfo};
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::history::{HistoryRequest, HistoryResult};
+use crate::domain::mark::Marks;
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::secret::Secret;
 use crate::domain::settings::{Connection, ProjectOverlay, Settings, Target};
@@ -160,4 +161,17 @@ pub trait CacheStore {
     fn load(&self, project_id: &str) -> Option<Cache>;
     fn save(&self, project_id: &str, cache: &Cache) -> Result<(), AppError>;
     fn clear(&self, project_id: &str);
+
+    // The readings of "What changed" live beside the cache and go with it when the sign-in changes. Only the
+    // desktop app has them: adomap-cli keeps these defaults and never reads or writes one.
+    fn load_marks(&self, _project_id: &str) -> Option<Marks> {
+        None
+    }
+    fn save_marks(&self, _project_id: &str, _marks: &mut Marks) -> Result<(), AppError> {
+        Err(AppError::new(
+            ErrorCode::NotImplemented,
+            "Readings are kept in the desktop app only.",
+        ))
+    }
+    fn clear_marks(&self, _project_id: &str) {}
 }

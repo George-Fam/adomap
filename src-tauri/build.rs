@@ -15,6 +15,8 @@ const COMMANDS: &[&str] = &[
     "open_item",
     "reveal_trace",
     "save_text_file",
+    "read_mark",
+    "save_mark",
 ];
 
 fn main() {

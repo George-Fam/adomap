@@ -3,6 +3,7 @@ pub mod dto;
 pub mod error;
 pub mod history;
 pub mod infer;
+pub mod mark;
 pub mod migrate;
 pub mod profile;
 pub mod profile_rules;

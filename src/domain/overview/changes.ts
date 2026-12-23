@@ -1,25 +1,14 @@
 import type { Iteration } from '../../api/generated/Iteration';
+import type { KeptItem } from '../../api/generated/KeptItem';
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { hashScope } from '../hash';
 import { isShownCard } from '../mapModel';
 import { isBlocked, isDone } from '../workspace';
 
-// What stays on the computer about an item. No title and no user name: the panel reads titles from the loaded data.
-export interface KeptItem extends Pick<
-  WorkItem,
-  'id' | 'item_type' | 'state' | 'state_category' | 'points' | 'iteration'
-> {
-  blocked: boolean;
-  // Whose pace the forecast uses for it; absent for the default team or without several teams.
-  team?: string;
-}
-
-export type KeptSprint = Pick<Iteration, 'path' | 'name' | 'start' | 'finish'>;
-
 export interface Kept {
   items: readonly KeptItem[];
-  sprints: readonly KeptSprint[];
+  sprints: readonly Iteration[];
 }
 
 type StateOf = Pick<KeptItem, 'state' | 'state_category'>;
@@ -78,16 +67,16 @@ const parentOf = (path: string): string => path.split('\\').slice(0, -1).join('\
 
 // Azure DevOps gives no lasting id for a sprint here, only its path. A renamed sprint would read as if all its items
 // had moved, so a path that is gone stands for the one new path with the same dates and the same name or parent.
-export function renamedSprints(before: readonly KeptSprint[], now: readonly KeptSprint[]): Map<string, string> {
+export function renamedSprints(before: readonly Iteration[], now: readonly Iteration[]): Map<string, string> {
   const old = new Set(before.map((s) => s.path));
   const current = new Set(now.map((s) => s.path));
   const added = now.filter((s) => !old.has(s.path));
   const out = new Map<string, string>();
-  const undated = (s: KeptSprint): boolean => s.start === null && s.finish === null;
+  const undated = (s: Iteration): boolean => s.start === null && s.finish === null;
   const lost = before.filter((s) => undated(s) && !current.has(s.path));
   for (const s of lost) {
     // Without dates only the place is left to go by: one gone and one new under the same parent.
-    const beside = (n: KeptSprint): boolean => parentOf(n.path) === parentOf(s.path);
+    const beside = (n: Iteration): boolean => parentOf(n.path) === parentOf(s.path);
     const [only, ...others] = added.filter((n) => undated(n) && beside(n));
     if (only && others.length === 0 && lost.filter(beside).length === 1) out.set(s.path, only.path);
   }
