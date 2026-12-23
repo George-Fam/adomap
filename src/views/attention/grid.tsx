@@ -24,6 +24,8 @@ export interface GridRow {
   waiting: number[];
 }
 
+export type ActionColumn = Omit<Column<GridRow>, 'share'>;
+
 export interface Column<R> {
   id: string;
   label: string;
@@ -32,7 +34,7 @@ export interface Column<R> {
 }
 
 // Every row is drawn, so a long list is drawn in steps.
-const STEP = 200;
+const STEP = 100;
 const LINKS = 3;
 
 function Waiting({ ids, select }: { ids: number[]; select: ViewActions['select'] }) {
@@ -89,6 +91,7 @@ export function Grid<R extends GridRow>({
   label,
   rows,
   own,
+  action,
   profile,
   selected,
   actions,
@@ -96,6 +99,7 @@ export function Grid<R extends GridRow>({
   label: string;
   rows: readonly R[];
   own: ReadonlyArray<Column<R>>;
+  action?: ActionColumn;
   profile: Profile;
   selected: number | null;
   actions: ViewActions;
@@ -107,14 +111,14 @@ export function Grid<R extends GridRow>({
   const shown = useMemo(() => rows.slice(0, count), [rows, count]);
   const columns = useMemo<TableColumnDefinition<GridRow>[]>(
     () =>
-      [...firstColumns(profile, select), ...own].map((c) =>
+      [...firstColumns(profile, select), ...own, ...(action ? [action] : [])].map((c) =>
         createTableColumn<GridRow>({
           columnId: c.id,
-          renderHeaderCell: () => c.label,
+          renderHeaderCell: () => (c === action ? <span className="sr-only">{c.label}</span> : c.label),
           renderCell: (r) => c.cell(r as R),
         }),
       ),
-    [own, profile, select],
+    [own, action, profile, select],
   );
   const selectedItems = useMemo(() => new Set<TableRowId>(selected === null ? [] : [selected]), [selected]);
   // Fluent clears the selection on a click on the selected row: select it again.

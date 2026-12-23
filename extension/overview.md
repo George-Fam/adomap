@@ -4,7 +4,7 @@ Read-only map and planning workspace for Azure DevOps Server and Azure DevOps Se
 
 adomap adds an **adomap** hub under **Boards** for your project. It reads your work items and links using your current browser session and works with custom processes. When you open it, it shows the last loaded data at once and refreshes in the background if that data is older than 15 minutes. While open, it refreshes every 5 minutes.
 
-![adomap Overview showing six project status cards](images/overview.png)
+![adomap Overview showing five project status cards](images/overview.png)
 
 - **Read-only for work items**: adomap never changes work items. It saves only its own shared process profile documents in Azure DevOps extension data. Your theme, team scope, and lane choices stay in your browser.
 - **Minimal permission**: requests only the `vso.work` scope (read work items).
@@ -14,13 +14,13 @@ adomap adds an **adomap** hub under **Boards** for your project. It reads your w
 
 Use the toolbar to switch between **Whole project** and a single team (**Scope**), add extra teams as Roadmap lanes (**Lanes**), pick your hierarchy levels (**Rows** and **Cards**), search, and filter (collapsed under **Filters** in narrow windows). Click any work item to open its details panel, with a link to open it in Azure DevOps and an on-demand **Forecast** for epics and features.
 
-- **Progress: Overview**: six status cards (**Sprint pace**, **Held up**, **Late**, **Stale**, **Carried over**, **Done so far**); each opens its view.
+- **Progress: Overview**: five status cards (**Sprint pace**, **Held up**, **Late**, **Stale**, **Done so far**); each opens its view.
 - **Progress: Sprint**: committed versus done work, carry-over, and velocity, plus the **Pace** panel with five charts (burndown, cumulative flow, stacked **All teams** and **By team** velocity in whole-project scope, Monte Carlo forecast, and critical path).
 - **Progress: Rollup**: completion bars, counts, points, blocked and late flags, sprint spans, and on-demand forecasts per group.
 - **Plan: Roadmap**: cards plotted as bars across sprints with completion fill, target dates, badges, on-demand dependency lines with **All arrows** and planning conflict flags, and stacked team lanes (up to 5 extra teams, 6 teams total) on a shared date axis.
 - **Plan: Map**: groups as rows and iterations as columns, with dependency arrows, wave badges, and **Expanded rows**.
 - **Plan: Waves**: open cards ordered into dependency waves, with optional per-wave limits in cards or points.
-- **Act: Attention**: built-in checks for stale work, carry-over, missing estimates, orphans, and other issues.
+- **Act: Attention**: one ranked list (one row per item with all its reasons) with filters for **Held up**, **Late**, **Stale**, **Missing estimate**, **Orphans** and more, **What's next**, **Nearly done**, and **Snoozed**. You can snooze items locally in your browser.
 - **Act: Blockers**: blocked items with age and downstream impact, plus open external dependencies.
 - **Items: Table**: sortable list of all matching cards with status, iteration, assignee, points, priority, wave, dependencies, and **Export CSV** / **Copy**.
 

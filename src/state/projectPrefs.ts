@@ -22,6 +22,15 @@ export interface PacePrefs {
   unit: BurndownUnit;
 }
 
+export type SnoozeKind = 'sprint' | 'sprintEnd' | 'change' | 'weeks';
+
+export interface Snooze {
+  kind: SnoozeKind;
+  until: string | null;
+  // Item's changed timestamp captured at snooze time; set only when kind is 'change'.
+  changed: string | null;
+}
+
 export interface ProjectMemory {
   view?: ViewMode;
   levels?: LevelPrefs;
@@ -29,6 +38,7 @@ export interface ProjectMemory {
   sprint?: string;
   pace?: Partial<PacePrefs>;
   collapsed?: Array<number | null>;
+  snoozes?: Readonly<Record<string, Snooze>>;
 }
 
 export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem'>;
@@ -64,6 +74,20 @@ function readLevels(v: unknown): LevelPrefs | undefined {
   return o ? nonEmpty(compact({ group: str(o.group), card: str(o.card) })) : undefined;
 }
 
+const SNOOZE_KINDS: readonly SnoozeKind[] = ['sprint', 'sprintEnd', 'change', 'weeks'];
+
+function readSnoozes(v: unknown): Record<string, Snooze> | undefined {
+  const out: Record<string, Snooze> = {};
+  for (const [id, raw] of Object.entries(obj(v) ?? {})) {
+    const s = obj(raw);
+    const kind = SNOOZE_KINDS.find((k) => k === s?.kind);
+    const until = str(s?.until) ?? null;
+    const changed = str(s?.changed) ?? null;
+    if (/^\d+$/.test(id) && kind && (kind === 'change' ? changed : until) !== null) out[id] = { kind, until, changed };
+  }
+  return nonEmpty(out);
+}
+
 export function readMemory(v: unknown): ProjectMemory {
   const o = obj(v) ?? {};
   const f = obj(o.filters);
@@ -82,6 +106,7 @@ export function readMemory(v: unknown): ProjectMemory {
     levels: readLevels(o.levels),
     filters: f ? nonEmpty(compact({ status, readyOnly: bool(f.readyOnly), priority })) : undefined,
     sprint: str(o.sprint),
+    snoozes: readSnoozes(o.snoozes),
     pace: p
       ? nonEmpty(
           compact({

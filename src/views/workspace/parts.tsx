@@ -65,7 +65,7 @@ export const VIEW_PARTS: Record<ViewMode, Part<DrawView>> = {
   }),
   attention: createPart(async () => {
     const { AttentionView } = await import('../attention');
-    return ({ props, filter }) => <AttentionView {...props} open={filter} />;
+    return ({ props, filter, recall }) => <AttentionView {...props} open={filter} memory={recall()} />;
   }),
   blockers: createPart(async () => {
     const { BlockersView } = await import('../blockers');
