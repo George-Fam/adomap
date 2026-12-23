@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, type InvokeArgs, type InvokeOptions } from '@tauri-apps/api/core';
 import { toAppError, type Client } from './client';
 import type { AppSnapshot } from './generated/AppSnapshot';
 import type { Detection } from './generated/Detection';
@@ -13,9 +13,9 @@ import type { Refreshed } from './generated/Refreshed';
 import type { SettingsForm } from './generated/SettingsForm';
 
 // Tauri rejects with a serialised AppError; any other rejection is wrapped as unexpected.
-async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+async function call<T>(cmd: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
   try {
-    return await invoke<T>(cmd, args);
+    return await invoke<T>(cmd, args, options);
   } catch (e) {
     throw toAppError(e);
   }
@@ -42,6 +42,9 @@ export const tauriClient: Client = {
   revealTrace: () => call<null>('reveal_trace'),
   saveTextFile: (name: string, mime: string, text: string) =>
     call<string | null>('save_text_file', { name, mime, text }),
+  // The body is the file itself; the name goes in a header, which takes plain ASCII only (see exportFileName).
+  savePdfFile: (name, bytes) =>
+    call<string | null>('save_pdf_file', bytes, { headers: { 'x-adomap-file-name': name } }),
   marks: {
     load: (projectId, team) =>
       call<ReadMark | null>('read_mark', { projectId, team }).then(

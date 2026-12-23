@@ -45,6 +45,8 @@ export interface Client {
   revealTrace(): Promise<null>;
   // The host chooses the path via its Save dialog; the page never passes a path.
   saveTextFile?(name: string, mime: string, text: string): Promise<string | null>;
+  // Same dialog, for a PDF the page made.
+  savePdfFile?(name: string, bytes: Uint8Array<ArrayBuffer>): Promise<string | null>;
   // Omitted by a host that cannot keep the copy as safely as its cached data; the page then has no "What changed".
   marks?: MarkStore;
 }

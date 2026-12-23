@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { appError } from '../../api/client';
-import { saveText, setHostFiles } from './exportActions';
+import { savePdf, saveText, setHostFiles } from './exportActions';
 
 describe('saveText', () => {
   afterEach(() => setHostFiles({}));
@@ -43,5 +43,22 @@ describe('saveText', () => {
       line: 'Could not save: The export is larger than 20 MB.',
       failed: true,
     });
+  });
+});
+
+describe('savePdf', () => {
+  afterEach(() => setHostFiles({}));
+  const bytes = new Uint8Array([37, 80, 68, 70, 45]);
+
+  it('hands the bytes to the host, or downloads them without one', async () => {
+    const download = vi.fn();
+    await expect(savePdf('r.pdf', bytes, download)).resolves.toEqual({ line: 'Exported r.pdf.', failed: false });
+    expect(download).toHaveBeenCalledWith('r.pdf', bytes, 'application/pdf');
+    const savePdfFile = vi.fn().mockResolvedValueOnce('mine.pdf').mockResolvedValueOnce(null);
+    setHostFiles({ savePdfFile });
+    await expect(savePdf('r.pdf', bytes, download)).resolves.toEqual({ line: 'Saved mine.pdf.', failed: false });
+    expect(savePdfFile).toHaveBeenCalledWith('r.pdf', bytes);
+    await expect(savePdf('r.pdf', bytes, download)).resolves.toEqual({ line: 'Cancelled.', failed: false });
+    expect(download).toHaveBeenCalledTimes(1);
   });
 });
