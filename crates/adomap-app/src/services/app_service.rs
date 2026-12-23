@@ -11,6 +11,7 @@ use crate::domain::dto::{
 };
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::history::{plan, HistoryCache, HistoryRequest, HistoryResult};
+use crate::domain::mark::{Marks, ReadMark};
 use crate::domain::profile::{new_profile_id, Detection, Profile};
 use crate::domain::profile_rules::{
     adopt_profiles, check_delete, fill_defaults, fill_new_fields, filled_notice, needs_new_fields,
@@ -72,6 +73,17 @@ fn active(settings: &Settings) -> Result<&ProjectEntry, AppError> {
     settings
         .active()
         .ok_or_else(|| invalid("No project is selected yet."))
+}
+
+// None when the page asks about another project or team than the active one.
+fn active_target<'a>(
+    settings: &'a Settings,
+    project_id: &str,
+    team: &str,
+) -> Option<(&'a ProjectEntry, Target)> {
+    let project = settings.active().filter(|p| p.id == project_id)?;
+    let target = settings.target(project);
+    (target.team == team.trim()).then_some((project, target))
 }
 
 fn resolve(
@@ -531,6 +543,10 @@ where
                 let _ = CacheStore::save(&self.files, &new_id, &cache);
             }
             CacheStore::clear(&self.files, &old_id);
+            if let Some(mut marks) = self.files.load_marks(&old_id) {
+                let _ = self.files.save_marks(&new_id, &mut marks);
+            }
+            self.files.clear_marks(&old_id);
         }
         // Projects that now resolve to another profile (e.g. a new process default) were
         // drawn with the old one.
@@ -849,6 +865,9 @@ where
                 .flat_map(|o| o.projects.iter().map(move |p| (o, p)))
             {
                 let kept = settings.projects.iter().find(|n| n.id == p.id);
+                if kept.is_none() {
+                    self.files.clear_marks(&p.id);
+                }
                 if kept.is_none_or(|n| {
                     n.overlay != p.overlay
                         || n.team.trim() != p.team.trim()
@@ -921,6 +940,52 @@ where
         // data if deletion fails; propagate either error.
         self.forget_account_data()?;
         deleted
+    }
+
+    /// The reading of the active project's team, or none. Another project or team is refused with none: the page
+    /// can only be about the active one.
+    pub fn read_mark(&self, project_id: &str, team: &str) -> Option<ReadMark> {
+        let settings = SettingsStore::load(&self.files)?;
+        let (project, target) = active_target(&settings, project_id, team)?;
+        let marks = self.files.load_marks(&project.id)?;
+        marks.is_for(&target).then(|| marks.take(team))?
+    }
+
+    /// Saves a reading only beside the cache it was made from: the same sign-in, target and fetch.
+    pub fn save_mark(
+        &self,
+        project_id: &str,
+        team: &str,
+        fetched_at: u64,
+        mark: ReadMark,
+    ) -> Result<(), AppError> {
+        mark.check()?;
+        let changed = || {
+            AppError::new(
+                ErrorCode::InvalidInput,
+                "The data changed since it was shown. Refresh and try again.",
+            )
+        };
+        let _guard = self.lock_writes();
+        let settings = self.settings()?;
+        let (project, target) = active_target(&settings, project_id, team).ok_or_else(changed)?;
+        // `load` gives no cache of an earlier sign-in.
+        let cache = CacheStore::load(&self.files, &project.id)
+            .filter(|c| c.is_for(&target) && c.fetched_at == fetched_at)
+            .ok_or_else(changed)?;
+        let mut marks = self
+            .files
+            .load_marks(&project.id)
+            .filter(|m| m.is_for(&target))
+            .unwrap_or_else(|| Marks::new(&target, cache.sign_in));
+        marks.put(team, mark);
+        self.files.save_marks(&project.id, &mut marks)?;
+        // Another process can change the sign-in at any moment; its deletion may have come just before this write.
+        if self.current_sign_in() != cache.sign_in {
+            self.files.clear_marks(&project.id);
+            return Err(changed_during_request());
+        }
+        Ok(())
     }
 
     // Built from settings only, never from server-supplied text.
@@ -1264,6 +1329,7 @@ mod tests {
         settings: RefCell<Option<Settings>>,
         profiles: RefCell<BTreeMap<String, Profile>>,
         cache: RefCell<HashMap<String, Cache>>,
+        marks: RefCell<HashMap<String, Marks>>,
         meanwhile: Meanwhile,
         keyring_down: std::cell::Cell<bool>,
         cache_stuck: std::cell::Cell<bool>,
@@ -1326,6 +1392,7 @@ mod tests {
             let mut cache = self.0.cache.borrow_mut();
             if id == SIGN_IN_ID {
                 cache.clear();
+                self.0.marks.borrow_mut().clear();
             }
             cache.insert(id.into(), c.clone());
             Ok(())
@@ -1334,6 +1401,18 @@ mod tests {
             if !self.0.cache_stuck.get() {
                 self.0.cache.borrow_mut().remove(id);
             }
+        }
+        fn load_marks(&self, id: &str) -> Option<Marks> {
+            let marker = sign_in_marker(self);
+            let marks = self.0.marks.borrow().get(id).cloned();
+            marks.filter(|m| m.sign_in == marker)
+        }
+        fn save_marks(&self, id: &str, marks: &mut Marks) -> Result<(), AppError> {
+            self.0.marks.borrow_mut().insert(id.into(), marks.clone());
+            Ok(())
+        }
+        fn clear_marks(&self, id: &str) {
+            self.0.marks.borrow_mut().remove(id);
         }
     }
 
@@ -2053,6 +2132,86 @@ mod tests {
             app.failed_lookups().insert("lookup".into());
             assert!(change(&app).data.is_none());
             assert!(holds_nothing(&app, &mem));
+        }
+    }
+
+    fn mark(read_at: &str) -> ReadMark {
+        serde_json::from_value(serde_json::json!({
+            "format": 1, "read_at": read_at, "as_of": read_at, "rules": "a1",
+            "forecast": { "outcome": { "kind": "done" }, "measure": "b2" },
+            "items": [], "sprints": [],
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_reading_is_kept_per_team_and_only_beside_the_cache_it_was_made_from() {
+        let mem = Mem::default();
+        let app = with_data(&mem).await;
+        let at = app.load_state().fetched_at.unwrap();
+        let (one, two) = (mark("2026-12-21T09:10:00Z"), mark("2026-12-22T09:10:00Z"));
+        assert!(app.read_mark("a", "").is_none(), "first visit");
+        app.save_mark("a", "", at, one.clone()).unwrap();
+        assert_eq!(app.read_mark("a", " "), Some(one.clone()));
+
+        for (id, team, fetched) in [
+            ("b", "", at),
+            ("a", "Team A", at),
+            ("../a", "", at),
+            ("a", "", at + 1),
+        ] {
+            let e = app.save_mark(id, team, fetched, two.clone()).unwrap_err();
+            assert_eq!(e.code, ErrorCode::InvalidInput, "{id} {team} {fetched}");
+        }
+        assert!(app.read_mark("b", "").is_none() && app.read_mark("a", "Team A").is_none());
+        let broken = ReadMark {
+            rules: "Some One".into(),
+            ..two.clone()
+        };
+        assert!(app.save_mark("a", "", at, broken).is_err());
+        assert_eq!(app.read_mark("a", ""), Some(one.clone()));
+
+        let mut team = unchanged_form(&app, "");
+        team.settings.projects[0].team = "Team A".into();
+        app.save_settings(team).unwrap();
+        assert!(app.read_mark("a", "Team A").is_none());
+        let no_data = app.save_mark("a", "Team A", at, two.clone());
+        assert!(no_data.is_err(), "the cache of the other team is gone");
+        let at = app.refresh().await.unwrap().fetched_at;
+        app.save_mark("a", "Team A", at, two.clone()).unwrap();
+        let mut whole = unchanged_form(&app, "");
+        whole.settings.projects[0].team = String::new();
+        app.save_settings(whole).unwrap();
+        assert_eq!(app.read_mark("a", ""), Some(one), "kept over a team switch");
+
+        let mut without = unchanged_form(&app, "");
+        without.settings.projects.remove(0);
+        without.settings.active_project = Some("b".into());
+        app.save_settings(without).unwrap();
+        assert!(mem.marks.borrow().is_empty(), "removed with its project");
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_change_here_or_in_another_process_deletes_every_reading() {
+        for elsewhere in [false, true] {
+            let mem = Mem::default();
+            let app = with_data(&mem).await;
+            let at = app.load_state().fetched_at.unwrap();
+            app.save_mark("a", "", at, mark("2026-12-21T09:10:00Z"))
+                .unwrap();
+            if elsewhere {
+                let connection = app.settings().unwrap().connection;
+                super::tests::app(&mem)
+                    .store_token(&connection, &Secret::new("secret"))
+                    .unwrap();
+            } else {
+                app.save_settings(unchanged_form(&app, "secret")).unwrap();
+            }
+            assert!(mem.marks.borrow().is_empty());
+            assert!(app.read_mark("a", "").is_none());
+            // The page can still show the data of the earlier account.
+            let late = app.save_mark("a", "", at, mark("2026-12-22T09:10:00Z"));
+            assert!(late.is_err() && mem.marks.borrow().is_empty());
         }
     }
 

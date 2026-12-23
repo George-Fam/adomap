@@ -1,4 +1,5 @@
-import type { Change, KeptItem } from '../../domain/overview/changes';
+import type { KeptItem } from '../../api/generated/KeptItem';
+import type { Change } from '../../domain/overview/changes';
 import { formatNumber } from '../../domain/pace/stats';
 import { hasDates, isCurrent } from '../../domain/sprints';
 import { tellsBlocked } from '../../domain/workspace';

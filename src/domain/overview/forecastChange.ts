@@ -1,3 +1,5 @@
+import type { KeptItem } from '../../api/generated/KeptItem';
+import type { KeptOutcome } from '../../api/generated/KeptOutcome';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { hashText } from '../hash';
 import { highestLevelWithCards, visibleLevels } from '../mapModel';
@@ -15,16 +17,9 @@ import type { PaceInput } from '../pace/input';
 import { forecastInput, type ForecastBase } from '../pace/itemForecast';
 import { levelInput } from '../pace/points';
 import { calendarDays, localDayStart } from '../sprints';
-import type { KeptItem } from './changes';
 
 export type Outcome =
   { kind: 'date'; day: string } | { kind: 'beyond' } | { kind: 'done' } | { kind: 'none'; why: string };
-
-export interface KeptForecast {
-  outcome: Outcome;
-  // Fingerprint of the level and units it was measured in: days from another measure are not split.
-  measure: string;
-}
 
 export interface Setup {
   input: PaceInput;
@@ -96,7 +91,7 @@ export function outcomeOf({ input, plan }: Setup, items: readonly KeptItem[]): {
   return { outcome: { kind: 'date', day: localDay(lastDay(forecastEnd(d, sim.done50))) }, leftOut };
 }
 
-function daysTo(from: Outcome, to: Outcome): number | null {
+function daysTo(from: KeptOutcome, to: KeptOutcome): number | null {
   if (from.kind !== 'date' || to.kind !== 'date') return null;
   const [a, b] = [localDayStart(from.day), localDayStart(to.day)];
   return a === null || b === null ? null : calendarDays(a, b);
@@ -110,7 +105,7 @@ export interface Split {
 
 // `between` is the forecast of the kept items with today's pace. What moved up to there is new history, time that
 // passed included; the rest is the items. The two always add up to the total.
-export function splitDays(was: Outcome, between: Outcome, now: Outcome): Split | null {
+export function splitDays(was: KeptOutcome, between: Outcome, now: Outcome): Split | null {
   const history = daysTo(was, between);
   const items = daysTo(between, now);
   return history === null || items === null ? null : { total: history + items, items, history };

@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { KeptItem } from '../../api/generated/KeptItem';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import { after, done, historyOf, inputOf, open, profile, project, randomProject } from '../../testing/paceProject';
 import { forecastEnd, forecastFrom, lastDay } from '../pace/forecast';
 import type { ForecastBase } from '../pace/itemForecast';
 import { calendarDays, localDayStart } from '../sprints';
-import { keptItems, type KeptItem } from './changes';
+import { keptItems } from './changes';
 import { forecastSetup, outcomeOf, splitDays, type Outcome } from './forecastChange';
 
 vi.stubEnv('TZ', 'UTC');

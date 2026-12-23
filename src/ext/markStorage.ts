@@ -1,6 +1,8 @@
-import type { LoadedMark, MarkStore, ReadMark } from '../api/client';
+import type { LoadedMark, MarkStore } from '../api/client';
+import type { Iteration } from '../api/generated/Iteration';
+import type { KeptItem } from '../api/generated/KeptItem';
+import type { ReadMark } from '../api/generated/ReadMark';
 import { hashScope } from '../domain/hash';
-import type { KeptItem, KeptSprint } from '../domain/overview/changes';
 import { done, openDb, wrap } from './idb';
 import { accountPrefix } from './snapshotCache';
 
@@ -73,15 +75,14 @@ function isItem(v: unknown): boolean {
 }
 
 function isSprint(v: unknown): boolean {
-  const s = v as Partial<KeptSprint> | null;
+  const s = v as Partial<Iteration> | null;
   return !!s && text(s.path) && text(s.name) && orNull(s.start, text) && orNull(s.finish, text);
 }
 
 function isOutcome(v: unknown): boolean {
-  const o = v as Partial<Record<'kind' | 'day' | 'why', unknown>> | null;
+  const o = v as Partial<Record<'kind' | 'day', unknown>> | null;
   if (o?.kind === 'date') return text(o.day) && !Number.isNaN(Date.parse(o.day));
-  if (o?.kind === 'none') return text(o.why);
-  return o?.kind === 'beyond' || o?.kind === 'done';
+  return o?.kind === 'beyond' || o?.kind === 'done' || o?.kind === 'none';
 }
 
 // Every entry is checked: one broken entry would show false changes or stop the comparison.
