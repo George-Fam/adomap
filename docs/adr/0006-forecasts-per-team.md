@@ -13,7 +13,9 @@ Whole-project fetches collect each team's sprints and member items (`Snapshot::f
 
 Whole-project Map and plain Roadmap columns use the default team's sprints (`defaultTeamAxis` in `src/domain/teamAxis.ts`), placing other teams' items by sprint date overlap, and fall back to project iterations when the default team has no dated sprints. When the card level has no story points, pace charts and forecasts count the nearest pointed level below the cards (`pointedBelow` in `src/domain/pace/points.ts`).
 
-When history is thin (fewer than 3 finished sprints with dates, or zero points completed in them), a single team or whole-backlog forecast shows a note instead of a forecast; in a whole-project forecast, a non-default team with thin history is counted at the default team's pace and listed in a note.
+When history is thin (fewer than 3 finished sprints with dates, or no work completed in them), a single team or whole-backlog forecast shows a note instead of a forecast; in a whole-project forecast, a non-default team with thin history is counted at the default team's pace and listed in a note.
+
+Each team uses points or count under the [team unit rule](../views.md#points-or-count). Automatic choices are derived from fetched data; only manual choices are saved. Each team is simulated in its own unit before runs are combined by date. Points and items are never added. The project chart uses count when teams differ, excluding teams with too few finished cards from that choice.
 
 ## Alternatives considered
 

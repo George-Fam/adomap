@@ -10,8 +10,8 @@ export interface ConfigFormProps {
   dashboardTeam: string;
   failure: string;
   onChange(team: string): void;
-  unit: BurndownUnit | null;
-  onUnit(unit: BurndownUnit): void;
+  unit: BurndownUnit | 'auto' | null;
+  onUnit(unit: BurndownUnit | undefined): void;
   onShown(): void;
 }
 
@@ -48,16 +48,19 @@ export function ConfigForm(props: ConfigFormProps) {
           )}
         </Field>
         {unit && (
-          <Field label="Unit" hint="Count treats each item as 1, estimated or not, and works without a points field.">
+          <Field
+            label="Unit"
+            hint="Automatic (default) follows the team's unit in adomap. Points uses estimates. Count treats each item as 1, estimated or not, and works without a points field."
+          >
             <Select
               value={unit}
               onChange={(_, d) => {
                 const next = parseUnit(d.value);
-                if (!next) return;
-                setUnit(next);
+                setUnit(next ?? 'auto');
                 onUnit(next);
               }}
             >
+              <option value="auto">Automatic</option>
               <option value="points">Points</option>
               <option value="count">Count</option>
             </Select>

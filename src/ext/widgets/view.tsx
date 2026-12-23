@@ -1,12 +1,15 @@
 import { FluentProvider } from '@fluentui/react-components';
 import { lazy, StrictMode, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { unitWhy } from '../../domain/pace/teamUnit';
+import type { BurndownUnit } from '../../domain/pace/unit';
 import type { Summary } from '../../domain/sprintReview';
 import { isFinished } from '../../domain/sprints';
 import '../../styles/fluent.css';
 import { useFluentTheme, useThemeVariables } from '../../views/shared/theme';
 import { isoDay } from '../../views/shared/format';
 import type { PaceContext } from '../../views/sprint/pace/types';
+import { summaryWhy } from '../../views/sprint/summaryBar';
 import { SummaryBar } from '../../views/sprint/summaryBarView';
 import type { WidgetView } from './model';
 import { MIN_PLOT_PX, RESERVED_PX, spanPx, type RenderDeps, type WidgetBody } from './render';
@@ -58,14 +61,14 @@ function WidgetBodyView({ body, cols, rows }: { body: WidgetBody; cols: number; 
     case 'summary':
       return (
         <>
-          <SprintLine view={body.view} sprint={body.sprint} />
+          <SprintLine view={body.view} sprint={body.sprint} unit={body.view.unit} />
           <SprintSummary view={body.view} summary={body.summary} />
         </>
       );
     case 'burndown':
       return (
         <>
-          <SprintLine view={body.view} sprint={body.sprint} />
+          <SprintLine view={body.view} sprint={body.sprint} unit={body.unit ?? body.view.unit} />
           <BurndownChart
             view={body.view}
             sprint={body.sprint}
@@ -85,20 +88,27 @@ function WidgetBodyView({ body, cols, rows }: { body: WidgetBody; cols: number; 
   }
 }
 
-function SprintLine({ view, sprint }: { view: WidgetView; sprint: number }) {
+function SprintLine({ view, sprint, unit }: { view: WidgetView; sprint: number; unit: BurndownUnit }) {
   const col = view.ctx.model.columns[sprint];
   const range = col && (col.start || col.finish) ? [col.start, col.finish].map((d) => isoDay(d, '?')).join(' to ') : '';
+  const { units } = view.ctx;
+  const why = unit === view.unit ? units && unitWhy(units) : 'Chosen in widget settings';
+  const text = `${unit === 'points' ? 'Points' : 'Count'}${why ? `. ${why}` : ''}`;
   const done = col && isFinished(col, view.ctx.asOf) ? ' (finished)' : '';
   return (
     <p className="aw-sprint">
       <span className="aw-sprint-name">{`${col?.name ?? ''}${done}`}</span>
       {range && <span className="aw-sprint-range">{range}</span>}
+      <span className="aw-sprint-unit" title={text}>
+        {text}
+      </span>
     </p>
   );
 }
 
 function SprintSummary({ view, summary }: { view: WidgetView; summary: Summary }) {
-  return <SummaryBar summary={summary} usePoints={view.usePoints} />;
+  const { ctx, unit } = view;
+  return <SummaryBar summary={summary} usePoints={unit === 'points'} why={summaryWhy(ctx, ctx.model.cardLevel)} />;
 }
 
 // Starts from an estimated plot height and shrinks if a wrapped legend or status line overflows the fixed widget box.

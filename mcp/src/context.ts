@@ -3,6 +3,7 @@ import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { snapshotSprints } from '../../src/domain/due';
 import { anyItem, openItemLinks, splitItems, type ItemLinks } from '../../src/domain/linkItems';
 import { buildMap, type MapColumn, type MapModel, type MapOptions } from '../../src/domain/mapModel';
+import { paceUnits, type PaceUnits } from '../../src/domain/pace/teamUnit';
 import {
   asOfDate,
   cardRows,
@@ -15,6 +16,7 @@ import {
   type Wait,
 } from '../../src/domain/workspace';
 import { listedBy } from '../../src/domain/teams';
+import { levelUnits } from '../../src/views/rollup/model';
 import type { SnapshotDoc } from './cli';
 
 export interface Context {
@@ -32,6 +34,8 @@ export interface Context {
   sprints: ReadonlyMap<string, MapColumn>;
   kids: Map<number, WorkItem[]>;
   asOf: string;
+  units: PaceUnits;
+  levelUnits: PaceUnits;
 }
 
 export function buildContext(doc: SnapshotDoc, options: MapOptions = {}): Context {
@@ -42,6 +46,9 @@ export function buildContext(doc: SnapshotDoc, options: MapOptions = {}): Contex
   const l = links(model);
   const rows = cardRows(model);
   const cards = rows.map((r) => r.item);
+  const asOf = asOfDate(counted, doc.fetched_at);
+  const isOwn = listedBy(snapshot, (doc.project?.team ?? '').trim() === '');
+  const units = paceUnits({ ...snapshot, items: counted.filter(isOwn) }, profile, asOf, doc.project.team_units);
   return {
     doc: { ...doc, snapshot: { ...snapshot, items: counted } },
     model,
@@ -53,10 +60,12 @@ export function buildContext(doc: SnapshotDoc, options: MapOptions = {}): Contex
     rows,
     cardIds: new Set(cards.map((c) => c.id)),
     ready: new Set(cards.filter((c) => isReady(c.id, l)).map((c) => c.id)),
-    isOwn: listedBy(snapshot, (doc.project?.team ?? '').trim() === ''),
+    isOwn,
     sprints: snapshotSprints(model.columns, snapshot),
     kids: childrenIndex(counted),
-    asOf: asOfDate(counted, doc.fetched_at),
+    asOf,
+    units,
+    levelUnits: levelUnits(units, profile, model, byId.values()),
   };
 }
 

@@ -77,7 +77,7 @@ export function bootWidgetConfig(opts: WidgetBootOptions, kind: WidgetKind | nul
             config = { ...config, team: team.trim() };
             notify();
           }}
-          unit={burndown ? (config.unit ?? 'points') : null}
+          unit={burndown ? (config.unit ?? 'auto') : null}
           onUnit={(unit) => {
             config = { ...config, unit };
             notify();
