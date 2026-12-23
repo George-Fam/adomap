@@ -2,9 +2,11 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizePath } from 'vite';
+import { rustCratesText } from './rustCrates.js';
 
 // THIRD_PARTY_LICENSES.txt for a bundle: the licence of every npm package and font that ends up in it, which their
-// licences ask to ship with it. Used by the extension, the desktop page and adomap-mcp.
+// licences ask to ship with it. Used by the extension, the desktop page and adomap-mcp. `rust` (rustCrates.js) adds
+// the crates of the programs or the wasm the bundle ships with.
 const TEXTS = join(dirname(fileURLToPath(import.meta.url)), 'texts');
 // Module ids use `/` on every platform once normalised, Windows included.
 const NM = '/node_modules/';
@@ -38,7 +40,7 @@ function licenceOf(dir) {
   return `${head}${repo ? `\nSource: ${repo}` : ''}\n\n${texts.map((t) => readFileSync(t, 'utf8').trim()).join('\n\n')}\n`;
 }
 
-export function thirdPartyLicenses(product) {
+export function thirdPartyLicenses(product, rust) {
   return {
     name: 'adomap-licenses',
     apply: 'build',
@@ -56,8 +58,9 @@ export function thirdPartyLicenses(product) {
         ...[...fonts].map(
           (f) => `Noto Sans, the font of the PDF report (OFL-1.1)\n\n${readFileSync(f, 'utf8').trim()}\n`,
         ),
+        ...(rust ? [rustCratesText(rust())] : []),
       ];
-      const source = `${product} bundles these packages.\n\n${parts.join(`\n${LINE}\n\n`)}`;
+      const source = `${product} bundles these packages${rust ? ', and the Rust crates listed at the end' : ''}.\n\n${parts.join(`\n${LINE}\n\n`)}`;
       this.emitFile({ type: 'asset', fileName: 'THIRD_PARTY_LICENSES.txt', source });
     },
   };
