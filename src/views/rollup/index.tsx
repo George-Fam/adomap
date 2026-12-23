@@ -155,7 +155,7 @@ function Counts({ s }: { s: Summary }) {
 }
 
 function Flags({ s, group = false }: { s: Summary; group?: boolean }) {
-  const apart = group && !s.selfCounted;
+  const apart = !s.selfCounted;
   return (
     <div className="ru-flags">
       {apart && s.ownBlocked && <Flag text="blocked" kind="blocked" title="This item is blocked" />}
@@ -341,7 +341,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
   const hints = hintsOf.ctx === ctx ? hintsOf.map : NO_HINTS;
   const list = useRef<HTMLDivElement>(null);
 
-  const { kids, infoOf, cardWork, summaryOf, cardSummary, leafSummary, flat, env } = useMemo(() => {
+  const { kids, infoOf, cardWork, ownSummary, cardSummary, leafSummary, flat, env } = useMemo(() => {
     const kids = childrenIndex(ctx.byId.values());
     const isLate = lateCheck(ctx.sprints, asOf);
     const columnOf = columnLookup(model.columns);
@@ -364,6 +364,9 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       self: WorkItem | null,
       counted = countedOf(profile, ctx.units, subtree),
     ): Summary => summarize(work, subtree, profile, isLate, columnOf, ranks, self, counted);
+    // With one team chosen, parents of other teams keep their row but count in no total.
+    const ownSummary: typeof summaryOf = (work, subtree, self, counted) =>
+      summaryOf(work.filter(ctx.isOwn), subtree.filter(ctx.isOwn), self, counted?.filter(ctx.isOwn));
     const cached = (cache: Map<number, Summary>, it: WorkItem, make: () => Summary): Summary => {
       let v = cache.get(it.id);
       if (!v) {
@@ -398,10 +401,10 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       kids,
       infoOf,
       cardWork,
-      summaryOf,
+      ownSummary,
       flat: model.groupLevel === model.cardLevel,
       cardSummary: (card: WorkItem): Summary =>
-        cached(cards, card, () => summaryOf(infoOf(card).work, infoOf(card).subtree, card)),
+        cached(cards, card, () => ownSummary(infoOf(card).work, infoOf(card).subtree, card)),
       leafSummary: (it: WorkItem): Summary => cached(leaves, it, () => summaryOf([it], [it], it)),
       env,
     };
@@ -447,15 +450,16 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
           return desc.length > 0 ? desc : [item];
         };
         const fallback = cards.length === 0 && all.length === 0 && g.item ? ownOf(g.item) : [];
-        const summary = summaryOf(
+        const summary = ownSummary(
           cards.length > 0 ? works : fallback,
           cards.length > 0 ? subtree : fallback,
           g.item,
           counted?.[i],
         );
-        return { g, all, cards, summary, forecast: cards.length > 0 ? forecastText(counted?.[i] ?? works) : null };
+        const items = (counted?.[i] ?? works).filter(ctx.isOwn);
+        return { g, all, cards, summary, forecast: cards.length > 0 ? forecastText(items) : null };
       }),
-    [model.groups, visible, flat, cardWork, kids, summaryOf, counted, forecastText],
+    [model.groups, visible, flat, cardWork, kids, ownSummary, counted, forecastText, ctx.isOwn],
   );
 
   const nodes = useMemo(() => {
