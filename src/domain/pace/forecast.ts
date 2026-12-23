@@ -254,8 +254,8 @@ function remainingBy(
   return pointed ? out : null;
 }
 
-// Detect a new project with no past history; otherwise the burndown would falsely rise from 0 to the current total.
-function noPastHistory(result: HistoryResult, boundaries: Boundary[]): string | null {
+// Return the final boundary when earlier snapshots are empty (a new or freshly imported project), so the chart starts at now instead of rising from 0.
+function onlyNow(result: HistoryResult, boundaries: Boundary[]): Boundary | null {
   const byInstant = new Map(result.snapshots.map((snap) => [snap.instant, snap]));
   const reached = boundaries.flatMap((b) => {
     const snap = byInstant.get(b.instant);
@@ -263,15 +263,24 @@ function noPastHistory(result: HistoryResult, boundaries: Boundary[]): string | 
   });
   const last = reached.at(-1);
   if (!last || last.empty || reached.length < 2 || !reached.slice(0, -1).every((r) => r.empty)) return null;
-  return `No history before ${day(last.b.at, last.b.at)}: the forecast needs past sprints.`;
+  return last.b;
+}
+
+export const NO_PAST_NOTE =
+  'No history at the recent sprint starts, so the chart begins with what is left now. ' +
+  'The forecast pace comes from finished sprints.';
+
+function fromNow(d: Forecast): Forecast | { note: string } {
+  if (!d.sim) return { note: forecastSentence(d) };
+  return { ...d, notes: [NO_PAST_NOTE, ...d.notes] };
 }
 
 export function forecastFrom(input: PaceInput, plan: ForecastPlan, result: HistoryResult): Forecast | { note: string } {
-  const missing = noPastHistory(result, plan.boundaries);
-  if (missing) return { note: missing };
-  const points = remainingAt(input, result, plan.boundaries);
-  if (!points || points.length < 2) return { note: 'No points in the backlog history.' };
-  return simulated(input, plan, result, points);
+  const only = onlyNow(result, plan.boundaries);
+  const points = remainingAt(input, result, only ? [only] : plan.boundaries);
+  if (!points || (!only && points.length < 2)) return { note: 'No points in the backlog history.' };
+  const d = simulated(input, plan, result, points);
+  return only ? fromNow(d) : d;
 }
 
 function simulated(
@@ -400,10 +409,9 @@ export function forecastItem(
   result: HistoryResult,
   item: ItemScope,
 ): Forecast | { note: string } {
-  const missing = noPastHistory(result, plan.boundaries);
-  if (missing) return { note: missing };
-  const points = remainingAt(input, result, plan.boundaries, item);
-  if (!points || points.length < 2) {
+  const only = onlyNow(result, plan.boundaries);
+  const points = remainingAt(input, result, only ? [only] : plan.boundaries, item);
+  if (!points || (!only && points.length < 2)) {
     return { note: `No points under ${item.label}. Estimate its cards to forecast it.` };
   }
   const d = simulated(input, plan, result, points, item);
@@ -423,7 +431,7 @@ export function forecastItem(
         : `Little is left: it is likely done within ${d.future[0]?.name ?? 'the next sprint'}.`,
     );
   }
-  return d;
+  return only ? fromNow(d) : d;
 }
 
 export function forecastNow(d: Forecast): { now: number; left: number } {
