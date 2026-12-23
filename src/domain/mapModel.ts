@@ -62,7 +62,7 @@ export function visibleLevels(profile: Profile): number[] {
   return out;
 }
 
-function isShownCard(profile: Profile): (it: Pick<WorkItem, 'item_type' | 'state'>) => boolean {
+export function isShownCard(profile: Profile): (it: Pick<WorkItem, 'item_type' | 'state'>) => boolean {
   const hiddenTypes = new Set(profile.hidden_types);
   const hiddenStates = new Set(profile.hidden_states);
   return (it) => !hiddenTypes.has(it.item_type) && !hiddenStates.has(it.state);
