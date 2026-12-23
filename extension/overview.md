@@ -36,7 +36,7 @@ Add widgets from a project dashboard's widget catalog. Each shows the dashboard'
 
 ![Dashboard widgets showing Sprint burndown, Sprint summary, and Held up](images/widgets.png)
 
-- **Sprint burndown** (3×2, 4×2, 4×3): the hub's burndown, with pace against the usual sprint. Its settings also let you pick the unit: **Points** (default) or **Count** (every work item counts as 1, separate from the hub's switch). Without a points field, or when points are only on a level above the cards, **Points** shows a note instead of switching automatically; choose **Count** in the widget settings to show item counts.
+- **Sprint burndown** (3×2, 4×2, 4×3): the hub's burndown, with pace against the usual sprint. **Unit** offers **Automatic** (default), **Points**, and **Count**. Automatic follows the team unit in adomap. Saved widgets keep **Points** or **Count** when you explicitly chose it in the widget settings. A widget saved without changing **Unit** follows the team. The unit and its reason appear beside the sprint name.
 - **Sprint summary** (2×1, 3×1, 4×1): committed work by status in one bar.
 - **Held up** (1×1, 2×1): blocked items and open external dependencies, and the one holding up the most work.
 

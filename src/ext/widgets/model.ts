@@ -2,6 +2,8 @@ import type { Profile } from '../../api/generated/Profile';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { pointedBelow } from '../../domain/pace/points';
+import type { TeamUnits } from '../../domain/pace/teamUnit';
+import { unitOf, type BurndownUnit } from '../../domain/pace/unit';
 import { defaultSprint, summarize, type Summary } from '../../domain/sprintReview';
 import { isDone } from '../../domain/workspace';
 import { heldUp as heldRows } from '../../views/blockers/model';
@@ -11,6 +13,7 @@ import { mapOptionsFor, viewContext } from '../../views/context';
 export interface WidgetView {
   ctx: ViewContext;
   usePoints: boolean;
+  unit: BurndownUnit;
 }
 
 // Fall back to a pointed level below when default cards have no story points, matching Sprint view.
@@ -19,15 +22,18 @@ export function widgetView(
   profile: Profile,
   fetchedAt: number | null,
   wholeProject: boolean,
+  teamUnits?: TeamUnits,
 ): WidgetView {
   const usePoints = profile.fields.points !== null;
   const options = mapOptionsFor(snapshot, profile);
-  const ctx = viewContext(snapshot, profile, fetchedAt, options, wholeProject);
+  const ctx = viewContext(snapshot, profile, fetchedAt, options, wholeProject, teamUnits);
+  const unit = unitOf({ usePoints, units: ctx.units, team: ctx.team, teams: ctx.forecastTeams });
   const level = usePoints ? pointedBelow(profile, ctx.model, snapshot.items) : null;
-  if (level === null) return { ctx, usePoints };
+  if (level === null) return { ctx, usePoints, unit };
   return {
-    ctx: viewContext(snapshot, profile, fetchedAt, { ...options, cardLevel: level }, wholeProject),
+    ctx: viewContext(snapshot, profile, fetchedAt, { ...options, cardLevel: level }, wholeProject, teamUnits),
     usePoints,
+    unit,
   };
 }
 

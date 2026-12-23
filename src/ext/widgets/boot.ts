@@ -1,6 +1,8 @@
 import { appError, isAppError, toAppError } from '../../api/client';
 import type { Profile } from '../../api/generated/Profile';
 import type { Snapshot } from '../../api/generated/Snapshot';
+import type { TeamUnits } from '../../domain/pace/teamUnit';
+import { activeProject } from '../../domain/settings';
 import { bridgeError, type WasmBridge } from '../bridge';
 import type { ExtClient, ExtClientDeps } from '../extClient';
 import { redact } from '../safety';
@@ -35,20 +37,43 @@ export interface WidgetBootOptions {
 }
 
 export type WidgetData =
-  { kind: 'setup' } | { kind: 'ready'; snapshot: Snapshot; profile: Profile; fetchedAt: number; warnings: string[] };
+  | { kind: 'setup' }
+  | {
+      kind: 'ready';
+      snapshot: Snapshot;
+      profile: Profile;
+      fetchedAt: number;
+      warnings: string[];
+      teamUnits: TeamUnits;
+    };
 
 export function loadWidgetData(client: ExtClient, lock: SharedLock, now: () => number): Promise<WidgetData> {
   return lock.run(SNAPSHOT_LOCK, async () => {
     const st = await client.getState();
+    const teamUnits = activeProject(st.settings)?.team_units ?? {};
     const fresh = st.fetched_at !== null && Math.floor(now() / 1000) - st.fetched_at < CACHE_FRESH_SECS;
     if (st.profile && st.data && st.fetched_at !== null && fresh) {
-      return { kind: 'ready', snapshot: st.data, profile: st.profile, fetchedAt: st.fetched_at, warnings: [] };
+      return {
+        kind: 'ready',
+        snapshot: st.data,
+        profile: st.profile,
+        fetchedAt: st.fetched_at,
+        warnings: [],
+        teamUnits,
+      };
     }
     try {
       const r = await client.refresh();
       const profile = r.profile ?? st.profile;
       if (!profile) return { kind: 'setup' };
-      return { kind: 'ready', snapshot: r.data, profile, fetchedAt: r.fetched_at, warnings: r.data.warnings };
+      return {
+        kind: 'ready',
+        snapshot: r.data,
+        profile,
+        fetchedAt: r.fetched_at,
+        warnings: r.data.warnings,
+        teamUnits,
+      };
     } catch (e) {
       if (isAppError(e) && e.code === 'no_profile') return { kind: 'setup' };
       throw e;

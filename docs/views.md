@@ -19,7 +19,8 @@ These views answer: where does the project stand, how is the sprint going, and h
 - **Overview**: shows where the project stands at a glance through five cards: **Sprint pace**, **Held up**, **Late**, **Stale**, and **Done so far**. Click any card to open its view (**Sprint**, **Attention**, or **Rollup**). When **Scope** is one team and other teams are loaded with **Lanes**, a note above the cards names that team.
 - **Sprint**: shows how the sprint is going and what it left open, with committed, done, done late, in-progress, blocked, not-started, and removed work, plus carry-over and planned work versus recent velocity. Open the **Pace** panel inside **Sprint** for five charts: burndown, cumulative flow, velocity, Monte Carlo forecast, and critical path.
   - In **Whole project** scope, **Velocity** shows an **All teams** chart first on the default team's sprints, with bars stacked by team in the same colours as the Roadmap team lanes. Per-team charts sit under a collapsed **By team** section.
-  - The burndown defaults to **Points** and can switch to **Count** (remaining work items, where unestimated items count as 1), updating its overlays, table, and day list without extra server requests. When the profile has no points field, or points are only on a level above the cards, the burndown shows **Count** automatically while the other Pace charts still need points. When no items in a sprint have points, the burndown in **Points** shows a note pointing to **Count** instead of an empty chart. Cumulative flow and velocity measure story points only, so they show a note instead of an empty chart when no items in the sprint (cumulative flow) or in the sprints shown (velocity) have points.
+  - The burndown starts in the team's unit. **Points / Count** changes only your view of this chart, without fetching again. The browser remembers it for this project. Choosing the team's unit again, or using **Change**, clears this personal choice.
+  - When points exist only above the cards, a team in points sees its burndown in **Count**, with the reason shown. The other Pace charts name the level carrying points. A burndown in **Points** shows a note pointing to **Count** when no item in the sprint has points.
   - History fetches are cached per scope so repeat opens are faster. For a sprint with mid-sprint imports, the burndown draws from the first day with data and shows a "No history before" note.
 - **Rollup**: shows how far along each part of the work is, with completion bars, item and point counts, blocked and late flags, sprint spans, a simple-average estimate per group, and an on-demand **Forecast** button (see [Forecasts](#forecasts)). Expand a group or card to inspect its children.
 
@@ -27,17 +28,43 @@ These views answer: where does the project stand, how is the sprint going, and h
 
 ![Sprint view with the Pace panel burndown and cumulative flow charts](images/progress.png)
 
+## Points or count
+
+adomap chooses a unit for each team and shows why beside it. This applies to all five **Pace** charts and the **Sprint** summary, **By group**, and **Plan** lines. It also applies to **Overview** sprint pace, **Rollup**'s simple average, side panel forecasts, dashboard widgets, and MCP tools.
+
+**Automatic** uses completed items from the team's last 6 finished sprints, at the level carrying points. At least 10 finished items and 80% with points are needed to use **Points**. A team in points returns to **Count** only below 70% or with fewer than 5 finished items.
+
+The running sprint does not count. Without a finished sprint with dates, adomap uses completion dates from the last 12 whole weeks. Weeks start on Monday (UTC); the running week does not count. Without completion dates, it uses all completed items. The same limits apply.
+
+adomap applies this rule to each finished sprint or whole week in the fetched data; it stores no automatic choice. Filters and the **Cards** level do not affect it.
+
+When the cards shown have no points and a lower level has points, charts measure items at that lower level. Otherwise, they measure the cards shown, for example Tasks when **Cards** is Tasks. This applies in both points and count. Only the choice of unit is independent of **Cards**.
+
+**Count** gives every measured item 1, estimated or not. It never uses hours. Without a points field, or with no cards with points, all teams use count.
+
+With one team, every Pace chart shows its unit and reason under its title, even when charts sit side by side. Only in **Whole project** scope with several teams do **Velocity** and **Full burndown and forecast** show team lists: one shared list above side-by-side charts, or separate lists when stacked. In **Whole project** scope, burndown, cumulative flow and critical path each show one unit-and-reason line for all teams.
+
+Choose **Change** beside a team's unit to select **Automatic**, **Points**, or **Count**. This saves with project settings: on this computer in the desktop app, or shared with everyone opening the web project. Changing it fetches no data again.
+
+For **Whole project**, teams with too few finished cards have no say in the unit while open work has points. When no open work has points, they count towards the choice and the project uses count. If the other teams differ, the project uses count. **By team** charts keep each team's unit.
+
 ## Forecasts
 
-adomap shows two completion estimates for an epic or initiative. Because they use different methods, getting different answers is normal. Each label states which method it used, and what appears on screen depends on **Scope**:
+adomap shows two completion estimates for an epic or initiative. Because they use different methods, getting different answers is normal. Each label states its method. Both start with the [team unit](#points-or-count), with the exceptions below. What appears on screen depends on **Scope**:
 
-- **Simple average**: appears on a **Rollup** group line. It divides remaining work by the average done per finished sprint, with no spread. With one team selected, it shows sprints only (for example, `≈ 8 sprints left (simple average: 59 pts remaining, avg 7.9 pts/sprint)`). In **Whole project** scope, it shows a calendar date (for example, `≈ done by 3 Apr 2027, each team at its own pace (...)`).
+- **Simple average**: appears on a **Rollup** group line. It divides remaining work by the average done per finished sprint, with no spread. A group with no points on its open work is estimated in items, even if points were chosen by hand. In count, it always counts items at the level carrying points. With one team selected, it shows sprints only (for example, `≈ 8 sprints left (simple average: 59 pts remaining, avg 7.9 pts/sprint)`). In **Whole project** scope, it shows a calendar date (for example, `≈ done by 3 Apr 2027, each team at its own pace (...)`).
 - **Pace simulation**: click **Forecast** on a **Rollup** group row, or open any epic or feature in the side panel and choose **Forecast -> Show forecast**. It runs a Monte Carlo simulation over past sprints' velocities. The **Forecast** button shows the 50% estimate, labelled `(50%, pace simulation)`. With one team selected, it shows a sprint with no date (for example, `≈ Sprint 16 (50%, pace simulation)`). In **Whole project** scope, it shows a calendar date (for example, `≈ 1 May 2027 (50%, pace simulation)`). The side panel shows both the 50% and 85% outcomes (sprints with end dates for one team, or calendar dates across teams).
-- **Whole project scope**: each team runs at its own pace on its own sprints, and outcomes are calendar dates. The project date is when the last team finishes. A team with fewer than 3 finished sprints with dates (or no points done) counts at the default team's pace, with a note.
-- **Points on a lower level**: when **Cards** is set to a level without story points (such as Features) and a level below carries points (such as Stories), forecasts and pace charts use the lower level's points automatically. In **Sprint**, the header, **By group**, and **Plan** lines also count those points, and the toolbar totals show the lower level name in parentheses (for example, `(Stories)`).
-- **Projects without history**: when none of the recent sprint starts have history (for example, a freshly imported project), forecasts still run from the points left now using the pace of finished sprints (at least 3 finished sprints with dates), without drawing a past remaining line. Items closed after their sprint ended do not count as done in that sprint, so an import that sets every closed date to the import day yields no pace and no forecast dates.
+- **Whole project scope**: each team is simulated on its own sprints. Teams combine by date; points and items are never added. The project date is when the last team finishes. A team with fewer than 3 finished sprints with dates, or nothing done in them, borrows the default team's pace. If its work includes items without points, all work sharing that pace is measured in items. A team in points is also measured in items when none of its own open work has points. A note names the team.
+- **Level counted**: the toolbar totals name the level used when it differs from **Cards**, for example `(Stories)`.
+- **Projects without history**: when none of the recent sprint starts have history (for example, a freshly imported project), forecasts still run from the work left now using the pace of finished sprints, without drawing a past remaining line. Items closed after their sprint ended do not count as done in that sprint, so an import that sets every closed date to the import day yields no pace and no forecast dates.
+
+A forecast in points can only use work that has points. Its dates leave out open items without points. adomap shows how many: under the chart, in the **Rollup** line and in its tooltip. When the total is in items, it still counts them.
+
+A single team in points gets no forecast when its only open work is items without points. The text gives their number.
 
 ![Forecast chart showing remaining points and likely completion dates](images/forecast.png)
+
+**Count forecasts** use the same simulation. Each simulated sprint draws the number of items completed in one past sprint. They need at least 3 finished sprints with dates, as points forecasts do.
 
 ## Plan: Waves and Roadmap
 
