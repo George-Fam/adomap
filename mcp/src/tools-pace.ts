@@ -238,7 +238,7 @@ export const getSprintBurndown = defineTool({
     const unit = args.unit ?? unitOf(input);
     const why = args.unit ? {} : { unit_reason: unitWhy(ctx.units) };
     const noun = unit === 'count' ? 'items' : 'points';
-    const short = unit === 'count' ? 'items' : 'pts';
+    const { word } = unitWords(unit);
     const plan = burndownPlan(input, unit);
     if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
     const off = unit === 'points' ? pointsOff(ctx) : null;
@@ -347,13 +347,13 @@ export const getSprintBurndown = defineTool({
       warnings: history.warnings,
       summary:
         (last
-          ? `${sprint}: ${round1(burndownTotal(last))} of ${round1(start)} ${short} left at ${last.label === 'Start' ? 'the start' : `the end of ${last.label}${last.sofar ? ', so far' : ''}`} ` +
+          ? `${sprint}: ${round1(burndownTotal(last))} of ${round1(start)} ${word(round1(start))} left at ${last.label === 'Start' ? 'the start' : `the end of ${last.label}${last.sofar ? ', so far' : ''}`} ` +
             `(ideal ${round1(start * last.ideal)}), ${round1(blocked)} blocked or waiting; ${reached.length - 1} of ${points.length - 1} ${days.only ? 'working ' : ''}days reached.`
           : `${sprint}: no history for this sprint yet.`) +
         ('note' in usual ? ` ${usual.note}` : usual.status ? ` ${usualSentence(usual.status)}` : '') +
         (last && last.x > 0
           ? ` Per day: ${busiest ? `most ${noun} completed on ${points[busiest.x]?.label ?? ''} (${round1(busiest.completed ?? 0)})` : `no ${noun} completed yet`}` +
-            `, ${round1(addedTotal)} ${short} added after the start.`
+            `, ${round1(addedTotal)} ${word(round1(addedTotal))} added after the start.`
           : '') +
         (scopeLine ? ` ${scopeLine}` : ''),
     };
@@ -382,8 +382,8 @@ export const getCumulativeFlow = defineTool({
     const mode = args.days_mode ?? 'all';
     const input = pointsArg(ctx, args.sprint);
     const unit = unitOf(input);
-    const { short, long: noun } = unitWords(unit);
-    const plan = burndownPlan(input, unit);
+    const { word, long: noun } = unitWords(unit);
+    const plan = burndownPlan(input, unit, 'Cumulative flow');
     if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
     const off = pointsOff(ctx);
     if (off) return { sprint: sprintOf(input), note: off, summary: off };
@@ -436,9 +436,9 @@ export const getCumulativeFlow = defineTool({
       warnings: history.warnings,
       summary:
         last?.flow && first
-          ? `${sprint}: ${round1(flowTotal(last.flow))} ${short} at ${at(last)}: ${round1(last.flow.completed)} completed, ` +
+          ? `${sprint}: ${round1(flowTotal(last.flow))} ${word(round1(flowTotal(last.flow)))} at ${at(last)}: ${round1(last.flow.completed)} completed, ` +
             `${round1(last.flow.resolved)} resolved, ${round1(last.flow.in_progress)} in progress, ${round1(last.flow.proposed)} not started. ` +
-            `Work in progress ${trend}: ${round1(from)} ${short} at ${at(reached[0] ?? { label: 'Start' })}, ${round1(to)} at the last point` +
+            `Work in progress ${trend}: ${round1(from)} ${word(round1(from))} at ${at(reached[0] ?? { label: 'Start' })}, ${round1(to)} at the last point` +
             (peak > 0 && peakAt ? `, peak ${round1(peak)} at ${at(peakAt)}.` : '.')
           : `${sprint}: no history for this sprint yet.`,
     };

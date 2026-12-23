@@ -1,7 +1,7 @@
 import { Fragment, useMemo } from 'react';
 import type { WorkItem } from '../../../api/generated/WorkItem';
 import { criticalPath as computeCriticalPath, type CriticalPath } from '../../../domain/pace/criticalPath';
-import { plural } from '../../../domain/pace/stats';
+import { plural, pointsAmount } from '../../../domain/pace/stats';
 import { unitWords } from '../../../domain/pace/unit';
 import { formatNumber, linearScale, truncate } from '../../shared/chart/layout';
 import { AxisBottom } from '../../shared/chart/axes';
@@ -60,7 +60,7 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
     rows: [
       { label: 'State', value: it.state },
       ...(cp.measure === 'points'
-        ? [{ label: 'Points', value: it.points === null ? 'not estimated' : `${fmt(it.points)} pts` }]
+        ? [{ label: 'Points', value: it.points === null ? 'not estimated' : pointsAmount(it.points) }]
         : []),
       ...(inDays ? [{ label: 'Estimate', value: plural(estimate[k] ?? 0, day) }] : []),
       { label: 'Chain so far', value: `${fmt(from + (sizes[k] ?? 0))} of ${amount(total)}` },
@@ -91,7 +91,7 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
               kind: 'outline' as const,
             }
           : {
-              label: `Pace until the sprint ends (${fmt(perDay)} ${words.short}/${day})`,
+              label: `Pace until the sprint ends (${fmt(perDay)} ${words.word(perDay)}/${day})`,
               color: CAPACITY,
               kind: 'outline' as const,
             },
@@ -209,7 +209,7 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
               ))}
             {!inDays && x(capacity) > 120 && (
               <text className="chart-bar-label" x={8} y={capY + rowH / 2} dy="0.32em">
-                {`${plural(left, day)} × ${fmt(perDay)} ${words.short}`}
+                {`${plural(left, day)} × ${words.amount(perDay)}`}
               </text>
             )}
             {bars}

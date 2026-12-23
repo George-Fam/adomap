@@ -201,8 +201,8 @@ function ForecastMarks({ ctx, d, plot }: { ctx: PaceContext; d: Drawn; plot: Plo
     return {
       title: `End of ${f?.name ?? ''}, ${day(lastDay(endOf(k)), now)}${f?.extrapolated ? ' (extrapolated)' : ''}`,
       rows: [
-        { label: 'Remaining, median', value: `${pts(b?.mid ?? 0)} ${short}`, color: FORECAST },
-        { label: 'Likely range', value: `${pts(b?.low ?? 0)} to ${pts(b?.high ?? 0)} ${short}` },
+        { label: 'Remaining, median', value: amount(Math.round(b?.mid ?? 0)), color: FORECAST },
+        { label: 'Likely range', value: `${pts(b?.low ?? 0)} to ${amount(Math.round(b?.high ?? 0))}` },
         { label: 'Runs done by then', value: `${Math.round((sim?.doneBy[k] ?? 0) * 100)}%` },
       ],
     };

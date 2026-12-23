@@ -203,7 +203,7 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
       `no cycle time to estimate with (it needs finished items with activated and closed dates), so by pace: ` +
       `${measure === 'count' ? `${words.amount(total)} still open on the chain` : `${words.amount(total)} left on a chain of ${plural(chain.length, 'item')}`}, ` +
       `against ${words.amount(capacity)} of pace in ` +
-      `${plural(left, day)} (${fmt(perDay)} ${words.short}/${day}, average of the last ${sprintsUsed} sprints)`;
+      `${plural(left, day)} (${fmt(perDay)} ${words.word(perDay)}/${day}, average of the last ${sprintsUsed} sprints)`;
   }
   const late = new Set(chain.filter((it) => isLate(it, asOf)).map((it) => it.id));
   return {

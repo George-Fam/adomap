@@ -669,10 +669,12 @@ function Waves({
     (v): v is string => typeof v === 'string',
   );
   const awayCards = focus ? focus.away.filtered + focus.away.done : 0;
+  const others = allCards.filter((c) => !ctx.isOwn(c) && (!focus || loaded(c.id))).length;
+  const ofOthers = others > 0 ? ` (${others} of other teams)` : '';
   const countText = focus
-    ? `${focus.cards} of ${plural(focus.total, showDone ? 'card' : 'open card')} · chain ${focus.rank} of ${focus.folds.length + 1}` +
+    ? `${focus.cards} of ${plural(focus.total, showDone ? 'card' : 'open card')}${ofOthers} · chain ${focus.rank} of ${focus.folds.length + 1}` +
       (awayCards > 0 ? ` · ${hiddenCounts({ cards: awayCards, links: focus.away.links })} hidden in this chain` : '')
-    : `${l.cards.size} of ${plural(total, 'card')} · ${plural(nWaves, 'wave')} shown`;
+    : `${l.cards.size} of ${plural(total, 'card')}${ofOthers} · ${plural(nWaves, 'wave')} shown`;
   return (
     <div className="wv">
       <Toolbar

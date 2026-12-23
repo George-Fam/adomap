@@ -93,13 +93,16 @@ function SprintLine({ view, sprint, unit }: { view: WidgetView; sprint: number; 
   const range = col && (col.start || col.finish) ? [col.start, col.finish].map((d) => isoDay(d, '?')).join(' to ') : '';
   const { units } = view.ctx;
   const why = unit === view.unit ? units && unitWhy(units) : 'Chosen in widget settings';
-  const text = `${unit === 'points' ? 'Points' : 'Count'}${why ? `. ${why}` : ''}`;
+  const name = unit === 'points' ? 'Points' : 'Count';
+  const full = why ? `${name}. ${why}` : name;
+  // The line is short and the tooltip has it all: start with what decided the unit.
+  const text = full.replace(/\. Automatic: (.)/, (_, first: string) => `. ${first.toUpperCase()}`);
   const done = col && isFinished(col, view.ctx.asOf) ? ' (finished)' : '';
   return (
     <p className="aw-sprint">
       <span className="aw-sprint-name">{`${col?.name ?? ''}${done}`}</span>
       {range && <span className="aw-sprint-range">{range}</span>}
-      <span className="aw-sprint-unit" title={text}>
+      <span className="aw-sprint-unit" title={full}>
         {text}
       </span>
     </p>
