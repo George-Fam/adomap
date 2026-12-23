@@ -55,7 +55,26 @@ for (const tool of TOOLS) {
   );
 }
 
-server.connect(new StdioServerTransport()).catch((e: unknown) => {
+function failed(e: unknown): void {
   process.stderr.write(`adomap-mcp: ${e instanceof Error ? e.message : String(e)}\n`);
   process.exitCode = 1;
-});
+}
+
+// Loaded only for this command: it is as large as the rest of the program.
+async function report(argv: readonly string[]): Promise<void> {
+  const { REPORT_HELP, reportArgs, writeReport } = await import('./report');
+  const args = reportArgs(argv);
+  if (!args) {
+    process.stdout.write(REPORT_HELP);
+    return;
+  }
+  const { out, notes, complete } = await writeReport(args, load, (project) => historyOf(runHistoryOf, project));
+  for (const note of notes) process.stderr.write(`adomap-mcp: ${note}\n`);
+  process.stdout.write(`${out}\n`);
+  // Apart from 1, which means that there is no file.
+  if (!complete) process.exitCode = 3;
+}
+
+const [command, ...rest] = process.argv.slice(2);
+if (command === 'report') report(rest).catch(failed);
+else server.connect(new StdioServerTransport()).catch(failed);

@@ -46,8 +46,12 @@ Every tool accepts optional `project`, `refresh`, `card_level`, and `group_level
 
 The pace tools (`get_sprint_burndown` through `get_critical_path`) also return a PNG chart image when you pass `image: true` (with optional `theme` and `width`).
 
+## Report
+
+`npx -y adomap-mcp report` writes a project's status report as a PDF file. `--help` lists the options, such as `--leave-out-people` and `--paper Letter`.
+
 ## More information
 
 See [docs/mcp.md](../docs/mcp.md) for client setup snippets (Claude Code, Codex, VS Code, Cursor), tool arguments, error messages, and security details.
 
-Licence: GPL-3.0-or-later. The licences of the bundled packages are in `dist/THIRD_PARTY_LICENSES.txt`, the Noto Sans font licence (SIL Open Font License 1.1) is in `fonts/OFL.txt`, and the Rust crate licences compiled into `dist/resvg.wasm` are in `licenses/resvg-wasm-crates.txt`.
+Licence: GPL-3.0-or-later. The licences of the bundled packages and of the report's font are in `dist/THIRD_PARTY_LICENSES.txt`, the Noto Sans font licence (SIL Open Font License 1.1) is in `fonts/OFL.txt`, and the Rust crate licences compiled into `dist/resvg.wasm` are in `licenses/resvg-wasm-crates.txt`.
