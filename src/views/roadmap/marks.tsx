@@ -1,4 +1,4 @@
-import { Badge, type BadgeProps } from '@fluentui/react-components';
+import { Badge, Caption1, type BadgeProps } from '@fluentui/react-components';
 import type { ReactNode } from 'react';
 import type { MapModel } from '../../domain/mapModel';
 import { waveLabel } from '../shared/format';
@@ -34,5 +34,15 @@ export function BlockedMark() {
       />
       <rect className="rm-blocked-bar" x={3} y={5} width={6} height={2} rx={0.5} />
     </svg>
+  );
+}
+
+export function UndatedNote({ planned }: { planned: boolean }) {
+  return (
+    <Caption1 className="rm-count">
+      {planned
+        ? 'Columns show iteration order, not time. Set start and finish dates in Azure DevOps for a timeline.'
+        : 'No card is in an iteration; all cards appear in Unplanned.'}
+    </Caption1>
   );
 }

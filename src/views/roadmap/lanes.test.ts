@@ -127,6 +127,69 @@ describe('buildLanes', () => {
     ]);
   });
 
+  it('gives each iteration in use one column when none has dates, and claims no order between them', () => {
+    const undated = (list: Iteration[]) => list.map((s) => ({ ...s, start: null, finish: null }));
+    const feature = (id: number, iteration: string, team: string) =>
+      it_(id, { item_type: 'Feature', iteration, teams: [team] });
+    const snap = snapshot(
+      [
+        feature(1, 'P\\B2', 'B'),
+        feature(2, 'P\\A1', 'A'),
+        feature(3, 'P\\A1', 'B'),
+        feature(4, 'P\\A2', 'A'),
+        feature(5, '', 'B'),
+      ],
+      {
+        iterations: undated(a),
+        teams: [
+          { project: 'P', team: 'A', iterations: undated(a) },
+          { project: 'P', team: 'B', iterations: undated(b) },
+        ],
+        dependencies: [
+          { predecessor: 1, successor: 2 },
+          { predecessor: 3, successor: 2 },
+          { predecessor: 5, successor: 4 },
+        ],
+      },
+    );
+    const m = lanesOf(snap);
+    expect(m.undated).toBe(true);
+    expect(m.extras.map((x) => x.name)).toEqual(['A1', 'A2', 'B2', 'Unplanned']);
+    expect(new Set(m.extras.map((x) => x.end - x.start)).size).toBe(1);
+    expect(m.links.map((l) => [l.pred.card.id, l.succ.card.id, l.conflict])).toEqual([
+      [1, 2, null],
+      [3, 2, 'same'],
+      [5, 4, 'unplanned'],
+    ]);
+  });
+
+  it('claims no order between undated sprints when other sprints have dates', () => {
+    const later = ['U1', 'U2'].map((name) => ({ path: `P\\${name}`, name, start: null, finish: null }));
+    const snap = snapshot(
+      [
+        it_(1, { item_type: 'Feature', iteration: 'P\\U2', teams: ['A'] }),
+        it_(2, { item_type: 'Feature', iteration: 'P\\U1', teams: ['B'] }),
+        it_(3, { item_type: 'Feature', iteration: 'P\\B1', teams: ['B'] }),
+        it_(4, { item_type: 'Feature', iteration: 'P\\A2', teams: ['A'] }),
+      ],
+      {
+        iterations: [...a, ...later],
+        dependencies: [
+          { predecessor: 1, successor: 2 },
+          { predecessor: 1, successor: 3 },
+          { predecessor: 4, successor: 3 },
+        ],
+      },
+    );
+    const m = lanesOf(snap);
+    expect(m.undated).toBe(false);
+    expect(m.links.map((l) => [l.pred.card.id, l.succ.card.id, l.conflict])).toEqual([
+      [1, 2, null],
+      [1, 3, null],
+      [4, 3, 'before'],
+    ]);
+  });
+
   it('marks dependencies outside the selected teams on the card they roll up to', () => {
     const snap = snapshot(
       [it_(1, { item_type: 'Feature', teams: ['A'] }), it_(2, { parent: 1, iteration: 'P\\A1', teams: ['A'] })],

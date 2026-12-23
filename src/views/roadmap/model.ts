@@ -2,8 +2,9 @@ import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { cardSpan, columnPlacer, type Placer } from '../../domain/cardSpan';
 import type { MapColumn } from '../../domain/mapModel';
-import type { TimeSpan } from '../../domain/roadmapConflicts';
-import { columnEnd, columnStart, currentIndex, isFinished, localDayStart } from '../../domain/sprints';
+import type { Planned, TimeSpan } from '../../domain/roadmapConflicts';
+import { columnEnd, columnStart, currentIndex, hasDates, isFinished, localDayStart } from '../../domain/sprints';
+import type { TimeOf } from '../../domain/teamAxis';
 import { descendantsIn, isBlocked, isDependencyItem, isDone, isLate, tally } from '../../domain/workspace';
 
 export interface RoadmapCard {
@@ -95,28 +96,33 @@ export function computeCard(
   };
 }
 
-export function cardTimeSpan(
-  card: WorkItem,
-  kids: Map<number, WorkItem[]>,
-  timeOf: (path: string) => { start: number; end: number } | undefined,
-): TimeSpan | null {
-  const below = descendantsIn(card.id, kids);
-  const work = (below.length > 0 ? below : [card]).filter((it) => it.state_category !== 'removed');
-  let spans = work.map((it) => timeOf(it.iteration)).filter((t) => t !== undefined);
-  if (spans.length === 0) {
-    const own = timeOf(card.iteration);
-    spans = own ? [own] : [];
+// Keep all known sprints (dated and undated) in paths so undated work still counts as planned,
+// while dated tracks only sprints with dates because undated sprints carry no time order.
+export function plannedIn(card: WorkItem, kids: ReadonlyMap<number, WorkItem[]>, timeOf: TimeOf): Planned {
+  const pathsOf = (items: readonly WorkItem[]): Set<string> =>
+    new Set(items.map((it) => it.iteration).filter((path) => timeOf(path) !== undefined));
+  let paths = pathsOf(descendantsIn(card.id, kids).filter((it) => it.state_category !== 'removed'));
+  if (paths.size === 0) paths = pathsOf([card]);
+  let dated: TimeSpan | null = null;
+  for (const path of paths) {
+    const s = timeOf(path);
+    if (!s) continue;
+    if (!dated) {
+      dated = { from: s.start, lastFrom: s.start, to: s.end };
+      continue;
+    }
+    const last: boolean = s.end > dated.to || (s.end === dated.to && s.start > dated.lastFrom);
+    dated = {
+      from: Math.min(dated.from, s.start),
+      lastFrom: last ? s.start : dated.lastFrom,
+      to: Math.max(dated.to, s.end),
+    };
   }
-  if (spans.length === 0) return null;
-  let from = Infinity;
-  let to = -Infinity;
-  let lastFrom = -Infinity;
-  for (const s of spans) {
-    from = Math.min(from, s.start);
-    if (s.end > to || (s.end === to && s.start > lastFrom)) lastFrom = s.start;
-    to = Math.max(to, s.end);
-  }
-  return { from, lastFrom, to };
+  return { paths, dated };
+}
+
+export function isUndated(columns: readonly MapColumn[]): boolean {
+  return !columns.some(hasDates);
 }
 
 export function columnTiming(columns: readonly MapColumn[], i: number, asOf: string): 'past' | 'current' | 'future' {

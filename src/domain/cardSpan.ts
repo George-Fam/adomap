@@ -73,7 +73,7 @@ export function placeByItems(
 }
 
 // withoutIdleColumns checks only each card's own sprint, so it would drop an undated column (like Later) used only by items below a card.
-// Keep every column covered by a card's span too, so Roadmap and Map show the same columns.
+// Keep each item's own columns rather than the card's full span, so an unused undated column between two used sprints stays dropped.
 export function withSpanColumns(
   model: MapModel,
   kids: ReadonlyMap<number, WorkItem[]>,
@@ -82,8 +82,10 @@ export function withSpanColumns(
   const kept = new Set(withoutIdleColumns(model).columns);
   if (kept.size === model.columns.length) return model;
   for (const card of model.groups.flatMap((g) => g.cells.flat())) {
-    const span = cardSpan(card, descendantsIn(card.id, kids), place);
-    if (span) for (const c of model.columns.slice(span.first, span.last + 1)) kept.add(c);
+    for (const it of descendantsIn(card.id, kids)) {
+      const at = it.state_category === 'removed' ? undefined : place(it.iteration);
+      if (at) for (const c of model.columns.slice(at.first, at.last + 1)) kept.add(c);
+    }
   }
   const stays = (_: unknown, i: number): boolean => kept.has(model.columns[i] as MapColumn);
   return {

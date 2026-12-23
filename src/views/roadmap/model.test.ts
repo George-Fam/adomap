@@ -3,7 +3,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapColumn } from '../../domain/mapModel';
 import { childrenIndex } from '../../domain/workspace';
-import { cardFacts, columnTiming, computeCard, targetPlace } from './model';
+import { cardFacts, columnTiming, computeCard, isUndated, plannedIn, targetPlace } from './model';
 
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');
@@ -49,6 +49,26 @@ describe('roadmap model', () => {
     expect(r.blocked).toBe(1);
     expect(r.openDeps).toBe(1);
     expect(r.pct).toBeCloseTo(0.75);
+  });
+  it('tells a project without any sprint dates', () => {
+    expect(isUndated(cols)).toBe(false);
+    expect(isUndated(cols.map((c) => ({ ...c, start: null, finish: null })))).toBe(true);
+  });
+  it('takes the time of a card from its dated sprints only, and names the undated ones it uses', () => {
+    const card = item(1, { iteration: 'P\\S9' });
+    const days: Record<string, [number, number] | null> = { 'P\\S1': [0, 10], 'P\\S2': [10, 20], 'P\\U1': null };
+    const timeOf = (path: string) => {
+      const d = days[path];
+      return d ? { start: d[0], end: d[1] } : d;
+    };
+    const plan = (...paths: string[]) =>
+      plannedIn(card, childrenIndex(paths.map((iteration, i) => item(i + 2, { parent: 1, iteration }))), timeOf);
+    expect(plan('P\\S2', 'P\\U1', 'P\\S1', 'P')).toEqual({
+      paths: new Set(['P\\S2', 'P\\U1', 'P\\S1']),
+      dated: { from: 0, lastFrom: 10, to: 20 },
+    });
+    expect(plan('P\\U1').dated).toBeNull();
+    expect(plan('P').paths.size).toBe(0);
   });
   it('places the target by dates and clamps outside the sprints', () => {
     expect(targetPlace('2026-01-20T00:00:00Z', cols)?.column).toBe(1);
