@@ -65,3 +65,33 @@ export function authHint(platform: Platform, services: boolean, auth: AuthKind):
 export function credentialsHint(auth: AuthKind | undefined): string {
   return auth === 'pat' ? 'The server rejected the credentials. Check the token in Settings.' : '';
 }
+
+export interface KeyringText {
+  waiting: string;
+  unread: string;
+}
+
+// Each system gets its own words so nobody reads about a store they do not have. The 'other' row is macOS,
+// the only other system the desktop app is built for.
+const KEYRING: Record<Platform, KeyringText> = {
+  windows: {
+    waiting: 'adomap is waiting for the sign-in saved in Credential Manager and goes on by itself when it arrives.',
+    unread: 'adomap could not read the sign-in saved in Credential Manager. Select Try again.',
+  },
+  linux: {
+    waiting:
+      'adomap is waiting for the sign-in saved in the keyring and goes on when it arrives. If the keyring is locked, a dialog may ask for its password.',
+    unread:
+      'adomap could not read the sign-in saved in the keyring. Select Try again, and enter the password again if prompted.',
+  },
+  other: {
+    waiting:
+      'adomap is waiting for the sign-in saved in the keychain and goes on when it arrives. If a dialog appears, choose Always Allow so later starts do not ask, or Allow to see the question again each time.',
+    unread:
+      'adomap could not read the sign-in saved in the keychain. Select Try again, then choose Always Allow so later starts do not ask, or Allow to see the question again each time.',
+  },
+};
+
+export function keyringText(platform: Platform): KeyringText {
+  return KEYRING[platform];
+}
