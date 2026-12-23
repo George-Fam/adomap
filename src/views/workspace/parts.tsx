@@ -24,7 +24,8 @@ export interface ViewInput {
   // Same as props, but across all fetched teams for views with team lanes.
   full: ContentViewProps;
   map: MapViewState;
-  openView: (view: ViewMode, anchor?: string) => void;
+  filter: string | undefined;
+  openView: (view: ViewMode, filter?: string) => void;
   recall: () => ProjectMemory;
 }
 
@@ -64,7 +65,7 @@ export const VIEW_PARTS: Record<ViewMode, Part<DrawView>> = {
   }),
   attention: createPart(async () => {
     const { AttentionView } = await import('../attention');
-    return ({ props }) => <AttentionView {...props} />;
+    return ({ props, filter }) => <AttentionView {...props} open={filter} />;
   }),
   blockers: createPart(async () => {
     const { BlockersView } = await import('../blockers');

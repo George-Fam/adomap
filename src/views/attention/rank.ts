@@ -1,0 +1,119 @@
+import type { WorkItem } from '../../api/generated/WorkItem';
+import { dueCheck, type Late } from '../../domain/due';
+import { waitingOnIt } from '../../domain/linkItems';
+import { daysSince, isInProgress } from '../../domain/workspace';
+import type { ViewContext } from '../contract';
+import { attentionInput, runRules, undatedItems, type RuleKey } from './model';
+import { reasonText } from './text';
+
+export const THRESHOLDS = [7, 14, 30] as const;
+
+export type ReasonKey = Exclude<RuleKey, 'carryOver' | 'lateTarget'> | 'leftIn';
+
+export interface Reason {
+  key: ReasonKey;
+  text: string;
+  amount: number;
+}
+
+export interface Row {
+  item: WorkItem;
+  card: boolean;
+  waiting: number[];
+  late: Late | null;
+  unchanged: number | null;
+  reasons: Reason[];
+}
+
+export interface Attention {
+  rows: Row[];
+  next: Row[];
+  undated: number;
+  off: Array<{ key: RuleKey; title: string; needs: string }>;
+}
+
+export type AttentionContext = Pick<
+  ViewContext,
+  'model' | 'profile' | 'byId' | 'ready' | 'asOf' | 'sprints' | 'openItemLinks'
+>;
+
+const REASON_ORDER: readonly ReasonKey[] = [
+  'late',
+  'stale',
+  'leftIn',
+  'blockedNoReason',
+  'notStarted',
+  'doneLate',
+  'noOwner',
+  'noEstimate',
+  'orphan',
+  'mismatch',
+  'next',
+];
+
+function byImportance(a: Row, b: Row): number {
+  return (
+    b.waiting.length - a.waiting.length ||
+    (b.late?.days ?? 0) - (a.late?.days ?? 0) ||
+    (b.unchanged ?? 0) - (a.unchanged ?? 0) ||
+    a.item.id - b.item.id
+  );
+}
+
+export function buildAttention(ctx: AttentionContext): Attention {
+  const input = attentionInput(ctx, THRESHOLDS[0]);
+  const cards = new Set(input.cards.map((c) => c.item.id));
+  const rowOf = (item: WorkItem): Row => ({
+    item,
+    card: cards.has(item.id),
+    waiting: waitingOnIt(item.id, ctx.openItemLinks),
+    late: null,
+    // Work in progress only, like the Stale check: the order uses no number the row does not show.
+    unchanged: isInProgress(item) ? daysSince(item.changed, ctx.asOf) : null,
+    reasons: [],
+  });
+  const rows = new Map<number, Row>();
+  const rowFor = (item: WorkItem): Row => {
+    const row = rows.get(item.id) ?? rowOf(item);
+    rows.set(item.id, row);
+    return row;
+  };
+  const next: Row[] = [];
+  const off: Attention['off'] = [];
+  for (const r of runRules(input)) {
+    // `late` and "Left in" below stand for these two.
+    if (r.key === 'carryOver' || r.key === 'lateTarget') continue;
+    if (r.off !== null) off.push({ key: r.key, title: r.title, needs: r.off });
+    for (const hit of r.hits) {
+      const item = ctx.byId.get(hit.id);
+      if (!item) continue;
+      const row = r.key === 'next' ? rowOf(item) : rowFor(item);
+      if (r.key === 'next') next.push(row);
+      row.reasons.push({ key: r.key, text: reasonText(r.key, hit.detail), amount: hit.amount ?? 0 });
+    }
+  }
+  for (const item of input.items) {
+    const due = dueCheck(item, input.sprints, ctx.asOf);
+    if (due.late) rowFor(item).late = due.late;
+    if (due.leftIn !== null && !due.late?.sprint)
+      rowFor(item).reasons.push({ key: 'leftIn', text: reasonText('leftIn', due.leftIn), amount: 0 });
+  }
+  const at = (r: Reason): number => REASON_ORDER.indexOf(r.key);
+  for (const row of rows.values()) row.reasons.sort((a, b) => at(a) - at(b));
+  return { rows: [...rows.values()].sort(byImportance), next, undated: undatedItems(input).length, off };
+}
+
+// Rows are built once at the lowest threshold; a higher one only takes reasons away.
+export function atThreshold(rows: readonly Row[], staleDays: number): Row[] {
+  const keep = (r: Reason): boolean => r.key !== 'stale' || r.amount >= staleDays;
+  return rows.flatMap((row) => {
+    if (row.reasons.every(keep)) return [row];
+    const reasons = row.reasons.filter(keep);
+    return reasons.length > 0 ? [{ ...row, reasons }] : [];
+  });
+}
+
+export function filterRows(rows: readonly Row[], key: ReasonKey): Row[] {
+  const amount = (row: Row): number => row.reasons.find((r) => r.key === key)?.amount ?? 0;
+  return rows.filter((row) => row.reasons.some((r) => r.key === key)).sort((a, b) => amount(b) - amount(a));
+}

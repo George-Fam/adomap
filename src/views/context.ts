@@ -1,7 +1,7 @@
 import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
 import { snapshotSprints } from '../domain/due';
-import { splitItems } from '../domain/linkItems';
+import { openItemLinks, splitItems } from '../domain/linkItems';
 import { buildMap, highestLevelWithCards, visibleLevels, type MapOptions } from '../domain/mapModel';
 import { forecastTeams, snapshotTeam } from '../domain/pace/teamPace';
 import { asOfDate, cardRows, isReady, links } from '../domain/workspace';
@@ -31,6 +31,7 @@ export function viewContext(
     byId,
     linkItems,
     links: l,
+    openItemLinks: openItemLinks(snapshot.dependencies, { byId, linkItems }),
     ready: new Set(cards.filter((c) => isReady(c.id, l)).map((c) => c.id)),
     sprints: snapshotSprints(model.columns, snapshot),
     asOf: asOfDate(counted, fetchedAt),

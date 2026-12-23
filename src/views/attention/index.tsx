@@ -1,195 +1,121 @@
-import {
-  Accordion,
-  AccordionHeader,
-  AccordionItem,
-  AccordionPanel,
-  Body1Strong,
-  Button,
-  Caption1,
-  CounterBadge,
-  List,
-  ListItem,
-  Toolbar,
-  ToolbarRadioButton,
-  ToolbarRadioGroup,
-  type AccordionToggleEventHandler,
-} from '@fluentui/react-components';
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ContentViewProps, ViewActions, ViewContext } from '../contract';
+import { Caption1, Toolbar, ToolbarRadioButton, ToolbarRadioGroup } from '@fluentui/react-components';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ContentViewProps } from '../contract';
 import '../../styles/attention.css';
-import { attentionInput, DEFAULT_STALE_DAYS, runRules, type Hit as RuleHit } from './model';
-import { EmptyState, NoMatch, StateBadge } from '../shared/ui';
+import { EmptyState, NoMatch } from '../shared/ui';
+import { Grid, type Column } from './grid';
+import { DEFAULT_STALE_DAYS } from './model';
+import { atThreshold, buildAttention, filterRows, THRESHOLDS, type ReasonKey, type Row } from './rank';
+import { ALL, EMPTY, FILTERS, NEXT, notChecked, STALE_AFTER, undatedNote, WHY } from './text';
 
-const THRESHOLDS = [7, 14, 30] as const;
+const ALL_KEY = 'all';
 
-const Hit = memo(function Hit({
-  hit,
-  ctx,
-  actions,
-  selected,
-}: {
-  hit: RuleHit;
-  ctx: ViewContext;
-  actions: ViewActions;
-  selected: boolean;
-}) {
-  const it = ctx.byId.get(hit.id);
-  if (!it) return null;
-  return (
-    <ListItem
-      className={`att-row${selected ? ' selected' : ''}`}
-      data-id={String(hit.id)}
-      aria-current={selected ? 'true' : undefined}
-      aria-label={`#${it.id} ${it.title}, ${it.item_type}, ${it.state}: ${hit.detail}`}
-      onAction={() => actions.select(hit.id)}
-      onKeyDown={(e) => {
-        // Handled here: the drawer takes the focus at once, and the key's default action would press its first button.
-        if (e.key !== 'Enter' || e.target !== e.currentTarget) return;
-        e.preventDefault();
-        actions.select(hit.id);
-      }}
-    >
-      <span className="att-id">{`#${it.id}`}</span>
-      <span className="att-item-title">{it.title}</span>
-      <span className="att-type">{it.item_type}</span>
-      <span className="att-state">
-        <StateBadge item={it} profile={ctx.profile} />
+const REASONS: ReadonlyArray<Column<Row>> = [
+  {
+    id: 'why',
+    label: WHY,
+    share: 9,
+    cell: (r) => (
+      <span className="att-reasons">
+        {r.reasons.map((x) => (
+          <span key={x.key} className={`att-reason is-${x.key}`}>
+            {x.text}
+          </span>
+        ))}
       </span>
-      <span className="att-detail">{hit.detail}</span>
-    </ListItem>
-  );
-});
+    ),
+  },
+];
 
-export function AttentionView({ ctx, actions, visible, selected }: ContentViewProps) {
+export function AttentionView({ ctx, actions, visible, selected, open }: ContentViewProps & { open?: string }) {
   const [staleDays, setStaleDays] = useState<number>(DEFAULT_STALE_DAYS);
-  const [collapsed, setCollapsed] = useState(() => new Set<string>());
+  const [picked, setPicked] = useState<string>(open ?? ALL_KEY);
   const body = useRef<HTMLDivElement>(null);
-  // Boxed as an object so re-opening the same section still triggers the scroll effect.
-  const [scrollTo, setScrollTo] = useState<{ key: string } | null>(null);
-
-  const input = useMemo(() => attentionInput(ctx, staleDays), [ctx, staleDays]);
-  const { cards } = input;
-  // `late` stands for these two; the MCP tool still lists them.
-  const results = useMemo(
-    () => runRules(input).filter((r) => r.key !== 'carryOver' && r.key !== 'lateTarget'),
-    [input],
-  );
-
-  useLayoutEffect(() => {
-    if (scrollTo) body.current?.querySelector(`#att-${scrollTo.key}`)?.scrollIntoView({ block: 'start' });
-  }, [scrollTo]);
+  const attention = useMemo(() => buildAttention(ctx), [ctx]);
+  const { lists, hidden } = useMemo(() => {
+    const isShown = (r: Row): boolean => !r.card || visible(r.item.id);
+    const all = atThreshold(attention.rows, staleDays);
+    const rows = all.filter(isShown);
+    const off = new Set<string>(attention.off.map((o) => o.key));
+    const lists = [
+      { key: ALL_KEY, ...ALL, rows },
+      ...FILTERS.filter((f) => !off.has(f.key)).map((f) => ({ ...f, rows: filterRows(rows, f.key as ReasonKey) })),
+      { key: 'next', ...NEXT, rows: attention.next.filter(isShown) },
+    ];
+    return { lists, hidden: rows.length < all.length };
+  }, [attention, staleDays, visible]);
+  const list = lists.find((l) => l.key === picked) ?? lists[0];
 
   // On `selected`, not its id: selecting the same item again scrolls to it again.
   useEffect(() => {
     if (selected.id === null) return;
-    for (const row of body.current?.querySelectorAll<HTMLElement>('.att-row.selected') ?? [])
-      if (row.offsetParent !== null) {
-        row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        return;
-      }
+    body.current
+      ?.querySelector<HTMLElement>(`.att-row[data-id="${selected.id}"]`)
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [selected]);
 
-  const shown = useMemo(
-    () =>
-      results
-        .filter((r) => r.off === null)
-        .map((r) => ({ r, hits: r.hits.filter((hit) => !hit.card || visible(hit.id)) })),
-    [results, visible],
-  );
-  const sum = shown.reduce((n, s) => n + s.hits.length, 0);
-  const filtered = cards.some((c) => !visible(c.item.id));
-  const off = results.filter((r) => r.off !== null);
-  const openItems = useMemo(() => shown.map((s) => s.r.key).filter((k) => !collapsed.has(k)), [shown, collapsed]);
-
-  const setOpen = (key: string, open: boolean): void =>
-    setCollapsed((s) => {
-      const next = new Set(s);
-      if (open) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  const onToggle: AccordionToggleEventHandler<string> = (_, data) => setOpen(data.value, collapsed.has(data.value));
-
+  if (!list) return null;
   return (
     <div className="att">
-      <div className="att-head">
-        <Body1Strong className="att-total">{`${sum} to review`}</Body1Strong>
-        <div className="att-chips">
-          {shown.map(({ r, hits }) => (
-            <Button
-              key={r.key}
-              size="small"
-              appearance={hits.length === 0 ? 'outline' : 'secondary'}
-              onClick={() => {
-                if (collapsed.has(r.key)) {
-                  setScrollTo({ key: r.key });
-                  setOpen(r.key, true);
-                } else body.current?.querySelector(`#att-${r.key}`)?.scrollIntoView({ block: 'start' });
-              }}
-            >
-              {`${r.title} ${hits.length}`}
-            </Button>
+      <Toolbar
+        className="att-filters"
+        size="small"
+        aria-label="Attention filters"
+        checkedValues={{ filter: [list.key] }}
+        onCheckedValueChange={(_, d) => setPicked(d.checkedItems[0] ?? ALL_KEY)}
+      >
+        <ToolbarRadioGroup className="att-chips">
+          {lists.map((l) => (
+            <ToolbarRadioButton key={l.key} name="filter" value={l.key} appearance="subtle" className="att-chip">
+              {`${l.label} ${l.rows.length}`}
+            </ToolbarRadioButton>
           ))}
-        </div>
-        <Toolbar
-          size="small"
-          aria-label="Stale after"
-          checkedValues={{ stale: [String(staleDays)] }}
-          onCheckedValueChange={(_, data) => setStaleDays(Number(data.checkedItems[0] ?? DEFAULT_STALE_DAYS))}
-        >
-          <Caption1 className="att-thr-label">Stale after</Caption1>
-          <ToolbarRadioGroup>
-            {THRESHOLDS.map((d) => (
-              <ToolbarRadioButton key={d} name="stale" value={String(d)} appearance="subtle">
-                {`${d} d`}
-              </ToolbarRadioButton>
-            ))}
-          </ToolbarRadioGroup>
-        </Toolbar>
-      </div>
-      <div className="att-body" ref={body}>
-        {sum === 0 && results.some((r) => r.off === null) ? (
-          filtered ? (
-            <NoMatch actions={actions} />
-          ) : (
-            <EmptyState text="Nothing needs attention right now." />
-          )
-        ) : (
-          <Accordion multiple collapsible openItems={openItems} onToggle={onToggle}>
-            {shown.map(({ r, hits }) => (
-              <AccordionItem key={r.key} value={r.key} id={`att-${r.key}`} className="att-group">
-                <AccordionHeader className="att-group-head" size="small">
-                  <span className="att-title">{r.title}</span>
-                  <CounterBadge
-                    className="att-count"
-                    count={hits.length}
-                    showZero
-                    overflowCount={999}
-                    appearance="ghost"
-                    color="informative"
-                  />
-                </AccordionHeader>
-                <AccordionPanel className="att-panel">
-                  {hits.length === 0 ? (
-                    <Caption1 as="p" className="att-none">
-                      Nothing here.
-                    </Caption1>
-                  ) : (
-                    <List navigationMode="items" aria-label={r.title}>
-                      {hits.map((hit) => (
-                        <Hit key={hit.id} hit={hit} ctx={ctx} actions={actions} selected={hit.id === selected.id} />
-                      ))}
-                    </List>
-                  )}
-                </AccordionPanel>
-              </AccordionItem>
-            ))}
-          </Accordion>
+        </ToolbarRadioGroup>
+      </Toolbar>
+      <div className="att-order">
+        <Caption1>{list.hint}</Caption1>
+        {list.key === 'stale' && (
+          <Toolbar
+            size="small"
+            aria-label={STALE_AFTER}
+            checkedValues={{ stale: [String(staleDays)] }}
+            onCheckedValueChange={(_, d) => setStaleDays(Number(d.checkedItems[0] ?? DEFAULT_STALE_DAYS))}
+          >
+            <ToolbarRadioGroup>
+              {THRESHOLDS.map((d) => (
+                <ToolbarRadioButton key={d} name="stale" value={String(d)} appearance="subtle">
+                  {`${d} d`}
+                </ToolbarRadioButton>
+              ))}
+            </ToolbarRadioGroup>
+          </Toolbar>
         )}
       </div>
-      {off.length > 0 && (
+      <div className="att-body" key={list.key} ref={body}>
+        {list.rows.length > 0 ? (
+          <Grid
+            key={list.key}
+            label={list.label}
+            rows={list.rows}
+            own={REASONS}
+            profile={ctx.profile}
+            selected={selected.id}
+            actions={actions}
+          />
+        ) : hidden ? (
+          <NoMatch actions={actions} />
+        ) : (
+          <EmptyState text={EMPTY[list.key] ?? EMPTY.other} />
+        )}
+        {list.key === 'late' && attention.undated > 0 && (
+          <Caption1 as="p" className="att-note">
+            {undatedNote(attention.undated)}
+          </Caption1>
+        )}
+      </div>
+      {attention.off.length > 0 && (
         <Caption1 as="p" className="att-foot">
-          {`Not checked: ${off.map((r) => `${r.title} (needs ${r.off})`).join(', ')}. Set missing fields in Profile.`}
+          {notChecked(attention.off)}
         </Caption1>
       )}
     </div>
