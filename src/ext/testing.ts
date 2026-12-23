@@ -246,6 +246,11 @@ export function fakeBridge() {
       seen.tokens.push(await get_token());
       return '[]';
     },
+    async project_info(settings_json: string, project_id: string, get_token: GetToken) {
+      seen.settings.push(settings_json);
+      seen.tokens.push(await get_token());
+      return JSON.stringify({ id: project_id, name: 'Demo Project', process_template_id: '', process_name: '' });
+    },
     async list_teams(settings_json: string, _project_id: string, get_token: GetToken) {
       seen.settings.push(settings_json);
       seen.tokens.push(await get_token());
