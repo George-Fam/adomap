@@ -1,6 +1,7 @@
 import { ProgressBar } from '@fluentui/react-components';
 import type { ReactNode } from 'react';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { formatNumber } from '../../domain/pace/stats';
 import { daysSince, descendantsIn, isDone } from '../../domain/workspace';
 import type { Snooze } from '../../state/projectPrefs';
 import { eventDay, isoDay, plural } from '../shared/format';
@@ -75,7 +76,7 @@ function Left({ items }: { items: readonly WorkItem[] }) {
       {shown.map((it) => (
         <span key={it.id} className="att-left">
           {`#${it.id} ${it.title}`}
-          <span className="att-type">{`${it.state}, ${it.points === null ? NO_POINTS.toLowerCase() : `${it.points} pt`}`}</span>
+          <span className="att-type">{`${it.state}, ${it.points === null ? NO_POINTS.toLowerCase() : `${formatNumber(it.points)} pt`}`}</span>
         </span>
       ))}
       {items.length > shown.length && <span className="att-type">{NEARLY.more(items.length - shown.length)}</span>}
@@ -107,7 +108,7 @@ export function ownColumns(key: ReasonKey, facts: Facts): Column<Row>[] {
   const pointsLeft = (share: number) =>
     col('left', share, (r) => {
       const n = left(r.item);
-      return n === null ? none(NO_POINTS) : `${n} pt`;
+      return n === null ? none(NO_POINTS) : `${formatNumber(n)} pt`;
     });
   const below = (share: number) => col('below', share, (r) => openBelow(r.item).length || none('0'));
   const inState = (share: number) => col('inState', share, (r) => days(daysSince(r.item.state_changed, asOf)));

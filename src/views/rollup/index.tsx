@@ -21,6 +21,7 @@ import {
   type MouseEvent,
 } from 'react';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { formatNumber } from '../../domain/pace/stats';
 import { lateCheck } from '../../domain/due';
 import { childrenIndex, isDone } from '../../domain/workspace';
 import '../../styles/rollup.css';
@@ -125,7 +126,7 @@ function Counts({ s }: { s: Summary }) {
   return (
     <div className="ru-counts">
       <span>{`${t.done}/${t.count}`}</span>
-      {t.points > 0 && <span className="ru-pts">{`${t.donePoints}/${t.points} pts`}</span>}
+      {t.points > 0 && <span className="ru-pts">{`${formatNumber(t.donePoints)}/${formatNumber(t.points)} pts`}</span>}
     </div>
   );
 }
@@ -211,7 +212,7 @@ function Cells({ n, env, hint }: { n: Node; env: Env; hint: HintState | undefine
     return (
       <>
         <div />
-        <div className="ru-counts">{it.points !== null ? `${it.points} pts` : ''}</div>
+        <div className="ru-counts">{it.points !== null ? `${formatNumber(it.points)} pts` : ''}</div>
         {n.summary && <Flags s={n.summary} />}
         <div className="ru-span">{env.sprintName(it)}</div>
       </>
