@@ -1,7 +1,8 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { SnoozeKind } from '../../state/projectPrefs';
 import type { BlockedRow } from '../blockers/model';
-import { plural } from '../shared/format';
+import type { Risk } from '../../domain/due';
+import { isoDay, plural } from '../shared/format';
 import type { ReasonKey } from './rank';
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -17,6 +18,13 @@ export function heldReason(kind: 'blocked' | 'dependency', r: Pick<BlockedRow, '
   if (kind === 'dependency') return age ? `External dependency, open${age}` : 'External dependency';
   const why = (r.item.blocked_reason ?? '').trim();
   return why ? `Blocked${age}: ${why}` : `Blocked${age}`;
+}
+
+// A row can stand for a task inside it that is not listed itself: that task is then named.
+export function riskReason({ pred, succ, neededBy, target, days }: Risk, row: number): string {
+  const ends = target.sprint === null ? 'target is' : 'sprint ends';
+  const text = `Needed by ${isoDay(neededBy.date)} for #${succ}, ${ends} ${plural(days, 'day')} later`;
+  return pred === row ? text : `#${pred} inside: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
 }
 
 // Checks grouped under the zero-hit filter when they have no matches.

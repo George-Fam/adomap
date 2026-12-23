@@ -1,16 +1,16 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { dueCheck, type Late } from '../../domain/due';
+import { dueCheck, inAttention, linkJudge, type Late, type Risk } from '../../domain/due';
 import { waitingOnIt } from '../../domain/linkItems';
 import { childrenIndex, daysSince, isInProgress } from '../../domain/workspace';
 import { heldUp, type HeldUp, type HeldUpContext } from '../blockers/model';
 import type { ViewContext } from '../contract';
 import type { MapColumn } from '../../domain/mapModel';
 import { attentionInput, runRules, undatedItems, type RuleKey } from './model';
-import { heldReason, reasonText } from './text';
+import { heldReason, reasonText, riskReason } from './text';
 
 export const THRESHOLDS = [7, 14, 30] as const;
 
-export type ReasonKey = Exclude<RuleKey, 'carryOver' | 'lateTarget'> | 'leftIn' | 'blocked' | 'dependency';
+export type ReasonKey = Exclude<RuleKey, 'carryOver' | 'lateTarget'> | 'leftIn' | 'risk' | 'blocked' | 'dependency';
 
 export interface Reason {
   key: ReasonKey;
@@ -38,12 +38,13 @@ export interface Attention {
   off: Array<{ key: RuleKey; title: string; needs: string }>;
 }
 
-export type AttentionContext = HeldUpContext & Pick<ViewContext, 'ready'>;
+export type AttentionContext = HeldUpContext & Pick<ViewContext, 'ready' | 'linkItems'>;
 
 const REASON_ORDER: readonly ReasonKey[] = [
   'blocked',
   'dependency',
   'late',
+  'risk',
   'stale',
   'leftIn',
   'blockedNoReason',
@@ -64,6 +65,17 @@ function byImportance(a: Row, b: Row): number {
     (b.unchanged ?? 0) - (a.unchanged ?? 0) ||
     a.item.id - b.item.id
   );
+}
+
+// One risk per row, the one with the most days: for one item that is the link that needs it first.
+function risksByRow(ctx: AttentionContext): Map<number, Risk> {
+  const judge = linkJudge(ctx);
+  const out = new Map<number, Risk>();
+  for (const { pred, succ, row } of ctx.openItemLinks.exact) {
+    const d = judge(pred, succ);
+    if (d && inAttention(d) && d.days > (out.get(row)?.days ?? 0)) out.set(row, d);
+  }
+  return out;
 }
 
 export function buildAttention(ctx: AttentionContext, staleDays: number = THRESHOLDS[0]): Attention {
@@ -103,6 +115,10 @@ export function buildAttention(ctx: AttentionContext, staleDays: number = THRESH
     if (due.late) rowFor(item).late = due.late;
     if (due.leftIn !== null && !due.late?.sprint)
       rowFor(item).reasons.push({ key: 'leftIn', text: reasonText('leftIn', due.leftIn), amount: 0 });
+  }
+  for (const [id, d] of risksByRow(ctx)) {
+    const item = ctx.byId.get(id);
+    if (item && ctx.isOwn(item)) rowFor(item).reasons.push({ key: 'risk', text: riskReason(d, id), amount: d.days });
   }
   const held = heldUp(ctx);
   for (const r of held.blocked)
