@@ -3,7 +3,7 @@ import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { Profile } from '../../api/generated/Profile';
 import { after, done, iso, open, profile, project, snapshot, sprints } from '../../testing/paceProject';
-import { paceUnits, unitWhy, whyText } from './teamUnit';
+import { paceUnits, unitWhy, whyText, withTeamUnit } from './teamUnit';
 
 vi.stubEnv('TZ', 'UTC');
 
@@ -103,6 +103,15 @@ describe('a team without a finished sprint with dates', () => {
     const units = of(done('P\\S1', 30, 30));
     expect(units.teams[0]).toMatchObject({ unit: 'points', why: { from: 'all', pointed: 30, finished: 30 } });
   });
+});
+
+it('follows a unit chosen for the team, whatever its cards say, until it is automatic again', () => {
+  const s = team([4, 1], [4, 2], [4, 1]);
+  const chosen = withTeamUnit({}, 'alpha ', 'points');
+  const units = paceUnits(s, profile, after(3), chosen);
+  expect(units.teams).toEqual([{ team: 'Alpha', unit: 'points', auto: 'count', why: { kind: 'chosen' } }]);
+  expect(units.unit).toBe('points');
+  expect(withTeamUnit(chosen, 'Alpha', null)).toEqual({});
 });
 
 describe('the unit of a whole project', () => {

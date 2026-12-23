@@ -1,3 +1,5 @@
+import { withTeamUnit } from '../domain/pace/teamUnit';
+import type { BurndownUnit } from '../domain/pace/unit';
 import { toAppError, type Client } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
@@ -199,6 +201,14 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       if (JSON.stringify(next) === JSON.stringify(project.lane_teams ?? [])) return true;
       const projects = settings.projects.map((p) => (p === project ? { ...p, lane_teams: next } : p));
       return saveThenRefresh({ ...settings, projects });
+    },
+    async saveTeamUnit(team: string, unit: BurndownUnit | null): Promise<boolean> {
+      const settings = state.snapshot?.settings;
+      const project = activeProject(settings);
+      if (!settings || !project || state.busy) return false;
+      const team_units = withTeamUnit(project.team_units ?? {}, team, unit);
+      const projects = settings.projects.map((p) => (p === project ? { ...p, team_units } : p));
+      return snapshotAction(() => client.saveSettings({ settings: { ...settings, projects }, token: '' }));
     },
     // Uses quiet so failures stay inside the Projects dialog and do not outlive it.
     listProjects: (): Promise<ProjectInfo[] | AppError> => quiet(() => client.listProjects()),

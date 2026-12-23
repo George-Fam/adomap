@@ -1,16 +1,76 @@
-import { Badge, Body1Strong } from '@fluentui/react-components';
-import { unitWhy, whyText } from '../../../domain/pace/teamUnit';
-import type { BurndownUnit } from '../../../domain/pace/unit';
+import {
+  Badge,
+  Body1Strong,
+  Button,
+  Menu,
+  MenuItemRadio,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
+} from '@fluentui/react-components';
+import { unitWhy, whyText, type TeamUnit } from '../../../domain/pace/teamUnit';
+import { parseUnit, type BurndownUnit } from '../../../domain/pace/unit';
+import { useAppState } from '../../app/hooks';
 import { paceUnit, type PaceContext } from './types';
 
-function Row({ team, unit, why }: { team: string; unit: BurndownUnit; why: string }) {
+const NAME = { points: 'Points', count: 'Count' } as const;
+
+type Save = NonNullable<PaceContext['actions']['setTeamUnit']>;
+
+function Change({ ctx, of }: { ctx: PaceContext; of: TeamUnit }) {
+  const save = ctx.actions.setTeamUnit;
+  if (!save || of.why.kind === 'no-field' || of.why.kind === 'no-points') return null;
+  return <ChangeMenu ctx={ctx} of={of} save={save} />;
+}
+
+function ChangeMenu({ ctx, of, save }: { ctx: PaceContext; of: TeamUnit; save: Save }) {
+  const busy = useAppState((s) => s.busy);
+  return (
+    <Menu
+      checkedValues={{ unit: [of.why.kind === 'chosen' ? of.unit : 'auto'] }}
+      onCheckedValueChange={(_, d) => {
+        ctx.prefs?.setUnit(null);
+        save(of.team, parseUnit(d.checkedItems[0]) ?? null);
+      }}
+    >
+      <MenuTrigger disableButtonEnhancement>
+        <Button
+          disabledFocusable={busy}
+          size="small"
+          appearance="transparent"
+          className="pace-unit-change"
+          aria-label={`Change ${of.team}`}
+        >
+          Change
+        </Button>
+      </MenuTrigger>
+      <MenuPopover>
+        <MenuList>
+          <MenuItemRadio disabled={busy} name="unit" value="auto">{`Automatic (${of.auto})`}</MenuItemRadio>
+          <MenuItemRadio disabled={busy} name="unit" value="points">
+            {NAME.points}
+          </MenuItemRadio>
+          <MenuItemRadio disabled={busy} name="unit" value="count">
+            {NAME.count}
+          </MenuItemRadio>
+        </MenuList>
+      </MenuPopover>
+    </Menu>
+  );
+}
+
+function Row(props: { ctx: PaceContext; team: string; unit: BurndownUnit; why: string; of?: TeamUnit }) {
+  const { ctx, team, unit, why, of } = props;
   return (
     <li className="pace-unit">
       {team && <b>{team}</b>}
       <Badge appearance="tint" color="informative">
-        {unit === 'points' ? 'Points' : 'Count'}
+        {NAME[unit]}
       </Badge>
-      <span className="sprint-muted pace-unit-why">{why}</span>
+      <span className="sprint-muted pace-unit-why">
+        {why}
+        {of && <Change ctx={ctx} of={of} />}
+      </span>
     </li>
   );
 }
@@ -39,9 +99,9 @@ export function UnitLine(props: { ctx: PaceContext; teams?: boolean; unit?: Burn
   return (
     <ul className={each.length > 0 ? 'pace-units pace-units-teams' : 'pace-units'} aria-label="Unit">
       {each.map((t) => (
-        <Row key={t.team} team={t.team} unit={t.unit} why={whyText(t)} />
+        <Row key={t.team} ctx={ctx} of={t} team={t.team} unit={t.unit} why={whyText(t)} />
       ))}
-      <Row team={only ? only.team : 'All teams'} unit={unit} why={props.why ?? unitWhy(units)} />
+      <Row ctx={ctx} of={only} team={only ? only.team : 'All teams'} unit={unit} why={props.why ?? unitWhy(units)} />
     </ul>
   );
 }

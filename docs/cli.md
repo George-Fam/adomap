@@ -59,7 +59,7 @@ One JSON object on stdout (shortened here):
 {
   "format": 3,
   "app_version": "0.7.0",
-  "project": { "id": "00000000-0000-4000-8000-000000000001", "name": "Atlas", "team": "", "lane_teams": [] },
+  "project": { "id": "00000000-0000-4000-8000-000000000001", "name": "Atlas", "team": "", "lane_teams": [], "team_units": {} },
   "profile": { "format": 2, "id": "agile-preset", "name": "Agile (preset)", "levels": [], "types": [], "links": {}, "fields": {} },
   "profile_source": "pinned",
   "overlay": { "wiql_filter": "", "area_path": "", "hidden_types": [], "hidden_states": [] },
@@ -70,6 +70,7 @@ One JSON object on stdout (shortened here):
 }
 ```
 
+- `project.team_units`: an object of team names mapped to `"points"` or `"count"`. Only teams with a manually chosen unit appear.
 - `format`: output schema version (currently `3`). Changes only on breaking changes.
 - `snapshot.items` (format 3): also includes link-only items so that `snapshot.dependencies` can be judged. Scripts must leave them out of counts: exclude any item whose type is in `profile.hidden_types`, or is in no level of `profile.levels` and not in `profile.dependency_types`.
 - `profile`, `overlay`, `profile_source`, and `snapshot` match the generated TypeScript types in `src/api/generated/`.

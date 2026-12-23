@@ -4,7 +4,7 @@ import { snapshotSprints } from '../domain/due';
 import { openItemLinks, splitItems } from '../domain/linkItems';
 import { buildMap, highestLevelWithCards, visibleLevels, type MapOptions } from '../domain/mapModel';
 import { forecastTeams, snapshotTeam } from '../domain/pace/teamPace';
-import { paceUnits } from '../domain/pace/teamUnit';
+import { paceUnits, type TeamUnits } from '../domain/pace/teamUnit';
 import { asOfDate, cardRows, isReady, links } from '../domain/workspace';
 import { listedBy } from '../domain/teams';
 import type { ViewContext } from './contract';
@@ -22,6 +22,7 @@ export function viewContext(
   fetchedAt: number | null,
   options: MapOptions,
   wholeProject: boolean,
+  teamUnits?: TeamUnits,
 ): ViewContext {
   const model = buildMap(snapshot, profile, options);
   const isOwn = listedBy(snapshot, wholeProject);
@@ -45,6 +46,6 @@ export function viewContext(
     calendar: snapshot.calendar ?? null,
     forecastTeams: forecastTeams(snapshot) ?? undefined,
     team: snapshotTeam(snapshot),
-    units: paceUnits({ ...snapshot, items: snapshot.items.filter(isOwn) }, profile, asOf),
+    units: paceUnits({ ...snapshot, items: snapshot.items.filter(isOwn) }, profile, asOf, teamUnits),
   };
 }

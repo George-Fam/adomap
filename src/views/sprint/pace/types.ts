@@ -14,7 +14,7 @@ export interface PaceContext {
   usePoints: boolean;
   visible: (id: number) => boolean;
   selectSprint(index: number): void;
-  actions: Pick<ViewActions, 'select' | 'openItem'>;
+  actions: Pick<ViewActions, 'select' | 'openItem' | 'setTeamUnit'>;
   setCardLevel?(level: number): void;
   // Never rejects; answers to the same request are cached and shared until the next data update.
   history(request: HistoryRequest): Promise<HistoryResult | AppError>;

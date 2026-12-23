@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::migrate::profile_from_v1;
 use crate::domain::profile::Profile;
-use crate::domain::settings::{encode_segment, is_valid_id, ProjectOverlay};
+use crate::domain::settings::{encode_segment, is_valid_id, PaceUnit, ProjectOverlay};
 
 use super::transport::{Scope, Transport};
 
@@ -36,6 +36,7 @@ pub struct SharedProject {
     pub profile_id: Option<String>,
     pub process_template_id: String,
     pub overlay: ProjectOverlay,
+    pub team_units: BTreeMap<String, PaceUnit>,
 }
 
 /// The extension whose data is read: `publisher.id`, each segment 1 to 64 ASCII letters,
@@ -182,7 +183,21 @@ pub fn parse_project(doc: &Value) -> SharedProject {
             .trim()
             .to_lowercase(),
         overlay,
+        team_units: team_units(&doc["team_units"]),
     }
+}
+
+fn team_units(v: &Value) -> BTreeMap<String, PaceUnit> {
+    v.as_object()
+        .map(|o| {
+            o.iter()
+                .filter_map(|(team, unit)| {
+                    let unit = serde_json::from_value(unit.clone()).ok()?;
+                    Some((team.clone(), unit))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn strings(v: &Value) -> Vec<String> {
@@ -403,6 +418,7 @@ mod tests {
                     "id": PROJECT, "name": "Atlas", "profile_id": "pinned-one",
                     "process_template_id": AGILE.to_uppercase(),
                     "overlay": { "wiql_filter": "[System.Tags] CONTAINS 'x'", "area_path": "Atlas\\A", "hidden_types": ["Task"], "hidden_states": [] },
+                    "team_units": { "Team A": "count", "Team B": "hours" },
                 })),
             ),
             (
@@ -423,6 +439,10 @@ mod tests {
         assert_eq!(shared.project.profile_id.as_deref(), Some("pinned-one"));
         assert_eq!(shared.project.process_template_id, AGILE);
         assert_eq!(shared.project.overlay.area_path, "Atlas\\A");
+        assert_eq!(
+            shared.project.team_units,
+            BTreeMap::from([("Team A".to_string(), PaceUnit::Count)])
+        );
         assert_eq!(shared.project.overlay.hidden_types, ["Task"]);
         let ids: Vec<&str> = shared.profiles.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, ["agile-team"]);

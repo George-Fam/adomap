@@ -118,6 +118,7 @@ pub fn apply(
         p.profile_id = shared.project.profile_id.clone();
         if overlay {
             p.overlay = shared.project.overlay.clone();
+            p.team_units = shared.project.team_units.clone();
         }
     }
 }
