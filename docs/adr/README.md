@@ -13,6 +13,7 @@ Short records of architectural decisions that shape adomap. Each ADR records the
 - [0007: Metadata-only diagnose trace](0007-metadata-only-diagnose-trace.md)
 - [0008: Stacked pull requests of reviewable size](0008-stacked-pull-requests-of-reviewable-size.md)
 - [0009: Antigravity writes, Claude reviews](0009-antigravity-writes-claude-reviews.md)
+- [0010: Restricted Kerberos SPN override](0010-kerberos-spn-override.md)
 
 ## How to add an ADR
 
