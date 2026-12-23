@@ -1,7 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { dueCheck } from '../../domain/due';
-import { columnIndex, type MapColumn } from '../../domain/mapModel';
+import { columnIndex, visibleLevels, type MapColumn } from '../../domain/mapModel';
 import {
   calendarDays,
   columnEnd,
@@ -21,6 +21,7 @@ import {
   isDone,
   isInProgress,
   isLate,
+  tally,
   tellsBlocked,
 } from '../../domain/workspace';
 import type { ViewContext } from '../contract';
@@ -32,7 +33,7 @@ export interface AttentionInput {
   items: readonly WorkItem[];
   cards: ReadonlyArray<{ item: WorkItem; column: number; grouped: boolean }>;
   columns: readonly MapColumn[];
-  // The dates of every known sprint by path, also those of other teams, which are no column.
+  // Sprint dates by path, including other teams' sprints that have no map column.
   sprints: ReadonlyMap<string, MapColumn>;
   profile: Profile;
   asOf: string;
@@ -59,7 +60,7 @@ export interface Hit {
   id: number;
   detail: string;
   card: boolean;
-  // What the Attention view sorts a filter by.
+  // Sort key for a single filter in the Attention view.
   amount?: number;
 }
 
@@ -75,7 +76,8 @@ export type RuleKey =
   | 'mismatch'
   | 'lateTarget'
   | 'blockedNoReason'
-  | 'next';
+  | 'next'
+  | 'nearlyDone';
 
 export interface RuleResult {
   key: RuleKey;
@@ -153,8 +155,11 @@ export function ruleDoneLate(inp: AttentionInput): Hit[] {
 }
 
 export function ruleNoEstimate(inp: AttentionInput): Hit[] {
+  const below = childrenIndex(inp.items);
+  const estimatedBelow = (it: WorkItem): boolean =>
+    descendantsIn(it.id, below).some((k) => k.points !== null && k.state_category !== 'removed');
   return inp.cards
-    .filter((c) => !isDone(c.item) && c.item.points === null)
+    .filter((c) => !isDone(c.item) && c.item.points === null && !estimatedBelow(c.item))
     .map((c) => ({ id: c.item.id, detail: 'no points', card: true }));
 }
 
@@ -247,6 +252,58 @@ export function ruleNext(inp: AttentionInput, limit = 10): Hit[] {
     }));
 }
 
+const NEARLY_DONE = 0.8;
+
+export interface Progress {
+  pct: number;
+  left: WorkItem[];
+}
+
+// Matches the Roadmap progress share (points if any, else count). Keeps only leaf open descendants so open intermediate parents are not listed with their children.
+export function progress(it: WorkItem, kids: ReadonlyMap<number, WorkItem[]>): Progress | null {
+  const below = descendantsIn(it.id, kids);
+  const { count, done, points, donePoints } = tally(below);
+  if (count === 0) return null;
+  const open = below.filter((k) => !isDone(k));
+  const around = new Set(open.map((k) => k.parent));
+  const left = open.filter((k) => !around.has(k.id)).sort((a, b) => a.id - b.id);
+  return { pct: points > 0 ? donePoints / points : done / count, left };
+}
+
+// Nearly done checks every visible level above the lowest one, regardless of which level carries points
+// (points can sit on higher levels only).
+function groupTypes(profile: Profile): Set<string> {
+  return new Set(
+    visibleLevels(profile)
+      .slice(0, -1)
+      .flatMap((i) => profile.levels[i]?.types ?? []),
+  );
+}
+
+// Cap at 99% while open work remains so rounding never reports 100% prematurely.
+export function percent({ pct, left }: Progress): number {
+  const rounded = Math.round(pct * 100);
+  return left.length > 0 ? Math.min(99, rounded) : rounded;
+}
+
+export function ruleNearlyDone(inp: AttentionInput): Hit[] {
+  const types = groupTypes(inp.profile);
+  const kids = childrenIndex(inp.items);
+  const points = (p: Progress): number => p.left.reduce((n, k) => n + (k.points ?? 0), 0);
+  return inp.items
+    .flatMap((it) => {
+      if (isDone(it) || !types.has(it.item_type)) return [];
+      const p = progress(it, kids);
+      return p && p.pct >= NEARLY_DONE ? [{ it, p }] : [];
+    })
+    .sort((a, b) => a.p.left.length - b.p.left.length || points(a.p) - points(b.p) || a.it.id - b.it.id)
+    .map(({ it, p }) => ({
+      id: it.id,
+      detail: `${percent(p)}% done, ${plural(p.left.length, 'open item')} left`,
+      card: false,
+    }));
+}
+
 export function runRules(inp: AttentionInput): RuleResult[] {
   const f = inp.profile.fields;
   const dated = inp.columns.some(hasDates);
@@ -268,6 +325,7 @@ export function runRules(inp: AttentionInput): RuleResult[] {
       ruleBlockedNoReason,
     ],
     ['next', "What's next", null, (i) => ruleNext(i)],
+    ['nearlyDone', 'Nearly done', null, ruleNearlyDone],
   ];
   return defs.map(([key, title, off, run]) => ({ key, title, off, hits: off === null ? run(inp) : [] }));
 }

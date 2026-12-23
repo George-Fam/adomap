@@ -10,7 +10,9 @@ import {
   ruleDoneLate,
   ruleLateTarget,
   ruleMismatch,
+  ruleNearlyDone,
   ruleNext,
+  ruleNoEstimate,
   ruleStale,
   undatedItems,
   type AttentionInput,
@@ -33,6 +35,8 @@ function input(items: WorkItem[], over: Partial<AttentionInput> = {}): Attention
   const profile = {
     fields: { changed_date: 'c', closed_date: 'x', points: 'p', target_date: 't', blocked_reason: null },
     blocked_states: [],
+    levels: [],
+    hidden_types: [],
   } as unknown as Profile;
   return {
     items,
@@ -74,6 +78,51 @@ describe('attention rules', () => {
       item(6, { parent: 5 }),
     ];
     expect(ruleMismatch(input(items)).map((h) => h.id)).toEqual([1, 3]);
+  });
+
+  it('missing estimate skips a card whose items below have points', () => {
+    const items = [
+      item(1, { points: null }),
+      item(2, { parent: 1, points: null }),
+      item(3, { parent: 2, points: 0 }),
+      item(4, { points: null }),
+      item(5, { parent: 4, points: 5, state_category: 'removed' }),
+    ];
+    const cards = [1, 4].map((id) => ({ item: items[id - 1] as WorkItem, column: 2, grouped: true }));
+    expect(ruleNoEstimate(input(items, { cards })).map((h) => h.id)).toEqual([4]);
+  });
+
+  it('nearly done takes open groups at 80 percent of points, or of items, least left first', () => {
+    const profile = {
+      levels: [{ types: ['Epic'] }, { types: ['Feature'] }, { types: ['Story'] }],
+      hidden_types: [],
+      fields: {},
+    } as unknown as Profile;
+    const done = (points: number | null): Partial<WorkItem> => ({ points, state_category: 'completed' });
+    const open = (points: number | null): Partial<WorkItem> => ({ points });
+    const feature = (id: number, below: Array<Partial<WorkItem>>, over: Partial<WorkItem> = {}): WorkItem[] => [
+      item(id, { item_type: 'Feature', points: null, ...over }),
+      ...below.map((k, i) => item(id * 10 + i, { parent: id, ...k })),
+    ];
+    const items = [
+      ...feature(1, [done(8), open(1), open(1)]),
+      ...feature(2, [done(8), open(2), done(null)]),
+      ...feature(3, [done(7), open(3)]),
+      ...feature(4, [done(null), done(null), done(null), done(null), open(null)]),
+      ...feature(5, [done(5)], { state_category: 'completed' }),
+      ...feature(6, [done(5)], { parent: 7 }),
+      item(7, { item_type: 'Epic', points: null }),
+      ...feature(8, []),
+    ];
+    expect(ruleNearlyDone(input(items, { profile })).map((h) => [h.id, h.detail])).toEqual([
+      [6, '100% done, 0 open items left'],
+      [4, '80% done, 1 open item left'],
+      [7, '99% done, 1 open item left'],
+      [2, '80% done, 1 open item left'],
+      [1, '80% done, 2 open items left'],
+    ]);
+    const onFeatures = feature(4, [done(null), done(null), done(null), done(null), open(null)], { points: 8 });
+    expect(ruleNearlyDone(input(onFeatures, { profile })).map((h) => h.id)).toEqual([4]);
   });
 
   it('next skips planned cards and orders by rank, priority, id', () => {

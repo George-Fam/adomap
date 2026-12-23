@@ -29,6 +29,7 @@ export interface Row {
 export interface Attention {
   rows: Row[];
   next: Row[];
+  nearlyDone: Row[];
   undated: number;
   held: HeldUp;
   kids: Map<number, WorkItem[]>;
@@ -52,6 +53,7 @@ const REASON_ORDER: readonly ReasonKey[] = [
   'orphan',
   'mismatch',
   'next',
+  'nearlyDone',
 ];
 
 function byImportance(a: Row, b: Row): number {
@@ -69,7 +71,7 @@ export function buildAttention(ctx: AttentionContext): Attention {
     item,
     waiting: waitingOnIt(item.id, ctx.openItemLinks),
     late: null,
-    // Work in progress only, like the Stale check: the order uses no number the row does not show.
+    // In-progress items only, matching the Stale check so sorting never uses a hidden value.
     unchanged: isInProgress(item) ? daysSince(item.changed, ctx.asOf) : null,
     reasons: [],
   });
@@ -79,17 +81,19 @@ export function buildAttention(ctx: AttentionContext): Attention {
     rows.set(item.id, row);
     return row;
   };
-  const next: Row[] = [];
+  // Informational filters, not problems: kept out of rows so they do not enter All or its count.
+  const apart = { next: [] as Row[], nearlyDone: [] as Row[] };
   const off: Attention['off'] = [];
   for (const r of runRules(input)) {
-    // `late` and "Left in" below stand for these two.
+    // Replaced by dueCheck's late and leftIn reasons below.
     if (r.key === 'carryOver' || r.key === 'lateTarget') continue;
     if (r.off !== null) off.push({ key: r.key, title: r.title, needs: r.off });
     for (const hit of r.hits) {
       const item = ctx.byId.get(hit.id);
       if (!item) continue;
-      const row = r.key === 'next' ? rowOf(item) : rowFor(item);
-      if (r.key === 'next') next.push(row);
+      const own = r.key === 'next' || r.key === 'nearlyDone' ? apart[r.key] : null;
+      const row = own ? rowOf(item) : rowFor(item);
+      own?.push(row);
       row.reasons.push({ key: r.key, text: reasonText(r.key, hit.detail), amount: hit.amount ?? 0 });
     }
   }
@@ -108,7 +112,7 @@ export function buildAttention(ctx: AttentionContext): Attention {
   for (const row of rows.values()) row.reasons.sort((a, b) => at(a) - at(b));
   return {
     rows: [...rows.values()].sort(byImportance),
-    next,
+    ...apart,
     undated: undatedItems(input).length,
     held,
     kids: childrenIndex(input.items),

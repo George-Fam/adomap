@@ -23,7 +23,7 @@ export const MINOR = new Set<ReasonKey>(['notStarted', 'doneLate', 'noOwner', 'm
 export const FILTERS: ReadonlyArray<{ key: ReasonKey; label: string; hint: string }> = [
   { key: 'late', label: 'Late', hint: 'Past target date, or no target date and sprint ended' },
   { key: 'stale', label: 'Stale', hint: 'In progress with no change for' },
-  { key: 'noEstimate', label: 'Missing estimate', hint: 'Open cards without points' },
+  { key: 'noEstimate', label: 'Missing estimate', hint: 'Open cards without points on the card or below' },
   { key: 'orphan', label: 'Orphans', hint: 'Cards not under a parent group' },
   { key: 'notStarted', label: 'Not started', hint: 'Cards in the current sprint not started yet' },
   { key: 'doneLate', label: 'Done late', hint: 'Closed after sprint end (last 2 sprints)' },
@@ -39,6 +39,13 @@ export const FILTERS: ReadonlyArray<{ key: ReasonKey; label: string; hint: strin
 export const NEXT = {
   label: "What's next",
   hint: 'Ready cards not in a sprint, in backlog order (not in All)',
+};
+
+export const NEARLY = {
+  label: 'Nearly done',
+  hint: 'Open parent items at least 80% done, fewest items left first (not in All)',
+  nothingLeft: 'Nothing left below',
+  more: (n: number): string => `and ${n} more`,
 };
 
 export const ALL = {
@@ -84,6 +91,8 @@ export const HEADS = {
   owner: 'Owner',
   openFor: 'Open for',
   target: 'Target date',
+  done: 'Done',
+  whatIsLeft: 'What is left',
 };
 
 export const under = (parent: string): string => `under ${parent}`;

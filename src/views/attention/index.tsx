@@ -25,6 +25,7 @@ import {
   FILTERS,
   HELD,
   MINOR,
+  NEARLY,
   NEXT,
   notChecked,
   QUIET,
@@ -94,6 +95,7 @@ export function AttentionView({ ctx, actions, visible, selected, open }: Content
       ...checks.filter((l) => !isQuiet(l)),
       ...(quiet.length > 0 ? [{ key: QUIET_KEY, label: quietLabel(quiet.length), hint: QUIET.hint, rows: [] }] : []),
       { key: 'next', ...NEXT, rows: attention.next.filter(isShown) },
+      { key: 'nearlyDone', label: NEARLY.label, hint: NEARLY.hint, rows: attention.nearlyDone.filter(isShown) },
     ];
     return { lists, quiet, hidden: rows.length < all.length };
   }, [attention, staleDays, shown]);
