@@ -6,7 +6,7 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { buildMap } from '../../domain/mapModel';
 import { primaryOnly } from '../../domain/teams';
 import { workItem } from '../../testing/workItem';
-import { buildLanes, owningTeam } from './lanes';
+import { buildLanes, laneGroups, owningTeam } from './lanes';
 
 vi.stubEnv('TZ', 'UTC');
 
@@ -150,6 +150,29 @@ describe('buildLanes', () => {
     const m = lanesOf(snap, true);
     expect(m.lanes.map((l) => (l.other ? 'Other' : l.team))).toEqual(['A', 'B', 'Other']);
     expect(m.cards.find((c) => c.card.id === 2)?.lane.other).toBe(true);
+  });
+});
+
+describe('laneGroups', () => {
+  it("groups a lane's cards by their row item, ungrouped last, and not when rows and cards are the same level", () => {
+    const snap = snapshot([
+      it_(3, { iteration: 'P\\A1', teams: ['A'] }),
+      it_(1, { item_type: 'Feature' }),
+      it_(4, { item_type: 'Feature' }),
+      it_(2, { parent: 1, iteration: 'P\\A1', teams: ['A'] }),
+      it_(5, { parent: 1, iteration: 'P\\B1', teams: ['B'] }),
+    ]);
+    const model = buildMap(snap, profile, { groupLevel: 0, cardLevel: 1 });
+    const m = buildLanes(snap, model, profile, '2026-01-20T00:00:00Z', false);
+    const inA = laneGroups(
+      m.cards.filter((c) => c.lane.team === 'A'),
+      m.groups ?? [],
+    );
+    expect(inA.map((g) => [g.item?.id ?? null, g.cards.map((c) => c.card.id)])).toEqual([
+      [1, [2]],
+      [null, [3]],
+    ]);
+    expect(lanesOf(snap).groups).toBeNull();
   });
 });
 

@@ -41,7 +41,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { Settings } from '../../api/generated/Settings';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { visibleLevels, type MapModel } from '../../domain/mapModel';
+import { highestLevelWithCards, visibleLevels, type MapModel } from '../../domain/mapModel';
 import { pointedWork } from '../../domain/pace/points';
 import { activeProject } from '../../domain/settings';
 import { hasLanes, primaryOnly } from '../../domain/teams';
@@ -414,7 +414,13 @@ export function Workspace({
               const c = built.ctx;
               if (!c || d.optionValue === undefined) return;
               const g = Number(d.optionValue);
-              const next = c.model.cardLevel >= g ? c.model.cardLevel : (vis.find((i) => i > g) ?? g);
+              // Cards at the row level leave nothing to group, so move Cards to the first lower level with
+              // cards here; pass iterations: [] so unplanned cards count and a planned row does not win.
+              const items = [...(view === 'roadmap' ? built.fullCtx : c).byId.values()];
+              const next =
+                c.model.cardLevel > g
+                  ? c.model.cardLevel
+                  : (highestLevelWithCards({ items, iterations: [] }, profile, g) ?? g);
               setLevels(g, next);
             }}
           >

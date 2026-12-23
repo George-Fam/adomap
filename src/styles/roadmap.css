@@ -28,6 +28,7 @@
   overflow: auto;
   cursor: grab;
   position: relative;
+  scroll-padding-top: var(--rm-top);
 }
 .rm-scroll.rm-panning {
   cursor: grabbing;
@@ -44,14 +45,13 @@
   align-items: stretch;
   border-bottom: 1px solid var(--rm-line);
 }
-.rm-row[hidden],
-.rm-grouprow[hidden] {
+.rm-row[hidden] {
   display: none;
 }
 .rm-headrow {
   position: sticky;
   top: 0;
-  z-index: 4;
+  z-index: 6;
   background: var(--head);
 }
 .rm-headcell {
@@ -82,7 +82,7 @@
 .rm-label {
   position: sticky;
   left: 0;
-  z-index: 3;
+  z-index: 2;
   grid-row: 1;
   grid-column: 1;
   background: var(--rm-surface);
@@ -95,7 +95,6 @@
 .rm-headrow .rm-label {
   background: var(--head);
   font-weight: 600;
-  z-index: 5;
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
@@ -105,29 +104,54 @@
   font-size: var(--fs-caption);
   font-weight: 400;
 }
-.rm-grouprow {
-  background: var(--head);
-  border-bottom: 1px solid var(--rm-line);
-  font-weight: 600;
+.rm-grouped {
+  --rm-group-h: 2rem;
+  scroll-padding-top: calc(var(--rm-top) + var(--rm-group-h));
 }
+/* Keep the band and title in separate sticky boxes so dependency arrows draw
+   above the band and below the title text; one box cannot do both. */
+.rm-groupband,
 .rm-groupin {
   position: sticky;
-  left: 0;
-  z-index: 3;
-  display: flex;
-  align-items: baseline;
-  gap: 0.6rem;
+  top: var(--rm-top);
   box-sizing: border-box;
-  width: max-content;
-  max-width: min(100vw, 36rem);
-  padding: 0.35rem 0.5rem;
-  background: var(--head);
+  height: var(--rm-group-h);
+  background: color-mix(in srgb, var(--fg) 10%, var(--rm-surface));
+  border-bottom: 1px solid var(--rm-line);
 }
-.rm-grouptitle {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.rm-groupband {
+  z-index: 3;
+}
+.rm-groupin {
+  left: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: max-content;
+  min-width: var(--rm-label);
+  max-width: min(100vw, 36rem);
+  margin-top: calc(-1 * var(--rm-group-h));
+  padding: 0 0.5rem;
+}
+.rm-groupin .rm-title {
   min-width: 0;
+  font-weight: 600;
+}
+.rm-groupin span.rm-title {
+  cursor: inherit;
+  text-decoration: none;
+}
+.rm-grouped .rm-card .rm-label,
+.rm-grouped .ln-card .ln-labelcell {
+  padding-left: 1.5rem;
+}
+.ln-scroll {
+  --rm-top: 24px;
+  --rm-label: var(--ln-label);
+}
+.ln-scroll .rm-groupband {
+  z-index: 2;
 }
 .rm-id,
 .rm-groupprogress {
@@ -284,7 +308,7 @@
 .rm-target {
   grid-row: 1;
   position: relative;
-  z-index: 2;
+  z-index: 1;
   pointer-events: auto;
 }
 .rm-target::after {
@@ -305,7 +329,7 @@
 .rm-dep-wrap {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 4;
   pointer-events: none;
 }
 .rm-dep-layer {
