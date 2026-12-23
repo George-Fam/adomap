@@ -5,7 +5,16 @@ import { buildMap, historicalOrder } from '../../domain/mapModel';
 import { isDone, openEdges } from '../../domain/workspace';
 import { profile } from '../../ext/testing';
 import { workItem } from '../../testing/workItem';
-import { focusChain, type ChainFocus, type FocusInput } from './focus';
+import {
+  focusChain,
+  type ChainFocus,
+  type FocusInput,
+  focusWanted,
+  leave,
+  lookAt,
+  startAt,
+  type FocusState,
+} from './focus';
 
 const PROFILE = {
   ...profile(),
@@ -42,6 +51,27 @@ function inputOf(items: WorkItem[], links: Array<[number, number]>, o: Options =
 const focusOf = (...args: Parameters<typeof inputOf>): ChainFocus | null => focusChain(inputOf(...args));
 const ids = (f: ChainFocus | null): number[] => [...(f?.shown ?? [])].sort((a, b) => a - b);
 const items = (...list: number[]): WorkItem[] => list.map((id) => workItem(id));
+
+describe('what Focus goes back to', () => {
+  const undecided: FocusState = { on: null, start: null, look: null };
+
+  it('opens by itself above 40 cards until somebody chooses', () => {
+    expect([focusWanted(undecided, 40), focusWanted(undecided, 41)]).toEqual([false, true]);
+    expect(focusWanted(leave(undecided), 41)).toBe(false);
+    expect(focusWanted(startAt(undecided, 7), 3)).toBe(true);
+  });
+
+  it('leaves the choice and the chain before as they were after a look from the side panel', () => {
+    for (const before of [undecided, { ...undecided, on: false }, { on: true, start: 7, look: null }]) {
+      const look = lookAt(before, { start: 9, doneShown: false, overChain: before.on === true, scale: 0.5 });
+      expect(focusWanted(look, 1)).toBe(true);
+      expect(look.look?.overChain).toBe(before.on === true);
+      expect(leave(startAt(look, 11))).toEqual(before);
+      const again = lookAt(look, { start: 12, doneShown: true, overChain: true, scale: 1 });
+      expect(again.look).toEqual({ start: 12, doneShown: true, overChain: before.on === true, scale: 0.5 });
+    }
+  });
+});
 
 describe('focusChain', () => {
   it('takes everything before and after the card, and folds the rest with its cards and links', () => {
