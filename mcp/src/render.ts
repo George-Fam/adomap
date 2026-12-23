@@ -1,4 +1,4 @@
-// resvg does not evaluate CSS variables, so chart styles are inlined with resolved theme colours before rasterising with resvg-wasm (no native binary).
+// Rasterises the chart SVGs with resvg-wasm (no native binary).
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -6,396 +6,16 @@ import { fileURLToPath } from 'node:url';
 import { initWasm, Resvg } from '@resvg/resvg-wasm';
 import { parseHTML } from 'linkedom';
 import { renderToStaticMarkup } from 'react-dom/server';
-import burndownCss from '../../src/styles/burndown.css?raw';
-import chartCss from '../../src/styles/chart.css?raw';
-import indexCss from '../../src/styles/index.css?raw';
-import sprintCss from '../../src/styles/sprint.css?raw';
-import type { BurndownUnit } from '../../src/domain/pace/unit';
-import type { Overlay } from '../../src/views/sprint/pace/overlays';
-import type { PaceChart, PaceContext } from '../../src/views/sprint/pace/types';
-
-export type Theme = 'light' | 'dark';
+import {
+  chartSvg,
+  FONT,
+  type ChartJob,
+  type Composed,
+  type RenderInto,
+  type Theme,
+} from '../../src/views/shared/chart/still';
 
 export const WIDTH = { default: 900, min: 480, max: 1600 } as const;
-
-const FONT = 'Noto Sans';
-// Must match the root font-size in src/styles/index.css.
-const REM = 14;
-export const PAD = 16;
-
-function declarations(css: string, selector: string): Map<string, string> {
-  const at = css.indexOf(`${selector} {`);
-  const out = new Map<string, string>();
-  if (at < 0) return out;
-  const body = css.slice(css.indexOf('{', at) + 1, css.indexOf('}', at));
-  for (const m of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) out.set(m[1] as string, (m[2] as string).trim());
-  return out;
-}
-
-export function palette(theme: Theme): Map<string, string> {
-  const light = declarations(indexCss, ':root');
-  if (theme === 'light') return light;
-  return new Map([...light, ...declarations(indexCss, ":root[data-theme='dark']")]);
-}
-
-function sizeToken(name: string, fallback: number): number {
-  const v = Number.parseFloat(palette('light').get(name) ?? '');
-  return Number.isFinite(v) ? v : fallback;
-}
-const CAPTION = sizeToken('--fs-caption', 12);
-const RADIUS = sizeToken('--radius', 6);
-
-interface Rule {
-  selector: string;
-  specificity: number;
-  order: number;
-  decls: [string, string][];
-}
-
-function parseRules(css: string, base: number): Rule[] {
-  let text = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  for (let at = text.indexOf('@'); at >= 0; at = text.indexOf('@')) {
-    let i = text.indexOf('{', at);
-    let depth = 0;
-    for (; i < text.length; i++) {
-      if (text[i] === '{') depth++;
-      else if (text[i] === '}' && --depth === 0) break;
-    }
-    text = text.slice(0, at) + text.slice(i + 1);
-  }
-  const rules: Rule[] = [];
-  for (const m of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const decls = (m[2] as string)
-      .split(';')
-      .map((d) => d.split(':'))
-      .filter((d) => d.length >= 2)
-      .map((d): [string, string] => [(d[0] as string).trim(), d.slice(1).join(':').trim()]);
-    for (const raw of (m[1] as string).split(',')) {
-      const selector = raw.trim();
-      if (selector === '' || selector.includes(':')) continue;
-      const classes = (selector.match(/[.[]/g) ?? []).length;
-      const types = (selector.match(/(^|[\s>+~])[a-z]/g) ?? []).length;
-      rules.push({ selector, specificity: classes * 100 + types, order: base + rules.length, decls });
-    }
-  }
-  return rules;
-}
-
-// index.css must come first so component sheets override base chip and theme rules.
-const RULES = [indexCss, chartCss, burndownCss, sprintCss].flatMap((css, i) => parseRules(css, i * 10_000));
-
-// Only SVG properties resvg supports; HTML/interaction properties (cursor, transition, etc.) are dropped.
-const PROPS = new Set([
-  'fill',
-  'fill-opacity',
-  'stroke',
-  'stroke-width',
-  'stroke-dasharray',
-  'stroke-opacity',
-  'stroke-linejoin',
-  'stroke-linecap',
-  'opacity',
-  'font-size',
-  'font-weight',
-  'paint-order',
-  'text-anchor',
-]);
-
-function rgb(hex: string): [number, number, number] | null {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return null;
-  const n = parseInt(m[1] as string, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-const hex2 = (n: number): string => Math.round(n).toString(16).padStart(2, '0');
-
-export function resolve(value: string, pal: ReadonlyMap<string, string>): string {
-  let v = value;
-  // Innermost first: `var(--a, var(--b))` resolves `--b`, then `--a` with it as the fallback.
-  for (let i = 0; i < 5 && v.includes('var('); i++) {
-    v = v.replace(
-      /var\((--[\w-]+)(?:\s*,\s*([^()]*))?\)/g,
-      (_, name: string, fallback?: string) => pal.get(name) ?? fallback?.trim() ?? '#000000',
-    );
-  }
-  v = v.replace(
-    /color-mix\(in srgb,\s*(#[0-9a-f]{6})\s+([\d.]+)%,\s*transparent\)/gi,
-    (all, hex: string, pct: string) => {
-      const c = rgb(hex);
-      return c ? `rgba(${c.join(',')},${Number(pct) / 100})` : all;
-    },
-  );
-  v = v.replace(
-    /color-mix\(in srgb,\s*(#[0-9a-f]{6})\s+([\d.]+)%,\s*(#[0-9a-f]{6})\)/gi,
-    (all, a: string, pct: string, b: string) => {
-      const ca = rgb(a);
-      const cb = rgb(b);
-      const p = Number(pct) / 100;
-      return ca && cb ? `#${ca.map((x, k) => hex2(x * p + (cb[k] as number) * (1 - p))).join('')}` : all;
-    },
-  );
-  return v.replace(/([\d.]+)rem\b/g, (_, n: string) => `${Number(n) * REM}px`);
-}
-
-function styleOf(el: Element): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const part of (el.getAttribute('style') ?? '').split(';')) {
-    const i = part.indexOf(':');
-    if (i > 0) out.set(part.slice(0, i).trim(), part.slice(i + 1).trim());
-  }
-  return out;
-}
-
-function cascade(el: Element, pal: ReadonlyMap<string, string>, props: ReadonlySet<string>): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const p of props) {
-    const a = el.getAttribute(p);
-    if (a !== null) out.set(p, a);
-  }
-  const matched = RULES.filter((r) => el.matches(r.selector)).sort(
-    (a, b) => a.specificity - b.specificity || a.order - b.order,
-  );
-  const vars = new Map(pal);
-  for (const r of matched) {
-    for (const [p, v] of r.decls) {
-      if (props.has(p)) out.set(p, v);
-      else if (p.startsWith('--')) vars.set(p, resolve(v, vars));
-    }
-  }
-  for (const [p, v] of styleOf(el)) if (props.has(p)) out.set(p, v);
-  for (const [p, v] of out) out.set(p, resolve(v, vars));
-  return out;
-}
-
-function inline(svg: Element, pal: ReadonlyMap<string, string>): void {
-  for (const el of [svg, ...svg.querySelectorAll('*')]) {
-    const style = cascade(el, pal, PROPS);
-    for (const p of PROPS) el.removeAttribute(p);
-    for (const a of ['class', 'style', 'tabindex', 'role', 'aria-label', 'aria-roledescription']) el.removeAttribute(a);
-    if (style.size > 0) el.setAttribute('style', [...style].map(([p, v]) => `${p}:${v}`).join(';'));
-  }
-}
-
-export const esc = (s: string): string =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-// Average Latin glyph advance in Noto Sans; linkedom has no text measurement.
-export const textWidth = (text: string, size: number, bold = false): number =>
-  text.length * size * (bold ? 0.57 : 0.55);
-
-function wrap(text: string, size: number, width: number): string[] {
-  const lines: string[] = [];
-  let line = '';
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    const next = line ? `${line} ${word}` : word;
-    if (line && textWidth(next, size) > width) {
-      lines.push(line);
-      line = word;
-    } else line = next;
-  }
-  if (line) lines.push(line);
-  return lines;
-}
-
-interface Paragraph {
-  text: string;
-  pill?: { label: string; color: string; fg: string };
-}
-
-function paragraphs(host: Element, pal: ReadonlyMap<string, string>): { before: Paragraph[]; after: Paragraph[] } {
-  const before: Paragraph[] = [];
-  const after: Paragraph[] = [];
-  let seen = false;
-  for (const el of host.children) {
-    if (el.classList.contains('chart')) seen = true;
-    if (el.tagName !== 'P') continue;
-    const label = el.querySelector('.pace-verdict-label');
-    const para: Paragraph = { text: (el.textContent ?? '').trim() };
-    if (label) {
-      const bg = cascade(label, pal, new Set(['background', 'color']));
-      para.pill = { label: label.textContent ?? '', color: bg.get('background') ?? '', fg: bg.get('color') ?? '' };
-      para.text = para.text.slice(para.pill.label.length).trim();
-    }
-    (seen ? after : before).push(para);
-  }
-  return { before, after };
-}
-
-interface Legend {
-  label: string;
-  color: string;
-  kind: string;
-  row: number;
-  group?: string;
-}
-
-function legendOf(host: Element, pal: ReadonlyMap<string, string>): Legend[] {
-  const rows = [...host.querySelectorAll('.chart-legend-row')];
-  return [...host.querySelectorAll('.chart-legend li')].map((li) => {
-    const sw = li.querySelector('.chart-swatch');
-    const kind = /chart-swatch-(\w+)/.exec(sw?.getAttribute('class') ?? '')?.[1] ?? 'box';
-    const rowEl = li.closest('.chart-legend-row');
-    const head = rowEl?.querySelector('.chart-legend-group');
-    const firstInRow = rowEl?.querySelector('li') === li;
-    return {
-      label: (li.textContent ?? '').trim(),
-      color: resolve(styleOf(sw as Element).get('--c') ?? '', pal),
-      kind,
-      row: rowEl ? rows.indexOf(rowEl) : 0,
-      ...(head && firstInRow ? { group: (head.textContent ?? '').trim() } : {}),
-    };
-  });
-}
-
-function swatch(l: Legend, x: number, y: number): string {
-  if (l.kind === 'line' || l.kind === 'dashed' || l.kind === 'dotted') {
-    const dash = l.kind === 'dashed' ? ' stroke-dasharray="4 3"' : l.kind === 'dotted' ? ' stroke-dasharray="2 2"' : '';
-    return `<line x1="${x}" x2="${x + 15}" y1="${y}" y2="${y}" stroke="${l.color}" stroke-width="2"${dash}/>`;
-  }
-  if (l.kind === 'outline') {
-    return (
-      `<rect x="${x + 0.75}" y="${y - 5.25}" width="10.5" height="10.5" rx="2" fill="${l.color}" fill-opacity="0.25" ` +
-      `stroke="${l.color}" stroke-width="1.5" stroke-dasharray="3 2"/>`
-    );
-  }
-  return `<rect x="${x}" y="${y - 6}" width="12" height="12" rx="2" fill="${l.color}"/>`;
-}
-
-export interface Composed {
-  svg: string;
-  width: number;
-  height: number;
-}
-
-export function svgHeader(
-  title: string,
-  subtitle: string,
-  pal: ReadonlyMap<string, string>,
-): { parts: string[]; y: number; fg: string; muted: string } {
-  const fg = resolve('var(--fg)', pal);
-  const muted = resolve('var(--muted)', pal);
-  let y = PAD + 15;
-  const parts = [`<text x="${PAD}" y="${y}" font-size="15" font-weight="700" fill="${fg}">${esc(title)}</text>`];
-  y += 18;
-  parts.push(`<text x="${PAD}" y="${y}" font-size="11" fill="${muted}">${esc(subtitle)}</text>`);
-  y += 10;
-  return { parts, y, fg, muted };
-}
-
-export function svgDocument(
-  parts: readonly string[],
-  width: number,
-  y: number,
-  pal: ReadonlyMap<string, string>,
-): Composed {
-  const height = Math.ceil(y + PAD);
-  const bg = resolve('var(--surface)', pal);
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" ` +
-    `font-family="${FONT}" font-size="${CAPTION}"><rect width="${width}" height="${height}" fill="${bg}"/>${parts.join('')}</svg>`;
-  return { svg, width, height };
-}
-
-function offsetX(el: Element, svg: Element): number {
-  let x = 0;
-  for (let p = el.parentElement; p && p !== svg; p = p.parentElement) {
-    x += Number(/translate\(\s*([-\d.]+)/.exec(p.getAttribute('transform') ?? '')?.[1] ?? 0);
-  }
-  return x;
-}
-
-// In the browser labels overflow the SVG into container padding; resvg clips them, so we measure overflow to shift the plot.
-function overflow(host: Element): { left: number; right: number } {
-  const svg = host.querySelector('svg.chart-svg');
-  if (!svg) return { left: 0, right: 0 };
-  const width = Number(svg.getAttribute('width') ?? 0);
-  let left = 0;
-  let right = 0;
-  for (const t of svg.querySelectorAll('text')) {
-    const x = offsetX(t, svg) + Number(t.getAttribute('x') ?? 0);
-    const w = textWidth(t.textContent ?? '', CAPTION);
-    const anchor = t.getAttribute('text-anchor') ?? 'start';
-    const x0 = anchor === 'end' ? x - w : anchor === 'middle' ? x - w / 2 : x;
-    left = Math.max(left, -x0);
-    right = Math.max(right, x0 + w - width);
-  }
-  return { left: Math.ceil(left), right: Math.ceil(right) };
-}
-
-function compose(
-  host: Element,
-  title: string,
-  subtitle: string,
-  width: number,
-  shift: number,
-  pal: ReadonlyMap<string, string>,
-): Composed {
-  const inner = width - 2 * PAD;
-  const header = svgHeader(title, subtitle, pal);
-  const { parts, fg, muted } = header;
-  let y = header.y;
-  const { before, after } = paragraphs(host, pal);
-  const para = (p: Paragraph): void => {
-    const size = 12;
-    let indent = 0;
-    if (p.pill) {
-      const w = textWidth(p.pill.label, size, true) + 14;
-      parts.push(`<rect x="${PAD}" y="${y + 4}" width="${w}" height="18" rx="${RADIUS}" fill="${p.pill.color}"/>`);
-      parts.push(
-        `<text x="${PAD + 7}" y="${y + 17}" font-size="${size}" font-weight="700" fill="${p.pill.fg}">${esc(p.pill.label)}</text>`,
-      );
-      indent = w + 6;
-    }
-    wrap(p.text, size, inner - indent).forEach((line, i) => {
-      y += i === 0 ? 17 : 16;
-      parts.push(
-        `<text x="${PAD + (i === 0 ? indent : 0)}" y="${y}" font-size="${size}" fill="${fg}">${esc(line)}</text>`,
-      );
-    });
-    y += 5;
-  };
-  for (const p of before) para(p);
-  const legend = legendOf(host, pal);
-  if (legend.length > 0) {
-    const size = CAPTION;
-    let x = PAD;
-    y += 16;
-    let row = legend[0]?.row ?? 0;
-    for (const l of legend) {
-      if (l.row !== row) {
-        row = l.row;
-        x = PAD;
-        y += 17;
-      }
-      if (l.group) {
-        parts.push(
-          `<text x="${x}" y="${y}" font-size="${size}" font-weight="700" fill="${muted}">${esc(l.group)}</text>`,
-        );
-        x += textWidth(l.group, size, true) + 8;
-      }
-      const w = 18 + textWidth(l.label, size) + 16;
-      if (x > PAD && x + w > width - PAD) {
-        x = PAD;
-        y += 17;
-      }
-      parts.push(swatch(l, x, y - 4));
-      parts.push(`<text x="${x + 18}" y="${y}" font-size="${size}" fill="${muted}">${esc(l.label)}</text>`);
-      x += w;
-    }
-    y += 6;
-  }
-  const plot = host.querySelector('svg.chart-svg');
-  if (plot) {
-    inline(plot, pal);
-    const h = Number(plot.getAttribute('height') ?? 0);
-    const rootStyle = plot.getAttribute('style') ?? '';
-    parts.push(`<g transform="translate(${PAD + shift},${y})" style="${rootStyle}">${plot.innerHTML}</g>`);
-    y += h;
-  }
-  for (const p of after) para(p);
-  return svgDocument(parts, width, y, pal);
-}
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -420,15 +40,6 @@ function init(): Promise<Uint8Array[]> {
   return ready;
 }
 
-export interface ChartJob {
-  chart: PaceChart;
-  ctx: PaceContext;
-  workingOnly: boolean;
-  overlays?: readonly Overlay[];
-  unit?: BurndownUnit;
-  subtitle: string;
-}
-
 export interface SvgJob {
   svg: (width: number, theme: Theme) => Composed;
 }
@@ -441,30 +52,19 @@ export interface Png {
   height: number;
 }
 
-async function drawChart(job: ChartJob, width: number, theme: Theme): Promise<Composed> {
+const render: RenderInto = (chart, className) => {
   const { document } = parseHTML('<!doctype html><html><body></body></html>');
-  const at = await job.chart.image({
-    ...job.ctx,
-    headless: { width: 0, workingOnly: job.workingOnly, overlays: job.overlays, unit: job.unit },
-  });
-  const host = (plot: number): Element => {
-    const el = document.createElement('div');
-    el.setAttribute('class', job.chart.hostClass ?? '');
-    el.innerHTML = renderToStaticMarkup(at(plot));
-    return el;
-  };
-  const full = width - 2 * PAD;
-  let drawn = host(full);
-  const over = overflow(drawn);
-  if (over.left + over.right > 0) drawn = host(full - over.left - over.right);
-  return compose(drawn, job.chart.title, job.subtitle, width, over.left, palette(theme));
-}
+  const el = document.createElement('div');
+  el.setAttribute('class', className);
+  el.innerHTML = renderToStaticMarkup(chart);
+  return el;
+};
 
 let queue: Promise<unknown> = Promise.resolve();
 
 async function toSvgs(jobs: readonly RenderJob[], width: number, theme: Theme): Promise<Composed[]> {
   const out: Composed[] = [];
-  for (const j of jobs) out.push('svg' in j ? j.svg(width, theme) : await drawChart(j, width, theme));
+  for (const j of jobs) out.push('svg' in j ? j.svg(width, theme) : await chartSvg(j, width, theme, render));
   return out;
 }
 

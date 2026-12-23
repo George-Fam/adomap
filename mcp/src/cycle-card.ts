@@ -12,7 +12,17 @@ import {
 } from '../../src/domain/pace/cycleTime';
 import type { PaceInput } from '../../src/domain/pace/input';
 import { plural } from '../../src/domain/pace/stats';
-import { PAD, esc, palette, resolve, svgDocument, svgHeader, textWidth, type Composed, type Theme } from './render';
+import {
+  PAD,
+  esc,
+  palette,
+  resolve,
+  svgDocument,
+  svgHeader,
+  textWidth,
+  type Composed,
+  type Theme,
+} from '../../src/views/shared/chart/still';
 
 const CARD = 12;
 

@@ -2,7 +2,8 @@ import type { PaceContext } from '../../src/views/sprint/pace/types';
 import { NO_HISTORY, levelOptions, parseToolArgs, sourceArgs, type Args, type Tool, type ToolEnv } from './args';
 import type { SnapshotDoc } from './cli';
 import { buildContext } from './context';
-import { renderCharts, WIDTH, type Theme } from './render';
+import type { Theme } from '../../src/views/shared/chart/still';
+import { renderCharts, WIDTH } from './render';
 import {
   exportTable,
   getDependencyChain,

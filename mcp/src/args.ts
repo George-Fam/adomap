@@ -13,7 +13,8 @@ import type { Overlay } from '../../src/views/sprint/pace/overlays';
 import type { PaceChart } from '../../src/views/sprint/pace/types';
 import { ToolError } from './cli';
 import type { Context } from './context';
-import { WIDTH, type Composed, type Theme } from './render';
+import type { Composed, Theme } from '../../src/views/shared/chart/still';
+import { WIDTH } from './render';
 
 export type Args = Record<string, unknown>;
 
