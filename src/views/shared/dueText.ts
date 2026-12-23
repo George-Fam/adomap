@@ -34,10 +34,10 @@ export function targetText(it: WorkItem, sprints: ReadonlyMap<string, MapColumn>
   };
 }
 
-function noNeededBy({ why, sprint }: NoDay, succ: number): string {
-  if (why === 'noDates') return `#${succ} is in ${sprint}, which has no dates`;
-  if (why === 'notLoaded') return `the dates of ${sprint}, the sprint of #${succ}, are not loaded`;
-  return `#${succ} has no sprint`;
+function noNeededBy({ why, sprint }: NoDay, name: string): string {
+  if (why === 'noDates') return `${name} is in ${sprint}, which has no dates`;
+  if (why === 'notLoaded') return `the dates of ${sprint}, the sprint of ${name}, are not loaded`;
+  return `${name} has no sprint`;
 }
 
 const plannedName = ({ succ, planned }: LinkDates): string =>
@@ -45,9 +45,9 @@ const plannedName = ({ succ, planned }: LinkDates): string =>
 
 // Null when the target is not after the needed-by date. That is not said as good news: the item can still be late.
 export function linkText(d: LinkDates, whose: string): string | null {
-  const { neededBy, target, succ } = d;
+  const { neededBy, target } = d;
   if (neededBy.why !== null) {
-    const text = `No date to compare: ${noNeededBy(neededBy, succ)}.`;
+    const text = `No date to compare: ${noNeededBy(neededBy, plannedName(d))}.`;
     // Dates that exist but are not loaded could still show a risk, so nothing is ruled out then.
     return neededBy.why === 'notLoaded' ? text : `${text} This is an order to keep, not a late dependency.`;
   }
