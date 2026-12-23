@@ -228,6 +228,7 @@ export function createProjectMemory(storage: KeyValueStorage | null = defaultSto
 
 // Separate key read and written per call so it never races createProjectMemory.
 export const REDETECT_DISMISSED_KEY = 'adomap.redetectDismissed';
+export const DEFAULT_PROFILE_DISMISSED_KEY = 'adomap.defaultProfileDismissed';
 
 export function createRedetectMemory(
   storage: KeyValueStorage | null = defaultStorage(),

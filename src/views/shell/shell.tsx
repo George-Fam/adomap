@@ -24,9 +24,9 @@ import type { AppSnapshot } from '../../api/generated/AppSnapshot';
 import type { Profile } from '../../api/generated/Profile';
 import type { Theme } from '../../api/generated/Theme';
 import { redetectFields, redetectText } from '../../domain/profileUpgrade';
-import { activeProject } from '../../domain/settings';
+import { activeProject, defaultProfileUse, type DefaultProfileUse } from '../../domain/settings';
 import { credentialsHint } from '../../domain/signIn';
-import { createRedetectMemory } from '../../state/projectPrefs';
+import { createRedetectMemory, DEFAULT_PROFILE_DISMISSED_KEY } from '../../state/projectPrefs';
 import type { AppState, Store } from '../../state/store';
 import type { ProfileOptions } from '../profile/profileView';
 import { ScopeSwitch, type ScopeHandle } from '../projects/scope';
@@ -93,6 +93,13 @@ function hint(e: AppError, mode: HostMode, auth: AuthKind | undefined): string {
   }
 }
 
+// Closing a notice removes the button that has the keyboard focus: move on to what stands below it, the tab in use, or
+// without data to Refresh.
+function focusBelow(): void {
+  const tab = document.querySelector<HTMLElement>('#map-root:not([hidden]) [role="tab"][aria-selected="true"]');
+  (tab ?? document.querySelector<HTMLElement>('.bar-refresh'))?.focus();
+}
+
 function RedetectBanner({ st, options }: { st: AppState; options: ShellOptions }) {
   const { store } = options;
   const redetect = useMemo(() => createRedetectMemory(), []);
@@ -137,6 +144,7 @@ function RedetectBanner({ st, options }: { st: AppState; options: ShellOptions }
             aria-label="Dismiss"
             icon={<DismissRegular />}
             onClick={() => {
+              focusBelow();
               redetect.dismiss(projectId, profile.id);
               setDismissed((n) => n + 1);
             }}
@@ -149,6 +157,57 @@ function RedetectBanner({ st, options }: { st: AppState; options: ShellOptions }
       </MessageBarActions>
     </MessageBar>
   );
+}
+
+function DefaultProfileBanner({
+  use,
+  st,
+  options,
+  onClose,
+}: {
+  use: DefaultProfileUse;
+  st: AppState;
+  options: ShellOptions;
+  onClose: () => void;
+}) {
+  const { store } = options;
+  const afterSave = (): void => {
+    const after = store.get().snapshot;
+    if (after?.profile && after.has_token) void store.refresh();
+  };
+  return (
+    <MessageBar intent="info">
+      <MessageBarBody>
+        {`This project uses the default profile of the collection, "${use.name}". If it does not fit, detect a profile for this project.`}
+      </MessageBarBody>
+      <MessageBarActions
+        containerAction={
+          <Button appearance="transparent" aria-label="Dismiss" icon={<DismissRegular />} onClick={onClose} />
+        }
+      >
+        <Button
+          disabled={st.busy}
+          onClick={() => openProfile(store, { ...profileOptions(options, afterSave), detect: true })}
+        >
+          Detect a profile
+        </Button>
+      </MessageBarActions>
+    </MessageBar>
+  );
+}
+
+// One notice about the profile at a time: both offer the same detection.
+function ProfileBanner({ st, options }: { st: AppState; options: ShellOptions }) {
+  const closed = useMemo(() => createRedetectMemory(undefined, DEFAULT_PROFILE_DISMISSED_KEY), []);
+  const [, setClosed] = useState(0);
+  const use = options.mode === 'extension' ? defaultProfileUse(st.snapshot) : null;
+  if (!use || closed.isDismissed(use.projectId, use.profileId)) return <RedetectBanner st={st} options={options} />;
+  const close = (): void => {
+    focusBelow();
+    closed.dismiss(use.projectId, use.profileId);
+    setClosed((n) => n + 1);
+  };
+  return <DefaultProfileBanner use={use} st={st} options={options} onClose={close} />;
 }
 
 export function Shell() {
@@ -263,6 +322,7 @@ export function Shell() {
             Export report
           </ToolbarButton>
           <ToolbarButton
+            className="bar-refresh"
             appearance="primary"
             icon={st.busy ? <Spinner size="extra-tiny" /> : <ArrowSyncRegular />}
             disabled={!snap?.settings}
@@ -303,7 +363,7 @@ export function Shell() {
       <div className="bar-progress">{st.busy && <ProgressBar thickness="medium" aria-label="Working" />}</div>
       <div className="banners">
         <MessageBarGroup>{bars}</MessageBarGroup>
-        <RedetectBanner st={st} options={options} />
+        <ProfileBanner st={st} options={options} />
       </div>
       {!snap && <Spinner className="empty" size="small" label="Loading…" />}
       <EmptyState className="empty" text={empty} hidden={empty === ''} />

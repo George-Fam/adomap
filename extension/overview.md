@@ -33,7 +33,7 @@ Open any epic or feature in the detail panel and choose **Forecast -> Show forec
 
 ## Dashboard widgets
 
-Add widgets from a project dashboard's widget catalog. Each shows the dashboard's team (or the team picked in its settings) and its current sprint. They read the profile saved in the hub and write nothing. Until a profile is saved, they ask you to set adomap up first. Data under 15 minutes old is reused, and the widgets on a dashboard share one fetch. When a sprint has no history yet, the burndown shows "No history for this sprint yet."
+Add widgets from a project dashboard's widget catalog. Each shows the dashboard's team (or the team picked in its settings) and its current sprint. They read the profile saved in the hub and write nothing. Until a profile is saved, they ask you to set adomap up first. The footer says **default profile** when the project has no profile of its own. Data under 15 minutes old is reused, and the widgets on a dashboard share one fetch. When a sprint has no history yet, the burndown shows "No history for this sprint yet."
 
 ![Dashboard widgets showing Sprint burndown, Sprint summary, and Held up](images/widgets.png)
 
