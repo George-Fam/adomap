@@ -3,7 +3,7 @@ import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { burndownDays, burndownPlan, burndownSeries } from '../pace/burndown';
 import { countsIn, type PaceInput } from '../pace/input';
-import { pointedInput, pointsLevel } from '../pace/points';
+import { countedInput, otherLevel } from '../pace/points';
 import { inUnit, unitOf, type BurndownUnit } from '../pace/unit';
 import { sprintStart, usualFrom, usualPlan, type UsualPace, type UsualStatus } from '../pace/usual';
 
@@ -12,8 +12,11 @@ export const PACE_WORD: Record<UsualPace, string> = { behind: 'Behind', on: 'On 
 export type HistoryLoader = (request: HistoryRequest) => Promise<readonly HistorySnapshot[] | null>;
 
 export type SprintPace =
-  | { kind: 'verdict'; sprint: string; status: UsualStatus; unit: BurndownUnit }
+  | { kind: 'verdict'; sprint: string; status: UsualStatus; unit: BurndownUnit; level: string | null }
   | { kind: 'none'; sprint: string | null; note: string };
+
+type Verdict = Extract<SprintPace, { kind: 'verdict' }>;
+export const paceMeasure = ({ unit, level }: Verdict): string => (level ? `${unit} (${level})` : unit);
 
 export async function sprintPace(
   cards: PaceInput,
@@ -22,14 +25,12 @@ export async function sprintPace(
   workingOnly: boolean,
 ): Promise<SprintPace> {
   const items = [...all];
-  const input = pointedInput(cards, items);
+  const input = countedInput(cards, items);
   const unit = unitOf(input);
   const sprint = input.model.columns[input.sprint]?.name ?? null;
   const none = (note: string): SprintPace => ({ kind: 'none', sprint, note });
   const plan = burndownPlan(input, unit);
   if ('note' in plan) return none(plan.note);
-  const at = pointsLevel(input.profile, input.model, items);
-  if (unit === 'points' && at.kind === 'elsewhere') return none(at.note);
   const sources = usualPlan(input, unit);
   const load = (r: HistoryRequest) =>
     history(r)
@@ -43,5 +44,5 @@ export async function sprintPace(
   const usual = usualFrom(input, sources, past, points, days.only, sprintStart(plan, snaps, input.profile, counts));
   if ('note' in usual) return none(usual.note);
   if (!usual.status) return none('Too early in the sprint to compare.');
-  return { kind: 'verdict', sprint: sprint ?? '', status: usual.status, unit };
+  return { kind: 'verdict', sprint: sprint ?? '', status: usual.status, unit, level: otherLevel(cards) };
 }

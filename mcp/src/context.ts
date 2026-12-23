@@ -19,7 +19,6 @@ import {
 import { linkText, targetText } from '../../src/views/shared/dueText';
 import { isoDay } from '../../src/views/shared/format';
 import { listedBy } from '../../src/domain/teams';
-import { levelUnits } from '../../src/views/rollup/model';
 import type { SnapshotDoc } from './cli';
 
 export interface Context {
@@ -39,7 +38,6 @@ export interface Context {
   asOf: string;
   forecastTeams?: ForecastTeams;
   units: PaceUnits;
-  levelUnits: PaceUnits;
 }
 
 export function buildContext(doc: SnapshotDoc, options: MapOptions = {}): Context {
@@ -70,7 +68,6 @@ export function buildContext(doc: SnapshotDoc, options: MapOptions = {}): Contex
     asOf,
     forecastTeams: forecastTeams(snapshot) ?? undefined,
     units,
-    levelUnits: levelUnits(units, profile, model, byId.values()),
   };
 }
 
@@ -80,6 +77,9 @@ export interface Brief {
   type: string;
   state: string;
 }
+
+// The same shape as the page reads: the level counted, and its name when it is not the level of the cards.
+export const shownOf = (ctx: Context) => ({ units: ctx.units, model: ctx.model, profile: ctx.doc.profile });
 
 export function brief(it: WorkItem): Brief {
   return { id: it.id, title: it.title, type: it.item_type, state: it.state };
