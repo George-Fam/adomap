@@ -56,13 +56,28 @@
   color: var(--s-completed);
 }
 .panel-links .panel-held,
+.panel-links .panel-through,
 .panel-links .panel-satisfied {
   display: block;
   margin: 0 0 0 1.25rem;
   color: var(--behind);
 }
+.panel-links .panel-through,
 .panel-links .panel-satisfied {
   color: var(--muted);
+}
+.panel-links .panel-through .fui-Link {
+  font-size: inherit;
+}
+.panel-links .panel-conflict {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 0 0 0 1.25rem;
+  color: var(--crit);
+}
+.panel-links .panel-conflict.is-soft {
+  color: var(--behind);
 }
 .panel-body .panel-muted {
   display: block;

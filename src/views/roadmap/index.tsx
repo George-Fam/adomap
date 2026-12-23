@@ -17,12 +17,11 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnPlacer, withSpanColumns } from '../../domain/cardSpan';
 import type { MapColumn, MapModel } from '../../domain/mapModel';
 import { findConflicts, type Conflict } from '../../domain/roadmapConflicts';
-import { defaultTeamAxis, type TeamAxis, type TimeOf } from '../../domain/teamAxis';
-import { hasDates } from '../../domain/sprints';
+import { defaultTeamAxis, type TeamAxis } from '../../domain/teamAxis';
 import { childrenIndex, isDone, openEdges, type StatusFilter } from '../../domain/workspace';
 import type { ContentViewProps, GroupKey, MapViewState, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
-import { columnTiming, computeCard, isUndated, plannedIn, type RoadmapCard } from './model';
+import { boardTime, columnTiming, computeCard, isUndated, plannedIn, type RoadmapCard } from './model';
 import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
 import { SATISFIED_NOTE } from '../shared/graph';
 import { attachDeps, ConflictMark, type Deps } from './deps';
@@ -94,16 +93,7 @@ function plan(ctx: ViewContext): Plan {
   const dataById = new Map<number, RoadmapCard>();
   for (const g of model.groups)
     for (const c of g.cells.flat()) dataById.set(c.id, computeCard(c, kids, cols, profile, asOf, placeOf));
-  const isDated = (i: number): boolean => hasDates(cols[i] as MapColumn);
-  // On the default team's axis, another team's sprint can share a column without overlapping in
-  // time: the conflicts are judged by the sprints' dates, as between team lanes.
-  const timeOf: TimeOf =
-    axis?.timeOf ??
-    ((path) => {
-      const at = placeOf(path);
-      if (!at) return undefined;
-      return isDated(at.first) ? { start: at.first, end: at.last + 1 } : null;
-    });
+  const timeOf = boardTime(axis, cols);
   const planned = new Map(
     model.groups.flatMap((g) => g.cells.flat()).map((c) => [c.id, plannedIn(c, kids, timeOf)] as const),
   );
