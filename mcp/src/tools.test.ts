@@ -168,7 +168,7 @@ describe('tools on a synthetic snapshot', () => {
     ]);
   });
 
-  it('get_project_summary: every number covers only the items of the team in scope', async () => {
+  it('get_project_summary and get_rollup: every number covers only the items of the team in scope', async () => {
     const iterations = [{ path: 'P\\S1', name: 'S1', start: '2025-11-03T00:00:00Z', finish: '2025-11-14T00:00:00Z' }];
     const other = { state: 'Blocked', iteration: 'P\\S1', points: 8 };
     const closed = { state_category: 'completed' as const, closed: '2025-11-10T00:00:00Z', points: 1, teams: ['Red'] };
@@ -184,10 +184,10 @@ describe('tools on a synthetic snapshot', () => {
       { predecessor: 4, successor: 3 },
     ];
     const teams = [{ project: 'Demo', team: 'Red', iterations }];
-    const ask = async (team: string, unit: 'points' | 'count' = 'points') => {
+    const ask = async (team: string, unit: 'points' | 'count' = 'points', tool = 'get_project_summary') => {
       const snapshot = { ...doc.snapshot, items, iterations, teams, dependencies };
       return run(
-        'get_project_summary',
+        tool,
         {},
         { ...doc, project: { id: 'p1', name: 'Demo', team, team_units: { Red: unit } }, snapshot },
       );
@@ -212,6 +212,12 @@ describe('tools on a synthetic snapshot', () => {
     });
     expect(await ask('Red', 'count')).toMatchObject({ items: 2, forecast: { unit: 'items', remaining: 1 } });
     expect(await ask('', 'count')).toMatchObject({ items: 5, forecast: { unit: 'items', remaining: 3 } });
+    // Rows of other teams' parents stay; the feature is blocked itself, and only the ungrouped story 3 is Red's.
+    const rollup = (await ask('Red', 'points', 'get_rollup')) as { groups: object[] };
+    expect(rollup.groups).toMatchObject([
+      { group: { id: 1 }, count: 1, done: 1, points: 1, blocked: 0, late: 0, itself_blocked: true },
+      { group: 'Ungrouped', count: 1, points: 2, blocked: 1, late: 1 },
+    ]);
   });
 
   it('export_table: the Table view as CSV, filtered, with the columns the view shows', async () => {
