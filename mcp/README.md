@@ -28,7 +28,7 @@ Every tool accepts optional `project`, `refresh`, `card_level`, and `group_level
 | Tool | What it returns |
 |---|---|
 | `get_project_summary` | Profile, level progress, card totals, ready, blocked, late, cycles, current sprint, and forecast |
-| `get_rollup` | Progress per group (with per-team forecast in whole-project scope), or per direct child of one `id` |
+| `get_rollup` | Progress, blocked, open dependency, and late counts per group (with `itself_*` flags and per-team forecast in whole-project scope), or per direct child of one `id` |
 | `get_waves` | Dependency waves, ready cards, cycles, and optional per-wave limits |
 | `get_blockers` | Blocked items (by state or blocked flag) with open items waiting and open work below, open external dependencies (with late status), and cards waiting on predecessors |
 | `get_attention` | Ranked items to review (without `rules`), undated open item count, and attention rule hits (late, nearly done, stale, carry-over, missing estimate, and others; app snoozes are not applied) |

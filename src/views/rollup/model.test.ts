@@ -59,6 +59,30 @@ describe('summarize span', () => {
   });
 });
 
+describe('summarize own flags', () => {
+  const profile = { blocked_states: ['Blocked'], dependency_types: ['Ext'] } as never;
+  const flags = (self: WorkItem, subtree: WorkItem[]) => {
+    const s = summarize(
+      subtree,
+      subtree,
+      profile,
+      () => false,
+      () => 3,
+      3,
+      self,
+    );
+    return [s.blocked, s.ownBlocked, s.deps, s.ownDep, s.selfCounted];
+  };
+  it('tells a blocked group or open dependency apart from those below it, and keeps the numbers', () => {
+    const group = item(1, { state: 'Blocked', item_type: 'Ext' });
+    const below = [item(2, { state: 'Blocked' }), item(3, { item_type: 'Ext' }), item(4)];
+    expect(flags(group, below)).toEqual([1, true, 1, true, false]);
+    expect(flags(item(5), below)).toEqual([1, false, 1, false, false]);
+    expect(flags(group, [group])).toEqual([1, true, 1, true, true]);
+    expect(flags({ ...group, state_category: 'completed' }, below)).toEqual([1, false, 1, false, false]);
+  });
+});
+
 describe('summarize late', () => {
   const profile = { blocked_states: [], dependency_types: [] } as never;
   const lateIds = new Set([1, 2]);

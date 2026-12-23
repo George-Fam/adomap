@@ -23,7 +23,10 @@ export interface Summary {
   blocked: number;
   deps: number;
   late: number;
+  ownBlocked: boolean;
+  ownDep: boolean;
   ownLate: boolean;
+  selfCounted: boolean;
   lateBelow: number;
   first: number | null;
   last: number | null;
@@ -60,9 +63,26 @@ export function summarize(
       last = last === null ? c : Math.max(last, c);
     }
   }
-  const ownLate = self !== null && isLate(self);
-  const lateBelow = late - Number(ownLate && subtree.includes(self));
-  return { tally: tally(work), blocked, deps, late, ownLate, lateBelow, first, last, unplanned };
+  const open = self !== null && !isDone(self) ? self : null;
+  const ownBlocked = open !== null && isBlocked(open, profile);
+  const ownDep = open !== null && isDependencyItem(open, profile);
+  const ownLate = open !== null && isLate(open);
+  const selfCounted = self !== null && subtree.includes(self);
+  const lateBelow = late - Number(ownLate && selfCounted);
+  return {
+    tally: tally(work),
+    blocked,
+    deps,
+    late,
+    ownBlocked,
+    ownDep,
+    ownLate,
+    selfCounted,
+    lateBelow,
+    first,
+    last,
+    unplanned,
+  };
 }
 
 export interface Forecast {

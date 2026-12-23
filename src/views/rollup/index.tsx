@@ -131,10 +131,25 @@ function Counts({ s }: { s: Summary }) {
 }
 
 function Flags({ s, group = false }: { s: Summary; group?: boolean }) {
+  const apart = group && !s.selfCounted;
   return (
     <div className="ru-flags">
-      {s.blocked > 0 && <Flag text={`${s.blocked} blocked`} kind="blocked" title="Blocked items here or below" />}
-      {s.deps > 0 && <Flag text={`${s.deps} ext dep`} kind="dep" title="Open external dependencies here or below" />}
+      {apart && s.ownBlocked && <Flag text="blocked" kind="blocked" title="This item is blocked" />}
+      {s.blocked > 0 && (
+        <Flag
+          text={`${s.blocked} blocked`}
+          kind="blocked"
+          title={apart ? 'Blocked items below' : 'Blocked items here or below'}
+        />
+      )}
+      {apart && s.ownDep && <Flag text="ext dep" kind="dep" title="This item is an open external dependency" />}
+      {s.deps > 0 && (
+        <Flag
+          text={`${s.deps} ext dep`}
+          kind="dep"
+          title={apart ? 'Open external dependencies below' : 'Open external dependencies here or below'}
+        />
+      )}
       {s.ownLate && (
         <Flag text="late" kind="late" title="This item is late: past target date, or no target date and sprint ended" />
       )}
