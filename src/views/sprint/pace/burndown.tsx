@@ -28,7 +28,7 @@ import {
 import { sprintStart, usualFrom, usualPlan, usualSentence, type Usual } from '../../../domain/pace/usual';
 import type { PaceInput } from '../../../domain/pace/input';
 import { countsIn } from '../../../domain/pace/input';
-import { inUnit, type BurndownUnit } from '../../../domain/pace/unit';
+import { inUnit, noPoints, NO_POINTS_HUB, NO_POINTS_WIDGET, type BurndownUnit } from '../../../domain/pace/unit';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
 import { AxisLeft } from '../../shared/chart/axes';
 import { Chart, type Plot } from '../../shared/chart/frame';
@@ -181,18 +181,22 @@ function Body({ ctx, pre, loaded }: { ctx: PaceContext; pre: Ready; loaded: Load
       </>
     );
   }
+  const onUnit = pre.hasPoints && ctx.prefs && !ctx.headless ? setUnit : null;
+  if (unit === 'points' && noPoints(history.snapshots ?? [], countsIn(input))) {
+    return (
+      <>
+        {line}
+        {onUnit && <UnitControl unit={unit} onChange={onUnit} />}
+        <p className="burndown-state sprint-muted" role="status">
+          {ctx.headless ? NO_POINTS_WIDGET : NO_POINTS_HUB}
+        </p>
+      </>
+    );
+  }
   return (
     <>
       {line}
-      <BurndownChart
-        ctx={ctx}
-        plan={pre.plan}
-        input={input}
-        unit={unit}
-        onUnit={pre.hasPoints && ctx.prefs && !ctx.headless ? setUnit : null}
-        snaps={snaps}
-        past={past}
-      />
+      <BurndownChart ctx={ctx} plan={pre.plan} input={input} unit={unit} onUnit={onUnit} snaps={snaps} past={past} />
     </>
   );
 }

@@ -40,7 +40,7 @@ import {
   usualSentence,
   type Usual,
 } from '../../src/domain/pace/usual';
-import { inUnit } from '../../src/domain/pace/unit';
+import { inUnit, noPoints } from '../../src/domain/pace/unit';
 import { allTeamsVelocity, teamVelocities, velocityData, VELOCITY_SPRINTS } from '../../src/domain/pace/velocity';
 import { burndown } from '../../src/views/sprint/pace/burndown';
 import { criticalPath as criticalPathChart } from '../../src/views/sprint/pace/critical-path';
@@ -66,6 +66,8 @@ import { cycleCardSvg } from './cycle-card';
 const PACE_NOTE =
   'Numbers of the Pace panel of the Sprint view, computed as the app computes them. Reads the history of the ' +
   'project through adomap-cli: past instants from the app cache, the others (always "now") from the server, read-only.';
+
+const NO_POINTS_NOTE = 'No item in this sprint has points. Pass unit "count" for a burndown by item count.';
 
 const WORKING_DAYS_NOTE =
   'Showing working days only has no effect here: there is no team calendar, or no non-working days in this sprint.';
@@ -239,11 +241,15 @@ export const getSprintBurndown = defineTool({
     const last = reached.at(-1);
     const sprint = input.model.columns[input.sprint]?.name ?? '';
     const blocked = last?.remaining?.blocked ?? 0;
+    const notes = [
+      ...(mode === 'working' && !days.only ? [WORKING_DAYS_NOTE] : []),
+      ...(unit === 'points' && noPoints(history.snapshots, counts) ? [NO_POINTS_NOTE] : []),
+    ];
     return {
       sprint: sprintOf(input),
       unit: noun,
       days_mode: days.only ? 'working' : 'all',
-      ...(mode === 'working' && !days.only ? { note: WORKING_DAYS_NOTE } : {}),
+      ...(notes.length > 0 ? { note: notes.join(' ') } : {}),
       team_calendar: input.calendar !== null,
       [`start_${noun}`]: round1(start),
       days: points.map((p) => {
