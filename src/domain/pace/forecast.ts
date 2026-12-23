@@ -17,7 +17,7 @@ import {
 } from './monteCarlo';
 import { MONTHS } from './burndown';
 import { teamInput } from './teamPace';
-import { leftOutText, measured, queueOf, unitOfTeam } from './teamUnit';
+import { assumedText, leftOutText, measured, perItemOf, queueOf, unitOfTeam } from './teamUnit';
 import { unitOf, unitWords, type BurndownUnit } from './unit';
 import { sprintSummaries } from './velocity';
 
@@ -227,9 +227,10 @@ function remainingAt(
   boundaries: Boundary[],
   item?: ItemScope,
   measure?: Measure,
+  lent?: Lent,
 ): Forecast['points'] | null {
   return (
-    remainingBy(input, result, boundaries, item, () => '', measure)?.map(({ b, by }) => ({
+    remainingBy(input, result, boundaries, item, () => '', measure, lent)?.map(({ b, by }) => ({
       b,
       remaining: by.get('') ?? 0,
     })) ?? null
@@ -237,9 +238,18 @@ function remainingAt(
 }
 
 type Measure = BurndownUnit | 'unestimated';
+// The points an item without any counts for, null when it has to stay out.
+type Lent = (id: number) => number | null;
 
-function amountOf(it: HistoryItem, measure: Measure): number | null {
-  if (measure === 'points') return it.points;
+// Items of a team without a pace of its own count as an average finished item of the team that lends the pace.
+function lentTo(input: PaceInput, teams: TeamsPlan | undefined): Lent {
+  const perItem = teams?.parts[0] ? perItemOf(input.units, teams.parts[0].team) : null;
+  const moved = new Set(teams?.moved.map((m) => m.team));
+  return (id) => (perItem !== null && teams && moved.has(teams.ownerBefore(id)) ? perItem : null);
+}
+
+function amountOf(it: HistoryItem, measure: Measure, lent?: Lent): number | null {
+  if (measure === 'points') return it.points || (lent?.(it.id) ?? it.points);
   return measure === 'unestimated' && it.points ? null : 1;
 }
 
@@ -268,6 +278,7 @@ function remainingBy(
   item: ItemScope | undefined,
   key: (id: number) => string,
   measure: Measure = unitOf(input),
+  lent?: Lent,
 ): { b: Boundary; by: Map<string, number> }[] | null {
   const counts = countsIn(input);
   const byInstant = new Map(result.snapshots.map((snap) => [snap.instant, snap]));
@@ -280,7 +291,7 @@ function remainingBy(
     const scope = item ? subtree(snap.items, item.id) : null;
     for (const it of snap.items) {
       if (scope && !scope.has(it.id)) continue;
-      const amount = amountOf(it, measure);
+      const amount = amountOf(it, measure, lent);
       if (amount === null || !counts(it)) continue;
       pointed = true;
       if (it.state_category !== 'completed' && it.state_category !== 'removed') {
@@ -317,7 +328,8 @@ function fromNow(d: Forecast): Forecast | { note: string } {
 export function forecastFrom(input: PaceInput, plan: ForecastPlan, result: HistoryResult): Forecast | { note: string } {
   const only = onlyNow(result, plan.boundaries);
   const unit = drawnUnit(input, plan, result);
-  const points = remainingAt(input, result, only ? [only] : plan.boundaries, undefined, unit);
+  const lent = lentTo(input, plan.teams);
+  const points = remainingAt(input, result, only ? [only] : plan.boundaries, undefined, unit, lent);
   if (!points || (!only && points.length < 2))
     return { note: `No ${unitWords(unitOf(input)).long} in the backlog history.` };
   const d = simulated(input, plan, result, points, unit);
@@ -341,7 +353,7 @@ export function forecastOf(
   }));
   const result: HistoryResult = { snapshots, future: [], warnings: [] };
   const unit = drawnUnit(input, plan, result);
-  const points = remainingAt(input, result, boundaries, undefined, unit);
+  const points = remainingAt(input, result, boundaries, undefined, unit, lentTo(input, plan.teams));
   if (!points) return { note: `No ${unitWords(unit).long} to forecast.` };
   return simulated(input, plan, result, points, unit, undefined, false);
 }
@@ -362,7 +374,6 @@ function simulated(
     points: open('points'),
     items: open('count'),
     unestimated: open('unestimated'),
-    borrowed: 0,
   });
   const sim =
     left > 0
@@ -403,22 +414,27 @@ function teamsSimulated(
 ): Forecast {
   const last = points.at(-1)?.b;
   const lastOnly = last ? [last] : [];
-  const openBy = (measure: Measure, key: (id: number) => string): Map<string, number> =>
-    remainingBy(input, result, lastOnly, item, key, measure)?.[0]?.by ?? new Map<string, number>();
-  const lefts = { points: openBy('points', teams.owner), count: openBy('count', teams.owner) };
-  const before = { points: openBy('points', teams.ownerBefore), count: openBy('count', teams.ownerBefore) };
+  const lent = lentTo(input, teams);
+  const openBy = (measure: Measure, key: (id: number) => string, of?: Lent): Map<string, number> =>
+    remainingBy(input, result, lastOnly, item, key, measure, of)?.[0]?.by ?? new Map<string, number>();
+  // As drawn: with what the borrowed items without points count for.
+  const lefts = { points: openBy('points', teams.owner, lent), count: openBy('count', teams.owner) };
+  const estimated = openBy('points', teams.owner);
+  const before = { points: openBy('points', teams.ownerBefore, lent), count: openBy('count', teams.ownerBefore) };
   const unestimated = openBy('unestimated', teams.owner);
-  const lent = openBy('unestimated', teams.ownerBefore);
+  const bare = openBy('unestimated', teams.ownerBefore);
   const fallback = teams.parts[0]?.team ?? '';
-  const borrowed = teams.moved.reduce((n, m) => n + (lent.get(m.team) ?? 0), 0);
+  const borrowed = teams.moved.reduce((n, m) => n + (bare.get(m.team) ?? 0), 0);
+  const perItem = perItemOf(input.units, fallback);
   const now = last?.at ?? time(input.asOf) ?? 0;
   const all = teams.parts.map((p) => {
     const own = unitOf(p.input);
     const { unit, left, leftOut } = queueOf(own, {
-      points: lefts.points.get(p.team) ?? 0,
+      points: estimated.get(p.team) ?? 0,
       items: lefts.count.get(p.team) ?? 0,
       unestimated: unestimated.get(p.team) ?? 0,
       borrowed: p.team === fallback ? borrowed : 0,
+      perItem,
     });
     const sample = unit === own ? p.sample : sampleOf(p.input, unit);
     const drawn = lefts[chart].get(p.team) ?? 0;
@@ -473,10 +489,15 @@ function teamsSimulated(
         : `${m.team} has too little history (${m.why}). Its open work is ${unitWords(own).amount(before[own].get(m.team) ?? 0)}, measured as ${left} at ${fallback}'s pace.`,
     );
   }
+  if (pace === 'points' && borrowed > 0 && perItem !== null) notes.push(`${assumedText(borrowed, perItem, fallback)}.`);
   for (const p of all) {
     if (p.left > 0 && p.unit !== p.own)
       notes.push(
-        `${p.team} uses points, but this forecast counts its work in items (${unitWords(p.unit).amount(p.left)}), because part of it has no points. Work of teams that use its pace is included.`,
+        `${p.team} uses points, but this forecast counts its work in items (${unitWords(p.unit).amount(p.left)}), because ${
+          (estimated.get(p.team) ?? 0) > 0
+            ? 'it has no finished items with points to go by for the work of other teams'
+            : 'none of it has points'
+        }. Work of teams that use its pace is included.`,
       );
   }
   const leftOut = all.reduce((n, p) => n + p.leftOut, 0);
@@ -539,7 +560,8 @@ export function forecastItem(
 ): Forecast | { note: string } {
   const only = onlyNow(result, plan.boundaries);
   const unit = drawnUnit(input, plan, result, item);
-  const points = remainingAt(input, result, only ? [only] : plan.boundaries, item, unit);
+  const lent = lentTo(input, plan.teams);
+  const points = remainingAt(input, result, only ? [only] : plan.boundaries, item, unit, lent);
   if (!points || (!only && points.length < 2)) {
     const why = unitOf(input) === 'count' ? 'No items to count under' : 'No points under';
     const fix = unitOf(input) === 'count' ? '' : ' Estimate its cards to forecast it.';
