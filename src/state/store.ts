@@ -1,4 +1,4 @@
-import { toAppError, type Client } from '../api/client';
+import { toAppError, type Client, type RefreshOptions } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Detection } from '../api/generated/Detection';
@@ -145,11 +145,11 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     if (snap && !snap.data && state.snapshot === before) set({ snapshot: snap, signIns: state.signIns + 1 });
   }
 
-  async function refresh(codeSignIn = false): Promise<boolean> {
+  async function refresh(how?: RefreshOptions): Promise<boolean> {
     const learn = mayLearn();
     const before = activeProject(state.snapshot?.settings);
     const changesBefore = signInChanges;
-    const r = await run(() => (codeSignIn ? client.refresh({ codeSignIn: true }) : client.refresh()));
+    const r = await run(() => (how ? client.refresh(how) : client.refresh()));
     if (state.error?.code === 'keyring') set({ error: null, keyring: 'unread' });
     const changed = changesBefore !== signInChanges;
     if (learn || changed) await reload();
@@ -195,7 +195,8 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     },
     load,
     refresh: (): Promise<boolean> => refresh(),
-    codeSignIn: (): Promise<boolean> => refresh(true),
+    refreshAsked: (): Promise<boolean> => refresh({ asked: true }),
+    codeSignIn: (): Promise<boolean> => refresh({ codeSignIn: true, asked: true }),
     saveSettings: (form: SettingsForm) => {
       const auth = state.snapshot?.settings?.connection.auth;
       const signIn = form.token.trim() !== '' || (auth !== undefined && auth !== form.settings.connection.auth);

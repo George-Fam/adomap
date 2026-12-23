@@ -22,6 +22,8 @@ pub struct Options {
     pub print_requests: bool,
     pub fixed_dates: bool,
     pub throttle_first: usize,
+    /// Answers 401 to every path that contains this, as for a token without that scope.
+    pub refuse_path: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for Options {
@@ -36,6 +38,7 @@ impl Default for Options {
             print_requests: false,
             fixed_dates: true,
             throttle_first: 0,
+            refuse_path: Arc::default(),
         }
     }
 }

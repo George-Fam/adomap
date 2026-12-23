@@ -170,8 +170,19 @@ describe('store', () => {
     expect(api.refresh).toHaveBeenLastCalledWith();
     expect(s.get().error).toEqual(browser);
     expect(await s.codeSignIn()).toBe(false);
-    expect(api.refresh).toHaveBeenLastCalledWith({ codeSignIn: true });
+    expect(api.refresh).toHaveBeenLastCalledWith({ codeSignIn: true, asked: true });
     expect(s.get().error).toEqual(code);
+  });
+
+  it('tells the host when the person asked for the refresh', async () => {
+    vi.mocked(api.getState).mockResolvedValue(snap());
+    vi.mocked(api.refresh).mockResolvedValue({ data, fetched_at: 1 });
+    const s = createStore(api);
+    await s.load();
+    await s.refreshAsked();
+    expect(api.refresh).toHaveBeenLastCalledWith({ asked: true });
+    await s.refresh();
+    expect(api.refresh).toHaveBeenLastCalledWith();
   });
 
   it('refresh merges data and fetched_at into the snapshot', async () => {

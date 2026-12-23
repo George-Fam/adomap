@@ -1,5 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
-import { toAppError, type Client, type StateOptions } from './client';
+import { toAppError, type Client, type RefreshOptions, type StateOptions } from './client';
 import type { AppSnapshot } from './generated/AppSnapshot';
 import type { Detection } from './generated/Detection';
 import type { HistoryRequest } from './generated/HistoryRequest';
@@ -27,8 +27,7 @@ export const tauriClient: Client = {
     if (unread) onKeyring?.('unread');
     return snapshot;
   },
-  refresh: (options?: { codeSignIn?: boolean }) =>
-    call<Refreshed>('refresh', options?.codeSignIn ? { codeSignIn: true } : undefined),
+  refresh: (options?: RefreshOptions) => call<Refreshed>('refresh', { ...options }),
   history: (request: HistoryRequest) => call<HistoryResult>('history', { request }),
   saveSettings: (form: SettingsForm) => call<AppSnapshot>('save_settings', { form }),
   checkSettings: (form: SettingsForm) => call<null>('save_settings', { form, checkOnly: true }),

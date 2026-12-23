@@ -167,7 +167,7 @@ export function Shell() {
       await store.load(true);
       if (store.get().keyring === 'unread') return;
     }
-    await store.refresh();
+    await store.refreshAsked();
     const e = store.get().error;
     // Entra ID: the banner says how to sign in and offers the browser sign-in; Settings would hide it.
     if (e?.code === 'no_token' && desktop && !signsInWithEntra(store.get().snapshot))
