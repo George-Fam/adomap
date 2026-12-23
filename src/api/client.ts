@@ -15,6 +15,8 @@ import type { Kept } from '../domain/overview/changes';
 export interface ReadMark extends Kept {
   format: 1;
   read_at: string;
+  // Age of the data that was read; older data must not be compared with it.
+  as_of: string;
   // Fingerprint of the rules that decide which items are listed (see `comparable`).
   rules: string;
 }

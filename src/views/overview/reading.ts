@@ -1,0 +1,67 @@
+import type { LoadedMark, MarkStore, ReadMark } from '../../api/client';
+import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
+import { changesBetween, comparable, keptItems, type Kept } from '../../domain/overview/changes';
+import type { ViewContext } from '../contract';
+import { dayMonth, plural } from '../shared/format';
+import { cannotAssess, changeLines, type Line } from './changeLines';
+
+export interface MarkPlace {
+  store: MarkStore;
+  projectId: string;
+  team: string;
+  overlay: ProjectOverlay;
+}
+
+export type Reading =
+  { kind: 'message'; text: string } | { kind: 'changes'; lines: Line[]; notAssessed: string | null; mark: ReadMark };
+
+export const NO_COPY = 'Cannot assess: this browser cannot keep a copy to compare with.';
+export const FIRST_VISIT =
+  'Nothing to compare with yet. Select Mark as read: from then on, this panel shows what changed.';
+const OTHER_RULES =
+  'Cannot assess: the profile or the project filter changed since you last read this. Select Mark as read to start again.';
+const OLDER_DATA = 'Cannot assess: this data is older than what you last read. Select Refresh.';
+
+function keptNow(ctx: ViewContext): Kept {
+  return {
+    items: keptItems(ctx.byId.values(), ctx.isOwn, ctx.profile),
+    sprints: [...ctx.sprints.values()].flatMap(({ path, name, start, finish }) =>
+      path === null ? [] : [{ path, name, start, finish }],
+    ),
+  };
+}
+
+export function newMark(ctx: ViewContext, overlay: ProjectOverlay, now: Date): ReadMark {
+  return {
+    format: 1,
+    read_at: now.toISOString(),
+    as_of: ctx.asOf,
+    rules: comparable(ctx.profile, overlay),
+    ...keptNow(ctx),
+  };
+}
+
+export function readingOf(ctx: ViewContext, overlay: ProjectOverlay, loaded: LoadedMark): Reading {
+  if (!loaded.canKeep) return { kind: 'message', text: NO_COPY };
+  const { mark } = loaded;
+  if (mark === null) return { kind: 'message', text: FIRST_VISIT };
+  if (mark.rules !== comparable(ctx.profile, overlay)) return { kind: 'message', text: OTHER_RULES };
+  if (Date.parse(ctx.asOf) < Date.parse(mark.as_of)) return { kind: 'message', text: OLDER_DATA };
+  const lines = changeLines(changesBetween(mark, keptNow(ctx)), ctx);
+  return { kind: 'changes', lines, notAssessed: cannotAssess(ctx), mark };
+}
+
+// Read aloud once after a new reading or new data; the list itself is not.
+export function spokenText(r: Reading, now: Date): string {
+  if (r.kind === 'message') return r.text;
+  const n = r.lines.reduce((sum, l) => sum + l.count, 0);
+  return `${n === 0 ? 'No item changed' : plural(n, 'change')} ${sinceText(r.mark.read_at, now)}.`;
+}
+
+const two = (n: number): string => String(n).padStart(2, '0');
+
+export function sinceText(iso: string, now: Date): string {
+  const d = new Date(iso);
+  const year = d.getFullYear() === now.getFullYear() ? '' : ` ${d.getFullYear()}`;
+  return `since ${dayMonth(d)}${year}, ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
