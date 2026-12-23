@@ -148,6 +148,7 @@ export function createStore(client: Client, options: StoreOptions = {}) {
   }
 
   return {
+    marks: client.marks,
     get: (): AppState => state,
     subscribe(l: Listener): () => void {
       listeners.add(l);

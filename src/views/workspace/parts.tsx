@@ -16,6 +16,7 @@ import '../../styles/waves.css';
 import { DIALOG_PARTS } from '../app/openDialogs';
 import { createPart, type Part } from '../app/part';
 import type { ContentViewProps, MapViewState } from '../contract';
+import type { MarkPlace } from '../overview/reading';
 
 export interface ViewInput {
   props: ContentViewProps;
@@ -29,6 +30,7 @@ export interface ViewInput {
   recall: () => ProjectMemory;
   // Same text for data about the same project, team, filter and profile; a refresh does not change it.
   subject: string;
+  marks: MarkPlace | undefined;
   focusCard: Ref<(id: number) => void>;
 }
 
@@ -37,7 +39,7 @@ type DrawView = (input: ViewInput) => ReactNode;
 export const VIEW_PARTS: Record<ViewMode, Part<DrawView>> = {
   overview: createPart(async () => {
     const { OverviewView } = await import('../overview');
-    return ({ props, team, subject, openView, recall }) => {
+    return ({ props, team, subject, openView, recall, marks }) => {
       const { pace, snoozes } = recall();
       return (
         <OverviewView
@@ -47,6 +49,7 @@ export const VIEW_PARTS: Record<ViewMode, Part<DrawView>> = {
           workingOnly={pace?.workingOnly ?? false}
           snoozes={snoozes}
           subject={subject}
+          marks={marks}
         />
       );
     };

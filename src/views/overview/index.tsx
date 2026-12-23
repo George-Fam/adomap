@@ -21,7 +21,9 @@ import { plural } from '../shared/format';
 import { TeamNote } from '../shared/ui';
 import { DEFAULT_STALE_DAYS } from '../attention/model';
 import type { Snoozes } from '../attention/snooze';
+import { ChangesPanel } from './changesPanel';
 import { DecisionsPanel } from './decisionsPanel';
+import type { MarkPlace } from './reading';
 import { overviewSignals, type Signal, type Worst } from './model';
 
 export interface OverviewOptions {
@@ -190,11 +192,21 @@ function PaceCard({ ctx, actions, options }: { ctx: ViewContext; actions: ViewAc
   );
 }
 
-type OverviewProps = ContentViewProps & OverviewOptions & { team: string | null; snoozes?: Snoozes; subject: string };
+type OverviewProps = ContentViewProps &
+  OverviewOptions & { team: string | null; snoozes?: Snoozes; subject: string; marks?: MarkPlace };
 
 const NO_SNOOZES: Snoozes = {};
 
-export function OverviewView({ ctx, actions, team, open: openView, workingOnly, snoozes, subject }: OverviewProps) {
+export function OverviewView({
+  ctx,
+  actions,
+  team,
+  open: openView,
+  workingOnly,
+  snoozes,
+  subject,
+  marks,
+}: OverviewProps) {
   // Read once: snoozes change in Attention only, and leaving that view mounts this one again.
   const [asleep] = useState(snoozes ?? NO_SNOOZES);
   const options: OverviewOptions = { open: openView, workingOnly };
@@ -214,6 +226,7 @@ export function OverviewView({ ctx, actions, team, open: openView, workingOnly, 
     <div className="ov">
       <TeamNote team={team} />
       <div className="ov-panels">
+        {marks && <ChangesPanel subject={subject} ctx={ctx} place={marks} select={actions.select} />}
         <DecisionsPanel
           subject={subject}
           ctx={ctx}
