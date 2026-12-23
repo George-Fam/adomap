@@ -11,7 +11,7 @@ import {
   type FlowPoint,
 } from '../../../domain/pace/cumulativeFlow';
 import { countsIn } from '../../../domain/pace/input';
-import { noPoints, NO_POINTS_FLOW } from '../../../domain/pace/unit';
+import { inUnit, noPoints, NO_POINTS_FLOW, unitOf, unitWords } from '../../../domain/pace/unit';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
 import { AxisLeft } from '../../shared/chart/axes';
 import { Chart, type Plot } from '../../shared/chart/frame';
@@ -35,7 +35,8 @@ type Plan = Extract<ReturnType<typeof burndownPlan>, { bounds: unknown }>;
 const Note = ({ text }: { text: string }) => <p className="sprint-muted pace-note">{text}</p>;
 
 function precheck(ctx: PaceContext): { note: string } | { plan: Plan } {
-  const plan = burndownPlan(pointsInput(ctx));
+  const input = pointsInput(ctx);
+  const plan = burndownPlan(input, unitOf(input));
   if ('note' in plan) return { note: plan.note.replace('burndown', 'cumulative flow') };
   const at = pointsAt(ctx);
   return at.kind === 'here' ? { plan } : { note: at.note };
@@ -79,14 +80,17 @@ function Live({ ctx, plan }: { ctx: PaceContext; plan: Plan }) {
 }
 
 function Body({ ctx, plan, history }: { ctx: PaceContext; plan: Plan; history: SprintHistory }) {
+  const input = useMemo(() => pointsInput(ctx), [ctx]);
+  const unit = unitOf(input);
+  const snaps = useMemo(() => history.snapshots && inUnit(history.snapshots, unit), [history, unit]);
   return (
     <>
       <HistoryLine history={history} />
-      {history.snapshots &&
-        (noPoints(history.snapshots, countsIn(pointsInput(ctx))) ? (
+      {snaps &&
+        (noPoints(snaps, countsIn(input)) ? (
           <Note text={NO_POINTS_FLOW} />
         ) : (
-          <Flow ctx={ctx} plan={plan} snaps={history.snapshots} />
+          <Flow ctx={ctx} plan={plan} snaps={snaps} />
         ))}
     </>
   );
@@ -96,12 +100,13 @@ function Flow({ ctx, plan, snaps }: { ctx: PaceContext; plan: Plan; snaps: reado
   const { calendar } = ctx.view;
   const only = useWorkingOnly(ctx);
   const m = useMemo(() => flowModel(ctx, plan, snaps, only), [ctx, plan, snaps, only]);
+  const { Long } = m.words;
   const { view, points, last, shaded, running, layers, top } = m;
   const draw = useCallback((plot: Plot) => <FlowMarks m={m} plot={plot} />, [m]);
   const split = layers.map((c) => LAYERS[c].label.toLowerCase()).join(', ');
   const summary = view.only
-    ? `Points in the sprint by state category (${split}), stacked, at the start of the sprint's first working day and at the end of each of its ${last} working days.`
-    : `Points in the sprint by state category (${split}), stacked, at its start and at the end of each of its ${last} days${shaded ? '; non-working days are shaded' : ''}.`;
+    ? `${Long} in the sprint by state category (${split}), stacked, at the start of the sprint's first working day and at the end of each of its ${last} working days.`
+    : `${Long} in the sprint by state category (${split}), stacked, at its start and at the end of each of its ${last} days${shaded ? '; non-working days are shaded' : ''}.`;
   return (
     <Chart
       width={ctx.headless?.width}
@@ -116,7 +121,7 @@ function Flow({ ctx, plan, snaps }: { ctx: PaceContext; plan: Plan; snaps: reado
       ]}
       controls={<DaysControls ctx={ctx} calendar={calendar} switchable={view.switchable} only={view.only} />}
       table={{
-        caption: view.only ? 'Points per state category and working day' : 'Points per state category and day',
+        caption: `${Long} per state category and ${view.only ? 'working day' : 'day'}`,
         columns: ['Day', ...top.map((c) => LAYERS[c].label), 'Total'],
         rows: points.map((p) =>
           p.flow
@@ -131,7 +136,6 @@ function Flow({ ctx, plan, snaps }: { ctx: PaceContext; plan: Plan; snaps: reado
 }
 
 const fmt = formatNumber;
-const pts = (n: number): string => `${fmt(n)} pts`;
 
 function rowLabel(p: FlowPoint): string {
   const base = p.off ? `${p.label} (non-working)` : p.folded > 0 ? `${p.label} (+${p.folded} non-working)` : p.label;
@@ -146,6 +150,7 @@ function flowModel(ctx: PaceContext, plan: Plan, snaps: readonly HistorySnapshot
   // Bottom to top; a category nothing was ever in (no "resolved" state in the process) is left out.
   const layers = FLOW_CATEGORIES.filter((c) => reached.some((p) => (p.flow?.[c] ?? 0) > 0));
   return {
+    words: unitWords(unitOf(ctx)),
     view,
     points,
     last: points.length - 1,
@@ -160,6 +165,7 @@ function flowModel(ctx: PaceContext, plan: Plan, snaps: readonly HistorySnapshot
 
 function FlowMarks({ m, plot }: { m: ReturnType<typeof flowModel>; plot: Plot }) {
   const { points, last, shaded, reached, layers, top, peak } = m;
+  const { short, long, amount } = m.words;
   const { width, height, tip } = plot;
   const y = linearScale(peak, height);
   const x = scaleLinear().domain([0, last]).range([0, width]);
@@ -199,7 +205,7 @@ function FlowMarks({ m, plot }: { m: ReturnType<typeof flowModel>; plot: Plot })
         points.map((p) =>
           p.off ? <rect key={p.x} className="burndown-off" x={x(p.x - 1)} y={0} width={step} height={height} /> : null,
         )}
-      <AxisLeft scale={y} width={width} unit="pts" />
+      <AxisLeft scale={y} width={width} unit={short} />
       <DayAxis x={x} full={height} points={points} step={step} />
       <StackedArea xs={xs} series={series} y={y} />
       {edges}
@@ -222,12 +228,12 @@ function FlowMarks({ m, plot }: { m: ReturnType<typeof flowModel>; plot: Plot })
               {
                 title: p.title,
                 rows: [
-                  ...top.map((c) => ({ label: LAYERS[c].label, value: pts(f[c]), color: LAYERS[c].color })),
-                  { label: 'Total', value: pts(flowTotal(f)) },
+                  ...top.map((c) => ({ label: LAYERS[c].label, value: amount(f[c]), color: LAYERS[c].color })),
+                  { label: 'Total', value: amount(flowTotal(f)) },
                 ],
               },
               {
-                label: `${p.title}: ${layers.map((c) => `${fmt(f[c])} ${LAYERS[c].label.toLowerCase()}`).join(', ')} points, ${fmt(flowTotal(f))} total.`,
+                label: `${p.title}: ${layers.map((c) => `${fmt(f[c])} ${LAYERS[c].label.toLowerCase()}`).join(', ')} ${long}, ${fmt(flowTotal(f))} total.`,
               },
             )}
           />

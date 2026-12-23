@@ -54,7 +54,7 @@ export async function itemForecast(
 ): Promise<Forecast | { note: string }> {
   const input = forecastInput(ctx);
   const plan = forecastPlan(input);
-  const why = forecastPrecheck(input, plan);
+  const why = forecastPrecheck(plan);
   if (why) return { note: why };
   const result = await historyOf(ctx, actions)({ instants: plan.boundaries.map((b) => b.instant), iteration: null });
   if (isAppError(result)) return { note: `Could not load the backlog history: ${result.message}` };

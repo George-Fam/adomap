@@ -16,6 +16,7 @@ import {
 } from '../../../domain/pace/forecast';
 import type { PaceInput } from '../../../domain/pace/input';
 import type { FutureSprint } from '../../../domain/pace/monteCarlo';
+import { unitWords } from '../../../domain/pace/unit';
 import { formatNumber, linearScale, timeScale } from '../../shared/chart/layout';
 import { AxisBottom, AxisLeft } from '../../shared/chart/axes';
 import { Chart, type Plot } from '../../shared/chart/frame';
@@ -38,7 +39,7 @@ type Loaded = { note: string } | { d: Drawn };
 function precheck(ctx: PaceContext): { note: string } | { input: PaceInput; plan: Plan } {
   const input = pointsInput(ctx);
   const plan = forecastPlan(input);
-  const why = forecastPrecheck(input, plan);
+  const why = forecastPrecheck(plan);
   if (why) return { note: why };
   const at = pointsAt(ctx);
   return at.kind === 'here' ? { input, plan } : { note: at.note };
@@ -94,6 +95,7 @@ function Shown({ ctx, loaded }: { ctx: PaceContext; loaded: Loaded }) {
 
 function Drawing({ ctx, d }: { ctx: PaceContext; d: Drawn }) {
   const { points, sim, future } = d;
+  const { short, long } = unitWords(d.unit);
   const { now } = forecastNow(d);
   const sprintAt = (k: number): FutureSprint | undefined => future[k - 1];
   const endOf = (k: number): number => forecastEnd(d, k);
@@ -124,7 +126,7 @@ function Drawing({ ctx, d }: { ctx: PaceContext; d: Drawn }) {
         width={ctx.headless?.width}
         exportProject={ctx.view.projectName}
         summary={
-          `Remaining points of ${d.item ? d.item.label : d.filtered ? 'the backlog with the current filters' : 'the whole backlog'} ${points.length > 1 ? `at the start of each of the last ${points.length - 1} sprints${sprintsOf} and now` : 'now'}` +
+          `Remaining ${long} of ${d.item ? d.item.label : d.filtered ? 'the backlog with the current filters' : 'the whole backlog'} ${points.length > 1 ? `at the start of each of the last ${points.length - 1} sprints${sprintsOf} and now` : 'now'}` +
           (sim ? `, then the forecast: ${sentence}` : `. ${sentence}`)
         }
         height={260}
@@ -149,9 +151,9 @@ function Drawing({ ctx, d }: { ctx: PaceContext; d: Drawn }) {
         ]}
         table={{
           caption: sim
-            ? `Remaining points, then the forecast: the median and the 15% to 85% range of ${sim.runs.toLocaleString('en')} runs over ${sim.sample} sprint velocities`
-            : 'Remaining points',
-          columns: ['When', 'Date', 'Remaining pts', 'Likely range pts', 'Runs done'],
+            ? `Remaining ${long}, then the forecast: the median and the 15% to 85% range of ${sim.runs.toLocaleString('en')} runs over ${sim.sample} sprint velocities`
+            : `Remaining ${long}`,
+          columns: ['When', 'Date', `Remaining ${short}`, `Likely range ${short}`, 'Runs done'],
           rows: [...historyRows, ...forecastRows],
         }}
       >
@@ -166,12 +168,13 @@ function Drawing({ ctx, d }: { ctx: PaceContext; d: Drawn }) {
 }
 
 const fmt = formatNumber;
-// Forecast values in whole points: the simulation's decimals are not information.
+// Simulation decimals add no useful detail, so show whole numbers.
 const pts = (n: number): string => String(Math.round(n));
 
 function ForecastMarks({ ctx, d, plot }: { ctx: PaceContext; d: Drawn; plot: Plot }) {
   const { points, sim, future } = d;
   const { width, height, tip } = plot;
+  const { short, amount, spoken } = unitWords(d.unit);
   const { now, left } = forecastNow(d);
   const horizon = sim ? sim.bands.length - 1 : 0;
   const sprintAt = (k: number): FutureSprint | undefined => future[k - 1];
@@ -179,10 +182,10 @@ function ForecastMarks({ ctx, d, plot }: { ctx: PaceContext; d: Drawn; plot: Plo
   const outcome = (k: number | null): string => forecastOutcome(d, k);
   const tipOf = (p: Drawn['points'][number], i: number): Tip => {
     const prev = points[i - 1];
-    const rows: Tip['rows'][number][] = [{ label: 'Remaining', value: `${fmt(p.remaining)} pts`, color: REMAINING }];
+    const rows: Tip['rows'][number][] = [{ label: 'Remaining', value: amount(p.remaining), color: REMAINING }];
     if (prev) {
       const delta = p.remaining - prev.remaining;
-      rows.push({ label: `Change since ${day(prev.b.at, now)}`, value: `${delta > 0 ? '+' : ''}${fmt(delta)} pts` });
+      rows.push({ label: `Change since ${day(prev.b.at, now)}`, value: `${delta > 0 ? '+' : ''}${amount(delta)}` });
     }
     return { title: `${p.b.label}, ${day(p.b.at, now)}`, rows };
   };
@@ -192,8 +195,8 @@ function ForecastMarks({ ctx, d, plot }: { ctx: PaceContext; d: Drawn; plot: Plo
     return {
       title: `End of ${f?.name ?? ''}, ${day(lastDay(endOf(k)), now)}${f?.extrapolated ? ' (extrapolated)' : ''}`,
       rows: [
-        { label: 'Remaining, median', value: `${pts(b?.mid ?? 0)} pts`, color: FORECAST },
-        { label: 'Likely range', value: `${pts(b?.low ?? 0)} to ${pts(b?.high ?? 0)} pts` },
+        { label: 'Remaining, median', value: `${pts(b?.mid ?? 0)} ${short}`, color: FORECAST },
+        { label: 'Likely range', value: `${pts(b?.low ?? 0)} to ${pts(b?.high ?? 0)} ${short}` },
         { label: 'Runs done by then', value: `${Math.round((sim?.doneBy[k] ?? 0) * 100)}%` },
       ],
     };
@@ -210,7 +213,7 @@ function ForecastMarks({ ctx, d, plot }: { ctx: PaceContext; d: Drawn; plot: Plo
   const forward = sim !== null && left > 0;
   return (
     <>
-      <AxisLeft scale={y} width={width} unit="pts" />
+      <AxisLeft scale={y} width={width} unit={short} />
       <AxisBottom scale={x} height={height} />
       <Area points={xy.map((p) => ({ x: p.x, y0: y(0), y1: p.y }))} color={REMAINING} />
       <Line points={xy} color={REMAINING} />
@@ -266,7 +269,7 @@ function ForecastMarks({ ctx, d, plot }: { ctx: PaceContext; d: Drawn; plot: Plo
                 ? {}
                 : {
                     onActivate: () => ctx.selectSprint(sprint),
-                    label: `${p.b.label}: ${fmt(p.remaining)} points remaining. Open this sprint.`,
+                    label: `${p.b.label}: ${spoken(p.remaining)} remaining. Open this sprint.`,
                   },
             )}
             at={at}
