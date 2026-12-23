@@ -36,6 +36,12 @@ case "$target" in
   *windows*)
     build "$target"
     cp "target/$target/release/adomap-cli.exe" "$out/adomap-cli-$target.exe"
+    # The import table stores DLL names as plain ASCII, so grep catches dynamic VC++ runtime links
+    # in this staged binary (used in both the installer and the portable zip).
+    if LC_ALL=C grep -aqiE '(vcruntime|msvcp|concrt|vccorlib)[0-9]+[a-z0-9_]*\.dll' "$out/adomap-cli-$target.exe"; then
+      echo "::error::adomap-cli-$target.exe links the Visual C++ runtime dynamically; keep static linking enabled in crates/adomap-cli/build.rs."
+      exit 1
+    fi
     ;;
   *)
     build "$target"
