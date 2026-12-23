@@ -3,7 +3,7 @@ import type { AppError } from '../../api/generated/AppError';
 import type { HistoryRequest } from '../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../api/generated/HistoryResult';
 import { shareHistory as sharedHistory } from '../../domain/pace/share';
-import { createExtClient } from '../extClient';
+import { createExtClient, type FieldLookup } from '../extClient';
 import { redact } from '../safety';
 import {
   failureText,
@@ -26,6 +26,7 @@ export function bootWidget(opts: WidgetBootOptions, kind: WidgetKind): IConfigur
   const { sdk, root } = opts;
   const now = opts.client?.now ?? Date.now;
   const lock = opts.lock ?? createSharedLock();
+  const fieldLookup: FieldLookup = { names: null, failed: false };
   let generation = 0;
   let stage: WidgetStage | null = null;
 
@@ -52,6 +53,7 @@ export function bootWidget(opts: WidgetBootOptions, kind: WidgetKind): IConfigur
       host: ready.host,
       ...opts.client,
       readOnly: true,
+      fieldLookup,
       team,
       themeStorage: null,
     });

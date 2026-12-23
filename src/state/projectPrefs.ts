@@ -190,14 +190,17 @@ export function createProjectMemory(storage: KeyValueStorage | null = defaultSto
 // Separate key read and written per call so it never races createProjectMemory.
 export const REDETECT_DISMISSED_KEY = 'adomap.redetectDismissed';
 
-export function createRedetectMemory(storage: KeyValueStorage | null = defaultStorage()) {
+export function createRedetectMemory(
+  storage: KeyValueStorage | null = defaultStorage(),
+  storageKey = REDETECT_DISMISSED_KEY,
+) {
   // Fallback when storage is unavailable.
   let session: Record<string, string[]> = {};
 
   function read(): Record<string, string[]> {
     let raw: Record<string, unknown> = {};
     try {
-      raw = obj(parse(storage?.getItem(REDETECT_DISMISSED_KEY) ?? null)) ?? {};
+      raw = obj(parse(storage?.getItem(storageKey) ?? null)) ?? {};
     } catch {
       /* storage unavailable: this session's choices only */
     }
@@ -222,7 +225,7 @@ export function createRedetectMemory(storage: KeyValueStorage | null = defaultSt
       if (ids.includes(profileId)) return;
       session = { ...all, [projectId]: [...ids, profileId] };
       try {
-        storage?.setItem(REDETECT_DISMISSED_KEY, JSON.stringify(session));
+        storage?.setItem(storageKey, JSON.stringify(session));
       } catch {
         /* storage unavailable: dismissed for this session only */
       }
