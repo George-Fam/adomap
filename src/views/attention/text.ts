@@ -1,3 +1,5 @@
+import type { WorkItem } from '../../api/generated/WorkItem';
+import type { SnoozeKind } from '../../state/projectPrefs';
 import type { BlockedRow } from '../blockers/model';
 import { plural } from '../shared/format';
 import type { ReasonKey } from './rank';
@@ -46,6 +48,35 @@ export const NEARLY = {
   hint: 'Open parent items at least 80% done, fewest items left first (not in All)',
   nothingLeft: 'Nothing left below',
   more: (n: number): string => `and ${n} more`,
+};
+
+export const SNOOZED = {
+  label: 'Snoozed',
+  hint: 'Hidden from other filters, soonest back first',
+};
+
+export const SNOOZE = {
+  action: 'Snooze',
+  actionFor: (it: Pick<WorkItem, 'id' | 'title'>): string => `Snooze #${it.id} ${it.title}`,
+  kinds: {
+    sprint: 'Until next sprint',
+    sprintEnd: 'Until this sprint ends',
+    change: 'Until it changes',
+    weeks: 'For 2 weeks',
+  } satisfies Record<SnoozeKind, string>,
+  cannot: {
+    sprint: 'no sprint dates',
+    sprintEnd: 'no sprint dates',
+    change: 'no changed date',
+    weeks: 'no date',
+  } satisfies Record<SnoozeKind, string>,
+  whyBefore: 'Why it was here',
+  noReason: 'No longer needs attention',
+  here: (n: number): string => `Show ${plural(n, 'snoozed item')}`,
+  back: 'Comes back',
+  onChange: 'When it changes',
+  bringBack: 'Bring back now',
+  bringBackFor: (it: Pick<WorkItem, 'id' | 'title'>): string => `Bring back #${it.id} ${it.title} now`,
 };
 
 export const ALL = {
@@ -105,7 +136,8 @@ export const STALE_AFTER = 'Stale after';
 export const EMPTY = {
   all: 'Nothing needs attention right now.',
   other: 'Nothing here.',
-} as Record<string, string> & { other: string };
+  asleep: 'All items here are snoozed. Open Snoozed to see them.',
+} as Record<string, string> & { other: string; asleep: string };
 
 export function undatedNote(n: number): string {
   return `${plural(n, 'open item has', 'open items have')} no target date and no sprint with dates; lateness is unknown.`;

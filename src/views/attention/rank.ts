@@ -34,6 +34,7 @@ export interface Attention {
   held: HeldUp;
   kids: Map<number, WorkItem[]>;
   sprints: ReadonlyMap<string, MapColumn>;
+  rowOf: (item: WorkItem) => Row;
   off: Array<{ key: RuleKey; title: string; needs: string }>;
 }
 
@@ -117,6 +118,7 @@ export function buildAttention(ctx: AttentionContext): Attention {
     held,
     kids: childrenIndex(input.items),
     sprints: input.sprints,
+    rowOf,
     off,
   };
 }

@@ -1,4 +1,5 @@
 import {
+  Button,
   Caption1,
   Table,
   TableBody,
@@ -11,12 +12,25 @@ import {
   ToolbarRadioGroup,
 } from '@fluentui/react-components';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ContentViewProps } from '../contract';
+import type { Snooze } from '../../state/projectPrefs';
+import type { HeldUp } from '../blockers/model';
+import type { AttentionViewState, ContentViewProps } from '../contract';
 import '../../styles/attention.css';
 import { EmptyState, NoMatch } from '../shared/ui';
-import { ownColumns, REASONS } from './columns';
-import { Grid } from './grid';
-import { HeldUpTables } from './heldUp';
+import { ownColumns, REASONS, snoozedColumns } from './columns';
+import { Grid, type ActionColumn, type Column } from './grid';
+import { HeldUpTables, shownHeld } from './heldUp';
+import {
+  activeSnoozes,
+  bySoonestBack,
+  changeOption,
+  sprintOption,
+  useToday,
+  weeksOption,
+  withSnooze,
+  type Snoozes,
+} from './snooze';
+import { BringBack, SnoozeMenu } from './snoozeMenu';
 import { DEFAULT_STALE_DAYS } from './model';
 import { atThreshold, buildAttention, filterRows, THRESHOLDS, type ReasonKey, type Row } from './rank';
 import {
@@ -30,6 +44,8 @@ import {
   notChecked,
   QUIET,
   quietLabel,
+  SNOOZE,
+  SNOOZED,
   STALE_AFTER,
   undatedNote,
 } from './text';
@@ -38,6 +54,9 @@ const ALL_KEY = 'all';
 
 const QUIET_KEY = 'quiet';
 const HELD_KEY = 'heldUp';
+const SNOOZED_KEY = 'snoozed';
+const NO_ACTION = new Set([SNOOZED_KEY, 'next', 'nearlyDone']);
+const NO_SNOOZES: Snoozes = {};
 
 interface FilterList {
   key: string;
@@ -45,6 +64,7 @@ interface FilterList {
   hint: string;
   rows: Row[];
   count?: number;
+  asleep?: number;
 }
 
 function Quiet({ lists }: { lists: readonly FilterList[] }) {
@@ -68,44 +88,116 @@ function Quiet({ lists }: { lists: readonly FilterList[] }) {
   );
 }
 
-export function AttentionView({ ctx, actions, visible, selected, open }: ContentViewProps & { open?: string }) {
+type Props = ContentViewProps & { open?: string; memory?: AttentionViewState };
+
+export function AttentionView({ ctx, actions, visible, selected, open, memory }: Props) {
   const [staleDays, setStaleDays] = useState<number>(DEFAULT_STALE_DAYS);
   const [picked, setPicked] = useState<string>(open ?? ALL_KEY);
+  const [snoozes, setSnoozes] = useState<Snoozes>(memory?.snoozes ?? NO_SNOOZES);
   const body = useRef<HTMLDivElement>(null);
+  const filters = useRef<HTMLDivElement>(null);
   const attention = useMemo(() => buildAttention(ctx), [ctx]);
+  const now = useToday();
+  const snoozed = useMemo(() => activeSnoozes(snoozes, ctx.byId, now), [snoozes, ctx, now]);
+  const held = useMemo(() => shownHeld(attention.held, (id) => !snoozed.has(id)), [attention, snoozed]);
   const shown = useCallback(
     (id: number): boolean => !attention.held.cardIds.has(id) || visible(id),
     [attention, visible],
   );
   const { lists, quiet, hidden } = useMemo(() => {
-    const isShown = (r: Row): boolean => shown(r.item.id);
-    const held = [...attention.held.blocked, ...attention.held.open].filter((r) => shown(r.item.id));
-    const all = atThreshold(attention.rows, staleDays);
+    const isAwake = (r: Row): boolean => !snoozed.has(r.item.id);
+    const isShown = (r: { item: { id: number } }): boolean => shown(r.item.id);
+    const found = atThreshold(attention.rows, staleDays);
+    const all = found.filter(isAwake);
     const rows = all.filter(isShown);
+    const slept = found.filter((r) => !isAwake(r) && isShown(r));
+    const apart = (list: readonly Row[]): Pick<FilterList, 'rows' | 'asleep'> => {
+      const here = list.filter(isShown);
+      const awake = here.filter(isAwake);
+      return { rows: awake, asleep: here.length - awake.length };
+    };
+    const count = (h: HeldUp): number => [...h.blocked, ...h.open].filter(isShown).length;
+    const known = new Map(found.map((r) => [r.item.id, r]));
+    const asleep = [...snoozed]
+      .sort(([, a], [, b]) => bySoonestBack(a, b))
+      .flatMap(([id]) => {
+        const item = ctx.byId.get(id);
+        return item ? [known.get(id) ?? attention.rowOf(item)] : [];
+      });
     const off = new Set<string>(attention.off.map((o) => o.key));
     const checks: FilterList[] = FILTERS.filter((f) => !off.has(f.key)).map((f) => ({
       ...f,
       rows: filterRows(rows, f.key),
+      asleep: filterRows(slept, f.key).length,
     }));
-    const isQuiet = (l: FilterList): boolean => MINOR.has(l.key as ReasonKey) && l.rows.length === 0;
+    const isQuiet = (l: FilterList): boolean => MINOR.has(l.key as ReasonKey) && l.rows.length === 0 && !l.asleep;
     const quiet = checks.filter(isQuiet);
     const lists: FilterList[] = [
-      { key: ALL_KEY, ...ALL, rows },
-      { key: HELD_KEY, label: HELD.label, hint: HELD.hint, count: held.length, rows: [] },
+      { key: ALL_KEY, ...ALL, rows, asleep: slept.length },
+      {
+        key: HELD_KEY,
+        label: HELD.label,
+        hint: HELD.hint,
+        count: count(held),
+        asleep: count(attention.held) - count(held),
+        rows: [],
+      },
       ...checks.filter((l) => !isQuiet(l)),
       ...(quiet.length > 0 ? [{ key: QUIET_KEY, label: quietLabel(quiet.length), hint: QUIET.hint, rows: [] }] : []),
-      { key: 'next', ...NEXT, rows: attention.next.filter(isShown) },
-      { key: 'nearlyDone', label: NEARLY.label, hint: NEARLY.hint, rows: attention.nearlyDone.filter(isShown) },
+      { key: 'next', ...NEXT, ...apart(attention.next) },
+      { key: 'nearlyDone', label: NEARLY.label, hint: NEARLY.hint, ...apart(attention.nearlyDone) },
+      { key: SNOOZED_KEY, ...SNOOZED, rows: asleep.filter(isShown) },
     ];
     return { lists, quiet, hidden: rows.length < all.length };
-  }, [attention, staleDays, shown]);
+  }, [attention, held, snoozed, ctx, staleDays, shown]);
   const list = lists.find((l) => l.key === picked) ?? lists[0];
   const key = list?.key ?? ALL_KEY;
-  const own = useMemo(
-    () =>
-      key === ALL_KEY ? [REASONS] : ownColumns(key as ReasonKey, { ...attention, byId: ctx.byId, asOf: ctx.asOf }),
-    [key, attention, ctx],
+
+  const focusNext = useRef<string | null>(null);
+  const { remember } = actions;
+  const setSnooze = useCallback(
+    (id: number, snooze: Snooze | null): void => {
+      const row = body.current?.querySelector(`.att-row[data-id="${id}"]`);
+      const near = row?.nextElementSibling ?? row?.previousElementSibling;
+      focusNext.current = near?.getAttribute('data-id') ?? '';
+      const next = withSnooze(snoozes, id, snooze, ctx.byId, now);
+      setSnoozes(next);
+      remember?.({ snoozes: next });
+    },
+    [snoozes, ctx, now, remember],
   );
+  // Snoozing or bringing back removes the focused row, so move focus to an adjacent row or the active filter.
+  useEffect(() => {
+    const id = focusNext.current;
+    if (id === null) return;
+    focusNext.current = null;
+    const row = id === '' ? null : body.current?.querySelector<HTMLElement>(`.att-row[data-id="${id}"]`);
+    (row ?? filters.current?.querySelector<HTMLElement>('[aria-checked="true"]'))?.focus();
+  }, [snoozes]);
+
+  const own = useMemo(() => {
+    if (key === ALL_KEY) return [REASONS];
+    if (key === SNOOZED_KEY) {
+      const back: Column<Row> = {
+        id: 'bringBack',
+        label: '',
+        share: 2.2,
+        cell: (r) => <BringBack item={r.item} onPick={setSnooze} />,
+      };
+      return [...snoozedColumns(snoozed), back];
+    }
+    return ownColumns(key as ReasonKey, { ...attention, byId: ctx.byId, asOf: ctx.asOf });
+  }, [key, attention, ctx, snoozed, setSnooze]);
+  const action = useMemo<ActionColumn>(() => {
+    const common = [sprintOption(ctx.model.columns, now), weeksOption(now)] as const;
+    return {
+      id: 'snooze',
+      label: SNOOZE.action,
+      cell: (r) => (
+        <SnoozeMenu item={r.item} options={[common[0], changeOption(r.item), common[1]]} onPick={setSnooze} />
+      ),
+    };
+  }, [ctx, now, setSnooze]);
 
   // On `selected`, not its id: selecting the same item again scrolls to it again.
   useEffect(() => {
@@ -119,6 +211,7 @@ export function AttentionView({ ctx, actions, visible, selected, open }: Content
   return (
     <div className="att">
       <Toolbar
+        ref={filters}
         className="att-filters"
         size="small"
         aria-label="Attention filters"
@@ -135,6 +228,11 @@ export function AttentionView({ ctx, actions, visible, selected, open }: Content
       </Toolbar>
       <div className="att-order">
         <Caption1>{list.hint}</Caption1>
+        {!!list.asleep && (
+          <Button size="small" appearance="transparent" onClick={() => setPicked(SNOOZED_KEY)}>
+            {SNOOZE.here(list.asleep)}
+          </Button>
+        )}
         {list.key === 'stale' && (
           <Toolbar
             size="small"
@@ -157,7 +255,9 @@ export function AttentionView({ ctx, actions, visible, selected, open }: Content
           <Quiet lists={quiet} />
         ) : key === HELD_KEY ? (
           <HeldUpTables
-            held={attention.held}
+            held={held}
+            before={attention.held}
+            action={action}
             shown={shown}
             profile={ctx.profile}
             selected={selected.id}
@@ -169,6 +269,7 @@ export function AttentionView({ ctx, actions, visible, selected, open }: Content
             label={list.label}
             rows={list.rows}
             own={own}
+            action={NO_ACTION.has(key) ? undefined : action}
             profile={ctx.profile}
             selected={selected.id}
             actions={actions}
@@ -176,7 +277,7 @@ export function AttentionView({ ctx, actions, visible, selected, open }: Content
         ) : hidden ? (
           <NoMatch actions={actions} />
         ) : (
-          <EmptyState text={EMPTY[list.key] ?? EMPTY.other} />
+          <EmptyState text={list.asleep ? EMPTY.asleep : (EMPTY[list.key] ?? EMPTY.other)} />
         )}
         {list.key === 'late' && attention.undated > 0 && (
           <Caption1 as="p" className="att-note">

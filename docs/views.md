@@ -80,8 +80,15 @@ adomap also tracks dependency links that end on items it does not show, such as 
 
 These views answer: what needs action this week, and what is stuck?
 
-- **Attention**: runs built-in checks (such as stale items, configurable to 7, 14, or 30 days) and groups matching items by rule for triage.
-- **Blockers**: lists items in a blocked state or marked by the profile's **Blocked flag (Yes/No)** field, with their reason, age, and downstream impact, followed by open external dependencies. Both **Blockers** and the **Held up** card and widget need blocked states (or **Blocked flag (Yes/No)**) and external dependency types set in **Profile**; **Blockers** tells you when either is missing.
+- **Attention**: shows items that need action in one list, one row per item, with filters across the top. Each filter shows the columns that fit it. Five smaller checks group into one filter when they have no matches (for example, **5 checks with 0**): **Not started**, **Done late**, **Missing assignee**, **Parent and child disagree**, and **Blocked without a reason**. **Held up**, **Late**, **Stale**, **Missing estimate**, and **Orphans** stay visible with 0.
+  - **All**: lists each item once with all its reasons (**Why it is here**). Rows sort by the most open items waiting on them (**Waiting on it**), then the most days late, then the longest without a change (in-progress items only).
+  - **Held up**: lists blocked items and open external dependencies, longest first. **Waiting on it** counts open items depending on the item; **Open below** counts open work underneath it.
+  - **Late**: flags open items past their target date. Without a target date, an item is late once its sprint ends. An item with a later target date in an ended sprint is not late, but appears as **Left in Sprint 7** (with its sprint name). Open items with neither a target date nor a dated sprint are counted under the list as unknown. **Rollup** counts late items by the same rule.
+  - **Stale and other checks**: **Stale** finds in-progress items unchanged for **7 d**, **14 d**, or **30 d**. **Missing estimate** skips a card when work below it already has points. Other checks cover **Orphans**, **Not started**, **Done late**, **Missing assignee**, **Parent and child disagree**, and **Blocked without a reason**.
+  - **What's next and Nearly done**: these are ideas rather than problems, so they stay out of **All**. **What's next** lists ready cards not in a sprint. **Nearly done** lists open parent items above the stories that are at least 80% done.
+  - **Snooze**: hides an item from the other filters **Until next sprint** (or **Until this sprint ends** if no later dated sprint exists), **Until it changes**, or **For 2 weeks**. Changes to items below it do not count as a change. Open **Snoozed** to see hidden items or choose **Bring back now**. Snoozes stay in this browser or app for this project only: colleagues do not see them, nothing is written to Azure DevOps, and **Overview** still counts snoozed items.
+  - **Profile settings**: blocked checks need blocked states or **Blocked flag (Yes/No)** set in **Profile**, and dependency checks need external dependency types. The page tells you when a check cannot run.
+- **Blockers**: lists blocked items with their reason, age, and downstream impact, followed by open external dependencies. It uses the same **Profile** settings as **Held up** and tells you when either setting is missing.
 
 ![Blockers view listing blocked items, age, and downstream impact](images/act.png)
 

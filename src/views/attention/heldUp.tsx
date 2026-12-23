@@ -14,8 +14,8 @@ import type { ViewActions } from '../contract';
 import { isoDay } from '../shared/format';
 import { EmptyState, NoMatch } from '../shared/ui';
 import { days, late, none } from './cells';
-import { Grid, type Column } from './grid';
-import { HEADS, HELD, NONE, under } from './text';
+import { Grid, type ActionColumn, type Column } from './grid';
+import { EMPTY, HEADS, HELD, NONE, under } from './text';
 
 const where = (title: string | null): string => (title ? under(title) : NONE);
 
@@ -61,10 +61,13 @@ const DEPENDENCIES: ReadonlyArray<Column<DependencyRow>> = [
 
 interface Props {
   held: HeldUp;
+  // Includes snoozed rows so an empty table can tell "all snoozed" from "nothing here".
+  before?: HeldUp;
   shown: (id: number) => boolean;
   profile: Profile;
   selected: number | null;
   actions: ViewActions;
+  action?: ActionColumn;
 }
 
 export function shownHeld(held: HeldUp, shown: (id: number) => boolean): HeldUp {
@@ -77,16 +80,18 @@ export function shownHeld(held: HeldUp, shown: (id: number) => boolean): HeldUp 
   };
 }
 
-export function HeldUpTables({ held: all, shown, profile, selected, actions }: Props) {
+export function HeldUpTables({ held: all, before = all, shown, profile, selected, actions, action }: Props) {
   const held = useMemo(() => shownHeld(all, shown), [all, shown]);
-  const common = { profile, selected, actions };
+  const common = { profile, selected, actions, action };
   const guide = (text: string): ReactNode => (
     <MessageBar intent="info" className="att-guide">
       <MessageBarBody>{text}</MessageBarBody>
     </MessageBar>
   );
-  const empty = (hidden: boolean, text: string): ReactNode =>
-    hidden ? <NoMatch actions={actions} /> : <EmptyState text={text} />;
+  const empty = (key: 'blocked' | 'open', text: string): ReactNode => {
+    if (all[key].length > 0) return <NoMatch actions={actions} />;
+    return <EmptyState text={before[key].some((r) => shown(r.item.id)) ? EMPTY.asleep : text} />;
+  };
   const heading = (text: string, n: number): ReactNode => (
     <Subtitle2 as="h3" className="att-h">{`${text} (${n})`}</Subtitle2>
   );
@@ -99,7 +104,7 @@ export function HeldUpTables({ held: all, shown, profile, selected, actions }: P
       ) : held.blocked.length > 0 ? (
         <Grid label={HELD.blocked} rows={held.blocked} own={BLOCKED} {...common} />
       ) : (
-        empty(all.blocked.length > 0, HELD.noBlocked)
+        empty('blocked', HELD.noBlocked)
       )}
       {heading(HELD.dependencies, held.open.length)}
       {!all.hasDeps ? (
@@ -107,14 +112,14 @@ export function HeldUpTables({ held: all, shown, profile, selected, actions }: P
       ) : held.open.length > 0 ? (
         <Grid label={HELD.dependencies} rows={held.open} own={DEPENDENCIES} {...common} />
       ) : (
-        empty(all.open.length > 0, HELD.noDeps)
+        empty('open', HELD.noDeps)
       )}
       {held.closed.length > 0 && (
         <Accordion collapsible className="att-closed">
           <AccordionItem value="closed">
             <AccordionHeader size="small">{HELD.closed(held.closed.length)}</AccordionHeader>
             <AccordionPanel>
-              <Grid label={HELD.closedLabel} rows={held.closed} own={DEPENDENCIES} {...common} />
+              <Grid label={HELD.closedLabel} rows={held.closed} own={DEPENDENCIES} {...common} action={undefined} />
             </AccordionPanel>
           </AccordionItem>
         </Accordion>

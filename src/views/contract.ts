@@ -38,9 +38,10 @@ export interface ViewActions {
   setGroupsOpen(keys: readonly GroupKey[], open: boolean): void;
   loadHistory(request: HistoryRequest): Promise<HistoryResult | AppError>;
   clearFilters?: () => void;
-  remember?: (patch: SprintViewState) => void;
+  remember?: (patch: SprintViewState & AttentionViewState) => void;
 }
 
+export type AttentionViewState = Pick<ProjectMemory, 'snoozes'>;
 export type SprintViewState = Pick<ProjectMemory, 'sprint' | 'pace'>;
 
 export interface MapViewState {

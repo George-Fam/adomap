@@ -2,12 +2,13 @@ import { ProgressBar } from '@fluentui/react-components';
 import type { ReactNode } from 'react';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { daysSince, descendantsIn, isDone } from '../../domain/workspace';
+import type { Snooze } from '../../state/projectPrefs';
 import { eventDay, isoDay, plural } from '../shared/format';
 import { days, late, none } from './cells';
 import type { Column } from './grid';
 import { percent, progress, type Progress } from './model';
 import type { Attention, ReasonKey, Row } from './rank';
-import { HEADS, NEARLY, NO_POINTS, TARGET_DATE, under, WHY } from './text';
+import { HEADS, NEARLY, NO_POINTS, SNOOZE, TARGET_DATE, under, WHY } from './text';
 
 type Facts = Pick<Attention, 'kids' | 'sprints'> & { byId: ReadonlyMap<number, WorkItem>; asOf: string };
 
@@ -25,6 +26,33 @@ export const REASONS: Column<Row> = {
     </span>
   ),
 };
+
+export function snoozedColumns(snoozes: ReadonlyMap<number, Snooze>): Column<Row>[] {
+  return [
+    {
+      id: 'whyBefore',
+      label: SNOOZE.whyBefore,
+      share: 4.4,
+      cell: (r) => (r.reasons.length > 0 ? REASONS.cell(r) : none(SNOOZE.noReason)),
+    },
+    {
+      id: 'back',
+      label: SNOOZE.back,
+      share: 2.4,
+      cell: (r) => {
+        const s = snoozes.get(r.item.id);
+        if (!s) return none();
+        if (s.kind === 'change') return SNOOZE.onChange;
+        return (
+          <span>
+            {eventDay(s.until)}
+            <span className="att-type">{SNOOZE.kinds[s.kind]}</span>
+          </span>
+        );
+      },
+    },
+  ];
+}
 
 function Done({ progress: p }: { progress: Progress | null }) {
   const n = p ? percent(p) : 0;

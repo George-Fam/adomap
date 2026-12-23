@@ -61,6 +61,22 @@ describe('project memory', () => {
     expect(again.takeUpgradeHint()).toBe(false);
   });
 
+  it('keeps snoozes per project, replaces them as a whole, and drops what it cannot read', () => {
+    const s = fakeStorage();
+    const m = createProjectMemory(s);
+    const weeks = { kind: 'weeks', until: '2026-02-01T00:00:00Z', changed: null } as const;
+    const change = { kind: 'change', until: null, changed: '2026-01-01T00:00:00Z' } as const;
+    m.remember('a', { snoozes: { 1: weeks, 2: change } });
+    m.remember('a', { view: 'attention' });
+    expect(createProjectMemory(s).recall('a').snoozes).toEqual({ 1: weeks, 2: change });
+    expect(m.recall('b').snoozes).toBeUndefined();
+    m.remember('a', { snoozes: {} });
+    expect(m.recall('a')).toEqual({ view: 'attention' });
+    expect(readMemory({ snoozes: { x: weeks, 3: { kind: 'forever' }, 4: { kind: 'weeks' }, 5: change } })).toEqual({
+      snoozes: { 5: change },
+    });
+  });
+
   it('shows no hint for a new user', () => {
     const m = createProjectMemory(fakeStorage());
     expect(m.takeUpgradeHint()).toBe(false);

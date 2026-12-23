@@ -40,7 +40,7 @@
 .att-grid .att-row,
 .att-grid .att-headrow {
   display: grid;
-  grid-template-columns: 4.5rem minmax(0, 5fr) 9rem 7.5rem var(--att-own);
+  grid-template-columns: 4.5rem minmax(0, 5fr) 9rem 7.5rem var(--att-own) 3rem;
   align-items: center;
 }
 .att-grid .att-row {
@@ -138,7 +138,7 @@
 @container (max-width: 56rem) {
   .att-grid .att-row,
   .att-grid .att-headrow {
-    grid-template-columns: 3.75rem minmax(0, 4fr) 8.25rem 5.5rem var(--att-own);
+    grid-template-columns: 3.75rem minmax(0, 4fr) 8.25rem 5.5rem var(--att-own) 2.25rem;
   }
   .att-grid .att-hcell,
   .att-grid .att-cell {
