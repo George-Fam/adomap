@@ -86,9 +86,9 @@ const KEYRING: Record<Platform, KeyringText> = {
   },
   other: {
     waiting:
-      'adomap is waiting for the sign-in saved in the keychain and goes on when it arrives. If a dialog appears, choose Always Allow so later starts do not ask, or Allow to see the question again each time.',
+      'adomap is waiting for the sign-in saved in the keychain and goes on when it arrives. If a dialog appears, choose Always Allow to end the question for later starts too, or Allow to end it until adomap quits.',
     unread:
-      'adomap could not read the sign-in saved in the keychain. Select Try again, then choose Always Allow so later starts do not ask, or Allow to see the question again each time.',
+      'adomap could not read the sign-in saved in the keychain. Select Try again, then choose Always Allow to end the question for later starts too, or Allow to end it until adomap quits.',
   },
 };
 

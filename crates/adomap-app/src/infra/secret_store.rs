@@ -134,9 +134,11 @@ impl<K: SecretStore> SecretStore for AskOnce<K> {
         found
     }
 
-    // After the token was saved or deleted, an earlier failed read says nothing about the entry
-    // any more, so reads are allowed again.
+    // On macOS, the library reads the old entry before replacing it, so saves take a turn too:
+    // they can open a dialog. After a save or deletion, an earlier failed read no longer
+    // describes the entry, so reads are allowed again.
     fn set(&self, key: &str, token: &str) -> Result<(), AppError> {
+        let _turn = lock_unpoisoned(&self.0.turn);
         self.0.keyring.set(key, token)?;
         self.ask_again();
         Ok(())
