@@ -1,21 +1,22 @@
 import { columnIndex, mapColumns, type MapColumn, type MapModel } from './mapModel';
 import type { ForecastTeams } from './pace/teamPace';
-import { DAY, columnEnd, columnStart } from './sprints';
+import { columnEnd, columnStart } from './sprints';
 
 // Sentinel path for the synthetic Later column; cannot collide with any Azure DevOps iteration path.
 const LATER_PATH = '\u0000later';
-const LATER_DAYS = 21;
 
 export interface ColumnSpan {
   first: number;
   last: number;
 }
 
+export type TimeOf = (path: string) => { start: number; end: number } | null | undefined;
+
 export interface TeamAxis {
   team: string;
   model: MapModel;
   placeOn(columns: readonly MapColumn[]): (path: string) => ColumnSpan | undefined;
-  timeOf(path: string): { start: number; end: number } | undefined;
+  timeOf: TimeOf;
 }
 
 interface Known {
@@ -84,13 +85,10 @@ export function defaultTeamAxis(model: MapModel, teams: ForecastTeams | undefine
     return { ...g, cells };
   });
 
-  const ends = [...known.values()].flatMap((k) => (k.end === null ? [] : [k.end]));
-  const laterStart = ends.length > 0 ? Math.max(...ends) : 0;
-  const timeOf = (path: string): { start: number; end: number } | undefined => {
-    const k = known.get(path) ?? (path === LATER_PATH ? { start: null, end: null } : undefined);
+  const timeOf: TimeOf = (path) => {
+    const k = known.get(path);
     if (!k) return undefined;
-    if (k.start !== null && k.end !== null) return { start: k.start, end: k.end };
-    return { start: laterStart, end: laterStart + LATER_DAYS * DAY };
+    return k.start !== null && k.end !== null ? { start: k.start, end: k.end } : null;
   };
 
   return { team: teams.fallback, model: { ...model, columns, groups }, placeOn, timeOf };

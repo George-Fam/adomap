@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { findConflicts, timeConflict, type Span } from './roadmapConflicts';
+import { findConflicts, plannedConflict, type Planned } from './roadmapConflicts';
 
-const spans = (o: Record<number, Span>): Map<number, Span> =>
-  new Map(Object.entries(o).map(([k, v]) => [Number(k), v]));
+type Span = { first: number; last: number } | null;
+
+const planned = (span: Span, undated: string[] = []): Planned => ({
+  paths: new Set([...(span ? [`S${span.first}`, `S${span.last}`] : []), ...undated]),
+  dated: span && { from: span.first, lastFrom: span.last, to: span.last + 1 },
+});
+const spans = (o: Record<number, Span>): Map<number, Planned> =>
+  new Map(Object.entries(o).map(([k, v]) => [Number(k), planned(v)]));
 
 describe('findConflicts', () => {
   it('flags a successor in the sprint the predecessor ends', () => {
@@ -47,13 +53,33 @@ describe('findConflicts', () => {
   });
 });
 
-describe('timeConflict', () => {
-  const span = (from: number, lastFrom: number, to: number) => ({ from, lastFrom, to });
+describe('plannedConflict', () => {
+  const span = (from: number, lastFrom: number, to: number): Planned => ({
+    paths: new Set([`${from}`, `${lastFrom}`]),
+    dated: { from, lastFrom, to },
+  });
   it('applies the column rules on a date axis', () => {
-    expect(timeConflict(span(0, 10, 20), span(15, 15, 30))).toBe('same');
-    expect(timeConflict(span(0, 10, 20), span(5, 5, 30))).toBe('before');
-    expect(timeConflict(span(0, 10, 20), span(20, 20, 30))).toBeNull();
-    expect(timeConflict(null, span(20, 20, 30))).toBe('unplanned');
-    expect(timeConflict(span(0, 10, 20), null)).toBeNull();
+    expect(plannedConflict(span(0, 10, 20), span(15, 15, 30))).toBe('same');
+    expect(plannedConflict(span(0, 10, 20), span(5, 5, 30))).toBe('before');
+    expect(plannedConflict(span(0, 10, 20), span(20, 20, 30))).toBeNull();
+  });
+  it('claims no order for a sprint without dates, on either side', () => {
+    const s1 = planned({ first: 1, last: 1 });
+    const u1 = planned(null, ['U1']);
+    const u2 = planned(null, ['U2']);
+    expect(plannedConflict(u2, u1)).toBeNull();
+    expect(plannedConflict(u1, s1)).toBeNull();
+    expect(plannedConflict(s1, u1)).toBeNull();
+  });
+  it('knows two cards in one and the same undated sprint, but not in several', () => {
+    const u1 = planned(null, ['U1']);
+    expect(plannedConflict(u1, u1)).toBe('same');
+    expect(plannedConflict(planned(null, ['U1', 'U2']), u1)).toBeNull();
+    expect(plannedConflict(planned(null), u1)).toBe('unplanned');
+  });
+  it('still judges the dated part of cards that use undated sprints too', () => {
+    const pred = planned({ first: 1, last: 3 }, ['U1']);
+    expect(plannedConflict(pred, planned({ first: 2, last: 2 }, ['U2']))).toBe('before');
+    expect(plannedConflict(pred, planned({ first: 4, last: 4 }, ['U1']))).toBeNull();
   });
 });

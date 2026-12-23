@@ -104,6 +104,15 @@ describe('withSpanColumns', () => {
   });
 });
 
+describe('withSpanColumns, between two used sprints', () => {
+  it('drops an undated sprint nothing uses, also when a bar runs across it', () => {
+    const card = workItem(1, { iteration: 'P' });
+    const model = modelOf(card, mapColumns([sprint('U1'), sprint('U2'), sprint('U3')]));
+    const shown = withSpanColumns(model, childrenIndex([card, story(2, 'P\\U1'), story(3, 'P\\U3')]));
+    expect(shown.columns.map((c) => c.name)).toEqual(['U1', 'U3', 'Unplanned']);
+  });
+});
+
 describe('itemsSpanFinder', () => {
   const card = workItem(1, { iteration: 'P' });
   const spanOf = (items: WorkItem[], who: WorkItem = card) => itemsSpanFinder(modelOf(card), undefined, items)(who);

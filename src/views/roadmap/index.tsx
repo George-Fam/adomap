@@ -14,14 +14,15 @@ import {
 import { FlowRegular, ScaleFitRegular, WarningRegular, ZoomInRegular, ZoomOutRegular } from '@fluentui/react-icons';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { withSpanColumns } from '../../domain/cardSpan';
+import { columnPlacer, withSpanColumns } from '../../domain/cardSpan';
 import type { MapColumn, MapModel } from '../../domain/mapModel';
-import { findConflicts, timeConflict, type Conflict, type TimeSpan } from '../../domain/roadmapConflicts';
-import { defaultTeamAxis, type TeamAxis } from '../../domain/teamAxis';
+import { findConflicts, type Conflict } from '../../domain/roadmapConflicts';
+import { defaultTeamAxis, type ColumnSpan, type TeamAxis, type TimeOf } from '../../domain/teamAxis';
+import { hasDates } from '../../domain/sprints';
 import { childrenIndex, isDone, openEdges } from '../../domain/workspace';
 import type { ContentViewProps, GroupKey, MapViewState, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
-import { cardFacts, cardTimeSpan, columnTiming, computeCard, type RoadmapCard } from './model';
+import { cardFacts, columnTiming, computeCard, isUndated, plannedIn, type RoadmapCard } from './model';
 import { SATISFIED_NOTE } from '../shared/graph';
 import { attachDeps, ConflictMark, conflictText, type Deps } from './deps';
 import { FoldButtons, groupKey, useFold } from './fold';
@@ -29,7 +30,7 @@ import { type GroupCard, GroupHead, groupProgress } from './group';
 import { plural, shortDate, shortRange } from '../shared/format';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch } from '../shared/ui';
-import { BlockedMark, waveBadges, type WaveBadges } from './marks';
+import { BlockedMark, UndatedNote, waveBadges, type WaveBadges } from './marks';
 
 type Props = ContentViewProps & { state: MapViewState };
 
@@ -60,20 +61,6 @@ const useStyles = makeStyles({
 
 const place = (first: number, last: number): string => `${first + 2} / ${last + 3}`;
 
-function timeConflicts(
-  edges: ReadonlyArray<readonly [number, number]>,
-  shown: ReadonlyMap<number, unknown>,
-  span: (id: number) => TimeSpan | null,
-): Conflict[] {
-  const out: Conflict[] = [];
-  for (const [pred, succ] of edges) {
-    if (!shown.has(pred) || !shown.has(succ)) continue;
-    const kind = timeConflict(span(pred), span(succ));
-    if (kind) out.push({ pred, succ, kind });
-  }
-  return out;
-}
-
 interface Row {
   card: WorkItem;
   data: RoadmapCard;
@@ -83,9 +70,10 @@ interface Plan {
   model: MapModel;
   axis: TeamAxis | null;
   cols: readonly MapColumn[];
+  undated: boolean;
   cardCount: number;
   conflicts: Conflict[];
-  spanOf: (id: number) => { first: number; last: number } | null;
+  spanOf: (id: number) => ColumnSpan | null;
   grouped: boolean;
   groups: Array<{ key: string; item: WorkItem | null; rows: Row[] }>;
 }
@@ -96,21 +84,36 @@ function plan(ctx: ViewContext): Plan {
   const kids = childrenIndex(ctx.byId.values());
   const full = axis?.model ?? ctx.model;
   const model = withSpanColumns(full, kids, axis?.placeOn(full.columns));
-  const placeOf = axis?.placeOn(model.columns);
+  const placeOf = axis?.placeOn(model.columns) ?? columnPlacer(model.columns);
   const cols = model.columns;
   const n = cols.length;
   const cardCount = model.groups.reduce((k, g) => k + g.cells.reduce((m, c) => m + c.length, 0), 0);
   const dataById = new Map<number, RoadmapCard>();
   for (const g of model.groups)
     for (const c of g.cells.flat()) dataById.set(c.id, computeCard(c, kids, cols, profile, asOf, placeOf));
+  const isDated = (i: number): boolean => hasDates(cols[i] as MapColumn);
   // On the default team's axis, another team's sprint can share a column without overlapping in
   // time: the conflicts are judged by the sprints' dates, as between team lanes.
-  const conflicts: Conflict[] = axis
-    ? timeConflicts(openEdges(model), dataById, (id) => {
-        const it = ctx.byId.get(id);
-        return it ? cardTimeSpan(it, kids, axis.timeOf) : null;
-      })
-    : findConflicts(openEdges(model), new Map([...dataById].map(([id, d]) => [id, d.span])));
+  const timeOf: TimeOf =
+    axis?.timeOf ??
+    ((path) => {
+      const at = placeOf(path);
+      if (!at) return undefined;
+      return isDated(at.first) ? { start: at.first, end: at.last + 1 } : null;
+    });
+  const planned = new Map(
+    model.groups.flatMap((g) => g.cells.flat()).map((c) => [c.id, plannedIn(c, kids, timeOf)] as const),
+  );
+  const conflicts = findConflicts(openEdges(model), planned);
+  // For conflict text, prefer dated columns when a card spans both dated and undated sprints,
+  // so the message names the dated sprints that were compared rather than an undated one.
+  const spanOf = (id: number): ColumnSpan | null => {
+    const at = [...(planned.get(id)?.paths ?? [])].flatMap((path) => placeOf(path) ?? []);
+    const dated = at.filter((s) => isDated(s.first));
+    const use = dated.length > 0 ? dated : at;
+    if (use.length === 0) return null;
+    return { first: Math.min(...use.map((s) => s.first)), last: Math.max(...use.map((s) => s.last)) };
+  };
   const groups = model.groups.map((g, gi) => {
     const rows = g.cells.flat().map((card) => ({ card, data: dataById.get(card.id) as RoadmapCard }));
     rows.sort((a, b) => (a.data.span?.first ?? n) - (b.data.span?.first ?? n));
@@ -120,9 +123,8 @@ function plan(ctx: ViewContext): Plan {
       rows,
     };
   });
-  const spanOf = (id: number): { first: number; last: number } | null => dataById.get(id)?.span ?? null;
   const grouped = model.groupLevel !== model.cardLevel;
-  return { model, axis: axis ?? null, cols, cardCount, conflicts, spanOf, grouped, groups };
+  return { model, axis: axis ?? null, cols, undated: isUndated(cols), cardCount, conflicts, spanOf, grouped, groups };
 }
 
 export function RoadmapView(props: Props) {
@@ -132,12 +134,6 @@ export function RoadmapView(props: Props) {
     return (
       <div className="rm-root">
         <NoCards ctx={ctx} actions={actions} />
-      </div>
-    );
-  if (p.cols.every((c) => !c.start && !c.finish))
-    return (
-      <div className="rm-root">
-        <EmptyState text="No sprints have dates, so there is no timeline. Set start and finish dates on the iterations." />
       </div>
     );
   return <Board {...props} p={p} />;
@@ -230,7 +226,7 @@ function RowBody({
           {String(d.openUnplanned)}
         </button>
       )}
-      {d.target && (
+      {d.target && !p.undated && (
         <span
           className={`rm-target${d.target.late ? ' rm-late' : ''}`}
           style={
@@ -507,6 +503,7 @@ function Board({ ctx, state, actions, visible, selected: sel, p }: Props & { p: 
         {p.grouped && (
           <FoldButtons keys={p.groups.map((g) => groupKey(g.item))} collapsed={state.collapsed} actions={actions} />
         )}
+        {p.undated && <UndatedNote planned={p.cols.length > 1} />}
         <ToolbarGroup className="rm-zoom" role="group" aria-label="Zoom">
           <Tooltip relationship="label" content="Zoom out">
             <ToolbarButton appearance="subtle" icon={<ZoomOutRegular />} onClick={() => zoomBy(1 / 1.25)} />

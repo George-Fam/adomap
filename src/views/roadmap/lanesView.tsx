@@ -18,14 +18,14 @@ import '../../styles/roadmap.css';
 import '../../styles/lanes.css';
 import { DAY } from '../../domain/sprints';
 import { s as svg } from '../shared/chart/svg';
-import { EmptyState, NoCards } from '../shared/ui';
+import { NoCards } from '../shared/ui';
 import { shortDate, shortRange, plural } from '../shared/format';
 import { SATISFIED_NOTE, arrowMarker } from '../shared/graph';
 import { cubicPath } from '../shared/helpers';
 import { uid } from '../shared/dom';
 import { FoldButtons, groupKey, useFold } from './fold';
 import { GroupHead, groupProgress } from './group';
-import { BlockedMark, waveBadges, type WaveBadges } from './marks';
+import { BlockedMark, UndatedNote, waveBadges, type WaveBadges } from './marks';
 import {
   buildLanes,
   laneGroups,
@@ -73,18 +73,10 @@ export function LanesView({
         <NoCards ctx={ctx} actions={actions} />
       </div>
     );
-  const axis = data.axis;
-  if (!axis)
-    return (
-      <div className="rm-root ln-root">
-        <EmptyState text="No sprints have dates, so there is no timeline. Set start and finish dates on the iterations." />
-      </div>
-    );
   return (
     <LanesBoard
       data={data}
       wave={wave}
-      axis={axis}
       collapsed={state.collapsed}
       actions={actions}
       visible={visible}
@@ -96,7 +88,6 @@ export function LanesView({
 function LanesBoard({
   data,
   wave,
-  axis,
   collapsed,
   actions,
   visible,
@@ -104,7 +95,6 @@ function LanesBoard({
 }: {
   data: LanesModel;
   wave: WaveBadges;
-  axis: { start: number; end: number };
   collapsed: ReadonlySet<GroupKey>;
   actions: ViewActions;
   visible: ContentViewProps['visible'];
@@ -118,6 +108,7 @@ function LanesBoard({
 
   const p = useMemo((): Paint | null => {
     if (width === 0) return null;
+    const { axis } = data;
     const last = data.extras[data.extras.length - 1];
     const span = last ? { start: axis.start, end: last.end } : axis;
     const label = width < 1100 ? 200 : 260;
@@ -139,7 +130,7 @@ function LanesBoard({
       actions,
       links: linkIndex(data),
     };
-  }, [data, wave, axis, actions, width, visible, off, showDone]);
+  }, [data, wave, actions, width, visible, off, showDone]);
 
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
@@ -210,6 +201,7 @@ function LanesBoard({
         <Checkbox label="Show done" checked={showDone} onChange={(_, d) => setShowDone(d.checked === true)} />
         <Caption1 className="rm-count">{p ? `${p.cards.length} of ${data.cards.length}` : null}</Caption1>
         {groups && <FoldButtons keys={groups.map(groupKey)} collapsed={collapsed} actions={actions} />}
+        {data.undated && <UndatedNote planned={data.extras.some((x) => x.path !== null)} />}
         {data.links.some((l) => !l.open) && <Caption1 className="rm-count">{SATISFIED_NOTE}</Caption1>}
       </Toolbar>
       <div
@@ -253,12 +245,20 @@ interface Paint {
 
 const X = (p: Paint, t: number): number => Math.round(((t - p.axis.start) / DAY) * p.ppd);
 
-function MonthAxis({ p }: { p: Paint }) {
+function TopAxis({ p }: { p: Paint }) {
+  if (p.data.undated)
+    return (
+      <div className="ln-track">
+        {p.data.extras.map((x) => (
+          <ExtraCell key={x.start} p={p} x={x} />
+        ))}
+      </div>
+    );
   const ticks: Array<{ t: number; text: string }> = [];
   const d = new Date(p.axis.start);
   d.setDate(1);
   d.setHours(0, 0, 0, 0);
-  for (; d.getTime() < (p.data.axis?.end ?? p.axis.end); d.setMonth(d.getMonth() + 1)) {
+  for (; d.getTime() < p.data.axis.end; d.setMonth(d.getMonth() + 1)) {
     ticks.push({
       t: d.getTime(),
       text: d.toLocaleDateString(undefined, { month: 'short', year: d.getMonth() === 0 ? 'numeric' : undefined }),
@@ -319,9 +319,7 @@ function SprintCells({
           </div>
         );
       })}
-      {p.data.extras.map((x) => (
-        <ExtraCell key={`x${x.start}`} p={p} x={x} />
-      ))}
+      {!p.data.undated && p.data.extras.map((x) => <ExtraCell key={`x${x.start}`} p={p} x={x} />)}
     </div>
   );
 }
@@ -627,7 +625,7 @@ function Body({
     <div className="ln-body" ref={ref}>
       <div className="ln-row ln-stickyhead">
         <div className="ln-labelcell ln-headlabel">Team / card</div>
-        <MonthAxis p={p} />
+        <TopAxis p={p} />
       </div>
       {rows.map(({ lane: l, cards: mine, progress, groups }) => {
         if (!mine.length && l.other) return null;
@@ -681,7 +679,7 @@ function Body({
         );
       })}
       {/* Only on the dated part of the axis: past it, it would only widen the board. */}
-      {p.data.axis && p.data.now >= p.data.axis.start && p.data.now <= p.data.axis.end && (
+      {p.data.now >= p.data.axis.start && p.data.now <= p.data.axis.end && (
         <div
           className="ln-today"
           title={`As of ${shortDate(new Date(p.data.now).toISOString())}`}

@@ -1,5 +1,3 @@
-export type Span = { readonly first: number; readonly last: number } | null;
-
 export type ConflictKind = 'same' | 'before' | 'unplanned';
 
 export interface Conflict {
@@ -8,33 +6,42 @@ export interface Conflict {
   kind: ConflictKind;
 }
 
-export function findConflicts(
-  openEdges: ReadonlyArray<readonly [number, number]>,
-  spans: ReadonlyMap<number, Span>,
-): Conflict[] {
-  const out: Conflict[] = [];
-  for (const [pred, succ] of openEdges) {
-    if (!spans.has(pred) || !spans.has(succ)) continue;
-    const ps = spans.get(pred) ?? null;
-    const ss = spans.get(succ) ?? null;
-    if (!ss) continue;
-    if (!ps) out.push({ pred, succ, kind: 'unplanned' });
-    else if (ss.first < ps.last) out.push({ pred, succ, kind: 'before' });
-    else if (ss.first === ps.last) out.push({ pred, succ, kind: 'same' });
-  }
-  return out;
-}
-
 export interface TimeSpan {
   readonly from: number;
   readonly lastFrom: number;
   readonly to: number;
 }
 
-export function timeConflict(pred: TimeSpan | null, succ: TimeSpan | null): ConflictKind | null {
-  if (!succ) return null;
-  if (!pred) return 'unplanned';
+export interface Planned {
+  readonly paths: ReadonlySet<string>;
+  readonly dated: TimeSpan | null;
+}
+
+function timeConflict(pred: TimeSpan, succ: TimeSpan): ConflictKind | null {
   if (succ.from < pred.lastFrom) return 'before';
   if (succ.from < pred.to) return 'same';
   return null;
+}
+
+// Undated sprints have no time order (their tree position is not chronological), so 'before' requires dates on both sides.
+// Without a dated conflict, 'same' applies only when both cards sit in the exact same single sprint.
+export function plannedConflict(pred: Planned, succ: Planned): ConflictKind | null {
+  if (succ.paths.size === 0) return null;
+  if (pred.paths.size === 0) return 'unplanned';
+  const timed = pred.dated && succ.dated ? timeConflict(pred.dated, succ.dated) : null;
+  if (timed) return timed;
+  const [only] = pred.paths;
+  return pred.paths.size === 1 && succ.paths.size === 1 && only !== undefined && succ.paths.has(only) ? 'same' : null;
+}
+
+export function findConflicts(
+  openEdges: ReadonlyArray<readonly [number, number]>,
+  planned: ReadonlyMap<number, Planned>,
+): Conflict[] {
+  return openEdges.flatMap(([pred, succ]) => {
+    const p = planned.get(pred);
+    const s = planned.get(succ);
+    const kind = p && s ? plannedConflict(p, s) : null;
+    return kind ? [{ pred, succ, kind }] : [];
+  });
 }
