@@ -100,6 +100,20 @@ export function projectsUsing(snapshot: AppSnapshot | null | undefined, profileI
 
 const otherProjects = (n: number): string => (n === 1 ? '1 other project' : `${n} other projects`);
 
+export interface DefaultProfileUse {
+  projectId: string;
+  profileId: string;
+  name: string;
+}
+
+// Null for a project with a profile of its own: one it is pinned to, or the one saved for its process.
+export function defaultProfileUse(snapshot: AppSnapshot | null | undefined): DefaultProfileUse | null {
+  const project = activeProject(snapshot?.settings);
+  const profile = snapshot?.profile;
+  if (!project || !profile || snapshot?.profile_source !== 'collection_default') return null;
+  return { projectId: project.id, profileId: profile.id, name: profile.name };
+}
+
 export type ProfileNotice =
   { kind: 'shared'; text: string } | { kind: 'unknown_process'; text: string; templateId: string; profileId: string };
 

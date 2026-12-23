@@ -34,10 +34,13 @@ export function spanPx(span: number): number {
   return span * CELL_PX + (span - 1) * GAP_PX;
 }
 
-export function footText(team: string, fetchedAt: number, nowSecs: number): string {
+export const defaultProfileText = (name: string): string =>
+  `This project uses the default profile of the collection, "${name}".`;
+
+export function footText(team: string, fetchedAt: number, nowSecs: number, defaultProfile = false): string {
   const mins = Math.max(0, Math.floor((nowSecs - fetchedAt) / 60));
   const age = mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : `${plural(Math.floor(mins / 60), 'hour')} ago`;
-  return `${team || 'Project'} · ${age}`;
+  return `${team || 'Project'} · ${age}${defaultProfile ? ' · default profile' : ''}`;
 }
 
 export interface RenderDeps {
