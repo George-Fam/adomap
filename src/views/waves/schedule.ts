@@ -13,6 +13,7 @@ export interface ScheduleInput {
   edges: readonly Edge[];
   items: ReadonlyMap<number, WorkItem>;
   isDone: (it: WorkItem) => boolean;
+  history: boolean;
   counts?: (id: number) => boolean;
   cap: WaveCap;
 }
@@ -36,6 +37,12 @@ export function scheduleWaves(input: ScheduleInput): Schedule {
     return { waves, deferred: new Map(), unestimatedCost: null, unestimated: 0 };
   }
 
+  const item = (id: number): WorkItem | undefined => input.items.get(id);
+  const isOpen = (id: number): boolean => {
+    const it = item(id);
+    return it !== undefined && !input.isDone(it);
+  };
+
   // Only cards with a base wave: they form a DAG and all their predecessors have one too.
   const ids = [...waves.keys()];
   const preds = new Map<number, number[]>(ids.map((id) => [id, []]));
@@ -43,17 +50,14 @@ export function scheduleWaves(input: ScheduleInput): Schedule {
   const seen = new Set<string>();
   for (const [p, s] of input.edges) {
     if (p === s || !waves.has(p) || !waves.has(s) || seen.has(`${p}>${s}`)) continue;
+    // The open-work order ignores links to or from done cards, as buildMap does. The historical order keeps them.
+    if (!input.history && !(isOpen(p) && isOpen(s))) continue;
     seen.add(`${p}>${s}`);
     preds.get(s)?.push(p);
     succs.get(p)?.push(s);
   }
 
   const counts = input.counts ?? (() => true);
-  const item = (id: number): WorkItem | undefined => input.items.get(id);
-  const isOpen = (id: number): boolean => {
-    const it = item(id);
-    return it !== undefined && !input.isDone(it);
-  };
   const competes = (id: number): boolean => isOpen(id) && counts(id);
 
   // Successors always have a later base wave, so iterating right-to-left computes longest open chain in one pass.

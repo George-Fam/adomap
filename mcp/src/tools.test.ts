@@ -58,8 +58,8 @@ describe('tools on a synthetic snapshot', () => {
     const out = await run('get_waves');
     expect(out.project).toEqual({ id: 'p1', name: 'Demo' });
     expect(out.waves).toEqual([
-      { wave: 2, open: 1, items: [{ id: 3, title: 't3', type: 'Story', state: 'Blocked' }], more: 0 },
-      { wave: 3, open: 1, items: [{ id: 4, title: 't4', type: 'Story', state: 'New', points: 3 }], more: 0 },
+      { wave: 1, open: 1, items: [{ id: 3, title: 't3', type: 'Story', state: 'Blocked' }], more: 0 },
+      { wave: 2, open: 1, items: [{ id: 4, title: 't4', type: 'Story', state: 'New', points: 3 }], more: 0 },
     ]);
     expect(out.ready).toEqual([{ id: 3, title: 't3', type: 'Story', state: 'Blocked' }]);
   });
@@ -105,8 +105,8 @@ describe('tools on a synthetic snapshot', () => {
     expect(all.csv.split('\r\n')).toEqual([
       'ID,Title,Type,Features,State,Iteration,Assignee,Points,Wave,Waits on',
       '2,t2,Story,Feature one,Closed,Unplanned,,,W1,',
-      '3,t3,Story,Feature one,Blocked,Unplanned,,,W2,#2',
-      '4,t4,Story,Feature one,New,Unplanned,,3,W3,#3',
+      '3,t3,Story,Feature one,Blocked,Unplanned,,,W1,#2',
+      '4,t4,Story,Feature one,New,Unplanned,,3,W2,#3',
       '',
     ]);
     const open = (await runTool(tool, doc, { status: 'open', bom: true })) as { rows: number; csv: string };

@@ -1,7 +1,7 @@
-import type { Dependency } from '../api/generated/Dependency';
 import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { WorkItem } from '../api/generated/WorkItem';
+import { isDone } from './workspace';
 
 export interface MapOptions {
   groupLevel?: number;
@@ -29,6 +29,11 @@ export interface MapModel {
   waves: Map<number, number> | null;
   cycles: number[][];
   edges: Array<readonly [number, number]>;
+}
+
+export interface WaveOrder {
+  waves: Map<number, number>;
+  cycles: number[][];
 }
 
 export function columnIndex(columns: readonly MapColumn[]): Map<string, number> {
@@ -186,30 +191,31 @@ export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptio
       seen.add(`${a}>${b}`);
       edges.push([a, b] as const);
     }
+    // Done cards (completed or removed) hold nothing back and wait on nothing, so only links between open cards
+    // order these waves. Done cards stay in the first wave, and a loop through one is not a cycle.
+    const open = new Set(cards.filter((c) => !isDone(c)).map((c) => c.id));
     ({ waves, cycles } = layer(
       cards.map((c) => c.id),
-      snapshot.dependencies,
-      cardOf,
+      edges.filter(([p, q]) => open.has(p) && open.has(q)),
     ));
   }
 
   return { groupLevel, cardLevel, columns, groups: ordered.map(([, g]) => g), waves, cycles, edges };
 }
 
-function layer(
-  ids: number[],
-  deps: readonly Dependency[],
-  cardOf: (id: number) => number | null,
-): { waves: Map<number, number>; cycles: number[][] } {
+// Whole chain including finished work. Computed only when done cards are shown so buildMap does not lay out twice.
+export function historicalOrder(model: MapModel): WaveOrder {
+  return layer(
+    model.groups.flatMap((g) => g.cells.flat().map((c) => c.id)),
+    model.edges,
+  );
+}
+
+function layer(ids: readonly number[], edges: MapModel['edges']): WaveOrder {
   const succ = new Map<number, Set<number>>(ids.map((id) => [id, new Set()]));
   const indeg = new Map<number, number>(ids.map((id) => [id, 0]));
-  for (const d of deps) {
-    const p = cardOf(d.predecessor);
-    const s = cardOf(d.successor);
-    if (p === null || s === null || p === s) continue;
-    const set = succ.get(p);
-    if (!set || set.has(s)) continue;
-    set.add(s);
+  for (const [p, s] of edges) {
+    succ.get(p)?.add(s);
     indeg.set(s, (indeg.get(s) ?? 0) + 1);
   }
 

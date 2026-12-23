@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { toCsv, tableToCsvTable } from '../../src/domain/export/csv';
+import { historicalOrder } from '../../src/domain/mapModel';
 import { lastDay } from '../../src/domain/pace/forecast';
 import { forecastTeams } from '../../src/domain/pace/teamPace';
 import { currentIndex } from '../../src/domain/sprints';
@@ -219,13 +220,18 @@ export const getRollup = defineTool({
 export const getWaves = defineTool({
   name: 'get_waves',
   description:
-    'Dependency waves as in the Waves view: wave 1 holds the cards that can start now, each later wave the cards ' +
-    'whose predecessors sit in earlier waves. Also the ready cards, cycles, and an optional per-wave limit in cards ' +
-    `or points that defers cards to later waves. ${REFRESH_NOTE}`,
+    'Dependency waves as in the Waves view. By default waves count open work only: wave 1 holds the open cards ' +
+    'that can start now, completed and removed predecessors delay nothing, and a cycle is a loop of open cards. ' +
+    'With include_done, done and removed cards are listed. Waves and cycles then follow the whole chain including ' +
+    'finished work, so an open card that is ready can be in a later wave. Also returns ready cards, cycles, and ' +
+    `an optional per-wave limit in cards or points that defers cards to later waves. ${REFRESH_NOTE}`,
   inputSchema: schema({
     cap_unit: z.enum(['none', 'cards', 'points']).optional().describe('Per-wave limit unit (default none).'),
     cap_limit: z.number().positive().optional().describe('Cards or points per wave, with cap_unit.'),
-    include_done: optBool('List done and removed cards too (default false).'),
+    include_done: optBool(
+      'List done and removed cards and compute waves and cycles over the whole chain including finished work ' +
+        '(default false).',
+    ),
     include_unlinked: optBool(
       'Include cards with no dependency link at all (default false; they could start any time).',
     ),
@@ -238,13 +244,16 @@ export const getWaves = defineTool({
     const includeDone = args.include_done ?? false;
     const maxWaves = args.max_waves ?? 20;
     const limit = args.limit ?? 50;
-    const { waves, edges, cycles } = ctx.model;
-    if (waves === null) {
+    const { edges } = ctx.model;
+    if (ctx.model.waves === null) {
       return {
         waves: null,
         note: 'No dependency links between cards in this data. The profile decides which link types count as dependencies.',
       };
     }
+    const { waves, cycles } = includeDone
+      ? historicalOrder(ctx.model)
+      : { waves: ctx.model.waves, cycles: ctx.model.cycles };
     // As the Waves view: with no link between two cards, every card is unlinked and shown.
     const includeUnlinked = args.include_unlinked ?? edges.length === 0;
     const cards = ctx.rows.map((r) => r.item);
@@ -255,6 +264,7 @@ export const getWaves = defineTool({
       edges,
       items,
       isDone,
+      history: includeDone,
       counts: (id) => includeUnlinked || linked.has(id),
       cap: { unit, limit: capLimit },
     });
@@ -267,7 +277,7 @@ export const getWaves = defineTool({
     }
     const order = [...byWave.keys()].sort((a, b) => a - b);
     const inCycle = new Set(cycles.flat());
-    const behind = cards.filter((c) => !waves.has(c.id) && !inCycle.has(c.id) && !isDone(c));
+    const behind = cards.filter((c) => !waves.has(c.id) && !inCycle.has(c.id) && (includeDone || !isDone(c)));
     const ready = cards.filter((c) => !isDone(c) && ctx.ready.has(c.id) && (includeUnlinked || linked.has(c.id)));
     return {
       waves: order.slice(0, maxWaves).map((w) => {

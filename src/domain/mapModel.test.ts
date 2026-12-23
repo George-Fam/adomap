@@ -8,6 +8,8 @@ import { buildMap, highestLevelWithCards, visibleLevels, withoutIdleColumns } fr
 const item = (id: number, item_type: string, parent: number | null, iteration = '', state = 'New'): WorkItem =>
   workItem(id, { title: `Item ${id}`, item_type, state, parent, iteration });
 
+const done = (it: WorkItem): WorkItem => ({ ...it, state_category: 'completed' });
+
 const profile = {
   levels: [
     { name: 'Initiatives', types: ['Initiative'] },
@@ -110,6 +112,42 @@ describe('buildMap', () => {
     expect(m.waves?.has(3)).toBe(false);
     expect(m.waves?.has(5)).toBe(false);
     expect(m.waves?.get(6)).toBe(0);
+  });
+
+  it('lets a completed or removed predecessor hold nothing back', () => {
+    const list = [
+      done(item(20, 'Feature', 2)),
+      { ...item(21, 'Feature', 2), state_category: 'removed' as const },
+      item(22, 'Feature', 2),
+      item(23, 'Feature', 2),
+      item(24, 'Feature', 2),
+      done(item(25, 'Feature', 2)),
+    ];
+    const deps = [
+      { predecessor: 20, successor: 21 },
+      { predecessor: 21, successor: 22 },
+      { predecessor: 22, successor: 23 },
+      { predecessor: 20, successor: 24 },
+      { predecessor: 23, successor: 25 },
+    ];
+    const m = buildMap(snap(list, deps), profile);
+    expect(Object.fromEntries(m.waves ?? [])).toEqual({ 20: 0, 21: 0, 22: 0, 23: 1, 24: 0, 25: 0 });
+    expect(m.edges).toHaveLength(deps.length);
+  });
+
+  it('does not count a loop through a done card as a cycle', () => {
+    const list = [done(item(20, 'Feature', 2)), item(21, 'Feature', 2), item(22, 'Feature', 2)];
+    const m = buildMap(
+      snap(list, [
+        { predecessor: 20, successor: 21 },
+        { predecessor: 21, successor: 22 },
+        { predecessor: 22, successor: 20 },
+      ]),
+      profile,
+    );
+    expect(m.cycles).toEqual([]);
+    expect(Object.fromEntries(m.waves ?? [])).toEqual({ 20: 0, 21: 0, 22: 1 });
+    expect(m.edges).toHaveLength(3);
   });
 });
 
