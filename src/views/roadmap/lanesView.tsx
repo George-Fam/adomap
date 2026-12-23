@@ -36,6 +36,7 @@ import {
   type LaneSprint,
   type LanesModel,
 } from './lanes';
+import { cardFacts } from './model';
 
 export interface LanesInput {
   snapshot: Snapshot;
@@ -374,8 +375,23 @@ function linksOf(p: Paint, c: LaneCard): { waits: LaneLink[]; holds: LaneLink[] 
   return p.links.get(c) ?? NO_LINKS;
 }
 
+const pctOf = (c: LaneCard): string => `${Math.round(c.d.pct * 100)}%`;
+
+function summaryOf(p: Paint, c: LaneCard): string {
+  const { waits, holds } = linksOf(p, c);
+  const clashes = [...waits, ...holds].filter((l) => l.clash).length;
+  return (
+    `${cardFacts(c.card, laneName(c.lane))}, ${pctOf(c)} done` +
+    (c.d.blocked > 0 ? `, ${c.d.blocked} blocked` : '') +
+    (waits.length > 0 ? `, waits on ${waits.length}` : '') +
+    (holds.length > 0 ? `, holds up ${holds.length}` : '') +
+    (clashes > 0 ? `, ${plural(clashes, 'planning conflict')}` : '')
+  );
+}
+
 function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
   const select = (): void => p.actions.select(c.card.id);
+  const text = summaryOf(p, c);
   if (c.from === null || c.to === null) {
     const col = p.data.extras.find((x) => x.path === null);
     return (
@@ -383,7 +399,8 @@ function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
         <button
           className="rm-hatch ln-hatch"
           type="button"
-          aria-label={`${c.card.title}: unplanned`}
+          title={`${text}, unplanned`}
+          aria-label={`${text}, unplanned`}
           style={
             col
               ? { right: 'auto', left: `${X(p, col.start) + 1}px`, width: `${X(p, col.end) - X(p, col.start) - 2}px` }
@@ -396,15 +413,7 @@ function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
       </div>
     );
   }
-  const pct = `${Math.round(c.d.pct * 100)}%`;
   const { waits, holds } = linksOf(p, c);
-  const clashes = [...waits, ...holds].filter((l) => l.clash).length;
-  const text =
-    `${c.card.title} (#${c.card.id}), ${laneName(c.lane)}, ${c.card.state}, ${pct} done` +
-    (c.d.blocked > 0 ? `, ${c.d.blocked} blocked` : '') +
-    (waits.length > 0 ? `, waits on ${waits.length}` : '') +
-    (holds.length > 0 ? `, holds up ${holds.length}` : '') +
-    (clashes > 0 ? `, ${plural(clashes, 'planning conflict', 'planning conflicts')}` : '');
   const depMark = (list: LaneLink[], word: 'needs' | 'blocks') => {
     if (!list.length) return null;
     const clash = list.some((l) => l.clash);
@@ -448,7 +457,7 @@ function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
           )}
           {depMark(waits, 'needs')}
           {depMark(holds, 'blocks')}
-          <span className="rm-pct">{pct}</span>
+          <span className="rm-pct">{pctOf(c)}</span>
         </span>
       </button>
     </div>
@@ -465,7 +474,7 @@ function LabelCell({ c, p }: { c: LaneCard; p: Paint }) {
   const first = outside[0];
   return (
     <div className="ln-labelcell">
-      <button className="rm-title" type="button" title={c.card.title} onClick={() => p.actions.select(c.card.id)}>
+      <button className="rm-title" type="button" title={summaryOf(p, c)} onClick={() => p.actions.select(c.card.id)}>
         {c.card.title}
       </button>
       {c.alsoIn.length > 0 && (
