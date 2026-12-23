@@ -24,6 +24,8 @@ export interface SimulationOptions {
   seed?: number;
   maxSprints?: number;
   firstFraction?: number;
+  // Off when only the finish dates are read: the bands and shares of a chart are most of the time taken.
+  bands?: boolean;
 }
 
 export interface Band {
@@ -47,7 +49,7 @@ export function simulate(
   o: SimulationOptions = {},
 ): Simulation | null {
   const r = runs(remaining, velocities, o);
-  return r && summarizeRuns(r);
+  return r && summarizeRuns(r, o.bands);
 }
 
 export interface Runs {
@@ -81,7 +83,7 @@ export function runs(remaining: number, velocities: readonly number[], o: Simula
   return { paths, finish, sample: velocities.length, max };
 }
 
-export function summarizeRuns({ paths, finish: unsorted, sample, max }: Runs): Simulation {
+export function summarizeRuns({ paths, finish: unsorted, sample, max }: Runs, withBands = true): Simulation {
   const count = paths.length;
   const finish = [...unsorted].sort((a, b) => a - b);
   const at = (p: number): number | null => {
@@ -92,7 +94,7 @@ export function summarizeRuns({ paths, finish: unsorted, sample, max }: Runs): S
   const done85 = at(0.85);
   const bands: Band[] = [];
   const doneBy: number[] = [];
-  for (let k = 0; k <= (done85 ?? max); k += 1) {
+  for (let k = 0; withBands && k <= (done85 ?? max); k += 1) {
     const col = paths.map((p) => (k < p.length ? (p[k] ?? 0) : 0)).sort((a, b) => a - b);
     bands.push({ low: percentile(col, 0.15), mid: percentile(col, 0.5), high: percentile(col, 0.85) });
     doneBy.push(finish.filter((f) => f <= k).length / count);
@@ -111,7 +113,7 @@ export interface Combined {
 }
 
 // Truncate steps to the earliest team horizon so every team's runs remain defined; all teams must share the same run count.
-export function combine(teams: readonly TeamRuns[]): Combined | null {
+export function combine(teams: readonly TeamRuns[], withBands = true): Combined | null {
   const first = teams[0];
   if (!first) return null;
   const count = first.runs.paths.length;
@@ -135,7 +137,7 @@ export function combine(teams: readonly TeamRuns[]): Combined | null {
   const last = done85 ?? steps.length;
   const bands: Band[] = [];
   const doneBy: number[] = [];
-  for (let k = 0; k <= last; k += 1) {
+  for (let k = 0; withBands && k <= last; k += 1) {
     const at = k === 0 ? -Infinity : (steps[k - 1] ?? Infinity);
     const totals = Array.from({ length: count }, (_, r) =>
       teams.reduce((sum, t) => {

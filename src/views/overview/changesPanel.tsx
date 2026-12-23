@@ -3,8 +3,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LoadedMark } from '../../api/client';
 import type { ViewActions, ViewContext } from '../contract';
 import { notify } from '../shared/toast';
-import { useAfterPaint } from './afterPaint';
+import { pause, useAfterPaint } from './afterPaint';
 import { moreItems, type Line } from './changeLines';
+import { forecastText, type ForecastText } from './forecastLines';
+import { ForecastPart } from './forecastPart';
 import { Panel } from './panel';
 import { newMark, readingOf, sinceText, spokenText, type MarkPlace, type Reading } from './reading';
 
@@ -63,7 +65,20 @@ interface Key {
   loaded: LoadedMark | null;
 }
 
-const compute = ({ ctx, place, loaded }: Key) => loaded && readingOf(ctx, place.overlay, loaded);
+interface Result {
+  reading: Reading;
+  // Undefined while the forecast runs, null when it failed.
+  forecast?: ForecastText | null;
+}
+
+async function compute({ ctx, place, loaded }: Key, first: (part: Result | null) => void): Promise<Result | null> {
+  if (!loaded) return null;
+  const reading = readingOf(ctx, place.overlay, loaded);
+  if (reading.kind !== 'changes') return { reading, forecast: null };
+  first({ reading });
+  await pause();
+  return { reading, forecast: await forecastText(ctx, reading.mark, pause).catch(() => null) };
+}
 
 export function ChangesPanel({
   subject,
@@ -91,7 +106,7 @@ export function ChangesPanel({
   const key = useMemo<Key>(() => ({ subject, ctx, place, loaded }), [subject, ctx, place, loaded]);
   // Everything below is drawn from `shown`, never from newer props: list, date and titles are of the same data.
   const shown = useAfterPaint(key, compute);
-  const reading = shown?.value;
+  const reading = shown?.value?.reading;
   // Opening the page is not news, so the first result is not read aloud.
   const [said, setSaid] = useState<{ reading: Reading | null; n: number }>({ reading: null, n: 0 });
   if (reading && reading !== said.reading) setSaid({ reading, n: said.n + 1 });
@@ -142,6 +157,7 @@ export function ChangesPanel({
               <p className="ov-muted">No item changed.</p>
             )}
             {reading.notAssessed && <Caption1 className="ov-muted">{reading.notAssessed}</Caption1>}
+            <ForecastPart text={shown.value?.forecast} />
           </>
         )}
       </Panel>

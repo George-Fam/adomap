@@ -324,6 +324,28 @@ export function forecastFrom(input: PaceInput, plan: ForecastPlan, result: Histo
   return only ? fromNow(d) : d;
 }
 
+// The finish dates of a list of items at the end of the plan, without a history request: the pace comes from the
+// finished sprints in `plan`. Without the bands of the chart, which nothing reads here.
+export function forecastOf(
+  input: PaceInput,
+  plan: ForecastPlan,
+  items: readonly HistoryItem[],
+): Forecast | { note: string } {
+  const boundaries = plan.boundaries.slice(-1);
+  const snapshots = boundaries.map(({ instant }) => ({
+    instant,
+    past: false,
+    items: [...items],
+    predecessors: [],
+    dependencies: [],
+  }));
+  const result: HistoryResult = { snapshots, future: [], warnings: [] };
+  const unit = drawnUnit(input, plan, result);
+  const points = remainingAt(input, result, boundaries, undefined, unit);
+  if (!points) return { note: `No ${unitWords(unit).long} to forecast.` };
+  return simulated(input, plan, result, points, unit, undefined, false);
+}
+
 function simulated(
   input: PaceInput,
   plan: ForecastPlan,
@@ -331,8 +353,9 @@ function simulated(
   points: Forecast['points'],
   unit: BurndownUnit,
   item?: ItemScope,
+  bands = true,
 ): Forecast {
-  if (plan.teams) return teamsSimulated(input, plan.teams, result, points, unit, item);
+  if (plan.teams) return teamsSimulated(input, plan.teams, result, points, unit, item, bands);
   const { sprints, firstFraction, lengthDays } = futureSprints(input.model.columns, input.asOf, MAX_SPRINTS);
   const open = (measure: Measure): number => openNow(input, result, plan.boundaries, item, measure);
   const { left, leftOut } = measured(unit, {
@@ -346,7 +369,7 @@ function simulated(
       ? simulate(
           left,
           plan.sample.map((v) => v.value),
-          { runs: RUNS, seed: teamSeed(input.team), maxSprints: MAX_SPRINTS, firstFraction },
+          { runs: RUNS, seed: teamSeed(input.team), maxSprints: MAX_SPRINTS, firstFraction, bands },
         )
       : null;
   return {
@@ -376,6 +399,7 @@ function teamsSimulated(
   points: Forecast['points'],
   chart: BurndownUnit,
   item?: ItemScope,
+  bands = true,
 ): Forecast {
   const last = points.at(-1)?.b;
   const lastOnly = last ? [last] : [];
@@ -421,6 +445,7 @@ function teamsSimulated(
         parts.flatMap((p) =>
           p.runs ? [{ runs: scaled(p.runs, p.drawn / p.left), ends: p.future.map((f) => f.end) }] : [],
         ),
+        bands,
       )
     : null;
   const future: FutureSprint[] = (c?.steps ?? []).map((end) => {
@@ -431,7 +456,7 @@ function teamsSimulated(
     team: p.team,
     unit: p.unit,
     left: p.left,
-    sim: p.runs && summarizeRuns(p.runs),
+    sim: p.runs && summarizeRuns(p.runs, bands),
     future: p.future,
     sample: p.sample.length,
   }));
