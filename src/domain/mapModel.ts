@@ -1,6 +1,7 @@
 import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { WorkItem } from '../api/generated/WorkItem';
+import { components } from './components';
 import { isDone } from './workspace';
 
 export interface MapOptions {
@@ -255,44 +256,13 @@ function layer(ids: readonly number[], edges: MapModel['edges']): WaveOrder {
   }
 
   const rest = ids.filter((id) => !waves.has(id));
-  return { waves, cycles: rest.length > 0 ? sccs(rest, succ) : [] };
+  return { waves, cycles: rest.length > 0 ? cyclesIn(rest, succ) : [] };
 }
 
-function sccs(nodes: number[], succ: Map<number, Set<number>>): number[][] {
-  const inRest = new Set(nodes);
-  const index = new Map<number, number>();
-  const low = new Map<number, number>();
-  const onStack = new Set<number>();
-  const stack: number[] = [];
-  const out: number[][] = [];
-  let counter = 0;
-  const visit = (v: number): void => {
-    index.set(v, counter);
-    low.set(v, counter);
-    counter += 1;
-    stack.push(v);
-    onStack.add(v);
-    for (const w of succ.get(v) ?? []) {
-      if (!inRest.has(w)) continue;
-      if (!index.has(w)) {
-        visit(w);
-        low.set(v, Math.min(low.get(v) ?? 0, low.get(w) ?? 0));
-      } else if (onStack.has(w)) {
-        low.set(v, Math.min(low.get(v) ?? 0, index.get(w) ?? 0));
-      }
-    }
-    if (low.get(v) === index.get(v)) {
-      const comp: number[] = [];
-      let w: number | undefined;
-      do {
-        w = stack.pop();
-        if (w === undefined) break;
-        onStack.delete(w);
-        comp.push(w);
-      } while (w !== v);
-      if (comp.length > 1) out.push(comp.sort((a, b) => a - b));
-    }
-  };
-  for (const v of nodes) if (!index.has(v)) visit(v);
-  return out;
+function cyclesIn(ids: readonly number[], succ: ReadonlyMap<number, ReadonlySet<number>>): number[][] {
+  const index = new Map(ids.map((id, i) => [id, i]));
+  const { part, order } = components(ids.map((id) => [...(succ.get(id) ?? [])].flatMap((s) => index.get(s) ?? [])));
+  const groups: number[][] = [];
+  for (const i of order) (groups[part[i] as number] ??= []).push(ids[i] as number);
+  return groups.filter((g) => g.length > 1).map((g) => g.sort((a, b) => a - b));
 }
