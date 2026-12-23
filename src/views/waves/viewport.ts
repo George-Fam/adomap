@@ -20,6 +20,12 @@ export function scrollAfterZoom(
   return { left: Math.max(0, (scroll.left + ax) * k - ax), top: Math.max(0, (scroll.top + ay) * k - ay) };
 }
 
+// Focus that has nothing to show leaves an empty or plain board at 100%.
+// Saving that place would overwrite the one the reader comes back to.
+export function keepsPlace(asked: boolean | null, focusing: boolean, cards: number): boolean {
+  return asked !== true && !focusing && cards > 0;
+}
+
 export interface LaneFit {
   k: number;
   lines: number;

@@ -120,9 +120,14 @@ export function links(model: MapModel): Links {
 export function linksOf(edges: ReadonlyArray<readonly [number, number]>): LinkEnds {
   const before = new Map<number, number[]>();
   const after = new Map<number, number[]>();
+  const add = (to: Map<number, number[]>, id: number, other: number): void => {
+    const ids = to.get(id);
+    if (ids) ids.push(other);
+    else to.set(id, [other]);
+  };
   for (const [p, s] of edges) {
-    after.set(p, [...(after.get(p) ?? []), s]);
-    before.set(s, [...(before.get(s) ?? []), p]);
+    add(after, p, s);
+    add(before, s, p);
   }
   return { before, after };
 }

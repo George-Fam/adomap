@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitLane } from './viewport';
+import { fitLane, keepsPlace } from './viewport';
 
 describe('fitLane', () => {
   it('keeps normal text in tall rows and allows up to four title lines', () => {
@@ -50,5 +50,18 @@ describe('fitLane', () => {
     expect(tall.k).toBe(0);
     expect(tall.inline).toBe(false);
     expect(fitLane(30, 30).inline).toBe(true);
+  });
+});
+
+describe('keepsPlace', () => {
+  it('saves the place of a whole board only, never of a board that focus is asked for on or that is empty', () => {
+    expect(keepsPlace(false, false, 9)).toBe(true);
+    expect(keepsPlace(null, false, 9)).toBe(true);
+    expect(keepsPlace(null, true, 9)).toBe(false);
+    expect(keepsPlace(true, true, 9)).toBe(false);
+    expect(keepsPlace(true, false, 0)).toBe(false);
+    expect(keepsPlace(true, false, 9)).toBe(false);
+    expect(keepsPlace(null, false, 0)).toBe(false);
+    expect(keepsPlace(false, false, 0)).toBe(false);
   });
 });
