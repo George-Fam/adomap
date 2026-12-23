@@ -27,6 +27,7 @@
   color: var(--muted);
 }
 .att-body {
+  container-type: inline-size;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -39,8 +40,7 @@
 .att-grid .att-row,
 .att-grid .att-headrow {
   display: grid;
-  grid-template-columns: 4rem minmax(0, 5fr) 8.5rem 7rem var(--att-own);
-  column-gap: 0.5rem;
+  grid-template-columns: 4.5rem minmax(0, 5fr) 9rem 7.5rem var(--att-own);
   align-items: center;
 }
 .att-grid .att-row {
@@ -54,7 +54,7 @@
 .att-grid .att-hcell,
 .att-grid .att-cell {
   min-width: 0;
-  padding-inline: 0.25rem;
+  padding-inline: 0.25rem 0.75rem;
 }
 .att-grid .att-hcell {
   font-weight: 600;
@@ -89,10 +89,19 @@
   background: var(--track);
   font-size: var(--fontSizeBase200);
 }
+.att-reason.is-blocked,
 .att-reason.is-late,
 .att-late {
   color: var(--behind);
   font-weight: 600;
+}
+.att-body .att-h {
+  display: block;
+  margin: 0.75rem 0 0.25rem;
+}
+.att-body .att-guide,
+.att-body .att-closed {
+  margin: 0.5rem 0;
 }
 .att-body .att-quiet {
   max-width: 50rem;
@@ -113,4 +122,14 @@
 .att-chips .att-chip[aria-checked='true'] {
   color: var(--accent);
   font-weight: 600;
+}
+@container (max-width: 56rem) {
+  .att-grid .att-row,
+  .att-grid .att-headrow {
+    grid-template-columns: 3.75rem minmax(0, 4fr) 8.25rem 5.5rem var(--att-own);
+  }
+  .att-grid .att-hcell,
+  .att-grid .att-cell {
+    padding-inline: 0.25rem;
+  }
 }

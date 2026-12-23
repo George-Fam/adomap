@@ -10,25 +10,40 @@ import {
   ToolbarRadioButton,
   ToolbarRadioGroup,
 } from '@fluentui/react-components';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ContentViewProps } from '../contract';
 import '../../styles/attention.css';
 import { EmptyState, NoMatch } from '../shared/ui';
 import { ownColumns, REASONS } from './columns';
 import { Grid } from './grid';
+import { HeldUpTables } from './heldUp';
 import { DEFAULT_STALE_DAYS } from './model';
 import { atThreshold, buildAttention, filterRows, THRESHOLDS, type ReasonKey, type Row } from './rank';
-import { ALL, EMPTY, FILTERS, MINOR, NEXT, notChecked, QUIET, quietLabel, STALE_AFTER, undatedNote } from './text';
+import {
+  ALL,
+  EMPTY,
+  FILTERS,
+  HELD,
+  MINOR,
+  NEXT,
+  notChecked,
+  QUIET,
+  quietLabel,
+  STALE_AFTER,
+  undatedNote,
+} from './text';
 
 const ALL_KEY = 'all';
 
 const QUIET_KEY = 'quiet';
+const HELD_KEY = 'heldUp';
 
 interface FilterList {
   key: string;
   label: string;
   hint: string;
   rows: Row[];
+  count?: number;
 }
 
 function Quiet({ lists }: { lists: readonly FilterList[] }) {
@@ -57,8 +72,13 @@ export function AttentionView({ ctx, actions, visible, selected, open }: Content
   const [picked, setPicked] = useState<string>(open ?? ALL_KEY);
   const body = useRef<HTMLDivElement>(null);
   const attention = useMemo(() => buildAttention(ctx), [ctx]);
+  const shown = useCallback(
+    (id: number): boolean => !attention.held.cardIds.has(id) || visible(id),
+    [attention, visible],
+  );
   const { lists, quiet, hidden } = useMemo(() => {
-    const isShown = (r: Row): boolean => !r.card || visible(r.item.id);
+    const isShown = (r: Row): boolean => shown(r.item.id);
+    const held = [...attention.held.blocked, ...attention.held.open].filter((r) => shown(r.item.id));
     const all = atThreshold(attention.rows, staleDays);
     const rows = all.filter(isShown);
     const off = new Set<string>(attention.off.map((o) => o.key));
@@ -70,12 +90,13 @@ export function AttentionView({ ctx, actions, visible, selected, open }: Content
     const quiet = checks.filter(isQuiet);
     const lists: FilterList[] = [
       { key: ALL_KEY, ...ALL, rows },
+      { key: HELD_KEY, label: HELD.label, hint: HELD.hint, count: held.length, rows: [] },
       ...checks.filter((l) => !isQuiet(l)),
       ...(quiet.length > 0 ? [{ key: QUIET_KEY, label: quietLabel(quiet.length), hint: QUIET.hint, rows: [] }] : []),
       { key: 'next', ...NEXT, rows: attention.next.filter(isShown) },
     ];
     return { lists, quiet, hidden: rows.length < all.length };
-  }, [attention, staleDays, visible]);
+  }, [attention, staleDays, shown]);
   const list = lists.find((l) => l.key === picked) ?? lists[0];
   const key = list?.key ?? ALL_KEY;
   const own = useMemo(
@@ -105,7 +126,7 @@ export function AttentionView({ ctx, actions, visible, selected, open }: Content
         <ToolbarRadioGroup className="att-chips">
           {lists.map((l) => (
             <ToolbarRadioButton key={l.key} name="filter" value={l.key} appearance="subtle" className="att-chip">
-              {l.key === QUIET_KEY ? l.label : `${l.label} ${l.rows.length}`}
+              {l.key === QUIET_KEY ? l.label : `${l.label} ${l.count ?? l.rows.length}`}
             </ToolbarRadioButton>
           ))}
         </ToolbarRadioGroup>
@@ -132,6 +153,14 @@ export function AttentionView({ ctx, actions, visible, selected, open }: Content
       <div className="att-body" key={list.key} ref={body}>
         {key === QUIET_KEY ? (
           <Quiet lists={quiet} />
+        ) : key === HELD_KEY ? (
+          <HeldUpTables
+            held={attention.held}
+            shown={shown}
+            profile={ctx.profile}
+            selected={selected.id}
+            actions={actions}
+          />
         ) : list.rows.length > 0 ? (
           <Grid
             key={list.key}

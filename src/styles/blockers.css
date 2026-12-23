@@ -10,37 +10,3 @@
   padding: 0.5rem 0.75rem;
   border-bottom: 1px solid var(--line);
 }
-.blk-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 0 0.75rem 1rem;
-}
-.blk-body .blk-h {
-  display: block;
-  margin: 1rem 0 0.4rem;
-}
-.blk-muted {
-  color: var(--muted);
-}
-.blk-body .blk-guide {
-  margin: 0.5rem 0;
-}
-.blk-table .blk-hcell {
-  font-weight: 600;
-  white-space: nowrap;
-}
-.blk-table .blk-row {
-  cursor: pointer;
-}
-.blk-table .blk-cell {
-  min-width: 0;
-  padding-block: 0.25rem;
-}
-.blk-late {
-  color: var(--behind);
-  font-weight: 600;
-}
-.blk-closed {
-  margin-top: 0.5rem;
-}

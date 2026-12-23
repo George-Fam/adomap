@@ -44,6 +44,7 @@ export const getBlockers = defineTool({
       profile,
       links: ctx.links,
       sprints: ctx.sprints,
+      openItemLinks: ctx.openItemLinks,
       asOf: ctx.asOf,
       cardIds: ctx.cardIds,
     };
@@ -80,11 +81,11 @@ export const getBlockers = defineTool({
             open: d.items.map((r) => ({
               ...brief(r.item),
               age_days: r.age,
-              late: r.late,
+              late: r.late !== null,
               target: r.item.target,
               owner: r.item.external_owner,
               parent: r.parentTitle,
-              waiting: r.waiting.map(brief),
+              waiting: r.waitingCards.map(brief),
               affects: r.affects,
             })),
             more_open: d.more,

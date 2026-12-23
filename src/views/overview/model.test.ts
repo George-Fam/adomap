@@ -38,6 +38,7 @@ function ctx(items: WorkItem[], p: Profile = profile) {
     profile: p,
     byId: new Map(items.map((i) => [i.id, i])),
     links: { before: new Map(), after: new Map(), open: { before: new Map(), after: new Map() } },
+    openItemLinks: { before: new Map(), after: new Map(), through: new Set<number>() },
     ready: new Set<number>(),
     sprints: sprintsByPath(columns),
     asOf: '2026-01-20T12:00:00Z',

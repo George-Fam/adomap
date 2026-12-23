@@ -11,7 +11,7 @@ import {
   undatedItems,
   type Hit,
 } from '../attention/model';
-import { blockedRows, dependencyRows } from '../blockers/model';
+import { heldUp, type HeldUpContext } from '../blockers/model';
 
 export interface Worst {
   item: WorkItem;
@@ -31,7 +31,7 @@ export interface OverviewSignals {
   done: Tally;
 }
 
-type Inputs = Pick<ViewContext, 'model' | 'profile' | 'byId' | 'links' | 'ready' | 'asOf' | 'sprints'>;
+type Inputs = HeldUpContext & Pick<ViewContext, 'ready'>;
 
 // Both rules list the worst first.
 function listed(hits: readonly Hit[], byId: ReadonlyMap<number, WorkItem>): Signal {
@@ -42,17 +42,14 @@ function listed(hits: readonly Hit[], byId: ReadonlyMap<number, WorkItem>): Sign
 const off = (needs: string): Signal => ({ count: 0, worst: null, off: needs });
 
 export function overviewSignals(ctx: Inputs): OverviewSignals {
-  const { model, profile, byId, asOf } = ctx;
+  const { model, profile, byId } = ctx;
   const rows = cardRows(model);
   const input = attentionInput(ctx, DEFAULT_STALE_DAYS);
 
-  const cardIds = new Set(rows.map((r) => r.item.id));
-  const blockers = { byId, profile, links: ctx.links, sprints: ctx.sprints, asOf, cardIds };
-  const blocked = blockedRows(blockers);
-  const deps = dependencyRows(blockers).open;
+  const { blocked, open: deps } = heldUp(ctx);
   // Both lists come oldest first.
   const held = blocked[0] ?? deps[0];
-  const heldUp = {
+  const heldUpSignal = {
     count: blocked.length + deps.length,
     blocked: blocked.length,
     dependencies: deps.length,
@@ -76,5 +73,5 @@ export function overviewSignals(ctx: Inputs): OverviewSignals {
     ? listed(ruleStale(input), byId)
     : off('Needs the changed date field in the profile.');
 
-  return { heldUp, late: { ...late, undated }, stale, done: tally(rows.map((r) => r.item)) };
+  return { heldUp: heldUpSignal, late: { ...late, undated }, stale, done: tally(rows.map((r) => r.item)) };
 }
