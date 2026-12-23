@@ -31,6 +31,7 @@ import {
   withProjectName,
   type ProfileNotice,
 } from '../../domain/settings';
+import { authDisabled, authHint, authKinds, authLabel, detectPlatform } from '../../domain/signIn';
 import type { AppState, Store } from '../../state/store';
 import { useAppState } from '../app/hooks';
 import { openProfile } from '../app/openDialogs';
@@ -201,12 +202,6 @@ function AddedStep({
   );
 }
 
-const AUTH_LABELS: Record<AuthKind, string> = {
-  pat: 'Personal access token',
-  windows: 'Windows integrated (experimental)',
-  entra: 'Microsoft Entra ID',
-};
-
 const THEME_LABELS: Record<Theme, string> = { system: 'Follow system', light: 'Light', dark: 'Dark' };
 
 function SettingsView({ store, opts, dlg, connection, cur }: Props) {
@@ -376,7 +371,7 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
   const saved = state.snapshot;
   const signedIn = !!saved?.has_token && saved.settings?.connection.auth === 'entra';
   const signInShown = entra && store.browserSignIn;
-  const authKinds: AuthKind[] = services ? ['pat', 'windows', 'entra'] : ['pat', 'windows'];
+  const platform = detectPlatform();
 
   return (
     <form onSubmit={submit}>
@@ -420,27 +415,20 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
               <Field label="Project" required>
                 <Input autoComplete="off" value={fields.project} onChange={(_, d) => set({ project: d.value })} />
               </Field>
-              <Field
-                label="Authentication"
-                hint={
-                  services
-                    ? 'Azure DevOps Services supports a personal access token or Microsoft Entra ID. Windows integrated sign-in is for Azure DevOps Server only.'
-                    : undefined
-                }
-              >
+              <Field label="Authentication" hint={authHint(platform, services, fields.auth)}>
                 <Dropdown
-                  value={AUTH_LABELS[fields.auth]}
+                  value={authLabel(fields.auth, platform)}
                   selectedOptions={[fields.auth]}
                   onOptionSelect={(_, d) => d.optionValue && set({ auth: d.optionValue as AuthKind })}
                 >
-                  {authKinds.map((k) => (
-                    <Option key={k} value={k} disabled={k === 'windows' && services}>
-                      {AUTH_LABELS[k]}
+                  {authKinds(platform, services, fields.auth).map((k) => (
+                    <Option key={k} value={k} disabled={authDisabled(k, platform, services)}>
+                      {authLabel(k, platform)}
                     </Option>
                   ))}
                 </Dropdown>
               </Field>
-              {fields.auth === 'windows' && (
+              {fields.auth === 'windows' && platform !== 'other' && (
                 <Field
                   label="Kerberos SPN"
                   hint="Optional. Must name a host in the same domain as the server (for example, HTTP/tfs.example.com or HTTP/tfs.example.com:8080). Used for Negotiate (Kerberos) only."

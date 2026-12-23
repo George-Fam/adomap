@@ -28,7 +28,7 @@ Verify downloads and check first-launch OS warnings in [docs/setup.md](docs/setu
 
 1. Open the desktop app. It shows **Connect to Azure DevOps** (also under **Settings**).
 2. Enter **Server or organization URL** (`https://dev.azure.com/<organization>` for Services, or your Server root including any virtual directory), **Collection**, and **Project**.
-3. Choose **Authentication**: **Personal access token**, **Microsoft Entra ID** (Services only), or **Windows integrated (experimental)** (Server only).
+3. Choose **Authentication**: **Personal access token**, **Microsoft Entra ID** (Services only), **Windows account** (Windows, Server only), or **Kerberos ticket (experimental)** (Linux, Server only).
 4. Choose **Save** (or **Sign in with Microsoft** for Entra ID). adomap opens **Profile**.
 5. Choose **Detect process** (or **Load preset**), review the levels, types, and states, and choose **Save profile**.
 
@@ -37,7 +37,7 @@ See [docs/setup.md](docs/setup.md) for sign-in options, token scopes, internal C
 ## Documentation
 
 - [Views](docs/views.md): Progress (Overview, Sprint with Pace charts, Rollup), Plan (Waves, Roadmap with team lanes, wave badges, and dependency lines), Act (Attention, including Held up), Items (Table), forecasts, export, and dashboard widgets.
-- [Setup](docs/setup.md): desktop and extension install, sign-in (PAT, Entra ID, Windows), process profiles, internal CAs, and download verification.
+- [Setup](docs/setup.md): desktop and extension install, sign-in (PAT, Entra ID, Windows account, Kerberos), process profiles, internal CAs, and download verification.
 - [adomap-cli](docs/cli.md) and [adomap-mcp](docs/mcp.md): JSON output and MCP tools for scripts and AI assistants.
 - [Diagnose mode](docs/diagnose.md): common server issues (Public URL mismatch, throttling) and metadata-only request traces.
 - [Architecture](docs/architecture.md): layers, data flow, and security boundaries.

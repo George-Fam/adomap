@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import { authDisabled, authHint, authKinds, authLabel, detectPlatform, type Platform } from './signIn';
+
+const SYSTEMS: Record<Platform, { platform: string; userAgent: string }> = {
+  windows: { platform: 'Win32', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/130.0' },
+  linux: { platform: 'Linux x86_64', userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15' },
+  other: { platform: 'MacIntel', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15' },
+};
+
+describe('sign-in choices per system', () => {
+  it('detects the system from the browser platform values', () => {
+    expect(detectPlatform(SYSTEMS.windows)).toBe('windows');
+    expect(detectPlatform(SYSTEMS.linux)).toBe('linux');
+    expect(detectPlatform(SYSTEMS.other)).toBe('other');
+    expect(detectPlatform({ userAgentData: { platform: 'Windows' } })).toBe('windows');
+    expect(detectPlatform({})).toBe('other');
+  });
+
+  it('Windows: the Windows account, not experimental', () => {
+    expect(authKinds('windows', false, 'pat')).toEqual(['pat', 'windows']);
+    expect(authLabel('windows', 'windows')).not.toMatch(/experimental|kerberos/i);
+    expect(authLabel('windows', 'windows')).toMatch(/windows/i);
+    expect(authDisabled('windows', 'windows', false)).toBe(false);
+  });
+
+  it('Linux: a Kerberos ticket, experimental, never called Windows', () => {
+    expect(authKinds('linux', false, 'pat')).toEqual(['pat', 'windows']);
+    expect(authLabel('windows', 'linux')).toMatch(/kerberos/i);
+    expect(authLabel('windows', 'linux')).toMatch(/experimental/i);
+    expect(authLabel('windows', 'linux')).not.toMatch(/windows/i);
+    expect(authHint('linux', false, 'windows')).not.toMatch(/windows/i);
+    expect(authDisabled('windows', 'linux', false)).toBe(false);
+  });
+
+  it('macOS and others: no such choice, unless a saved one needs to stay visible', () => {
+    expect(authKinds('other', false, 'pat')).toEqual(['pat']);
+    expect(authKinds('other', true, 'pat')).toEqual(['pat', 'entra']);
+    expect(authKinds('other', false, 'windows')).toEqual(['pat', 'windows']);
+    expect(authDisabled('windows', 'other', false)).toBe(true);
+    expect(authHint('other', false, 'windows')).toBeTruthy();
+  });
+
+  it('Services hosts never offer it as a working choice', () => {
+    for (const p of ['windows', 'linux', 'other'] as const) expect(authDisabled('windows', p, true)).toBe(true);
+  });
+});

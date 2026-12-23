@@ -21,7 +21,7 @@ Signed Windows builds sign `adomap-cli.exe` too. To build from source, see [CONT
 - `snapshot`, `export`, and `history` never modify the app's files or cache, so they are safe to run while the app is open.
 - `snapshot` without `--refresh` reads local files only (no keyring, no network).
 - With `--refresh` or `history`, it sends read-only requests through the same allowlist as the app; fetched data is printed, not cached.
-- When the app's connection uses Windows integrated sign-in, `adomap-cli` uses any Kerberos SPN saved in the app's settings (there is no CLI option to set one).
+- When the app's connection uses **Windows account** (Windows) or **Kerberos ticket (experimental)** (Linux), `adomap-cli` uses that sign-in and any Kerberos SPN saved in the app's settings (there is no CLI option for either).
 - Only `login` and `logout` modify local state: they update the OS keyring and clear the app's saved work item data (requiring a writable data folder).
 
 ### Shared profiles from the web extension

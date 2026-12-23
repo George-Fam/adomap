@@ -1,4 +1,4 @@
-//! Experimental until verified against a real server; never include tokens, challenges, or header values in error messages.
+//! Linux (GSSAPI) is experimental until verified against a real server; never include tokens, challenges, or header values in error messages.
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -57,7 +57,7 @@ impl NegotiateAuthenticator {
             .ok_or_else(|| {
                 AppError::new(
                 ErrorCode::NotImplemented,
-                "Windows sign-in is not supported on this platform. Use a personal access token.",
+                "Sign-in without a token is not supported on this platform. Use a personal access token.",
             )
             })
     }
@@ -94,7 +94,7 @@ struct NegotiateExchange {
 fn not_verified() -> AppError {
     AppError::new(
         ErrorCode::Auth,
-        "The server did not prove its identity at Windows sign-in (mutual authentication failed).",
+        "The server did not prove its identity during sign-in (mutual authentication failed).",
     )
 }
 
@@ -119,7 +119,7 @@ fn decode(token: &str) -> Result<Vec<u8>, AppError> {
     STANDARD.decode(token).map_err(|_| {
         AppError::new(
             ErrorCode::Auth,
-            "The server sent an invalid Windows sign-in challenge.",
+            "The server sent an invalid sign-in challenge.",
         )
     })
 }
@@ -161,7 +161,7 @@ impl AuthExchange for NegotiateExchange {
                 else {
                     return Err(AppError::new(
                         ErrorCode::Auth,
-                        "The server offers only NTLM for Windows sign-in, which this platform \
+                        "The server offers only NTLM for sign-in, which this platform \
                          does not support. Ask the server administrator to enable Negotiate \
                          (Kerberos), or use a personal access token.",
                     ));
