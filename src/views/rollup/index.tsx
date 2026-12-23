@@ -32,7 +32,9 @@ import { plural } from '../shared/format';
 import { canForecast, itemForecast } from '../shared/itemForecast';
 import { EmptyState, StateBadge } from '../shared/ui';
 import {
+  cardWorkFinder,
   columnLookup,
+  columnRanks,
   descendantsOf,
   forecast,
   summarize,
@@ -313,11 +315,13 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
   const hints = hintsOf.ctx === ctx ? hintsOf.map : NO_HINTS;
   const list = useRef<HTMLDivElement>(null);
 
-  const { kids, infoOf, summaryOf, cardSummary, leafSummary, flat, env } = useMemo(() => {
+  const { kids, infoOf, cardWork, summaryOf, cardSummary, leafSummary, flat, env } = useMemo(() => {
     const kids = childrenIndex(ctx.byId.values());
     const isLate = lateCheck(ctx.sprints, asOf);
     const columnOf = columnLookup(model.columns);
     const unplannedIdx = model.columns.length - 1;
+    const ranks = columnRanks(model.columns);
+    const cardWork = cardWorkFinder(model, ctx.byId.values());
     const infos = new Map<number, CardInfo>();
     const infoOf = (card: WorkItem): CardInfo => {
       let i = infos.get(card.id);
@@ -329,7 +333,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       return i;
     };
     const summaryOf = (work: WorkItem[], subtree: WorkItem[], self: WorkItem | null): Summary =>
-      summarize(work, subtree, profile, isLate, columnOf, unplannedIdx, self);
+      summarize(work, subtree, profile, isLate, columnOf, ranks, self);
     const cached = (cache: Map<number, Summary>, it: WorkItem, make: () => Summary): Summary => {
       let v = cache.get(it.id);
       if (!v) {
@@ -363,6 +367,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
     return {
       kids,
       infoOf,
+      cardWork,
       summaryOf,
       flat: model.groupLevel === model.cardLevel,
       cardSummary: (card: WorkItem): Summary =>
@@ -395,17 +400,18 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
         const all = g.cells.flat();
         const cards = all.filter((c) => visible(c.id));
         if (flat) return { g, all, cards, summary: null, forecast: null };
-        const works = cards.flatMap((c) => infoOf(c).work);
-        const subtree = cards.flatMap((c) => infoOf(c).subtree);
-        const own = (item: WorkItem): WorkItem[] => {
+        const own = cards.map(cardWork);
+        const works = own.flatMap((w) => w.work);
+        const subtree = own.flatMap((w) => w.subtree);
+        const ownOf = (item: WorkItem): WorkItem[] => {
           const desc = descendantsOf(item.id, kids);
           return desc.length > 0 ? desc : [item];
         };
-        const fallback = cards.length === 0 && all.length === 0 && g.item ? own(g.item) : [];
+        const fallback = cards.length === 0 && all.length === 0 && g.item ? ownOf(g.item) : [];
         const summary = summaryOf(cards.length > 0 ? works : fallback, cards.length > 0 ? subtree : fallback, g.item);
         return { g, all, cards, summary, forecast: cards.length > 0 ? forecastText(works) : null };
       }),
-    [model.groups, visible, flat, infoOf, kids, summaryOf, forecastText],
+    [model.groups, visible, flat, cardWork, kids, summaryOf, forecastText],
   );
 
   const nodes = useMemo(() => {

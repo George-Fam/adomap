@@ -82,6 +82,21 @@ describe('tools on a synthetic snapshot', () => {
     ]);
   });
 
+  it('get_rollup and get_project_summary: count a story under a story once, with its parent', async () => {
+    const items = [
+      workItem(1, { item_type: 'Feature' }),
+      workItem(2, { parent: 1, points: 2 }),
+      workItem(3, { parent: 2, points: 3 }),
+      workItem(4, { parent: 1, state_category: 'completed', closed: '2025-11-10T00:00:00Z', points: 1 }),
+    ];
+    const iterations = [{ path: 'P\\S1', name: 'S1', start: '2025-11-03T00:00:00Z', finish: '2025-11-14T00:00:00Z' }];
+    const nested = { ...doc, snapshot: { ...doc.snapshot, items, iterations, dependencies: [] } };
+    expect((await run('get_rollup', {}, nested)).groups).toEqual([
+      expect.objectContaining({ count: 3, points: 6, done_points: 1 }),
+    ]);
+    expect((await run('get_project_summary', {}, nested)).forecast).toMatchObject({ remaining: 5, sprints_left: 5 });
+  });
+
   it('get_waves: with links that join no two cards, every open card is in wave 1 and ready', async () => {
     const tool = TOOLS.find((t) => t.name === 'get_waves');
     if (!tool) throw new Error('get_waves');
@@ -145,6 +160,46 @@ describe('tools on a synthetic snapshot', () => {
       [1, 3],
       [1, 3],
     ]);
+  });
+
+  it('get_project_summary: every number covers only the items of the team in scope', async () => {
+    const iterations = [{ path: 'P\\S1', name: 'S1', start: '2025-11-03T00:00:00Z', finish: '2025-11-14T00:00:00Z' }];
+    const other = { state: 'Blocked', iteration: 'P\\S1', points: 8 };
+    const closed = { state_category: 'completed' as const, closed: '2025-11-10T00:00:00Z', points: 1, teams: ['Red'] };
+    const items = [
+      workItem(1, { ...other, item_type: 'Feature' }),
+      workItem(2, other),
+      workItem(3, { ...other, parent: 2, points: 2, teams: ['Red'] }),
+      workItem(4, { ...closed, parent: 1 }),
+      workItem(5, other),
+    ];
+    const dependencies = [
+      { predecessor: 2, successor: 5 },
+      { predecessor: 4, successor: 3 },
+    ];
+    const teams = [{ project: 'Demo', team: 'Red', iterations }];
+    const ask = async (team: string) => {
+      const snapshot = { ...doc.snapshot, items, iterations, teams, dependencies };
+      return run('get_project_summary', {}, { ...doc, project: { id: 'p1', name: 'Demo', team }, snapshot });
+    };
+    expect(await ask('Red')).toMatchObject({
+      items: 2,
+      hierarchy: [{ count: 0 }, { count: 2, done: 1 }],
+      cards: { count: 2, done: 1, points: 3, ready: 1 },
+      blocked: 1,
+      late: 1,
+      dependencies: { card_links: 1 },
+      forecast: { remaining: 2 },
+    });
+    expect(await ask('')).toMatchObject({
+      items: 5,
+      hierarchy: [{ count: 1 }, { count: 4 }],
+      cards: { count: 4 },
+      blocked: 4,
+      late: 4,
+      dependencies: { card_links: 2 },
+      forecast: { remaining: 18 },
+    });
   });
 
   it('export_table: the Table view as CSV, filtered, with the columns the view shows', async () => {

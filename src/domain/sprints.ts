@@ -61,6 +61,18 @@ export function columnEnd(c: Pick<MapColumn, 'finish'>): number | null {
   return localDayEnd(c.finish);
 }
 
+// Keep tree order when dates already agree, including the positions of undated sprints.
+export function dateOrder(columns: readonly MapColumn[]): number[] {
+  const order = columns.map((_, i) => i);
+  const dated = columns.flatMap((c, i) =>
+    hasDates(c) ? [{ i, start: columnStart(c) ?? 0, end: columnEnd(c) ?? 0 }] : [],
+  );
+  const sorted = [...dated].sort((a, b) => a.start - b.start || a.end - b.end || a.i - b.i);
+  if (sorted.every((c, k) => c.i === dated[k]?.i)) return order;
+  const placed = new Set(sorted.map((c) => c.i));
+  return [...placed, ...order.filter((i) => !placed.has(i))];
+}
+
 export function isCurrent(c: MapColumn, asOf: string): boolean {
   const s = columnStart(c);
   const e = columnEnd(c);

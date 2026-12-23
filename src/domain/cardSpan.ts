@@ -1,6 +1,7 @@
 import type { WorkItem } from '../api/generated/WorkItem';
 import { columnIndex, withoutIdleColumns, type MapColumn, type MapModel } from './mapModel';
 import type { ForecastTeams } from './pace/teamPace';
+import { dateOrder } from './sprints';
 import { defaultTeamAxis, type ColumnSpan, type TeamAxis } from './teamAxis';
 import { childrenIndex, descendantsIn } from './workspace';
 
@@ -26,6 +27,16 @@ export function cardSpan(card: WorkItem, below: readonly WorkItem[], place: Plac
   return first === Infinity ? (place(card.iteration) ?? null) : { first, last };
 }
 
+export function byDate(model: MapModel): MapModel {
+  const order = dateOrder(model.columns);
+  if (order.every((from, i) => from === i)) return model;
+  return {
+    ...model,
+    columns: order.map((i) => model.columns[i] as MapColumn),
+    groups: model.groups.map((g) => ({ ...g, cells: order.map((i) => g.cells[i] ?? []) })),
+  };
+}
+
 export interface ItemsSpan {
   first: MapColumn;
   last: MapColumn;
@@ -39,7 +50,7 @@ export function itemsSpanFinder(
   items: Iterable<WorkItem>,
 ): (item: WorkItem) => ItemsSpan | null {
   const axis = defaultTeamAxis(model, teams);
-  const full = axis?.model ?? model;
+  const full = byDate(axis?.model ?? model);
   const place = axis?.placeOn(full.columns) ?? columnPlacer(full.columns);
   const kids = childrenIndex(items);
   return (item) => {

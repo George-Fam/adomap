@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { WorkItem } from '../api/generated/WorkItem';
 import { workItem } from '../testing/workItem';
-import { itemsSpanFinder, withSpanColumns } from './cardSpan';
+import { byDate, itemsSpanFinder, withSpanColumns } from './cardSpan';
 import { mapColumns, type MapModel } from './mapModel';
 import { childrenIndex } from './workspace';
 
@@ -38,6 +38,21 @@ describe('withSpanColumns', () => {
     const kids = childrenIndex([card, story(2, 'P\\Later')]);
     const shown = withSpanColumns(model, kids);
     expect(shown.columns.map((c) => c.name)).toEqual(['S1', 'Later', 'Unplanned']);
+  });
+});
+
+describe('byDate', () => {
+  it('orders dated sprints by date, moves their cards along, and puts undated ones after them', () => {
+    const week = sprint('Week 8', '2026-02-16T00:00:00Z', '2026-02-20T00:00:00Z');
+    const tide = sprint('Tide 1', '2025-09-01T00:00:00Z', '2025-09-19T00:00:00Z');
+    const card = workItem(1, { iteration: 'P\\Week 8' });
+    const model = modelOf(card, mapColumns([week, sprint('Later'), tide]));
+    const shown = byDate(model);
+    expect(shown.columns.map((c) => c.name)).toEqual(['Tide 1', 'Week 8', 'Later', 'Unplanned']);
+    expect(shown.groups[0]?.cells).toEqual([[], [card], [], []]);
+    expect(byDate(shown)).toBe(shown);
+    const inOrder = modelOf(card, mapColumns([sprint('Backlog'), tide, week]));
+    expect(byDate(inOrder)).toBe(inOrder);
   });
 });
 
