@@ -1,8 +1,13 @@
 import {
+  Button,
   Caption1,
   Dropdown,
   InfoLabel,
   Input,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+  MessageBarTitle,
   Option,
   Toolbar,
   ToolbarButton,
@@ -64,6 +69,7 @@ const BASE_FONT = 13;
 let showUnlinkedPref: boolean | null = null;
 let showDonePref = false;
 let allArrowsPref = false;
+let introClosedPref = false;
 let focusPref: boolean | null = null;
 let startPref: number | null = null;
 let boardPlace: { project: string | undefined; scale: number; left: number; top: number } | null = null;
@@ -635,10 +641,23 @@ function Waves({
   const onCap = (unit: WavePrefs['capUnit'], limit: string): void => {
     setLimitText(limit);
     const n = Number(limit);
-    const next: WavePrefs = { capUnit: unit, capLimit: Number.isFinite(n) && n > 0 ? n : wavePrefs.capLimit };
+    const next: WavePrefs = {
+      ...wavePrefs,
+      capUnit: unit,
+      capLimit: Number.isFinite(n) && n > 0 ? n : wavePrefs.capLimit,
+    };
     if (next.capUnit === wavePrefs.capUnit && next.capLimit === wavePrefs.capLimit) return;
     saveWavePrefs(next);
     setWavePrefs(next);
+  };
+
+  const introOpen = !wavePrefs.introClosed && !introClosedPref;
+  const closeIntro = (): void => {
+    const next: WavePrefs = { ...wavePrefs, introClosed: true };
+    introClosedPref = true;
+    saveWavePrefs(next);
+    setWavePrefs(next);
+    moveTo.current = viewRef.current;
   };
 
   const nUnlinked = l.unlinked;
@@ -800,6 +819,18 @@ function Waves({
         )}
         {capParts.length > 0 && <Caption1 className="wv-note">{capParts.join(' · ')}</Caption1>}
       </Toolbar>
+      {introOpen && (
+        <MessageBar intent="info" className="wv-intro">
+          <MessageBarBody>
+            <MessageBarTitle>How to read Waves</MessageBarTitle>
+            Links put cards in waves after those they wait on. Wave 1 waits on no open card. Focus shows one chain at a
+            time.
+          </MessageBarBody>
+          <MessageBarActions>
+            <Button onClick={closeIntro}>Got it</Button>
+          </MessageBarActions>
+        </MessageBar>
+      )}
       {/* Separate scroll strips instead of sticky headers so cards never slide underneath them. */}
       <div
         className="wv-view"
@@ -848,6 +879,7 @@ function Waves({
                   <span>
                     {`· ${col.count}`}
                     <span className="wv-head-unit">{col.count === 1 ? ' card' : ' cards'}</span>
+                    {col.wave === 0 && !showDone && <span className="wv-head-now"> · no open dependencies</span>}
                   </span>
                 </div>
               );
