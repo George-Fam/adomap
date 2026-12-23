@@ -35,6 +35,7 @@ function input(items: WorkItem[], over: Partial<AttentionInput> = {}): Attention
   const profile = {
     fields: { changed_date: 'c', closed_date: 'x', points: 'p', target_date: 't', blocked_reason: null },
     blocked_states: [],
+    dependency_types: ['Wait'],
     levels: [],
     hidden_types: [],
   } as unknown as Profile;
@@ -82,15 +83,16 @@ describe('attention rules', () => {
     expect(ruleMismatch(input(items)).map((h) => h.id)).toEqual([1, 3]);
   });
 
-  it('missing estimate skips a card whose items below have points', () => {
+  it('missing estimate skips an external dependency and a card whose items below have points', () => {
     const items = [
       item(1, { points: null }),
       item(2, { parent: 1, points: null }),
       item(3, { parent: 2, points: 0 }),
       item(4, { points: null }),
       item(5, { parent: 4, points: 5, state_category: 'removed' }),
+      item(6, { points: null, item_type: 'Wait' }),
     ];
-    const cards = [1, 4].map((id) => ({ item: items[id - 1] as WorkItem, column: 2, grouped: true }));
+    const cards = [1, 4, 6].map((id) => ({ item: items[id - 1] as WorkItem, column: 2, grouped: true }));
     expect(ruleNoEstimate(input(items, { cards })).map((h) => h.id)).toEqual([4]);
   });
 

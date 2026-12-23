@@ -19,6 +19,7 @@ import {
   daysSince,
   descendantsIn,
   isBlocked,
+  isDependencyItem,
   isDone,
   isInProgress,
   isLate,
@@ -184,7 +185,8 @@ export function ruleNoEstimate(inp: AttentionInput): Hit[] {
   const estimatedBelow = (it: WorkItem): boolean =>
     descendantsIn(it.id, below).some((k) => k.points !== null && k.state_category !== 'removed');
   return inp.cards
-    .filter((c) => !isDone(c.item) && c.item.points === null && !estimatedBelow(c.item))
+    .filter((c) => !isDone(c.item) && c.item.points === null && !isDependencyItem(c.item, inp.profile))
+    .filter((c) => !estimatedBelow(c.item))
     .map((c) => ({ id: c.item.id, detail: 'no points', card: true }));
 }
 

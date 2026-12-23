@@ -39,6 +39,8 @@ export interface PaceUnits {
   mixed: boolean;
   // The level where most items have points; only its items count. Null when no item has points.
   level: number | null;
+  // Types that wait for somebody else: nobody estimates them, so they say nothing about points.
+  external: ReadonlySet<string>;
 }
 
 export const teamKey = (team: string | undefined): string => team?.trim().toLowerCase() ?? '';
@@ -148,6 +150,7 @@ export interface OpenWork {
   points: number;
   items: number;
   unestimated: number;
+  // `unestimated` leaves external dependencies out.
   // Items without points of the teams that use this pace, and what each counts for.
   borrowed: number;
   perItem: number | null;
@@ -169,7 +172,7 @@ export const measured = (unit: BurndownUnit, open: Pick<OpenWork, 'points' | 'it
 // points, or when there is no such average: points would leave that work out.
 export function queueOf(own: BurndownUnit, open: OpenWork): Queue {
   const { points, items, unestimated, borrowed, perItem } = open;
-  const hidden = (points === 0 && items > 0) || (borrowed > 0 && perItem === null);
+  const hidden = (points === 0 && unestimated > 0) || (borrowed > 0 && perItem === null);
   if (own === 'count' || hidden) return measured('count', open);
   return measured('points', { items, points: points + borrowed * (perItem ?? 0), unestimated: unestimated - borrowed });
 }
@@ -189,7 +192,8 @@ export const assumedText = (items: number, each: number, lender: string): string
 export const leftOutShort = (n: number): string => `estimate leaves out ${itemCount(n)} without points`;
 
 export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string, chosen: TeamUnits = {}): PaceUnits {
-  const shown = snapshot.items.filter(isShownCard(profile));
+  const external = new Set(profile.dependency_types);
+  const shown = snapshot.items.filter(isShownCard(profile)).filter((it) => !external.has(it.item_type));
   const level = pointedLevel(profile, shown);
   const ft = forecastTeams(snapshot);
   if (level === null) {
@@ -199,9 +203,10 @@ export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string, ch
       unit: 'count',
       mixed: false,
       level,
+      external,
     };
   }
-  const cards = levelItems(profile, snapshot.items, level);
+  const cards = levelItems(profile, shown, level);
   const unitFor = (team: string, columns: readonly MapColumn[], own: readonly WorkItem[]): TeamUnit => {
     const { unit: auto, why, perItem } = decide(columns, own, asOf);
     const byHand = Object.entries(chosen).find(([t]) => teamKey(t) === teamKey(team))?.[1];
@@ -211,7 +216,7 @@ export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string, ch
   };
   if (!ft) {
     const only = unitFor(snapshotTeam(snapshot) ?? '', mapColumns(snapshot.iterations), cards);
-    return { teams: [only], unit: only.unit, mixed: false, level };
+    return { teams: [only], unit: only.unit, mixed: false, level, external };
   }
   const teams = ft.teams.flatMap(({ team, iterations }) => {
     const own = cards.filter((it) => (ft.owner.get(it.id) ?? ft.fallback) === team);
@@ -224,7 +229,7 @@ export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string, ch
   const noOpenPoints = open.length > 0 && !open.some(hasPoints);
   const sure = teams.filter((t) => t.why.kind !== 'few' || noOpenPoints);
   const voices = new Set((sure.length > 0 ? sure : teams).map((t) => t.unit));
-  return { teams, unit: voices.has('count') ? 'count' : 'points', mixed: voices.size > 1, level };
+  return { teams, unit: voices.has('count') ? 'count' : 'points', mixed: voices.size > 1, level, external };
 }
 
 export function whyText({ unit, why }: Pick<TeamUnit, 'unit' | 'why'>): string {
