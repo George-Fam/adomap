@@ -1,3 +1,4 @@
+import { pointsWord } from './stats';
 import type { HistoryItem } from '../../api/generated/HistoryItem';
 import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
 import { canonical, type BurndownPoint, type Counts } from './burndown';
@@ -114,7 +115,7 @@ export function scopeSentence(points: readonly ScopePoint[], unit: BurndownUnit 
   const first = reached[0];
   const last = reached.at(-1);
   if (!first || !last || first.total === null || last.total === null) return null;
-  const noun = unit === 'points' ? 'pts' : first.total === 1 ? 'item' : 'items';
+  const noun = unit === 'points' ? pointsWord(first.total) : first.total === 1 ? 'item' : 'items';
   if (reached.length < 2) return `Scope: ${one(first.total)} ${noun} at the start.`;
   const t = scopeTotals(reached);
   const change = t.added === 0 && t.removed === 0 && t.reestimated === 0 ? 'unchanged' : scopeChangeText(t);

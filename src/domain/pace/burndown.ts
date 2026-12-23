@@ -121,12 +121,16 @@ export type BurndownPlan =
       request: HistoryRequest;
     };
 
-export function burndownPlan(input: PaceInput, unit: BurndownUnit = 'points'): BurndownPlan {
-  if (unit === 'points' && !input.usePoints) return { note: 'Burndown needs points. Set a points field in Profile.' };
+export function burndownPlan(
+  input: PaceInput,
+  unit: BurndownUnit = 'points',
+  chart: 'Burndown' | 'Cumulative flow' = 'Burndown',
+): BurndownPlan {
+  if (unit === 'points' && !input.usePoints) return { note: `${chart} needs points. Set a points field in Profile.` };
   const col = input.model.columns[input.sprint];
   const bounds = col?.path ? dayBoundaries(columnStart(col), columnEnd(col)) : null;
-  if (!col?.path || !bounds) return { note: 'Burndown needs a sprint with start and finish dates.' };
-  if (bounds.length - 1 > MAX_DAYS) return { note: 'This sprint is too long for the burndown.' };
+  if (!col?.path || !bounds) return { note: `${chart} needs a sprint with start and finish dates.` };
+  if (bounds.length - 1 > MAX_DAYS) return { note: `This sprint is too long for the ${chart.toLowerCase()}.` };
   // Skip boundaries after as-of (the host marks them future) and append as-of itself for the running day.
   const nowMs = time(input.asOf) ?? Date.now();
   const nowInstant = canonical(new Date(nowMs));
