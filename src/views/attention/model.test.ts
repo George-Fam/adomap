@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { workItem } from '../../testing/workItem';
+import { dueCheck, sprintsByPath } from '../../domain/due';
 import type { MapColumn } from '../../domain/mapModel';
 import {
   currentColumn,
@@ -11,6 +12,7 @@ import {
   ruleMismatch,
   ruleNext,
   ruleStale,
+  undatedItems,
   type AttentionInput,
 } from './model';
 
@@ -47,6 +49,7 @@ function input(items: WorkItem[], over: Partial<AttentionInput> = {}): Attention
     asOf: '2026-01-20T00:00:00Z',
     ready: new Set(items.map((i) => i.id)),
     staleDays: 14,
+    sprints: sprintsByPath(over.columns ?? columns),
     ...over,
   };
 }
@@ -106,6 +109,37 @@ describe('attention rules', () => {
       input([item(1)], { columns: [{ path: null, name: 'Unplanned', start: null, finish: null }] }),
     );
     expect(noDates.find((r) => r.key === 'carryOver')?.off).not.toBeNull();
+  });
+});
+
+describe('late', () => {
+  const S1 = 'P\\S1';
+  const past = '2026-01-18T00:00:00Z';
+  const ahead = '2026-02-10T00:00:00Z';
+  const check = (over: Partial<WorkItem>) => dueCheck(item(1, over), sprintsByPath(columns), '2026-01-20T12:00:00Z');
+
+  it('goes by the target date alone when there is one', () => {
+    expect(check({ target: past, iteration: 'P\\S2' }).late).toEqual({ days: 2, due: past, sprint: null });
+    expect(check({ target: past, iteration: S1 }).late).toEqual({ days: 2, due: past, sprint: null });
+    expect(check({ target: ahead, iteration: S1 })).toEqual({ late: null, leftIn: 'S1', known: true });
+  });
+
+  it('goes by the end of its own sprint without a target', () => {
+    expect(check({ iteration: S1 }).late).toEqual({ days: 5, due: '2026-01-15T00:00:00Z', sprint: 'S1' });
+    expect(check({ iteration: 'P\\S2' })).toEqual({ late: null, leftIn: null, known: true });
+  });
+
+  it('knows the sprints of other teams', () => {
+    const other = { path: 'P\\T1', name: 'T1', start: null, finish: '2026-01-10T00:00:00Z' };
+    const sprints = sprintsByPath(columns, [{ iterations: [other] }]);
+    expect(dueCheck(item(1, { iteration: 'P\\T1' }), sprints, '2026-01-20T12:00:00Z').late?.sprint).toBe('T1');
+  });
+
+  it('tells an item without any date apart from one on time, and leaves done items out', () => {
+    expect(check({ iteration: 'P\\Later' })).toEqual({ late: null, leftIn: null, known: false });
+    const done = item(3, { state_category: 'completed', iteration: S1, target: past });
+    expect(undatedItems(input([item(1), item(2, { iteration: 'P\\S2' }), done]))).toEqual([1]);
+    expect(dueCheck(done, sprintsByPath(columns), '2026-01-20T12:00:00Z').late).toBeNull();
   });
 });
 

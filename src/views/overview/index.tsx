@@ -81,7 +81,7 @@ function Card(props: {
           className="ov-link"
           icon={<ChevronRightRegular />}
           iconPosition="after"
-          // Three cards open the Attention view: each button is named after its card too.
+          // Several cards open the Attention view: each button is named after its card too.
           aria-label={`Open ${label} (${spec.title})`}
           onClick={(e) => {
             e.stopPropagation();
@@ -110,7 +110,10 @@ function CountCard(p: {
       {sig.off !== null ? (
         <Line text={sig.off} cls="ov-empty" />
       ) : sig.count === 0 ? (
-        <Line text={p.none} cls="ov-empty" />
+        <>
+          <Line text={p.none} cls="ov-empty" />
+          {p.extra && <Line text={p.extra} cls="ov-sub" />}
+        </>
       ) : (
         <>
           <Figure text={String(sig.count)} />
@@ -185,7 +188,7 @@ type OverviewProps = ContentViewProps & OverviewOptions;
 
 export function OverviewView({ ctx, actions, open: openView, workingOnly }: OverviewProps) {
   const options: OverviewOptions = { open: openView, workingOnly };
-  const { heldUp, late, stale, carriedOver, done } = useMemo(() => overviewSignals(ctx), [ctx]);
+  const { heldUp, late, stale, done } = useMemo(() => overviewSignals(ctx), [ctx]);
   const deps = heldUp.dependencies;
   const heldExtra =
     deps > 0
@@ -209,10 +212,15 @@ export function OverviewView({ ctx, actions, open: openView, workingOnly }: Over
           open={open}
         />
         <CountCard
-          spec={{ key: 'late', title: 'Late', view: 'attention', anchor: 'att-lateTarget' }}
+          spec={{ key: 'late', title: 'Late', view: 'attention', anchor: 'att-late' }}
           sig={late}
-          what="open items past their target date"
-          none="Nothing open past its target date."
+          what="open items past their target date, or in an ended sprint with no target date"
+          none="Nothing late among open items with a date."
+          extra={
+            late.undated > 0
+              ? `${plural(late.undated, 'open item has', 'open items have')} no date to check`
+              : undefined
+          }
           open={open}
         />
         <CountCard
@@ -220,13 +228,6 @@ export function OverviewView({ ctx, actions, open: openView, workingOnly }: Over
           sig={stale}
           what={`in progress without a change for ${plural(DEFAULT_STALE_DAYS, 'day')} or more`}
           none={`Nothing in progress has gone ${plural(DEFAULT_STALE_DAYS, 'day')} without a change.`}
-          open={open}
-        />
-        <CountCard
-          spec={{ key: 'carried', title: 'Carried over', view: 'attention', anchor: 'att-carryOver' }}
-          sig={carriedOver}
-          what="open items left in finished sprints"
-          none="Nothing left open in finished sprints."
           open={open}
         />
         <Card spec={{ key: 'done', title: 'Done so far', view: 'rollup' }} empty={done.count === 0} open={open}>

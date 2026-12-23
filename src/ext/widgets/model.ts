@@ -61,7 +61,7 @@ export interface HeldUp {
 
 export function heldUp(ctx: ViewContext): HeldUp {
   const cardIds = new Set(cardRows(ctx.model).map((r) => r.item.id));
-  const inp = { byId: ctx.byId, profile: ctx.profile, links: ctx.links, asOf: ctx.asOf, cardIds };
+  const inp = { byId: ctx.byId, profile: ctx.profile, links: ctx.links, sprints: ctx.sprints, asOf: ctx.asOf, cardIds };
   const hasBlocked = tellsBlocked(ctx.profile);
   const hasDeps = ctx.profile.dependency_types.length > 0;
   const blocked = hasBlocked ? blockedRows(inp) : [];

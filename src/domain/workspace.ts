@@ -268,7 +268,3 @@ export function descendantsIn(id: number, kids: ReadonlyMap<number, WorkItem[]>)
   }
   return out;
 }
-
-export function descendants(id: number, items: readonly WorkItem[]): WorkItem[] {
-  return descendantsIn(id, childrenIndex(items));
-}

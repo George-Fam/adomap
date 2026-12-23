@@ -21,7 +21,8 @@ import {
   type MouseEvent,
 } from 'react';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { childrenIndex, isDone, isLate } from '../../domain/workspace';
+import { lateCheck } from '../../domain/due';
+import { childrenIndex, isDone } from '../../domain/workspace';
 import '../../styles/rollup.css';
 import type { ContentViewProps, ViewContext } from '../contract';
 import { forecastHint } from '../../domain/pace/itemForecast';
@@ -129,14 +130,20 @@ function Counts({ s }: { s: Summary }) {
   );
 }
 
-function Flags({ s, self, asOf }: { s: Summary; self: WorkItem | null; asOf: string }) {
-  const own = self !== null && isLate(self, asOf);
+function Flags({ s, group = false }: { s: Summary; group?: boolean }) {
   return (
     <div className="ru-flags">
       {s.blocked > 0 && <Flag text={`${s.blocked} blocked`} kind="blocked" title="Blocked items here or below" />}
       {s.deps > 0 && <Flag text={`${s.deps} ext dep`} kind="dep" title="Open external dependencies here or below" />}
-      {s.late > 0 && (
-        <Flag text={own ? 'late' : `${s.late} late`} kind="late" title="Target date passed and not done" />
+      {s.ownLate && (
+        <Flag text="late" kind="late" title="This item is late: past target date, or no target date and sprint ended" />
+      )}
+      {s.lateBelow > 0 && (group || !s.ownLate) && (
+        <Flag
+          text={`${s.lateBelow} late`}
+          kind="late"
+          title="Late items below: past target date, or no target date and sprint ended"
+        />
       )}
     </div>
   );
@@ -183,14 +190,14 @@ function Hint({ it, state, onStart }: { it: WorkItem; state: HintState | undefin
 }
 
 function Cells({ n, env, hint }: { n: Node; env: Env; hint: HintState | undefined }) {
-  const { model, asOf } = env.ctx;
+  const { model } = env.ctx;
   const it = n.item;
   if (n.kind === 'leaf' && it) {
     return (
       <>
         <div />
         <div className="ru-counts">{it.points !== null ? `${it.points} pts` : ''}</div>
-        {n.summary && <Flags s={n.summary} self={it} asOf={asOf} />}
+        {n.summary && <Flags s={n.summary} />}
         <div className="ru-span">{env.sprintName(it)}</div>
       </>
     );
@@ -204,7 +211,7 @@ function Cells({ n, env, hint }: { n: Node; env: Env; hint: HintState | undefine
     <>
       <Progress s={s} />
       <Counts s={s} />
-      <Flags s={s} self={it} asOf={asOf} />
+      <Flags s={s} group={n.kind === 'group'} />
       <div className="ru-span">
         {s.first !== null && s.last !== null && (a === b ? a : `${a} → ${b}`)}
         {s.unplanned && <Flag text="unplanned" kind="unplanned" title="Open work with no sprint" />}
@@ -292,6 +299,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
 
   const { kids, infoOf, summaryOf, cardSummary, leafSummary, flat, env } = useMemo(() => {
     const kids = childrenIndex(ctx.byId.values());
+    const isLate = lateCheck(ctx.sprints, asOf);
     const columnOf = columnLookup(model.columns);
     const unplannedIdx = model.columns.length - 1;
     const infos = new Map<number, CardInfo>();
@@ -304,8 +312,8 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       }
       return i;
     };
-    const summaryOf = (work: WorkItem[], subtree: WorkItem[]): Summary =>
-      summarize(work, subtree, profile, asOf, columnOf, unplannedIdx);
+    const summaryOf = (work: WorkItem[], subtree: WorkItem[], self: WorkItem | null): Summary =>
+      summarize(work, subtree, profile, isLate, columnOf, unplannedIdx, self);
     const cached = (cache: Map<number, Summary>, it: WorkItem, make: () => Summary): Summary => {
       let v = cache.get(it.id);
       if (!v) {
@@ -342,8 +350,8 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       summaryOf,
       flat: model.groupLevel === model.cardLevel,
       cardSummary: (card: WorkItem): Summary =>
-        cached(cards, card, () => summaryOf(infoOf(card).work, infoOf(card).subtree)),
-      leafSummary: (it: WorkItem): Summary => cached(leaves, it, () => summaryOf([it], [it])),
+        cached(cards, card, () => summaryOf(infoOf(card).work, infoOf(card).subtree, card)),
+      leafSummary: (it: WorkItem): Summary => cached(leaves, it, () => summaryOf([it], [it], it)),
       env,
     };
   }, [ctx, model, profile, asOf, actions]);
@@ -378,7 +386,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
           return desc.length > 0 ? desc : [item];
         };
         const fallback = cards.length === 0 && all.length === 0 && g.item ? own(g.item) : [];
-        const summary = summaryOf(cards.length > 0 ? works : fallback, cards.length > 0 ? subtree : fallback);
+        const summary = summaryOf(cards.length > 0 ? works : fallback, cards.length > 0 ? subtree : fallback, g.item);
         return { g, all, cards, summary, forecast: cards.length > 0 ? forecastText(works) : null };
       }),
     [model.groups, visible, flat, infoOf, kids, summaryOf, forecastText],

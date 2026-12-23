@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { sprintsByPath } from '../../domain/due';
 import type { MapColumn, MapModel } from '../../domain/mapModel';
 import { workItem } from '../../testing/workItem';
 import { overviewSignals } from './model';
@@ -38,12 +39,13 @@ function ctx(items: WorkItem[], p: Profile = profile) {
     byId: new Map(items.map((i) => [i.id, i])),
     links: { before: new Map(), after: new Map(), open: { before: new Map(), after: new Map() } },
     ready: new Set<number>(),
+    sprints: sprintsByPath(columns),
     asOf: '2026-01-20T12:00:00Z',
   };
 }
 
 describe('overviewSignals', () => {
-  it('names the worst item, not the first: most days late, oldest sprint', () => {
+  it('merges targets and ended sprints into Late, and names the latest item', () => {
     const s = overviewSignals(
       ctx([
         workItem(1, { target: '2026-01-18' }),
@@ -51,10 +53,10 @@ describe('overviewSignals', () => {
         workItem(3, { iteration: 'P\\S2' }),
         workItem(4, { iteration: 'P\\S1' }),
         workItem(5, { iteration: 'P\\S3' }),
+        workItem(6),
       ]),
     );
-    expect(s.late).toMatchObject({ count: 2, worst: { item: { id: 2 } } });
-    expect(s.carriedOver).toMatchObject({ count: 2, worst: { item: { id: 4 }, detail: 'left in S1' } });
+    expect(s.late).toMatchObject({ count: 4, undated: 1, worst: { item: { id: 4 }, detail: 'S1 ended 12 days ago' } });
   });
 
   it('counts held up, stale at Attention’s threshold, and done cards', () => {
@@ -78,7 +80,7 @@ describe('overviewSignals', () => {
   it('is off when the profile lacks the field', () => {
     const bare = { ...profile, fields: { changed_date: null, target_date: null, points: null } } as unknown as Profile;
     const s = overviewSignals(ctx([workItem(1, { target: '2026-01-10' })], bare));
-    expect(s.late).toEqual({ count: 0, worst: null, off: 'Needs the target date field in the profile.' });
+    expect(s.late.off).toBeNull();
     expect(s.stale.off).toBe('Needs the changed date field in the profile.');
   });
 });

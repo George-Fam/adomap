@@ -5,7 +5,7 @@ import { AVERAGE_METHOD_LABEL, day, lastDay, MIN_SPRINTS } from '../../domain/pa
 import { futureSprints } from '../../domain/pace/monteCarlo';
 import type { ForecastTeams } from '../../domain/pace/teamPace';
 import { columnEnd, columnStart, isFinished, time } from '../../domain/sprints';
-import { descendantsIn, isBlocked, isDependencyItem, isDone, isLate, tally, type Tally } from '../../domain/workspace';
+import { descendantsIn, isBlocked, isDependencyItem, isDone, tally, type Tally } from '../../domain/workspace';
 import { plural } from '../shared/format';
 
 export function descendantsOf(id: number, kids: ReadonlyMap<number, WorkItem[]>): WorkItem[] {
@@ -23,6 +23,8 @@ export interface Summary {
   blocked: number;
   deps: number;
   late: number;
+  ownLate: boolean;
+  lateBelow: number;
   first: number | null;
   last: number | null;
   unplanned: boolean;
@@ -32,9 +34,10 @@ export function summarize(
   work: readonly WorkItem[],
   subtree: readonly WorkItem[],
   profile: Profile,
-  asOf: string,
+  isLate: (it: WorkItem) => boolean,
   columnOf: (iteration: string) => number,
   unplannedIdx: number,
+  self: WorkItem | null,
 ): Summary {
   let blocked = 0;
   let deps = 0;
@@ -43,7 +46,7 @@ export function summarize(
     if (isDone(it)) continue;
     if (isBlocked(it, profile)) blocked += 1;
     if (isDependencyItem(it, profile)) deps += 1;
-    if (isLate(it, asOf)) late += 1;
+    if (isLate(it)) late += 1;
   }
   let first: number | null = null;
   let last: number | null = null;
@@ -57,7 +60,9 @@ export function summarize(
       last = last === null ? c : Math.max(last, c);
     }
   }
-  return { tally: tally(work), blocked, deps, late, first, last, unplanned };
+  const ownLate = self !== null && isLate(self);
+  const lateBelow = late - Number(ownLate && subtree.includes(self));
+  return { tally: tally(work), blocked, deps, late, ownLate, lateBelow, first, last, unplanned };
 }
 
 export interface Forecast {

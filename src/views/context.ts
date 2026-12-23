@@ -1,5 +1,6 @@
 import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
+import { snapshotSprints } from '../domain/due';
 import { splitItems } from '../domain/linkItems';
 import { buildMap, highestLevelWithCards, visibleLevels, type MapOptions } from '../domain/mapModel';
 import { forecastTeams, snapshotTeam } from '../domain/pace/teamPace';
@@ -31,6 +32,7 @@ export function viewContext(
     linkItems,
     links: l,
     ready: new Set(cards.filter((c) => isReady(c.id, l)).map((c) => c.id)),
+    sprints: snapshotSprints(model.columns, snapshot),
     asOf: asOfDate(counted, fetchedAt),
     // Absent from a snapshot cached by an older version (the extension's, say).
     calendar: snapshot.calendar ?? null,

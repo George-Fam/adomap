@@ -85,6 +85,7 @@ describe.each([
           items: [...ctx.byId.values()],
           cards: [],
           columns: ctx.model.columns,
+          sprints: ctx.sprints,
           profile: p,
           asOf: ctx.asOf,
           ready: new Set(),

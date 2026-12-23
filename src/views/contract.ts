@@ -5,7 +5,7 @@ import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { TeamCalendar } from '../api/generated/TeamCalendar';
 import type { WorkItem } from '../api/generated/WorkItem';
-import type { MapModel } from '../domain/mapModel';
+import type { MapColumn, MapModel } from '../domain/mapModel';
 import type { ForecastTeams } from '../domain/pace/teamPace';
 import type { Links } from '../domain/workspace';
 import type { ProjectMemory } from '../state/projectPrefs';
@@ -17,6 +17,7 @@ export interface ViewContext {
   linkItems: Map<number, WorkItem>;
   links: Links;
   ready: Set<number>;
+  sprints: ReadonlyMap<string, MapColumn>;
   asOf: string;
   calendar: TeamCalendar | null;
   lanes?: { snapshot: Snapshot; wholeProject: boolean };

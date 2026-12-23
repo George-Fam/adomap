@@ -1,15 +1,14 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { columnIndex } from '../../domain/mapModel';
-import { columnEnd, hasDates, localDayEnd } from '../../domain/sprints';
 import { cardRows, tally, type Tally } from '../../domain/workspace';
 import type { ViewContext } from '../contract';
 import { plural } from '../shared/format';
 import {
+  attentionInput,
   DEFAULT_STALE_DAYS,
-  ruleCarryOver,
-  ruleLateTarget,
+  lateOff,
+  ruleLate,
   ruleStale,
-  type AttentionInput,
+  undatedItems,
   type Hit,
 } from '../attention/model';
 import { blockedRows, dependencyRows } from '../blockers/model';
@@ -27,50 +26,28 @@ export interface Signal {
 
 export interface OverviewSignals {
   heldUp: Signal & { blocked: number; dependencies: number };
-  late: Signal;
+  late: Signal & { undated: number };
   stale: Signal;
-  carriedOver: Signal;
   done: Tally;
 }
 
-type Inputs = Pick<ViewContext, 'model' | 'profile' | 'byId' | 'links' | 'ready' | 'asOf'>;
+type Inputs = Pick<ViewContext, 'model' | 'profile' | 'byId' | 'links' | 'ready' | 'asOf' | 'sprints'>;
 
-function worstOf(
-  hits: readonly Hit[],
-  byId: ReadonlyMap<number, WorkItem>,
-  key: (it: WorkItem) => number,
-): Worst | null {
-  let best: { item: WorkItem; detail: string; k: number } | null = null;
-  for (const hit of hits) {
-    const item = byId.get(hit.id);
-    if (!item) continue;
-    const k = key(item);
-    if (best === null || k < best.k || (k === best.k && item.id < best.item.id)) best = { item, detail: hit.detail, k };
-  }
-  return best && { item: best.item, detail: best.detail };
+// Both rules list the worst first.
+function listed(hits: readonly Hit[], byId: ReadonlyMap<number, WorkItem>): Signal {
+  const [first] = hits;
+  const item = first && byId.get(first.id);
+  return { count: hits.length, worst: first && item ? { item, detail: first.detail } : null, off: null };
 }
-
-const signal = (hits: readonly Hit[], worst: Worst | null): Signal => ({ count: hits.length, worst, off: null });
-const off = (field: string): Signal => ({ count: 0, worst: null, off: `Needs the ${field} field in the profile.` });
+const off = (needs: string): Signal => ({ count: 0, worst: null, off: needs });
 
 export function overviewSignals(ctx: Inputs): OverviewSignals {
   const { model, profile, byId, asOf } = ctx;
   const rows = cardRows(model);
-  const items = [...byId.values()];
-  const input: AttentionInput = {
-    items,
-    cards: rows.map((r) => ({ item: r.item, column: r.column, grouped: r.group !== null })),
-    columns: model.columns,
-    profile,
-    asOf,
-    ready: ctx.ready,
-    staleDays: DEFAULT_STALE_DAYS,
-  };
-  const f = profile.fields;
-  const dated = model.columns.some(hasDates);
+  const input = attentionInput(ctx, DEFAULT_STALE_DAYS);
 
   const cardIds = new Set(rows.map((r) => r.item.id));
-  const blockers = { byId, profile, links: ctx.links, asOf, cardIds };
+  const blockers = { byId, profile, links: ctx.links, sprints: ctx.sprints, asOf, cardIds };
   const blocked = blockedRows(blockers);
   const deps = dependencyRows(blockers).open;
   // Both lists come oldest first.
@@ -91,32 +68,13 @@ export function overviewSignals(ctx: Inputs): OverviewSignals {
     off: null,
   };
 
-  const lateHits = f.target_date ? ruleLateTarget(input) : null;
-  const late = lateHits
-    ? signal(
-        lateHits,
-        worstOf(lateHits, byId, (it) => localDayEnd(it.target) ?? Number.POSITIVE_INFINITY),
-      )
-    : off('target date');
+  const lateNeeds = lateOff(input);
+  const late = lateNeeds === null ? listed(ruleLate(input), byId) : off(`Needs the ${lateNeeds}.`);
+  const undated = undatedItems(input).length;
 
-  const staleHits = f.changed_date ? ruleStale(input) : null;
-  // The rule lists the longest unchanged first.
-  const stale = staleHits
-    ? signal(
-        staleHits,
-        worstOf(staleHits.slice(0, 1), byId, () => 0),
-      )
-    : off('changed date');
+  const stale = profile.fields.changed_date
+    ? listed(ruleStale(input), byId)
+    : off('Needs the changed date field in the profile.');
 
-  const index = columnIndex(model.columns);
-  const sprintEnd = (it: WorkItem): number => {
-    const col = model.columns[index.get(it.iteration) ?? -1];
-    return (col && columnEnd(col)) ?? Number.POSITIVE_INFINITY;
-  };
-  const carryHits = dated ? ruleCarryOver(input) : null;
-  const carriedOver = carryHits
-    ? signal(carryHits, worstOf(carryHits, byId, sprintEnd))
-    : { count: 0, worst: null, off: 'Needs sprints with dates.' };
-
-  return { heldUp, late, stale, carriedOver, done: tally(rows.map((r) => r.item)) };
+  return { heldUp, late: { ...late, undated }, stale, done: tally(rows.map((r) => r.item)) };
 }

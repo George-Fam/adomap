@@ -1,5 +1,6 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { dueCheck } from '../../domain/due';
 import { columnIndex, type MapColumn } from '../../domain/mapModel';
 import {
   calendarDays,
@@ -11,7 +12,18 @@ import {
   localDayEnd,
   time,
 } from '../../domain/sprints';
-import { daysSince, descendants, isBlocked, isDone, isInProgress, isLate, tellsBlocked } from '../../domain/workspace';
+import {
+  cardRows,
+  childrenIndex,
+  daysSince,
+  descendantsIn,
+  isBlocked,
+  isDone,
+  isInProgress,
+  isLate,
+  tellsBlocked,
+} from '../../domain/workspace';
+import type { ViewContext } from '../contract';
 import { plural } from '../shared/format';
 
 export const DEFAULT_STALE_DAYS = 14;
@@ -20,22 +32,41 @@ export interface AttentionInput {
   items: readonly WorkItem[];
   cards: ReadonlyArray<{ item: WorkItem; column: number; grouped: boolean }>;
   columns: readonly MapColumn[];
+  // The dates of every known sprint by path, also those of other teams, which are no column.
+  sprints: ReadonlyMap<string, MapColumn>;
   profile: Profile;
   asOf: string;
   ready: ReadonlySet<number>;
   staleDays: number;
 }
 
+type Sources = Pick<ViewContext, 'model' | 'profile' | 'byId' | 'ready' | 'asOf' | 'sprints'>;
+
+export function attentionInput(ctx: Sources, staleDays: number): AttentionInput {
+  return {
+    items: [...ctx.byId.values()],
+    cards: cardRows(ctx.model).map((r) => ({ item: r.item, column: r.column, grouped: r.group !== null })),
+    columns: ctx.model.columns,
+    sprints: ctx.sprints,
+    profile: ctx.profile,
+    asOf: ctx.asOf,
+    ready: ctx.ready,
+    staleDays,
+  };
+}
+
 export interface Hit {
   id: number;
   detail: string;
-  // Only card-level hits obey the workspace filters.
   card: boolean;
+  // What the Attention view sorts a filter by.
+  amount?: number;
 }
 
 export type RuleKey =
   | 'stale'
   | 'notStarted'
+  | 'late'
   | 'carryOver'
   | 'doneLate'
   | 'noEstimate'
@@ -69,13 +100,13 @@ export function nextColumn(columns: readonly MapColumn[], asOf: string): number 
 }
 
 export function ruleStale(inp: AttentionInput): Hit[] {
-  const out: Array<Hit & { days: number }> = [];
+  const out: Array<Hit & { amount: number }> = [];
   for (const it of inp.items) {
     if (!isInProgress(it)) continue;
     const d = daysSince(it.changed, inp.asOf);
-    if (d !== null && d >= inp.staleDays) out.push({ id: it.id, detail: `${d} days`, card: false, days: d });
+    if (d !== null && d >= inp.staleDays) out.push({ id: it.id, detail: `${d} days`, card: false, amount: d });
   }
-  return out.sort((a, b) => b.days - a.days).map(({ days: _d, ...h }) => h);
+  return out.sort((a, b) => b.amount - a.amount);
 }
 
 export function ruleNotStarted(inp: AttentionInput): Hit[] {
@@ -115,7 +146,7 @@ export function ruleDoneLate(inp: AttentionInput): Hit[] {
     const end = col ? columnEnd(col) : null;
     if (col && closed !== null && end !== null && closed >= end) {
       const days = calendarDays(end - 1, closed);
-      out.push({ id: it.id, detail: `closed ${plural(days, 'day')} after ${col.name}`, card: false });
+      out.push({ id: it.id, detail: `closed ${plural(days, 'day')} after ${col.name}`, card: false, amount: days });
     }
   }
   return out;
@@ -143,8 +174,9 @@ export function ruleOrphan(inp: AttentionInput): Hit[] {
 
 export function ruleMismatch(inp: AttentionInput): Hit[] {
   const out: Hit[] = [];
+  const below = childrenIndex(inp.items);
   for (const it of inp.items) {
-    const kids = descendants(it.id, inp.items).filter((k) => k.state_category !== 'removed');
+    const kids = descendantsIn(it.id, below).filter((k) => k.state_category !== 'removed');
     if (kids.length === 0) continue;
     const open = kids.filter((k) => !isDone(k)).length;
     if (isDone(it) && open > 0) {
@@ -152,12 +184,35 @@ export function ruleMismatch(inp: AttentionInput): Hit[] {
         id: it.id,
         detail: `${it.state_category === 'removed' ? 'removed' : 'done'} with ${open} open below`,
         card: false,
+        amount: open,
       });
     } else if (it.state_category === 'proposed' && open === 0) {
       out.push({ id: it.id, detail: `not started, all ${kids.length} below done`, card: false });
     }
   }
   return out;
+}
+
+export function ruleLate(inp: AttentionInput): Array<Hit & { amount: number }> {
+  return inp.items
+    .flatMap((it) => {
+      const { late } = dueCheck(it, inp.sprints, inp.asOf);
+      if (!late) return [];
+      const ago = `${plural(late.days, 'day')} ago`;
+      const detail = late.sprint === null ? `target passed ${ago}` : `${late.sprint} ended ${ago}`;
+      return [{ id: it.id, detail, card: false, amount: late.days }];
+    })
+    .sort((a, b) => b.amount - a.amount || a.id - b.id);
+}
+
+// Open items with no date to judge by: not late, and not on time either.
+export function undatedItems(inp: AttentionInput): number[] {
+  return inp.items.filter((it) => !dueCheck(it, inp.sprints, inp.asOf).known).map((it) => it.id);
+}
+
+export function lateOff(inp: AttentionInput): string | null {
+  const dated = [...inp.sprints.values()].some((c) => columnEnd(c) !== null);
+  return inp.profile.fields.target_date || dated ? null : 'target date or sprint dates';
 }
 
 export function ruleLateTarget(inp: AttentionInput): Hit[] {
@@ -205,6 +260,7 @@ export function runRules(inp: AttentionInput): RuleResult[] {
     ['orphan', 'Orphans', null, ruleOrphan],
     ['mismatch', 'Parent and child disagree', null, ruleMismatch],
     ['lateTarget', 'Late target', f.target_date ? null : 'target date', ruleLateTarget],
+    ['late', 'Late', lateOff(inp), ruleLate],
     [
       'blockedNoReason',
       'Blocked without a reason',
