@@ -30,6 +30,7 @@ import { BlockedMark, UndatedNote, waveBadges, type WaveBadges } from './marks';
 import {
   buildLanes,
   laneGroups,
+  sprintRows,
   type Lane,
   type LaneCard,
   type LaneExtra,
@@ -316,29 +317,38 @@ function SprintCells({
   narrow: Narrow;
   spans: RefObject<Map<string, HTMLElement>>;
 }) {
+  const { rows, count } = sprintRows(l.sprints);
+  const stacked = count > 1;
   return (
-    <div className="ln-track ln-sprints">
+    <div className={`ln-track ln-sprints${stacked ? ' ln-stacked' : ''}`}>
       {l.sprints.map((s) => {
+        const key = `${l.index}:${s.path}`;
         const cur = p.data.now >= s.start && p.data.now < s.end;
         return (
           <div
-            key={s.start}
+            key={s.path}
             className={`ln-sprint${cur ? ' ln-cur' : ''}`}
-            style={box(p, s.start, s.end)}
+            style={
+              stacked
+                ? { ...box(p, s.start, s.end), top: `calc(${rows.get(s.path) ?? 0} * var(--ln-line))` }
+                : box(p, s.start, s.end)
+            }
             title={`${l.team}: ${s.name}, ${fmtRange(s.start, s.end)}`}
           >
             <b>{s.name}</b>
-            <span
-              ref={(e) => {
-                if (e) spans.current.set(`${l.index}:${s.start}`, e);
-                else spans.current.delete(`${l.index}:${s.start}`);
-              }}
-              data-from={shortDate(new Date(s.start).toISOString())}
-            >
-              {narrow.p === p && narrow.keys.has(`${l.index}:${s.start}`)
-                ? shortDate(new Date(s.start).toISOString())
-                : fmtRange(s.start, s.end)}
-            </span>
+            {!stacked && (
+              <span
+                ref={(e) => {
+                  if (e) spans.current.set(key, e);
+                  else spans.current.delete(key);
+                }}
+                data-from={shortDate(new Date(s.start).toISOString())}
+              >
+                {narrow.p === p && narrow.keys.has(key)
+                  ? shortDate(new Date(s.start).toISOString())
+                  : fmtRange(s.start, s.end)}
+              </span>
+            )}
           </div>
         );
       })}
@@ -360,7 +370,7 @@ function Bands({ p, l }: { p: Paint; l: Lane }) {
     <div className="ln-bands">
       {l.sprints.map((s) => (
         <i
-          key={s.start}
+          key={s.path}
           className={p.data.now >= s.start && p.data.now < s.end ? 'ln-curband' : ''}
           style={box(p, s.start, s.end)}
         />
@@ -659,7 +669,7 @@ function Body({
           ));
         return (
           <section key={l.index} className={`ln-lane ${laneClass(l)}`} aria-label={laneName(l)}>
-            <div className="ln-row ln-lanehead">
+            <div className="ln-row ln-lanehead" style={{ '--ln-lines': sprintRows(l.sprints).count } as CSSProperties}>
               <div className="ln-labelcell ln-lanetitle">
                 <span className="ln-swatch" />
                 <b title={laneName(l)}>{laneName(l)}</b>

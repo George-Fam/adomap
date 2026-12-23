@@ -139,7 +139,8 @@
 }
 
 .ln-lanehead {
-  height: 40px;
+  --ln-line: 18px;
+  height: max(40px, var(--ln-lines, 1) * var(--ln-line));
   background: var(--head);
   border-top: 2px solid var(--team);
 }
@@ -179,6 +180,16 @@
 }
 .ln-sprint span {
   color: var(--muted);
+}
+.ln-stacked .ln-sprint {
+  bottom: auto;
+  height: var(--ln-line);
+  padding: 0 0 0 2px;
+  font-size: 11px;
+  line-height: var(--ln-line);
+}
+.ln-stacked .ln-sprint b {
+  font-weight: 400;
 }
 .ln-sprint.ln-cur {
   box-shadow: inset 0 -3px 0 var(--team);

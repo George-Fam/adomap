@@ -132,7 +132,9 @@ export function isUndated(columns: readonly MapColumn[]): boolean {
   return !columns.some(hasDates);
 }
 
-export function columnTiming(columns: readonly MapColumn[], i: number, asOf: string): 'past' | 'current' | 'future' {
-  if (currentIndex(columns, asOf) === i) return 'current';
-  return isFinished(columns[i] as MapColumn, asOf) ? 'past' : 'future';
+export type ColumnTiming = 'past' | 'current' | 'future';
+
+export function columnTimings(columns: readonly MapColumn[], asOf: string): ColumnTiming[] {
+  const current = currentIndex(columns, asOf);
+  return columns.map((c, i) => (i === current ? 'current' : isFinished(c, asOf) ? 'past' : 'future'));
 }
