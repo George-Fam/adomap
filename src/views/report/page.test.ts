@@ -57,6 +57,7 @@ function project(seed: number, kind: Kind): Case {
       workItem(id, {
         title: `t${id}`,
         priority: pick([1, 2, 3, null]),
+        rank: pick([null, Math.floor(rand() * 100)]),
         assignee: pick(['Quillon Vexley', null]),
         target: pick([null, null, after(2), after(6)]),
         changed: pick([after(1), after(3)]),

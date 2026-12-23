@@ -2,7 +2,7 @@ import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { WorkItem } from '../api/generated/WorkItem';
 import { components } from './components';
-import { isDone } from './workspace';
+import { byBacklog, isDone } from './workspace';
 
 export interface MapOptions {
   groupLevel?: number;
@@ -155,19 +155,20 @@ export function buildMap(snapshot: Snapshot, profile: Profile, options: MapOptio
   const columnOf = columnIndex(columns);
   const unplanned = columns.length - 1;
 
+  const items = [...snapshot.items].sort(byBacklog);
   const groups = new Map<number | null, MapGroup>();
   const newGroup = (item: WorkItem | null): MapGroup => ({
     item,
     cells: columns.map(() => []),
   });
-  for (const it of snapshot.items) {
+  for (const it of items) {
     if (groupLevel !== cardLevel && groupTypes.has(it.item_type) && isVisible(it)) {
       groups.set(it.id, newGroup(it));
     }
   }
 
   const cards: WorkItem[] = [];
-  for (const it of snapshot.items) {
+  for (const it of items) {
     if (!cardTypes.has(it.item_type) || !isVisible(it)) continue;
     cards.push(it);
     const anc = groupLevel === cardLevel ? null : ancestorIn(it, groupTypes);
