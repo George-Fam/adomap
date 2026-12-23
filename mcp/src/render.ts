@@ -52,7 +52,7 @@ export interface Png {
   height: number;
 }
 
-const render: RenderInto = (chart, className) => {
+export const render: RenderInto = (chart, className) => {
   const { document } = parseHTML('<!doctype html><html><body></body></html>');
   const el = document.createElement('div');
   el.setAttribute('class', className);
