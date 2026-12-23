@@ -17,6 +17,7 @@ import type { ContentViewProps, GroupKey, MapViewState, ViewActions } from '../c
 import '../../styles/roadmap.css';
 import '../../styles/lanes.css';
 import { DAY } from '../../domain/sprints';
+import type { StatusFilter } from '../../domain/workspace';
 import { s as svg } from '../shared/chart/svg';
 import { NoCards } from '../shared/ui';
 import { shortDate, shortRange, plural } from '../shared/format';
@@ -37,6 +38,7 @@ import {
   type LanesModel,
 } from './lanes';
 import { cardFacts } from './model';
+import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
 
 export interface LanesInput {
   snapshot: Snapshot;
@@ -57,11 +59,12 @@ const CONFLICT_NOTE: Record<ConflictKind, string> = {
 export function LanesView({
   ctx,
   state,
+  status,
   actions,
   input,
   visible,
   selected,
-}: ContentViewProps & { state: MapViewState; input: LanesInput }) {
+}: ContentViewProps & { state: MapViewState; status: StatusFilter; input: LanesInput }) {
   const data = useMemo(
     () => buildLanes(input.snapshot, ctx.model, ctx.profile, ctx.asOf, input.wholeProject),
     [ctx, input],
@@ -78,6 +81,7 @@ export function LanesView({
       data={data}
       wave={wave}
       collapsed={state.collapsed}
+      status={status}
       actions={actions}
       visible={visible}
       sel={selected}
@@ -89,6 +93,7 @@ function LanesBoard({
   data,
   wave,
   collapsed,
+  status,
   actions,
   visible,
   sel,
@@ -96,11 +101,13 @@ function LanesBoard({
   data: LanesModel;
   wave: WaveBadges;
   collapsed: ReadonlySet<GroupKey>;
+  status: StatusFilter;
   actions: ViewActions;
   visible: ContentViewProps['visible'];
   sel: ContentViewProps['selected'];
 }) {
-  const [showDone, setShowDone] = useState(false);
+  const [ownShowDone, setShowDone] = useState(false);
+  const showDone = showsDone(ownShowDone, status);
   // Store unticked lane names so unticked lanes stay off across refreshes while new lanes default on.
   const [off, setOff] = useState<ReadonlySet<string>>(() => new Set());
   const [width, setWidth] = useState(0);
@@ -198,7 +205,13 @@ function LanesBoard({
             </MenuList>
           </MenuPopover>
         </Menu>
-        <Checkbox label="Show done" checked={showDone} onChange={(_, d) => setShowDone(d.checked === true)} />
+        <Checkbox
+          label="Show done"
+          checked={showDone}
+          disabled={status === 'done'}
+          title={status === 'done' ? DONE_BY_FILTER : undefined}
+          onChange={(_, d) => setShowDone(d.checked === true)}
+        />
         <Caption1 className="rm-count">{p ? `${p.cards.length} of ${data.cards.length}` : null}</Caption1>
         {groups && <FoldButtons keys={groups.map(groupKey)} collapsed={collapsed} actions={actions} />}
         {data.undated && <UndatedNote planned={data.extras.some((x) => x.path !== null)} />}

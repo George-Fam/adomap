@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { openedView, type ViewMode } from '../../domain/workspace';
+import { openedView, type StatusFilter, type ViewMode } from '../../domain/workspace';
 import { createProjectMemory, type ProjectMemory } from '../../state/projectPrefs';
 // Keep view stylesheets in the initial bundle so lazy chunks cannot append CSS after Fluent's styles and override them.
 import '../../styles/attention.css';
@@ -23,6 +23,7 @@ export interface ViewInput {
   full: ContentViewProps;
   map: MapViewState;
   filter: string | undefined;
+  status: StatusFilter;
   openView: (view: ViewMode, filter?: string) => void;
   recall: () => ProjectMemory;
 }
@@ -46,16 +47,16 @@ export const VIEW_PARTS: Record<ViewMode, Part<DrawView>> = {
   }),
   roadmap: createPart(async () => {
     const [{ RoadmapView }, { LanesView }] = await Promise.all([import('../roadmap'), import('../roadmap/lanesView')]);
-    return ({ full, map }) =>
+    return ({ full, map, status }) =>
       full.ctx.lanes ? (
-        <LanesView {...full} state={map} input={full.ctx.lanes} />
+        <LanesView {...full} state={map} status={status} input={full.ctx.lanes} />
       ) : (
-        <RoadmapView {...full} state={map} />
+        <RoadmapView {...full} state={map} status={status} />
       );
   }),
   waves: createPart(async () => {
     const { WavesView } = await import('../waves');
-    return ({ props }) => <WavesView {...props} />;
+    return ({ props, status }) => <WavesView {...props} status={status} />;
   }),
   attention: createPart(async () => {
     const { AttentionView } = await import('../attention');

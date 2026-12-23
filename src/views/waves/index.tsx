@@ -21,7 +21,7 @@ import {
 } from '@fluentui/react-icons';
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { historicalOrder } from '../../domain/mapModel';
-import { heldText, isDone, waitsOn, openEdges } from '../../domain/workspace';
+import { heldText, isDone, waitsOn, openEdges, type StatusFilter } from '../../domain/workspace';
 import { loadWavePrefs, saveWavePrefs, type WavePrefs } from '../../state/mapPrefs';
 import '../../styles/waves.css';
 import type { ContentViewProps } from '../contract';
@@ -29,6 +29,7 @@ import { dependencyChain, stateClasses } from '../shared/helpers';
 import { ARROW_HEAD_PX, wavesArrowPath, type SameWave } from './arrows';
 import { uid } from '../shared/dom';
 import { plural } from '../shared/format';
+import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
 import { SATISFIED_NOTE, SVG_NS, arrowMarker, highlightChain, type Arrow } from '../shared/graph';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch, StateBadge } from '../shared/ui';
@@ -63,7 +64,9 @@ const CAP_UNITS: ReadonlyArray<[WavePrefs['capUnit'], string]> = [
   ['points', 'Points'],
 ];
 
-export function WavesView(props: ContentViewProps) {
+type Props = ContentViewProps & { status: StatusFilter };
+
+export function WavesView(props: Props) {
   const { ctx, actions } = props;
   const { model } = ctx;
   const { waves } = model;
@@ -82,7 +85,8 @@ function Waves({
   visible,
   selected: sel,
   openWaves,
-}: ContentViewProps & {
+  status,
+}: Props & {
   openWaves: Map<number, number>;
 }) {
   const { model, profile } = ctx;
@@ -103,7 +107,9 @@ function Waves({
   const total = allCards.length;
 
   const [showUnlinked, setShowUnlinked] = useState(() => showUnlinkedPref ?? edges.length === 0);
-  const [showDone, setShowDone] = useState(showDonePref);
+  const [ownShowDone, setShowDone] = useState(showDonePref);
+  const showDone = showsDone(ownShowDone, status);
+  const doneByFilter = status === 'done';
   const { waves, cycleIds } = useMemo(() => {
     const order = showDone ? historicalOrder(model) : { waves: openWaves, cycles: model.cycles };
     return { waves: order.waves, cycleIds: new Set(order.cycles.flat()) };
@@ -458,8 +464,12 @@ function Waves({
         checkedValues={{ show: checked }}
         onCheckedValueChange={(_, d) => {
           const on = new Set(d.checkedItems);
-          showDonePref = on.has('done');
-          setShowDone(showDonePref);
+          // The toolbar reports all pressed buttons at once. While the Status filter forces done cards on, Done cards counts as pressed,
+          // so another button (such as Unlinked cards) would overwrite the saved choice.
+          if (!doneByFilter) {
+            showDonePref = on.has('done');
+            setShowDone(showDonePref);
+          }
           showUnlinkedPref = on.has('unlinked');
           setShowUnlinked(showUnlinkedPref);
           allArrowsPref = on.has('arrows');
@@ -471,13 +481,20 @@ function Waves({
           <Tooltip
             relationship="description"
             content={
+              (doneByFilter ? `${DONE_BY_FILTER}. ` : '') +
               'Completed and removed cards. When hidden, waves count open work only. ' +
               'Showing them numbers waves by the whole dependency chain, including finished work. ' +
               'Either way, readiness does not change: a card is ready when no link it waits on is open. ' +
               'A link stops blocking once either linked item is done.'
             }
           >
-            <ToolbarToggleButton name="show" value="done" appearance="subtle" icon={<CheckmarkCircleRegular />}>
+            <ToolbarToggleButton
+              name="show"
+              value="done"
+              appearance="subtle"
+              icon={<CheckmarkCircleRegular />}
+              disabledFocusable={doneByFilter}
+            >
               {`Done cards: ${showDone ? 'shown' : 'hidden'} (${doneIds.size})`}
             </ToolbarToggleButton>
           </Tooltip>
