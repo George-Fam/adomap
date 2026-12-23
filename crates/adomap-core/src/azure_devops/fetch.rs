@@ -22,6 +22,7 @@ use super::wire::{
     TeamIteration, TeamSetting,
 };
 
+const ITERATION_TREE: &str = "wit/classificationnodes/Iterations";
 const ITERATION_DEPTH: &str = "10";
 const TEAM_SETTINGS: &str = "work/teamsettings";
 const TEAM_ITERATIONS: &str = "work/teamsettings/iterations";
@@ -201,6 +202,12 @@ pub async fn fetch_parts<T: Transport>(
             team_calendar(transport, primary.as_ref(), days_off, &mut warnings).await?
         }
     };
+    let project_iterations = match &primary {
+        Some(_) if parts == SnapshotParts::All => {
+            other_sprints(transport, project_cache, &mut warnings).await?
+        }
+        _ => Vec::new(),
+    };
     let (default_team, forecast_teams) = match &primary {
         None if parts == SnapshotParts::All => {
             whole_project_teams(transport, target, profile, overlay, &items, &mut warnings).await?
@@ -217,6 +224,7 @@ pub async fn fetch_parts<T: Transport>(
         outside_dependencies,
         default_team,
         forecast_teams,
+        project_iterations,
     })
 }
 
@@ -372,6 +380,29 @@ async fn project_iterations_once<T: Transport>(
     let found = project_iterations(transport, warnings).await;
     *cache = Some(found.clone());
     found
+}
+
+/// A chosen team waits for work in the sprints of other teams, which its own settings do not list.
+async fn other_sprints<T: Transport>(
+    transport: &T,
+    known: Option<Vec<Iteration>>,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<Iteration>, AppError> {
+    if let Some(found) = known {
+        return Ok(found);
+    }
+    match fetch_iterations(transport).await {
+        Ok(found) => Ok(found),
+        // The items were read with the same sign-in and the same right, so a refusal here means that it has ended.
+        Err(e) if falls_back(&e) && e.code != ErrorCode::Auth => {
+            warnings.push(format!(
+                "The sprints of other teams are unavailable ({}); items in them have no sprint dates.",
+                e.message
+            ));
+            Ok(Vec::new())
+        }
+        Err(e) => Err(e),
+    }
 }
 
 async fn team_calendar<T: Transport>(
@@ -1227,11 +1258,11 @@ async fn fetch_iterations<T: Transport>(transport: &T) -> Result<Vec<Iteration>,
     let bytes = transport
         .get(
             &Scope::Project,
-            "wit/classificationnodes/Iterations",
+            ITERATION_TREE,
             &[("$depth", ITERATION_DEPTH)],
         )
         .await?;
-    let root: ClassificationNode = decode(&bytes, "wit/classificationnodes/Iterations")?;
+    let root: ClassificationNode = decode(&bytes, ITERATION_TREE)?;
     let mut out = Vec::new();
     for child in &root.children {
         flatten(child, &root.name, &mut out);
@@ -1286,6 +1317,7 @@ mod tests {
         wiql: Vec<u8>,
         wiql_error: Option<AppError>,
         links_error: Option<AppError>,
+        iterations_error: Option<AppError>,
         batches: BatchFn,
         iterations: Vec<u8>,
         team_iterations: Body,
@@ -1311,6 +1343,7 @@ mod tests {
                 wiql: json!({ "workItems": refs }).to_string().into_bytes(),
                 wiql_error: None,
                 links_error: None,
+                iterations_error: None,
                 batches: Box::new(batches),
                 iterations:
                     json!({ "name": "Atlas", "path": "\\Atlas\\Iteration", "children": [] })
@@ -1368,7 +1401,10 @@ mod tests {
                 }
                 _ => {
                     assert_eq!(*scope, Scope::Project);
-                    Ok(self.iterations.clone())
+                    match &self.iterations_error {
+                        Some(e) => Err(e.clone()),
+                        None => Ok(self.iterations.clone()),
+                    }
                 }
             }
         }
@@ -1758,10 +1794,11 @@ mod tests {
             Some("2025-01-06T00:00:00Z")
         );
         assert_eq!(snap.iterations[2].start, None);
+        assert!(snap.project_iterations.is_empty());
         let gets = f.gets.lock().unwrap();
         assert_eq!(gets.len(), 4);
         assert!(gets[2..].iter().all(|g| g.0 == Scope::Collection));
-        assert_eq!(gets[0].1, "wit/classificationnodes/Iterations");
+        assert_eq!(gets[0].1, ITERATION_TREE);
         assert_eq!(gets[0].2, vec![("$depth".to_string(), "10".to_string())]);
         assert_eq!(
             (&gets[1].0, gets[1].1.as_str()),
@@ -1810,6 +1847,7 @@ mod tests {
                 (team.clone(), TEAM_FIELD_VALUES.to_string()),
                 (team.clone(), TEAM_ITERATIONS.to_string()),
                 (team.clone(), TEAM_SETTINGS.to_string()),
+                (Scope::Project, ITERATION_TREE.to_string()),
             ]
         );
 
@@ -1827,7 +1865,8 @@ mod tests {
             f.get_targets(),
             vec![
                 (team.clone(), TEAM_ITERATIONS.to_string()),
-                (team, TEAM_SETTINGS.to_string())
+                (team, TEAM_SETTINGS.to_string()),
+                (Scope::Project, ITERATION_TREE.to_string()),
             ]
         );
     }
@@ -1956,10 +1995,7 @@ mod tests {
             vec![
                 (team.clone(), TEAM_FIELD_VALUES.to_string()),
                 (team.clone(), TEAM_ITERATIONS.to_string()),
-                (
-                    Scope::Project,
-                    "wit/classificationnodes/Iterations".to_string()
-                ),
+                (Scope::Project, ITERATION_TREE.to_string()),
                 (team, TEAM_SETTINGS.to_string()),
             ]
         );
@@ -2040,7 +2076,8 @@ mod tests {
             [
                 (team.clone(), TEAM_SETTINGS.to_string()),
                 days_off("a-1"),
-                days_off("c-3")
+                days_off("c-3"),
+                (Scope::Project, ITERATION_TREE.to_string()),
             ]
         );
 
@@ -2200,6 +2237,72 @@ mod tests {
             ),
         ] {
             assert_eq!(days_off(&read(&dates, team_a(), burndown).1), want);
+        }
+    }
+
+    #[test]
+    fn a_chosen_team_reads_the_sprints_of_the_whole_project_once() {
+        let mut f = Fake::new(&[], |_| json!({ "value": [] }));
+        f.team_iterations = body(json!({ "value": [{ "name": "S1", "path": "Atlas\\S1" }] }));
+        f.iterations = br#"{ "name": "Atlas", "path": "\\Atlas\\Iteration", "children": [
+            { "name": "S1", "path": "\\Atlas\\Iteration\\S1" },
+            { "name": "Other", "path": "\\Atlas\\Iteration\\Other",
+              "attributes": { "startDate": "2026-04-13T00:00:00Z", "finishDate": "2026-04-24T00:00:00Z" } }] }"#
+            .to_vec();
+        let trees = |f: &Fake| {
+            let gets = f.get_targets();
+            gets.iter().filter(|(_, r)| r == ITERATION_TREE).count()
+        };
+        let paths = |list: &[Iteration]| list.iter().map(|i| i.path.clone()).collect::<Vec<_>>();
+        let snap = run_team(&f, &profile());
+        assert_eq!(paths(&snap.iterations), ["Atlas\\S1"]);
+        assert_eq!(
+            paths(&snap.project_iterations),
+            ["Atlas\\S1", "Atlas\\Other"]
+        );
+        assert_eq!(trees(&f), 1);
+
+        // The widgets show no dates of other teams' sprints.
+        let overlay = ProjectOverlay::default();
+        for parts in [
+            SnapshotParts::Burndown { now: 0 },
+            SnapshotParts::Cards,
+            SnapshotParts::LinkedCards,
+        ] {
+            let snap = read_parts(&f, &team_a(), &profile(), &overlay, parts).unwrap();
+            assert!(snap.project_iterations.is_empty());
+        }
+        assert_eq!(trees(&f), 1);
+
+        // A team without sprints of its own already has them.
+        f.team_iterations = body(json!({ "value": [] }));
+        let snap = run_team(&f, &profile());
+        assert_eq!(snap.project_iterations, snap.iterations);
+        assert_eq!(trees(&f), 2);
+    }
+
+    #[test]
+    fn refused_project_sprints_are_a_warning_but_a_refused_sign_in_stops_the_fetch() {
+        let mut f = Fake::new(&[1], |_| {
+            json!({ "value": [{ "id": 1, "fields": {
+            "F.Type": "Big", "F.State": "New", "F.Project": "Atlas & Co", "F.Title": "t1" } }] })
+        });
+        f.team_iterations = body(json!({ "value": [{ "name": "S1", "path": "Atlas\\S1" }] }));
+        let full = run_team(&f, &profile());
+        assert_eq!(full.items.len(), 1);
+        for code in [ErrorCode::Server, ErrorCode::Forbidden, ErrorCode::NotFound] {
+            f.iterations_error = Some(AppError::new(code, "Refused."));
+            let mut snap = run_team(&f, &profile());
+            assert_eq!(
+                snap.warnings.pop().as_deref(),
+                Some("The sprints of other teams are unavailable (Refused.); items in them have no sprint dates.")
+            );
+            assert_eq!(snap, full);
+        }
+        for code in [ErrorCode::Auth, ErrorCode::Network] {
+            f.iterations_error = Some(AppError::new(code, "Refused."));
+            let err = try_run(&f, &team_a(), &profile()).unwrap_err();
+            assert_eq!(err.code, code);
         }
     }
 
