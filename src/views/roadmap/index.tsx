@@ -29,7 +29,7 @@ import { type GroupCard, GroupHead, groupProgress } from './group';
 import { plural, shortDate, shortRange } from '../shared/format';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch } from '../shared/ui';
-import { BlockedMark } from './marks';
+import { BlockedMark, waveBadges, type WaveBadges } from './marks';
 
 type Props = ContentViewProps & { state: MapViewState };
 
@@ -149,12 +149,14 @@ function RowBody({
   ctx,
   actions,
   conflictsOf,
+  wave,
 }: {
   row: Row;
   p: Plan;
   ctx: ViewContext;
   actions: ViewActions;
   conflictsOf: ReadonlyMap<number, Conflict[]>;
+  wave: WaveBadges;
 }) {
   const { cols } = p;
   const n = cols.length;
@@ -174,6 +176,7 @@ function RowBody({
         <button type="button" className="rm-title" title={card.title} onClick={select}>
           {card.title}
         </button>
+        {wave(card.id)}
       </div>
       {/* Each background cell sits in its own column: auto-placed cells would skip the columns a bar
           occupies and spill into extra columns past the last sprint. */}
@@ -292,12 +295,16 @@ function Board({ ctx, state, actions, visible, selected: sel, p }: Props & { p: 
     const conflictsOf = new Map<number, Conflict[]>();
     for (const c of conflicts)
       for (const id of [c.pred, c.succ]) conflictsOf.set(id, [...(conflictsOf.get(id) ?? []), c]);
+    const wave = waveBadges(model);
     const out = new Map<number, ReactNode>();
     for (const g of p.groups)
       for (const row of g.rows)
-        out.set(row.card.id, <RowBody row={row} p={p} ctx={ctx} actions={actions} conflictsOf={conflictsOf} />);
+        out.set(
+          row.card.id,
+          <RowBody row={row} p={p} ctx={ctx} actions={actions} conflictsOf={conflictsOf} wave={wave} />,
+        );
     return { out, head: <HeadRow p={p} ctx={ctx} /> };
-  }, [p, conflicts, ctx, actions]);
+  }, [p, model, conflicts, ctx, actions]);
 
   const groups = useMemo(() => {
     const asCard = (r: Row): GroupCard => ({ card: r.card, d: r.data });

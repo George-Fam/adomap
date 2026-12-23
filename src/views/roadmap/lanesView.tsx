@@ -25,7 +25,7 @@ import { cubicPath } from '../shared/helpers';
 import { uid } from '../shared/dom';
 import { FoldButtons, groupKey, useFold } from './fold';
 import { GroupHead, groupProgress } from './group';
-import { BlockedMark } from './marks';
+import { BlockedMark, waveBadges, type WaveBadges } from './marks';
 import {
   buildLanes,
   laneGroups,
@@ -65,6 +65,7 @@ export function LanesView({
     () => buildLanes(input.snapshot, ctx.model, ctx.profile, ctx.asOf, input.wholeProject),
     [ctx, input],
   );
+  const wave = useMemo(() => waveBadges(ctx.model), [ctx.model]);
   if (data.cards.length === 0)
     return (
       <div className="rm-root ln-root">
@@ -81,6 +82,7 @@ export function LanesView({
   return (
     <LanesBoard
       data={data}
+      wave={wave}
       axis={axis}
       collapsed={state.collapsed}
       actions={actions}
@@ -92,6 +94,7 @@ export function LanesView({
 
 function LanesBoard({
   data,
+  wave,
   axis,
   collapsed,
   actions,
@@ -99,6 +102,7 @@ function LanesBoard({
   sel,
 }: {
   data: LanesModel;
+  wave: WaveBadges;
   axis: { start: number; end: number };
   collapsed: ReadonlySet<GroupKey>;
   actions: ViewActions;
@@ -123,6 +127,7 @@ function LanesBoard({
     const cards = matching.filter((c) => showDone || c.open);
     return {
       data,
+      wave,
       axis: span,
       ppd,
       label,
@@ -133,7 +138,7 @@ function LanesBoard({
       actions,
       links: linkIndex(data),
     };
-  }, [data, axis, actions, width, visible, off, showDone]);
+  }, [data, wave, axis, actions, width, visible, off, showDone]);
 
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
@@ -232,6 +237,7 @@ function laneClass(l: Lane): string {
 
 interface Paint {
   data: LanesModel;
+  wave: WaveBadges;
   axis: { start: number; end: number };
   ppd: number;
   label: number;
@@ -482,6 +488,7 @@ function LabelCell({ c, p }: { c: LaneCard; p: Paint }) {
           {`↗ ${outside.length}`}
         </button>
       )}
+      {p.wave(c.card.id)}
     </div>
   );
 }

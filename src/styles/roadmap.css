@@ -93,6 +93,9 @@
   display: flex;
   align-items: center;
 }
+.rm-card .rm-label {
+  gap: 0.4rem;
+}
 .rm-headrow .rm-label {
   background: var(--head);
   font-weight: 600;
@@ -189,6 +192,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+}
+.rm-label .rm-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.rm-label .rm-wave,
+.ln-labelcell .rm-wave {
+  flex: none;
+  font-size: 11px;
 }
 .rm-title:hover {
   text-decoration: underline;
