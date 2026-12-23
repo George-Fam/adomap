@@ -41,7 +41,13 @@ import {
   type Usual,
 } from '../../src/domain/pace/usual';
 import { inUnit, noPoints } from '../../src/domain/pace/unit';
-import { allTeamsVelocity, teamVelocities, velocityData, VELOCITY_SPRINTS } from '../../src/domain/pace/velocity';
+import {
+  allTeamsVelocity,
+  noPointedItems,
+  teamVelocities,
+  velocityData,
+  VELOCITY_SPRINTS,
+} from '../../src/domain/pace/velocity';
 import { burndown } from '../../src/views/sprint/pace/burndown';
 import { criticalPath as criticalPathChart } from '../../src/views/sprint/pace/critical-path';
 import { cumulativeFlow } from '../../src/views/sprint/pace/cumulative-flow';
@@ -68,6 +74,10 @@ const PACE_NOTE =
   'project through adomap-cli: past instants from the app cache, the others (always "now") from the server, read-only.';
 
 const NO_POINTS_NOTE = 'No item in this sprint has points. Pass unit "count" for a burndown by item count.';
+
+// Neither chart has a unit choice, so these point nowhere; flow checks the selected sprint, velocity checks the sprints it charts (the last finished ones, up to `last`, and the running one).
+const NO_POINTS_FLOW_NOTE = 'No item in this sprint has points, so there is nothing to chart.';
+const NO_POINTS_VELOCITY_NOTE = 'No item in the sprints charted has points, so there is nothing to chart.';
 
 const WORKING_DAYS_NOTE =
   'Showing working days only has no effect here: there is no team calendar, or no non-working days in this sprint.';
@@ -357,6 +367,9 @@ export const getCumulativeFlow = defineTool({
     const off = pointsOff(ctx);
     if (off) return { sprint: sprintOf(input), note: off, summary: off };
     const history = await env.history(plan.request);
+    if (noPoints(history.snapshots, countsIn(input))) {
+      return { sprint: sprintOf(input), unit: 'points', note: NO_POINTS_FLOW_NOTE, summary: NO_POINTS_FLOW_NOTE };
+    }
     const days = burndownDays(input.calendar, plan.bounds, mode === 'working');
     const points = cumulativeFlowSeries(plan, history.snapshots, countsIn(input), days);
     const reached = points.filter((p) => p.flow !== null);
@@ -432,6 +445,15 @@ export const getVelocity = defineTool({
     const input = pointsArg(ctx, args.sprint);
     const off = input.usePoints ? pointsOff(ctx) : null;
     if (off) return { selected_sprint: input.model.columns[input.sprint]?.name ?? null, note: off, summary: off };
+    if (input.usePoints && noPointedItems(input, last)) {
+      const sprint = input.model.columns[input.sprint]?.name ?? null;
+      return {
+        selected_sprint: sprint,
+        unit: 'points',
+        note: NO_POINTS_VELOCITY_NOTE,
+        summary: NO_POINTS_VELOCITY_NOTE,
+      };
+    }
     const unit = input.usePoints ? 'points' : 'items';
     // Multi-team snapshots split velocity by team because mixing all project iterations in one list conflates different teams' sprints.
     const teams = teamVelocities(input, last);

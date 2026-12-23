@@ -17,6 +17,9 @@ export const NO_POINTS_HUB =
 export const NO_POINTS_WIDGET =
   'No items in this sprint have points; use Count to see the burndown by number of items.';
 
+export const NO_POINTS_FLOW = 'No items in this sprint have points, so there is nothing to show here.';
+export const NO_POINTS_VELOCITY = 'No items in the sprints shown have points, so there is nothing to show here.';
+
 export function noPoints(
   snaps: readonly HistorySnapshot[],
   counts: (it: HistorySnapshot['items'][number]) => boolean,
@@ -24,7 +27,8 @@ export function noPoints(
   let any = false;
   for (const s of snaps) {
     for (const it of s.items) {
-      if (!counts(it)) continue;
+      // Removed items are in no chart's totals, so their points cannot fill one.
+      if (it.state_category === 'removed' || !counts(it)) continue;
       if (it.points) return false;
       any = true;
     }
