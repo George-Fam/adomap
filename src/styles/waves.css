@@ -149,6 +149,11 @@
 .wv-head-short {
   display: none;
 }
+@container (max-width: 290px) {
+  .wv-head-now {
+    display: none;
+  }
+}
 @container (max-width: 130px) {
   .wv-head-unit {
     display: none;
@@ -519,4 +524,9 @@ button.wv-lane-inner:focus-visible {
   flex: none;
   margin-left: auto;
   color: var(--accent);
+}
+
+.wv-intro.fui-MessageBar {
+  flex: none;
+  margin: 4px 0.75rem;
 }
