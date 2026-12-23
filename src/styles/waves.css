@@ -436,3 +436,87 @@ button.wv-lane-inner:focus-visible {
   font-size: 0.85em;
   line-height: 1.2;
 }
+
+.wv-corner {
+  display: flex;
+  align-items: center;
+  padding: 0 0.6rem;
+}
+.wv-hid {
+  flex: none;
+  margin-top: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.85em;
+  line-height: 1.2;
+}
+.wv-held + .wv-hid {
+  margin-top: 0;
+}
+.wv-card.has-hidden .wv-title {
+  -webkit-line-clamp: 2;
+}
+.wv-card.has-hidden.is-held .wv-title {
+  -webkit-line-clamp: 1;
+}
+
+.wv-folded {
+  flex: 1 0 9rem;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.wv-folded-head,
+.wv-fold-rest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding: 0.25rem 0.75rem;
+}
+.wv-folded-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--wv-head);
+  border-bottom: 1px solid var(--line);
+}
+.wv-folded ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.wv-folded li {
+  border-bottom: 1px solid var(--line);
+}
+.wv-fold-rest,
+.wv-fold-facts {
+  color: var(--muted);
+}
+.wv-fold.fui-Button {
+  justify-content: flex-start;
+  width: 100%;
+  max-width: none;
+  padding: 0.35rem 0.75rem;
+  border-radius: 0;
+  font-weight: inherit;
+}
+.wv-fold-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.wv-fold-facts {
+  flex: none;
+  margin: 0 0.75rem;
+}
+.wv-fold-go {
+  flex: none;
+  margin-left: auto;
+  color: var(--accent);
+}

@@ -16,10 +16,11 @@ import {
   FlowRegular,
   LinkDismissRegular,
   ScaleFitRegular,
+  TargetRegular,
   ZoomInRegular,
   ZoomOutRegular,
 } from '@fluentui/react-icons';
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { formatNumber } from '../../domain/pace/stats';
 import { historicalOrder } from '../../domain/mapModel';
 import { heldText, isDone, waitsOn, openEdges, type StatusFilter } from '../../domain/workspace';
@@ -28,6 +29,7 @@ import '../../styles/waves.css';
 import type { ContentViewProps } from '../contract';
 import { dependencyChain, stateClasses } from '../shared/helpers';
 import { ARROW_HEAD_PX, wavesArrowPath, type SameWave } from './arrows';
+import { isDialogOpen } from '../app/dialogs';
 import { uid } from '../shared/dom';
 import { plural } from '../shared/format';
 import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
@@ -36,11 +38,14 @@ import { BoardTip, type TipOf } from '../shared/boardTip';
 import { factLines, plainFacts, sentence, type CardFacts, type Fact } from '../shared/cardFacts';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch, StateBadge } from '../shared/ui';
+import { FOCUS_ABOVE, focusChain } from './focus';
+import { chainFacts, Folded, hiddenCounts, hiddenText } from './folded';
 import { CARD_H, CARD_W, COL_GAP, layoutWaves, linkedIds, PAD, ROW_GAP, SUB_GAP } from './layout';
 import { scheduleWaves } from './schedule';
-import { clampScale, fitLane, fitScale, scrollAfterZoom } from './viewport';
+import { clampScale, fitLane, fitScale, keepsPlace, scrollAfterZoom } from './viewport';
 
 const DRAG_THRESHOLD = 3;
+const VIEW_EXTRA = 56;
 // Card font size at scale 1, in px; card sizes in waves.css are in em of this.
 const BASE_FONT = 13;
 
@@ -48,6 +53,9 @@ const BASE_FONT = 13;
 let showUnlinkedPref: boolean | null = null;
 let showDonePref = false;
 let allArrowsPref = false;
+let focusPref: boolean | null = null;
+let startPref: number | null = null;
+let boardPlace: { project: string | undefined; scale: number; left: number; top: number } | null = null;
 let scalePref = 1;
 
 const px = (n: number): string => `${Math.round(n * 100) / 100}px`;
@@ -96,7 +104,7 @@ function Waves({
 }: Props & {
   openWaves: Map<number, number>;
 }) {
-  const { model, profile } = ctx;
+  const { model, profile, projectName } = ctx;
   const fixed = useMemo(() => {
     const lanesIn = model.groups.map((g) => ({ key: g.item?.id ?? null, item: g.item, cards: g.cells.flat() }));
     const allCards = lanesIn.flatMap((l) => l.cards);
@@ -126,6 +134,8 @@ function Waves({
   const [wavePrefs, setWavePrefs] = useState<WavePrefs>(loadWavePrefs);
   // Raw input text so invalid edits can be typed before reverting on blur.
   const [limitText, setLimitText] = useState(() => String(wavePrefs.capLimit));
+  const [focusMode, setFocusMode] = useState(focusPref);
+  const [start, setStart] = useState(() => (startPref !== null && itemsById.has(startPref) ? startPref : null));
   const capUnitId = useId();
   const [boardW, setBoardW] = useState(0);
 
@@ -139,32 +149,72 @@ function Waves({
     null,
   );
   const hovered = useRef<number | null>(null);
-  const latest = useRef({ scale, layout: null as ReturnType<typeof layoutWaves> | null, selected: sel.id });
+  const latest = useRef({
+    scale,
+    layout: null as ReturnType<typeof layoutWaves> | null,
+    selected: sel.id,
+    keeps: false,
+  });
   const pendingScroll = useRef<{ left: number; top: number } | null>(null);
+  const moveTo = useRef<number | Element | null>(null);
 
+  const ordering = useMemo(() => (showDone ? edges : openEdges(model)), [showDone, edges, model]);
   const sched = useMemo(
     () =>
       scheduleWaves({
         waves,
-        edges: showDone ? edges : openEdges(model),
+        edges: ordering,
         items: itemsById,
         isDone,
         // Hidden unlinked cards are out of the plan: they take no capacity.
         counts: (id) => showUnlinked || linked.has(id),
         cap: { unit: wavePrefs.capUnit, limit: wavePrefs.capLimit },
       }),
-    [waves, edges, model, itemsById, linked, showDone, showUnlinked, wavePrefs],
+    [waves, ordering, itemsById, linked, showUnlinked, wavePrefs],
+  );
+  const loaded = useCallback((id: number): boolean => showDone || !doneIds.has(id), [showDone, doneIds]);
+  const matches = useCallback((id: number): boolean => visible(id) && loaded(id), [visible, loaded]);
+  const onBoard = useMemo(
+    () => allCards.filter((c) => matches(c.id) && (showUnlinked || linked.has(c.id))).length,
+    [allCards, matches, showUnlinked, linked],
+  );
+  const wantFocus = focusMode ?? onBoard > FOCUS_ABOVE;
+  const hasChain = useMemo(() => ordering.some(([a, b]) => matches(a) || matches(b)), [ordering, matches]);
+  const focus = useMemo(
+    () =>
+      wantFocus
+        ? focusChain({
+            cards: allCards,
+            edges,
+            ordering,
+            waves,
+            planned: sched.waves,
+            loaded,
+            visible: matches,
+            start,
+          })
+        : null,
+    [wantFocus, allCards, edges, ordering, waves, sched, loaded, matches, start],
+  );
+  const shown = focus?.shown;
+  const chainStart = focus?.start;
+  const rows = useMemo(
+    () =>
+      shown && chainStart
+        ? [{ key: chainStart.id, item: chainStart, cards: allCards.filter((c) => shown.has(c.id)) }]
+        : lanesIn,
+    [shown, chainStart, allCards, lanesIn],
   );
   const l = useMemo(
     () =>
       layoutWaves({
-        lanes: lanesIn,
+        lanes: rows,
         waves: sched.waves,
         edges,
-        visible: (id) => visible(id) && (showDone || !doneIds.has(id)),
-        showUnlinked,
+        visible: matches,
+        showUnlinked: showUnlinked || shown !== undefined,
       }),
-    [lanesIn, sched, edges, visible, showDone, doneIds, showUnlinked],
+    [rows, sched, edges, matches, showUnlinked, shown],
   );
 
   const capParts: string[] = [];
@@ -174,7 +224,7 @@ function Waves({
     capParts.push(`${plural(sched.unestimated, 'open card')} without points counted as ${pts} pt each`);
   }
   const nWaves = l.columns.filter((c) => c.wave !== null).length;
-  const inPlan = allCards.filter((c) => showDone || !doneIds.has(c.id));
+  const inPlan = allCards.filter((c) => (shown ? shown.has(c.id) : showDone || !doneIds.has(c.id)));
   const onCycle = inPlan.filter((c) => cycleIds.has(c.id)).length;
   const behind = inPlan.filter((c) => !waves.has(c.id) && !cycleIds.has(c.id)).length;
 
@@ -265,19 +315,53 @@ function Waves({
     );
   }, [allCards, ctx.ready, sched, profile, cycleIds, waves, waits]);
 
-  const tipOf = useCallback<TipOf>((el) => cardParts.get(Number(el.dataset['id']))?.facts ?? null, [cardParts]);
+  const hiddenParts = useMemo(() => {
+    const out = new Map<number, { text: string; facts: CardFacts; label: string }>();
+    for (const [id, h] of focus?.hidden ?? []) {
+      const base = cardParts.get(id)?.facts;
+      if (!base) continue;
+      const text = hiddenText(h);
+      const facts = { ...base, lines: [...base.lines, ...factLines([sentence([{ text }])])] };
+      out.set(id, { text, facts, label: plainFacts(facts) });
+    }
+    return out;
+  }, [focus, cardParts]);
+
+  const tipOf = useCallback<TipOf>(
+    (el) => {
+      const id = Number(el.dataset['id']);
+      return hiddenParts.get(id)?.facts ?? cardParts.get(id)?.facts ?? null;
+    },
+    [cardParts, hiddenParts],
+  );
 
   function setChain(): void {
     const g = gfx.current;
     const content = contentRef.current;
     if (!g || !content) return;
     const id = hovered.current ?? latest.current.selected;
-    const chain = id !== null && g.cardEls.has(id) && linked.has(id) ? dependencyChain(id, edges) : null;
+    const reachable = id !== null && g.cardEls.has(id) && linked.has(id) && (!shown || shown.has(id));
+    const chain = reachable ? dependencyChain(id, edges) : null;
     highlightChain(content, g.cardEls, g.paths, chain, 'on', (path, on) => {
-      const marker = `url(#${on ? g.tipOnId : g.tipId})`;
+      const lit = on || (chain === null && shown !== undefined);
+      if (lit) path.classList.add('on');
+      const marker = `url(#${lit ? g.tipOnId : g.tipId})`;
       if (path.getAttribute('marker-end') !== marker) path.setAttribute('marker-end', marker);
     });
   }
+
+  // Save the whole board position continuously: automatic focus starts after filters have already redrawn it.
+  // Keep it outside the component, tied to its project, so it survives tab changes.
+  const keepPlace = useCallback((): void => {
+    const board = boardRef.current;
+    if (!board || !latest.current.keeps) return;
+    boardPlace = {
+      project: projectName,
+      scale: latest.current.scale,
+      left: board.scrollLeft,
+      top: board.scrollTop,
+    };
+  }, [projectName]);
 
   // Keep header and label strips synced with the board; focus inside a strip can scroll it directly.
   const syncStrips = useCallback((): void => {
@@ -319,6 +403,52 @@ function Waves({
     setScale(to);
   }
 
+  function setZoom(to: number, left: number, top: number): void {
+    pendingScroll.current = { left, top };
+    scalePref = to;
+    latest.current.scale = to;
+    setScale(to);
+  }
+  // Reset manual focus to 100% at the chain start so a zoomed-out board does not leave tiny cards.
+  function focusOn(id: number | null): void {
+    focusPref = true;
+    startPref = id;
+    setFocusMode(true);
+    setStart(id);
+    setZoom(1, 0, 0);
+    moveTo.current = id;
+  }
+  const leaveFocus = useCallback((): void => {
+    const back = boardPlace?.project === projectName ? boardPlace : null;
+    const at = document.activeElement;
+    focusPref = false;
+    setFocusMode(false);
+    setZoom(back?.scale ?? latest.current.scale, back?.left ?? 0, back?.top ?? 0);
+    if (at?.closest('.wv')) moveTo.current = at;
+  }, [projectName]);
+
+  const focusing = focus !== null;
+  const gone = start !== null && !itemsById.has(start);
+  useEffect(() => {
+    if (!focusing) return;
+    // Capture whether the panel is open before it handles Escape, so one press cannot both close it and leave focus.
+    let panelOpen = false;
+    const before = (): void => {
+      panelOpen = latest.current.selected !== null;
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || e.defaultPrevented || panelOpen || isDialogOpen()) return;
+      if (e.target instanceof Element && e.target.closest('input, textarea')) return;
+      leaveFocus();
+    };
+    document.addEventListener('keydown', before, true);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', before, true);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [focusing, leaveFocus]);
+
   useLayoutEffect(() => {
     const view = viewRef.current;
     const board = boardRef.current;
@@ -350,6 +480,7 @@ function Waves({
     gfx.current = { paths, cardEls, tipId, tipOnId };
 
     board.addEventListener('scroll', syncStrips, { passive: true });
+    board.addEventListener('scroll', keepPlace, { passive: true });
     const onLabel = (): void => {
       if (label.scrollTop !== board.scrollTop) board.scrollTop = label.scrollTop;
     };
@@ -394,12 +525,13 @@ function Waves({
       stopPan();
       view.removeEventListener('wheel', onWheel);
       board.removeEventListener('scroll', syncStrips);
+      board.removeEventListener('scroll', keepPlace);
       label.removeEventListener('scroll', onLabel);
       head.removeEventListener('scroll', onHead);
       svg.replaceChildren();
       gfx.current = null;
     };
-  }, [allCards, edges, model, syncStrips, zoomTo]);
+  }, [allCards, edges, model, syncStrips, keepPlace, zoomTo]);
 
   useLayoutEffect(() => {
     const g = gfx.current;
@@ -441,7 +573,29 @@ function Waves({
   }, [l, s, geo, syncStrips]);
 
   useLayoutEffect(() => {
-    latest.current = { scale, layout: l, selected: sel.id };
+    latest.current = {
+      scale,
+      layout: l,
+      selected: sel.id,
+      keeps: keepsPlace(focusMode, focusing, l.cards.size),
+    };
+    keepPlace();
+  });
+  useLayoutEffect(() => {
+    const board = boardRef.current;
+    if (!focusing || !board) return;
+    board.scrollLeft = 0;
+    board.scrollTop = 0;
+  }, [focusing]);
+  // A switch can remove or hide the focused folded line or chain title.
+  // Move focus to the board when that happens so it does not fall to the page.
+  useLayoutEffect(() => {
+    const to = moveTo.current;
+    moveTo.current = null;
+    if (to === null) return;
+    const el = typeof to === 'number' ? gfx.current?.cardEls.get(to) : to;
+    const there = el instanceof HTMLElement && el.isConnected && el.offsetParent !== null;
+    (there ? el : viewRef.current)?.focus({ preventScroll: true });
   });
   // A render may rewrite the classes of the board and the cards: put the chain back.
   useLayoutEffect(() => setChain());
@@ -473,9 +627,14 @@ function Waves({
     showUnlinkedPref = on;
     setShowUnlinked(on);
   };
-  const checked = [showDone && 'done', showUnlinked && 'unlinked', allArrows && 'arrows'].filter(
+  const checked = [showDone && 'done', showUnlinked && 'unlinked', allArrows && 'arrows', focus && 'focus'].filter(
     (v): v is string => typeof v === 'string',
   );
+  const awayCards = focus ? focus.away.filtered + focus.away.done : 0;
+  const countText = focus
+    ? `${focus.cards} of ${plural(focus.total, showDone ? 'card' : 'open card')} · chain ${focus.rank} of ${focus.folds.length + 1}` +
+      (awayCards > 0 ? ` · ${hiddenCounts({ cards: awayCards, links: focus.away.links })} hidden in this chain` : '')
+    : `${l.cards.size} of ${plural(total, 'card')} · ${plural(nWaves, 'wave')} shown`;
   return (
     <div className="wv">
       <Toolbar
@@ -494,9 +653,34 @@ function Waves({
           pickUnlinked(on.has('unlinked'));
           allArrowsPref = on.has('arrows');
           setAllArrows(allArrowsPref);
+          if (on.has('focus') !== focusing) {
+            if (focusing) leaveFocus();
+            else focusOn(start);
+          }
         }}
       >
-        <Caption1 className="wv-count">{`${l.cards.size} of ${plural(total, 'card')} · ${plural(nWaves, 'wave')} shown`}</Caption1>
+        <Caption1 className="wv-count">{countText}</Caption1>
+        <span className="sr-only" role="status">
+          {focus
+            ? `${gone ? `Previously chosen card no longer on this board: #${start}. ` : ''}Showing the chain of #${focus.start.id} ${focus.start.title}: ${countText}`
+            : `Whole board: ${countText}`}
+        </span>
+        {edges.length > 0 && (
+          <Tooltip
+            relationship="description"
+            content="Show one card and its full chain of links before and after it. Fold the rest into group summaries. Focus starts automatically above 40 cards, until you switch it yourself. To leave, turn Focus off or press Escape. If the side panel is open, press Escape twice."
+          >
+            <ToolbarToggleButton
+              name="show"
+              value="focus"
+              appearance="subtle"
+              icon={<TargetRegular />}
+              disabledFocusable={!hasChain && !focusing}
+            >
+              Focus
+            </ToolbarToggleButton>
+          </Tooltip>
+        )}
         {doneIds.size > 0 && (
           <Tooltip
             relationship="description"
@@ -519,7 +703,7 @@ function Waves({
             </ToolbarToggleButton>
           </Tooltip>
         )}
-        {nUnlinked > 0 && edges.length > 0 && (
+        {!focusing && nUnlinked > 0 && edges.length > 0 && (
           <Tooltip
             relationship="description"
             content="Cards with no dependency links. They can start any time, so they appear in wave 1."
@@ -600,6 +784,11 @@ function Waves({
       {/* Separate scroll strips instead of sticky headers so cards never slide underneath them. */}
       <div
         className="wv-view"
+        style={
+          focusing
+            ? { flex: `0 1 ${Math.ceil(VIEW_EXTRA + Math.max(l.height * Math.max(s, 1), CARD_H))}px` }
+            : undefined
+        }
         tabIndex={0}
         role="region"
         aria-label="Dependency waves board"
@@ -613,7 +802,9 @@ function Waves({
           e.preventDefault();
         }}
       >
-        <div className="wv-corner" aria-hidden="true" />
+        <div className="wv-corner" aria-hidden="true">
+          {focusing && <strong>Chain</strong>}
+        </div>
         <div className="wv-headstrip" ref={headRef}>
           <div className="wv-inner" style={vars({ '--w': px(totalW) })}>
             {l.columns.map((col, i) => {
@@ -646,13 +837,15 @@ function Waves({
         </div>
         <div className="wv-labelstrip" ref={labelRef}>
           <div className="wv-inner" style={vars({ '--h': px(l.height * s) })}>
-            {lanesIn.map((lane, i) => {
+            {rows.map((lane, i) => {
               const b = boxes.get(i);
               const title = lane.item ? lane.item.title : 'Ungrouped';
               const meta = b
-                ? lane.item
-                  ? `#${lane.item.id} · ${plural(b.count, 'card')}`
-                  : plural(b.count, 'card')
+                ? focus
+                  ? chainFacts(focus)
+                  : lane.item
+                    ? `#${lane.item.id} · ${plural(b.count, 'card')}`
+                    : plural(b.count, 'card')
                 : '';
               const fit = fitLane(b ? b.height * s : 0, shortest);
               const parts = (
@@ -696,7 +889,14 @@ function Waves({
             })}
           </div>
         </div>
-        <div className="wv-board" ref={boardRef}>
+        <div
+          className="wv-board"
+          ref={boardRef}
+          // A message button disappears with its message, so the board takes the keyboard focus.
+          onClick={(e) => {
+            if (e.target instanceof Element && e.target.closest('.wv-none button')) moveTo.current = viewRef.current;
+          }}
+        >
           <div
             className={`wv-content${allArrows ? ' all-arrows' : ''}`}
             ref={contentRef}
@@ -709,7 +909,7 @@ function Waves({
             onFocus={(e) => hover(idOf(e.target))}
             onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && hover(null)}
           >
-            {lanesIn.map((lane, i) => {
+            {rows.map((lane, i) => {
               const b = boxes.get(i);
               return (
                 <div
@@ -724,34 +924,51 @@ function Waves({
             {allCards.map((it) => {
               const c = cardParts.get(it.id);
               const pos = placed.get(it.id) ?? lastPos.get(it.id);
+              const hid = hiddenParts.get(it.id);
               return (
                 <button
                   key={it.id}
                   type="button"
-                  className={`${c?.cls ?? 'wv-card'}${it.id === sel.id ? ' is-selected' : ''}`}
+                  className={`${c?.cls ?? 'wv-card'}${hid ? ' has-hidden' : ''}${it.id === sel.id ? ' is-selected' : ''}`}
                   aria-pressed={it.id === sel.id}
                   data-id={String(it.id)}
                   data-tip="card"
-                  aria-label={c?.label}
+                  aria-label={hid?.label ?? c?.label}
                   hidden={!placed.has(it.id)}
                   style={pos}
                   onClick={() => actions.select(it.id)}
                   onDoubleClick={() => actions.openItem(it.id)}
                 >
                   {c?.body}
+                  {hid && <span className="wv-hid">{`+${hid.text}`}</span>}
                 </button>
               );
             })}
           </div>
-          <NoMatch actions={actions} hidden={l.cards.size > 0 || l.hiddenUnlinked > 0} className="wv-none" />
+          <NoMatch
+            actions={actions}
+            hidden={focusing || l.cards.size > 0 || l.hiddenUnlinked > 0}
+            className="wv-none"
+          />
+          <EmptyState
+            text="Search, filters or Done cards hide every card in this chain."
+            action={
+              actions.clearFilters && focus && loaded(focus.start.id)
+                ? { label: 'Clear filters', run: actions.clearFilters }
+                : undefined
+            }
+            hidden={!focusing || l.cards.size > 0}
+            className="wv-none"
+          />
           <EmptyState
             text={onlyUnlinked(l.hiddenUnlinked)}
             action={{ label: 'Show unlinked cards', run: () => pickUnlinked(true) }}
-            hidden={l.cards.size > 0 || l.hiddenUnlinked === 0}
+            hidden={focusing || l.cards.size > 0 || l.hiddenUnlinked === 0}
             className="wv-none"
           />
         </div>
       </div>
+      {focus && <Folded key={focus.start.id} focus={focus} open={!showDone} onFocus={focusOn} onLeave={leaveFocus} />}
       <BoardTip board={boardRef} profile={profile} tipOf={tipOf} />
     </div>
   );
