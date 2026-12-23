@@ -122,7 +122,7 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
       .sort(([, a], [, b]) => bySoonestBack(a, b))
       .flatMap(([id]) => {
         const item = ctx.byId.get(id);
-        return item ? [known.get(id) ?? attention.rowOf(item)] : [];
+        return item && ctx.isOwn(item) ? [known.get(id) ?? attention.rowOf(item)] : [];
       });
     const off = new Set<string>(attention.off.map((o) => o.key));
     const checks: FilterList[] = FILTERS.filter((f) => !off.has(f.key)).map((f) => ({

@@ -15,14 +15,19 @@ export interface WidgetView {
 }
 
 // Fall back to a pointed level below when default cards have no story points, matching Sprint view.
-export function widgetView(snapshot: Snapshot, profile: Profile, fetchedAt: number | null): WidgetView {
+export function widgetView(
+  snapshot: Snapshot,
+  profile: Profile,
+  fetchedAt: number | null,
+  wholeProject: boolean,
+): WidgetView {
   const usePoints = profile.fields.points !== null;
   const options = mapOptionsFor(snapshot, profile);
-  const ctx = viewContext(snapshot, profile, fetchedAt, options);
+  const ctx = viewContext(snapshot, profile, fetchedAt, options, wholeProject);
   const level = usePoints ? pointedBelow(profile, ctx.model, snapshot.items) : null;
   if (level === null) return { ctx, usePoints, pointedLevel: null };
   return {
-    ctx: viewContext(snapshot, profile, fetchedAt, { ...options, cardLevel: level }),
+    ctx: viewContext(snapshot, profile, fetchedAt, { ...options, cardLevel: level }, wholeProject),
     usePoints,
     pointedLevel: level,
   };

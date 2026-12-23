@@ -40,6 +40,7 @@ function ctx(items: WorkItem[], p: Profile = profile) {
     links: { before: new Map(), after: new Map(), open: { before: new Map(), after: new Map() } },
     openItemLinks: { before: new Map(), after: new Map(), through: new Set<number>() },
     ready: new Set<number>(),
+    isOwn: () => true,
     sprints: sprintsByPath(columns),
     asOf: '2026-01-20T12:00:00Z',
   };

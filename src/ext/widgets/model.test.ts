@@ -49,7 +49,7 @@ describe('widget model', () => {
       mk(4, { parent: 1, iteration: 'P\\S2', points: 2, state: 'Done', state_category: 'completed' }),
       mk(5, { parent: 1, iteration: 'P\\S1', points: 8 }),
     ];
-    const view = widgetView(snapshot(items), profile, FETCHED);
+    const view = widgetView(snapshot(items), profile, FETCHED, true);
     expect(view.usePoints).toBe(true);
     expect(currentSprint(view.ctx)).toBe(1);
     const s = sprintSummary(view);
@@ -71,13 +71,13 @@ describe('widget model', () => {
       mk(2, { parent: 1, iteration: 'P\\S2' }),
       mk(3, { parent: 2, item_type: 'Step', iteration: 'P\\S2', points: 4 }),
     ];
-    const view = widgetView(snapshot(items), p, FETCHED);
+    const view = widgetView(snapshot(items), p, FETCHED, true);
     expect(view.ctx.model.cardLevel).toBe(2);
     expect(sprintSummary(view)?.summary.inProgress.points).toBe(4);
   });
 
   it('has no sprint without iterations', () => {
-    const view = widgetView({ ...snapshot([mk(1, {})]), iterations: [] }, profile, FETCHED);
+    const view = widgetView({ ...snapshot([mk(1, {})]), iterations: [] }, profile, FETCHED, true);
     expect(sprintSummary(view)).toBeNull();
   });
 
@@ -92,9 +92,18 @@ describe('widget model', () => {
       mk(7, { item_type: 'Goal' }),
       mk(8, { parent: 7, state: 'Stuck', state_changed: '2026-02-01T00:00:00Z' }),
     ];
-    const m = heldUp(widgetView(snapshot(items), profile, FETCHED).ctx);
+    const m = heldUp(widgetView(snapshot(items), profile, FETCHED, true).ctx);
     expect([m.hasBlocked, m.hasDeps, m.blocked, m.deps]).toEqual([true, true, 2, 1]);
     expect([m.worst?.item.id, m.worst?.kind, m.worst?.holds]).toEqual([3, 'dependency', 3]);
+  });
+
+  it('counts the held up items of every team for the whole project, and only its own with a team chosen', () => {
+    const teams = ['Red', 'Blue'];
+    const items = teams.map((team, i) => mk(i + 1, { iteration: 'P\\S2', points: 1, state: 'Stuck', teams: [team] }));
+    const two = { ...snapshot(items), teams: teams.map((team) => ({ project: 'P', team, iterations: [] })) };
+    const blocked = (wholeProject: boolean): number =>
+      heldUp(widgetView(two, profile, FETCHED, wholeProject).ctx).blocked;
+    expect([blocked(true), blocked(false)]).toEqual([2, 1]);
   });
 
   it('ranks equal holds by age, and says when the profile names neither', () => {
@@ -102,9 +111,9 @@ describe('widget model', () => {
       mk(2, { state: 'Stuck', state_changed: '2026-03-10T00:00:00Z' }),
       mk(8, { state: 'Stuck', state_changed: '2026-02-01T00:00:00Z' }),
     ];
-    expect(heldUp(widgetView(snapshot(items), profile, FETCHED).ctx).worst?.item.id).toBe(8);
+    expect(heldUp(widgetView(snapshot(items), profile, FETCHED, true).ctx).worst?.item.id).toBe(8);
     const none = heldUp(
-      widgetView(snapshot(items), { ...profile, blocked_states: [], dependency_types: [] }, FETCHED).ctx,
+      widgetView(snapshot(items), { ...profile, blocked_states: [], dependency_types: [] }, FETCHED, true).ctx,
     );
     expect([none.hasBlocked, none.hasDeps, none.blocked, none.deps, none.worst]).toEqual([false, false, 0, 0, null]);
   });

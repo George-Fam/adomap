@@ -50,7 +50,7 @@ function finderOf(items: WorkItem[], wholeProject: boolean) {
     forecast_teams: [],
   } as Snapshot;
   const ctx = {
-    ...viewContext(snapshot, profile, 0, { groupLevel: 0, cardLevel: 0 }),
+    ...viewContext(snapshot, profile, 0, { groupLevel: 0, cardLevel: 0 }, true),
     lanes: { snapshot, wholeProject },
   };
   return itemsPlannedFinder(ctx);
@@ -110,7 +110,7 @@ describe('itemsPlannedFinder with the same sprint name in two teams', () => {
       forecast_teams: [],
     } as Snapshot;
     const ctx = {
-      ...viewContext(snapshot, profile, 0, { groupLevel: 0, cardLevel: 0 }),
+      ...viewContext(snapshot, profile, 0, { groupLevel: 0, cardLevel: 0 }, true),
       lanes: { snapshot, wholeProject: false },
     };
     expect(itemsPlannedFinder(ctx)(items[0] as WorkItem)).toMatchObject({

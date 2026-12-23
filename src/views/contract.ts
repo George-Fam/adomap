@@ -19,6 +19,7 @@ export interface ViewContext {
   links: Links;
   openItemLinks: ItemLinks;
   ready: Set<number>;
+  isOwn: (item: WorkItem) => boolean;
   sprints: ReadonlyMap<string, MapColumn>;
   asOf: string;
   calendar: TeamCalendar | null;
