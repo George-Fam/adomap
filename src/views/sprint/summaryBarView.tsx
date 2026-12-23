@@ -1,29 +1,22 @@
 import type { CSSProperties } from 'react';
 import type { Summary } from '../../domain/sprintReview';
+import { unitWords } from '../../domain/pace/unit';
 import { summaryBarModel, type BucketEntry } from './summaryBar';
 
 function fmt(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
-export function SummaryBar({
-  summary,
-  usePoints,
-  noun = (n) => (n === 1 ? 'item' : 'items'),
-}: {
-  summary: Summary;
-  usePoints: boolean;
-  noun?: (n: number) => string;
-}) {
+export function SummaryBar({ summary, usePoints, why }: { summary: Summary; usePoints: boolean; why?: string }) {
   const m = summaryBarModel(summary, usePoints);
-  const unit = usePoints ? 'pts' : noun(m.total);
-  const count = (n: number): string => `${n} ${noun(n)}`;
+  const count = unitWords('count').amount;
+  const unit = usePoints ? 'pts' : m.total === 1 ? 'item' : 'items';
   const amount = (e: BucketEntry): string => (usePoints ? `${fmt(e.value)} pts, ${count(e.count)}` : count(e.count));
   return (
     <section className="sprint-sum" aria-label="Sprint summary">
       <div className="sprint-sum-head">
         <span className="sprint-sum-total">{fmt(m.total)}</span>
-        <span className="sprint-sum-unit">{`${unit} committed`}</span>
+        <span className="sprint-sum-unit" title={why}>{`${unit} committed`}</span>
         {usePoints && <span className="sprint-sum-sub">{`· ${count(m.items)}`}</span>}
         {m.chips.length > 0 && (
           <span className="sprint-sum-chips">

@@ -3,7 +3,7 @@ import type { AppError } from '../../../api/generated/AppError';
 import type { HistoryRequest } from '../../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../../api/generated/HistoryResult';
 import type { PaceInput } from '../../../domain/pace/input';
-import type { BurndownUnit } from '../../../domain/pace/unit';
+import { unitOf, type BurndownUnit } from '../../../domain/pace/unit';
 import { pointedInput } from '../../../domain/pace/points';
 import type { ViewActions, ViewContext } from '../../contract';
 import type { Overlay } from './overlays';
@@ -38,12 +38,13 @@ export interface PacePrefs {
   onWorkingOnlyChange(listener: (source: Element | null) => void): () => void;
   readonly overlays: ReadonlySet<Overlay>;
   toggleOverlay(overlay: Overlay): void;
-  readonly unit: BurndownUnit;
-  setUnit(unit: BurndownUnit): void;
+  // Null follows the team's unit.
+  readonly unit: BurndownUnit | null;
+  setUnit(unit: BurndownUnit | null): void;
 }
 
 export function paceInput(ctx: PaceContext): PaceInput {
-  const { model, profile, links, asOf, calendar, forecastTeams, team } = ctx.view;
+  const { model, profile, links, asOf, calendar, forecastTeams, team, units } = ctx.view;
   return {
     model,
     profile,
@@ -55,8 +56,11 @@ export function paceInput(ctx: PaceContext): PaceInput {
     visible: ctx.visible,
     teams: forecastTeams,
     team,
+    units,
   };
 }
+
+export const paceUnit = (ctx: PaceContext): BurndownUnit => unitOf(paceInput(ctx));
 
 export function pointsInput(ctx: PaceContext): PaceInput {
   return pointedInput(paceInput(ctx), ctx.view.byId.values());

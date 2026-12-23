@@ -18,6 +18,7 @@ const profile = {
   hidden_states: [],
   blocked_states: [],
   dependency_types: [],
+  fields: { points: null },
 } as unknown as Profile;
 
 const sprint = (path: string, start: string, finish: string): Iteration => ({

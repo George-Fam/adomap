@@ -255,6 +255,17 @@
     grid-column: 1 / -1;
   }
 }
+.pace-units-shared {
+  display: none;
+}
+@container (min-width: 1000px) {
+  .pace-body > .pace-units-shared {
+    display: block;
+  }
+  .pace-body > .chart-region .pace-units-teams {
+    display: none;
+  }
+}
 .pace-empty {
   margin: 0;
 }
@@ -264,6 +275,21 @@
 }
 .pace-note {
   margin: 0;
+}
+.pace-units {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.pace-unit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding: 2px 0;
+}
+.pace-unit-why {
+  flex: 1 1 14rem;
 }
 .pace-forecast-line {
   margin: 0.5rem 0 0;

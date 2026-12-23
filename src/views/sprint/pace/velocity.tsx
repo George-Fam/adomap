@@ -14,9 +14,10 @@ import { AxisBottom, AxisLeft } from '../../shared/chart/axes';
 import { Chart, type ChartProps, type Plot } from '../../shared/chart/frame';
 import { BarRect, RefLine } from '../../shared/chart/marks';
 import { tipProps, type Tip } from '../../shared/chart/tooltip';
-import { NO_POINTS_VELOCITY, unitOf, unitWords } from '../../../domain/pace/unit';
+import { NO_POINTS_VELOCITY, unitOf, unitWords, type BurndownUnit } from '../../../domain/pace/unit';
 import { pointsAt } from './points-note';
-import { pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
+import { UnitLine } from './unit-line';
+import { paceUnit, pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
 
 const DONE = 'var(--s-completed)';
 const AVERAGE = 'var(--accent)';
@@ -43,16 +44,25 @@ function velocityOf(
   const input = pointsInput(ctx);
   if (unitOf(input) === 'points' && noPointedItems(input)) return { note: NO_POINTS_VELOCITY };
   const teams = teamVelocities(input);
-  if (teams && teams.length > 0) return { teams, all: allTeamsVelocity(input, teams) };
+  if (teams && teams.length > 0) return { teams, all: allTeamsVelocity(input) };
   return { data: velocityData(input) };
 }
 
 function Velocity({ ctx }: { ctx: PaceContext }) {
+  return (
+    <>
+      <UnitLine ctx={ctx} teams />
+      <VelocityChart ctx={ctx} />
+    </>
+  );
+}
+
+function VelocityChart({ ctx }: { ctx: PaceContext }) {
   const v = useMemo(() => velocityOf(ctx), [ctx]);
   if ('note' in v) return <Note text={v.note} />;
   if ('teams' in v) return <Teams ctx={ctx} teams={v.teams} all={v.all} />;
   const { entries: data, average: avg } = v.data;
-  const { short, Long, amount, spoken } = unitWords(unitOf(ctx));
+  const { short, Long, amount, spoken } = unitWords(paceUnit(ctx));
   if (data.length === 0) return <Note text="No finished sprints yet." />;
   const finished = data.filter((d) => !d.running);
   const average = avg?.value ?? null;
@@ -179,11 +189,17 @@ interface Panel {
   tip(d: Entry): Tip;
   label(d: Entry): string;
   stack?: Array<{ team: string; color: string }>;
+  unit?: BurndownUnit;
 }
 
 function Panels(props: { ctx: PaceContext; panels: Panel[]; opts: Pick<ChartProps, 'summary' | 'legend' | 'table'> }) {
   const { ctx, panels } = props;
-  const top = Math.max(1, ...panels.flatMap((p) => [p.average ?? 0, ...p.entries.map((d) => d.value)]));
+  // Share a scale for comparable bars within one unit; never mix points and items.
+  const topOf = (unit: Panel['unit']): number =>
+    Math.max(
+      1,
+      ...panels.filter((p) => p.unit === unit).flatMap((p) => [p.average ?? 0, ...p.entries.map((d) => d.value)]),
+    );
   return (
     <Chart
       {...props.opts}
@@ -201,14 +217,14 @@ function Panels(props: { ctx: PaceContext; panels: Panel[]; opts: Pick<ChartProp
             <g transform={`translate(0,${PANEL_TITLE})`}>
               {/* No unit above the axis: the panel's title is there (the legend says points). */}
               {panel.stack ? (
-                <Stack ctx={ctx} panel={panel} stack={panel.stack} width={width} top={top} tip={tip} />
+                <Stack ctx={ctx} panel={panel} stack={panel.stack} width={width} top={topOf(panel.unit)} tip={tip} />
               ) : (
                 <Bars
                   ctx={ctx}
                   data={panel.entries}
                   width={width}
                   height={PANEL_PLOT}
-                  top={top}
+                  top={topOf(panel.unit)}
                   average={panel.average}
                   tip={tip}
                   tipOf={panel.tip}
@@ -240,7 +256,7 @@ function Stack(props: {
   tip: Plot['tip'];
 }) {
   const { ctx, stack, width } = props;
-  const { amount, spoken } = unitWords(unitOf(ctx));
+  const { amount, spoken } = unitWords(paceUnit(ctx));
   const data = props.panel.entries as Array<Entry & { parts?: Parts }>;
   const x = bandScale(
     data.map((d) => d.name),
@@ -320,7 +336,7 @@ function Stack(props: {
 const status = (d: Entry): string => (d.running ? 'running' : 'finished');
 
 function AllTeams({ ctx, all, teamNames }: { ctx: PaceContext; all: AllTeamsVelocity; teamNames: string[] }) {
-  const { Long, amount, spoken } = unitWords(unitOf(ctx));
+  const { Long, amount, spoken } = unitWords(paceUnit(ctx));
   const avg = all.average ? `avg of last ${all.average.n}: ${amount(all.average.value)}` : '';
   const partsOf = (d: Entry): Parts => all.entries.find((e) => e.name === d.name && e.index === d.index)?.parts ?? [];
   const running = all.entries.some((d) => d.running);
@@ -374,7 +390,9 @@ function ByTeam({ ctx, shown }: { ctx: PaceContext; shown: TeamVelocity[] }) {
   const nameOf = (t: TeamVelocity): string => (t.isDefault && shown.length > 1 ? `${t.team} (default team)` : t.team);
   const avgOf = (t: TeamVelocity): string =>
     t.data.average ? `avg of last ${t.data.average.n}: ${unitWords(t.unit).amount(t.data.average.value)}` : '';
-  const { Long } = unitWords(unitOf(ctx));
+  const mixed = new Set(shown.map((t) => t.unit)).size > 1;
+  const Long = mixed ? 'Work' : unitWords(shown[0]?.unit ?? paceUnit(ctx)).Long;
+  const cell = (t: TeamVelocity, n: number): string => (mixed ? unitWords(t.unit).amount(n) : fmt(n));
   const running = shown.some((t) => t.data.entries.some((d) => d.running));
   const anyAverage = shown.some((t) => t.data.average);
   return (
@@ -383,6 +401,7 @@ function ByTeam({ ctx, shown }: { ctx: PaceContext; shown: TeamVelocity[] }) {
       panels={shown.map((t) => ({
         title: avgOf(t) ? `${nameOf(t)} · ${avgOf(t)}` : nameOf(t),
         entries: t.data.entries,
+        unit: t.unit,
         average: t.data.average?.value ?? null,
         tip: (d) => ({
           title: `${d.running ? `${d.name} (running)` : d.name}, ${t.team}`,
@@ -410,7 +429,7 @@ function ByTeam({ ctx, shown }: { ctx: PaceContext; shown: TeamVelocity[] }) {
         table: {
           caption: `${Long} done per sprint, by team`,
           columns: ['Team', 'Sprint', `${Long} done`, 'Status'],
-          rows: shown.flatMap((t) => t.data.entries.map((d) => [t.team, d.name, fmt(d.value), status(d)])),
+          rows: shown.flatMap((t) => t.data.entries.map((d) => [t.team, d.name, cell(t, d.value), status(d)])),
         },
       }}
     />

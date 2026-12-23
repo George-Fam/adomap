@@ -223,7 +223,7 @@ export function Workspace({
       ...c,
       lanes: { snapshot: { ...all, items: [...c.byId.values()] }, wholeProject },
     });
-    const fullCtx = hasLanes(all, wholeProject) ? withLanes(contextOf(all, ctx.asOf)) : ctx;
+    const fullCtx = hasLanes(all, wholeProject) ? withLanes({ ...contextOf(all, ctx.asOf), units: ctx.units }) : ctx;
     return {
       // With team lanes, an item from another loaded team can wait on one of this team's items,
       // so links come from all loaded teams while the list keeps the main team.

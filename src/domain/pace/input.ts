@@ -4,6 +4,7 @@ import type { TeamCalendar } from '../../api/generated/TeamCalendar';
 import type { MapModel } from '../mapModel';
 import type { Links } from '../workspace';
 import type { ForecastTeams } from './teamPace';
+import type { PaceUnits } from './teamUnit';
 
 export interface PaceInput {
   model: MapModel;
@@ -16,6 +17,7 @@ export interface PaceInput {
   visible: (id: number) => boolean;
   teams?: ForecastTeams;
   team?: string;
+  units?: PaceUnits;
 }
 
 export function countsIn(

@@ -1,4 +1,10 @@
+import { countedLevelText } from '../../domain/pace/points';
+import { unitWhy } from '../../domain/pace/teamUnit';
+import type { ViewContext } from '../contract';
 import type { Amount, Bucket, Summary } from '../../domain/sprintReview';
+
+export const summaryWhy = ({ units, profile }: Pick<ViewContext, 'units' | 'profile'>, level: number): string =>
+  [...(units ? [unitWhy(units).replace(/\.$/, '')] : []), countedLevelText(profile, level)].join('. ');
 
 export const BUCKET_LABEL: Record<Bucket, string> = {
   done: 'Done',

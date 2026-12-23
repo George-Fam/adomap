@@ -33,6 +33,12 @@ export interface PaceUnits {
   types: ReadonlySet<string> | null;
 }
 
+export const teamKey = (team: string | undefined): string => team?.trim().toLowerCase() ?? '';
+
+export function unitOfTeam(units: PaceUnits, team: string | undefined): BurndownUnit {
+  return units.teams.find((t) => teamKey(t.team) === teamKey(team))?.unit ?? units.unit;
+}
+
 const hasPoints = (it: WorkItem): boolean => (it.points ?? 0) > 0;
 
 function pointedLevel(profile: Profile, items: readonly WorkItem[]): number | null {
@@ -119,6 +125,37 @@ function periods(
   const steps = Array.from({ length: now - first }, (_, k) => tallyOf(weeks.get(first + k) ?? []));
   return { from: 'weeks', steps, window: CLOSED_WEEKS };
 }
+
+export interface OpenWork {
+  points: number;
+  items: number;
+  unestimated: number;
+  borrowed: number;
+}
+
+export interface Queue {
+  unit: BurndownUnit;
+  left: number;
+  leftOut: number;
+}
+
+// The one place that decides what the dates leave out: open items without points in work measured in points.
+// Work measured in items leaves nothing out.
+export const measured = (unit: BurndownUnit, open: OpenWork): Queue =>
+  unit === 'points' ? { unit, left: open.points, leftOut: open.unestimated } : { unit, left: open.items, leftOut: 0 };
+
+// Simulation and Rollup share this measure for work using one pace: use items if borrowed work lacks points or all own open work does.
+// Points would leave that work out, and points and items cannot be added.
+export function queueOf(own: BurndownUnit, open: OpenWork): Queue {
+  const hidden = open.borrowed > 0 || (open.points === 0 && open.items > 0);
+  return measured(own === 'points' && !hidden ? 'points' : 'count', open);
+}
+
+const itemCount = (n: number): string => `${n} ${n === 1 ? 'item' : 'items'}`;
+
+export const leftOutText = (n: number): string =>
+  `The forecast dates leave out ${itemCount(n)} without points. Estimate ${n === 1 ? 'it' : 'them'}, or choose Count for the team.`;
+export const leftOutShort = (n: number): string => `estimate leaves out ${itemCount(n)} without points`;
 
 export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string): PaceUnits {
   const shown = snapshot.items.filter(isShownCard(profile));

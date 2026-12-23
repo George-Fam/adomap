@@ -8,6 +8,7 @@ import type { WorkItem } from '../api/generated/WorkItem';
 import type { ItemLinks } from '../domain/linkItems';
 import type { MapColumn, MapModel } from '../domain/mapModel';
 import type { ForecastTeams } from '../domain/pace/teamPace';
+import type { PaceUnits } from '../domain/pace/teamUnit';
 import type { Links } from '../domain/workspace';
 import type { ProjectMemory } from '../state/projectPrefs';
 
@@ -26,6 +27,7 @@ export interface ViewContext {
   lanes?: { snapshot: Snapshot; wholeProject: boolean };
   forecastTeams?: ForecastTeams;
   team?: string;
+  units?: PaceUnits;
   projectName?: string;
 }
 
