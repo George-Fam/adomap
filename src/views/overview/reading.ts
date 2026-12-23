@@ -1,8 +1,9 @@
 import type { LoadedMark, MarkStore, ReadMark } from '../../api/client';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
-import { changesBetween, comparable, keptItems, type Kept } from '../../domain/overview/changes';
+import { changesBetween, comparable, type Kept } from '../../domain/overview/changes';
 import type { ViewContext } from '../contract';
 import { dayMonth, plural } from '../shared/format';
+import { forecastNow, itemsNow, setupOf } from './forecastLines';
 import { cannotAssess, changeLines, type Line } from './changeLines';
 
 export interface MarkPlace {
@@ -24,7 +25,7 @@ const OLDER_DATA = 'Cannot assess: this data is older than what you last read. S
 
 function keptNow(ctx: ViewContext): Kept {
   return {
-    items: keptItems(ctx.byId.values(), ctx.isOwn, ctx.profile),
+    items: itemsNow(ctx),
     sprints: [...ctx.sprints.values()].flatMap(({ path, name, start, finish }) =>
       path === null ? [] : [{ path, name, start, finish }],
     ),
@@ -37,6 +38,7 @@ export function newMark(ctx: ViewContext, overlay: ProjectOverlay, now: Date): R
     read_at: now.toISOString(),
     as_of: ctx.asOf,
     rules: comparable(ctx.profile, overlay),
+    forecast: { outcome: forecastNow(ctx).outcome, measure: setupOf(ctx).measure },
     ...keptNow(ctx),
   };
 }

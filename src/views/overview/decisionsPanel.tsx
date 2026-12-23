@@ -14,7 +14,7 @@ interface Key {
   now: string;
 }
 
-const compute = ({ ctx, snoozes, now }: Key) => decisions(ctx, snoozes, now);
+const compute = async ({ ctx, snoozes, now }: Key) => decisions(ctx, snoozes, now);
 
 export function DecisionsPanel(props: {
   subject: string;

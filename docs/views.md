@@ -16,7 +16,7 @@ The former **Map** and **Blockers** tabs are gone in both the desktop app and th
 
 These views answer: where does the project stand, how is the sprint going, and how much is done?
 
-- **Overview**: shows where the project stands at a glance through five cards: **Sprint pace**, **Held up**, **Late**, **Stale**, and **Done so far**. Click any card to open its view (**Sprint**, **Attention**, or **Rollup**). When **Scope** is one team and other teams are loaded with **Lanes**, a note above the cards names that team.
+- **Overview**: starts with two panels, [What changed and Needs a decision](#what-changed-and-needs-a-decision). Below them, five cards show where the project stands: **Sprint pace**, **Held up**, **Late**, **Stale**, and **Done so far**. Click any card to open its view (**Sprint**, **Attention**, or **Rollup**). When **Scope** is one team and other teams are loaded with **Lanes**, a note above the cards names that team.
 - **Sprint**: shows how the sprint is going and what it left open, with committed, done, done late, in-progress, blocked, not-started, and removed work, plus carry-over and planned work versus recent velocity. Open the **Pace** panel inside **Sprint** for five charts: burndown, cumulative flow, velocity, Monte Carlo forecast, and critical path.
   - In **Whole project** scope, **Velocity** shows an **All teams** chart first on the default team's sprints, with bars stacked by team in the same colours as the Roadmap team lanes. Per-team charts sit under a collapsed **By team** section.
   - The burndown starts in the team's unit. **Points / Count** changes only your view of this chart, without fetching again. The browser remembers it for this project. Choosing the team's unit again, or using **Change**, clears this personal choice.
@@ -27,6 +27,32 @@ These views answer: where does the project stand, how is the sprint going, and h
   Each card counts the items below it, stopping at another card. That nested card counts its own work separately, so group totals count each item once. If no work remains after excluding nested cards and their items, the card counts itself.
 
 ![Sprint view with the Pace panel burndown and cumulative flow charts](images/progress.png)
+
+## What changed and Needs a decision
+
+These two panels at the top of **Overview** answer: what is new since I last looked, and where am I needed?
+
+**What changed** is in the web extension. The desktop app does not show it yet.
+
+- It compares the project with its state when you last selected **Mark as read**. The date and time are beside the title. A refresh does not clear the list.
+- The first time, there is nothing to compare with. Select **Mark as read** to start.
+- The list shows finished items, items added to a current sprint, items moved to another sprint or to **Later** (no sprint, or a sprint without dates), changed estimates, new items, and items that are blocked, unblocked, reopened or removed. It also shows other state and type changes. An item with several changes is on several lines.
+- **No longer in this list** means that the item was deleted, is in another team now, or is open and went into a state that the profile hides. When such an open item leaves the hidden state, it is **new** again. A finished or removed item stays in the list, also in a hidden state.
+- Select a number to open the item. Long lines show the first five numbers. Select **and N more** to see the rest.
+- The list covers the team in **Scope**, or the whole project. Each has its own **Mark as read**. Lanes, filters and **Cards** do not change the list.
+- If adomap is open in a second tab, that tab uses the new reading when you open **Overview** there again or reload the tab. A refresh alone does not change it.
+- After a change of the profile or the project filter, the panel says **Cannot assess**. Select **Mark as read** to start again.
+
+**Forecast** in this panel shows the date by which the work is 50% likely done, and the date it was. The days between them have two parts:
+
+- **Item changes**: the items are different, for example finished, new, or with another estimate.
+- **New pace history**: the team's pace is different, or time passed.
+
+Dates move by whole sprints, so a small change can show no days. This forecast always counts the level that the [points or count](#points-or-count) rule uses, and names it when **Cards** shows another level. It needs no extra request.
+
+The copy for this comparison stays in your browser. It has sprint and team names, and sprint paths contain the project name. It has no item titles and no user names. adomap keeps one copy per account, project and team, at most 20. Another account does not see your copies, but they are not deleted when you change the account. To delete them, clear the site data in your browser. See [Where data is stored](architecture.md#where-data-is-stored).
+
+**Needs a decision** shows the first five items of **Attention**, in the same order, with the reasons. Snoozed items stay hidden. The toolbar filters do not apply to this panel. Select **Attention** for the full list.
 
 ## Points or count
 

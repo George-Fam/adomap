@@ -45,21 +45,25 @@ export function pointedInput(input: PaceInput, items: Iterable<WorkItem>): PaceI
   const level = pointedBelow(input.profile, input.model, all);
   if (level === null) return input;
   const { profile, model } = input;
-  const types = new Set(profile.levels[level]?.types ?? []);
   const cardTypes = new Set(profile.levels[model.cardLevel]?.types ?? []);
-  const hiddenTypes = new Set(profile.hidden_types);
-  const hiddenStates = new Set(profile.hidden_states);
   const byId = new Map(all.map((it) => [it.id, it]));
-  const columns = model.columns;
+  const at = levelInput(input, all, level);
+  const shownBy = new Map<number, number>();
+  for (const it of at.model.groups.flatMap((g) => g.cells.flat()))
+    shownBy.set(it.id, ancestorOfType(it, byId, cardTypes)?.id ?? it.id);
+  return { ...at, visible: (id) => input.visible(shownBy.get(id) ?? id) };
+}
+
+// The same input with the items of one level as its cards, whatever level is shown.
+export function levelInput(input: PaceInput, items: Iterable<WorkItem>, level: number): PaceInput {
+  const { profile, model } = input;
+  const types = new Set(profile.levels[level]?.types ?? []);
+  const shown = isShownCard(profile);
+  const { columns } = model;
   const at = columnIndex(columns);
   const unplanned = columns.length - 1;
   const cells: WorkItem[][] = columns.map(() => []);
-  const shownBy = new Map<number, number>();
-  for (const it of all) {
-    if (!types.has(it.item_type) || hiddenTypes.has(it.item_type) || hiddenStates.has(it.state)) continue;
-    cells[at.get(it.iteration) ?? unplanned]?.push(it);
-    shownBy.set(it.id, ancestorOfType(it, byId, cardTypes)?.id ?? it.id);
-  }
+  for (const it of items) if (types.has(it.item_type) && shown(it)) cells[at.get(it.iteration) ?? unplanned]?.push(it);
   return {
     ...input,
     model: {
@@ -71,7 +75,6 @@ export function pointedInput(input: PaceInput, items: Iterable<WorkItem>): PaceI
       edges: [],
       openLinks: [],
     },
-    visible: (id) => input.visible(shownBy.get(id) ?? id),
   };
 }
 

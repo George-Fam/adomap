@@ -67,13 +67,21 @@ function isItem(v: unknown): boolean {
     [it.item_type, it.state, it.iteration].every(text) &&
     CATEGORIES.has(it.state_category) &&
     orNull(it.points, Number.isFinite) &&
-    typeof it.blocked === 'boolean'
+    typeof it.blocked === 'boolean' &&
+    (it.team === undefined || text(it.team))
   );
 }
 
 function isSprint(v: unknown): boolean {
   const s = v as Partial<KeptSprint> | null;
   return !!s && text(s.path) && text(s.name) && orNull(s.start, text) && orNull(s.finish, text);
+}
+
+function isOutcome(v: unknown): boolean {
+  const o = v as Partial<Record<'kind' | 'day' | 'why', unknown>> | null;
+  if (o?.kind === 'date') return text(o.day) && !Number.isNaN(Date.parse(o.day));
+  if (o?.kind === 'none') return text(o.why);
+  return o?.kind === 'beyond' || o?.kind === 'done';
 }
 
 // Every entry is checked: one broken entry would show false changes or stop the comparison.
@@ -84,6 +92,8 @@ function isMark(v: unknown): v is ReadMark {
     m.format === 1 &&
     [m.read_at, m.as_of].every((t) => typeof t === 'string' && !Number.isNaN(Date.parse(t))) &&
     typeof m.rules === 'string' &&
+    typeof m.forecast?.measure === 'string' &&
+    isOutcome(m.forecast.outcome) &&
     Array.isArray(m.items) &&
     m.items.every(isItem) &&
     Array.isArray(m.sprints) &&
