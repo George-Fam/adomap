@@ -28,7 +28,7 @@ import {
   schema,
   sprintOut,
 } from './args';
-import { brief, capped, ref, waitingOn } from './context';
+import { brief, capped, linkDatesOut, ref, targetOut, waitingOn } from './context';
 
 export const getBlockers = defineTool({
   name: 'get_blockers',
@@ -36,7 +36,9 @@ export const getBlockers = defineTool({
     'Blocked items (state or blocked flag), open external dependencies, and open cards waiting on open predecessors. ' +
     'holds_up is open_below plus (for cards) open downstream cards through open card links. waiting_on_it counts ' +
     'open items through open item links. Dependencies include waiting cards and late (past target date or sprint ' +
-    `end). open_predecessors sets in_done_card for open items inside finished cards. ${REFRESH_NOTE}`,
+    'end); assessed_target gives the target with its source. open_predecessors sets in_done_card for open items ' +
+    'inside finished cards; link_dates gives, per open link, needed_by (start of the sprint the waiting item is in), ' +
+    `the predecessor target and dependency_risk (target after needed_by; null days mean a date is missing). ${REFRESH_NOTE}`,
   inputSchema: schema({ limit: limitProp('rows per list', 50) }),
   run(ctx, args) {
     const limit = args.limit ?? 50;
@@ -88,6 +90,7 @@ export const getBlockers = defineTool({
               age_days: r.age,
               late: r.late !== null,
               target: r.item.target,
+              assessed_target: targetOut(ctx, r.item),
               owner: r.item.external_owner,
               parent: r.parentTitle,
               waiting: r.waitingCards.map(brief),
@@ -98,7 +101,10 @@ export const getBlockers = defineTool({
             closed: deps.closed.length,
           }
         : { off: 'The profile has no dependency types.' },
-      waiting_on_predecessors: { items: w.items, more: w.more },
+      waiting_on_predecessors: {
+        items: w.items.map((c) => ({ ...c, link_dates: linkDatesOut(ctx, c.id, 'before') })),
+        more: w.more,
+      },
     };
   },
 });
@@ -130,7 +136,8 @@ export const getAttention = defineTool({
     'notStarted, carryOver, doneLate, noEstimate (skips cards with points on work below them), noOwner, orphan, ' +
     'mismatch, lateTarget, blockedNoReason, and next. late overlaps carryOver and lateTarget, so adding rule ' +
     'counts double-counts items. Items snoozed in the app still appear here. A rule whose data the profile lacks ' +
-    `says so in "off". ${REFRESH_NOTE}`,
+    'says so in "off". to_review reasons also name a dependency risk: the date an item is needed by, and how many ' +
+    `days later its target is. ${REFRESH_NOTE}`,
   inputSchema: schema({
     stale_days: z.number().int().min(1).max(3650).optional().describe('Days without change for "stale" (default 14).'),
     rules: z.array(z.enum(RULE_KEYS)).optional().describe('Only these rules (default all).'),
