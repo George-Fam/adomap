@@ -107,6 +107,16 @@ describe('tools on a synthetic snapshot', () => {
     expect(out.external_dependencies.off).toMatch(/no dependency types/);
   });
 
+  it('get_attention: one ranked row per item beside the rules, and only the rules when asked for some', async () => {
+    const out = (await run('get_attention')) as { to_review: { count: number; items: object[] }; late_unknown: number };
+    expect(out.to_review.count).toBe(1);
+    expect(out.to_review.items).toEqual([
+      expect.objectContaining({ id: 3, waiting_on_it: 1, days_late: 0, reasons: ['Blocked 0 days', 'No points'] }),
+    ]);
+    expect(out.late_unknown).toBe(3);
+    expect(await run('get_attention', { rules: ['late'] })).not.toHaveProperty('to_review');
+  });
+
   it('export_table: the Table view as CSV, filtered, with the columns the view shows', async () => {
     const tool = TOOLS.find((t) => t.name === 'export_table');
     if (!tool) throw new Error('export_table');

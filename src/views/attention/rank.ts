@@ -66,8 +66,8 @@ function byImportance(a: Row, b: Row): number {
   );
 }
 
-export function buildAttention(ctx: AttentionContext): Attention {
-  const input = attentionInput(ctx, THRESHOLDS[0]);
+export function buildAttention(ctx: AttentionContext, staleDays: number = THRESHOLDS[0]): Attention {
+  const input = attentionInput(ctx, staleDays);
   const rowOf = (item: WorkItem): Row => ({
     item,
     waiting: waitingOnIt(item.id, ctx.openItemLinks),
