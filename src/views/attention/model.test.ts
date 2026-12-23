@@ -4,8 +4,8 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { workItem } from '../../testing/workItem';
 import { dueCheck, sprintsByPath } from '../../domain/due';
 import type { MapColumn } from '../../domain/mapModel';
+import { currentIndex } from '../../domain/sprints';
 import {
-  currentColumn,
   runRules,
   ruleDoneLate,
   ruleLateTarget,
@@ -53,6 +53,7 @@ function input(items: WorkItem[], over: Partial<AttentionInput> = {}): Attention
     profile,
     asOf: '2026-01-20T00:00:00Z',
     ready: new Set(items.map((i) => i.id)),
+    sprintsOf: () => columns,
     staleDays: 14,
     sprints: sprintsByPath(over.columns ?? columns),
     ...over,
@@ -159,13 +160,13 @@ describe('attention rules', () => {
     const onLastDay = item(1, { state_category: 'completed', iteration: 'P\\S1', closed: '2026-01-15T16:00:00Z' });
     const nextDay = item(2, { state_category: 'completed', iteration: 'P\\S1', closed: '2026-01-16T09:00:00Z' });
     expect(ruleDoneLate(input([onLastDay, nextDay], { asOf: last })).map((h) => h.id)).toEqual([2]);
-    expect(currentColumn(columns.slice(0, 1), '2026-01-15T12:00:00Z')).toBe(0);
-    expect(currentColumn(columns.slice(0, 1), '2026-01-16T00:00:00Z')).toBe(-1);
+    expect(currentIndex(columns.slice(0, 1), '2026-01-15T12:00:00Z')).toBe(0);
+    expect(currentIndex(columns.slice(0, 1), '2026-01-16T00:00:00Z')).toBe(-1);
     const touching: MapColumn[] = [
       { path: 'P\\S1', name: 'S1', start: '2026-01-01T00:00:00Z', finish: '2026-01-15T00:00:00Z' },
       { path: 'P\\S2', name: 'S2', start: '2026-01-15T00:00:00Z', finish: '2026-01-29T00:00:00Z' },
     ];
-    expect(currentColumn(touching, '2026-01-15T10:00:00Z')).toBe(1);
+    expect(currentIndex(touching, '2026-01-15T10:00:00Z')).toBe(0);
   });
 
   it('switches rules off when data is absent', () => {

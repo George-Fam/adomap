@@ -4,7 +4,8 @@ import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { workItem } from '../../testing/workItem';
 import { profile as baseProfile } from '../testing';
-import { currentSprint, heldUp, sprintSummary, widgetView } from './model';
+import { shownSprint } from '../../domain/currentSprint';
+import { heldUp, sprintSummary, widgetView } from './model';
 
 vi.stubEnv('TZ', 'UTC');
 
@@ -51,7 +52,7 @@ describe('widget model', () => {
     ];
     const view = widgetView(snapshot(items), profile, FETCHED, true);
     expect(view.usePoints).toBe(true);
-    expect(currentSprint(view.ctx)).toBe(1);
+    expect(shownSprint(view.ctx)).toBe(1);
     const s = sprintSummary(view);
     expect(s?.sprint).toBe(1);
     expect([s?.summary.inProgress.points, s?.summary.blocked.points, s?.summary.done.points]).toEqual([3, 5, 2]);

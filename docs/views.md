@@ -26,6 +26,8 @@ These views answer: where does the project stand, how is the sprint going, and h
 
   Each card counts the items below it, stopping at another card. That nested card counts its own work separately, so group totals count each item once. If no work remains after excluding nested cards and their items, the card counts itself.
 
+**Current sprint**: every view, widget and MCP tool uses the same one. It is the sprint that runs now. When two sprints of a team overlap, the one that started first is current, as in Azure DevOps. When none runs, **Sprint** and **Overview** show the last one that started. In **Whole project** scope, each team has its own current sprint: **Sprint** and **Overview** open on the default team's, and lists such as **Not started** and **Done late** in **Attention** use the current sprint of the item's [own team](#forecasts). Work done so far in every running sprint counts in **Velocity**.
+
 ![Sprint view with the Pace panel burndown and cumulative flow charts](images/progress.png)
 
 ## What changed and Needs a decision

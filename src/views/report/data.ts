@@ -7,7 +7,7 @@ import { PACE_WORD, sprintPace, type SprintPace } from '../../domain/overview/pa
 import { day, forecastEnd, forecastNow, forecastSentence, lastDay, type Forecast } from '../../domain/pace/forecast';
 import type { HistoryLoad } from '../../domain/pace/share';
 import { formatNumber } from '../../domain/pace/stats';
-import { defaultSprint } from '../../domain/sprintReview';
+import { shownSprint } from '../../domain/currentSprint';
 import { tableRows } from '../../domain/tableModel';
 import { isDone, matchesFilters, type Filters } from '../../domain/workspace';
 import type { Snoozes } from '../attention/snooze';
@@ -198,13 +198,6 @@ function filterText(f: Filters): string {
   return set.length > 0 ? ` Filters: ${set.join(', ')}. The figures and the charts do not use the filters.` : '';
 }
 
-function currentSprint(ctx: ViewContext): number | null {
-  const open = ctx.model.columns.map((_, i) =>
-    ctx.model.groups.some((g) => (g.cells[i] ?? []).some((it) => !isDone(it))),
-  );
-  return defaultSprint(ctx.model.columns, ctx.asOf, open);
-}
-
 // The history is asked for in callbacks, where the compiler cannot follow the assignment.
 const lostParts = (m: Missing | null): Missing | null => m;
 
@@ -230,7 +223,7 @@ export async function buildReport(input: ReportInput): Promise<Report> {
     return appError(h.code, h.code);
   };
   const { model, profile, byId } = ctx;
-  const sprint = currentSprint(ctx);
+  const sprint = shownSprint(ctx);
   const pace: PaceContext | null =
     sprint === null
       ? null

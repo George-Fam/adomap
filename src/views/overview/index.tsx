@@ -10,11 +10,10 @@ import {
 import { ChevronRightRegular } from '@fluentui/react-icons';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { isAppError } from '../../api/client';
-import type { WorkItem } from '../../api/generated/WorkItem';
 import { formatNumber } from '../../domain/pace/stats';
 import { PACE_WORD, sprintPace, type SprintPace } from '../../domain/overview/pace';
-import { defaultSprint } from '../../domain/sprintReview';
-import { isDone, type ViewMode } from '../../domain/workspace';
+import { shownSprint } from '../../domain/currentSprint';
+import { type ViewMode } from '../../domain/workspace';
 import '../../styles/overview.css';
 import type { ContentViewProps, ViewActions, ViewContext } from '../contract';
 import { plural } from '../shared/format';
@@ -135,11 +134,7 @@ const paceSpec: CardSpec = { key: 'pace', title: 'Sprint pace', view: 'sprint' }
 const NO_SPRINT: SprintPace = { kind: 'none', sprint: null, note: 'No iterations in this project.' };
 
 function PaceCard({ ctx, actions, options }: { ctx: ViewContext; actions: ViewActions; options: OverviewOptions }) {
-  const sprint = useMemo(() => {
-    const cardsIn = (col: number): WorkItem[] => ctx.model.groups.flatMap((g) => g.cells[col] ?? []);
-    const open = ctx.model.columns.map((_, i) => cardsIn(i).some((it) => !isDone(it)));
-    return defaultSprint(ctx.model.columns, ctx.asOf, open);
-  }, [ctx]);
+  const sprint = useMemo(() => shownSprint(ctx), [ctx]);
   // With what it was computed for: a refresh, another sprint or the working days choice waits for its own.
   const key = useMemo(() => ({ ctx, workingOnly: options.workingOnly, sprint }), [ctx, options.workingOnly, sprint]);
   const [loaded, setPace] = useState<{ key: typeof key; pace: SprintPace } | null>(null);

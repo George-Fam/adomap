@@ -80,18 +80,17 @@ export function isCurrent(c: MapColumn, asOf: string): boolean {
   return hasDates(c) && s !== null && e !== null && now !== null && s <= now && now < e;
 }
 
-// When two sprints overlap or touch at asOf, pick the one that started most recently.
+// Of two sprints running at asOf the earlier one is current, as in Azure DevOps, which calls the later one future.
 export function currentIndex(columns: readonly MapColumn[], asOf: string): number {
   let best = -1;
-  let bestStart = -Infinity;
   columns.forEach((c, i) => {
-    const s = columnStart(c);
-    if (s !== null && isCurrent(c, asOf) && s > bestStart) {
-      best = i;
-      bestStart = s;
-    }
+    if (isCurrent(c, asOf) && (best < 0 || byDate(c, columns[best] as MapColumn) < 0)) best = i;
   });
   return best;
+}
+
+function byDate(a: MapColumn, b: MapColumn): number {
+  return (columnStart(a) ?? 0) - (columnStart(b) ?? 0) || (columnEnd(a) ?? 0) - (columnEnd(b) ?? 0);
 }
 
 export function isFinished(c: MapColumn, asOf: string): boolean {
