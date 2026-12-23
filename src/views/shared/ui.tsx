@@ -4,6 +4,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { toCsv, type CsvTable } from '../../domain/export/csv';
 import { toTsv } from '../../domain/export/files';
+import { highestLevelWithCards } from '../../domain/mapModel';
 import '../../styles/emptyState.css';
 import type { ViewActions, ViewContext } from '../contract';
 import { canDownload, copyText, saveText } from './exportActions';
@@ -64,17 +65,14 @@ export function NoCards({ ctx, actions }: { ctx: ViewContext; actions: ViewActio
 export function noCardsHint(ctx: ViewContext): { text: string; other?: { level: number; name: string } } {
   const { profile, model, byId } = ctx;
   const here = profile.levels[model.cardLevel]?.name;
-  const typeLevel = new Map<string, number>();
-  profile.levels.forEach((l, i) => l.types.forEach((t) => typeLevel.set(t, i)));
-  const has = new Set<number>();
-  for (const it of byId.values()) {
-    const i = typeLevel.get(it.item_type);
-    if (i !== undefined) has.add(i);
-  }
-  has.delete(model.cardLevel);
-  const other = [...has].sort((a, b) => a - b)[0];
+  const items = [...byId.values()];
+  // Prefer a level at or below Rows to keep the rows; otherwise fall back to the nearest level above.
+  // Pass iterations: [] so a planned Rows level does not win over a lower level whose cards are all unplanned.
+  let other: number | null = null;
+  for (let rows = model.groupLevel; rows >= 0 && other === null; rows--)
+    other = highestLevelWithCards({ items, iterations: [] }, profile, rows);
   const text = here ? `No ${here} items to show.` : 'No cards to show at these levels.';
-  if (other === undefined) return { text: `${text} Check the levels in Profile.` };
+  if (other === null) return { text: `${text} Check the levels in Profile.` };
   return { text, other: { level: other, name: profile.levels[other]?.name ?? 'another level' } };
 }
 
