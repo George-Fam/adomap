@@ -1,22 +1,10 @@
 #!/usr/bin/env bash
-# Used by .github/workflows/macos-smoke.yml, one subcommand per workflow step.
-# Checks the packaged app on a GitHub Mac runner against the mock server with the synthetic scenario.
-# Must work with the Bash 3.2 shipped on macOS.
-#
-# A green run means:
-# - The .dmg installs and its code signature is valid.
-# - The app started, asked the mock server for the work items, and wrote them to its cache (the same items adomap-cli read).
-# - The app stayed alive and its page came up at each of the nine starts, one per view, with no crash report.
-# - adomap-cli and adomap-mcp answered with the project's data.
-#
-# A green run does not mean:
-# - The views look right or drew anything. The screenshots are for a person to look at and never decide the result.
-# - Clicking, Gatekeeper on a user's Mac, or a token shared between the app and adomap-cli without a password dialog work (none are tested).
+# Temporary test, not for merge.
 set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "$0")/.." && pwd)
 
-usage="usage: scripts/macos-smoke.sh install DMG | server MOCK | cli | app | mcp TGZ | collect"
+usage="usage: q1 | server | q3 | q2a | q2b | app | mcp | q4a | q4b | collect"
 if [[ "${RUNNER_ENVIRONMENT:-}" != "github-hosted" ]]; then
   echo "macos-smoke: only for a throwaway GitHub-hosted runner: it replaces the default keychain and the app's data." >&2
   exit 2
@@ -106,55 +94,342 @@ quarantined_files() {
   xattr -lr "$app" 2>/dev/null | grep -c com.apple.quarantine || true
 }
 
-install_app() {
-  local dmg="$work/adomap.dmg" mnt="$work/mnt" pid flagged opener
+build_ui() {
+  within 200 swiftc -o "$work/ui" "$root/scripts/macos-signed-ui.swift" || fail "The ui tool does not compile."
+  facts "$work/ui" trusted
+}
+
+windows() {
+  within 20 "$work/ui" windows >"$work/windows.txt" 2>&1 || true
+  sed "s/^/[$1] /" "$work/windows.txt" | tee -a "$out/facts.txt"
+}
+
+look() {
+  picture "$out/shots/$1.png"
+  windows "$1"
+}
+
+pid_of() {
+  if [[ "$1" == adomap ]]; then app_pid; else pgrep -f "/$1\$" | head -n 1 || true; fi
+}
+
+tree() {
+  local pid
+  pid=$(pid_of "$1")
+  [[ -z "$pid" ]] || within 30 "$work/ui" tree "$pid" >"$out/tree-$2.txt" 2>&1 || true
+}
+
+press() {
+  local pid=""
+  for _ in 1 2 3 4 5 6; do
+    pid=$(pid_of "$1")
+    if [[ -n "$pid" ]] && within 20 "$work/ui" press "$pid" "$2" >"$work/press.txt" 2>&1; then
+      note "pressed '$2' in $1"
+      return 0
+    fi
+    sleep 1
+  done
+  note "not pressed '$2' in $1 (process ${pid:-none}): $(tail -n 1 "$work/press.txt" 2>/dev/null)"
+  tree "$1" "$1-$(date +%H%M%S)"
+  return 1
+}
+
+asked() {
+  grep -qE "window: (SecurityAgent|CoreServicesUIAgent)" "$work/windows.txt"
+}
+
+yesno() {
+  if "$@"; then echo yes; else echo no; fi
+}
+
+loaded() {
+  [[ -s "$data/cache/$(cat "$work/project-id").json" ]]
+}
+
+put_cache_aside() {
+  local n
+  [[ -d "$data/cache" ]] || return 0
+  n=$(find "$work" -maxdepth 1 -name 'old-cache-*' | wc -l | tr -d ' ')
+  mv "$data/cache" "$work/old-cache-$n"
+}
+
+user_quarantine() {
+  xattr -c "$1" 2>/dev/null || true
+  xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)" "$1"
+}
+
+flags() {
+  note "[$1] quarantine of the app: $(xattr -p com.apple.quarantine "$app" 2>/dev/null | cut -d';' -f1,3)"
+  note "[$1] quarantine of adomap-cli: $(xattr -p com.apple.quarantine "$cli" 2>/dev/null | cut -d';' -f1,3)"
+}
+
+team() {
+  codesign -d --verbose=2 "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p'
+}
+
+drag_install() {
+  local tag="$2" volume n
+  cp "$1" "$work/$tag.dmg"
+  user_quarantine "$work/$tag.dmg"
+  within 60 open "$work/$tag.dmg" || note "[$tag] open of the .dmg: exit $?"
+  sleep 6
+  look "$tag-dmg"
+  volume=$(find /Volumes -maxdepth 1 -name 'adomap*' | head -n 1)
+  if [[ -z "$volume" ]]; then
+    note "[$tag] the .dmg did not open, attached by command"
+    within 60 hdiutil attach -readonly "$work/$tag.dmg" >/dev/null || fail "The .dmg does not mount."
+    volume=$(find /Volumes -maxdepth 1 -name 'adomap*' | head -n 1)
+  fi
+  if within 90 osascript -e "tell application \"Finder\" to duplicate (POSIX file \"$volume/adomap.app\" as alias) to (POSIX file \"/Applications\" as alias) with replacing" >/dev/null; then
+    note "[$tag] copied by Finder"
+  else
+    look "$tag-finder-problem"
+    note "[$tag] not copied by Finder, copied by ditto"
+    if [[ -d "$app" ]]; then
+      n=$(find "$work" -maxdepth 1 -name 'old-app-*' | wc -l | tr -d ' ')
+      mv "$app" "$work/old-app-$n"
+    fi
+    within 60 ditto "$volume/adomap.app" "$app" || fail "The app cannot be copied."
+  fi
+  sleep 2
+  within 30 osascript -e 'tell application "Finder" to close every window' >/dev/null || true
+  within 60 hdiutil detach "$volume" >/dev/null || note "[$tag] the .dmg stays mounted"
+  flags "$tag"
+  note "[$tag] signed by a team: $(yesno grep -qE '^[A-Z0-9]{10}$' <<<"$(team)")"
+  codesign --verify --deep --strict "$app" 2>/dev/null || problem "[$tag] signature not valid"
+  note "[$tag] spctl: $(spctl --assess --type execute --verbose=2 "$app" 2>&1 | head -n 2 | tr '\n' ' ')"
+}
+
+first_open() {
+  local tag="$1" opener
+  within 60 open "$app" &
+  opener=$!
+  sleep 3
+  picture "$out/shots/$tag-3s.png"
+  sleep 7
+  look "$tag-10s"
+  if grep -q "window: CoreServicesUIAgent" "$work/windows.txt"; then
+    tree CoreServicesUIAgent "$tag"
+    note "RESULT [$tag] macOS asked at the first open: yes"
+    note "RESULT [$tag] it was the Not Opened window: $(yesno grep -q 'Not Opened' "$out/tree-$tag.txt")"
+    press CoreServicesUIAgent Open || press CoreServicesUIAgent Done || true
+    sleep 8
+    look "$tag-answered"
+  else
+    note "RESULT [$tag] macOS asked at the first open: no"
+  fi
+  wait "$opener" || note "[$tag] open: exit $?"
+  note "RESULT [$tag] the app runs after the first open: $(yesno test -n "$(app_pid)")"
+  note "[$tag] runs from: $(ps -o comm= -p "$(app_pid)" 2>/dev/null)"
+  flags "$tag after"
+}
+
+new_keychain() {
+  password=$(openssl rand -hex 12)
+  keychain="$work/$1.keychain-db"
+  printf '%s\n' "$password" >"$work/keychain-password"
+  security create-keychain -p "$password" "$keychain"
+  security set-keychain-settings "$keychain"
+  security unlock-keychain -p "$password" "$keychain"
+  security list-keychains -d user -s "$keychain"
+  security default-keychain -d user -s "$keychain"
+}
+
+close_questions() {
+  sudo killall -9 SecurityAgent 2>/dev/null || true
+  killall CoreServicesUIAgent 2>/dev/null || true
+}
+
+reset() {
+  stop_app
+  close_questions
+  put_cache_aside
+  new_keychain "$1"
+}
+
+watch_app() {
+  local tag="$1"
+  within 40 open "$app" || note "[$tag] open: exit $?"
+  sleep 3
+  picture "$out/shots/$tag-3s.png"
+  sleep 9
+  look "$tag-12s"
+  note "RESULT [$tag] password question: $(yesno asked)"
+  note "RESULT [$tag] project loaded without an answer: $(yesno loaded)"
+}
+
+answer_always() {
+  local tag="$1" pid
+  asked || return 0
+  tree SecurityAgent "$tag"
+  pid=$(pid_of SecurityAgent)
+  within 20 "$work/ui" fill "${pid:-0}" <"$work/keychain-password" >"$work/fill.txt" 2>&1 || true
+  note "[$tag] $(tr '\n' ' ' <"$work/fill.txt")"
+  press SecurityAgent "Always Allow" || true
+  sleep 10
+  look "$tag-answered"
+  note "RESULT [$tag] still asked after Always Allow: $(yesno asked)"
+}
+
+reopen() {
+  stop_app
+  close_questions
+  put_cache_aside
+  watch_app "$1"
+}
+
+cli_read() {
+  local tag="$1" pid rc=0
+  within 60 "$cli" export --format json --refresh >"$work/$tag.json" 2>"$work/$tag.err" &
+  pid=$!
+  sleep 10
+  look "$tag"
+  note "RESULT [$tag] password question: $(yesno asked)"
+  answer_always "$tag"
+  wait "$pid" || rc=$?
+  note "RESULT [$tag] adomap-cli exit $rc, items: $(jq '.snapshot.items | length' "$work/$tag.json" 2>/dev/null) $(head -c 300 "$work/$tag.err")"
+  close_questions
+}
+
+in_keychain() {
+  security find-generic-password -s "$identifier" -a "$(cat "$work/url")/DefaultCollection" "$keychain" >/dev/null 2>&1
+}
+
+save_in_app() {
+  local tag="$1"
+  within 40 open "$app" || note "[$tag] open: exit $?"
+  sleep 8
+  look "$tag-no-token"
+  if ! press adomap Settings; then
+    problem "[$tag] Settings cannot be opened"
+    return 0
+  fi
+  sleep 3
+  for _ in 1 2 3; do
+    within 40 "$work/ui" fill "$(app_pid)" <"$work/token" >"$work/fill.txt" 2>&1 && break
+    sleep 2
+  done
+  note "[$tag] $(tr '\n' ' ' <"$work/fill.txt")"
+  picture "$out/shots/$tag-typed.png"
+  press adomap Save || true
+  sleep 6
+  look "$tag-saved"
+  note "RESULT [$tag] the app saved the token: $(yesno in_keychain)"
+  press adomap Refresh || true
+  for _ in $(seq 20); do
+    loaded && break
+    sleep 1
+  done
+  note "RESULT [$tag] project loaded with it: $(yesno loaded)"
+}
+
+item_rule() {
+  within 30 security dump-keychain -a "$keychain" >"$work/dump-$1.txt" 2>&1 || true
+  grep -oE '[0-9A-Fa-f]{200,}' "$work/dump-$1.txt" | head -n 1 | xxd -r -p >"$work/partition-$1.txt" 2>/dev/null || true
+  note "[$1] allowed programs of the item: this team $(grep -c "teamid:$(team)" "$work/partition-$1.txt"), code hash $(grep -c 'cdhash:' "$work/partition-$1.txt")"
+}
+
+in_terminal() {
+  local tag="$1" f="$work/$1.command"
+  printf '#!/bin/bash\n"%s" --version >"%s" 2>&1\necho "exit $?" >>"%s"\n"%s" --version\nsleep 25\n' \
+    "$cli" "$work/$tag.txt" "$work/$tag.txt" "$cli" >"$f"
+  chmod +x "$f"
+  flags "$tag"
+  within 40 open -a Terminal "$f" || note "[$tag] Terminal: exit $?"
+  sleep 14
+  look "$tag"
+  note "RESULT [$tag] adomap-cli in Terminal: $(tr '\n' ' ' <"$work/$tag.txt" 2>/dev/null)"
+  note "RESULT [$tag] warning window: $(yesno asked)"
+  if asked; then
+    tree CoreServicesUIAgent "$tag"
+    press CoreServicesUIAgent Done || true
+  fi
+  killall Terminal 2>/dev/null || true
+}
+
+q1_open() {
   facts sw_vers
   facts uname -m
   facts spctl --status
-  cp "$1" "$dmg"
-  quarantine "$dmg"
-  mkdir -p "$mnt"
-  within 60 hdiutil attach -readonly -nobrowse -mountpoint "$mnt" "$dmg" >/dev/null || fail "The .dmg does not mount."
-  within 60 ditto "$mnt/adomap.app" "$app" || fail "The app cannot be copied from the .dmg."
-  hdiutil detach "$mnt" >/dev/null || note "the .dmg stays mounted"
-  if xattr -p com.apple.quarantine "$app" >/dev/null 2>&1; then
-    note "quarantine: carried over from the .dmg by the copy"
-  else
-    note "quarantine: not carried over by the copy, set by this script"
-    quarantine "$app"
-  fi
-  flagged=$(quarantined_files)
-  note "files with the quarantine flag: $flagged"
-  [[ "$flagged" -gt 0 ]] || problem "The quarantine flag could not be set or read."
-  facts lipo -archs "$app/Contents/MacOS/adomap"
-  facts lipo -archs "$cli"
-  codesign --verify --deep --strict --verbose=2 "$app" 2>&1 | tee -a "$out/facts.txt" ||
-    problem "The code signature of the app is not valid."
-  facts codesign -d --verbose=2 "$app"
-  facts spctl --assess --type execute --verbose=2 "$app"
+  facts shasum -a 256 "$1"
+  build_ui
+  drag_install "$1" q1
+  first_open q1-first-open
+  stop_app
+  within 40 open "$app" || true
+  sleep 6
+  look q1-second-open
+  note "RESULT [q1-second-open] macOS asked again: $(yesno asked)"
+  stop_app
+}
 
-  # Records what a user sees when opening the app before following docs/setup.md. Both runner
-  # images have Gatekeeper on, so 'open' runs in the background because it does not return while
-  # the Gatekeeper dialog is up. Kept as a record, not a check.
-  within 30 open "$app" &
-  opener=$!
-  sleep 12
-  picture "$out/shots/00-first-open-quarantined.png"
-  pid=$(app_pid)
-  note "app process after opening it with the quarantine flag: ${pid:-none}"
-  # 'open' ends only when the Gatekeeper dialog is answered. Ending CoreServicesUIAgent while 'open'
-  # waits brings the dialog back, and it then covers the later pictures. Pressing Done works because
-  # the runner images allow osascript to control System Events (unlike adomap itself in stop_app).
-  within 15 osascript -e 'tell application "System Events" to tell process "CoreServicesUIAgent" to click button "Done" of window 1' ||
-    note "the Gatekeeper dialog could not be answered with Done"
-  wait "$opener" || note "open with the quarantine flag: exit $?"
-  [[ -z "$(app_pid)" ]] || kill -9 "$(app_pid)" || true
-  killall CoreServicesUIAgent 2>/dev/null || true
+q2_cli_then_app() {
+  reset q2a
+  within 40 "$cli" login <"$work/token" || problem "adomap-cli login failed."
+  within 40 "$cli" export --format json --refresh >"$out/export-refresh.json" || problem "adomap-cli export --refresh failed."
+  check_export "$out/export-refresh.json" "adomap-cli export --refresh"
+  item_rule q2a-cli-saved
+  watch_app q2a-app-reads
+  answer_always q2a-app-reads
+  note "RESULT [q2a-app-reads] project loaded at the end: $(yesno loaded)"
+  reopen q2a-app-reads-again
+  stop_app
+  close_questions
+}
 
-  # The command given in docs/setup.md.
+q2_app_then_cli() {
+  reset q2b
+  save_in_app q2b-app-saves
+  item_rule q2b-app-saved
+  reopen q2b-app-reads-own
+  cli_read q2b-cli-reads
+  cli_read q2b-cli-reads-again
+  stop_app
+  close_questions
+  put_cache_aside
+}
+
+install_old() {
+  stop_app
+  drag_install "$1" "$2"
   xattr -dr com.apple.quarantine "$app"
-  flagged=$(quarantined_files)
-  [[ "$flagged" -eq 0 ]] || fail "$flagged files still have the quarantine flag after the command from docs/setup.md."
+  facts "$cli" --version
+}
+
+q4_upgrade_app() {
+  reset q4a
+  install_old "$1" q4a-old
+  save_in_app q4a-old-app-saves
+  item_rule q4a-old-app-saved
+  reopen q4a-old-app-reads-own
+  stop_app
+  close_questions
+  drag_install "$2" q4a-new
+  facts "$cli" --version
+  put_cache_aside
+  first_open q4a-new-first-open
+  sleep 5
+  look q4a-new-app-reads
+  note "RESULT [q4a-new-app-reads] password question: $(yesno asked)"
+  note "RESULT [q4a-new-app-reads] project loaded without an answer: $(yesno loaded)"
+  answer_always q4a-new-app-reads
+  note "RESULT [q4a-new-app-reads] project loaded at the end: $(yesno loaded)"
+  reopen q4a-new-app-reads-again
+  stop_app
+  close_questions
+}
+
+q4_upgrade_cli() {
+  reset q4b
+  install_old "$1" q4b-old
+  within 40 "$cli" login <"$work/token" || problem "0.8.0 adomap-cli login failed."
+  item_rule q4b-old-cli-saved
+  drag_install "$2" q4b-new
+  in_terminal q4b-terminal-before-app
+  cli_read q4b-new-cli-reads
+  watch_app q4b-new-app-reads
+  stop_app
+  close_questions
 }
 
 start_server() {
@@ -198,49 +473,6 @@ check_export() {
   n=$(jq '.snapshot.items | length' "$1") || n=0
   note "$2: $n work items, refreshed: $(jq .refreshed "$1")"
   [[ "$n" -gt 0 ]] || problem "$2 holds no work items."
-}
-
-cdhash() {
-  local hash
-  hash=$(codesign -d --verbose=3 "$1" 2>&1 | sed -n 's/^CDHash=//p')
-  [[ "$hash" =~ ^[0-9a-f]{40}$ ]] || fail "No code hash for $1."
-  echo "cdhash:$hash"
-}
-
-check_cli() {
-  local keychain="$work/smoke.keychain-db" password account
-  password=$(openssl rand -hex 24)
-  # adomap uses the user's default keychain, so a temporary one takes its place.
-  security create-keychain -p "$password" "$keychain"
-  security set-keychain-settings "$keychain"
-  security unlock-keychain -p "$password" "$keychain"
-  security list-keychains -d user -s "$keychain"
-  security default-keychain -d user -s "$keychain"
-
-  facts "$cli" --version
-  within 40 "$cli" login <"$work/token" || problem "adomap-cli login failed."
-  within 40 "$cli" export --format json --refresh >"$out/export-refresh.json" || problem "adomap-cli export --refresh failed."
-  check_export "$out/export-refresh.json" "adomap-cli export --refresh"
-  within 40 "$cli" logout || problem "adomap-cli logout failed."
-
-  # macOS ties a keychain item to the program that created it. Both binaries are ad hoc signed,
-  # so each counts as another program. When the app reads a token saved by adomap-cli, macOS shows
-  # a password dialog and the app window stays white until it is answered (seen on both macOS 26
-  # arm64 and macOS 15 Intel in run 51232927800). This test avoids that dialog by recreating the
-  # item and allowing both programs by code hash; it does not test sharing a token without it.
-  # Changes the test keychain only, not adomap.
-  account="$(cat "$work/url")/DefaultCollection"
-  within 40 security add-generic-password -A -s "$identifier" -a "$account" -w "$(cat "$work/token")" "$keychain" ||
-    fail "The token could not be added to the test keychain."
-  # Apple's securityd gives ad hoc signed programs a 'cdhash:' prefix (partitionIdForProcess in
-  # securityd/src/clientid.cpp) and compares the whole text.
-  within 40 security set-generic-password-partition-list -S "$(cdhash "$app"),$(cdhash "$cli")" \
-    -s "$identifier" -a "$account" -k "$password" "$keychain" >/dev/null ||
-    fail "The programs allowed to read the token could not be set."
-  # Tries the code hash rule with adomap-cli first, because the app depends on the same rule.
-  within 40 "$cli" export --format json --refresh >"$work/export-by-hash.json" ||
-    problem "adomap-cli cannot read the token allowed by code hash."
-  check_export "$work/export-by-hash.json" "adomap-cli export with the token allowed by code hash"
 }
 
 # screencapture needs a window number, and no macOS command lists them.
@@ -387,7 +619,7 @@ collect() {
   # securityd logs a refused keychain read with both code hashes.
   within 120 log show --last 30m --style compact \
     --predicate 'process == "adomap" OR process BEGINSWITH "com.apple.WebKit"
-      OR (process == "securityd" AND eventMessage CONTAINS "partition")' >"$out/system-log.txt" 2>&1 || true
+      OR (process == "securityd" AND eventMessage CONTAINS "keychain prompt")' >"$out/system-log.txt" 2>&1 || true
   [[ ! -s "$work/mock.pid" ]] || kill "$(cat "$work/mock.pid")" 2>/dev/null || true
   [[ -s "$work/token" ]] || return 0
   # Last check before the upload.
@@ -400,9 +632,13 @@ collect() {
 }
 
 case "${1:-}" in
-  install) install_app "${2:?$usage}" ;;
+  q1) q1_open "${2:?$usage}" ;;
   server) start_server "${2:?$usage}" ;;
-  cli) check_cli ;;
+  q3) in_terminal q3-terminal-after-app ;;
+  q2a) q2_cli_then_app ;;
+  q2b) q2_app_then_cli ;;
+  q4a) q4_upgrade_app "${2:?$usage}" "${3:?$usage}" ;;
+  q4b) q4_upgrade_cli "${2:?$usage}" "${3:?$usage}" ;;
   app) check_app ;;
   mcp) check_mcp "${2:?$usage}" ;;
   collect) collect ;;

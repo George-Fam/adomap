@@ -1,9 +1,7 @@
 name: macos-smoke
-run-name: macOS smoke test (${{ github.ref_name }})
+run-name: Signed macOS build test (${{ github.ref_name }})
 
-# Started by hand only. Builds the .dmg with the release build steps (build.yml), installs it
-# on Mac runners, opens the app against the mock server and uploads screenshots and logs.
-# No secrets, read-only token, nothing is published. Details in scripts/macos-smoke.sh.
+# Temporary test, not for merge.
 on:
   workflow_dispatch:
 
@@ -46,34 +44,17 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  build:
-    needs: prepare
-    permissions:
-      contents: read
-    uses: ./.github/workflows/build.yml
-    with:
-      name: macos-universal
-      os: macos
-      arch: universal
-      runner: macos-latest
-      target: universal-apple-darwin
-      rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
-      bundles: dmg
-      version: ${{ needs.prepare.outputs.version }}
-      sha: ${{ github.sha }}
-      dry_run: true
-
   smoke:
-    needs: build
+    needs: prepare
     name: smoke (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 80
     permissions:
       contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
-        # One Apple silicon and one Intel runner, both free for public repositories.
         runner: [macos-26, macos-15-intel]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,44 +67,67 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: assets-macos-universal
-          path: packages
+          path: packages/signed
+          run-id: 51246327485
+          github-token: ${{ github.token }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-package
           path: packages
       - name: Build the mock server
         run: cargo build -p adomap-mock --locked
-      - name: Install from the .dmg
-        timeout-minutes: 5
-        run: scripts/macos-smoke.sh install packages/adomap-macos-universal.dmg
-      # Later steps still run after a failed step (unless cancelled), because each run takes about
-      # 15 minutes and should gather as much evidence as possible.
-      - name: Start the mock server and write the settings
+      - name: Exact files
+        run: |
+          mkdir -p packages/old
+          curl -sSfL -o packages/old/adomap-macos-universal.dmg https://github.com/George-Fam/adomap/releases/download/v0.8.0/adomap-macos-universal.dmg
+          shasum -a 256 -c - <<'EOF'
+          0701de6a80f643f214f95a24ce7199dd431488c461c3b5a8cb3479c82f689515  packages/signed/adomap-macos-universal.dmg
+          7540a76a26140f0097a24b93e903604c8e5d3e4bb7370e991a861eb899a5aea2  packages/old/adomap-macos-universal.dmg
+          EOF
+      - name: Q1 first open
+        timeout-minutes: 8
+        run: scripts/macos-smoke.sh q1 packages/signed/adomap-macos-universal.dmg
+      - name: Mock server
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: scripts/macos-smoke.sh server target/debug/adomap-mock
-      - name: adomap-cli and the keychain
+      - name: Q3 Terminal
         if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: scripts/macos-smoke.sh cli
-      - name: Open the app and take screenshots
+        timeout-minutes: 4
+        run: scripts/macos-smoke.sh q3
+      - name: Q2 saved by cli, read by app
         if: ${{ !cancelled() }}
-        timeout-minutes: 15
+        timeout-minutes: 6
+        run: scripts/macos-smoke.sh q2a
+      - name: Q2 saved by app, read by cli
+        if: ${{ !cancelled() }}
+        timeout-minutes: 9
+        run: scripts/macos-smoke.sh q2b
+      - name: Views
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
         run: scripts/macos-smoke.sh app
       - name: adomap-mcp
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: scripts/macos-smoke.sh mcp packages/adomap-mcp-*.tgz
+      - name: Q4 update, saved by app
+        if: ${{ !cancelled() }}
+        timeout-minutes: 11
+        run: scripts/macos-smoke.sh q4a packages/old/adomap-macos-universal.dmg packages/signed/adomap-macos-universal.dmg
+      - name: Q4 update, saved by cli
+        if: ${{ !cancelled() }}
+        timeout-minutes: 11
+        run: scripts/macos-smoke.sh q4b packages/old/adomap-macos-universal.dmg packages/signed/adomap-macos-universal.dmg
       - name: Collect logs
         id: collect
         if: ${{ always() }}
         timeout-minutes: 5
         run: scripts/macos-smoke.sh collect
-      # Only after the collect step has checked the files for the token.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() && steps.collect.outcome == 'success' }}
         with:
-          name: smoke-${{ matrix.runner }}
+          name: signed-${{ matrix.runner }}
           path: ${{ runner.temp }}/smoke-artifacts/
           if-no-files-found: warn
           retention-days: 7
