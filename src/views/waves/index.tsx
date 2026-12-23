@@ -20,7 +20,18 @@ import {
   ZoomInRegular,
   ZoomOutRegular,
 } from '@fluentui/react-icons';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Ref,
+} from 'react';
 import { formatNumber } from '../../domain/pace/stats';
 import { historicalOrder } from '../../domain/mapModel';
 import { heldText, isDone, waitsOn, openEdges, type StatusFilter } from '../../domain/workspace';
@@ -79,7 +90,7 @@ function onlyUnlinked(n: number): string {
   return `${plural(n, 'card')} with no dependency links ${n === 1 ? 'is' : 'are'} hidden.`;
 }
 
-type Props = ContentViewProps & { status: StatusFilter };
+type Props = ContentViewProps & { status: StatusFilter; focusCard: Ref<(id: number) => void> };
 
 export function WavesView(props: Props) {
   const { ctx, actions } = props;
@@ -101,6 +112,7 @@ function Waves({
   selected: sel,
   openWaves,
   status,
+  focusCard,
 }: Props & {
   openWaves: Map<number, number>;
 }) {
@@ -418,6 +430,13 @@ function Waves({
     setZoom(1, 0, 0);
     moveTo.current = id;
   }
+  useImperativeHandle(focusCard, () => (id) => {
+    if (doneIds.has(id) && !showDone) {
+      showDonePref = true;
+      setShowDone(true);
+    }
+    focusOn(id);
+  });
   const leaveFocus = useCallback((): void => {
     const back = boardPlace?.project === projectName ? boardPlace : null;
     const at = document.activeElement;

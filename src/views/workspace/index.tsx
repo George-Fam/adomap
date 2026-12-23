@@ -144,6 +144,10 @@ export function Workspace({
   const focusOnOpen = useRef(false);
   const content = useRef<HTMLDivElement>(null);
   const clicked = useRef<Element | null>(null);
+  const focusCard = useRef<((id: number) => void) | null>(null);
+  const setFocusCard = useCallback((run: ((id: number) => void) | null): void => {
+    focusCard.current = run;
+  }, []);
   const [filter, setFilter] = useState<string | undefined>(session.first.filter);
   const tabs = useRef<TabsHandle>(null);
   const tabIds = useTabIds();
@@ -363,6 +367,13 @@ export function Workspace({
       document.removeEventListener('click', onMouse, true);
     };
   }, [deselect]);
+
+  const { before, after } = built.ctx.links;
+  const canFocus = view === 'waves' && sel !== null && visible(sel) && (before.has(sel) || after.has(sel));
+  const focusChain = (id: number): void => {
+    actions.select(null);
+    focusCard.current?.(id);
+  };
 
   // Move focus to the selected tab so it is not lost when the Retry button unmounts.
   const focusTab = (): void => tabs.current?.focus?.();
@@ -586,13 +597,16 @@ export function Workspace({
               team: built.team,
               openView,
               recall,
+              focusCard: setFocusCard,
             })}
             {viewFailed && <LoadFailed part={viewPart} onRetry={focusTab} />}
             {!ready && !viewFailed && <Spinner className="empty" size="small" label="Loading…" delay={300} />}
           </div>
         </div>
       </div>
-      {DetailPanel && <DetailPanel ctx={built.fullCtx} id={sel} actions={actions} />}
+      {DetailPanel && (
+        <DetailPanel ctx={built.fullCtx} id={sel} actions={actions} onFocus={canFocus ? focusChain : undefined} />
+      )}
     </div>
   );
 }

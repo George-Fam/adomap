@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { openedView, type StatusFilter, type ViewMode } from '../../domain/workspace';
 import { createProjectMemory, type ProjectMemory } from '../../state/projectPrefs';
 // Keep view stylesheets in the initial bundle so lazy chunks cannot append CSS after Fluent's styles and override them.
@@ -27,6 +27,7 @@ export interface ViewInput {
   team: string | null;
   openView: (view: ViewMode, filter?: string) => void;
   recall: () => ProjectMemory;
+  focusCard: Ref<(id: number) => void>;
 }
 
 type DrawView = (input: ViewInput) => ReactNode;
@@ -57,7 +58,7 @@ export const VIEW_PARTS: Record<ViewMode, Part<DrawView>> = {
   }),
   waves: createPart(async () => {
     const { WavesView } = await import('../waves');
-    return ({ props, status }) => <WavesView {...props} status={status} />;
+    return ({ props, status, focusCard }) => <WavesView {...props} status={status} focusCard={focusCard} />;
   }),
   attention: createPart(async () => {
     const { AttentionView } = await import('../attention');
