@@ -13,7 +13,10 @@ export const MIN_CARDS = 10;
 export const KEEP_CARDS = 5;
 const CLOSED_WEEKS = 12;
 
+export type TeamUnits = Readonly<{ [team in string]?: BurndownUnit }>;
+
 export type UnitWhy =
+  | { kind: 'chosen' }
   | { kind: 'no-field' }
   | { kind: 'no-points' }
   | { kind: 'few'; from: Looked; finished: number }
@@ -22,6 +25,7 @@ export type UnitWhy =
 export interface TeamUnit {
   team: string;
   unit: BurndownUnit;
+  auto: BurndownUnit;
   why: UnitWhy;
 }
 
@@ -34,6 +38,11 @@ export interface PaceUnits {
 }
 
 export const teamKey = (team: string | undefined): string => team?.trim().toLowerCase() ?? '';
+
+export function withTeamUnit(units: TeamUnits, team: string, unit: BurndownUnit | null): Record<string, BurndownUnit> {
+  const rest = Object.entries(units).filter(([t]) => teamKey(t) !== teamKey(team));
+  return Object.fromEntries([...rest, ...(unit ? [[team, unit]] : [])]) as Record<string, BurndownUnit>;
+}
 
 export function unitOfTeam(units: PaceUnits, team: string | undefined): BurndownUnit {
   return units.teams.find((t) => teamKey(t.team) === teamKey(team))?.unit ?? units.unit;
@@ -157,14 +166,14 @@ export const leftOutText = (n: number): string =>
   `The forecast dates leave out ${itemCount(n)} without points. Estimate ${n === 1 ? 'it' : 'them'}, or choose Count for the team.`;
 export const leftOutShort = (n: number): string => `estimate leaves out ${itemCount(n)} without points`;
 
-export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string): PaceUnits {
+export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string, chosen: TeamUnits = {}): PaceUnits {
   const shown = snapshot.items.filter(isShownCard(profile));
   const level = pointedLevel(profile, shown);
   const ft = forecastTeams(snapshot);
   if (level === null) {
     const why: UnitWhy = { kind: profile.fields.points === null ? 'no-field' : 'no-points' };
     return {
-      teams: [{ team: snapshotTeam(snapshot) ?? '', unit: 'count', why }],
+      teams: [{ team: snapshotTeam(snapshot) ?? '', unit: 'count', auto: 'count', why }],
       unit: 'count',
       mixed: false,
       types: null,
@@ -172,13 +181,18 @@ export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string): P
   }
   const types = new Set(profile.levels[level]?.types ?? []);
   const cards = shown.filter((it) => types.has(it.item_type));
+  const unitFor = (team: string, columns: readonly MapColumn[], own: readonly WorkItem[]): TeamUnit => {
+    const { unit: auto, why } = decide(columns, own, asOf);
+    const byHand = Object.entries(chosen).find(([t]) => teamKey(t) === teamKey(team))?.[1];
+    return byHand ? { team, unit: byHand, auto, why: { kind: 'chosen' } } : { team, unit: auto, auto, why };
+  };
   if (!ft) {
-    const only = { team: snapshotTeam(snapshot) ?? '', ...decide(mapColumns(snapshot.iterations), cards, asOf) };
+    const only = unitFor(snapshotTeam(snapshot) ?? '', mapColumns(snapshot.iterations), cards);
     return { teams: [only], unit: only.unit, mixed: false, types };
   }
   const teams = ft.teams.flatMap(({ team, iterations }) => {
     const own = cards.filter((it) => (ft.owner.get(it.id) ?? ft.fallback) === team);
-    return own.length > 0 ? [{ team, ...decide(mapColumns(iterations), own, asOf) }] : [];
+    return own.length > 0 ? [unitFor(team, mapColumns(iterations), own)] : [];
   });
   teams.sort((a, b) => Number(b.team === ft.fallback) - Number(a.team === ft.fallback));
   // Too few finished cards establish no unit: one small team must not switch every chart to count.
@@ -192,6 +206,8 @@ export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string): P
 
 export function whyText({ unit, why }: Pick<TeamUnit, 'unit' | 'why'>): string {
   switch (why.kind) {
+    case 'chosen':
+      return 'Chosen for this team';
     case 'no-field':
       return 'Automatic: no points field in the profile';
     case 'no-points':

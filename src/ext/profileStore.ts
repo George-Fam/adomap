@@ -1,3 +1,5 @@
+import { withTeamUnit, type TeamUnits } from '../domain/pace/teamUnit';
+import { parseUnit, type BurndownUnit } from '../domain/pace/unit';
 import { appError, isAppError } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import type { Profile } from '../api/generated/Profile';
@@ -49,6 +51,7 @@ interface ProjectState {
   profile_id: string | null;
   process_template_id: string;
   overlay: ProjectOverlay;
+  team_units: Record<string, BurndownUnit>;
 }
 
 export interface ProfileView {
@@ -147,6 +150,14 @@ function overlayOf(v: unknown): ProjectOverlay {
   };
 }
 
+function teamUnitsOf(v: unknown): Record<string, BurndownUnit> {
+  const units = Object.entries(obj(v)).flatMap(([team, u]) => {
+    const unit = parseUnit(u);
+    return unit ? [[team, unit] as const] : [];
+  });
+  return Object.fromEntries(units);
+}
+
 function metaOf(doc: ExtDocument | null): ProfileMeta | null {
   return doc && typeof doc.saved_by === 'string' && typeof doc.saved_at === 'number'
     ? { saved_by: doc.saved_by, saved_at: doc.saved_at }
@@ -170,6 +181,7 @@ function projectOf(doc: ExtDocument): ProjectState {
     profile_id: typeof pin === 'string' && pin ? pin : null,
     process_template_id: str(doc.process_template_id).trim().toLowerCase(),
     overlay: overlayOf(doc.overlay),
+    team_units: teamUnitsOf(doc.team_units),
   };
 }
 
@@ -349,6 +361,7 @@ export function createProfileStore(
       profile_id: p?.profile_id ?? null,
       process_template_id: hostProcess || (p?.process_template_id ?? ''),
       overlay: p?.overlay ?? fallback?.overlay ?? EMPTY_OVERLAY,
+      team_units: p?.team_units ?? {},
     };
   }
 
@@ -649,6 +662,22 @@ export function createProfileStore(
     }, stamp());
   }
 
+  async function saveTeamUnits(next: TeamUnits): Promise<void> {
+    const seen = hostState().team_units;
+    const teams = [...new Set([...Object.keys(seen), ...Object.keys(next)])].filter((t) => seen[t] !== next[t]);
+    if (teams.length === 0) return;
+    if (!loaded) await load();
+    if (fallback)
+      throw storageError(
+        'Unit not saved: this project still uses a profile from before shared profiles. Open Profile and save once to move it to shared profiles, then save the unit again.',
+      );
+    await writeProject((cur) => {
+      const base = cur ?? hostState();
+      const team_units = teams.reduce((all, t) => withTeamUnit(all, t, next[t] ?? null), base.team_units);
+      return { ...base, team_units };
+    }, stamp());
+  }
+
   function view(): ProfileView {
     const project = hostState();
     const shown = effective();
@@ -682,6 +711,7 @@ export function createProfileStore(
     load,
     save,
     saveDefaults,
+    saveTeamUnits,
     remove,
     showFilled,
     view,

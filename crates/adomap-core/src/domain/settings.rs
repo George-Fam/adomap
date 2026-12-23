@@ -162,6 +162,13 @@ pub struct ProjectOverlay {
     pub hidden_states: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum PaceUnit {
+    Points,
+    Count,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ProjectEntry {
     /// Lowercase project GUID (or provisional `local-...` id) that names the cache file; when learned, update `active_project` and drop the provisional cache.
@@ -177,6 +184,8 @@ pub struct ProjectEntry {
     pub process_template_id: String,
     #[serde(default)]
     pub overlay: ProjectOverlay,
+    #[serde(default)]
+    pub team_units: BTreeMap<String, PaceUnit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -877,6 +886,7 @@ mod tests {
             profile_id: pinned.map(str::to_string),
             process_template_id: template.into(),
             overlay: ProjectOverlay::default(),
+            team_units: Default::default(),
         }
     }
 

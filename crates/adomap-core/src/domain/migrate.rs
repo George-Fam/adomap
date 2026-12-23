@@ -98,6 +98,7 @@ pub fn from_v1(settings: &[u8], profile: Option<&[u8]>) -> Result<Migrated, AppE
             profile_id: None,
             process_template_id: String::new(),
             overlay,
+            team_units: Default::default(),
         }],
     };
     Ok(Migrated {

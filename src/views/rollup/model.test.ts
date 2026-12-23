@@ -266,8 +266,8 @@ describe('teamsForecast', () => {
     const why = { kind: 'share', from: 'sprints', pointed: 0, finished: 12 } as const;
     const units: PaceUnits = {
       teams: [
-        { team: 'Alpha', unit: 'points', why },
-        { team: 'Beta', unit: 'count', why },
+        { team: 'Alpha', unit: 'points', auto: 'points', why },
+        { team: 'Beta', unit: 'count', auto: 'count', why },
       ],
       unit: 'count',
       mixed: true,
@@ -321,8 +321,13 @@ describe('teamsForecast', () => {
   it('explains an estimate in items by the team that counts, else by the work without points', () => {
     const units: PaceUnits = {
       teams: [
-        { team: 'Alpha', unit: 'points', why: { kind: 'share', from: 'sprints', pointed: 12, finished: 12 } },
-        { team: 'Beta', unit: 'count', why: { kind: 'few', from: 'sprints', finished: 8 } },
+        {
+          team: 'Alpha',
+          unit: 'points',
+          auto: 'points',
+          why: { kind: 'share', from: 'sprints', pointed: 12, finished: 12 },
+        },
+        { team: 'Beta', unit: 'count', auto: 'count', why: { kind: 'few', from: 'sprints', finished: 8 } },
       ],
       unit: 'points',
       mixed: false,

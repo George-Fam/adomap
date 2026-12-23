@@ -12,6 +12,7 @@ const project = (id: string, template: string) => ({
   profile_id: null,
   process_template_id: template,
   overlay: EMPTY_OVERLAY,
+  team_units: {},
 });
 
 const snap = (active: string, source: ProfileSource, users: string[]): AppSnapshot => ({
