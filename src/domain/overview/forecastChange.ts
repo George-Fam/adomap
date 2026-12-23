@@ -28,12 +28,10 @@ export interface Setup {
   measure: string;
 }
 
-// The level the points-or-count rule uses, so the date does not move when another Cards level is picked.
-function countedLevel(base: ForecastBase, items: readonly WorkItem[]): number {
+// Without points anywhere the level must not follow Cards either, or the date moves when another level is picked.
+function fixedLevel(base: ForecastBase, items: readonly WorkItem[]): number {
   const { profile, model, units } = base;
-  const types = units?.types;
-  const at = types ? profile.levels.findIndex((l) => l.types.some((t) => types.has(t))) : -1;
-  if (at >= 0) return at;
+  if (units && units.level !== null) return units.level;
   const iterations = model.columns.flatMap(({ path, name, start, finish }) =>
     path === null ? [] : [{ path, name, start, finish }],
   );
@@ -42,7 +40,7 @@ function countedLevel(base: ForecastBase, items: readonly WorkItem[]): number {
 }
 
 export function forecastSetup(base: ForecastBase, own: readonly WorkItem[]): Setup {
-  const level = countedLevel(base, own);
+  const level = fixedLevel(base, own);
   const input = { ...levelInput(forecastInput(base), own, level), visible: () => true };
   const units = base.units?.teams.map((t) => [t.team, t.unit]) ?? [];
   const measure = hashText(JSON.stringify([base.profile.levels[level]?.types, units]));

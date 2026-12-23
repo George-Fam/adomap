@@ -5,6 +5,7 @@ import { historicalOrder } from '../../src/domain/mapModel';
 import { AVERAGE_METHOD_LABEL, SIMULATION_METHOD_LABEL, lastDay } from '../../src/domain/pace/forecast';
 import { shownSprint } from '../../src/domain/currentSprint';
 import { isCurrent } from '../../src/domain/sprints';
+import { countedLevel, levelItems, levelName, pointTotals } from '../../src/domain/pace/points';
 import { tableColumns, tableRows } from '../../src/domain/tableModel';
 import {
   chain,
@@ -21,6 +22,8 @@ import { ageOf } from '../../src/views/blockers/model';
 import {
   borrowText,
   cardWorkFinder,
+  countedGroups,
+  countedOf,
   columnLookup,
   columnRanks,
   descendantsOf,
@@ -58,6 +61,7 @@ import {
   lineage,
   linkDatesOut,
   ref,
+  shownOf,
   targetOut,
   waitingOn,
   type Context,
@@ -92,10 +96,11 @@ function forecastOut(f: Forecast): object {
   };
 }
 
-function rollupForecastOut(ctx: Context, work: readonly WorkItem[], subtree: readonly WorkItem[]): object {
+// `items` are those of the counted level; without points anywhere, `work` stands in for them.
+function rollupForecastOut(ctx: Context, items: readonly WorkItem[]): object {
   const f = ctx.forecastTeams
-    ? teamsForecast(work, ctx.forecastTeams, ctx.asOf, ctx.levelUnits, subtree)
-    : forecast(work, ctx.model.columns, ctx.asOf, ctx.levelUnits, subtree);
+    ? teamsForecast(items, ctx.forecastTeams, ctx.asOf, ctx.units)
+    : forecast(items, ctx.model.columns, ctx.asOf, ctx.units);
   if (!f) return { forecast: null };
   if ('none' in f) return { forecast: null, no_forecast: f.none };
   return { forecast: 'parts' in f ? teamsForecastOut(f) : forecastOut(f) };
@@ -147,10 +152,11 @@ function summaryOut(ctx: Context, s: Summary): object {
 }
 
 // Progress counts descendants (or the item itself if a leaf), while flags include the item and its descendants.
-function rollupOf(ctx: Context, it: WorkItem): { summary: Summary; work: WorkItem[]; subtree: WorkItem[] } {
+function rollupOf(ctx: Context, it: WorkItem): { summary: Summary; items: WorkItem[] } {
   const desc = descendantsOf(it.id, ctx.kids);
   const work = desc.length > 0 ? desc : [it];
   const cols = ctx.model.columns;
+  const counted = countedOf(ctx.doc.profile, ctx.units, [it, ...desc]);
   return {
     summary: summarize(
       work,
@@ -160,9 +166,9 @@ function rollupOf(ctx: Context, it: WorkItem): { summary: Summary; work: WorkIte
       columnLookup(cols),
       columnRanks(cols),
       it,
+      counted,
     ),
-    work,
-    subtree: [it, ...desc],
+    items: ctx.units.level === null ? work : counted,
   };
 }
 
@@ -172,7 +178,8 @@ export const getProjectSummary = defineTool({
     'Overview of a project: profile, levels with progress, card totals (ready, blocked, late), dependencies ' +
     '(card_links for all pairs, open_card_links for pairs with a link still open, and cycles), the current sprint ' +
     `and a ${AVERAGE_METHOD_LABEL} forecast (remaining work divided by average done per finished sprint; ` +
-    `different dates from get_forecast's ${SIMULATION_METHOD_LABEL} are expected). ${REFRESH_NOTE}`,
+    `different dates from get_forecast's ${SIMULATION_METHOD_LABEL} are expected). Points are those of one level, ` +
+    `points_level, where most items have points. ${REFRESH_NOTE}`,
   inputSchema: schema({}),
   run(ctx) {
     const { profile, snapshot } = ctx.doc;
@@ -181,9 +188,11 @@ export const getProjectSummary = defineTool({
     const own = snapshot.items.filter(ctx.isOwn);
     const ownCards = cards.filter(ctx.isOwn);
     const t = tally(ownCards);
-    const parts = cards.map(cardWorkFinder(ctx.model, ctx.byId.values()));
-    const work = parts.flatMap((w) => w.work);
-    const subtree = parts.flatMap((w) => w.subtree);
+    const { points, donePoints } = pointTotals(shownOf(ctx), own);
+    const counted =
+      ctx.units.level === null
+        ? cards.map(cardWorkFinder(ctx.model, ctx.byId.values())).flatMap((w) => w.work.filter(ctx.isOwn))
+        : levelItems(profile, own, ctx.units.level);
     const ownIds = new Set(ownCards.map((c) => c.id));
     const touchesOwn = (ids: readonly number[]): boolean => ids.some((id) => ownIds.has(id));
     return {
@@ -203,7 +212,7 @@ export const getProjectSummary = defineTool({
         count: t.count,
         done: t.done,
         in_progress: t.inProgress,
-        ...(t.points > 0 ? { points: t.points, done_points: t.donePoints } : {}),
+        ...(points > 0 ? { points, done_points: donePoints, points_level: levelName(profile, countedLevel(ctx)) } : {}),
         ready: ownCards.filter((c) => !isDone(c) && ctx.ready.has(c.id)).length,
       },
       blocked: own.filter((it) => !isDone(it) && isBlocked(it, profile)).length,
@@ -214,7 +223,7 @@ export const getProjectSummary = defineTool({
         cycles: ctx.model.cycles.filter(touchesOwn).length,
       },
       current_sprint: sprintOut(cols.find((c, i) => i === shownSprint(ctx) && isCurrent(c, ctx.asOf))),
-      ...rollupForecastOut(ctx, work.filter(ctx.isOwn), subtree.filter(ctx.isOwn)),
+      ...rollupForecastOut(ctx, counted),
       warnings: snapshot.warnings,
     };
   },
@@ -223,7 +232,7 @@ export const getProjectSummary = defineTool({
 export const getRollup = defineTool({
   name: 'get_rollup',
   description:
-    'Progress rollup as in the Rollup view: per group (top level), done/total, points, blocked, open_dependencies, ' +
+    'Progress rollup as in the Rollup view: per group (top level), done/total, points (of the one level where most items have points), blocked, open_dependencies, ' +
     `late, sprint span, and a ${AVERAGE_METHOD_LABEL} forecast (remaining work divided by average done per finished ` +
     `sprint; different dates from get_forecast's ${SIMULATION_METHOD_LABEL} are expected). On a group row, blocked, ` +
     'open_dependencies, and late count items below the group, not the group itself, except when the group has nothing ' +
@@ -252,14 +261,15 @@ export const getRollup = defineTool({
       return {
         item: brief(it),
         summary: summaryOut(ctx, own.summary),
-        ...rollupForecastOut(ctx, own.work, own.subtree),
+        ...rollupForecastOut(ctx, own.items),
         children: list.items.map(({ c, r }) => ({ ...brief(c), ...summaryOut(ctx, r.summary) })),
         more_children: list.more,
       };
     }
     // Groups as the Rollup view computes them: the cards' work, or the group's own items when it has no card.
     const cardWork = cardWorkFinder(ctx.model, ctx.byId.values());
-    const rows = ctx.model.groups.map((g) => {
+    const counted = countedGroups({ ...shownOf(ctx), visible: () => true }, ctx.byId.values());
+    const rows = ctx.model.groups.map((g, i) => {
       const cards = g.cells.flat();
       const parts = cards.map(cardWork);
       const work = parts.flatMap((w) => w.work);
@@ -274,20 +284,21 @@ export const getRollup = defineTool({
         columnLookup(cols),
         columnRanks(cols),
         g.item,
+        counted?.[i] ?? [],
       );
-      return { g, s, cards: cards.length, work: fallback ?? work, below: fallback ?? subtree };
+      return { g, s, cards: cards.length, items: counted?.[i] ?? fallback ?? work };
     });
     const shown = rows.filter(({ g, s }) => includeDone || hasOpen(s) || (g.item !== null && !isDone(g.item)));
     const list = capped(shown, limit);
     return {
-      groups: list.items.map(({ g, s, cards, work, below }) => ({
+      groups: list.items.map(({ g, s, cards, items }) => ({
         group: g.item ? brief(g.item) : 'Ungrouped',
         cards,
         ...summaryOut(ctx, s),
         itself_blocked: s.ownBlocked,
         itself_open_dependency: s.ownDep,
         itself_late: s.ownLate,
-        ...rollupForecastOut(ctx, work, below),
+        ...rollupForecastOut(ctx, items),
       })),
       more_groups: list.more,
       hidden_done_groups: rows.length - shown.length,

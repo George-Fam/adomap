@@ -22,9 +22,8 @@ import { AxisBottom, AxisLeft } from '../../shared/chart/axes';
 import { Chart, type Plot } from '../../shared/chart/frame';
 import { Area, Dot, Line, VRule } from '../../shared/chart/marks';
 import { tipProps, type Tip } from '../../shared/chart/tooltip';
-import { pointsAt } from './points-note';
 import { UnitLine } from './unit-line';
-import { pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
+import { countedPace, withWidth, type PaceChart, type PaceContext } from './types';
 
 const MAX_MARKED = 16;
 
@@ -38,12 +37,10 @@ type Plan = ReturnType<typeof forecastPlan>;
 type Loaded = { note: string } | { d: Drawn };
 
 function precheck(ctx: PaceContext): { note: string } | { input: PaceInput; plan: Plan } {
-  const input = pointsInput(ctx);
+  const input = countedPace(ctx);
   const plan = forecastPlan(input);
   const why = forecastPrecheck(plan);
-  if (why) return { note: why };
-  const at = pointsAt(ctx);
-  return at.kind === 'here' ? { input, plan } : { note: at.note };
+  return why ? { note: why } : { input, plan };
 }
 
 // The numbers of the chart on their own, for the report's first page.
@@ -64,7 +61,6 @@ export function forecastChart(item?: ItemScope): PaceChart {
   return {
     id: 'forecast',
     title: item ? `Forecast: ${item.label}` : 'Full burndown and forecast',
-    points: true,
     View: item ? ({ ctx }) => <ForecastView ctx={ctx} item={item} /> : ForecastView,
     // Everything loaded first, then one synchronous render (the MCP server's images).
     async image(ctx) {

@@ -98,11 +98,9 @@ Every tool accepts these optional arguments:
 | `card_level` | Level name for cards (for example `Stories`). Default: the second visible level of the profile. |
 | `group_level` | Level name for groups. Default: the first visible level, or the visible level above `card_level`. Must not be below `card_level`. |
 
-Pace tools use the [team unit](views.md#points-or-count). The choice of unit is independent of `card_level`. When the cards have no points and a lower level has points, these tools measure items at that lower level. Otherwise, they measure the cards, for example Tasks when `card_level` is Tasks. This applies in both points and count. Rollup's simple average in count always counts items at the level carrying points.
+Pace tools use the [team unit](views.md#points-or-count). `card_level` changes neither the unit nor what is counted: only the items of one level count, the one where most items have points. `counted_level` names it, and `points_level` does in `get_project_summary`. Without points anywhere, the cards count. `get_critical_path` and `get_cycle_time` always use the cards.
 
 Only `get_sprint_burndown` accepts a `unit` argument. Without it, the team unit applies; with it, `unit_reason` is omitted.
-
-In points, `get_sprint_burndown`, `get_cumulative_flow`, `get_velocity` and `get_forecast` return a `note` when points exist only above `card_level`. The note names the level to pass. `get_sprint_burndown` with `unit: "count"` does not return this note.
 
 In points, `get_cumulative_flow` returns a `note` when no item in the selected sprint has points. `get_velocity` returns a `note` when the sprints it charts contain items but none has points. These are the last finished sprints, up to `last`, and the running sprint. Each team's sprints are checked together. Removed items do not count in either check.
 

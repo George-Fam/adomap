@@ -3,6 +3,7 @@ import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { isShownCard, mapColumns, visibleLevels, type MapColumn } from '../mapModel';
 import { columnEnd, DAY, isFinished, time } from '../sprints';
+import { levelItems } from './points';
 import { forecastTeams, snapshotTeam } from './teamPace';
 import type { BurndownUnit } from './unit';
 import { USUAL_SPRINTS } from './usual';
@@ -33,8 +34,8 @@ export interface PaceUnits {
   teams: TeamUnit[];
   unit: BurndownUnit;
   mixed: boolean;
-  // Types at the level carrying points; null when no items have points.
-  types: ReadonlySet<string> | null;
+  // The level where most items have points; only its items count. Null when no item has points.
+  level: number | null;
 }
 
 export const teamKey = (team: string | undefined): string => team?.trim().toLowerCase() ?? '';
@@ -176,11 +177,10 @@ export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string, ch
       teams: [{ team: snapshotTeam(snapshot) ?? '', unit: 'count', auto: 'count', why }],
       unit: 'count',
       mixed: false,
-      types: null,
+      level,
     };
   }
-  const types = new Set(profile.levels[level]?.types ?? []);
-  const cards = shown.filter((it) => types.has(it.item_type));
+  const cards = levelItems(profile, snapshot.items, level);
   const unitFor = (team: string, columns: readonly MapColumn[], own: readonly WorkItem[]): TeamUnit => {
     const { unit: auto, why } = decide(columns, own, asOf);
     const byHand = Object.entries(chosen).find(([t]) => teamKey(t) === teamKey(team))?.[1];
@@ -188,7 +188,7 @@ export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string, ch
   };
   if (!ft) {
     const only = unitFor(snapshotTeam(snapshot) ?? '', mapColumns(snapshot.iterations), cards);
-    return { teams: [only], unit: only.unit, mixed: false, types };
+    return { teams: [only], unit: only.unit, mixed: false, level };
   }
   const teams = ft.teams.flatMap(({ team, iterations }) => {
     const own = cards.filter((it) => (ft.owner.get(it.id) ?? ft.fallback) === team);
@@ -201,7 +201,7 @@ export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string, ch
   const noOpenPoints = open.length > 0 && !open.some(hasPoints);
   const sure = teams.filter((t) => t.why.kind !== 'few' || noOpenPoints);
   const voices = new Set((sure.length > 0 ? sure : teams).map((t) => t.unit));
-  return { teams, unit: voices.has('count') ? 'count' : 'points', mixed: voices.size > 1, types };
+  return { teams, unit: voices.has('count') ? 'count' : 'points', mixed: voices.size > 1, level };
 }
 
 export function whyText({ unit, why }: Pick<TeamUnit, 'unit' | 'why'>): string {

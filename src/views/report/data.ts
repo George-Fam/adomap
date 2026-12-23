@@ -3,7 +3,7 @@ import type { HistoryRequest } from '../../api/generated/HistoryRequest';
 import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { PACE_WORD, sprintPace, type SprintPace } from '../../domain/overview/pace';
+import { PACE_WORD, paceMeasure, sprintPace, type SprintPace } from '../../domain/overview/pace';
 import { day, forecastEnd, forecastNow, forecastSentence, lastDay, type Forecast } from '../../domain/pace/forecast';
 import type { HistoryLoad } from '../../domain/pace/share';
 import { formatNumber } from '../../domain/pace/stats';
@@ -124,7 +124,7 @@ function paceFigure(pace: SprintPace): Figure {
   const { label, pace: word } = pace.status;
   return {
     value: PACE_WORD[word],
-    label: `${pace.sprint}: ${label.toLowerCase()}, in ${pace.unit}`,
+    label: `${pace.sprint}: ${label.toLowerCase()}, in ${paceMeasure(pace)}`,
     tone: word === 'behind' ? 'warn' : 'good',
   };
 }
@@ -236,7 +236,7 @@ export async function buildReport(input: ReportInput): Promise<Report> {
           actions: { select: () => undefined, openItem: () => undefined },
           history,
         };
-  // The Sprint view forecasts the present Cards level, the Overview always the level that carries the points. One sheet
+  // Without points anywhere the Sprint view forecasts the present Cards level and the Overview a fixed one. One sheet
   // must not show two dates for one question, so the report takes the Overview's.
   const setup = setupOf(ctx);
   const counted = pace && { ...pace, view: { ...ctx, model: setup.input.model } };
