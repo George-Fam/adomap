@@ -64,6 +64,10 @@ const CAP_UNITS: ReadonlyArray<[WavePrefs['capUnit'], string]> = [
   ['points', 'Points'],
 ];
 
+function onlyUnlinked(n: number): string {
+  return `${plural(n, 'card')} with no dependency links ${n === 1 ? 'is' : 'are'} hidden.`;
+}
+
 type Props = ContentViewProps & { status: StatusFilter };
 
 export function WavesView(props: Props) {
@@ -452,6 +456,10 @@ function Waves({
   };
 
   const nUnlinked = l.unlinked;
+  const pickUnlinked = (on: boolean): void => {
+    showUnlinkedPref = on;
+    setShowUnlinked(on);
+  };
   const checked = [showDone && 'done', showUnlinked && 'unlinked', allArrows && 'arrows'].filter(
     (v): v is string => typeof v === 'string',
   );
@@ -470,8 +478,7 @@ function Waves({
             showDonePref = on.has('done');
             setShowDone(showDonePref);
           }
-          showUnlinkedPref = on.has('unlinked');
-          setShowUnlinked(showUnlinkedPref);
+          pickUnlinked(on.has('unlinked'));
           allArrowsPref = on.has('arrows');
           setAllArrows(allArrowsPref);
         }}
@@ -722,7 +729,13 @@ function Waves({
               );
             })}
           </div>
-          <NoMatch actions={actions} hidden={l.cards.size > 0} className="wv-none" />
+          <NoMatch actions={actions} hidden={l.cards.size > 0 || l.hiddenUnlinked > 0} className="wv-none" />
+          <EmptyState
+            text={onlyUnlinked(l.hiddenUnlinked)}
+            action={{ label: 'Show unlinked cards', run: () => pickUnlinked(true) }}
+            hidden={l.cards.size > 0 || l.hiddenUnlinked === 0}
+            className="wv-none"
+          />
         </div>
       </div>
     </div>
