@@ -19,6 +19,7 @@ import {
 import { lateCheck } from '../../src/domain/due';
 import { ageOf } from '../../src/views/blockers/model';
 import {
+  borrowText,
   cardWorkFinder,
   columnLookup,
   columnRanks,
@@ -27,6 +28,7 @@ import {
   summarize,
   teamsForecast,
   type Forecast,
+  type TeamsForecast,
   type Summary,
 } from '../../src/views/rollup/model';
 import { sortRows } from '../../src/views/table/rows';
@@ -78,47 +80,55 @@ const ROLLUP_FORECAST_NOTE =
   `Uses the ${AVERAGE_METHOD_LABEL} method: divides remaining work by the average done per finished sprint. ` +
   `Different dates from get_forecast (${SIMULATION_METHOD_LABEL}) are expected because the two methods differ.`;
 
-function forecastOut(f: Forecast | null): object | null {
-  return (
-    f && {
-      method: AVERAGE_METHOD_LABEL,
-      method_note: ROLLUP_FORECAST_NOTE,
-      sprints_left: f.sprints,
-      remaining: round1(f.remaining),
-      left_out_items: f.leftOut,
-      per_sprint: round1(f.perSprint),
-      unit: f.unit,
-    }
-  );
+function forecastOut(f: Forecast): object {
+  return {
+    method: AVERAGE_METHOD_LABEL,
+    method_note: ROLLUP_FORECAST_NOTE,
+    sprints_left: f.sprints,
+    remaining: round1(f.remaining),
+    left_out_items: f.leftOut,
+    per_sprint: round1(f.perSprint),
+    unit: f.unit,
+  };
 }
 
-function rollupForecastOut(ctx: Context, work: readonly WorkItem[], subtree: readonly WorkItem[]): object | null {
+function rollupForecastOut(ctx: Context, work: readonly WorkItem[], subtree: readonly WorkItem[]): object {
   const teams = forecastTeams(ctx.doc.snapshot);
-  if (!teams) return forecastOut(forecast(work, ctx.model.columns, ctx.asOf, ctx.levelUnits, subtree));
-  const f = teamsForecast(work, teams, ctx.asOf, ctx.levelUnits, subtree);
-  return (
-    f && {
-      method: AVERAGE_METHOD_LABEL,
-      method_note: ROLLUP_FORECAST_NOTE,
-      by_date: true,
-      done_by: localDay(lastDay(f.end)),
-      extrapolated: f.extrapolated,
-      remaining: round1(f.remaining),
-      left_out_items: f.leftOut,
-      unit: f.unit,
-      teams: f.parts.map((p) => ({
-        team: p.team,
-        unit: p.unit,
-        sprints_left: p.sprints,
-        remaining: round1(p.remaining),
-        per_sprint: round1(p.perSprint),
-        done_by: localDay(lastDay(p.end)),
-        extrapolated: p.extrapolated,
-      })),
-      at_default_team_pace: f.moved.map((m) => ({ team: m.team, remaining: round1(m.remaining), why: m.why })),
-      default_team: f.fallback,
-    }
-  );
+  const f = teams
+    ? teamsForecast(work, teams, ctx.asOf, ctx.levelUnits, subtree)
+    : forecast(work, ctx.model.columns, ctx.asOf, ctx.levelUnits, subtree);
+  if (!f) return { forecast: null };
+  if ('none' in f) return { forecast: null, no_forecast: f.none };
+  return { forecast: 'parts' in f ? teamsForecastOut(f) : forecastOut(f) };
+}
+
+function teamsForecastOut(f: TeamsForecast): object {
+  return {
+    method: AVERAGE_METHOD_LABEL,
+    method_note: ROLLUP_FORECAST_NOTE,
+    by_date: true,
+    done_by: localDay(lastDay(f.end)),
+    extrapolated: f.extrapolated,
+    remaining: round1(f.remaining),
+    left_out_items: f.leftOut,
+    unit: f.unit,
+    teams: f.parts.map((p) => ({
+      team: p.team,
+      unit: p.unit,
+      sprints_left: p.sprints,
+      remaining: round1(p.remaining),
+      per_sprint: round1(p.perSprint),
+      done_by: localDay(lastDay(p.end)),
+      extrapolated: p.extrapolated,
+    })),
+    at_another_team_pace: f.moved.map((m) => ({
+      team: m.team,
+      pace_of: f.lender,
+      remaining: round1(m.remaining),
+      why: `${borrowText(m, f.lender)}.`,
+    })),
+    default_team: f.fallback,
+  };
 }
 
 function summaryOut(ctx: Context, s: Summary): object {
@@ -205,7 +215,7 @@ export const getProjectSummary = defineTool({
         cycles: ctx.model.cycles.filter(touchesOwn).length,
       },
       current_sprint: sprintOut(cols[currentIndex(cols, ctx.asOf)]),
-      forecast: rollupForecastOut(ctx, work.filter(ctx.isOwn), subtree.filter(ctx.isOwn)),
+      ...rollupForecastOut(ctx, work.filter(ctx.isOwn), subtree.filter(ctx.isOwn)),
       warnings: snapshot.warnings,
     };
   },
@@ -243,7 +253,7 @@ export const getRollup = defineTool({
       return {
         item: brief(it),
         summary: summaryOut(ctx, own.summary),
-        forecast: rollupForecastOut(ctx, own.work, own.subtree),
+        ...rollupForecastOut(ctx, own.work, own.subtree),
         children: list.items.map(({ c, r }) => ({ ...brief(c), ...summaryOut(ctx, r.summary) })),
         more_children: list.more,
       };
@@ -278,7 +288,7 @@ export const getRollup = defineTool({
         itself_blocked: s.ownBlocked,
         itself_open_dependency: s.ownDep,
         itself_late: s.ownLate,
-        forecast: rollupForecastOut(ctx, work, below),
+        ...rollupForecastOut(ctx, work, below),
       })),
       more_groups: list.more,
       hidden_done_groups: rows.length - shown.length,
