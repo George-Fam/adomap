@@ -9,6 +9,23 @@ import type { ProjectOverlay } from './generated/ProjectOverlay';
 import type { TeamInfo } from './generated/TeamInfo';
 import type { Refreshed } from './generated/Refreshed';
 import type { SettingsForm } from './generated/SettingsForm';
+import type { Kept } from '../domain/overview/changes';
+
+// The state of a project when the person last selected "Mark as read".
+export interface ReadMark extends Kept {
+  format: 1;
+  read_at: string;
+  // Fingerprint of the rules that decide which items are listed (see `comparable`).
+  rules: string;
+}
+
+export type LoadedMark = { canKeep: false } | { canKeep: true; mark: ReadMark | null };
+
+// One copy per project and team, on this computer only and apart for each signed-in account.
+export interface MarkStore {
+  load(projectId: string, team: string): Promise<LoadedMark>;
+  save(projectId: string, team: string, mark: ReadMark): Promise<boolean>;
+}
 
 // Host-neutral interface: keep free of host imports so the store and views bundle without one.
 export interface Client {
@@ -35,6 +52,8 @@ export interface Client {
   revealTrace(): Promise<null>;
   // The host chooses the path via its Save dialog; the page never passes a path.
   saveTextFile?(name: string, mime: string, text: string): Promise<string | null>;
+  // Omitted by a host that cannot keep the copy as safely as its cached data; the page then has no "What changed".
+  marks?: MarkStore;
 }
 
 export function appError(code: AppError['code'], message: string): AppError {
