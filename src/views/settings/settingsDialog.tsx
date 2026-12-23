@@ -52,6 +52,7 @@ interface Fields {
   apiVersion: string;
   allowHttp: boolean;
   ca: string;
+  spn: string;
   theme: Theme;
   diagnose: boolean;
   orgNote: string;
@@ -83,6 +84,51 @@ function ErrorBox({ state }: { state: AppState }) {
     <MessageBar intent="error">
       <MessageBarBody>{state.error.message}</MessageBarBody>
     </MessageBar>
+  );
+}
+
+/** Confirmation step shown before saving a Kerberos SPN override so the user sees which service receives the ticket. */
+function SpnConfirmStep({
+  host,
+  spn,
+  onConfirm,
+  onBack,
+}: {
+  host: string;
+  spn: string;
+  onConfirm: () => void;
+  onBack: () => void;
+}) {
+  const back = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    back.current?.focus();
+  }, []);
+  return (
+    <DialogBody>
+      <DialogTitle>Confirm Kerberos SPN</DialogTitle>
+      <DialogContent className="settings-form">
+        <MessageBar intent="warning">
+          <MessageBarBody>
+            adomap will request a Kerberos ticket for this service principal instead of the server host name. Only use
+            an SPN given to you by your administrator.
+          </MessageBarBody>
+        </MessageBar>
+        <Text>
+          Server host: <code>{host}</code>
+        </Text>
+        <Text>
+          Service principal: <code>{spn}</code>
+        </Text>
+      </DialogContent>
+      <DialogActions>
+        <Button ref={back} onClick={onBack}>
+          Back
+        </Button>
+        <Button appearance="primary" onClick={onConfirm}>
+          Confirm and save
+        </Button>
+      </DialogActions>
+    </DialogBody>
   );
 }
 
@@ -176,6 +222,7 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
       apiVersion: conn.api_version,
       allowHttp: conn.allow_http,
       ca: conn.ca_cert_path,
+      spn: conn.kerberos_spn ?? '',
       theme: cur.theme,
       diagnose: cur.diagnose,
       orgNote: '',
@@ -194,6 +241,7 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
   };
   const [saving, setSaving] = useState(false);
   const [added, setAdded] = useState<{ name: string; notice: ProfileNotice } | null>(null);
+  const [spnConfirm, setSpnConfirm] = useState<{ host: string; spn: string } | null>(null);
   const serverEdited = useRef(false);
 
   function splitOrganization(): void {
@@ -223,6 +271,13 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
               api_version: f.apiVersion.trim(),
               allow_http: f.allowHttp,
               ca_cert_path: f.ca.trim(),
+              // Keep any stored SPN when another sign-in method is selected so switching temporarily does not erase it.
+              kerberos_spn:
+                f.auth === 'windows'
+                  ? f.spn.trim()
+                  : urlKey(f.server) === urlKey(base.connection.server_url)
+                    ? base.connection.kerberos_spn
+                    : undefined,
             },
           },
           f.project.trim(),
@@ -267,8 +322,19 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
     if (store.get().busy) return;
     // Enter in the server field submits without a `change` event.
     if (connection) splitOrganization();
+    const spn = connection && latest.current.auth === 'windows' ? latest.current.spn.trim() : '';
+    const saved = (store.get().snapshot?.settings ?? cur).connection;
+    const serverChanged = urlKey(latest.current.server) !== urlKey(saved.server_url);
+    // Ask for confirmation whenever an SPN is new, changed, or paired with a different server URL.
+    if (spn && (spn !== (saved.kerberos_spn ?? '') || serverChanged)) {
+      setSpnConfirm({ host: hostOf(latest.current.server), spn });
+      return;
+    }
+    save(formBody());
+  }
+
+  function save(body: SettingsForm): void {
     const before = activeProject(store.get().snapshot?.settings ?? cur)?.id;
-    const body = formBody();
     setSaving(true);
     void store.saveSettings(body).then(async (ok) => {
       setSaving(false);
@@ -288,6 +354,19 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
       opts.onSaved?.();
     });
   }
+
+  if (spnConfirm)
+    return (
+      <SpnConfirmStep
+        host={spnConfirm.host}
+        spn={spnConfirm.spn}
+        onBack={() => setSpnConfirm(null)}
+        onConfirm={() => {
+          setSpnConfirm(null);
+          save(formBody());
+        }}
+      />
+    );
 
   if (added)
     return <AddedStep store={store} opts={opts} dlg={dlg} state={state} name={added.name} notice={added.notice} />;
@@ -361,6 +440,19 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
                   ))}
                 </Dropdown>
               </Field>
+              {fields.auth === 'windows' && (
+                <Field
+                  label="Kerberos SPN"
+                  hint="Optional. Must name a host in the same domain as the server (for example, HTTP/tfs.example.com or HTTP/tfs.example.com:8080). Used for Negotiate (Kerberos) only."
+                >
+                  <Input
+                    autoComplete="off"
+                    placeholder="HTTP/tfs.example.com"
+                    value={fields.spn}
+                    onChange={(_, d) => set({ spn: d.value })}
+                  />
+                </Field>
+              )}
               {entra &&
                 (signedIn ? (
                   <MessageBar intent="success">
@@ -481,6 +573,22 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
       </DialogBody>
     </form>
   );
+}
+
+function urlKey(server: string): string {
+  try {
+    return new URL(server.trim()).href.replace(/\/+$/, '');
+  } catch {
+    return server.trim();
+  }
+}
+
+function hostOf(server: string): string {
+  try {
+    return new URL(server.trim()).hostname;
+  } catch {
+    return server.trim();
+  }
 }
 
 export function SettingsDialog({ store, opts, onClose }: Pick<Props, 'store' | 'opts'> & { onClose: () => void }) {
