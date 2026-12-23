@@ -11,6 +11,8 @@ export interface KeptItem extends Pick<
   'id' | 'item_type' | 'state' | 'state_category' | 'points' | 'iteration'
 > {
   blocked: boolean;
+  // Whose pace the forecast uses for it; absent for the default team or without several teams.
+  team?: string;
 }
 
 export type KeptSprint = Pick<Iteration, 'path' | 'name' | 'start' | 'finish'>;
@@ -31,17 +33,23 @@ export type Change =
   | { kind: 'blocked' | 'unblocked'; id: number }
   | { kind: 'type'; id: number; to: string };
 
-export function keptItem(it: WorkItem, profile: Profile): KeptItem {
+export function keptItem(it: WorkItem, profile: Profile, team?: string): KeptItem {
   const { id, item_type, state, state_category, points, iteration } = it;
-  return { id, item_type, state, state_category, points, iteration, blocked: isBlocked(it, profile) };
+  const kept = { id, item_type, state, state_category, points, iteration, blocked: isBlocked(it, profile) };
+  return team === undefined ? kept : { ...kept, team };
 }
 
 // `own` limits both sides to the chosen team, so lanes never add or remove an item. A hidden state takes an item out
 // of every view; one that ended in a hidden state stays, because it is finished and not missing.
-export function keptItems(items: Iterable<WorkItem>, own: (it: WorkItem) => boolean, profile: Profile): KeptItem[] {
+export function keptItems(
+  items: Iterable<WorkItem>,
+  own: (it: WorkItem) => boolean,
+  profile: Profile,
+  teams?: ReadonlyMap<number, string>,
+): KeptItem[] {
   const shown = isShownCard(profile);
   const out: KeptItem[] = [];
-  for (const it of items) if (own(it) && (shown(it) || isDone(it))) out.push(keptItem(it, profile));
+  for (const it of items) if (own(it) && (shown(it) || isDone(it))) out.push(keptItem(it, profile, teams?.get(it.id)));
   return out;
 }
 
@@ -109,7 +117,7 @@ function stateChange(a: KeptItem, b: KeptItem): Change[] {
   return change('state');
 }
 
-// Every difference, also those no list shows: applied to `before`, the changes give `now`.
+// Every difference except the forecast team, also those no list shows: applied to `before`, the changes give `now`.
 export function changesBetween(before: Kept, now: Kept): Change[] {
   const renamed = renamedSprints(before.sprints, now.sprints);
   const old = new Map(before.items.map((it) => [it.id, it]));

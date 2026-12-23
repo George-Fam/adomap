@@ -10,6 +10,7 @@ import type { TeamInfo } from './generated/TeamInfo';
 import type { Refreshed } from './generated/Refreshed';
 import type { SettingsForm } from './generated/SettingsForm';
 import type { Kept } from '../domain/overview/changes';
+import type { KeptForecast } from '../domain/overview/forecastChange';
 
 // The state of a project when the person last selected "Mark as read".
 export interface ReadMark extends Kept {
@@ -19,6 +20,7 @@ export interface ReadMark extends Kept {
   as_of: string;
   // Fingerprint of the rules that decide which items are listed (see `comparable`).
   rules: string;
+  forecast: KeptForecast;
 }
 
 export type LoadedMark = { canKeep: false } | { canKeep: true; mark: ReadMark | null };
