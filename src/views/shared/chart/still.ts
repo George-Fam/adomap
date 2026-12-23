@@ -148,14 +148,19 @@ function cascade(el: Element, pal: ReadonlyMap<string, string>, props: ReadonlyS
   const matched = RULES.filter((r) => el.matches(r.selector)).sort(
     (a, b) => a.specificity - b.specificity || a.order - b.order,
   );
-  const vars = new Map(pal);
+  const own = styleOf(el);
+  // A bar carries its team's colour as a variable of its own.
+  const vars = new Map([
+    ...pal,
+    ...[...own].filter(([p]) => p.startsWith('--')).map(([p, v]) => [p, resolve(v, pal)] as const),
+  ]);
   for (const r of matched) {
     for (const [p, v] of r.decls) {
       if (props.has(p)) out.set(p, v);
       else if (p.startsWith('--')) vars.set(p, resolve(v, vars));
     }
   }
-  for (const [p, v] of styleOf(el)) if (props.has(p)) out.set(p, v);
+  for (const [p, v] of own) if (props.has(p)) out.set(p, v);
   for (const [p, v] of out) out.set(p, resolve(v, vars));
   return out;
 }
