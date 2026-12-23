@@ -20,7 +20,7 @@ import { DAY } from '../../domain/sprints';
 import { s as svg } from '../shared/chart/svg';
 import { EmptyState, NoCards } from '../shared/ui';
 import { shortDate, shortRange, plural } from '../shared/format';
-import { arrowMarker } from '../shared/graph';
+import { SATISFIED_NOTE, arrowMarker } from '../shared/graph';
 import { cubicPath } from '../shared/helpers';
 import { uid } from '../shared/dom';
 import { GroupHead, groupProgress } from './group';
@@ -175,6 +175,7 @@ function LanesBoard({
         </Menu>
         <Checkbox label="Show done" checked={showDone} onChange={(_, d) => setShowDone(d.checked === true)} />
         <Caption1 className="rm-count">{p ? `${p.cards.length} of ${data.cards.length}` : null}</Caption1>
+        {data.links.some((l) => !l.open) && <Caption1 className="rm-count">{SATISFIED_NOTE}</Caption1>}
       </Toolbar>
       <div
         className={`rm-scroll ln-scroll${data.groups ? ' rm-grouped' : ''}`}
@@ -481,7 +482,7 @@ function arrows(sv: SVGSVGElement, host: HTMLElement, p: Paint, rows: Map<number
     const k = l.clash ? 'clash' : 'ok';
     const path = svg('path', {
       d: cubicPath(x1, y1, x2, y2),
-      class: `ln-arrow ln-arrow-${k}`,
+      class: `ln-arrow ln-arrow-${k}${l.open ? '' : ' is-satisfied'}`,
       'marker-end': `url(#${ids[k]})`,
     });
     path.append(
