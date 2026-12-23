@@ -26,6 +26,7 @@ import {
   type Summary,
 } from '../../domain/sprintReview';
 import { levelNoun, pointedInput, pointedWork } from '../../domain/pace/points';
+import type { BurndownUnit } from '../../domain/pace/unit';
 import { EmptyState } from '../shared/ui';
 import { PacePanel, sharedHistory } from './pace';
 import { parseOverlays, type Overlay } from './pace/overlays';
@@ -139,6 +140,7 @@ function pacePrefs(state: SprintViewState, actions: ViewActions): PacePrefs {
   let teamsOpen = state.pace?.teamsOpen ?? false;
   let workingOnly = state.pace?.workingOnly ?? false;
   const overlays = parseOverlays(state.pace?.overlays);
+  let unit: BurndownUnit = state.pace?.unit ?? 'points';
   const workingOnlyListeners = new Set<(source: Element | null) => void>();
   return {
     get open() {
@@ -171,6 +173,13 @@ function pacePrefs(state: SprintViewState, actions: ViewActions): PacePrefs {
     toggleOverlay(overlay: Overlay) {
       if (!overlays.delete(overlay)) overlays.add(overlay);
       actions.remember?.({ pace: { overlays: [...overlays] } });
+    },
+    get unit() {
+      return unit;
+    },
+    setUnit(next) {
+      unit = next;
+      actions.remember?.({ pace: { unit } });
     },
   };
 }

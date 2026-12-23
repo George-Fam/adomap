@@ -12,6 +12,7 @@ import {
   type BurndownPoint,
 } from './burndown';
 import { countsIn, type PaceInput } from './input';
+import type { BurndownUnit } from './unit';
 
 export const USUAL_SPRINTS = 6;
 export const USUAL_MIN = 2;
@@ -23,13 +24,13 @@ export interface UsualSource {
 }
 
 // Reuse burndownPlan per sprint so history requests match and share cached burndown answers.
-export function usualPlan(input: PaceInput): UsualSource[] {
-  if (!input.usePoints) return [];
+export function usualPlan(input: PaceInput, unit: BurndownUnit = 'points'): UsualSource[] {
+  if (unit === 'points' && !input.usePoints) return [];
   const out: UsualSource[] = [];
   for (const i of sprintIndices(input.model.columns)) {
     const col = input.model.columns[i];
     if (!col || i >= input.sprint || !isFinished(col, input.asOf)) continue;
-    const plan = burndownPlan({ ...input, sprint: i });
+    const plan = burndownPlan({ ...input, sprint: i }, unit);
     if ('note' in plan) continue;
     out.push({ index: i, name: col.name, plan });
   }
