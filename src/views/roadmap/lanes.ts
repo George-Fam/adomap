@@ -57,6 +57,9 @@ export interface LaneLink {
 export interface LanesModel {
   lanes: Lane[];
   cards: LaneCard[];
+  // Indexed by LaneCard.group (a null entry means no parent at the row level).
+  // Null as a whole when rows and cards are the same level.
+  groups: Array<WorkItem | null> | null;
   links: LaneLink[];
   axis: { start: number; end: number } | null;
   extras: LaneExtra[];
@@ -223,7 +226,17 @@ export function buildLanes(
     ...cards.filter(dates).flatMap((c) => c.to ?? []),
   ];
   const axis = starts.length && ends.length ? { start: Math.min(...starts), end: Math.max(...ends) } : null;
-  return { lanes, cards, links, axis, extras, now: time(asOf) ?? Date.now() };
+  const groups = model.groupLevel === model.cardLevel ? null : model.groups.map((g) => g.item);
+  return { lanes, cards, groups, links, axis, extras, now: time(asOf) ?? Date.now() };
+}
+
+export function laneGroups(
+  cards: readonly LaneCard[],
+  groups: ReadonlyArray<WorkItem | null>,
+): Array<{ item: WorkItem | null; cards: LaneCard[] }> {
+  const byGroup: LaneCard[][] = groups.map(() => []);
+  for (const c of cards) byGroup[c.group]?.push(c);
+  return groups.flatMap((item, i) => (byGroup[i]?.length ? [{ item, cards: byGroup[i] }] : []));
 }
 
 function timeSpan(c: LaneCard): { from: number; lastFrom: number; to: number } | null {

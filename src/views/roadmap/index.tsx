@@ -12,16 +12,7 @@ import {
   Tooltip,
 } from '@fluentui/react-components';
 import { FlowRegular, ScaleFitRegular, WarningRegular, ZoomInRegular, ZoomOutRegular } from '@fluentui/react-icons';
-import {
-  Fragment,
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { withoutIdleColumns, type MapColumn, type MapModel } from '../../domain/mapModel';
 import { findConflicts, timeConflict, type Conflict, type TimeSpan } from '../../domain/roadmapConflicts';
@@ -31,6 +22,7 @@ import type { ContentViewProps, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
 import { cardTimeSpan, columnTiming, computeCard, type RoadmapCard } from './model';
 import { attachDeps, ConflictMark, conflictText, type Deps } from './deps';
+import { GroupHead, groupProgress } from './group';
 import { plural, shortDate, shortRange } from '../shared/format';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch } from '../shared/ui';
@@ -90,7 +82,8 @@ interface Plan {
   cardCount: number;
   conflicts: Conflict[];
   spanOf: (id: number) => { first: number; last: number } | null;
-  groups: Array<{ key: string; title: string; id: number | null; rows: Row[] }>;
+  grouped: boolean;
+  groups: Array<{ key: string; item: WorkItem | null; rows: Row[] }>;
 }
 
 function plan(ctx: ViewContext): Plan {
@@ -127,13 +120,13 @@ function plan(ctx: ViewContext): Plan {
     rows.sort((a, b) => (a.data.span?.first ?? n) - (b.data.span?.first ?? n));
     return {
       key: String(g.item?.id ?? `u${gi}`),
-      title: g.item ? g.item.title : 'Ungrouped',
-      id: g.item?.id ?? null,
+      item: g.item,
       rows,
     };
   });
   const spanOf = (id: number): { first: number; last: number } | null => dataById.get(id)?.span ?? null;
-  return { model, axis: axis ?? null, cols, cardCount, conflicts, spanOf, groups };
+  const grouped = model.groupLevel !== model.cardLevel;
+  return { model, axis: axis ?? null, cols, cardCount, conflicts, spanOf, grouped, groups };
 }
 
 export function RoadmapView(props: ContentViewProps) {
@@ -257,7 +250,7 @@ function RowBody({
 function HeadRow({ p, ctx }: { p: Plan; ctx: ViewContext }) {
   const { axis, cols } = p;
   return (
-    <div className="rm-row rm-headrow">
+    <>
       <div className="rm-label rm-headcell">
         {ctx.profile.levels[p.model.cardLevel]?.name ?? 'Cards'}
         {axis && (
@@ -282,7 +275,7 @@ function HeadRow({ p, ctx }: { p: Plan; ctx: ViewContext }) {
           </div>
         );
       })}
-    </div>
+    </>
   );
 }
 
@@ -312,24 +305,9 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
 
   const isShown = (r: Row): boolean => visible(r.card.id) && (showDone || !isDone(r.card));
   const groups = p.groups.map((g) => {
-    let pts = 0;
-    let donePts = 0;
-    let cnt = 0;
-    let dn = 0;
-    let vis = 0;
-    const flags = g.rows.map((r) => {
-      const show = isShown(r);
-      if (show) {
-        vis += 1;
-        pts += r.data.points;
-        donePts += r.data.donePoints;
-        cnt += r.data.count;
-        dn += r.data.done;
-      }
-      return show;
-    });
-    const pct = pts > 0 ? donePts / pts : cnt > 0 ? dn / cnt : 0;
-    return { g, flags, vis, progress: `${plural(vis, 'card')} · ${Math.round(pct * 100)}%` };
+    const flags = g.rows.map(isShown);
+    const vis = g.rows.filter((_r, i) => flags[i]);
+    return { g, flags, vis: vis.length, progress: groupProgress(vis.map((r) => r.data)) };
   });
   const shown = groups.reduce((n, x) => n + x.vis, 0);
   const onlyDone = shown === 0 && !showDone && p.groups.some((g) => g.rows.some((r) => visible(r.card.id)));
@@ -348,7 +326,23 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
       rowEls.current.set(Number(r.dataset['id']), r);
   }, [p.groups]);
 
+  const headRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const head = headRef.current;
+    const scroll = scrollRef.current;
+    if (!head || !scroll) return;
+    const measure = (): void => scroll.style.setProperty('--rm-top', `${head.offsetHeight}px`);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(head);
+    return () => ro.disconnect();
+  }, []);
+
   const selNow = useRef<number | null>(null);
+  // A group header can select an item with no card here; passing it would dim
+  // every arrow, so pass only ids that have a card.
+  const selectedCard = (): number | null =>
+    selNow.current !== null && rowEls.current.has(selNow.current) ? selNow.current : null;
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     const grid = gridRef.current;
@@ -372,7 +366,7 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
     });
     deps.current = d;
     // Made again (new data): the selected chain is drawn again.
-    d.setSelected(selNow.current);
+    d.setSelected(selectedCard());
     return () => {
       d.destroy();
       deps.current = null;
@@ -430,7 +424,7 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
   }, [sel, bodies]);
   useLayoutEffect(() => {
     selNow.current = sel.id;
-    deps.current?.setSelected(sel.id);
+    deps.current?.setSelected(selectedCard());
     const r = sel.id === null ? undefined : rowEls.current.get(sel.id);
     if (r && !r.hidden) r.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [sel]);
@@ -493,7 +487,13 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
         action={{ label: 'Show done', run: () => setShowDone(true) }}
         hidden={!onlyDone}
       />
-      <div className="rm-scroll" tabIndex={0} role="region" aria-label="Roadmap" ref={scrollRef}>
+      <div
+        className={`rm-scroll${p.grouped ? ' rm-grouped' : ''}`}
+        tabIndex={0}
+        role="region"
+        aria-label="Roadmap"
+        ref={scrollRef}
+      >
         <div
           className="rm-grid"
           ref={gridRef}
@@ -503,18 +503,17 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
           onFocus={onOver}
           onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && onLeave()}
         >
-          {bodies.head}
+          <div className="rm-row rm-headrow" ref={headRef}>
+            {bodies.head}
+          </div>
           {groups.map(({ g, flags, vis, progress }) => (
-            <Fragment key={g.key}>
-              <div className="rm-grouprow" hidden={vis === 0}>
-                <div className="rm-groupin">
-                  <span className="rm-grouptitle" title={g.title}>
-                    {g.title}
-                  </span>
-                  {g.id !== null && <span className="rm-id">{`#${g.id}`}</span>}
-                  <span className="rm-groupprogress">{progress}</span>
-                </div>
-              </div>
+            <div
+              key={g.key}
+              role={p.grouped ? 'group' : undefined}
+              aria-label={p.grouped ? (g.item?.title ?? 'Ungrouped') : undefined}
+              hidden={vis === 0}
+            >
+              {p.grouped && <GroupHead item={g.item} progress={progress} actions={actions} />}
               {g.rows.map((r, i) => (
                 <div
                   key={r.card.id}
@@ -525,7 +524,7 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
                   {bodies.out.get(r.card.id)}
                 </div>
               ))}
-            </Fragment>
+            </div>
           ))}
           <div className="rm-dep-wrap" ref={wrapRef} />
         </div>
