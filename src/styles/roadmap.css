@@ -351,10 +351,12 @@
   z-index: 1;
 }
 .rm-target {
+  --rm-target: var(--fg);
   grid-row: 1;
   position: relative;
   z-index: 1;
-  pointer-events: auto;
+  /* Only the mark itself takes the pointer: the cell around it must not cover the bar. */
+  pointer-events: none;
 }
 .rm-target::after {
   content: '';
@@ -364,11 +366,52 @@
   left: var(--rm-at, 100%);
   width: 3px;
   margin-left: -2px;
-  background: var(--fg);
+  background: var(--rm-target);
   border-radius: 1px;
+  pointer-events: auto;
+  cursor: pointer;
 }
-.rm-target.rm-late::after {
-  background: var(--behind);
+.rm-target.rm-late {
+  --rm-target: var(--behind);
+}
+.rm-target.rm-byend::after {
+  box-sizing: border-box;
+  width: 7px;
+  margin-left: -7px;
+  border: 1.5px solid var(--rm-target);
+  background: var(--bg);
+}
+/* An arrow, because the column it stands in shows no time. */
+.rm-target.rm-after {
+  margin-left: 7px;
+}
+.rm-target.rm-after::before {
+  content: '';
+  position: absolute;
+  top: calc(50% - 4px);
+  left: calc(var(--rm-at, 0%) + 3px);
+  border: 4px solid transparent;
+  border-left: 5px solid var(--rm-target);
+  border-right: 0;
+}
+.rm-legend,
+.rm-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+.rm-legend > span {
+  gap: 0.4rem;
+}
+.rm-key {
+  --rm-at: 8px;
+  width: 8px;
+  height: 1.1rem;
+}
+.rm-key.rm-after {
+  --rm-at: 2px;
+  width: 11px;
+  margin-left: 0;
 }
 
 .rm-dep-wrap {
