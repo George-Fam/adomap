@@ -9,6 +9,6 @@
     "public/theme.js"
   ],
   "project": ["src/**/*.{ts,tsx}", "extension/*.ts", "public/*.js", "*.config.ts"],
-  "ignoreDependencies": ["adomap-wasm-pkg", "pdfmake"],
+  "ignoreDependencies": ["adomap-wasm-pkg"],
   "ignoreExportsUsedInFile": true
 }

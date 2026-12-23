@@ -8,5 +8,6 @@ export default defineConfig({
   plugins: [thirdPartyLicenses('The adomap desktop app')],
   server: { port: 1420, strictPort: true },
   build: { outDir: 'dist', emptyOutDir: true, target: 'es2022', modulePreload: false },
-  test: { include: ['src/**/*.test.ts'], environment: 'node' },
+  // The report reads the sheets as text (?raw): Vitest empties CSS files by default.
+  test: { include: ['src/**/*.test.ts'], environment: 'node', css: { include: [/\/src\/styles\/.+\.css/] } },
 });
