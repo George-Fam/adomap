@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { WorkItem } from '../api/generated/WorkItem';
 import { workItem } from '../testing/workItem';
-import { placeByItems, withSpanColumns } from './cardSpan';
+import { itemsSpanFinder, placeByItems, withSpanColumns } from './cardSpan';
 import { mapColumns, withoutIdleColumns, type MapModel } from './mapModel';
 import { defaultTeamAxis } from './teamAxis';
 import { childrenIndex } from './workspace';
@@ -101,5 +101,23 @@ describe('withSpanColumns', () => {
     const shown = withSpanColumns(model, kids);
     expect(shown.columns.map((c) => c.name)).toEqual(['S1', 'Later', 'Unplanned']);
     expect(withSpanColumns(placeByItems(model, kids).model, kids).columns).toEqual(shown.columns);
+  });
+});
+
+describe('itemsSpanFinder', () => {
+  const card = workItem(1, { iteration: 'P' });
+  const spanOf = (items: WorkItem[], who: WorkItem = card) => itemsSpanFinder(modelOf(card), undefined, items)(who);
+
+  it('gives the span of the planned items below an item with no sprint', () => {
+    const items = [card, story(2, 'P'), story(3, 'P\\S3', { parent: 2 }), story(4, 'P\\S2')];
+    expect(spanOf(items)).toMatchObject({ first: { name: 'S2' }, last: { name: 'S3' } });
+    expect(spanOf(items, items[1] as WorkItem)).toMatchObject({ first: { name: 'S3' }, last: { name: 'S3' } });
+  });
+
+  it('gives nothing for an own sprint, nothing planned below, or no items below', () => {
+    const own = workItem(1, { iteration: 'P\\S1' });
+    expect(spanOf([own, story(2, 'P\\S3')], own)).toBeNull();
+    expect(spanOf([card, story(2, 'P')])).toBeNull();
+    expect(spanOf([card])).toBeNull();
   });
 });

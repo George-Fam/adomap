@@ -14,6 +14,7 @@ import { CheckmarkRegular, DismissRegular, OpenRegular } from '@fluentui/react-i
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import '../../styles/panel.css';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import type { ItemsSpan } from '../../domain/cardSpan';
 import { chain, heldText, isBlocked, isDone, isLate, isReady, waitsOn, type Wait } from '../../domain/workspace';
 import type { ViewActions, ViewContext } from '../contract';
 import { hexColor } from '../shared/helpers';
@@ -22,6 +23,7 @@ import { canForecast, paceContextOf } from '../shared/itemForecast';
 import { ForecastView } from '../sprint/pace/forecast';
 import { itemScope } from '../../domain/pace/itemForecast';
 import { StateBadge } from '../shared/ui';
+import { itemsPlannedFinder } from './itemsPlanned';
 
 interface Props {
   ctx: ViewContext;
@@ -115,7 +117,7 @@ function ForecastSection({ item, ctx, actions }: Props) {
   );
 }
 
-function fieldsOf({ ctx, item, actions }: Props): [string, ReactNode][] {
+function fieldsOf({ ctx, item, actions, planned }: Props & { planned: ItemsSpan | null }): [string, ReactNode][] {
   const id = item.id;
   const fields: [string, ReactNode][] = [];
   const row = (label: string, value: ReactNode): void => {
@@ -153,6 +155,11 @@ function fieldsOf({ ctx, item, actions }: Props): [string, ReactNode][] {
 
   const col = item.iteration === '' ? undefined : ctx.model.columns.find((c) => c.path === item.iteration);
   row('Iteration', col ? col.name : 'Unplanned');
+  if (planned)
+    row(
+      'Items planned',
+      planned.first === planned.last ? planned.first.name : `${planned.first.name} to ${planned.last.name}`,
+    );
   row('Assignee', item.assignee ?? 'Unassigned');
   if (ctx.profile.fields.points) row('Points', item.points !== null ? String(item.points) : 'Not estimated');
   if (ctx.profile.fields.priority) row('Priority', item.priority !== null ? String(item.priority) : 'None');
@@ -186,9 +193,9 @@ function fieldsOf({ ctx, item, actions }: Props): [string, ReactNode][] {
   return fields;
 }
 
-function PanelBody({ ctx, item, actions }: Props) {
+function PanelBody({ ctx, item, actions, planned }: Props & { planned: ItemsSpan | null }) {
   const id = item.id;
-  const fields = fieldsOf({ ctx, item, actions });
+  const fields = fieldsOf({ ctx, item, actions, planned });
   const c = chain(id, ctx.links);
   return (
     <>
@@ -228,6 +235,12 @@ export function DetailPanel({ ctx, id, actions }: { ctx: ViewContext; id: number
   const [last, setLast] = useState<{ item: WorkItem; ctx: ViewContext } | null>(null);
   if (item && (last?.item !== item || last.ctx !== ctx)) setLast({ item, ctx });
   const shown = item ? { item, ctx } : last;
+
+  // Build the span index once per context so switching items in the drawer does not rebuild it.
+  const shownCtx = shown?.ctx;
+  const shownItem = shown?.item;
+  const finder = useMemo(() => (shownCtx ? itemsPlannedFinder(shownCtx) : null), [shownCtx]);
+  const planned = useMemo(() => (shownItem && finder ? finder(shownItem) : null), [finder, shownItem]);
 
   const back = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(false);
@@ -288,7 +301,7 @@ export function DetailPanel({ ctx, id, actions }: { ctx: ViewContext; id: number
             </Caption1>
           </DrawerHeader>
           <DrawerBody className="panel-body">
-            <PanelBody key={shown.item.id} ctx={shown.ctx} item={shown.item} actions={actions} />
+            <PanelBody key={shown.item.id} ctx={shown.ctx} item={shown.item} actions={actions} planned={planned} />
           </DrawerBody>
         </>
       )}
