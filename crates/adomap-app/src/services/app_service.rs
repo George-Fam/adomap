@@ -1247,8 +1247,7 @@ impl<K: SecretStore + Sync, F: CacheStore + Sync> Authenticator for Watched<'_, 
             let result = self.inner.renew(rejected).await;
             let mut used = lock_unpoisoned(&self.used);
             if matches!(&result, Err(e) if e.code == ErrorCode::NoToken) {
-                // Parallel calls of one request renew separately: a refusal of the token before
-                // the last renewal says nothing about the renewed one.
+                // A refusal of the token before the last renewal says nothing about the renewed one.
                 if self.keep.held.is_on() || *used == before {
                     self.keep.refused.store(true, Ordering::SeqCst);
                 }
@@ -2901,6 +2900,75 @@ mod tests {
                 let expected = login.then_some("synthetic-refresh-other");
                 assert_eq!(entra_saved(&mem).as_deref(), expected);
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_shared_by_two_requests_deletes_the_entry_once_and_never_a_newer_one() {
+        use crate::infra::auth::entra::identity::testing::{error_body, poll_once, FakeIdentity};
+        use crate::infra::auth::entra::EntraAuthenticator;
+
+        struct Identity(Arc<FakeIdentity>);
+        impl AuthFactory for Identity {
+            fn authenticator(
+                &self,
+                connection: &Connection,
+                token: Option<Secret>,
+            ) -> Result<Box<dyn Authenticator>, AppError> {
+                let key = connection.entra_token_key();
+                let auth = EntraAuthenticator::new(key, token.as_ref(), self.0.clone())?;
+                Ok(Box::new(auth))
+            }
+        }
+        struct CountsDeletes<'a>(&'a Mem, std::sync::atomic::AtomicUsize);
+        impl SecretStore for CountsDeletes<'_> {
+            fn get(&self, key: &str) -> Result<Option<Secret>, AppError> {
+                Fake(self.0).get(key)
+            }
+            fn set(&self, _: &str, _: &str) -> Result<(), AppError> {
+                unreachable!()
+            }
+            fn delete(&self, key: &str) -> Result<(), AppError> {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                SecretStore::delete(&Fake(self.0), key)
+            }
+        }
+        for (macos, newer) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mem = Mem::default();
+            let refused = error_body("invalid_grant", "AADSTS700082");
+            let fake = FakeIdentity::new(&[(400, refused.as_str()); 2]);
+            let secrets = CountsDeletes(&mem, Default::default());
+            let auth = Identity(fake.clone());
+            let app = AppService::new(FakeSource::default(), auth, secrets, Fake(&mem))
+                .holding_sign_in(macos);
+            let connection = Connection {
+                server_url: "https://dev.azure.com".into(),
+                collection: format!("shared-refusal-{macos}-{newer}"),
+                auth: AuthKind::Entra,
+                ..Connection::default()
+            };
+            let key = connection.entra_token_key();
+            let save = |token: &str| mem.secrets.borrow_mut().insert(key.clone(), token.into());
+            save("synthetic-refresh-0");
+            let first = app.saved_secret(&key).unwrap().unwrap();
+            let start = || app.watched(&connection, key.clone(), first.clone(), 0);
+            let (a, b) = (start().unwrap(), start().unwrap());
+            fake.pause(true);
+            let (mut one, mut two) = (a.renew(None), b.renew(None));
+            assert!(poll_once(&mut one).is_pending() && poll_once(&mut two).is_pending());
+            if newer {
+                save("synthetic-refresh-newer");
+            }
+            fake.pause(false);
+            let (one, two) = (one.await.unwrap_err(), two.await.unwrap_err());
+            assert_eq!(one.code, ErrorCode::NoToken);
+            assert_eq!(one, two);
+            drop(a);
+            drop(b);
+            assert_eq!(fake.requests().len(), 1);
+            assert_eq!(app.secrets.1.load(Ordering::SeqCst), usize::from(!newer));
+            let expected = newer.then_some("synthetic-refresh-newer");
+            assert_eq!(entra_saved(&mem).as_deref(), expected);
         }
     }
 
