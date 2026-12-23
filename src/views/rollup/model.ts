@@ -19,6 +19,7 @@ import {
 import { unitWords, type BurndownUnit } from '../../domain/pace/unit';
 import { columnEnd, columnStart, dateOrder, isFinished, time } from '../../domain/sprints';
 import {
+  byBacklog,
   childrenIndex,
   descendantsIn,
   isBlocked,
@@ -30,7 +31,7 @@ import {
 import { plural } from '../shared/format';
 
 export function descendantsOf(id: number, kids: ReadonlyMap<number, WorkItem[]>): WorkItem[] {
-  return descendantsIn(id, kids).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.id - b.id);
+  return descendantsIn(id, kids).sort(byBacklog);
 }
 
 export interface CardWork {

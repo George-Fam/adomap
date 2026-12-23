@@ -111,7 +111,7 @@ In points, `get_cumulative_flow` returns a `note` when no item in the selected s
 
 List outputs are capped by `limit`, while totals and `more` counts always cover all items.
 
-In a team scope, `get_project_summary` counts only that team's items and uses only their work for its forecast. A dependency link counts when at least one end is that team's own card. A cycle counts when it includes at least one of those cards.
+In a team scope, `get_project_summary` and `get_rollup` count only that team's items and use only their work for the forecast. Rows of other teams' parent items stay in `get_rollup`. A dependency link counts when at least one end is that team's own card. A cycle counts when it includes at least one of those cards.
 
 Pace tools (`get_sprint_burndown` through `get_critical_path`) also accept:
 
