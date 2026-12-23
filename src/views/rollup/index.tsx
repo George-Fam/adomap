@@ -13,13 +13,16 @@ import {
   memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
+import { flushSync } from 'react-dom';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { formatNumber } from '../../domain/pace/stats';
 import { lateCheck } from '../../domain/due';
@@ -30,13 +33,19 @@ import { forecastHint } from '../../domain/pace/itemForecast';
 import { AVERAGE_METHOD_LABEL, SIMULATION_METHOD_LABEL } from '../../domain/pace/forecast';
 import { plural } from '../shared/format';
 import { canForecast, itemForecast } from '../shared/itemForecast';
+import { keptRows, useRowWindow } from '../shared/rowWindow';
 import { EmptyState, StateBadge } from '../shared/ui';
 import {
   cardWorkFinder,
   columnLookup,
   columnRanks,
   descendantsOf,
+  doneText,
+  doneWidth,
   forecast,
+  groupRow,
+  pointsText,
+  rowAfterKey,
   summarize,
   teamsForecast,
   teamsForecastText,
@@ -65,7 +74,7 @@ interface Entry {
   openByDefault?: boolean;
   dim?: boolean;
   note?: string;
-  summary?: Summary;
+  summary?: () => Summary;
   kids?: () => Entry[];
   line?: 'forecast' | 'done';
 }
@@ -77,6 +86,10 @@ interface Node extends Entry {
   size: number;
   open: boolean;
 }
+
+// Until measured, allow for a single-line row and Fluent's 2 px gap.
+const ROW_PX = 35;
+const VALUE = 'data-fui-tree-item-value';
 
 function flatten(entries: Entry[], level: number, parent: string | undefined, toggled: Set<string>, out: Node[]): void {
   entries.forEach((e, i) => {
@@ -127,8 +140,8 @@ function Counts({ s }: { s: Summary }) {
   if (t.count === 0) return <div className="ru-counts" />;
   return (
     <div className="ru-counts">
-      <span>{`${t.done}/${t.count}`}</span>
-      {t.points > 0 && <span className="ru-pts">{`${formatNumber(t.donePoints)}/${formatNumber(t.points)} pts`}</span>}
+      <span>{doneText(t)}</span>
+      {t.points > 0 && <span className="ru-pts">{pointsText(t)}</span>}
     </div>
   );
 }
@@ -215,13 +228,13 @@ function Cells({ n, env, hint }: { n: Node; env: Env; hint: HintState | undefine
       <>
         <div />
         <div className="ru-counts">{it.points !== null ? `${formatNumber(it.points)} pts` : ''}</div>
-        {n.summary && <Flags s={n.summary} />}
+        {n.summary && <Flags s={n.summary()} />}
         <div className="ru-span">{env.sprintName(it)}</div>
       </>
     );
   }
-  const s = n.summary;
-  if (!s) return null;
+  if (!n.summary) return null;
+  const s = n.summary();
   const a = s.first !== null ? (model.columns[s.first]?.name ?? '') : '';
   const b = s.last !== null ? (model.columns[s.last]?.name ?? '') : '';
   const forecastOf = n.kind === 'group' ? it : null;
@@ -243,11 +256,13 @@ function Cells({ n, env, hint }: { n: Node; env: Env; hint: HintState | undefine
 
 const Row = memo(function Row({
   n,
+  gap,
   env,
   selected,
   hint,
 }: {
   n: Node;
+  gap: number;
   env: Env;
   selected: boolean;
   hint: HintState | undefined;
@@ -277,6 +292,7 @@ const Row = memo(function Row({
       aria-posinset={n.pos}
       itemType={branch ? 'branch' : 'leaf'}
       className={cls}
+      style={gap > 0 ? { marginTop: gap } : undefined}
       data-id={it ? String(it.id) : undefined}
       aria-current={selected ? 'true' : undefined}
       onClick={onClick}
@@ -420,7 +436,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       kind: 'leaf',
       item: it,
       title: it.title,
-      summary: leafSummary(it),
+      summary: () => leafSummary(it),
     });
     const card = (c: WorkItem): Entry => {
       const info = infoOf(c);
@@ -431,7 +447,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
         kind: 'card',
         item: c,
         title: c.title,
-        summary: cardSummary(c),
+        summary: () => cardSummary(c),
         kids:
           info.desc.length > 0
             ? () => [
@@ -476,14 +492,14 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
         top.push(...cardsWithFold(cards, 'flat'));
         continue;
       }
-      const key = g.item ? `g${g.item.id}` : 'g-null';
+      const row = groupRow(g.item);
+      const key = row.value;
       const empty = cards.length === 0;
       top.push({
-        value: key,
+        ...row,
         kind: 'group',
         item: g.item,
-        title: 'Ungrouped',
-        summary,
+        summary: () => summary,
         openByDefault: true,
         dim: empty,
         note: empty ? (all.length === 0 ? '(no cards)' : '(no matching cards)') : undefined,
@@ -505,14 +521,54 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
   const openItems = useMemo(() => nodes.out.filter((n) => n.open).map((n) => n.value), [nodes]);
   const onOpenChange: FlatTreeProps['onOpenChange'] = (_, data) => setToggled((s) => flipped(s, String(data.value)));
 
+  const doneRem = useMemo(
+    () => doneWidth(groups.flatMap((g) => (g.summary ? [g.summary.tally] : g.cards.map((c) => cardSummary(c).tally)))),
+    [groups, cardSummary],
+  );
+
+  const [focused, setFocused] = useState<string | null>(null);
+  const [tabbable, setTabbable] = useState<string | null>(null);
+  const keys = useMemo(() => nodes.out.map((n) => n.value), [nodes]);
+  // Keep both the focused row and the tree's tab stop mounted; Forecast focus can put them on different rows.
+  const kept = useMemo(() => {
+    const at = (key: string | null): number => Math.max(0, key === null ? 0 : keys.indexOf(key));
+    const hasButton = (i: number): boolean => {
+      const n = nodes.out[i];
+      return n?.kind === 'group' && n.item !== null && !hints.has(n.item.id) && canForecast(ctx, n.item);
+    };
+    return keptRows(keys.length, hasButton, at(focused), at(tabbable));
+  }, [ctx, nodes, hints, keys, focused, tabbable]);
+  const { rows, after, show, pin } = useRowWindow(list, VALUE, keys, ROW_PX, kept);
+
+  const onFocus = (e: FocusEvent<HTMLDivElement>): void => {
+    const row = e.target.closest('[role="treeitem"]');
+    const value = row?.getAttribute(VALUE);
+    if (!value) return;
+    setFocused(value);
+    if (row === e.target) setTabbable(value);
+    pin(value);
+  };
+  // Mount the target row synchronously so it exists before focus moves to it.
+  const onNavigation: FlatTreeProps['onNavigation'] = (event, data) => {
+    if (data.type === 'Click') return;
+    event.preventDefault();
+    const to = keys[rowAfterKey(nodes.out, keys.indexOf(String(data.value)), data.type, data.event.key)];
+    if (to === undefined) return;
+    flushSync(() => setFocused(to));
+    list.current?.querySelector<HTMLElement>(`[${VALUE}="${CSS.escape(to)}"]`)?.focus();
+  };
+
   // On `selected`, not its id: selecting the same item again scrolls to it again.
+  const reveal = useEffectEvent((id: number) => {
+    const row = nodes.out.find((n) => n.item?.id === id);
+    if (row) show(row.value);
+  });
   useEffect(() => {
-    if (selected.id === null) return;
-    list.current?.querySelector<HTMLElement>('.ru-selected')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    if (selected.id !== null) reveal(selected.id);
   }, [selected]);
 
   return (
-    <div className="ru-root">
+    <div className="ru-root" style={{ '--ru-done': `${doneRem}rem` } as CSSProperties}>
       <div className="ru-bar">
         <Checkbox label="Hide done" checked={hideDone} onChange={(_, d) => setHideDone(d.checked === true)} />
         <span className="ru-count-all">{`${nodes.shownCards} of ${nodes.allCards} cards`}</span>
@@ -530,16 +586,29 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
         {nodes.out.length === 0 ? (
           <EmptyState text="No items to show." />
         ) : (
-          <FlatTree aria-label="Rollup" openItems={openItems as TreeItemValue[]} onOpenChange={onOpenChange}>
-            {nodes.out.map((n) => (
-              <Row
-                key={n.value}
-                n={n}
-                env={env}
-                selected={n.item !== null && n.item.id === selected.id}
-                hint={n.kind === 'group' && n.item ? hints.get(n.item.id) : undefined}
-              />
-            ))}
+          <FlatTree
+            aria-label="Rollup"
+            openItems={openItems as TreeItemValue[]}
+            onOpenChange={onOpenChange}
+            onNavigation={onNavigation}
+            onFocus={onFocus}
+            style={{ paddingBottom: after }}
+          >
+            {rows.map(({ index, gap }) => {
+              const n = nodes.out[index];
+              return (
+                n && (
+                  <Row
+                    key={n.value}
+                    n={n}
+                    gap={gap}
+                    env={env}
+                    selected={n.item !== null && n.item.id === selected.id}
+                    hint={n.kind === 'group' && n.item ? hints.get(n.item.id) : undefined}
+                  />
+                )
+              );
+            })}
           </FlatTree>
         )}
       </div>

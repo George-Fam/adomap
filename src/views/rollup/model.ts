@@ -2,6 +2,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, mapColumns, type MapColumn, type MapModel } from '../../domain/mapModel';
 import { AVERAGE_METHOD_LABEL, day, lastDay, MIN_SPRINTS } from '../../domain/pace/forecast';
+import { formatNumber } from '../../domain/pace/stats';
 import { futureSprints } from '../../domain/pace/monteCarlo';
 import type { ForecastTeams } from '../../domain/pace/teamPace';
 import { columnEnd, columnStart, dateOrder, isFinished, time } from '../../domain/sprints';
@@ -123,6 +124,54 @@ export function summarize(
     last,
     unplanned,
   };
+}
+
+export function groupRow(item: Pick<WorkItem, 'id' | 'title'> | null): { value: string; title: string } {
+  return item ? { value: `g${item.id}`, title: item.title } : { value: 'g-null', title: 'Ungrouped' };
+}
+
+// Resolve Fluent tree navigation against the full list because offscreen rows have no DOM nodes.
+export function rowAfterKey(
+  rows: ReadonlyArray<{ value: string; parent: string | undefined; title: string }>,
+  at: number,
+  type: string,
+  key: string,
+): number {
+  const row = rows[at];
+  if (!row) return -1;
+  switch (type) {
+    case 'ArrowDown':
+      return at + 1 < rows.length ? at + 1 : -1;
+    case 'ArrowUp':
+      return at - 1;
+    case 'Home':
+      return 0;
+    case 'End':
+      return rows.length - 1;
+    case 'ArrowLeft':
+      return rows.findIndex((r) => r.value === row.parent);
+    case 'ArrowRight':
+      return rows[at + 1]?.parent === row.value ? at + 1 : -1;
+    case 'TypeAhead': {
+      const starts = (r: { title: string }): boolean => r.title.trim().charAt(0).toLowerCase() === key.toLowerCase();
+      const next = rows.findIndex((r, i) => i > at && starts(r));
+      return next >= 0 ? next : rows.findIndex(starts);
+    }
+    default:
+      return -1;
+  }
+}
+
+export const doneText = (t: Tally): string => `${t.done}/${t.count}`;
+export const pointsText = (t: Tally): string =>
+  t.points > 0 ? `${formatNumber(t.donePoints)}/${formatNumber(t.points)} pts` : '';
+
+const DONE_REM = { min: 8.5, max: 14, perChar: 0.5, gap: 0.5 };
+
+// Cap the shared count column so large totals wrap instead of squeezing the other columns.
+export function doneWidth(tallies: readonly Tally[]): number {
+  const chars = Math.max(0, ...tallies.map((t) => doneText(t).length + pointsText(t).length));
+  return Math.min(DONE_REM.max, Math.max(DONE_REM.min, chars * DONE_REM.perChar + DONE_REM.gap));
 }
 
 export interface Forecast {

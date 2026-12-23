@@ -2,7 +2,17 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { workItem } from '../../testing/workItem';
 import type { MapColumn } from '../../domain/mapModel';
-import { cardWorkFinder, columnRanks, forecast, summarize } from './model';
+import {
+  cardWorkFinder,
+  columnRanks,
+  doneText,
+  doneWidth,
+  forecast,
+  groupRow,
+  pointsText,
+  rowAfterKey,
+  summarize,
+} from './model';
 
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');
@@ -88,6 +98,41 @@ describe('summarize sprint range', () => {
     const at = (path: string): number => tree.findIndex((c) => c.path === path);
     const s = summarize(work, work, profile, () => false, at, columnRanks(tree), null);
     expect([s.first, s.last].map((i) => tree[i ?? 0]?.name)).toEqual(['S1', 'S3']);
+  });
+});
+
+describe('doneWidth', () => {
+  it('makes room for the longest numbers and keeps the usual width for short ones', () => {
+    const tally = (points: number, donePoints: number) => ({ count: 69, done: 40, inProgress: 0, points, donePoints });
+    const long = tally(633.5, 536.5);
+    expect(`${doneText(long)} ${pointsText(long)}`).toBe('40/69 536.5/633.5 pts');
+    expect(doneWidth([tally(20, 8), long])).toBeGreaterThan(10);
+    expect(doneWidth([tally(20, 8)])).toBe(8.5);
+  });
+});
+
+describe('rowAfterKey', () => {
+  const row = (value: string, title: string, parent?: string) => ({ value, title, parent });
+  const rows = [row('g1', 'Alpha'), row('c1', 'beta', 'g1'), row('c2', 'gamma', 'g1'), row('g2', 'Beacon')];
+  const after = (at: number, type: string, key = type) => rows[rowAfterKey(rows, at, type, key)]?.value;
+  it('goes where the tree keys go, over rows that are not drawn', () => {
+    expect([after(0, 'ArrowDown'), after(3, 'ArrowDown'), after(0, 'ArrowUp')]).toEqual(['c1', undefined, undefined]);
+    expect([after(1, 'End'), after(3, 'Home')]).toEqual(['g2', 'g1']);
+    expect([after(2, 'ArrowLeft'), after(0, 'ArrowRight'), after(1, 'ArrowRight')]).toEqual(['g1', 'c1', undefined]);
+    expect([after(1, 'TypeAhead', 'B'), after(3, 'TypeAhead', 'b')]).toEqual(['g2', 'c1']);
+  });
+  it('finds a group by the title on screen', () => {
+    const groups = [
+      groupRow(item(7, { title: 'Harbour' })),
+      groupRow(item(8, { title: 'Lighthouse' })),
+      groupRow(null),
+    ];
+    const list = groups.map((g) => ({ ...g, parent: undefined }));
+    expect(['l', 'h', 'u'].map((key) => list[rowAfterKey(list, 0, 'TypeAhead', key)]?.value)).toEqual([
+      'g8',
+      'g7',
+      'g-null',
+    ]);
   });
 });
 

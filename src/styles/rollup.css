@@ -3,12 +3,12 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  --ru-cols: 7rem 8.5rem minmax(8rem, 14rem) minmax(8rem, 12rem);
+  --ru-cols: 7rem var(--ru-done, 8.5rem) minmax(8rem, 14rem) minmax(8rem, 12rem);
 }
 /* The columns always take their maximum, which pushed the badges under the Progress bar. */
 @media (max-width: 1000px) {
   .ru-root {
-    --ru-cols: 7rem 8.5rem 8rem 10rem;
+    --ru-cols: 7rem var(--ru-done, 8.5rem) 8rem 10rem;
   }
 }
 
@@ -142,7 +142,8 @@ html[data-fluent='ado'][data-theme='dark'] .ru-root .ru-group > .ru-layout:hover
 }
 .ru-counts {
   display: flex;
-  gap: 0.5rem;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
   white-space: nowrap;
 }
 .ru-flags,
