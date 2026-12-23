@@ -23,7 +23,7 @@ Supported versions: the latest release only. adomap is an early release.
 - **TLS**: certificates are always verified against the OS trust store plus an optional PEM file (regular file, at most 1 MiB). There is no option to ignore certificate errors. Plain HTTP works only when **Allow plain HTTP** is checked.
 - **Redirects**: redirects are never followed.
 - **Web extension origin**: on Azure DevOps Server, requests go only to the page's own origin. On Azure DevOps Services, pages served from the Marketplace CDN (`https://<publisher>.gallerycdn.vsassets.io`) may reach only `https://dev.azure.com/<org>/` or `https://<org>.visualstudio.com/<collection>/`.
-- **Desktop surface**: the page can call only a fixed set of app commands. It has no direct file system, shell, or opener access. The CSP is strict. On Unix, the app data folder is mode `0700` and its files are mode `0600`.
+- **Desktop surface**: the page can call only a fixed set of app commands. It has no direct file system, shell, or opener access. Two commands save an export (CSV or JSON, and PDF): they write only to the file you pick in the system's Save dialog. The CSP is strict. On Unix, the app data folder is mode `0700` and its files are mode `0600`.
 - **Releases**: actions are pinned by commit SHA with minimal permissions. Packages carry build provenance attestations. Windows packages are signed with Azure Artifact Signing through GitHub OIDC from the protected `release` environment, with no long-lived secret. See [docs/setup.md](docs/setup.md#verify-a-download) to verify a download.
 
 ## Known limitations

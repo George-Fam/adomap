@@ -2,11 +2,14 @@ import { errorText, isAppError, type Client } from '../../api/client';
 import { h } from './dom';
 
 type SaveTextFile = NonNullable<Client['saveTextFile']>;
+type SavePdfFile = NonNullable<Client['savePdfFile']>;
 
 let hostSave: SaveTextFile | null = null;
+let hostSavePdf: SavePdfFile | null = null;
 
-export function setHostFiles(client: Pick<Client, 'saveTextFile'>): void {
+export function setHostFiles(client: Pick<Client, 'saveTextFile' | 'savePdfFile'>): void {
   hostSave = client.saveTextFile ? client.saveTextFile.bind(client) : null;
+  hostSavePdf = client.savePdfFile ? client.savePdfFile.bind(client) : null;
 }
 
 // Tauri's WebView does not save downloaded Blobs, so desktop requires hostSave.
@@ -23,6 +26,8 @@ export function downloadFile(name: string, content: BlobPart, mime: string): voi
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export const CANCELLED = 'Cancelled.';
+
 export interface SaveOutcome {
   line: string;
   failed: boolean;
@@ -38,9 +43,25 @@ export async function saveText(
     download(name, text, mime);
     return { line: `Exported ${name}.`, failed: false };
   }
+  return outcomeOf(hostSave(name, mime, text));
+}
+
+export async function savePdf(
+  name: string,
+  bytes: Uint8Array<ArrayBuffer>,
+  download: (name: string, content: BlobPart, mime: string) => void = downloadFile,
+): Promise<SaveOutcome> {
+  if (!hostSavePdf) {
+    download(name, bytes, 'application/pdf');
+    return { line: `Exported ${name}.`, failed: false };
+  }
+  return outcomeOf(hostSavePdf(name, bytes));
+}
+
+async function outcomeOf(saving: Promise<string | null>): Promise<SaveOutcome> {
   try {
-    const saved = await hostSave(name, mime, text);
-    return { line: saved === null ? 'Cancelled.' : `Saved ${saved}.`, failed: false };
+    const saved = await saving;
+    return { line: saved === null ? CANCELLED : `Saved ${saved}.`, failed: false };
   } catch (e) {
     return { line: `Could not save: ${isAppError(e) ? e.message : errorText(e)}`, failed: true };
   }

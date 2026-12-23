@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod pdf_file;
 pub mod text_file;
 
 pub use adomap_app::{domain, infra, services};
@@ -27,7 +28,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
-        // Used from Rust only (`save_text_file`): the page has no dialog permission.
+        // Used from Rust only (`save_text_file`, `save_pdf_file`): the page has no dialog permission.
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
@@ -104,7 +105,8 @@ pub fn run() {
             commands::reveal_trace,
             commands::save_text_file,
             commands::read_mark,
-            commands::save_mark
+            commands::save_mark,
+            commands::save_pdf_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

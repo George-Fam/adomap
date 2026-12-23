@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Only the application's own commands. No shell, no file system access, no dialog, no opener from the page. save_text_file writes only where the user chose in its own Save dialog. read_mark and save_mark reach one file per project in the cache folder, of the active project only.",
+  "description": "Only the application's own commands. No shell, no file system access, no dialog, no opener from the page. save_text_file and save_pdf_file write only where the user chose in their own Save dialog. read_mark and save_mark reach one file per project in the cache folder, of the active project only.",
   "windows": ["main"],
-  "permissions": ["allow-get-state", "allow-refresh", "allow-history", "allow-save-settings", "allow-learn-project", "allow-detect-profile", "allow-save-profile", "allow-delete-profile", "allow-list-presets", "allow-list-projects", "allow-list-teams", "allow-clear-token", "allow-entra-sign-in", "allow-open-item", "allow-reveal-trace", "allow-save-text-file", "allow-read-mark", "allow-save-mark"]
+  "permissions": ["allow-get-state", "allow-refresh", "allow-history", "allow-save-settings", "allow-learn-project", "allow-detect-profile", "allow-save-profile", "allow-delete-profile", "allow-list-presets", "allow-list-projects", "allow-list-teams", "allow-clear-token", "allow-entra-sign-in", "allow-open-item", "allow-reveal-trace", "allow-save-text-file", "allow-read-mark", "allow-save-mark", "allow-save-pdf-file"]
 }

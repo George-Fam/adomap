@@ -259,12 +259,9 @@ export function Shell() {
         <ScopeSwitch store={store} state={st} ref={scope} />
         <Fetched fetchedAt={snap?.fetched_at ?? null} cached={options.cacheState?.().cached ?? false} />
         <Toolbar aria-label="Actions" className="bar-actions">
-          {/* Not on the desktop yet: its save command writes text only. */}
-          {!desktop && (
-            <ToolbarButton icon={<DocumentArrowDownRegular />} disabled={!drawable} onClick={() => report.current?.()}>
-              Export report
-            </ToolbarButton>
-          )}
+          <ToolbarButton icon={<DocumentArrowDownRegular />} disabled={!drawable} onClick={() => report.current?.()}>
+            Export report
+          </ToolbarButton>
           <ToolbarButton
             appearance="primary"
             icon={st.busy ? <Spinner size="extra-tiny" /> : <ArrowSyncRegular />}

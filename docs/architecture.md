@@ -38,7 +38,7 @@ Every host sends Azure DevOps REST requests through `adomap-core`'s `azure_devop
 
 | Host | How it runs | Auth and transport |
 |---|---|---|
-| Desktop app | `src-tauri` + `adomap-app` + `src/` | 18 IPC commands (`src-tauri/build.rs`, `capabilities/default.json`). Native `reqwest` transport with PAT, Entra ID, or Negotiate (SSPI/GSSAPI). Tokens stay in the keyring (`has_token: bool` only over IPC). |
+| Desktop app | `src-tauri` + `adomap-app` + `src/` | 19 IPC commands (`src-tauri/build.rs`, `capabilities/default.json`). Native `reqwest` transport with PAT, Entra ID, or Negotiate (SSPI/GSSAPI). Tokens stay in the keyring (`has_token: bool` only over IPC). |
 | Web extension | `src/ext/boot.ts` + `adomap-wasm` + shared shell | Same `Client` interface over browser `fetch` and the Extension SDK token. Same-origin on Server; on Services, Marketplace CDN may send CORS requests only to `dev.azure.com` or `<org>.visualstudio.com` (no cookies, no redirects). |
 | `adomap-cli` | `crates/adomap-cli` + `adomap-app` | Same native transport and allowlist as the desktop app. Reads desktop data or runs standalone with `--server` and `--collection`. |
 | `adomap-mcp` | Node stdio server in `mcp/` | Spawns `adomap-cli` (`snapshot`, `history`) and bundles `src/domain/` and view models so answers match the app. Holds no credentials. |

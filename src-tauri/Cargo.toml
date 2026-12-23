@@ -25,7 +25,7 @@ tauri-build = { version = "2", features = [] }
 # Use cases, ports and adapters, without Tauri (shared with adomap-cli). Re-exports the domain.
 adomap-app = { path = "../crates/adomap-app" }
 tauri = { version = "2", features = [] }
-# The native "Save as" dialog, opened from Rust by `save_text_file` only.
+# The native "Save as" dialog, opened from Rust by `save_text_file` and `save_pdf_file` only.
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-window-state = "2"

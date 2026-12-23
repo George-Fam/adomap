@@ -26,7 +26,7 @@ import { today } from '../attention/snooze';
 import { pause } from '../overview/afterPaint';
 import type { MarkPlace } from '../overview/reading';
 import { closesOn } from '../settings/dialog';
-import { downloadFile } from '../shared/exportActions';
+import { CANCELLED, savePdf } from '../shared/exportActions';
 import { plural } from '../shared/format';
 import { notify } from '../shared/toast';
 import { parseOverlays } from '../sprint/pace/overlays';
@@ -46,6 +46,8 @@ export interface ReportRequest extends Pick<ReportInput, 'ctx' | 'team' | 'fetch
 
 // From here on, a hint on how to make the report shorter.
 const LONG = 500;
+
+const INPUT_MS = 100;
 
 const PAPERS: Record<Paper, string> = { A4: 'A4', LETTER: 'Letter' };
 
@@ -82,6 +84,7 @@ export function ReportDialog({ request, onClose }: { request: ReportRequest; onC
   const [paper, setPaper] = useState<Paper>('A4');
   const [bare, setBare] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   useEffect(() => {
     let dead = false;
     load(request).then(
@@ -97,8 +100,11 @@ export function ReportDialog({ request, onClose }: { request: ReportRequest; onC
   const missing = report?.missing;
   const listed = data?.items.rows.length ?? 0;
   const closed = useRef(false);
+  // Like `choosing`, but true at once and not only with the next drawing.
+  const fixed = useRef(false);
   // Also while the file is made: it is then not saved.
   const close = (): void => {
+    if (fixed.current) return;
     closed.current = true;
     onClose();
   };
@@ -120,10 +126,19 @@ export function ReportDialog({ request, onClose }: { request: ReportRequest; onC
       const name = exportFileName(ctx.projectName, 'report', new Date(), 'pdf');
       if (closed.current) return;
       const pdf = await makePdf(data, charts, paper);
+      // Making it keeps the page busy, and Escape or Cancel pressed meanwhile arrives only afterwards.
+      await new Promise((go) => setTimeout(go, INPUT_MS));
       if (closed.current) return;
-      downloadFile(name, pdf, 'application/pdf');
-      notify(`Exported ${name}.`);
-      close();
+      // From here the system's dialog decides: closing this one would not stop it from writing the file.
+      fixed.current = true;
+      setChoosing(true);
+      const { line, failed } = await savePdf(name, pdf);
+      fixed.current = false;
+      setChoosing(false);
+      notify(line, failed ? 'error' : 'success');
+      // Closed without a file, or no file could be written: the choices stay for another try.
+      if (failed || line === CANCELLED) setSaving(false);
+      else close();
     } catch (e) {
       if (closed.current) return;
       setError(errorText(e));
@@ -193,7 +208,9 @@ export function ReportDialog({ request, onClose }: { request: ReportRequest; onC
             <Button appearance="primary" disabled={!data} disabledFocusable={saving} onClick={() => void save()}>
               {saving ? 'Making the PDF…' : 'Save PDF'}
             </Button>
-            <Button onClick={close}>Cancel</Button>
+            <Button disabledFocusable={choosing} onClick={close}>
+              Cancel
+            </Button>
           </DialogActions>
         </DialogBody>
       </DialogSurface>
