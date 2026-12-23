@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Client } from '../api/client';
 import type { SettingsForm } from '../api/generated/SettingsForm';
+import type { Snapshot } from '../api/generated/Snapshot';
 import { DEFAULT_SETTINGS, EMPTY_OVERLAY } from '../domain/settings';
 import { createStore } from './store';
 
@@ -32,6 +33,18 @@ const snap = (over: Partial<AppSnapshot> = {}): AppSnapshot => ({
   warnings: [],
   ...over,
 });
+
+const data: Snapshot = {
+  items: [],
+  dependencies: [],
+  iterations: [],
+  warnings: [],
+  calendar: null,
+  teams: [],
+  outside_dependencies: [],
+  default_team: null,
+  forecast_teams: [],
+};
 
 const EMPTY_ENTRY = {
   id: '',
@@ -110,6 +123,42 @@ describe('store', () => {
     expect(await s.saveSettings(form)).toBe(true);
     expect(api.saveSettings).toHaveBeenCalledWith(form);
     expect(s.get().snapshot?.has_token).toBe(true);
+  });
+
+  it('drops a refresh answered after the sign-in changed, and shows the host state', async () => {
+    vi.mocked(api.getState)
+      .mockResolvedValueOnce(snap({ has_token: true, data }))
+      .mockResolvedValue(snap());
+    vi.mocked(api.clearToken).mockResolvedValue(snap());
+    const s = createStore(api);
+    await s.load();
+    let answer = (_: { data: typeof data; fetched_at: number }): void => {};
+    vi.mocked(api.refresh).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const refreshed = s.refresh();
+    expect(await s.clearToken()).toBe(true);
+    answer({ data, fetched_at: 42 });
+    expect(await refreshed).toBe(false);
+    expect(s.get().snapshot?.data).toBeNull();
+  });
+
+  it('takes the host state when a request completed the Entra sign-in or a sign-in change failed', async () => {
+    const settings = { ...DEFAULT_SETTINGS, connection: { ...DEFAULT_SETTINGS.connection, auth: 'entra' as const } };
+    vi.mocked(api.getState)
+      .mockResolvedValueOnce(snap({ settings, data }))
+      .mockResolvedValueOnce(snap({ settings, has_token: true }))
+      .mockResolvedValueOnce(snap({ settings, has_token: true, data }))
+      .mockResolvedValue(snap({ settings }));
+    vi.mocked(api.listTeams).mockResolvedValue([]);
+    const s = createStore(api);
+    await s.load();
+    await s.listTeams('a');
+    expect(s.get().snapshot).toMatchObject({ data: null, has_token: true });
+    expect(s.get().signIns).toBe(1);
+    await s.load();
+    vi.mocked(api.clearToken).mockRejectedValue({ code: 'storage', message: 'cache' });
+    expect(await s.clearToken()).toBe(false);
+    expect(s.get().snapshot?.data).toBeNull();
+    expect(s.get().error?.message).toBe('cache');
   });
 
   it('learnProject saves the GUID and process of a project typed in by name', async () => {

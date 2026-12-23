@@ -4,7 +4,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::domain::cache::Cache;
+use crate::domain::cache::{Cache, SIGN_IN_ID};
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::migrate;
 use crate::domain::profile::{new_profile_id, Profile};
@@ -119,9 +119,42 @@ fn id_file(sub: &str, id: &str) -> Option<String> {
     is_valid_id(id).then(|| format!("{sub}/{id}.json"))
 }
 
+// Extracts the project id from a cache file (`id_file`) or its temp file (`write_atomic`).
+fn cache_id(name: &str) -> Option<&str> {
+    let (id, rest) = name.split_once(".json")?;
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let temporary = || {
+        let (pid, seq) = rest
+            .strip_prefix('.')?
+            .strip_suffix(".tmp")?
+            .split_once('.')?;
+        Some(number(pid) && number(seq))
+    };
+    (is_valid_id(id) && (rest.is_empty() || temporary() == Some(true))).then_some(id)
+}
+
 impl FileStore {
     pub fn new(dir: PathBuf) -> Self {
         FileStore { dir }
+    }
+
+    // Also removes crash-leftover cache temp files, while skipping unrelated entries and the sign-in
+    // marker (including its temp files, which another process may be writing); deletes all before failing.
+    fn delete_caches(&self) -> std::io::Result<()> {
+        let mut result = Ok(());
+        for entry in fs::read_dir(self.dir.join(CACHES))? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let id = name.to_str().and_then(cache_id);
+            if id.is_none_or(|id| id == SIGN_IN_ID) || entry.file_type()?.is_dir() {
+                continue;
+            }
+            match fs::remove_file(entry.path()) {
+                Err(e) if e.kind() != ErrorKind::NotFound => result = Err(e),
+                _ => {}
+            }
+        }
+        result
     }
 
     fn write_json(&self, file: &str, bytes: &[u8]) -> Result<(), StoreError> {
@@ -363,14 +396,21 @@ impl ProfileStore for FileStore {
 
 impl CacheStore for FileStore {
     fn load(&self, project_id: &str) -> Option<Cache> {
-        self.read_json(&id_file(CACHES, project_id)?)
+        let cache: Cache = self.read_json(&id_file(CACHES, project_id)?)?;
+        let marker: Option<Cache> = self.read_json(&id_file(CACHES, SIGN_IN_ID)?);
+        (cache.sign_in == marker.map_or(0, |m| m.sign_in)).then_some(cache)
     }
 
     fn save(&self, project_id: &str, cache: &Cache) -> Result<(), AppError> {
         let file = id_file(CACHES, project_id)
             .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "Invalid project id."))?;
         let bytes = serde_json::to_vec(cache).map_err(|e| StoreError(e.to_string()))?;
-        Ok(self.write_json(&file, &bytes)?)
+        self.write_json(&file, &bytes)?;
+        if project_id == SIGN_IN_ID {
+            self.delete_caches()
+                .map_err(|e| StoreError(format!("Data directory unavailable: {e}")))?;
+        }
+        Ok(())
     }
 
     fn clear(&self, project_id: &str) {
@@ -410,6 +450,7 @@ mod tests {
             project: "p".into(),
             team: String::new(),
             lane_teams: Vec::new(),
+            sign_in: 0,
             fetched_at: 42,
             data: Snapshot::default(),
             history: Default::default(),
@@ -420,6 +461,46 @@ mod tests {
         assert!(CacheStore::load(&store, "p").is_none());
         assert!(CacheStore::save(&store, "../p", &c).is_err());
         assert!(store.migrate().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_new_marker_deletes_every_cache_and_hides_data_of_an_earlier_sign_in() {
+        let d = tempfile::tempdir().unwrap();
+        let store = FileStore::new(d.path().to_path_buf());
+        let stamped = |sign_in| Cache {
+            sign_in,
+            ..Cache::default()
+        };
+        CacheStore::save(&store, "p", &stamped(0)).unwrap();
+        let file = d.path().join("cache/p.json");
+        let raw = fs::read_to_string(&file).unwrap();
+        fs::write(&file, raw.replace("\"sign_in\":0,", "")).unwrap();
+        assert!(CacheStore::load(&store, "p").is_some(), "earlier version");
+        fs::write(d.path().join("cache/unknown.json.1.0.tmp"), &raw).unwrap();
+        let kept = [
+            "Notes.txt",
+            "a.json.bak",
+            "a.json.old.tmp",
+            "sign-in.json.1.0.tmp",
+        ];
+        for name in kept {
+            fs::write(d.path().join(CACHES).join(name), "x").unwrap();
+        }
+        fs::create_dir(d.path().join("cache/folder.json")).unwrap();
+        CacheStore::save(&store, SIGN_IN_ID, &stamped(7)).unwrap();
+        let mut left: Vec<String> = fs::read_dir(d.path().join(CACHES))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        let mut expected = kept.to_vec();
+        expected.extend(["folder.json", "sign-in.json"]);
+        expected.sort();
+        assert_eq!(left, expected);
+        for (sign_in, readable) in [(0, false), (6, false), (7, true)] {
+            CacheStore::save(&store, "p", &stamped(sign_in)).unwrap();
+            assert_eq!(CacheStore::load(&store, "p").is_some(), readable);
+        }
     }
 
     #[test]

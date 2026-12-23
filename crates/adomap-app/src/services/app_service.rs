@@ -1,10 +1,11 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use adomap_core::azure_devops::history::forget_shared_reads;
 use adomap_core::lock_unpoisoned;
 
-use crate::domain::cache::Cache;
+use crate::domain::cache::{Cache, SIGN_IN_ID};
 use crate::domain::dto::{
     AppSnapshot, ProfileSummary, ProjectInfo, Refreshed, SettingsForm, TeamInfo,
 };
@@ -33,6 +34,8 @@ pub struct AppService<S, A, K, F> {
     files: F,
     // Serializes keyring, settings and profile read-modify-write; never held across network requests.
     write_lock: Mutex<()>,
+    // Last sign-in marker observed by this process; a mismatch means another process changed the sign-in.
+    sign_in: AtomicU64,
     // Projects the server answered for without full GUID/process; avoids repeating lookups until settings change.
     failed_lookups: Mutex<HashSet<String>>,
     // Projects migrated from 0.3 whose process is still unknown; only these may adopt a processless collection default.
@@ -44,6 +47,10 @@ pub struct AppService<S, A, K, F> {
 }
 
 const PARKED_SCOPES: usize = 4;
+
+pub fn sign_in_marker<F: CacheStore>(files: &F) -> u64 {
+    CacheStore::load(files, SIGN_IN_ID).map_or(0, |c| c.sign_in)
+}
 
 fn history_scope(target: &Target, overlay: &ProjectOverlay, profile: &Profile) -> String {
     serde_json::to_string(&(
@@ -129,12 +136,14 @@ where
     F: SettingsStore + ProfileStore + CacheStore,
 {
     pub fn new(source: S, auth: A, secrets: K, files: F) -> Self {
+        let sign_in = AtomicU64::new(sign_in_marker(&files));
         AppService {
             source,
             auth,
             secrets,
             files,
             write_lock: Mutex::new(()),
+            sign_in,
             failed_lookups: Mutex::new(HashSet::new()),
             migrated: Mutex::new(HashSet::new()),
             field_lists: Mutex::new(HashMap::new()),
@@ -215,6 +224,69 @@ where
         SettingsStore::load(&self.files).ok_or_else(|| invalid("Settings are not configured yet."))
     }
 
+    // Captures settings and sign-in marker together before reading credentials so any later change is detected.
+    fn start(&self) -> Result<(Settings, u64), AppError> {
+        let _guard = self.lock_writes();
+        Ok((self.settings()?, self.current_sign_in()))
+    }
+
+    // Rejects data fetched under an older sign-in and holds write_lock until the caller stores its result.
+    fn same_sign_in(&self, sign_in: u64) -> Result<MutexGuard<'_, ()>, AppError> {
+        let guard = self.lock_writes();
+        if self.current_sign_in() == sign_in {
+            return Ok(guard);
+        }
+        forget_shared_reads();
+        Err(changed_during_request())
+    }
+
+    // Caller holds write_lock. Saving a new marker invalidates and deletes earlier cache files.
+    fn forget_account_data(&self) -> Result<(), AppError> {
+        // Timestamp + PID avoids cross-process collisions while staying below 2^53 for JS readers.
+        let unique = unix_now() * 1_000_000 + u64::from(std::process::id() % 1_000_000);
+        let last = sign_in_marker(&self.files);
+        let marker = Cache {
+            sign_in: unique.max(last.wrapping_add(1)),
+            ..Cache::default()
+        };
+        let saved = CacheStore::save(&self.files, SIGN_IN_ID, &marker);
+        self.current_sign_in();
+        self.forget_memory();
+        saved
+    }
+
+    fn forget_memory(&self) {
+        forget_shared_reads();
+        self.parked_history().clear();
+        self.failed_lookups().clear();
+        self.field_lists().clear();
+    }
+
+    fn current_sign_in(&self) -> u64 {
+        let now = sign_in_marker(&self.files);
+        if self.sign_in.swap(now, Ordering::SeqCst) != now {
+            self.forget_memory();
+        }
+        now
+    }
+
+    // Clears cached data before storing the token (so a failure never pairs the new credential with old data)
+    // and again after (to invalidate any concurrent read another process started with the old credential).
+    pub fn store_token(&self, connection: &Connection, token: &Secret) -> Result<(), AppError> {
+        let _guard = self.lock_writes();
+        self.store_token_locked(connection, token)
+    }
+
+    fn store_token_locked(&self, connection: &Connection, token: &Secret) -> Result<(), AppError> {
+        let key = match connection.auth {
+            AuthKind::Entra => connection.entra_token_key(),
+            _ => connection.token_key(),
+        };
+        self.forget_account_data()?;
+        self.secrets.set(&key, token.expose())?;
+        self.forget_account_data()
+    }
+
     fn has_token(&self, settings: &Settings) -> bool {
         let found = |key: &str| matches!(self.secrets.get(key), Ok(Some(_)));
         if settings.connection.auth == AuthKind::Entra {
@@ -259,13 +331,18 @@ where
         Ok(token)
     }
 
-    async fn authenticator(&self, settings: &Settings) -> Result<AuthHandle<'_, K>, AppError> {
-        self.authenticator_with(settings, false).await
+    async fn authenticator(
+        &self,
+        settings: &Settings,
+        sign_in: u64,
+    ) -> Result<AuthHandle<'_, K>, AppError> {
+        self.authenticator_with(settings, sign_in, false).await
     }
 
     async fn authenticator_with(
         &self,
         settings: &Settings,
+        sign_in: u64,
         code_sign_in: bool,
     ) -> Result<AuthHandle<'_, K>, AppError> {
         let connection = &settings.connection;
@@ -274,27 +351,35 @@ where
                 AppError::new(ErrorCode::NoToken, "No access token saved for this server.")
             })?),
             AuthKind::Windows => None,
-            AuthKind::Entra => return self.entra_authenticator(connection, code_sign_in).await,
+            AuthKind::Entra => {
+                return self
+                    .entra_authenticator(settings, sign_in, code_sign_in)
+                    .await
+            }
         };
         Ok(AuthHandle {
             auth: self.auth.authenticator(connection, token)?,
+            sign_in,
             keep: None,
         })
     }
 
     async fn entra_authenticator(
         &self,
-        connection: &Connection,
+        settings: &Settings,
+        mut sign_in: u64,
         code_sign_in: bool,
     ) -> Result<AuthHandle<'_, K>, AppError> {
+        let connection = &settings.connection;
         let key = connection.entra_token_key();
         let stored = self.secrets.get(&key)?;
         let refresh_token = match stored {
             Some(token) => token,
             None => {
                 let token = self.auth.sign_in(connection, code_sign_in).await?;
-                let _guard = self.lock_writes();
-                self.secrets.set(&key, token.expose())?;
+                let _guard = self.same_sign_in(sign_in)?;
+                self.store_token_locked(connection, &token)?;
+                sign_in = self.current_sign_in();
                 token
             }
         };
@@ -307,6 +392,7 @@ where
                 inner,
                 refused: refused.clone(),
             }),
+            sign_in,
             keep: Some(Keep {
                 secrets: &self.secrets,
                 write_lock: &self.write_lock,
@@ -363,7 +449,7 @@ where
     async fn learn_active(
         &self,
         settings: Settings,
-        auth: &dyn Authenticator,
+        auth: &AuthHandle<'_, K>,
         explicit: bool,
     ) -> Settings {
         let Some(project) = settings.active() else {
@@ -381,7 +467,7 @@ where
         let query = if by_name { &project.name } else { &old_id };
         let reply = self
             .source
-            .project_info(&settings.connection, query, auth)
+            .project_info(&settings.connection, query, auth.as_ref())
             .await;
         let answered = match &reply {
             Ok(_) => true,
@@ -392,7 +478,9 @@ where
             .filter(|info| !by_name || same_project_name(&info.name, &project.name));
         // Applied to the settings as saved now: reading the token, or the page, may have
         // changed them during the request.
-        let _guard = self.lock_writes();
+        let Ok(_guard) = self.same_sign_in(auth.sign_in) else {
+            return settings;
+        };
         let Some(mut fresh) = SettingsStore::load(&self.files) else {
             return settings;
         };
@@ -462,7 +550,7 @@ where
     }
 
     pub async fn refresh_with(&self, code_sign_in: bool) -> Result<Refreshed, AppError> {
-        let settings = self.settings()?;
+        let (settings, sign_in) = self.start()?;
         let profiles = ProfileStore::list(&self.files);
         let no_profile = || {
             AppError::new(
@@ -471,23 +559,26 @@ where
             )
         };
         active(&settings)?;
-        let auth = self.authenticator_with(&settings, code_sign_in).await?;
+        let auth = self
+            .authenticator_with(&settings, sign_in, code_sign_in)
+            .await?;
         resolve(&settings, active(&settings)?, &profiles).ok_or_else(no_profile)?;
         let made_for = settings.connection.clone();
-        let settings = self.learn_active(settings, auth.as_ref(), false).await;
+        let settings = self.learn_active(settings, &auth, false).await;
         same_connection(&made_for, &settings)?;
         let project = active(&settings)?;
         let (profile, _) = resolve(&settings, project, &profiles).ok_or_else(no_profile)?;
         let target = settings.target(project);
         let scope = history_scope(&target, &project.overlay, &profile);
         let (profile, notice) = self
-            .fill_profile(&settings, project, &target, profile, auth.as_ref())
+            .fill_profile(&settings, project, &target, profile, &auth)
             .await;
         let data = self
             .source
             .fetch_all(&target, &profile, &project.overlay, auth.as_ref())
             .await?;
         let fetched_at = unix_now();
+        let _guard = self.same_sign_in(auth.sign_in)?;
         // Past snapshots stay valid across refreshes of the same target, and come back with
         // the scope a settings save dropped (a team switched back).
         let history = CacheStore::load(&self.files, &project.id)
@@ -504,6 +595,7 @@ where
                 project: project.name.clone(),
                 team: target.team.clone(),
                 lane_teams: target.lane_teams.clone(),
+                sign_in: auth.sign_in,
                 fetched_at,
                 data: data.clone(),
                 history,
@@ -523,7 +615,7 @@ where
         project: &ProjectEntry,
         target: &Target,
         profile: Profile,
-        auth: &dyn Authenticator,
+        auth: &AuthHandle<'_, K>,
     ) -> (Profile, Option<String>) {
         let presets = adomap_core::presets::builtin();
         if profile.id.is_empty() || !needs_new_fields(&profile, &presets) {
@@ -537,8 +629,11 @@ where
         let known = self.field_lists().get(&key).cloned();
         let names = match known {
             Some(names) => names,
-            None => match self.source.field_names(target, auth).await {
+            None => match self.source.field_names(target, auth.as_ref()).await {
                 Ok(names) => {
+                    let Ok(_guard) = self.same_sign_in(auth.sign_in) else {
+                        return (profile, None);
+                    };
                     self.field_lists().insert(key, names.clone());
                     names
                 }
@@ -558,20 +653,20 @@ where
     }
 
     pub async fn learn_project(&self) -> Result<AppSnapshot, AppError> {
-        let settings = self.settings()?;
+        let (settings, sign_in) = self.start()?;
         if active(&settings).is_ok_and(needs_learning) {
-            let auth = self.authenticator(&settings).await?;
-            self.learn_active(settings, auth.as_ref(), true).await;
+            let auth = self.authenticator(&settings, sign_in).await?;
+            self.learn_active(settings, &auth, true).await;
         }
         Ok(self.load_state())
     }
 
     pub async fn detect_profile(&self) -> Result<Detection, AppError> {
-        let settings = self.settings()?;
+        let (settings, sign_in) = self.start()?;
         active(&settings)?;
-        let auth = self.authenticator(&settings).await?;
+        let auth = self.authenticator(&settings, sign_in).await?;
         let made_for = settings.connection.clone();
-        let settings = self.learn_active(settings, auth.as_ref(), true).await;
+        let settings = self.learn_active(settings, &auth, true).await;
         same_connection(&made_for, &settings)?;
         let target = settings.target(active(&settings)?);
         let presets = adomap_core::presets::builtin();
@@ -674,16 +769,16 @@ where
     }
 
     pub async fn list_projects(&self) -> Result<Vec<ProjectInfo>, AppError> {
-        let settings = self.settings()?;
-        let auth = self.authenticator(&settings).await?;
+        let (settings, sign_in) = self.start()?;
+        let auth = self.authenticator(&settings, sign_in).await?;
         self.source
             .list_projects(&settings.connection, auth.as_ref())
             .await
     }
 
     pub async fn list_teams(&self, project_id: &str) -> Result<Vec<TeamInfo>, AppError> {
-        let settings = self.settings()?;
-        let auth = self.authenticator(&settings).await?;
+        let (settings, sign_in) = self.start()?;
+        let auth = self.authenticator(&settings, sign_in).await?;
         self.source
             .list_teams(&settings.connection, project_id, auth.as_ref())
             .await
@@ -708,6 +803,13 @@ where
                 .and_then(|o| o.legacy_keyring_account.clone());
             // A blank token (empty or only whitespace) keeps the stored one.
             let token = form.token.trim();
+            let auth_changed = old
+                .as_ref()
+                .is_none_or(|o| o.connection.auth != settings.connection.auth);
+            let signing_in = auth_changed || !token.is_empty();
+            if signing_in {
+                self.forget_account_data()?;
+            }
             if !token.is_empty() {
                 self.secrets.set(&settings.connection.token_key(), token)?;
                 if let Some(legacy) = &settings.legacy_keyring_account {
@@ -758,6 +860,9 @@ where
                     CacheStore::clear(&self.files, &p.id);
                 }
             }
+            if signing_in {
+                self.forget_account_data()?;
+            }
         }
         Ok(self.load_state())
     }
@@ -775,27 +880,43 @@ where
             ));
         }
         let token = self.auth.browser_sign_in(connection, open).await?;
-        {
-            let _guard = self.lock_writes();
-            self.secrets
-                .set(&connection.entra_token_key(), token.expose())?;
-        }
+        self.store_token(connection, &token)?;
         Ok(self.load_state())
     }
 
     pub fn clear_token(&self) -> Result<AppSnapshot, AppError> {
         if let Some(s) = SettingsStore::load(&self.files) {
-            let _guard = self.lock_writes();
-            self.secrets.delete(&s.connection.token_key())?;
-            self.secrets.delete(&s.connection.entra_token_key())?;
-            // The access token held in memory goes too: no request uses it after this.
-            self.auth.sign_out(&s.connection);
-            if let Some(legacy) = &s.legacy_keyring_account {
-                self.secrets.delete(legacy)?;
-                self.forget_legacy_key(legacy)?;
-            }
+            self.forget_token(&s.connection)?;
         }
         Ok(self.load_state())
+    }
+
+    pub fn forget_token(&self, connection: &Connection) -> Result<bool, AppError> {
+        let _guard = self.lock_writes();
+        let saved = SettingsStore::load(&self.files);
+        let legacy = saved
+            .as_ref()
+            .filter(|s| s.connection.token_key() == connection.token_key())
+            .and_then(|s| s.legacy_keyring_account.clone());
+        // The access token held in memory goes too: no request uses it after this.
+        self.auth.sign_out(connection);
+        let delete = || {
+            let mut found = false;
+            let keys = [connection.token_key(), connection.entra_token_key()];
+            for key in keys.iter().chain(&legacy) {
+                found |= matches!(self.secrets.get(key), Ok(Some(_)));
+                self.secrets.delete(key)?;
+            }
+            if let Some(legacy) = &legacy {
+                self.forget_legacy_key(legacy)?;
+            }
+            Ok(found)
+        };
+        let deleted = delete();
+        // Delete the token first so a cache error cannot leave it behind, and still clear cached
+        // data if deletion fails; propagate either error.
+        self.forget_account_data()?;
+        deleted
     }
 
     // Built from settings only, never from server-supplied text.
@@ -805,7 +926,7 @@ where
     }
     pub async fn history(&self, request: HistoryRequest) -> Result<HistoryResult, AppError> {
         let planned = plan(&request, unix_now())?;
-        let settings = self.settings()?;
+        let (settings, sign_in) = self.start()?;
         let project = active(&settings)?;
         let profiles = ProfileStore::list(&self.files);
         let (profile, _) = resolve(&settings, project, &profiles).ok_or_else(|| {
@@ -814,13 +935,13 @@ where
                 "No process profile yet: detect it or load a preset.",
             )
         })?;
-        let target = settings.target(project);
+        let mut target = settings.target(project);
         let iteration = request.iteration.clone();
-        let cached = CacheStore::load(&self.files, &project.id)
+        let mut cached = CacheStore::load(&self.files, &project.id)
             .filter(|c| c.is_for(&target))
             .map(|c| c.history)
             .unwrap_or_default();
-        let missing: Vec<String> = planned
+        let mut missing: Vec<String> = planned
             .instants
             .iter()
             .filter(|i| cached.get(iteration.as_deref(), i).is_none())
@@ -828,15 +949,23 @@ where
             .collect();
         let mut fetched = HistoryResult::default();
         if !missing.is_empty() {
-            let auth = self.authenticator(&settings).await?;
+            let auth = self.authenticator(&settings, sign_in).await?;
+            // A pending Entra sign-in may have completed for a different account, invalidating the cache read above.
+            if auth.sign_in != sign_in {
+                cached = HistoryCache::default();
+                missing.clone_from(&planned.instants);
+            }
+            target.sign_in = auth.sign_in;
             let ask = HistoryRequest {
                 instants: missing,
                 iteration: iteration.clone(),
             };
-            fetched = self
+            let answer = self
                 .source
                 .fetch_history(&target, &profile, &project.overlay, &ask, auth.as_ref())
-                .await?;
+                .await;
+            let _guard = self.same_sign_in(auth.sign_in)?;
+            fetched = answer?;
             // Read again: a refresh may have rewritten the cache during the fetch.
             let current = CacheStore::load(&self.files, &project.id).filter(|c| c.is_for(&target));
             let past = fetched.snapshots.iter().filter(|s| s.past);
@@ -868,6 +997,7 @@ where
 
 struct AuthHandle<'s, K: SecretStore> {
     auth: Box<dyn Authenticator>,
+    sign_in: u64,
     keep: Option<Keep<'s, K>>,
 }
 
@@ -915,11 +1045,15 @@ fn same_connection(made_for: &Connection, settings: &Settings) -> Result<(), App
     if settings.connection == *made_for {
         Ok(())
     } else {
-        Err(AppError::new(
-            ErrorCode::InvalidInput,
-            "The connection settings changed during the request. Try again.",
-        ))
+        Err(changed_during_request())
     }
+}
+
+fn changed_during_request() -> AppError {
+    AppError::new(
+        ErrorCode::InvalidInput,
+        "The connection settings changed during the request. Try again.",
+    )
 }
 
 struct Watched {
@@ -972,6 +1106,15 @@ mod tests {
         field_reads: std::sync::atomic::AtomicUsize,
         no_activated: std::sync::atomic::AtomicBool,
         edit_on_lookup: Mutex<Option<(Settings, Meanwhile)>>,
+        slow: AtomicBool,
+        asked: Mutex<usize>,
+    }
+    impl FakeSource {
+        async fn pause(&self) {
+            if self.slow.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        }
     }
     impl AzureDevOpsClient for FakeSource {
         async fn fetch_all(
@@ -981,6 +1124,7 @@ mod tests {
             _: &ProjectOverlay,
             _: &dyn Authenticator,
         ) -> Result<Snapshot, AppError> {
+            self.pause().await;
             Ok(Snapshot::default())
         }
         async fn fetch_history(
@@ -988,10 +1132,15 @@ mod tests {
             _: &Target,
             _: &Profile,
             _: &ProjectOverlay,
-            _: &HistoryRequest,
+            request: &HistoryRequest,
             _: &dyn Authenticator,
         ) -> Result<HistoryResult, AppError> {
-            unreachable!()
+            self.pause().await;
+            *self.asked.lock().unwrap() = request.instants.len();
+            Ok(HistoryResult {
+                snapshots: request.instants.iter().map(|i| day(i)).collect(),
+                ..HistoryResult::default()
+            })
         }
         async fn detect(
             &self,
@@ -1112,6 +1261,8 @@ mod tests {
         profiles: RefCell<BTreeMap<String, Profile>>,
         cache: RefCell<HashMap<String, Cache>>,
         meanwhile: Meanwhile,
+        keyring_down: std::cell::Cell<bool>,
+        cache_stuck: std::cell::Cell<bool>,
     }
     struct Fake<'a>(&'a Mem);
     impl SecretStore for Fake<'_> {
@@ -1119,6 +1270,9 @@ mod tests {
             Ok(self.0.secrets.borrow().get(s).map(Secret::new))
         }
         fn set(&self, s: &str, t: &str) -> Result<(), AppError> {
+            if self.0.keyring_down.get() {
+                return Err(AppError::new(ErrorCode::Storage, "keyring"));
+            }
             self.0.secrets.borrow_mut().insert(s.into(), t.into());
             Ok(())
         }
@@ -1157,14 +1311,25 @@ mod tests {
     }
     impl CacheStore for Fake<'_> {
         fn load(&self, id: &str) -> Option<Cache> {
-            self.0.cache.borrow().get(id).cloned()
+            let cache = self.0.cache.borrow();
+            let marker = cache.get(SIGN_IN_ID).map_or(0, |c| c.sign_in);
+            cache.get(id).filter(|c| c.sign_in == marker).cloned()
         }
         fn save(&self, id: &str, c: &Cache) -> Result<(), AppError> {
-            self.0.cache.borrow_mut().insert(id.into(), c.clone());
+            if self.0.cache_stuck.get() {
+                return Err(AppError::new(ErrorCode::Storage, "cache"));
+            }
+            let mut cache = self.0.cache.borrow_mut();
+            if id == SIGN_IN_ID {
+                cache.clear();
+            }
+            cache.insert(id.into(), c.clone());
             Ok(())
         }
         fn clear(&self, id: &str) {
-            self.0.cache.borrow_mut().remove(id);
+            if !self.0.cache_stuck.get() {
+                self.0.cache.borrow_mut().remove(id);
+            }
         }
     }
 
@@ -1790,6 +1955,134 @@ mod tests {
         );
     }
 
+    const DAY: &str = "2026-01-05T00:00:00Z";
+
+    fn day(instant: &str) -> crate::domain::history::HistorySnapshot {
+        serde_json::from_value(serde_json::json!({
+            "instant": instant, "past": true, "items": [], "predecessors": [], "dependencies": [],
+        }))
+        .unwrap()
+    }
+
+    fn one_day() -> HistoryRequest {
+        HistoryRequest {
+            instants: vec![DAY.into()],
+            iteration: None,
+        }
+    }
+
+    async fn with_data(mem: &Mem) -> TestApp<'_> {
+        let app = app(mem);
+        app.save_settings(three_projects()).unwrap();
+        app.save_profile(profile(), None, None).unwrap();
+        app.refresh().await.unwrap();
+        app.history(one_day()).await.unwrap();
+        let mut cache = mem.cache.borrow_mut();
+        assert_eq!(cache["a"].history.entries.len(), 1);
+        let other = Cache {
+            project: "b".into(),
+            ..cache["a"].clone()
+        };
+        cache.insert("b".into(), other);
+        drop(cache);
+        app.park_history("scope".into(), mem.cache.borrow()["a"].history.clone());
+        app.failed_lookups().insert("lookup".into());
+        app
+    }
+
+    fn unchanged_form(app: &TestApp<'_>, token: &str) -> SettingsForm {
+        SettingsForm {
+            settings: app.load_state().settings.unwrap(),
+            token: token.into(),
+        }
+    }
+
+    fn cached(mem: &Mem) -> usize {
+        let cache = mem.cache.borrow();
+        cache.keys().filter(|id| *id != SIGN_IN_ID).count()
+    }
+
+    fn holds_nothing(app: &TestApp<'_>, mem: &Mem) -> bool {
+        cached(mem) == 0 && app.parked_history().is_empty() && app.failed_lookups().is_empty()
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_change_clears_every_project_and_other_saves_clear_nothing() {
+        type Change = fn(&TestApp<'_>) -> AppSnapshot;
+        let changes: [Change; 3] = [
+            |app| app.save_settings(unchanged_form(app, "secret")).unwrap(),
+            |app| app.clear_token().unwrap(),
+            |app| {
+                let mut form = unchanged_form(app, "");
+                form.settings.connection.auth = AuthKind::Windows;
+                app.save_settings(form).unwrap()
+            },
+        ];
+        for change in changes {
+            let mem = Mem::default();
+            let app = with_data(&mem).await;
+            let mut form = unchanged_form(&app, " ");
+            form.settings.theme = Theme::Dark;
+            assert!(app.save_settings(form).unwrap().data.is_some());
+            assert_eq!(cached(&mem), 2);
+            assert_eq!(app.parked_history().len(), 1);
+            app.failed_lookups().insert("lookup".into());
+            assert!(change(&app).data.is_none());
+            assert!(holds_nothing(&app, &mem));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_in_progress_when_the_sign_in_changes_is_not_kept() {
+        for history in [false, true] {
+            let mem = Mem::default();
+            let app = with_data(&mem).await;
+            mem.cache
+                .borrow_mut()
+                .get_mut("a")
+                .unwrap()
+                .history
+                .entries
+                .clear();
+            app.source.slow.store(true, Ordering::SeqCst);
+            let read = async {
+                if history {
+                    app.history(one_day()).await.map(|_| ())
+                } else {
+                    app.refresh().await.map(|_| ())
+                }
+            };
+            let change = async { app.save_settings(unchanged_form(&app, "secret")).unwrap() };
+            let (read, snap) = tokio::join!(read, change);
+            assert!(read.unwrap_err().message.contains("changed during"));
+            assert!(snap.data.is_none());
+            assert!(holds_nothing(&app, &mem));
+            app.refresh().await.unwrap();
+            assert!(app.load_state().data.is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_sign_in_change_never_leaves_the_new_token_with_the_old_data() {
+        let mem = Mem::default();
+        let app = with_data(&mem).await;
+        let stored = || mem.secrets.borrow().values().cloned().collect::<Vec<_>>();
+        mem.cache_stuck.set(true);
+        let form = unchanged_form(&app, "secret-2");
+        assert_eq!(
+            app.save_settings(form.clone()).unwrap_err().message,
+            "cache"
+        );
+        assert_eq!(stored(), ["secret"]);
+        assert_eq!(app.clear_token().unwrap_err().message, "cache");
+        assert!(stored().is_empty());
+        assert!(app.save_settings(form.clone()).is_err() && stored().is_empty());
+        mem.cache_stuck.set(false);
+        mem.keyring_down.set(true);
+        assert_eq!(app.save_settings(form).unwrap_err().message, "keyring");
+        assert!(stored().is_empty() && holds_nothing(&app, &mem));
+    }
+
     #[derive(Default)]
     struct EntraFake {
         sign_ins: Mutex<usize>,
@@ -1850,6 +2143,12 @@ mod tests {
                 Ok(Secret::new("synthetic-refresh-1"))
             }
         }
+        async fn browser_sign_in<O>(&self, _: &Connection, _: O) -> Result<Secret, AppError>
+        where
+            O: FnOnce(&str) -> Result<(), AppError> + Send,
+        {
+            Ok(Secret::new("synthetic-refresh-4"))
+        }
     }
 
     #[tokio::test]
@@ -1877,7 +2176,42 @@ mod tests {
         assert_eq!(err.code, ErrorCode::NoToken);
         assert!(err.message.contains("ABCD1234"));
         assert!(mem.secrets.borrow().is_empty());
+        let id = app.load_state().settings.unwrap().active_project.unwrap();
+        let old = Cache::default();
+        CacheStore::save(&Fake(&mem), &id, &old).unwrap();
+        let mut target = app.settings().unwrap();
+        target.active_project = Some(id.clone());
+        let target = target.target(target.active().unwrap());
+        let mut history = HistoryCache::default();
+        history.insert(None, day(DAY));
+        let old = Cache {
+            server_url: target.connection.server_url.clone(),
+            collection: target.connection.collection.clone(),
+            project: target.project.clone(),
+            history,
+            sign_in: sign_in_marker(&Fake(&mem)),
+            ..old
+        };
+        CacheStore::save(&Fake(&mem), &id, &old).unwrap();
+        let request = HistoryRequest {
+            instants: vec![DAY.into(), "2026-01-06T00:00:00Z".into()],
+            iteration: None,
+        };
+        app.history(request).await.unwrap();
+        assert_eq!(
+            *app.source.asked.lock().unwrap(),
+            2,
+            "no earlier day is reused"
+        );
+        assert_eq!(cached(&mem), 0);
+        CacheStore::save(&Fake(&mem), &id, &old).unwrap();
         app.list_projects().await.unwrap();
+        assert_eq!(cached(&mem), 1, "a silent renewal clears nothing");
+        app.entra_browser_sign_in(|_| Ok(())).await.unwrap();
+        assert_eq!(cached(&mem), 0);
+        app.auth.seen.lock().unwrap().truncate(1);
+        app.list_projects().await.unwrap();
+        app.auth.seen.lock().unwrap().truncate(1);
         assert_eq!(*app.auth.seen.lock().unwrap(), ["synthetic-refresh-1"]);
         assert_eq!(
             mem.secrets.borrow().get(&key).map(String::as_str),
@@ -1965,13 +2299,13 @@ mod tests {
         mem.secrets
             .borrow_mut()
             .insert(key.clone(), "synthetic-refresh-0".into());
-        let handle = app.authenticator(&settings).await.unwrap();
+        let handle = app.authenticator(&settings, 0).await.unwrap();
         let refused = Secret::new("Bearer synthetic-access-old");
         handle.renew(Some(&refused)).await.unwrap();
         handle.renew(None).await.unwrap();
         drop(handle);
         assert_eq!(stored(&mem).as_deref(), Some("synthetic-refresh-r3"));
-        let handle = app.authenticator(&settings).await.unwrap();
+        let handle = app.authenticator(&settings, 0).await.unwrap();
         app.auth.refuse.store(true, Ordering::SeqCst);
         let err = handle.renew(Some(&refused)).await.unwrap_err();
         assert_eq!(err.code, ErrorCode::NoToken);
@@ -1981,7 +2315,7 @@ mod tests {
         mem.secrets
             .borrow_mut()
             .insert(key.clone(), "synthetic-refresh-0".into());
-        let handle = app.authenticator(&settings).await.unwrap();
+        let handle = app.authenticator(&settings, 0).await.unwrap();
         app.clear_token().unwrap();
         handle.renew(None).await.unwrap();
         drop(handle);

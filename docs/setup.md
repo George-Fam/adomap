@@ -23,6 +23,8 @@ After you connect, adomap opens **Profile** so you can set up the process profil
 
 ## Sign in
 
+Saving a new token (including a renewed token for the same account), forgetting it, changing the sign-in type, or signing in with Entra ID clears the saved work item data, so the next load is fresh.
+
 ### Personal access token (Server and Services)
 
 Create a personal access token (PAT) in your Azure DevOps user settings. adomap never needs write scopes.
