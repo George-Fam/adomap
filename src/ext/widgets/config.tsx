@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { TeamInfo } from '../../api/generated/TeamInfo';
 import { createExtClient } from '../extClient';
-import { failureText, start, CONFIG_CONTRIBUTION, type WidgetBootOptions } from './boot';
+import { BURNDOWN_CONFIG_CONTRIBUTION, CONFIG_CONTRIBUTION, failureText, start, type WidgetBootOptions } from './boot';
 import {
   CONFIGURATION_EVENT,
   eventArgs,
@@ -14,7 +14,7 @@ import {
   type WidgetSettings,
 } from './contracts';
 import { ConfigForm } from './configForm';
-import { parseConfig, serializeConfig, type WidgetConfig } from './settings';
+import { parseConfig, serializeConfig, type WidgetConfig, type WidgetKind } from './settings';
 
 function teamNames(teams: TeamInfo[], saved: string): string[] {
   const names = teams.map((t) => t.name).sort((a, b) => a.localeCompare(b));
@@ -22,7 +22,8 @@ function teamNames(teams: TeamInfo[], saved: string): string[] {
   return names;
 }
 
-export function bootWidgetConfig(opts: WidgetBootOptions): IWidgetConfiguration {
+export function bootWidgetConfig(opts: WidgetBootOptions, kind: WidgetKind | null): IWidgetConfiguration {
+  const burndown = kind === 'burndown';
   const { sdk, root } = opts;
   let config: WidgetConfig = parseConfig(null);
   let context: IWidgetConfigurationContext | null = null;
@@ -73,7 +74,12 @@ export function bootWidgetConfig(opts: WidgetBootOptions): IWidgetConfiguration 
           dashboardTeam={dashboardTeam}
           failure={failure}
           onChange={(team) => {
-            config = { team: team.trim() };
+            config = { ...config, team: team.trim() };
+            notify();
+          }}
+          unit={burndown ? (config.unit ?? 'points') : null}
+          onUnit={(unit) => {
+            config = { ...config, unit };
             notify();
           }}
           onShown={() => sdk.resize?.()}
@@ -92,7 +98,7 @@ export function bootWidgetConfig(opts: WidgetBootOptions): IWidgetConfiguration 
     },
     onSave: () => saveValid(serializeConfig(config)),
   };
-  const started = start(opts, CONFIG_CONTRIBUTION, configuration);
+  const started = start(opts, burndown ? BURNDOWN_CONFIG_CONTRIBUTION : CONFIG_CONTRIBUTION, configuration);
   started.catch(() => undefined);
   return configuration;
 }

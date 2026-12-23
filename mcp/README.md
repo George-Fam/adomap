@@ -34,7 +34,7 @@ Every tool accepts optional `project`, `refresh`, `card_level`, and `group_level
 | `get_attention` | Attention rule hits (stale, carry-over, missing estimate, and others) |
 | `get_dependency_chain` | Upstream, downstream, and parent lineage of an `id` |
 | `get_sprint_review` | Committed versus done per sprint, by group, and velocity |
-| `get_sprint_burndown` | Daily open points by status against the ideal line, usual sprint band, scope changes, and daily flow |
+| `get_sprint_burndown` | Daily open points (or items) by status against the ideal line, usual sprint band, scope changes, and daily flow |
 | `get_cumulative_flow` | Daily points by state category, total, work in progress, and trend |
 | `get_velocity` | Points or items done per finished sprint, running sprint, and average of the last 3 |
 | `get_forecast` | Backlog or item burndown and 50% / 85% likely completion sprints and dates (per team in whole-project scope) |

@@ -4,7 +4,7 @@ import type { HistoryResult } from '../../api/generated/HistoryResult';
 import type { Summary } from '../../domain/sprintReview';
 import { plural } from '../../views/shared/format';
 import { heldUp, sprintSummary, type HeldUp, type WidgetView } from './model';
-import type { WidgetKind } from './settings';
+import type { WidgetConfig, WidgetKind } from './settings';
 
 export const SETUP_TEXT = 'Set up adomap first: open Boards → adomap.';
 
@@ -49,12 +49,17 @@ export interface RenderDeps {
 export type WidgetBody =
   | { kind: 'message'; text: string; tone: 'info' | 'error' }
   | { kind: 'summary'; view: WidgetView; sprint: number; summary: Summary }
-  | { kind: 'burndown'; view: WidgetView; sprint: number; deps: RenderDeps }
+  | { kind: 'burndown'; view: WidgetView; sprint: number; unit: WidgetConfig['unit']; deps: RenderDeps }
   | { kind: 'heldup'; view: WidgetView; held: HeldUp; deps: RenderDeps };
 
 export const message = (text: string, tone: 'info' | 'error' = 'info'): WidgetBody => ({ kind: 'message', text, tone });
 
-export function widgetBody(kind: WidgetKind, view: WidgetView, deps: RenderDeps): WidgetBody {
+export function widgetBody(
+  kind: WidgetKind,
+  view: WidgetView,
+  deps: RenderDeps,
+  unit?: WidgetConfig['unit'],
+): WidgetBody {
   if (kind === 'heldup') {
     const held = heldUp(view.ctx);
     if (!held.hasBlocked && !held.hasDeps) {
@@ -65,7 +70,7 @@ export function widgetBody(kind: WidgetKind, view: WidgetView, deps: RenderDeps)
   const cur = sprintSummary(view);
   if (!cur) return message('No sprints for this team.');
   if (kind === 'summary') return { kind, view, sprint: cur.sprint, summary: cur.summary };
-  return { kind, view, sprint: cur.sprint, deps };
+  return { kind, view, sprint: cur.sprint, unit, deps };
 }
 
 // Below this height the chart clips rather than squashing.

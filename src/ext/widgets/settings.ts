@@ -1,4 +1,5 @@
 // Stored per widget in dashboard customSettings.data, never in extension data (widgets do not write).
+import { parseUnit, type BurndownUnit } from '../../domain/pace/unit';
 import type { CustomSettings } from './contracts';
 
 // Must match the adomap-widget-<kind> contribution id suffixes in vss-extension.json.
@@ -8,6 +9,7 @@ export const WIDGET_KINDS: readonly WidgetKind[] = ['burndown', 'summary', 'held
 
 export interface WidgetConfig {
   team: string;
+  unit?: BurndownUnit;
 }
 
 export const DEFAULT_CONFIG: WidgetConfig = { team: '' };
@@ -29,12 +31,13 @@ export function parseConfig(custom: CustomSettings | null | undefined): WidgetCo
   } catch {
     return { ...DEFAULT_CONFIG };
   }
-  const team = (v as { team?: unknown } | null)?.team;
-  return { team: typeof team === 'string' ? team.trim().slice(0, MAX_TEAM) : '' };
+  const { team, unit } = (v ?? {}) as { team?: unknown; unit?: unknown };
+  return { team: typeof team === 'string' ? team.trim().slice(0, MAX_TEAM) : '', unit: parseUnit(unit) };
 }
 
 export function serializeConfig(config: WidgetConfig): CustomSettings {
-  return { data: JSON.stringify({ team: config.team.trim().slice(0, MAX_TEAM) }), version: { ...VERSION } };
+  const { team, unit } = config;
+  return { data: JSON.stringify({ team: team.trim().slice(0, MAX_TEAM), unit }), version: { ...VERSION } };
 }
 
 export function resolveTeam(config: WidgetConfig, dashboardTeam: () => string | null | undefined): string {
