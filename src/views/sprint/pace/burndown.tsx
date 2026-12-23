@@ -84,7 +84,7 @@ interface Ready {
 
 function precheck(ctx: PaceContext): { note: string } | Ready {
   const input = pointsInput(ctx);
-  const needsPoints = ctx.headless !== undefined && ctx.headless.unit !== 'count';
+  const needsPoints = ctx.headless !== undefined && (ctx.headless.unit ?? paceUnit(ctx)) === 'points';
   const plan = burndownPlan(input, needsPoints ? 'points' : 'count');
   if ('note' in plan) return plan;
   const at = pointsLevel(ctx.view.profile, ctx.view.model, ctx.view.byId.values());
@@ -150,7 +150,7 @@ function Live({ ctx, pre }: { ctx: PaceContext; pre: Ready }) {
 function useUnit(ctx: PaceContext, pre: Ready): [BurndownUnit, (unit: BurndownUnit) => void] {
   const redraw = useRedraw();
   const own = paceUnit(ctx);
-  const unit = !pre.hasPoints ? 'count' : ctx.headless ? (ctx.headless.unit ?? 'points') : (ctx.prefs?.unit ?? own);
+  const unit = !pre.hasPoints ? 'count' : ((ctx.headless ? ctx.headless.unit : ctx.prefs?.unit) ?? own);
   return [
     unit,
     (next) => {

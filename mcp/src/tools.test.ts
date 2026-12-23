@@ -90,11 +90,17 @@ describe('tools on a synthetic snapshot', () => {
       workItem(4, { parent: 1, state_category: 'completed', closed: '2025-11-10T00:00:00Z', points: 1 }),
     ];
     const iterations = [{ path: 'P\\S1', name: 'S1', start: '2025-11-03T00:00:00Z', finish: '2025-11-14T00:00:00Z' }];
-    const nested = { ...doc, snapshot: { ...doc.snapshot, items, iterations, dependencies: [] } };
-    expect((await run('get_rollup', {}, nested)).groups).toEqual([
+    const nested = (unit: 'points' | 'count') => ({
+      ...doc,
+      project: { ...doc.project, team_units: { '': unit } },
+      snapshot: { ...doc.snapshot, items, iterations, dependencies: [] },
+    });
+    expect((await run('get_rollup', {}, nested('points'))).groups).toEqual([
       expect.objectContaining({ count: 3, points: 6, done_points: 1 }),
     ]);
-    expect((await run('get_project_summary', {}, nested)).forecast).toMatchObject({ remaining: 5, sprints_left: 5 });
+    const summary = async (unit: 'points' | 'count') => (await run('get_project_summary', {}, nested(unit))).forecast;
+    expect(await summary('points')).toMatchObject({ unit: 'pts', remaining: 5, sprints_left: 5 });
+    expect(await summary('count')).toMatchObject({ unit: 'items', remaining: 2, sprints_left: 2 });
   });
 
   it('get_waves: with links that join no two cards, every open card is in wave 1 and ready', async () => {
@@ -178,9 +184,13 @@ describe('tools on a synthetic snapshot', () => {
       { predecessor: 4, successor: 3 },
     ];
     const teams = [{ project: 'Demo', team: 'Red', iterations }];
-    const ask = async (team: string) => {
+    const ask = async (team: string, unit: 'points' | 'count' = 'points') => {
       const snapshot = { ...doc.snapshot, items, iterations, teams, dependencies };
-      return run('get_project_summary', {}, { ...doc, project: { id: 'p1', name: 'Demo', team }, snapshot });
+      return run(
+        'get_project_summary',
+        {},
+        { ...doc, project: { id: 'p1', name: 'Demo', team, team_units: { Red: unit } }, snapshot },
+      );
     };
     expect(await ask('Red')).toMatchObject({
       items: 2,
@@ -200,6 +210,8 @@ describe('tools on a synthetic snapshot', () => {
       dependencies: { card_links: 2 },
       forecast: { remaining: 18 },
     });
+    expect(await ask('Red', 'count')).toMatchObject({ items: 2, forecast: { unit: 'items', remaining: 1 } });
+    expect(await ask('', 'count')).toMatchObject({ items: 5, forecast: { unit: 'items', remaining: 3 } });
   });
 
   it('export_table: the Table view as CSV, filtered, with the columns the view shows', async () => {

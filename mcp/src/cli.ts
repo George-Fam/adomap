@@ -8,6 +8,7 @@ import type { Profile } from '../../src/api/generated/Profile';
 import type { ProfileSource } from '../../src/api/generated/ProfileSource';
 import type { ProjectOverlay } from '../../src/api/generated/ProjectOverlay';
 import type { Snapshot } from '../../src/api/generated/Snapshot';
+import type { TeamUnits } from '../../src/domain/pace/teamUnit';
 import { primaryOnly } from '../../src/domain/teams';
 
 export const SNAPSHOT_FORMATS: readonly number[] = [1, 2, 3];
@@ -19,7 +20,7 @@ export class ToolError extends Error {
 export interface SnapshotDoc {
   format: number;
   app_version: string;
-  project: { id: string; name: string; team: string; lane_teams?: string[] };
+  project: { id: string; name: string; team: string; lane_teams?: string[]; team_units?: TeamUnits };
   profile: Profile;
   profile_source: ProfileSource;
   overlay: ProjectOverlay;
