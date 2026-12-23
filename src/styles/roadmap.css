@@ -331,6 +331,9 @@
   inset: 0;
   z-index: 4;
   pointer-events: none;
+  /* Clip the dependency SVG to the grid size so a stale wider width after
+     narrowing columns (zoom out, Fit) does not keep the scroll area wide. */
+  overflow: hidden;
 }
 .rm-dep-layer {
   position: absolute;
