@@ -11,6 +11,7 @@ import {
 } from '@fluentui/react-components';
 import {
   ArrowSyncRegular,
+  DocumentArrowDownRegular,
   DismissRegular,
   DocumentBulletListRegular,
   FolderRegular,
@@ -156,6 +157,7 @@ export function Shell() {
   const desktop = (options.mode ?? 'desktop') === 'desktop';
   const st = useAppState();
   const scope = useRef<ScopeHandle>(null);
+  const report = useRef<() => void>(null);
 
   async function afterSwitch(): Promise<void> {
     const snap = store.get().snapshot;
@@ -257,6 +259,12 @@ export function Shell() {
         <ScopeSwitch store={store} state={st} ref={scope} />
         <Fetched fetchedAt={snap?.fetched_at ?? null} cached={options.cacheState?.().cached ?? false} />
         <Toolbar aria-label="Actions" className="bar-actions">
+          {/* Not on the desktop yet: its save command writes text only. */}
+          {!desktop && (
+            <ToolbarButton icon={<DocumentArrowDownRegular />} disabled={!drawable} onClick={() => report.current?.()}>
+              Export report
+            </ToolbarButton>
+          )}
           <ToolbarButton
             appearance="primary"
             icon={st.busy ? <Spinner size="extra-tiny" /> : <ArrowSyncRegular />}
@@ -304,7 +312,13 @@ export function Shell() {
       <EmptyState className="empty" text={empty} hidden={empty === ''} />
       <section id="map-root" aria-label="Work item map" hidden={!drawable}>
         {shown.input && (
-          <Workspace store={store} settings={snap?.settings ?? null} input={shown.input} dataRound={shown.round} />
+          <Workspace
+            store={store}
+            settings={snap?.settings ?? null}
+            input={shown.input}
+            dataRound={shown.round}
+            report={report}
+          />
         )}
       </section>
       <ShellToaster />

@@ -12,6 +12,7 @@ import type { Store } from '../../state/store';
 import '../../styles/profile.css';
 import type { ProfileOptions } from '../profile/profileView';
 import type { ProjectsOptions } from '../projects/projectsDialog';
+import type { ReportRequest } from '../report/reportDialog';
 import { closesOn, openDialog } from '../settings/dialog';
 import type { SettingsOptions } from '../settings/settingsDialog';
 import { createPart, LoadFailed, usePart, type Part } from './part';
@@ -19,6 +20,9 @@ import { createPart, LoadFailed, usePart, type Part } from './part';
 const profile = createPart(() => import('../profile/profileView').then((m) => m.ProfileDialog));
 const projects = createPart(() => import('../projects/projectsDialog').then((m) => m.ProjectsDialog));
 const settings = createPart(() => import('../settings/settingsDialog').then((m) => m.SettingsDialog));
+
+// Not in DIALOG_PARTS: its fonts and the PDF library load only when somebody exports a report.
+const report = createPart(() => import('../report/reportDialog').then((m) => m.ReportDialog));
 
 export const DIALOG_PARTS: ReadonlyArray<Part<unknown>> = [profile, settings, projects];
 
@@ -51,6 +55,14 @@ function LoadedDialog<T>({
       </DialogSurface>
     </Dialog>
   );
+}
+
+export function openReport(request: ReportRequest): void {
+  openDialog('report', (close) => (
+    <LoadedDialog part={report} title="Export report" onClose={close}>
+      {(ReportDialog) => <ReportDialog request={request} onClose={close} />}
+    </LoadedDialog>
+  ));
 }
 
 export function openProfile(store: Store, opts: ProfileOptions = {}): void {

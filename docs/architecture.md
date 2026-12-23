@@ -22,6 +22,7 @@ The frontend (`src/`) runs on React 19 and Fluent UI v9 for controls, with custo
 - `domain/`: pure projections, pace calculations, and filters.
 - `state/`: observable `store.ts` and UI preferences (`mapPrefs.ts`).
 - `views/`: shared shell (`desktop` or `extension` mode), dialogs, detail panel, and 7 `ContentView` views.
+- `views/report/`: the PDF report. `data.ts` collects every text and number from the views' own functions, `withoutPeople` removes names from that data, and `definition.ts` lays out the pages for `pdfmake`. The charts are the page's components as SVG (`views/shared/chart/still.ts`, also used for the MCP images). The dialog, the fonts and `pdfmake` load only when somebody opens the export. The fonts (Noto Sans, SIL Open Font License 1.1) are inside the script, because the desktop content policy blocks fetching files.
 
 ## Request flow
 
