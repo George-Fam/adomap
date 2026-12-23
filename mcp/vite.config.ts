@@ -40,7 +40,7 @@ export default defineConfig({
     target: 'node20',
     minify: false,
     rolldownOptions: {
-      output: { entryFileNames: 'adomap-mcp.js', banner: '#!/usr/bin/env node', codeSplitting: false },
+      output: { entryFileNames: 'adomap-mcp.js', chunkFileNames: '[name].js', banner: '#!/usr/bin/env node' },
     },
   },
   // The app's sheets as text (render.ts imports them with ?raw): Vitest empties CSS files by default.
