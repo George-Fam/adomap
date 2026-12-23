@@ -102,9 +102,10 @@ export const HELD = {
   others: (n: number): string => `${plural(n, 'other open item')} there`,
   noBlocked: 'Nothing is blocked.',
   noDeps: 'No open external dependencies.',
-  guideBlocked: 'Select which states count as blocked in Profile → Blocked states.',
-  guideDeps: 'Select which types count as external dependencies in Profile → Dependency types.',
-  guideBoth: 'Select blocked states and external dependency types in Profile → Blocked states and Dependency types.',
+  guideBlocked: 'Open Profile → States and select Blocked for each state that means blocked.',
+  guideDeps: 'Open Profile → Types and select External for each type that represents work outside the team.',
+  guideBoth:
+    'Open Profile. Under States, select Blocked for each state that means blocked. Under Types, select External for each type that represents work outside the team.',
 };
 
 export const COLUMNS = { item: 'Item', state: 'State', waiting: 'Waiting on it' };
