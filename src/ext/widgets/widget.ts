@@ -19,7 +19,7 @@ import {
 import { widgetSuccess, widgetFailure, type IConfigurableWidget, type WidgetSettings } from './contracts';
 import { createSharedLock } from './lock';
 import { widgetView } from './model';
-import { footText, message, type WidgetBody, SETUP_TEXT, widgetBody } from './render';
+import { defaultProfileText, footText, message, type WidgetBody, SETUP_TEXT, widgetBody } from './render';
 import { parseConfig, resolveTeam, type WidgetKind } from './settings';
 import { mountWidget, type WidgetStage } from './view';
 
@@ -90,8 +90,14 @@ export function bootWidget(opts: WidgetBootOptions, kind: WidgetKind): IConfigur
         }),
     );
     const openItem = (id: number): void => void client.openItem(id).catch(() => undefined);
-    const foot = footText(team || ready.host.projectName, data.fetchedAt, Math.floor(now() / 1000));
-    show(widgetBody(kind, view, { history, openItem }, config.unit), foot, data.warnings.map(redact).join('\n'));
+    const { defaultProfile } = data;
+    const nowSecs = Math.floor(now() / 1000);
+    const foot = footText(team || ready.host.projectName, data.fetchedAt, nowSecs, defaultProfile !== null);
+    const notes = [
+      ...(defaultProfile === null ? [] : [defaultProfileText(defaultProfile)]),
+      ...data.warnings.map(redact),
+    ];
+    show(widgetBody(kind, view, { history, openItem }, config.unit), foot, notes.join('\n'));
   }
 
   const widget: IConfigurableWidget = {

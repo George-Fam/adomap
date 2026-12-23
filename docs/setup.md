@@ -109,6 +109,8 @@ Detection also finds the **Blocked flag (Yes/No)** field (`Microsoft.VSTS.CMMI.B
 
 When a new version of adomap adds an optional profile field (such as **Activated date**), the desktop app fills it in from the server on refresh if the server has it, saves the local profile, and shows a notice once. In the web extension, opening the hub fills missing fields from the server for that visit only and shows a notice once per browser; the filled fields are saved to the shared profile only when someone saves in **Profile**. In both, a field you set is never overwritten, and a field you empty is not filled again.
 
+In the web extension, a project without a profile of its own uses the default profile of the collection. A notice in the main view says so and names the profile. The default can be the right one: close the notice, and it stays closed for this project in this browser unless the default changes. To use a profile made for this project, choose **Detect a profile**, review it, and choose **Save profile**. Nothing is saved before that. Projects with a profile of their own, or one saved for their process, never show the notice. Dashboard widgets add **default profile** to the footer, or to the tooltip of the title where there is no footer.
+
 From **Profile**, you can also set a collection default, export or download profile JSON (**Export JSON**, **Download**), or paste JSON to import (**Import pasted JSON**).
 
 ## Internal CA certificate

@@ -5,6 +5,7 @@ import {
   LEGACY_COLLECTION,
   profileDocumentId,
   PROFILES_COLLECTION,
+  PROJECTS_COLLECTION,
   SETTINGS_COLLECTION,
   SETTINGS_DOC_ID,
 } from '../profileStore';
@@ -106,6 +107,19 @@ describe('widget data', () => {
     await f.load();
     expect(f.seen.parts).toEqual(['cards', 'cards']);
     expect(s.cache.entries.size).toBe(0);
+  });
+
+  it('tells the default profile of the collection from a profile of the project itself', async () => {
+    const f = frame(shared());
+    f.saveProfile();
+    expect(await f.load()).toMatchObject({ kind: 'ready', defaultProfile: 'Shared' });
+    f.data.docs.set(`${PROJECTS_COLLECTION}/${HOST.projectId}`, {
+      id: HOST.projectId,
+      __etag: 1,
+      format: 1,
+      profile_id: 'shared',
+    });
+    expect(await f.load()).toMatchObject({ kind: 'ready', defaultProfile: null });
   });
 
   it('uses a legacy profile as it is, without moving it', async () => {
