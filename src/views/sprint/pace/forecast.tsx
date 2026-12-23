@@ -46,6 +46,12 @@ function precheck(ctx: PaceContext): { note: string } | { input: PaceInput; plan
   return at.kind === 'here' ? { input, plan } : { note: at.note };
 }
 
+// The numbers of the chart on their own, for the report's first page.
+export async function loadForecast(ctx: PaceContext, item?: ItemScope): Promise<Loaded> {
+  const pre = precheck(ctx);
+  return 'note' in pre ? pre : load(ctx, pre, item);
+}
+
 async function load(ctx: PaceContext, pre: { input: PaceInput; plan: Plan }, item?: ItemScope): Promise<Loaded> {
   const { input, plan } = pre;
   const result = await ctx.history({ instants: plan.boundaries.map((b) => b.instant), iteration: null });
@@ -62,8 +68,7 @@ export function forecastChart(item?: ItemScope): PaceChart {
     View: item ? ({ ctx }) => <ForecastView ctx={ctx} item={item} /> : ForecastView,
     // Everything loaded first, then one synchronous render (the MCP server's images).
     async image(ctx) {
-      const pre = precheck(ctx);
-      const loaded = 'note' in pre ? pre : await load(ctx, pre, item);
+      const loaded = await loadForecast(ctx, item);
       return (width) => <Shown ctx={withWidth(ctx, width)} loaded={loaded} />;
     },
   };
