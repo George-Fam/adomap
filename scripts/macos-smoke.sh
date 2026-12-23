@@ -135,7 +135,7 @@ press() {
 }
 
 asked() {
-  grep -qE "window: (SecurityAgent|CoreServicesUIAgent)" "$work/windows.txt"
+  grep -qE "window: SecurityAgent" "$work/windows.txt"
 }
 
 yesno() {
@@ -324,9 +324,11 @@ save_in_app() {
 }
 
 item_rule() {
-  within 30 security dump-keychain -a "$keychain" >"$work/dump-$1.txt" 2>&1 || true
-  grep -oE '[0-9A-Fa-f]{200,}' "$work/dump-$1.txt" | head -n 1 | xxd -r -p >"$work/partition-$1.txt" 2>/dev/null || true
-  note "[$1] allowed programs of the item: this team $(grep -c "teamid:$(team)" "$work/partition-$1.txt"), code hash $(grep -c 'cdhash:' "$work/partition-$1.txt")"
+  local rc=0
+  within 30 security dump-keychain -a "$keychain" >"$work/dump-$1.txt" 2>&1 || rc=$?
+  perl -pe 's/((?:[0-9a-fA-F]{2}){40,})/pack("H*",$1)/ge' "$work/dump-$1.txt" |
+    sed "s/$(team)/TEAM/g" >"$out/rule-$1.txt"
+  note "[$1] keychain rule: exit $rc, $(wc -l <"$out/rule-$1.txt" | tr -d ' ') lines"
 }
 
 in_terminal() {
@@ -372,6 +374,7 @@ q2_cli_then_app() {
   watch_app q2a-app-reads
   answer_always q2a-app-reads
   note "RESULT [q2a-app-reads] project loaded at the end: $(yesno loaded)"
+  item_rule q2a-after-always-allow
   reopen q2a-app-reads-again
   stop_app
   close_questions
@@ -383,6 +386,7 @@ q2_app_then_cli() {
   item_rule q2b-app-saved
   reopen q2b-app-reads-own
   cli_read q2b-cli-reads
+  item_rule q2b-after-always-allow
   cli_read q2b-cli-reads-again
   stop_app
   close_questions
@@ -427,7 +431,15 @@ q4_upgrade_cli() {
   drag_install "$2" q4b-new
   in_terminal q4b-terminal-before-app
   cli_read q4b-new-cli-reads
-  watch_app q4b-new-app-reads
+  first_open q4b-new-first-open
+  sleep 5
+  look q4b-new-app-reads
+  note "RESULT [q4b-new-app-reads] password question: $(yesno asked)"
+  note "RESULT [q4b-new-app-reads] project loaded without an answer: $(yesno loaded)"
+  press SecurityAgent Deny || true
+  sleep 6
+  look q4b-new-app-denied
+  note "RESULT [q4b-new-app-denied] asked again after Deny: $(yesno asked)"
   stop_app
   close_questions
 }

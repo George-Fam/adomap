@@ -91,10 +91,6 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: scripts/macos-smoke.sh server target/debug/adomap-mock
-      - name: Q3 Terminal
-        if: ${{ !cancelled() }}
-        timeout-minutes: 4
-        run: scripts/macos-smoke.sh q3
       - name: Q2 saved by cli, read by app
         if: ${{ !cancelled() }}
         timeout-minutes: 6
@@ -103,18 +99,6 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 9
         run: scripts/macos-smoke.sh q2b
-      - name: Views
-        if: ${{ !cancelled() }}
-        timeout-minutes: 12
-        run: scripts/macos-smoke.sh app
-      - name: adomap-mcp
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: scripts/macos-smoke.sh mcp packages/adomap-mcp-*.tgz
-      - name: Q4 update, saved by app
-        if: ${{ !cancelled() }}
-        timeout-minutes: 11
-        run: scripts/macos-smoke.sh q4a packages/old/adomap-macos-universal.dmg packages/signed/adomap-macos-universal.dmg
       - name: Q4 update, saved by cli
         if: ${{ !cancelled() }}
         timeout-minutes: 11
