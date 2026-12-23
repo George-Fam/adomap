@@ -1,10 +1,11 @@
-use adomap_mock::{MockServer, Options, SCENARIO};
+use adomap_mock::{link_loop, MockServer, Options, SCENARIO};
 use std::io::Write;
 
 fn usage() -> ! {
     eprintln!(
         "usage: adomap-mock [--tls] [--pat TOKEN] [--bearer TOKEN] [--cors-origin ORIGIN] \
-         [--print-requests] [--fixed-dates] [--throttle-first N] [--port N] [--scenario FILE]"
+         [--print-requests] [--fixed-dates] [--throttle-first N] [--port N] [--scenario FILE] \
+         [--allow-link-loops]"
     );
     std::process::exit(2);
 }
@@ -46,6 +47,7 @@ async fn main() {
             }
             "--print-requests" => options.print_requests = true,
             "--fixed-dates" => options.fixed_dates = true,
+            "--allow-link-loops" => options.allow_link_loops = true,
             "--throttle-first" => {
                 options.throttle_first = args
                     .next()
@@ -67,6 +69,10 @@ async fn main() {
             }
             _ => usage(),
         }
+    }
+    if let Some(refused) = link_loop(&scenario).filter(|_| !options.allow_link_loops) {
+        eprintln!("{refused}");
+        std::process::exit(2);
     }
     let mock = MockServer::start_on(&scenario, options, port).await;
     println!("listening on {}", mock.base_url);

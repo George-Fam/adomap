@@ -6,6 +6,8 @@ mod server;
 mod tls;
 mod util;
 
+pub use server::link_loop;
+
 use std::sync::{Arc, Mutex};
 
 pub const SCENARIO: &str = include_str!("../../scenario/scenario.json");
@@ -22,6 +24,8 @@ pub struct Options {
     pub print_requests: bool,
     pub fixed_dates: bool,
     pub throttle_first: usize,
+    /// Serve a scenario whose Predecessor and Successor links form a loop, which a real server refuses.
+    pub allow_link_loops: bool,
 }
 
 impl Default for Options {
@@ -36,6 +40,7 @@ impl Default for Options {
             print_requests: false,
             fixed_dates: true,
             throttle_first: 0,
+            allow_link_loops: false,
         }
     }
 }
