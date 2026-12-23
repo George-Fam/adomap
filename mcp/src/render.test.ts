@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { palette, resolve } from './render';
+import { palette, resolve } from '../../src/views/shared/chart/still';
 
 const root = join(import.meta.dirname, '..', '..', 'src');
 const read = (...p: string[]): string => readFileSync(join(root, ...p), 'utf8');
