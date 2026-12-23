@@ -125,10 +125,6 @@ body {
 .ws-seg {
   display: inline-flex;
 }
-.ws-menu-body {
-  max-height: 60vh;
-  overflow: auto;
-}
 
 .ws-totals {
   display: inline-flex;
@@ -165,9 +161,6 @@ body {
   flex: 1;
   flex-direction: column;
   min-height: 0;
-}
-.ws-view > .map-root {
-  flex: 1;
 }
 
 .ws-totals > span {

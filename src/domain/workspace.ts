@@ -3,8 +3,7 @@ import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapModel } from './mapModel';
 import { DAY, localDayEnd } from './sprints';
 
-export type ViewMode =
-  'overview' | 'rollup' | 'roadmap' | 'waves' | 'map' | 'table' | 'blockers' | 'attention' | 'sprint';
+export type ViewMode = 'overview' | 'rollup' | 'roadmap' | 'waves' | 'table' | 'blockers' | 'attention' | 'sprint';
 
 export interface ViewGroup {
   id: 'progress' | 'plan' | 'act' | 'items';
@@ -27,9 +26,8 @@ export const VIEW_GROUPS: readonly ViewGroup[] = [
     id: 'plan',
     caption: 'Plan',
     views: [
-      ['roadmap', 'Roadmap'],
-      ['map', 'Map'],
       ['waves', 'Waves'],
+      ['roadmap', 'Roadmap'],
     ],
   },
   {
@@ -47,8 +45,26 @@ export const VIEWS: ReadonlyArray<readonly [ViewMode, string]> = VIEW_GROUPS.fla
 
 export const DEFAULT_VIEW: ViewMode = 'overview';
 
-export function viewMode(value: unknown): ViewMode | undefined {
-  return VIEWS.find(([v]) => v === value)?.[0];
+export interface OpenedView {
+  view: ViewMode;
+  filter?: string;
+}
+
+// Removed views that users may still have stored in the browser as their last tab.
+const MOVED = {
+  map: { view: 'roadmap' },
+} satisfies Record<string, OpenedView>;
+
+export type SavedView = ViewMode | keyof typeof MOVED;
+
+// Saving writes every project's state, so translating on read would lose mappings for unopened projects.
+export function savedView(value: unknown): SavedView | undefined {
+  const moved = (Object.keys(MOVED) as Array<keyof typeof MOVED>).find((v) => v === value);
+  return moved ?? VIEWS.find(([v]) => v === value)?.[0];
+}
+
+export function openedView(saved: SavedView = DEFAULT_VIEW): OpenedView {
+  return Object.hasOwn(MOVED, saved) ? MOVED[saved as keyof typeof MOVED] : { view: saved as ViewMode };
 }
 
 export type StatusFilter = 'all' | 'open' | 'done';
