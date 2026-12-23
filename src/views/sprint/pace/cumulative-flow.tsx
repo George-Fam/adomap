@@ -11,6 +11,7 @@ import {
   type FlowPoint,
 } from '../../../domain/pace/cumulativeFlow';
 import { countsIn } from '../../../domain/pace/input';
+import { noPoints, NO_POINTS_FLOW } from '../../../domain/pace/unit';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
 import { AxisLeft } from '../../shared/chart/axes';
 import { Chart, type Plot } from '../../shared/chart/frame';
@@ -81,7 +82,12 @@ function Body({ ctx, plan, history }: { ctx: PaceContext; plan: Plan; history: S
   return (
     <>
       <HistoryLine history={history} />
-      {history.snapshots && <Flow ctx={ctx} plan={plan} snaps={history.snapshots} />}
+      {history.snapshots &&
+        (noPoints(history.snapshots, countsIn(pointsInput(ctx))) ? (
+          <Note text={NO_POINTS_FLOW} />
+        ) : (
+          <Flow ctx={ctx} plan={plan} snaps={history.snapshots} />
+        ))}
     </>
   );
 }

@@ -98,7 +98,7 @@ Every tool accepts these optional arguments:
 | `card_level` | Level name for cards (for example `Stories`). Default: the second visible level of the profile. |
 | `group_level` | Level name for groups. Default: the first visible level, or the visible level above `card_level`. Must not be below `card_level`. |
 
-When `card_level` has no story points and a level below it has points, points-based pace tools (`get_sprint_burndown`, `get_cumulative_flow`, `get_velocity`, `get_forecast`) use the lower level's points automatically. When points are only on a level above `card_level`, they return a `note` naming the level to pass, except `get_sprint_burndown` with `unit: "count"` (which also works when the profile has no points field).
+When `card_level` has no story points and a level below it has points, points-based pace tools (`get_sprint_burndown`, `get_cumulative_flow`, `get_velocity`, `get_forecast`) use the lower level's points automatically. When points are only on a level above `card_level`, they return a `note` naming the level to pass, except `get_sprint_burndown` with `unit: "count"` (which also works when the profile has no points field). `get_cumulative_flow` returns a `note` when no item in the selected sprint has points (removed items do not count). `get_velocity` returns a `note` when the sprints it charts (the last finished sprints, up to `last`, and the running sprint) hold items and none has points (with several teams, each team's own sprints are checked together; removed items do not count). When the profile has no points field, `get_velocity` counts items and returns no such `note`. Neither tool offers a count unit.
 
 List outputs are capped by `limit`, while totals and `more` counts always cover all items.
 
