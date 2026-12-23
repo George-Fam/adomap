@@ -4,9 +4,9 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 export const CARD_W = 260;
 export const CARD_H = 84;
 // Narrow gap because arrows only show for one chain by default.
-const COL_GAP = 28;
-const SUB_GAP = 10;
-const ROW_GAP = 6;
+export const COL_GAP = 28;
+export const SUB_GAP = 24;
+export const ROW_GAP = 6;
 export const PAD = 8;
 const STACK_LIMIT = 8;
 const MAX_SUBS = 3;

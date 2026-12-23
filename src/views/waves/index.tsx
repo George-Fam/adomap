@@ -25,13 +25,14 @@ import { heldText, isDone, waitsOn, openEdges } from '../../domain/workspace';
 import { loadWavePrefs, saveWavePrefs, type WavePrefs } from '../../state/mapPrefs';
 import '../../styles/waves.css';
 import type { ContentViewProps } from '../contract';
-import { arrowPath, dependencyChain, stateClasses } from '../shared/helpers';
+import { dependencyChain, stateClasses } from '../shared/helpers';
+import { ARROW_HEAD_PX, wavesArrowPath, type SameWave } from './arrows';
 import { uid } from '../shared/dom';
 import { plural } from '../shared/format';
 import { SATISFIED_NOTE, SVG_NS, arrowMarker, highlightChain, type Arrow } from '../shared/graph';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch, StateBadge } from '../shared/ui';
-import { CARD_H, CARD_W, layoutWaves, linkedIds } from './layout';
+import { CARD_H, CARD_W, COL_GAP, layoutWaves, linkedIds, PAD, ROW_GAP, SUB_GAP } from './layout';
 import { scheduleWaves } from './schedule';
 import { clampScale, fitScale, scrollAfterZoom } from './viewport';
 
@@ -169,7 +170,8 @@ function Waves({
   const s = scale;
   const geo = useMemo(() => {
     const nCols = l.columns.length;
-    const extra = nCols > 0 ? Math.max(0, (boardW - l.width * s) / nCols) : 0;
+    const reserve = Math.max(0, ARROW_HEAD_PX - PAD * s);
+    const extra = nCols > 0 ? Math.max(0, (boardW - l.width * s - reserve) / nCols) : 0;
     const colAt = (x: number): number => {
       let k = 0;
       l.columns.forEach((c, i) => {
@@ -177,7 +179,7 @@ function Waves({
       });
       return k;
     };
-    return { extra, totalW: l.width * s + extra * nCols, colAt };
+    return { extra, totalW: l.width * s + reserve + extra * nCols, colAt };
   }, [l, s, boardW]);
   const { extra, totalW, colAt } = geo;
   const placed = useMemo(() => {
@@ -281,7 +283,7 @@ function Waves({
     const board = boardRef.current;
     const lay = latest.current.layout;
     if (!board || !lay || board.clientWidth < 1) return;
-    const to = fitScale(board.clientWidth, board.clientHeight, lay.width, lay.height);
+    const to = fitScale(board.clientWidth, board.clientHeight, lay.width + ARROW_HEAD_PX, lay.height);
     scalePref = to;
     if (to === latest.current.scale) {
       board.scrollLeft = 0;
@@ -388,11 +390,22 @@ function Waves({
       width: CARD_W * s,
       height: CARD_H * s,
     });
+    const sub = (col: { x: number }, p: { x: number }): number => Math.round((p.x - col.x) / (CARD_W + SUB_GAP));
+    const sameWave = (a: { x: number }, b: { x: number }): SameWave | null => {
+      const k = geo.colAt(a.x);
+      const col = l.columns[k];
+      if (!col || k !== geo.colAt(b.x)) return null;
+      const fromSub = sub(col, a);
+      // The last column also gets the spare width spread over the board; others have the column gap.
+      const rightRoom =
+        fromSub < col.subs - 1 ? SUB_GAP * s : (k === l.columns.length - 1 ? PAD : COL_GAP) * s + geo.extra;
+      return { fromSub, toSub: sub(col, b), subGap: SUB_GAP * s, rowGap: ROW_GAP * s, rightRoom };
+    };
     for (const { path, edge } of g.paths) {
       const a = l.cards.get(edge[0]);
       const b = l.cards.get(edge[1]);
       path.classList.toggle('gone', !a || !b);
-      path.setAttribute('d', a && b ? arrowPath(box(a), box(b)) : '');
+      path.setAttribute('d', a && b ? wavesArrowPath(box(a), box(b), sameWave(a, b)) : '');
     }
     const at = pendingScroll.current;
     if (at) {
