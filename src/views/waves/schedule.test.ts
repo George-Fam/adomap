@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { historicalOrder } from '../../domain/mapModel';
 import { workItem } from '../../testing/workItem';
 import type { Edge } from './layout';
 import { scheduleWaves, type ScheduleInput, type WaveCap } from './schedule';
@@ -52,6 +53,7 @@ function run(cards: WorkItem[], edges: Edge[], cap: WaveCap, over: Partial<Sched
     edges,
     items: new Map(cards.map((c) => [c.id, c])),
     isDone,
+    history: false,
     cap,
     ...over,
   });
@@ -72,6 +74,7 @@ describe('scheduleWaves', () => {
       edges,
       items: new Map(cards.map((c) => [c.id, c])),
       isDone,
+      history: false,
       cap: { unit: 'none', limit: 1 },
     });
     expect(s.waves).toBe(base);
@@ -118,6 +121,71 @@ describe('scheduleWaves', () => {
     const s = run(cards, [], { unit: 'cards', limit: 1 });
     expect(wavesOf(s.waves)).toEqual({ 1: 0, 2: 0, 3: 0, 4: 1 });
     expect(s.deferred.has(1)).toBe(false);
+  });
+
+  it.each(['completed', 'removed'] as const)(
+    'does not let a %s predecessor delay or defer a card',
+    (state_category) => {
+      const cards = [{ ...card(1), state_category }, card(2), card(3), card(4)];
+      const edges: Edge[] = [
+        [1, 2],
+        [2, 3],
+        [1, 4],
+      ];
+      const waves = new Map([
+        [1, 0],
+        [2, 0],
+        [3, 1],
+        [4, 0],
+      ]);
+      for (const unit of ['cards', 'points'] as const) {
+        const roomy = run(cards, edges, { unit, limit: 2 }, { waves });
+        expect(wavesOf(roomy.waves)).toEqual({ 1: 0, 2: 0, 3: 1, 4: 0 });
+        expect(roomy.deferred.size).toBe(0);
+        const tight = run(cards, edges, { unit, limit: 1 }, { waves });
+        expect(wavesOf(tight.waves)).toEqual({ 1: 0, 2: 0, 3: 1, 4: 2 });
+        expect(wavesOf(tight.deferred)).toEqual({ 4: 0 });
+      }
+    },
+  );
+
+  it('counts finished work in the historical order, without letting it use capacity', () => {
+    const cards = [
+      card(1, { done: true }),
+      card(2, { done: true }),
+      card(3),
+      card(4),
+      card(5),
+      card(6, { done: true }),
+    ];
+    const edges: Edge[] = [
+      [1, 2],
+      [2, 3],
+      [2, 4],
+      [5, 6],
+      [6, 5],
+    ];
+    const order = historicalOrder({
+      groupLevel: 0,
+      cardLevel: 0,
+      columns: [],
+      groups: [{ item: null, cells: [cards] }],
+      waves: null,
+      cycles: [],
+      edges,
+    });
+    expect(wavesOf(order.waves)).toEqual({ 1: 0, 2: 1, 3: 2, 4: 2 });
+    expect(order.cycles).toEqual([[5, 6]]);
+    const s = scheduleWaves({
+      waves: order.waves,
+      edges,
+      items: new Map(cards.map((c) => [c.id, c])),
+      isDone,
+      history: true,
+      cap: { unit: 'cards', limit: 1 },
+    });
+    expect(wavesOf(s.waves)).toEqual({ 1: 0, 2: 1, 3: 2, 4: 3 });
+    expect(wavesOf(s.deferred)).toEqual({ 4: 2 });
   });
 
   it('does not let non-counted cards take capacity', () => {
@@ -174,6 +242,7 @@ describe('scheduleWaves', () => {
       edges,
       items: new Map(cards.map((c) => [c.id, c])),
       isDone,
+      history: false,
       cap: { unit: 'cards', limit: 1 },
     });
     expect(wavesOf(s.waves)).toEqual({ 1: 0, 2: 1, 3: 2 });
