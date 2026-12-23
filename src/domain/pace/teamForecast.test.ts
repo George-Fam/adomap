@@ -122,3 +122,14 @@ it('gives a team in points the numbers it had before', () => {
   expect(velocityData(input)).toEqual(velocityData(before));
   expect(forecastPlan(input).sample).toEqual(forecastPlan(before).sample);
 });
+
+it('gives a share instead of a date for work that is too far away', () => {
+  const past = [1, 2, 3].flatMap((k) => done(`P\\S${k}`, 4, 4));
+  const alone = draw(snapshot([...past, ...open(1, 5000)]), after(3));
+  expect(forecastSentence(alone)).toMatch(/: less than 50% likely done within the next 100 sprints\./);
+  const beta = [...[1, 2, 3].flatMap((k) => done(`P\\B${k}`, 5, 5)), ...open(1, 3)];
+  const both = draw(project(beta, [...past, ...open(1, 5000)]), after(3));
+  expect(forecastSentence(both)).toMatch(/: less than 50% likely done within the next 100 sprints of each team\. /);
+  expect(both.notes.join(' ')).toMatch(/Beta: 3 pts .* 50% likely done by /);
+  expect([...both.notes, forecastSentence(both)].join(' ')).not.toMatch(/by not/);
+});
