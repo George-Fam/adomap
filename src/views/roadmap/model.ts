@@ -4,7 +4,7 @@ import { cardSpan, columnPlacer, type Placer } from '../../domain/cardSpan';
 import type { MapColumn } from '../../domain/mapModel';
 import type { Planned, TimeSpan } from '../../domain/roadmapConflicts';
 import { columnEnd, columnStart, currentIndex, hasDates, isFinished, localDayStart } from '../../domain/sprints';
-import type { TimeOf } from '../../domain/teamAxis';
+import type { TeamAxis, TimeOf } from '../../domain/teamAxis';
 import { descendantsIn, isBlocked, isDependencyItem, isDone, isLate, tally } from '../../domain/workspace';
 
 export interface RoadmapCard {
@@ -88,6 +88,18 @@ export function computeCard(
     blocked,
     openDeps,
     target,
+  };
+}
+
+// On the default team's axis, another team's sprint can share a column without overlapping in
+// time: the conflicts are judged by the sprints' dates, as between team lanes.
+export function boardTime(axis: TeamAxis | null, columns: readonly MapColumn[]): TimeOf {
+  if (axis) return axis.timeOf;
+  const placeOf = columnPlacer(columns);
+  return (path) => {
+    const at = placeOf(path);
+    if (!at) return undefined;
+    return hasDates(columns[at.first] as MapColumn) ? { start: at.first, end: at.last + 1 } : null;
   };
 }
 

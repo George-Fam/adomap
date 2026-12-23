@@ -10,7 +10,7 @@ import {
   Subtitle2,
   Tooltip,
 } from '@fluentui/react-components';
-import { CheckmarkRegular, DismissRegular, OpenRegular } from '@fluentui/react-icons';
+import { CheckmarkRegular, DismissRegular, OpenRegular, WarningRegular } from '@fluentui/react-icons';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import '../../styles/panel.css';
 import type { WorkItem } from '../../api/generated/WorkItem';
@@ -36,7 +36,9 @@ import { ForecastView } from '../sprint/pace/forecast';
 import { AVERAGE_METHOD_LABEL, SIMULATION_METHOD_LABEL } from '../../domain/pace/forecast';
 import { itemScope } from '../../domain/pace/itemForecast';
 import { StateBadge } from '../shared/ui';
+import { KIND_LABEL } from '../roadmap/facts';
 import { itemsPlannedFinder } from './itemsPlanned';
+import { linkDetails, type LinkDetail, type LinkDetails } from './linkDetails';
 
 interface Props {
   ctx: ViewContext;
@@ -44,11 +46,53 @@ interface Props {
   actions: ViewActions;
 }
 
+const THROUGH = { through: 'through', and: 'and', here: 'in this card', more: (n: number) => `and ${n} more` };
+
+function DetailLines({ detail, ctx, actions }: { detail: LinkDetail; ctx: ViewContext; actions: ViewActions }) {
+  const name = (id: number): ReactNode => (
+    <>
+      <Link as="button" onClick={() => actions.select(id)}>
+        {`#${id}`}
+      </Link>
+      {` ${anyItem(ctx, id)?.title ?? ''}`}
+    </>
+  );
+  const { through, more, conflict } = detail;
+  return (
+    <>
+      {through.map(({ there, here }) => (
+        <Caption1 as="p" key={`${there}>${here}`} className="panel-through">
+          {`${THROUGH.through} `}
+          {there !== null && name(there)}
+          {there !== null && here !== null && ` ${THROUGH.and} `}
+          {here !== null && name(here)}
+          {here !== null && ` ${THROUGH.here}`}
+        </Caption1>
+      ))}
+      {more > 0 && (
+        <Caption1 as="p" className="panel-through">
+          {THROUGH.more(more)}
+        </Caption1>
+      )}
+      {conflict && (
+        <Caption1 as="p" className={`panel-conflict${conflict === 'unplanned' ? ' is-soft' : ''}`}>
+          <WarningRegular aria-hidden="true" />
+          <span>
+            <span className="sr-only">Planning conflict: </span>
+            {KIND_LABEL[conflict]}
+          </span>
+        </Caption1>
+      )}
+    </>
+  );
+}
+
 function LinkList({
   title,
   ids,
   openIds = [],
   waits = [],
+  details,
   ctx,
   actions,
 }: {
@@ -56,6 +100,7 @@ function LinkList({
   ids: number[];
   openIds?: number[];
   waits?: Wait[];
+  details: LinkDetails['before'];
   ctx: ViewContext;
   actions: ViewActions;
 }) {
@@ -72,6 +117,7 @@ function LinkList({
         <ul>
           {ids.map((other) => {
             const it = anyItem(ctx, other);
+            const detail = details.get(other);
             return (
               <li key={other}>
                 {it && isDone(it) && <CheckmarkRegular className="panel-done" aria-label="Done" />}
@@ -95,6 +141,7 @@ function LinkList({
                       </Caption1>
                     ),
                 )}
+                {detail && <DetailLines detail={detail} ctx={ctx} actions={actions} />}
               </li>
             );
           })}
@@ -235,6 +282,7 @@ function fieldsOf({
 function PanelBody({ ctx, item, actions, planned }: Props & { planned: ItemsSpan | null }) {
   const id = item.id;
   const { links, waits } = useMemo(() => linksFor(ctx, id), [ctx, id]);
+  const details = useMemo(() => linkDetails(ctx, id), [ctx, id]);
   const fields = fieldsOf({ ctx, item, actions, planned, links, waits });
   const c = chain(id, links);
   return (
@@ -250,6 +298,7 @@ function PanelBody({ ctx, item, actions, planned }: Props & { planned: ItemsSpan
         ids={links.before.get(id) ?? []}
         openIds={links.open.before.get(id)}
         waits={waits}
+        details={details.before}
         ctx={ctx}
         actions={actions}
       />
@@ -257,6 +306,7 @@ function PanelBody({ ctx, item, actions, planned }: Props & { planned: ItemsSpan
         title="Blocks"
         ids={links.after.get(id) ?? []}
         openIds={links.open.after.get(id)}
+        details={details.after}
         ctx={ctx}
         actions={actions}
       />
