@@ -8,7 +8,9 @@ run-name: ${{ inputs.dry_run && format('Dry run ({0})', github.ref_name) || form
 # Jobs that hold one (prepare, attest, release, publish-marketplace, publish-npm) run no dependency code.
 # build-windows and sign-extension may request an OIDC token, for signing: Azure trusts it only in the
 # `release` environment. sign-extension runs no npm or cargo code, only the pinned signing CLI.
-# build-other and build-extension hold no OIDC permission. The desktop build steps are in build.yml.
+# build-other and build-extension hold no OIDC permission. Signed macOS builds use the separate
+# `release-macos` environment so the Windows and extension jobs cannot reach the Apple key.
+# The desktop build steps are in build.yml.
 # The desktop build jobs cache compiled Rust dependencies. The signing tools are never cached.
 on:
   workflow_dispatch:
@@ -23,7 +25,11 @@ on:
         type: string
         default: ''
       dry_run:
-        description: Build the packages only. No bump, push, signing, release or Marketplace upload.
+        description: Build packages only. No bump, push, release or publish; signs nothing unless sign_macos is set.
+        type: boolean
+        default: false
+      sign_macos:
+        description: Sign and notarize the macOS app during a dry_run (main only). A real release always does.
         type: boolean
         default: false
 
@@ -44,6 +50,12 @@ jobs:
         if: ${{ !inputs.dry_run && github.ref != 'refs/heads/main' }}
         run: |
           echo "::error::A release must be started from main. Use dry_run on other branches."
+          exit 1
+      # Stops before the version bump if macOS signing is required but not set up (release-macos accepts main only).
+      - name: macOS signing is set up
+        if: ${{ (!inputs.dry_run || inputs.sign_macos) && (github.ref != 'refs/heads/main' || vars.APPLE_TEAM_ID == '') }}
+        run: |
+          echo "::error::Signing the macOS app needs the main branch and the repository variable APPLE_TEAM_ID."
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ !inputs.dry_run }}
@@ -174,6 +186,10 @@ jobs:
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
             bundles: dmg
     uses: ./.github/workflows/build.yml
+    # Secrets exist only in environments, not at the repository level.
+    # Linux and unsigned macOS legs enter no environment and receive no secrets;
+    # signed macOS builds enter `release-macos` in build.yml.
+    secrets: inherit
     with:
       name: ${{ matrix.name }}
       os: ${{ matrix.os }}
@@ -181,6 +197,7 @@ jobs:
       runner: ${{ matrix.runner }}
       target: ${{ matrix.target }}
       rust_targets: ${{ matrix.rust_targets || '' }}
+      sign_macos: ${{ matrix.os == 'macos' && (!inputs.dry_run || inputs.sign_macos) }}
       bundles: ${{ matrix.bundles }}
       version: ${{ needs.prepare.outputs.version }}
       sha: ${{ needs.prepare.outputs.sha }}
