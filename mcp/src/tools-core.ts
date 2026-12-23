@@ -186,10 +186,15 @@ export const getProjectSummary = defineTool({
 export const getRollup = defineTool({
   name: 'get_rollup',
   description:
-    'Progress rollup as in the Rollup view: per group (top level), done/total, points, blocked, open external ' +
-    `dependencies, late items, sprint span and a ${AVERAGE_METHOD_LABEL} forecast (remaining work divided by ` +
-    `average done per finished sprint; different dates from get_forecast's ${SIMULATION_METHOD_LABEL} are ` +
-    `expected). With id: that item and each direct child. Done rows are left out unless include_done. ${REFRESH_NOTE}`,
+    'Progress rollup as in the Rollup view: per group (top level), done/total, points, blocked, open_dependencies, ' +
+    `late, sprint span, and a ${AVERAGE_METHOD_LABEL} forecast (remaining work divided by average done per finished ` +
+    `sprint; different dates from get_forecast's ${SIMULATION_METHOD_LABEL} are expected). On a group row, blocked, ` +
+    'open_dependencies, and late count items below the group, not the group itself, except when the group has nothing ' +
+    'below it (then it counts itself). Each group row also has itself_blocked, itself_open_dependency, and ' +
+    'itself_late: true when the group item itself is blocked, an open external dependency, or late. With id: returns ' +
+    'that item and each direct child; their counts include the item itself, and there are no itself_* fields. late ' +
+    "means the target date has passed, or, without a target date, the item's sprint has ended. Done rows are left " +
+    `out unless include_done. ${REFRESH_NOTE}`,
   inputSchema: schema({
     id: z.number().int().optional().describe('Roll up this item and its direct children instead of the groups.'),
     include_done: optBool('Also list rows with nothing open (default false).'),
@@ -240,6 +245,8 @@ export const getRollup = defineTool({
         group: g.item ? brief(g.item) : 'Ungrouped',
         cards,
         ...summaryOut(ctx, s),
+        itself_blocked: s.ownBlocked,
+        itself_open_dependency: s.ownDep,
         itself_late: s.ownLate,
         forecast: rollupForecastOut(ctx, work),
       })),

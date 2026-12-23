@@ -64,14 +64,22 @@ describe('tools on a synthetic snapshot', () => {
     expect(out.ready).toEqual([{ id: 3, title: 't3', type: 'Story', state: 'Blocked' }]);
   });
 
-  it('get_rollup: says when a group is late itself, beside the late items below it', async () => {
+  it('get_rollup: says when a group is late or blocked itself, beside the items below it', async () => {
     const tool = TOOLS.find((t) => t.name === 'get_rollup');
     if (!tool) throw new Error('get_rollup');
     const ended = [{ path: 'P\\S1', name: 'S1', start: '2025-11-03T00:00:00Z', finish: '2025-11-14T00:00:00Z' }];
-    const items = doc.snapshot.items.map((it) => (it.id === 1 ? { ...it, iteration: 'P\\S1' } : it));
+    const items = doc.snapshot.items.map((it) => (it.id === 1 ? { ...it, iteration: 'P\\S1', state: 'Blocked' } : it));
     const late = { ...doc, snapshot: { ...doc.snapshot, items, iterations: ended } };
     const { groups } = (await runTool(tool, late, {})) as { groups: object[] };
-    expect(groups).toEqual([expect.objectContaining({ late: 0, itself_late: true })]);
+    expect(groups).toEqual([
+      expect.objectContaining({
+        late: 0,
+        itself_late: true,
+        blocked: 1,
+        itself_blocked: true,
+        itself_open_dependency: false,
+      }),
+    ]);
   });
 
   it('get_waves: with links that join no two cards, every open card is in wave 1 and ready', async () => {
