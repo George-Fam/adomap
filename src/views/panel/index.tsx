@@ -14,6 +14,7 @@ import { CheckmarkRegular, DismissRegular, OpenRegular, WarningRegular } from '@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import '../../styles/panel.css';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { formatNumber } from '../../domain/pace/stats';
 import type { ItemsSpan } from '../../domain/cardSpan';
 import { anyItem } from '../../domain/linkItems';
 import {
@@ -247,7 +248,7 @@ function fieldsOf({
     );
   row('Assignee', item.assignee ?? 'Unassigned');
   if (ctx.profile.fields.points && !linkOnly)
-    row('Points', item.points !== null ? String(item.points) : 'Not estimated');
+    row('Points', item.points !== null ? formatNumber(item.points) : 'Not estimated');
   if (ctx.profile.fields.priority) row('Priority', item.priority !== null ? String(item.priority) : 'None');
 
   if (item.blocked_reason) row('Blocked', item.blocked_reason);

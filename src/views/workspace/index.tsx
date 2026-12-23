@@ -24,6 +24,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { Settings } from '../../api/generated/Settings';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { formatNumber } from '../../domain/pace/stats';
 import { anyItem } from '../../domain/linkItems';
 import { highestLevelWithCards, visibleLevels, type MapModel } from '../../domain/mapModel';
 import { pointedWork } from '../../domain/pace/points';
@@ -610,7 +611,7 @@ function totalsOf(
     const below = pointedWork(profile, model, all, new Set(items.map((it) => it.id)));
     const pts = below ? tally(below.items) : t;
     const on = below ? ` (${profile.levels[below.level]?.name ?? ''})` : '';
-    parts.push(`${pts.donePoints}/${pts.points} pts${on}`);
+    parts.push(`${formatNumber(pts.donePoints)}/${formatNumber(pts.points)} pts${on}`);
     if (below) title += `; points from their ${profile.levels[below.level]?.name ?? ''}`;
   }
   if (t.inProgress) parts.push(`${t.inProgress} in progress`);
