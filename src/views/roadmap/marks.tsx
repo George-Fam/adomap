@@ -37,6 +37,36 @@ export function BlockedMark() {
   );
 }
 
+export function TargetLegend({ after }: { after: boolean }) {
+  return (
+    <span className="rm-count rm-legend">
+      <span>
+        <i className="rm-target rm-key" aria-hidden="true" />
+        Target date
+      </span>
+      <span>
+        <i className="rm-target rm-byend rm-key" aria-hidden="true" />
+        End of sprint
+      </span>
+      {after && (
+        <span>
+          <i className="rm-target rm-after rm-key" aria-hidden="true" />
+          After the last sprint
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function UnknownTargets({ n }: { n: number }) {
+  if (n === 0) return null;
+  return (
+    <Caption1 className="rm-count" title="Open cards shown here with no target date and no sprint with known dates">
+      {`${n} cannot be assessed`}
+    </Caption1>
+  );
+}
+
 export function UndatedNote({ planned }: { planned: boolean }) {
   return (
     <Caption1 className="rm-count">
