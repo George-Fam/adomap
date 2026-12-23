@@ -45,6 +45,19 @@ describe('project memory', () => {
     expect(readMemory({ collapsed: [1, 'x', null, {}] })).toEqual({ collapsed: [1, null] });
   });
 
+  it('keeps Focus in Waves apart for each project, and undecided until somebody switches it', () => {
+    const s = fakeStorage();
+    const m = createProjectMemory(s);
+    m.remember('a', { view: 'waves' });
+    expect(m.recall('a').focus).toBeUndefined();
+    m.remember('a', { focus: false });
+    m.remember('b', { focus: true });
+    m.remember('a', { view: 'table' });
+    const again = createProjectMemory(s);
+    expect([again.recall('a').focus, again.recall('b').focus]).toEqual([false, true]);
+    expect(readMemory({ focus: 'yes' })).toEqual({});
+  });
+
   it('keeps the 0.5 saved view for the first project opened, with a one-time hint', () => {
     const s = fakeStorage({
       'adomap.view': { view: 'roadmap', collapsed: [1] },

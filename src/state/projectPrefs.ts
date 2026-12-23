@@ -39,6 +39,8 @@ export interface ProjectMemory {
   pace?: Partial<PacePrefs>;
   collapsed?: Array<number | null>;
   snoozes?: Readonly<Record<string, Snooze>>;
+  // Focus in Waves, once somebody switched it; absent, Waves decides by the number of cards.
+  focus?: boolean;
 }
 
 export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem'>;
@@ -119,6 +121,7 @@ export function readMemory(v: unknown): ProjectMemory {
         )
       : undefined,
     collapsed,
+    focus: bool(o.focus),
   });
 }
 

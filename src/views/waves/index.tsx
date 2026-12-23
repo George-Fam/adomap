@@ -42,7 +42,7 @@ import { historicalOrder } from '../../domain/mapModel';
 import { heldText, isDone, waitsOn, openEdges, type StatusFilter } from '../../domain/workspace';
 import { loadWavePrefs, saveWavePrefs, type WavePrefs } from '../../state/mapPrefs';
 import '../../styles/waves.css';
-import type { ContentViewProps } from '../contract';
+import type { ContentViewProps, WavesViewState } from '../contract';
 import { dependencyChain, stateClasses } from '../shared/helpers';
 import { ARROW_HEAD_PX, wavesArrowPath, type SameWave } from './arrows';
 import { isDialogOpen } from '../app/dialogs';
@@ -54,7 +54,7 @@ import { BoardTip, type TipOf } from '../shared/boardTip';
 import { factLines, plainFacts, sentence, type CardFacts, type Fact } from '../shared/cardFacts';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch, StateBadge } from '../shared/ui';
-import { FOCUS_ABOVE, focusChain } from './focus';
+import { focusChain, focusWanted, leave, lookAt, startAt, type FocusState } from './focus';
 import { chainFacts, Folded, hiddenCounts, hiddenText } from './folded';
 import { CARD_H, CARD_W, COL_GAP, layoutWaves, linkedIds, PAD, ROW_GAP, SUB_GAP } from './layout';
 import { scheduleWaves } from './schedule';
@@ -70,7 +70,6 @@ let showUnlinkedPref: boolean | null = null;
 let showDonePref = false;
 let allArrowsPref = false;
 let introClosedPref = false;
-let focusPref: boolean | null = null;
 let startPref: number | null = null;
 let boardPlace: { project: string | undefined; scale: number; left: number; top: number } | null = null;
 let scalePref = 1;
@@ -96,7 +95,7 @@ function onlyUnlinked(n: number): string {
   return `${plural(n, 'card')} with no dependency links ${n === 1 ? 'is' : 'are'} hidden.`;
 }
 
-type Props = ContentViewProps & { status: StatusFilter; focusCard: Ref<(id: number) => void> };
+type Props = ContentViewProps & { status: StatusFilter; focusCard: Ref<(id: number) => void>; memory: WavesViewState };
 
 export function WavesView(props: Props) {
   const { ctx, actions } = props;
@@ -119,6 +118,7 @@ function Waves({
   openWaves,
   status,
   focusCard,
+  memory,
 }: Props & {
   openWaves: Map<number, number>;
 }) {
@@ -152,8 +152,13 @@ function Waves({
   const [wavePrefs, setWavePrefs] = useState<WavePrefs>(loadWavePrefs);
   // Raw input text so invalid edits can be typed before reverting on blur.
   const [limitText, setLimitText] = useState(() => String(wavePrefs.capLimit));
-  const [focusMode, setFocusMode] = useState(focusPref);
-  const [start, setStart] = useState(() => (startPref !== null && itemsById.has(startPref) ? startPref : null));
+  const [focusState, setFocusState] = useState<FocusState>(() => ({
+    on: memory.focus ?? null,
+    start: startPref !== null && itemsById.has(startPref) ? startPref : null,
+    look: null,
+  }));
+  const start = focusState.look?.start ?? focusState.start;
+  const { remember } = actions;
   const capUnitId = useId();
   const [boardW, setBoardW] = useState(0);
 
@@ -172,6 +177,7 @@ function Waves({
     layout: null as ReturnType<typeof layoutWaves> | null,
     selected: sel.id,
     keeps: false,
+    look: null as FocusState['look'],
   });
   const pendingScroll = useRef<{ left: number; top: number } | null>(null);
   const moveTo = useRef<number | Element | null>(null);
@@ -196,7 +202,7 @@ function Waves({
     () => allCards.filter((c) => matches(c.id) && (showUnlinked || linked.has(c.id))).length,
     [allCards, matches, showUnlinked, linked],
   );
-  const wantFocus = focusMode ?? onBoard > FOCUS_ABOVE;
+  const wantFocus = focusWanted(focusState, onBoard);
   const hasChain = useMemo(() => ordering.some(([a, b]) => matches(a) || matches(b)), [ordering, matches]);
   const focus = useMemo(
     () =>
@@ -421,36 +427,72 @@ function Waves({
     setScale(to);
   }
 
-  function setZoom(to: number, left: number, top: number): void {
+  const setZoom = useCallback((to: number, left: number, top: number): void => {
     pendingScroll.current = { left, top };
     scalePref = to;
     latest.current.scale = to;
     setScale(to);
-  }
+  }, []);
   // Reset manual focus to 100% at the chain start so a zoomed-out board does not leave tiny cards.
+  const showChain = useCallback(
+    (id: number | null): void => {
+      setZoom(1, 0, 0);
+      moveTo.current = id;
+    },
+    [setZoom],
+  );
   function focusOn(id: number | null): void {
-    focusPref = true;
-    startPref = id;
-    setFocusMode(true);
-    setStart(id);
-    setZoom(1, 0, 0);
-    moveTo.current = id;
+    if (!focusState.look) startPref = id;
+    setFocusState(startAt(focusState, id));
+    showChain(id);
   }
   useImperativeHandle(focusCard, () => (id) => {
-    if (doneIds.has(id) && !showDone) {
-      showDonePref = true;
-      setShowDone(true);
-    }
-    focusOn(id);
+    const needsDone = doneIds.has(id) && !showDone;
+    if (needsDone) setShowDone(true);
+    setFocusState(
+      lookAt(focusState, {
+        start: id,
+        doneShown: needsDone,
+        overChain: focus !== null,
+        scale: latest.current.scale,
+      }),
+    );
+    showChain(id);
   });
-  const leaveFocus = useCallback((): void => {
+  const toBoard = useCallback((): void => {
     const back = boardPlace?.project === projectName ? boardPlace : null;
     const at = document.activeElement;
-    focusPref = false;
-    setFocusMode(false);
     setZoom(back?.scale ?? latest.current.scale, back?.left ?? 0, back?.top ?? 0);
     if (at?.closest('.wv')) moveTo.current = at;
-  }, [projectName]);
+  }, [projectName, setZoom]);
+  const { look } = focusState;
+  // Leaving the tab ends a look too: the next board gets the zoom from before it.
+  useEffect(
+    () => () => {
+      scalePref = latest.current.look?.scale ?? scalePref;
+    },
+    [],
+  );
+  const chainBefore = look?.overChain ?? false;
+  const leaveFocus = useCallback((): void => {
+    setFocusState(leave(focusState));
+    if (look === null) remember?.({ focus: false });
+    if (look?.doneShown) setShowDone(false);
+    if (look?.overChain) {
+      setZoom(look.scale, 0, 0);
+      moveTo.current = focusState.start;
+    } else toBoard();
+  }, [focusState, look, remember, setZoom, toBoard]);
+  // The switch in the toolbar is always a choice, also during a look from the side panel.
+  function switchFocus(on: boolean): void {
+    remember?.({ focus: on });
+    if (on) focusOn(start);
+    else {
+      setFocusState({ ...focusState, on: false, look: null });
+      if (look?.doneShown) setShowDone(false);
+      toBoard();
+    }
+  }
 
   const focusing = focus !== null;
   const gone = start !== null && !itemsById.has(start);
@@ -602,7 +644,8 @@ function Waves({
       scale,
       layout: l,
       selected: sel.id,
-      keeps: keepsPlace(focusMode, focusing, l.cards.size),
+      look: focusState.look,
+      keeps: keepsPlace(focusState.look ? true : focusState.on, focusing, l.cards.size),
     };
     keepPlace();
   });
@@ -693,10 +736,7 @@ function Waves({
           pickUnlinked(on.has('unlinked'));
           allArrowsPref = on.has('arrows');
           setAllArrows(allArrowsPref);
-          if (on.has('focus') !== focusing) {
-            if (focusing) leaveFocus();
-            else focusOn(start);
-          }
+          if (on.has('focus') !== focusing) switchFocus(!focusing);
         }}
       >
         <Caption1 className="wv-count">{countText}</Caption1>
@@ -708,7 +748,7 @@ function Waves({
         {edges.length > 0 && (
           <Tooltip
             relationship="description"
-            content="Show one card and its full chain of links before and after it. Fold the rest into group summaries. Focus starts automatically above 40 cards, until you switch it yourself. To leave, turn Focus off or press Escape. If the side panel is open, press Escape twice."
+            content="Show one card and its full chain of links before and after it. Fold the rest into group summaries. Focus starts by itself above 40 cards until you switch it yourself. adomap then remembers your choice for this project. To leave, turn Focus off or press Escape. If the side panel is open, press Escape twice."
           >
             <ToolbarToggleButton
               name="show"
@@ -826,7 +866,7 @@ function Waves({
           <MessageBarBody>
             <MessageBarTitle>How to read Waves</MessageBarTitle>
             Links put cards in waves after those they wait on. Wave 1 waits on no open card. Focus shows one chain at a
-            time.
+            time and stays as you left it.
           </MessageBarBody>
           <MessageBarActions>
             <Button onClick={closeIntro}>Got it</Button>
@@ -1021,7 +1061,16 @@ function Waves({
           />
         </div>
       </div>
-      {focus && <Folded key={focus.start.id} focus={focus} open={!showDone} onFocus={focusOn} onLeave={leaveFocus} />}
+      {focus && (
+        <Folded
+          key={focus.start.id}
+          focus={focus}
+          open={!showDone}
+          onFocus={focusOn}
+          onLeave={leaveFocus}
+          toChain={chainBefore}
+        />
+      )}
       <BoardTip board={boardRef} profile={profile} tipOf={tipOf} />
     </div>
   );

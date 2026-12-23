@@ -390,7 +390,10 @@ export function DetailPanel({
     } else if (!open && wasOpen.current) {
       const el = back.current;
       back.current = null;
-      if (el?.isConnected) el.focus({ preventScroll: true });
+      // Whoever closed the panel may have moved the focus on already, for example to the card of a chain in Waves.
+      const at = document.activeElement;
+      const lost = at === null || at === document.body || at.closest('.panel-drawer') !== null;
+      if (lost && el?.isConnected) el.focus({ preventScroll: true });
     }
     wasOpen.current = open;
   }, [open]);
