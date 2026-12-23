@@ -30,6 +30,7 @@ import {
   forecast,
   summarize,
   teamsForecast,
+  type CardWork,
   type Forecast,
   type TeamsForecast,
   type Summary,
@@ -154,13 +155,14 @@ function summaryOut(ctx: Context, s: Summary): object {
 // Progress counts descendants (or the item itself if a leaf), while flags include the item and its descendants.
 function rollupOf(ctx: Context, it: WorkItem): { summary: Summary; items: WorkItem[] } {
   const desc = descendantsOf(it.id, ctx.kids);
-  const work = desc.length > 0 ? desc : [it];
+  const work = (desc.length > 0 ? desc : [it]).filter(ctx.isOwn);
+  const subtree = [it, ...desc].filter(ctx.isOwn);
   const cols = ctx.model.columns;
-  const counted = countedOf(ctx.doc.profile, ctx.units, [it, ...desc]);
+  const counted = countedOf(ctx.doc.profile, ctx.units, subtree);
   return {
     summary: summarize(
       work,
-      [it, ...desc],
+      subtree,
       ctx.doc.profile,
       lateCheck(ctx.sprints, ctx.asOf),
       columnLookup(cols),
@@ -240,7 +242,8 @@ export const getRollup = defineTool({
     'itself_late: true when the group item itself is blocked, an open external dependency, or late. With id: returns ' +
     'that item and each direct child; their counts include the item itself, and there are no itself_* fields. late ' +
     "means the target date has passed, or, without a target date, the item's sprint has ended. Done rows are left " +
-    `out unless include_done. ${REFRESH_NOTE}`,
+    `out unless include_done. In a team scope, parent items of other teams keep their row, but no total or forecast ` +
+    `counts them. ${REFRESH_NOTE}`,
   inputSchema: schema({
     id: z.number().int().optional().describe('Roll up this item and its direct children instead of the groups.'),
     include_done: optBool('Also list rows with nothing open (default false).'),
@@ -272,21 +275,23 @@ export const getRollup = defineTool({
     const rows = ctx.model.groups.map((g, i) => {
       const cards = g.cells.flat();
       const parts = cards.map(cardWork);
-      const work = parts.flatMap((w) => w.work);
-      const subtree = parts.flatMap((w) => w.subtree);
-      const own = g.item ? descendantsOf(g.item.id, ctx.kids) : [];
-      const fallback = cards.length > 0 ? null : own.length > 0 ? own : g.item ? [g.item] : [];
+      const below = g.item ? descendantsOf(g.item.id, ctx.kids) : [];
+      const alone = below.length > 0 ? below : g.item ? [g.item] : [];
+      const own = (of: (w: CardWork) => WorkItem[]): WorkItem[] =>
+        (cards.length > 0 ? parts.flatMap(of) : alone).filter(ctx.isOwn);
+      const work = own((w) => w.work);
+      const items = (counted?.[i] ?? work).filter(ctx.isOwn);
       const s = summarize(
-        fallback ?? work,
-        fallback ?? subtree,
+        work,
+        own((w) => w.subtree),
         ctx.doc.profile,
         lateCheck(ctx.sprints, ctx.asOf),
         columnLookup(cols),
         columnRanks(cols),
         g.item,
-        counted?.[i] ?? [],
+        counted ? items : [],
       );
-      return { g, s, cards: cards.length, items: counted?.[i] ?? fallback ?? work };
+      return { g, s, cards: cards.length, items };
     });
     const shown = rows.filter(({ g, s }) => includeDone || hasOpen(s) || (g.item !== null && !isDone(g.item)));
     const list = capped(shown, limit);
