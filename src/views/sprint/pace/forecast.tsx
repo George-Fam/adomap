@@ -23,6 +23,7 @@ import { Chart, type Plot } from '../../shared/chart/frame';
 import { Area, Dot, Line, VRule } from '../../shared/chart/marks';
 import { tipProps, type Tip } from '../../shared/chart/tooltip';
 import { pointsAt } from './points-note';
+import { UnitLine } from './unit-line';
 import { pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
 
 const MAX_MARKED = 16;
@@ -86,7 +87,12 @@ export function ForecastView({ ctx, item }: { ctx: PaceContext; item?: ItemScope
     };
   }, [ctx, pre, item]);
   const shown = 'note' in pre ? pre : loaded && loaded.for[0] === pre && loaded.for[1] === item ? loaded.l : null;
-  return shown ? <Shown ctx={ctx} loaded={shown} /> : <Note text="Loading backlog history…" />;
+  return (
+    <>
+      <UnitLine ctx={ctx} teams />
+      {shown ? <Shown ctx={ctx} loaded={shown} /> : <Note text="Loading backlog history…" />}
+    </>
+  );
 }
 
 function Shown({ ctx, loaded }: { ctx: PaceContext; loaded: Loaded }) {

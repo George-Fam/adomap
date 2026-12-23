@@ -7,6 +7,7 @@ import { formatNumber, linearScale, truncate } from '../../shared/chart/layout';
 import { AxisBottom } from '../../shared/chart/axes';
 import { Chart } from '../../shared/chart/frame';
 import { tipProps, type Tip } from '../../shared/chart/tooltip';
+import { UnitLine } from './unit-line';
 import { paceInput, withWidth, type PaceChart, type PaceContext } from './types';
 
 const OPEN = 'var(--accent)';
@@ -24,6 +25,15 @@ export const criticalPath: PaceChart = {
 };
 
 function Critical({ ctx }: { ctx: PaceContext }) {
+  return (
+    <>
+      <UnitLine ctx={ctx} />
+      <Path ctx={ctx} />
+    </>
+  );
+}
+
+function Path({ ctx }: { ctx: PaceContext }) {
   const cp = useMemo(() => computeCriticalPath(paceInput(ctx)), [ctx]);
   if ('note' in cp) return <p className="sprint-muted pace-note">{cp.note}</p>;
   return (

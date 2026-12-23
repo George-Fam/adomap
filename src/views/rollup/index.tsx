@@ -40,6 +40,9 @@ import {
   columnLookup,
   columnRanks,
   descendantsOf,
+  estimateWhy,
+  leftOutPart,
+  levelUnits,
   doneText,
   doneWidth,
   forecast,
@@ -77,6 +80,7 @@ interface Entry {
   summary?: () => Summary;
   kids?: () => Entry[];
   line?: 'forecast' | 'done';
+  why?: string;
 }
 
 interface Node extends Entry {
@@ -313,7 +317,9 @@ const Row = memo(function Row({
               <StateBadge item={it} profile={env.ctx.profile} />
             </>
           ) : (
-            <span className="ru-title-plain">{n.title}</span>
+            <span className="ru-title-plain" title={n.why}>
+              {n.title}
+            </span>
           )}
           {n.note && <span className="ru-note">{n.note}</span>}
         </span>
@@ -393,21 +399,27 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
     };
   }, [ctx, model, profile, asOf, actions]);
 
+  const units = useMemo(
+    () => ctx.units && levelUnits(ctx.units, profile, model, ctx.byId.values()),
+    [ctx.units, ctx.byId, profile, model],
+  );
   const forecastText = useCallback(
-    (work: WorkItem[]): string | null => {
+    (work: WorkItem[], subtree: WorkItem[]): { text: string; why?: string } | null => {
       if (ctx.forecastTeams) {
-        const t = teamsForecast(work, ctx.forecastTeams, asOf);
-        return t && teamsForecastText(t, asOf);
+        const t = teamsForecast(work, ctx.forecastTeams, asOf, units, subtree);
+        return t && { text: teamsForecastText(t, asOf), why: units && estimateWhy(units, t) };
       }
-      const f = forecast(work, model.columns, asOf);
+      const f = forecast(work, model.columns, asOf, units, subtree);
       if (!f) return null;
       const avg = Math.round(f.perSprint * 10) / 10;
-      return (
-        `≈ ${plural(f.sprints, 'sprint')} left ` +
-        `(${AVERAGE_METHOD_LABEL}: ${f.remaining} ${f.unit} remaining, avg ${avg} ${f.unit}/sprint)`
-      );
+      return {
+        text:
+          `≈ ${plural(f.sprints, 'sprint')} left ` +
+          `(${AVERAGE_METHOD_LABEL}: ${f.remaining} ${f.unit} remaining, avg ${avg} ${f.unit}/sprint${leftOutPart(f.leftOut)})`,
+        why: units && estimateWhy(units, f),
+      };
     },
-    [ctx.forecastTeams, model.columns, asOf],
+    [ctx.forecastTeams, units, model.columns, asOf],
   );
 
   const groups = useMemo(
@@ -425,7 +437,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
         };
         const fallback = cards.length === 0 && all.length === 0 && g.item ? ownOf(g.item) : [];
         const summary = summaryOf(cards.length > 0 ? works : fallback, cards.length > 0 ? subtree : fallback, g.item);
-        return { g, all, cards, summary, forecast: cards.length > 0 ? forecastText(works) : null };
+        return { g, all, cards, summary, forecast: cards.length > 0 ? forecastText(works, subtree) : null };
       }),
     [model.groups, visible, flat, cardWork, kids, summaryOf, forecastText],
   );
@@ -507,7 +519,16 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
           ? undefined
           : () => [
               ...(text
-                ? [{ value: `fc:${key}`, kind: 'line' as const, line: 'forecast' as const, item: null, title: text }]
+                ? [
+                    {
+                      value: `fc:${key}`,
+                      kind: 'line' as const,
+                      line: 'forecast' as const,
+                      item: null,
+                      title: text.text,
+                      why: text.why,
+                    },
+                  ]
                 : []),
               ...cardsWithFold(cards, key),
             ],

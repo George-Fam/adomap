@@ -4,6 +4,7 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { burndownDays, burndownPlan, burndownSeries } from '../pace/burndown';
 import { countsIn, type PaceInput } from '../pace/input';
 import { pointedInput, pointsLevel } from '../pace/points';
+import { inUnit, unitOf, type BurndownUnit } from '../pace/unit';
 import { sprintStart, usualFrom, usualPlan, type UsualPace, type UsualStatus } from '../pace/usual';
 
 export const PACE_WORD: Record<UsualPace, string> = { behind: 'Behind', on: 'On pace', ahead: 'Ahead' };
@@ -11,7 +12,8 @@ export const PACE_WORD: Record<UsualPace, string> = { behind: 'Behind', on: 'On 
 export type HistoryLoader = (request: HistoryRequest) => Promise<readonly HistorySnapshot[] | null>;
 
 export type SprintPace =
-  { kind: 'verdict'; sprint: string; status: UsualStatus } | { kind: 'none'; sprint: string | null; note: string };
+  | { kind: 'verdict'; sprint: string; status: UsualStatus; unit: BurndownUnit }
+  | { kind: 'none'; sprint: string | null; note: string };
 
 export async function sprintPace(
   cards: PaceInput,
@@ -21,17 +23,19 @@ export async function sprintPace(
 ): Promise<SprintPace> {
   const items = [...all];
   const input = pointedInput(cards, items);
+  const unit = unitOf(input);
   const sprint = input.model.columns[input.sprint]?.name ?? null;
   const none = (note: string): SprintPace => ({ kind: 'none', sprint, note });
-  const plan = burndownPlan(input);
+  const plan = burndownPlan(input, unit);
   if ('note' in plan) return none(plan.note);
   const at = pointsLevel(input.profile, input.model, items);
-  if (at.kind === 'elsewhere') return none(at.note);
-  const sources = usualPlan(input);
-  const [snaps, past] = await Promise.all([
-    history(plan.request).catch(() => null),
-    Promise.all(sources.map((s) => history(s.plan.request).catch(() => null))),
-  ]);
+  if (unit === 'points' && at.kind === 'elsewhere') return none(at.note);
+  const sources = usualPlan(input, unit);
+  const load = (r: HistoryRequest) =>
+    history(r)
+      .then((s) => s && inUnit(s, unit))
+      .catch(() => null);
+  const [snaps, past] = await Promise.all([load(plan.request), Promise.all(sources.map((s) => load(s.plan.request)))]);
   if (!snaps) return none('Could not load sprint history. Refresh to try again.');
   const days = burndownDays(input.calendar, plan.bounds, workingOnly);
   const counts = countsIn(input);
@@ -39,5 +43,5 @@ export async function sprintPace(
   const usual = usualFrom(input, sources, past, points, days.only, sprintStart(plan, snaps, input.profile, counts));
   if ('note' in usual) return none(usual.note);
   if (!usual.status) return none('Too early in the sprint to compare.');
-  return { kind: 'verdict', sprint: sprint ?? '', status: usual.status };
+  return { kind: 'verdict', sprint: sprint ?? '', status: usual.status, unit };
 }

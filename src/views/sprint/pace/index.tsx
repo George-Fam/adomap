@@ -1,5 +1,5 @@
 import { Accordion, AccordionHeader, AccordionItem, AccordionPanel } from '@fluentui/react-components';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { shareHistory } from '../../../domain/pace/share';
 import { ChartRegion } from '../../shared/chart/region';
 import { PointsBanner, pointsAt } from './points-note';
@@ -8,6 +8,7 @@ import { burndown } from './burndown';
 import { criticalPath } from './critical-path';
 import { cumulativeFlow } from './cumulative-flow';
 import { forecast } from './forecast';
+import { SharedUnits } from './unit-line';
 import { velocity } from './velocity';
 
 export const CHARTS: readonly PaceChart[] = [burndown, cumulativeFlow, velocity, forecast, criticalPath];
@@ -23,15 +24,17 @@ function PaceCharts({ ctx, charts }: { ctx: PaceContext; charts: readonly PaceCh
       {charts
         .filter((chart) => !(elsewhere && chart.points))
         .map((chart) => (
-          <ChartRegion
-            key={chart.id}
-            id={`pace-${chart.id}`}
-            title={chart.title}
-            className={chart.wide ? 'pace-wide' : undefined}
-            hostClass={chart.hostClass}
-          >
-            <chart.View ctx={ctx} />
-          </ChartRegion>
+          <Fragment key={chart.id}>
+            {chart.id === 'velocity' && <SharedUnits ctx={ctx} />}
+            <ChartRegion
+              id={`pace-${chart.id}`}
+              title={chart.title}
+              className={chart.wide ? 'pace-wide' : undefined}
+              hostClass={chart.hostClass}
+            >
+              <chart.View ctx={ctx} />
+            </ChartRegion>
+          </Fragment>
         ))}
     </>
   );
