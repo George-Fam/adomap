@@ -18,6 +18,7 @@ function memoryMarks(): MarkStorage & { entries: Map<string, MarkEntry> } {
 const mark = (read_at = '2026-12-21T09:10:00.000Z'): ReadMark => ({
   format: 1,
   read_at,
+  as_of: read_at,
   rules: 'r',
   items: [],
   sprints: [],

@@ -82,8 +82,7 @@ function isMark(v: unknown): v is ReadMark {
   return (
     !!m &&
     m.format === 1 &&
-    typeof m.read_at === 'string' &&
-    !Number.isNaN(Date.parse(m.read_at)) &&
+    [m.read_at, m.as_of].every((t) => typeof t === 'string' && !Number.isNaN(Date.parse(t))) &&
     typeof m.rules === 'string' &&
     Array.isArray(m.items) &&
     m.items.every(isItem) &&

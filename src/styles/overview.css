@@ -11,6 +11,9 @@
   padding: 0.9rem 0.75rem;
 }
 @container (min-width: 46rem) {
+  .ov-panels:has(> :nth-child(2)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .ov-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -48,8 +51,26 @@
   min-width: 0;
   color: var(--accent);
 }
+.ov-panel-body {
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
+}
 .ov-panel-body p {
   margin: 0;
+}
+.ov-panel-body .ov-panel-sub {
+  margin: 0;
+  color: var(--muted);
+  font-weight: 600;
+}
+.ov-changes {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
 }
 .ov-decisions {
   display: grid;
