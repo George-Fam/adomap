@@ -1,5 +1,5 @@
 import type { WorkItem } from '../api/generated/WorkItem';
-import { columnIndex, type MapColumn, type MapModel } from './mapModel';
+import { columnIndex, withoutIdleColumns, type MapColumn, type MapModel } from './mapModel';
 import type { ColumnSpan, TeamAxis } from './teamAxis';
 import { descendantsIn } from './workspace';
 
@@ -31,7 +31,6 @@ export interface ItemsSpan {
 }
 
 // Map only: leaves model untouched; burndown, velocity, forecasts, Rollup and Table read its cells as the card's own sprint.
-// Run before withoutIdleColumns, or a column that receives such a card would be dropped.
 export function placeByItems(
   model: MapModel,
   kids: ReadonlyMap<number, WorkItem[]>,
@@ -51,4 +50,25 @@ export function placeByItems(
     return { ...g, cells };
   });
   return { model: { ...model, groups }, fromItems };
+}
+
+// withoutIdleColumns checks only each card's own sprint, so it would drop an undated column (like Later) used only by items below a card.
+// Keep every column covered by a card's span too, so Roadmap and Map show the same columns.
+export function withSpanColumns(
+  model: MapModel,
+  kids: ReadonlyMap<number, WorkItem[]>,
+  place: Placer = columnPlacer(model.columns),
+): MapModel {
+  const kept = new Set(withoutIdleColumns(model).columns);
+  if (kept.size === model.columns.length) return model;
+  for (const card of model.groups.flatMap((g) => g.cells.flat())) {
+    const span = cardSpan(card, descendantsIn(card.id, kids), place);
+    if (span) for (const c of model.columns.slice(span.first, span.last + 1)) kept.add(c);
+  }
+  const stays = (_: unknown, i: number): boolean => kept.has(model.columns[i] as MapColumn);
+  return {
+    ...model,
+    columns: model.columns.filter(stays),
+    groups: model.groups.map((g) => ({ ...g, cells: g.cells.filter(stays) })),
+  };
 }
