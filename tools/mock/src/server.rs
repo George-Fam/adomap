@@ -275,6 +275,9 @@ struct Shared {
     projects: Vec<MockProject>,
     log: Arc<Mutex<Vec<Recorded>>>,
     throttled: std::sync::atomic::AtomicUsize,
+    // Built once per start: a big scenario has hundreds of pages, and its rows never change. By `fields`.
+    revision_rows: Mutex<BTreeMap<Option<String>, Arc<Vec<Value>>>>,
+    link_rows: std::sync::OnceLock<Vec<Value>>,
 }
 
 struct MockProject {
@@ -479,6 +482,8 @@ pub async fn start(scenario: &str, options: Options, port: u16) -> MockServer {
         projects,
         log: log.clone(),
         throttled: std::sync::atomic::AtomicUsize::new(0),
+        revision_rows: Mutex::default(),
+        link_rows: std::sync::OnceLock::new(),
     });
 
     let app = Router::new().fallback(move |req: Request<Body>| {
@@ -979,10 +984,18 @@ fn route(
         (["wit", "wiql"], true) if prefix.len() >= 2 => wiql(sh, body),
         (["wit", "workitemsbatch"], true) if prefix.len() >= 2 => batch(sh, body, host),
         (["wit", "reporting", "workitemrevisions"], false) if prefix.len() >= 2 => {
-            feed_page(revision_feed(sh, query.get("fields")), query)
+            let fields = query.get("fields").cloned();
+            let rows = sh
+                .revision_rows
+                .lock()
+                .unwrap()
+                .entry(fields)
+                .or_insert_with_key(|fields| Arc::new(revision_feed(sh, fields.as_ref())))
+                .clone();
+            feed_page(&rows, query)
         }
         (["wit", "reporting", "workitemlinks"], false) if prefix.len() >= 2 => {
-            feed_page(link_feed(sh), query)
+            feed_page(sh.link_rows.get_or_init(|| link_feed(sh)), query)
         }
         (["wit", "wiql" | "workitemsbatch"], false) => error(
             StatusCode::METHOD_NOT_ALLOWED,
@@ -1621,7 +1634,7 @@ fn fields_of(sh: &Shared, idx: usize, v: &ItemValues) -> Map<String, Value> {
 // Smaller than Server 25H2's 1,000 so the synthetic scenario exercises pagination.
 const FEED_PAGE: usize = 100;
 
-fn feed_page(rows: Vec<Value>, query: &BTreeMap<String, String>) -> Response<Body> {
+fn feed_page(rows: &[Value], query: &BTreeMap<String, String>) -> Response<Body> {
     let from = query
         .get("continuationToken")
         .and_then(|t| t.parse().ok())
@@ -1677,9 +1690,11 @@ fn link_feed(sh: &Shared) -> Vec<Value> {
     let secs = crate::util::iso_secs;
     let mut events: Vec<(&str, &str, u32, u32, bool)> = Vec::new();
     let births: Vec<&str> = (0..sh.sc.items.len()).map(|i| sh.dates(i)[0]).collect();
+    // Many items share a date, and each date is looked at for every item.
+    let moments: BTreeSet<&str> = births.iter().copied().collect();
     for idx in 0..sh.sc.items.len() {
         let mut dates = sh.dates(idx);
-        dates.extend(&births);
+        dates.extend(&moments);
         dates.sort_by_key(|d| secs(d));
         let child = idx as u32 + 1;
         let mut parent = None;
