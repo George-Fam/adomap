@@ -104,6 +104,8 @@ export interface Case {
 
 export function randomProject(seed: number): Case {
   const rand = prng(seed);
+  // A generator of its own, so the projects are otherwise the same as without shared areas.
+  const share = prng(seed + 10_000);
   const pick = <T>(list: readonly T[]): T => list[Math.floor(rand() * list.length)] as T;
   const items: WorkItem[] = [];
   let id = 0;
@@ -140,6 +142,17 @@ export function randomProject(seed: number): Case {
   });
   const [first] = forecast_teams;
   const whole = names.length > 1;
+  // Some work sits in an area two teams share, or in the area of a team whose sprint it is not in.
+  if (whole)
+    for (const it of items) {
+      if (it.item_type !== 'Story' || share() > 0.25) continue;
+      for (const t of forecast_teams.slice(1)) {
+        const at = t.members.indexOf(it.id);
+        const joins = share() < 0.6;
+        if (joins && at < 0) t.members.push(it.id);
+        if (!joins && at >= 0) t.members.splice(at, 1);
+      }
+    }
   const s = snapshot(items, {
     iterations: first?.iterations ?? [],
     teams: whole ? [] : [{ project: 'P', team: 'Alpha', iterations: [] }],
