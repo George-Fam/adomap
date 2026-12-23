@@ -17,14 +17,24 @@
 .tbl-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: hidden;
+  overflow: auto;
   border-top: 1px solid var(--line);
 }
 .tbl-scroll[hidden] {
   display: none;
 }
 .tbl .tbl-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  /* The Fluent contrib header sets overflow-x: auto and would become a second scroller. */
+  overflow: visible;
   background: var(--surface);
+}
+/* Own stacking layer so focus outlines and positioned cells in rows stay below the sticky header. */
+.tbl-rows {
+  position: relative;
+  z-index: 0;
 }
 .tbl .tbl-row {
   box-sizing: border-box;
