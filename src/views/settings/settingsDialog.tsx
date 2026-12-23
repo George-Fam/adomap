@@ -236,7 +236,7 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
   };
   const [saving, setSaving] = useState(false);
   const [added, setAdded] = useState<{ name: string; notice: ProfileNotice } | null>(null);
-  const [spnConfirm, setSpnConfirm] = useState<{ host: string; spn: string } | null>(null);
+  const [spnConfirm, setSpnConfirm] = useState<Fields | null>(null);
   const serverEdited = useRef(false);
 
   function splitOrganization(): void {
@@ -250,11 +250,10 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
     });
   }
 
-  function formBody(): SettingsForm {
+  function formBody(f = latest.current): SettingsForm {
     // The settings as saved now, not as the dialog opened: a refresh or detection since may
     // have learnt the project's GUID or process. Only the fields of the form change.
     const base = store.get().snapshot?.settings ?? cur;
-    const f = latest.current;
     const edited = connection
       ? withProjectName(
           {
@@ -322,7 +321,13 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
     const serverChanged = urlKey(latest.current.server) !== urlKey(saved.server_url);
     // Ask for confirmation whenever an SPN is new, changed, or paired with a different server URL.
     if (spn && (spn !== (saved.kerberos_spn ?? '') || serverChanged)) {
-      setSpnConfirm({ host: hostOf(latest.current.server), spn });
+      setSaving(true);
+      const checked = latest.current;
+      void store.checkSettings(formBody(checked)).then((ok) => {
+        setSaving(false);
+        // The form stays editable while the check runs, so confirm and save the values that were checked.
+        if (ok && dlg.isOpen()) setSpnConfirm(checked);
+      });
       return;
     }
     save(formBody());
@@ -353,12 +358,12 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
   if (spnConfirm)
     return (
       <SpnConfirmStep
-        host={spnConfirm.host}
-        spn={spnConfirm.spn}
+        host={hostOf(spnConfirm.server)}
+        spn={spnConfirm.spn.trim()}
         onBack={() => setSpnConfirm(null)}
         onConfirm={() => {
           setSpnConfirm(null);
-          save(formBody());
+          save(formBody(spnConfirm));
         }}
       />
     );

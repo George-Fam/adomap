@@ -597,7 +597,7 @@ pub fn check_authorize_url(url: &Url, port: u16) -> Result<(), AppError> {
         return Err(blocked("user information or a fragment is not allowed"));
     }
     if url.path() != format!("/{TENANT}/oauth2/v2.0/authorize") {
-        return Err(blocked("not the authorization endpoint"));
+        return Err(blocked("not the sign-in endpoint"));
     }
     let scope = scopes().map(|s| s.to_string()).join(" ");
     let redirect = loopback_redirect(port);
@@ -621,12 +621,12 @@ pub fn check_authorize_url(url: &Url, port: u16) -> Result<(), AppError> {
             _ => false,
         };
         if !ok {
-            return Err(blocked("an unexpected authorization parameter"));
+            return Err(blocked("an unexpected sign-in parameter"));
         }
         seen.push(name);
     }
     if seen.len() != 7 {
-        return Err(blocked("a missing authorization parameter"));
+        return Err(blocked("a missing sign-in parameter"));
     }
     Ok(())
 }

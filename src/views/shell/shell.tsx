@@ -18,11 +18,13 @@ import {
 } from '@fluentui/react-icons';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { AppError } from '../../api/generated/AppError';
+import type { AuthKind } from '../../api/generated/AuthKind';
 import type { AppSnapshot } from '../../api/generated/AppSnapshot';
 import type { Profile } from '../../api/generated/Profile';
 import type { Theme } from '../../api/generated/Theme';
 import { redetectFields, redetectText } from '../../domain/profileUpgrade';
 import { activeProject } from '../../domain/settings';
+import { credentialsHint } from '../../domain/signIn';
 import { createRedetectMemory } from '../../state/projectPrefs';
 import type { AppState, Store } from '../../state/store';
 import type { ProfileOptions } from '../profile/profileView';
@@ -69,20 +71,20 @@ function needsEntraSignIn(snap: AppSnapshot | null | undefined): boolean {
   return signsInWithEntra(snap) && !snap?.has_token;
 }
 
-function hint(e: AppError, mode: HostMode, entra: boolean): string {
+function hint(e: AppError, mode: HostMode, auth: AuthKind | undefined): string {
   // The token, certificate and credentials hints point to desktop-only settings. The extension's
   // `blocked` errors (origin check, allowlist) say what happened themselves: shown as they are.
   if (mode === 'extension' && e.code !== 'no_profile') return '';
   switch (e.code) {
     case 'no_token':
       // Entra ID: the message itself says how to sign in (the banner offers the browser sign-in).
-      return entra ? '' : 'No token stored. Open Settings to add one.';
+      return auth === 'entra' ? '' : 'No token stored. Open Settings to add one.';
     case 'no_profile':
       return 'No process profile yet. Open Profile to detect or load one.';
     case 'tls':
       return 'The server certificate is not trusted. Add its CA certificate in Settings.';
     case 'auth':
-      return 'The server rejected the credentials. Check the token in Settings.';
+      return credentialsHint(auth);
     case 'blocked':
       return 'The request was blocked by the read-only allowlist.';
     default:
@@ -203,7 +205,7 @@ export function Shell() {
   const dialogOpen = useAppSlotsOpen();
   const error = st.error && !dialogOpen ? st.error : null;
   const entra = signsInWithEntra(snap);
-  const extra = error ? hint(error, desktop ? 'desktop' : 'extension', entra) : '';
+  const extra = error ? hint(error, desktop ? 'desktop' : 'extension', snap?.settings?.connection.auth) : '';
 
   const warnings = [...(snap?.warnings ?? []), ...(snap?.data?.warnings ?? [])];
   const signIn = !!error && error.code === 'no_token' && desktop && entra && !!store.browserSignIn;

@@ -26,6 +26,7 @@ export const tauriClient: Client = {
     call<Refreshed>('refresh', options?.codeSignIn ? { codeSignIn: true } : undefined),
   history: (request: HistoryRequest) => call<HistoryResult>('history', { request }),
   saveSettings: (form: SettingsForm) => call<AppSnapshot>('save_settings', { form }),
+  checkSettings: (form: SettingsForm) => call<null>('save_settings', { form, checkOnly: true }),
   learnProject: () => call<AppSnapshot>('learn_project'),
   detectProfile: () => call<Detection>('detect_profile'),
   saveProfile: (profile: Profile, overlay?: ProjectOverlay | null, projectId?: string | null) =>
