@@ -1,5 +1,7 @@
 import type { HistoryRequest } from '../../src/api/generated/HistoryRequest';
 import type { HistoryResult } from '../../src/api/generated/HistoryResult';
+import type { HistorySnapshot } from '../../src/api/generated/HistorySnapshot';
+import { narrowSnapshot } from '../../src/domain/pace/share';
 import type { SnapshotDoc, SnapshotRequest } from './cli';
 import { ToolError } from './cli';
 
@@ -79,4 +81,70 @@ export function historyOf(
     }
     return answer;
   };
+}
+
+// The most instants one `adomap-cli history` takes (docs/cli.md).
+const MAX_INSTANTS = 60;
+// Items times instants in one answer. Reading this many takes just under 1 GB, so a very big project takes more reads.
+const MAX_ROWS = 400_000;
+
+interface Waiting {
+  req: HistoryRequest;
+  resolve: (r: HistoryResult) => void;
+  reject: (e: unknown) => void;
+}
+
+// Every `adomap-cli history` reads the whole history of the project from the server, so the requests made together
+// share one read of the backlog, and reads run one after the other. After a failed read nothing more is asked for: on a
+// server that does not answer, each further call would only wait for its time limit again.
+export function oneRead(load: (req: HistoryRequest) => Promise<HistoryResult>, items: number) {
+  const step = Math.max(1, Math.min(MAX_INSTANTS, Math.floor(MAX_ROWS / Math.max(1, items))));
+  let waiting: Waiting[] = [];
+  let last: Promise<unknown> = Promise.resolve();
+  let failed: { error: unknown } | null = null;
+
+  const read = async (batch: readonly Waiting[]): Promise<void> => {
+    const instants = [...new Set(batch.flatMap((w) => w.req.instants))].sort();
+    const found = batch.map(() => new Map<string, HistorySnapshot>());
+    const future = new Set<string>();
+    const warnings = new Set<string>();
+    for (let i = 0; i < instants.length; i += step) {
+      const r = await load({ instants: instants.slice(i, i + step), iteration: null });
+      for (const f of r.future) future.add(f);
+      for (const w of r.warnings) warnings.add(w);
+      // Cut down at once: the whole backlog at every instant would not fit in memory for a big project.
+      for (const snap of r.snapshots)
+        batch.forEach(({ req: { iteration, instants: own } }, k) => {
+          if (own.includes(snap.instant))
+            found[k]?.set(snap.instant, iteration === null ? snap : narrowSnapshot(snap, iteration));
+        });
+    }
+    batch.forEach(({ req, resolve }, k) =>
+      resolve({
+        snapshots: req.instants.flatMap((i) => found[k]?.get(i) ?? []),
+        future: req.instants.filter((i) => future.has(i)),
+        warnings: [...warnings],
+      }),
+    );
+  };
+
+  const flush = (): void => {
+    const batch = waiting;
+    waiting = [];
+    last = last.then(async () => {
+      try {
+        if (failed) throw failed.error;
+        await read(batch);
+      } catch (error) {
+        failed = { error };
+        for (const w of batch) w.reject(error);
+      }
+    });
+  };
+
+  return (req: HistoryRequest): Promise<HistoryResult> =>
+    new Promise((resolve, reject) => {
+      waiting.push({ req, resolve, reject });
+      if (waiting.length === 1) setTimeout(flush, 0);
+    });
 }

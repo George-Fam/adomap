@@ -142,6 +142,34 @@ Pace tools (`get_sprint_burndown` through `get_critical_path`) also accept:
 | `get_item` | `id` (required) | Item fields, parent, children, dependency links, rolled-up card, wave, readiness, `waiting_on`, `assessed_target` and `link_dates` |
 | `export_table` | `query`, `status`, `ready_only`, `priority`, `bom` | The Table view as CSV text (RFC 4180, CRLF) instead of JSON; writes no file |
 
+## Report (PDF)
+
+`adomap-mcp report` writes the [report](views.md#report-pdf) of a project as a PDF file. It is a command for a terminal or a scheduled job, not a tool for the assistant.
+
+```sh
+npx -y adomap-mcp report --project "Atlas" --refresh --leave-out-people --out atlas.pdf
+```
+
+| Option | Meaning |
+|---|---|
+| `--project NAME` | Project name or ID. Default: the app's active project. |
+| `--refresh` | Fetch fresh data first (read-only). Default: the app's cached data. |
+| `--card-level NAME` | Level of the cards, for example `Stories`. Default: as in a new project in the app. |
+| `--paper A4\|Letter` | Paper size. Default: `A4`. |
+| `--leave-out-people` | Leave out assignees and external owners. |
+| `--out FILE` | File to write. Default: `<project>-report-<date>.pdf` in the current folder. |
+| `--force` | Replace the file if it exists. The old file stays until the new one is complete. |
+
+The command prints the name of the file. Warnings go to `stderr`, for example about characters that the font does not have.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | The report is complete. |
+| `1` | There is no report: wrong options, no data, or the file exists already. |
+| `3` | The report is written, but parts are missing because the history could not be read. `stderr` says which parts and why, and page 1 lists them. |
+
+The command has no **What changed**, because your last reading is kept in the browser, and it does not apply filters or snoozes. The charts read history through `adomap-cli history`, so they need a connection to the server. All charts share one read, with at most 5 minutes for each 60 points in time. After a failed read the command does not ask again.
+
 ## Errors
 
 | Message | What to do |
@@ -157,7 +185,7 @@ Pace tools (`get_sprint_burndown` through `get_critical_path`) also accept:
 
 ## Security
 
-- **Read-only:** spawns only `adomap-cli` (`snapshot` and `history`). Writes no files, opens no network connections, and sets `readOnlyHint` on every tool.
+- **Read-only:** spawns only `adomap-cli` (`snapshot` and `history`). The tools write no files. Only `adomap-mcp report` writes one: the PDF you ask for. No network connections of its own; `readOnlyHint` is set on every tool.
 - **No credentials in Node:** tokens, keyring, TLS, Entra ID, and Windows sign-in stay in `adomap-cli`.
 - **In-memory images and clean stdio:** chart PNGs render in memory (no browser or temp files). `stdout` carries MCP only; `stderr` is for internal errors.
 
@@ -168,7 +196,7 @@ npm ci && npm ci --prefix mcp
 npm run --prefix mcp check    # lint, typecheck, tests, and bundle in mcp/dist/
 ```
 
-The bundle (`mcp/dist/adomap-mcp.js`) has no runtime dependencies. To test against the mock server, build `adomap-cli` (`cargo build -p adomap-cli`), set `ADOMAP_BIN`, and run `node mcp/dist/adomap-mcp.js` from an MCP client.
+The bundle (`mcp/dist/`) has no runtime dependencies. `report.js` holds the PDF library and loads only for the report command. To test against the mock server, build `adomap-cli` (`cargo build -p adomap-cli`), set `ADOMAP_BIN`, and run `node mcp/dist/adomap-mcp.js` from an MCP client.
 
 The package shares the app's version (`scripts/check-version.sh`, `scripts/bump-version.sh`) and is published to npm by the release workflow.
 
