@@ -1,3 +1,4 @@
+import { byBacklog } from '../../domain/workspace';
 import type { WorkItem } from '../../api/generated/WorkItem';
 
 // Fixed stage-pixel card size (scale 1) so layout needs no DOM measurement.
@@ -126,8 +127,8 @@ export function layoutWaves(input: WaveInput): WaveLayout {
         return ys.length > 0 ? ys.reduce((a, b) => a + b, 0) / ys.length : Infinity;
       };
       const keyed = cell.map((c) => ({ c, k: key(c) }));
-      // Infinity - Infinity is NaN, which is falsy: ties fall through to the next key.
-      keyed.sort((a, b) => a.k - b.k || (a.c.rank ?? Infinity) - (b.c.rank ?? Infinity) || a.c.id - b.c.id);
+      // Infinity - Infinity is NaN, which is falsy: ties fall through to the backlog order.
+      keyed.sort((a, b) => a.k - b.k || byBacklog(a.c, b.c));
       const rowsHere = Math.ceil(cell.length / col.subs);
       keyed.forEach(({ c }, i) => {
         const sub = Math.floor(i / rowsHere);
