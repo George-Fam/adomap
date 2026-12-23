@@ -23,7 +23,7 @@ import type { ContentViewProps, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
 import { cardTimeSpan, columnTiming, computeCard, type RoadmapCard } from './model';
 import { attachDeps, ConflictMark, conflictText, type Deps } from './deps';
-import { GroupHead, groupProgress } from './group';
+import { type GroupCard, GroupHead, groupProgress } from './group';
 import { plural, shortDate, shortRange } from '../shared/format';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch } from '../shared/ui';
@@ -305,12 +305,16 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
     return { out, head: <HeadRow p={p} ctx={ctx} /> };
   }, [p, conflicts, ctx, actions]);
 
-  const isShown = (r: Row): boolean => visible(r.card.id) && (showDone || !isDone(r.card));
-  const groups = p.groups.map((g) => {
-    const flags = g.rows.map(isShown);
-    const vis = g.rows.filter((_r, i) => flags[i]);
-    return { g, flags, vis: vis.length, progress: groupProgress(vis.map((r) => r.data)) };
-  });
+  const groups = useMemo(() => {
+    const asCard = (r: Row): GroupCard => ({ card: r.card, d: r.data });
+    return p.groups.map((g) => {
+      const matching = g.rows.filter((r) => visible(r.card.id));
+      const flags = g.rows.map((r) => visible(r.card.id) && (showDone || !isDone(r.card)));
+      const vis = g.rows.filter((_r, i) => flags[i]);
+      // Progress covers every filtered card, so "Show done" does not change it.
+      return { g, flags, vis: vis.length, progress: groupProgress(matching.map(asCard), vis.map(asCard)) };
+    });
+  }, [p.groups, visible, showDone]);
   const shown = groups.reduce((n, x) => n + x.vis, 0);
   const onlyDone = shown === 0 && !showDone && p.groups.some((g) => g.rows.some((r) => visible(r.card.id)));
 
