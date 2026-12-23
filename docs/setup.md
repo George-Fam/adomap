@@ -38,6 +38,8 @@ Give the token these scopes:
 
 The desktop app stores the token in the OS keyring only, never in a file, cache, or log. Choose **Forget token** in **Settings** to remove it.
 
+At start, the system may ask for permission or a password to read the saved sign-in. On macOS, this happens when `adomap-cli` saved it; choose **Always Allow** in that dialog to stop the question on later starts. On Linux, the dialog asks for the password of a locked keyring. If you refuse, adomap offers **Try again**.
+
 ### Microsoft Entra ID (Services only)
 
 Choose **Microsoft Entra ID** under **Authentication** in **Settings**, then select **Sign in with Microsoft**.

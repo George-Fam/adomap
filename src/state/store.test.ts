@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
-import type { Client } from '../api/client';
+import type { Client, StateOptions } from '../api/client';
 import type { SettingsForm } from '../api/generated/SettingsForm';
 import type { Snapshot } from '../api/generated/Snapshot';
 import { DEFAULT_SETTINGS, EMPTY_OVERLAY } from '../domain/settings';
@@ -68,6 +68,81 @@ describe('store', () => {
     expect(await s.load()).toBe(true);
     expect(s.get().snapshot?.has_token).toBe(true);
     expect(seen).toEqual([true, false, false]);
+  });
+
+  describe('the saved sign-in at start', () => {
+    const pat = { ...DEFAULT_SETTINGS, connection: { ...DEFAULT_SETTINGS.connection, auth: 'pat' as const } };
+
+    it('fast read: never waiting', async () => {
+      vi.mocked(api.getState).mockResolvedValue(snap({ settings: pat, has_token: true }));
+      const s = createStore(api);
+      const seen: unknown[] = [];
+      s.subscribe((st) => seen.push(st.keyring));
+      await s.load();
+      expect(new Set(seen)).toEqual(new Set([null]));
+    });
+
+    it('slow read: waiting without any data, then goes on by itself', async () => {
+      let answer!: (s: AppSnapshot) => void;
+      let options!: StateOptions;
+      vi.mocked(api.getState).mockImplementation((o: StateOptions) => {
+        options = o;
+        return new Promise((done) => (answer = done));
+      });
+      const s = createStore(api);
+      const loaded = s.load();
+      options.onKeyring?.('waiting');
+      expect(s.get()).toMatchObject({ keyring: 'waiting', snapshot: null });
+      answer(snap({ settings: pat, has_token: true, data }));
+      await loaded;
+      expect(s.get()).toMatchObject({ keyring: null, busy: false, snapshot: { data } });
+      options.onKeyring?.('waiting');
+      expect(s.get().keyring).toBeNull();
+    });
+
+    it('denied read: unread until the user asks again', async () => {
+      vi.mocked(api.getState).mockImplementationOnce((o: StateOptions) => {
+        o.onKeyring?.('unread');
+        return Promise.resolve(snap({ settings: pat }));
+      });
+      const s = createStore(api);
+      await s.load();
+      expect(api.getState).toHaveBeenLastCalledWith(expect.objectContaining({ ask: false }));
+      expect(s.get()).toMatchObject({ keyring: 'unread', error: null });
+      vi.mocked(api.getState).mockResolvedValue(snap({ settings: pat, has_token: true }));
+      await s.load(true);
+      expect(api.getState).toHaveBeenLastCalledWith(expect.objectContaining({ ask: true }));
+      expect(s.get().keyring).toBeNull();
+    });
+
+    it('a sign-in without a saved token does not report an unread one', async () => {
+      const connection = { ...pat.connection, auth: 'windows' as const };
+      vi.mocked(api.getState).mockImplementation((o: StateOptions) => {
+        o.onKeyring?.('unread');
+        return Promise.resolve(snap({ settings: { ...pat, connection } }));
+      });
+      const s = createStore(api);
+      await s.load();
+      expect(s.get().keyring).toBeNull();
+    });
+
+    it('coming back to the window does not read it again while the data is there', async () => {
+      vi.mocked(api.getState).mockResolvedValue(snap({ settings: pat, has_token: true, data }));
+      const s = createStore(api);
+      await s.load();
+      vi.mocked(api.getState).mockClear();
+      await s.recheck();
+      expect(vi.mocked(api.getState).mock.calls).toEqual([[{ peek: true }]]);
+    });
+
+    it('a read denied during a refresh is reported the same way', async () => {
+      vi.mocked(api.getState).mockResolvedValue(snap({ settings: pat, has_token: true }));
+      vi.mocked(api.refresh).mockRejectedValue({ code: 'keyring', message: 'no' });
+      const s = createStore(api);
+      await s.load();
+      expect(await s.refresh()).toBe(false);
+      expect(s.get()).toMatchObject({ keyring: 'unread', error: null });
+    });
   });
 
   it('keeps the AppError on failure and clears it on the next call', async () => {

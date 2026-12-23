@@ -407,8 +407,27 @@ where
     }
 
     pub fn load_state(&self) -> AppSnapshot {
-        let settings = SettingsStore::load(&self.files);
-        let has_token = settings.as_ref().is_some_and(|s| self.has_token(s));
+        let mut settings = SettingsStore::load(&self.files);
+        // The read can last minutes, during which adomap-cli can change the connection.
+        // The loop holds the answer for the settings it shows, and the cache is loaded only
+        // after it, so no data of another connection or account can show.
+        let has_token = loop {
+            let found = settings.as_ref().is_some_and(|s| self.has_token(s));
+            let read_for = settings.map(|s| s.connection);
+            settings = SettingsStore::load(&self.files);
+            if settings.as_ref().map(|s| &s.connection) == read_for.as_ref() {
+                break found;
+            }
+        };
+        self.snapshot(settings, has_token)
+    }
+
+    // Same state without a keyring read, so has_token is always false in it.
+    pub fn peek_state(&self) -> AppSnapshot {
+        self.snapshot(SettingsStore::load(&self.files), false)
+    }
+
+    fn snapshot(&self, settings: Option<Settings>, has_token: bool) -> AppSnapshot {
         let profiles = ProfileStore::list(&self.files);
         let active = settings.as_ref().and_then(|s| s.active().map(|p| (s, p)));
         let resolved = active.and_then(|(s, p)| resolve(s, p, &profiles));
@@ -1449,6 +1468,38 @@ mod tests {
             assert_eq!(app.source.lookups.load(Ordering::SeqCst), 1);
             assert!(app.load_state().data.is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn a_connection_changed_while_the_keyring_asks_shows_nothing_of_the_old_one() {
+        struct ChangesMeanwhile<'a>(&'a Mem, RefCell<Option<Settings>>);
+        impl SecretStore for ChangesMeanwhile<'_> {
+            fn get(&self, key: &str) -> Result<Option<Secret>, AppError> {
+                if let Some(other) = self.1.borrow_mut().take() {
+                    *self.0.settings.borrow_mut() = Some(other);
+                }
+                Fake(self.0).get(key)
+            }
+            fn set(&self, _: &str, _: &str) -> Result<(), AppError> {
+                unreachable!()
+            }
+            fn delete(&self, _: &str) -> Result<(), AppError> {
+                unreachable!()
+            }
+        }
+        let mem = Mem::default();
+        let first = app(&mem);
+        first.save_settings(form("secret")).unwrap();
+        first.save_profile(profile(), None, None).unwrap();
+        first.refresh().await.unwrap();
+        assert!(first.load_state().data.is_some());
+        let mut other = mem.settings.borrow().clone().unwrap();
+        other.connection.collection = "Other".into();
+        let secrets = ChangesMeanwhile(&mem, RefCell::new(Some(other.clone())));
+        let app = AppService::new(FakeSource::default(), FakeAuth, secrets, Fake(&mem));
+        let snap = app.load_state();
+        assert_eq!(snap.settings.unwrap().connection, other.connection);
+        assert!(!snap.has_token && snap.data.is_none());
     }
 
     #[tokio::test]
