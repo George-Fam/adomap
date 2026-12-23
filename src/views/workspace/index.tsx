@@ -18,6 +18,7 @@ import {
 } from '@fluentui/react-components';
 import { DismissRegular } from '@fluentui/react-icons';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import type { MarkStore } from '../../api/client';
 import type { AppError } from '../../api/generated/AppError';
 import type { HistoryRequest } from '../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../api/generated/HistoryResult';
@@ -29,7 +30,7 @@ import { formatNumber, pointsAmount } from '../../domain/pace/stats';
 import { anyItem } from '../../domain/linkItems';
 import { highestLevelWithCards, visibleLevels, type MapModel } from '../../domain/mapModel';
 import { pointedWork } from '../../domain/pace/points';
-import { activeProject } from '../../domain/settings';
+import { activeProject, EMPTY_OVERLAY } from '../../domain/settings';
 import { hasLanes, listedTeam, primaryOnly } from '../../domain/teams';
 import {
   cardRows,
@@ -60,6 +61,7 @@ export interface WorkspaceHost {
   openItem(id: number): unknown;
   history(request: HistoryRequest): Promise<HistoryResult | AppError>;
   saveTeamUnit(team: string, unit: BurndownUnit | null): unknown;
+  marks?: MarkStore;
 }
 
 const VIEW_LABELS = new Map(VIEWS);
@@ -217,7 +219,14 @@ export function Workspace({
 
   const projectName = projects.find((x) => x.id === projectId)?.name;
   const teamUnits = activeProject(settings)?.team_units;
-  const wholeProject = (activeProject(settings)?.team ?? '').trim() === '';
+  const teamInScope = (activeProject(settings)?.team ?? '').trim();
+  const wholeProject = teamInScope === '';
+  const overlay = activeProject(settings)?.overlay ?? EMPTY_OVERLAY;
+  const marks = useMemo(
+    () =>
+      store.marks && projectId !== null ? { store: store.marks, projectId, team: teamInScope, overlay } : undefined,
+    [store, projectId, teamInScope, overlay],
+  );
 
   const built = useMemo(() => {
     const { snapshot: all, profile, fetchedAt } = input;
@@ -616,6 +625,7 @@ export function Workspace({
               openView,
               recall,
               subject,
+              marks,
               focusCard: setFocusCard,
             })}
             {viewFailed && <LoadFailed part={viewPart} onRetry={focusTab} />}
