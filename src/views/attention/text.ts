@@ -9,6 +9,9 @@ export function reasonText(key: ReasonKey, detail: string): string {
   return capital(detail);
 }
 
+// Checks grouped under the zero-hit filter when they have no matches.
+export const MINOR = new Set<ReasonKey>(['notStarted', 'doneLate', 'noOwner', 'mismatch', 'blockedNoReason']);
+
 export const FILTERS: ReadonlyArray<{ key: ReasonKey; label: string; hint: string }> = [
   { key: 'late', label: 'Late', hint: 'Past target date, or no target date and sprint ended' },
   { key: 'stale', label: 'Stale', hint: 'In progress with no change for' },
@@ -37,6 +40,29 @@ export const ALL = {
 
 export const COLUMNS = { item: 'Item', state: 'State', waiting: 'Waiting on it' };
 export const WHY = 'Why it is here';
+export const NONE = 'None';
+export const NO_POINTS = 'No points';
+export const TARGET_DATE = 'Target date';
+export const HEADS = {
+  assignee: 'Assignee',
+  sprint: 'Sprint',
+  priority: 'Priority',
+  left: 'Left to do',
+  below: 'Open below',
+  inState: 'In this state for',
+  parent: 'Where',
+  due: 'Was due',
+  lateBy: 'Late by',
+  unchanged: 'No change for',
+  closed: 'Closed',
+  disagree: 'What disagrees',
+};
+
+export const under = (parent: string): string => `under ${parent}`;
+
+export const QUIET = { hint: 'These checks found nothing', check: 'Check', looksFor: 'What it looks for' };
+export const quietLabel = (n: number): string => `${plural(n, 'check')} with 0`;
+
 export const STALE_AFTER = 'Stale after';
 
 export const EMPTY = {

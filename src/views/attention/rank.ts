@@ -1,7 +1,8 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { dueCheck, type Late } from '../../domain/due';
 import { waitingOnIt } from '../../domain/linkItems';
-import { daysSince, isInProgress } from '../../domain/workspace';
+import type { MapColumn } from '../../domain/mapModel';
+import { childrenIndex, daysSince, isInProgress } from '../../domain/workspace';
 import type { ViewContext } from '../contract';
 import { attentionInput, runRules, undatedItems, type RuleKey } from './model';
 import { reasonText } from './text';
@@ -29,6 +30,8 @@ export interface Attention {
   rows: Row[];
   next: Row[];
   undated: number;
+  kids: Map<number, WorkItem[]>;
+  sprints: ReadonlyMap<string, MapColumn>;
   off: Array<{ key: RuleKey; title: string; needs: string }>;
 }
 
@@ -100,7 +103,14 @@ export function buildAttention(ctx: AttentionContext): Attention {
   }
   const at = (r: Reason): number => REASON_ORDER.indexOf(r.key);
   for (const row of rows.values()) row.reasons.sort((a, b) => at(a) - at(b));
-  return { rows: [...rows.values()].sort(byImportance), next, undated: undatedItems(input).length, off };
+  return {
+    rows: [...rows.values()].sort(byImportance),
+    next,
+    undated: undatedItems(input).length,
+    kids: childrenIndex(input.items),
+    sprints: input.sprints,
+    off,
+  };
 }
 
 // Rows are built once at the lowest threshold; a higher one only takes reasons away.
