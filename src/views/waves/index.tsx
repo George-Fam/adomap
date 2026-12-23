@@ -34,7 +34,7 @@ import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch, StateBadge } from '../shared/ui';
 import { CARD_H, CARD_W, COL_GAP, layoutWaves, linkedIds, PAD, ROW_GAP, SUB_GAP } from './layout';
 import { scheduleWaves } from './schedule';
-import { clampScale, fitScale, scrollAfterZoom } from './viewport';
+import { clampScale, fitLane, fitScale, scrollAfterZoom } from './viewport';
 
 const DRAG_THRESHOLD = 3;
 // Card font size at scale 1, in px; card sizes in waves.css are in em of this.
@@ -195,6 +195,7 @@ function Waves({
   }
   const lastPos = kept.pos;
   const boxes = new Map(l.lanes.map((b) => [b.lane, b]));
+  const shortest = Math.min(...l.lanes.map((b) => b.height * s));
 
   const cardParts = useMemo(() => {
     const waveText = (id: number): string => {
@@ -587,8 +588,20 @@ function Waves({
                   title={`${name}: ${plural(col.count, 'card')} shown`}
                   style={vars({ '--x': px(col.x * s + i * extra), '--w': px(col.width * s + extra) })}
                 >
-                  <strong>{name}</strong>
-                  <span>{`· ${plural(col.count, 'card')}`}</span>
+                  <strong>
+                    {col.wave === null ? (
+                      name
+                    ) : (
+                      <>
+                        <span className="wv-head-full">{name}</span>
+                        <span className="wv-head-short" aria-hidden="true">{`W${col.wave + 1}`}</span>
+                      </>
+                    )}
+                  </strong>
+                  <span>
+                    {`· ${col.count}`}
+                    <span className="wv-head-unit">{col.count === 1 ? ' card' : ' cards'}</span>
+                  </span>
                 </div>
               );
             })}
@@ -604,6 +617,7 @@ function Waves({
                   ? `#${lane.item.id} · ${plural(b.count, 'card')}`
                   : plural(b.count, 'card')
                 : '';
+              const fit = fitLane(b ? b.height * s : 0, shortest);
               const parts = (
                 <>
                   <span className="wv-lane-title">{title}</span>
@@ -614,9 +628,18 @@ function Waves({
               return (
                 <div
                   key={lane.key ?? 'u'}
-                  className="wv-lane"
+                  className={`wv-lane${fit.inline ? ' inline' : ''}`}
                   hidden={!b}
-                  style={b ? vars({ '--y': px(b.top * s), '--h': px(b.height * s) }) : undefined}
+                  style={
+                    b
+                      ? vars({
+                          '--y': px(b.top * s),
+                          '--h': px(b.height * s),
+                          '--lk': String(fit.k),
+                          '--ln': String(fit.lines),
+                        })
+                      : undefined
+                  }
                 >
                   {/* The lane box is a div (a button would centre its content); the sticky inner part is the button. */}
                   {it ? (
