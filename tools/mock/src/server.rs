@@ -253,6 +253,7 @@ const BLOCKED_REASON: &str = "Custom.BlockingReason";
 const EXTERNAL_OWNER: &str = "Custom.ExternalOwner";
 const BLOCKED_FLAG: &str = "Microsoft.VSTS.CMMI.Blocked";
 const CHANGED_DATE: &str = "System.ChangedDate";
+const AUTHORIZED_DATE: &str = "System.AuthorizedDate";
 const STATE_CHANGE_DATE: &str = "Microsoft.VSTS.Common.StateChangeDate";
 const ACTIVATED_DATE: &str = "Microsoft.VSTS.Common.ActivatedDate";
 const CLOSED_DATE: &str = "Microsoft.VSTS.Common.ClosedDate";
@@ -927,6 +928,12 @@ fn route(
         ),
         (["wit", "wiql"], true) if prefix.len() >= 2 => wiql(sh, body),
         (["wit", "workitemsbatch"], true) if prefix.len() >= 2 => batch(sh, body, host),
+        (["wit", "reporting", "workitemrevisions"], false) if prefix.len() >= 2 => {
+            feed_page(revision_feed(sh, query.get("fields")), query)
+        }
+        (["wit", "reporting", "workitemlinks"], false) if prefix.len() >= 2 => {
+            feed_page(link_feed(sh), query)
+        }
         (["wit", "wiql" | "workitemsbatch"], false) => error(
             StatusCode::METHOD_NOT_ALLOWED,
             "MethodNotAllowed",
@@ -1464,6 +1471,152 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
     )
 }
 
+fn fields_of(sh: &Shared, idx: usize, v: &ItemValues) -> Map<String, Value> {
+    let it = &sh.sc.items[idx];
+    let mut f = Map::new();
+    f.insert("System.Id".into(), json!(idx + 1));
+    f.insert("System.TeamProject".into(), json!(sh.sc.project));
+    f.insert("System.Title".into(), json!(it.title));
+    f.insert("System.WorkItemType".into(), json!(it.kind));
+    f.insert("System.State".into(), json!(v.state));
+    f.insert(ITERATION_PATH.into(), json!(v.iteration));
+    f.insert(AREA_PATH.into(), json!(sh.sc.area_of(it)));
+    if !it.tags.is_empty() {
+        f.insert("System.Tags".into(), json!(it.tags.join("; ")));
+    }
+    if let Some(a) = &v.assignee {
+        // The scenario's people have no account on the server. As on the 25H2 VM, such an
+        // identity has only the display name and a null id (no `uniqueName`).
+        f.insert(
+            "System.AssignedTo".into(),
+            json!({ "displayName": a, "id": null }),
+        );
+    }
+    if let Some(p) = it.priority {
+        f.insert(PRIORITY.into(), json!(p));
+    }
+    if let Some(p) = v.points {
+        f.insert(STORY_POINTS.into(), json!(p));
+    }
+    if let Some(w) = v.remaining_work {
+        f.insert(REMAINING_WORK.into(), json!(w));
+    }
+    // Absent values are left out, as the server leaves out empty fields.
+    for (name, value) in [
+        (BLOCKED_REASON, &v.blocked_reason),
+        (BLOCKED_FLAG, &v.blocked),
+        (EXTERNAL_OWNER, &it.external_owner),
+        (CHANGED_DATE, &v.changed_date),
+        (STATE_CHANGE_DATE, &v.state_change_date),
+        (ACTIVATED_DATE, &v.activated_date),
+        (CLOSED_DATE, &v.closed_date),
+        (TARGET_DATE, &it.target_date),
+    ] {
+        if let Some(v) = value {
+            f.insert(name.into(), json!(v));
+        }
+    }
+    if let Some(r) = it.rank {
+        f.insert(STACK_RANK.into(), json!(r));
+    }
+    f
+}
+
+// Smaller than Server 25H2's 1,000 so the synthetic scenario exercises pagination.
+const FEED_PAGE: usize = 100;
+
+fn feed_page(rows: Vec<Value>, query: &BTreeMap<String, String>) -> Response<Body> {
+    let from = query
+        .get("continuationToken")
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(0);
+    let end = rows.len().min(from + FEED_PAGE);
+    let values = rows.get(from..end).unwrap_or_default();
+    respond(
+        StatusCode::OK,
+        json!({ "values": values, "continuationToken": end.to_string(),
+                "isLastBatch": end == rows.len() }),
+    )
+}
+
+// Date for items without scenario revisions so they exist at every instant, matching `ASOF`.
+const ALWAYS: &str = "1970-01-01T00:00:00Z";
+
+impl Shared {
+    fn dates(&self, idx: usize) -> Vec<&str> {
+        let own = self.revisions[idx].iter();
+        let dates: Vec<&str> = own.map(|n| self.sc.revisions[*n].date.as_str()).collect();
+        if dates.is_empty() {
+            vec![ALWAYS]
+        } else {
+            dates
+        }
+    }
+}
+
+// The scenario has no title, type, area, or tag history and no deleted or moved items, so every row uses current values.
+fn revision_feed(sh: &Shared, fields: Option<&String>) -> Vec<Value> {
+    let wanted: Option<Vec<String>> =
+        fields.map(|f| f.split(',').map(str::to_ascii_lowercase).collect());
+    let mut rows = Vec::new();
+    for idx in 0..sh.sc.items.len() {
+        for (n, date) in sh.dates(idx).into_iter().enumerate() {
+            let Some(v) = sh.item_at(idx, crate::util::iso_secs(date)) else {
+                continue;
+            };
+            let mut f = fields_of(sh, idx, &v);
+            f.insert(CHANGED_DATE.into(), json!(date));
+            f.insert(AUTHORIZED_DATE.into(), json!(date));
+            if let Some(w) = &wanted {
+                f.retain(|k, _| w.contains(&k.to_ascii_lowercase()));
+            }
+            rows.push((date, json!({ "id": idx + 1, "rev": n + 1, "fields": f })));
+        }
+    }
+    rows.sort_by_key(|(date, _)| crate::util::iso_secs(date));
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+fn link_feed(sh: &Shared) -> Vec<Value> {
+    let secs = crate::util::iso_secs;
+    let mut events: Vec<(&str, &str, u32, u32, bool)> = Vec::new();
+    let births: Vec<&str> = (0..sh.sc.items.len()).map(|i| sh.dates(i)[0]).collect();
+    for idx in 0..sh.sc.items.len() {
+        let mut dates = sh.dates(idx);
+        dates.extend(&births);
+        dates.sort_by_key(|d| secs(d));
+        let child = idx as u32 + 1;
+        let mut parent = None;
+        for date in dates {
+            let now = sh.item_at(idx, secs(date)).and_then(|v| v.parent);
+            if now != parent {
+                events.extend(parent.map(|p| (date, HIERARCHY_FWD, p, child, false)));
+                events.extend(now.map(|p| (date, HIERARCHY_FWD, p, child, true)));
+                parent = now;
+            }
+        }
+    }
+    let scenario = sh.sc.dependencies.iter().map(|d| d.added.as_deref());
+    for ((pred, succ, _), added) in sh.deps.iter().zip(scenario) {
+        let ends = [births[*pred as usize - 1], births[*succ as usize - 1]];
+        let date = ends.into_iter().chain(added).max_by_key(|d| secs(d));
+        events.push((date.unwrap_or(ALWAYS), DEP_FWD, *pred, *succ, true));
+    }
+    events.sort_by_key(|e| secs(e.0));
+    let project = &sh.projects[0].id;
+    events
+        .into_iter()
+        .map(|(date, kind, source, target, active)| {
+            json!({ "rel": kind.trim_end_matches("-Forward"), "attributes": {
+                "linkType": kind, "sourceId": source, "targetId": target,
+                "isActive": active, "changedDate": date,
+                "changedOperation": if active { "create" } else { "remove" },
+                "changedBy": { "displayName": "Morgan Example" }, "comment": null,
+                "sourceProjectId": project, "targetProjectId": project } })
+        })
+        .collect()
+}
+
 fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
     let Ok(req) = serde_json::from_slice::<Value>(body) else {
         return error(StatusCode::BAD_REQUEST, "BadRequest", "Invalid JSON body.");
@@ -1516,56 +1669,10 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
         };
         let id = id as u32;
         let idx = id as usize - 1;
-        let it = &sh.sc.items[idx];
         let Some(v) = sh.item_at(idx, at) else {
             continue;
         };
-        let mut f = Map::new();
-        f.insert("System.Id".into(), json!(id));
-        f.insert("System.TeamProject".into(), json!(sh.sc.project));
-        f.insert("System.Title".into(), json!(it.title));
-        f.insert("System.WorkItemType".into(), json!(it.kind));
-        f.insert("System.State".into(), json!(v.state));
-        f.insert(ITERATION_PATH.into(), json!(v.iteration));
-        f.insert(AREA_PATH.into(), json!(sh.sc.area_of(it)));
-        if !it.tags.is_empty() {
-            f.insert("System.Tags".into(), json!(it.tags.join("; ")));
-        }
-        if let Some(a) = &v.assignee {
-            // The scenario's people have no account on the server. As on the 25H2 VM, such an
-            // identity has only the display name and a null id (no `uniqueName`).
-            f.insert(
-                "System.AssignedTo".into(),
-                json!({ "displayName": a, "id": null }),
-            );
-        }
-        if let Some(p) = it.priority {
-            f.insert(PRIORITY.into(), json!(p));
-        }
-        if let Some(p) = v.points {
-            f.insert(STORY_POINTS.into(), json!(p));
-        }
-        if let Some(w) = v.remaining_work {
-            f.insert(REMAINING_WORK.into(), json!(w));
-        }
-        // Absent values are left out, as the server leaves out empty fields.
-        for (name, value) in [
-            (BLOCKED_REASON, &v.blocked_reason),
-            (BLOCKED_FLAG, &v.blocked),
-            (EXTERNAL_OWNER, &it.external_owner),
-            (CHANGED_DATE, &v.changed_date),
-            (STATE_CHANGE_DATE, &v.state_change_date),
-            (ACTIVATED_DATE, &v.activated_date),
-            (CLOSED_DATE, &v.closed_date),
-            (TARGET_DATE, &it.target_date),
-        ] {
-            if let Some(v) = value {
-                f.insert(name.into(), json!(v));
-            }
-        }
-        if let Some(r) = it.rank {
-            f.insert(STACK_RANK.into(), json!(r));
-        }
+        let mut f = fields_of(sh, idx, &v);
         if let Some(w) = &wanted {
             f.retain(|k, _| w.contains(&k.to_ascii_lowercase()));
         }
