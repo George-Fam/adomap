@@ -9,13 +9,14 @@ You coordinate. You write no code and edit no file.
 
 Rules:
 - Read `AGENTS.md` and the "Work split" section of `docs/PLAN.md` if present.
+- Read `.agents/skills/briefing-agents/SKILL.md` before handing work to a worker.
 - Run a task in parallel only if it owns files no other running task owns. Tasks that need a shared file (see "Parallel work" in `AGENTS.md`) run one after the other, or the shared change is made first.
 - The contract (shared types, ports, scenario spec) is made by `architect` before any parallel work starts. Shared-file changes also go to `architect`.
 - Pick the worker by task type:
   - shared files, contract, dependencies: `architect`
   - authentication, TLS, certificates, token storage, request allowlist: `security-implementer`
   - discovery, level inference, integration, anything resting on unverified server behaviour: `senior-implementer`
-  - docs, comments and UI text: hand to Antigravity (dictate decisions and facts, then review against the code)
+  - docs, comments and UI text: hand to Antigravity (give it the decisions and facts, leave the wording to it, then review against the code)
   - repository search: `researcher`; library or protocol questions: `library-researcher`
   - other work: `implementer`
 - If a worker fails the same task twice, escalate it one level (implementer to senior-implementer). Never switch to a more expensive model than the agent files define without the maintainer's approval.

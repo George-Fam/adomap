@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Rules for contributors and coding assistants.
+Rules for contributors and coding assistants. Claude Code 2.1.277+ reads this file directly when neither `CLAUDE.md` nor `CLAUDE.local.md` is present (older versions load nothing). Do not add `CLAUDE.md`, as it hides `AGENTS.md` from Claude Code. If you use a personal `CLAUDE.local.md`, add a line with `@AGENTS.md` so Claude Code still loads these rules.
 
 ## Stack
 
@@ -37,7 +37,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 ## Writing
 
 - Write code, comments, docs and commit messages in English. No em dashes in UI text, docs, comments or commit messages. `AGENTS.md` stays at or under 90 lines. Comments explain why, only when it adds value: business rules, workarounds and quirks, warnings and constraints, intent of dense regex or maths. No narration, no API docs without a doc generator, no commented-out code.
-- Antigravity writes all documentation, code comments and on-screen (UI) text. Claude does not write them: Claude dictates the decisions and facts, then reviews what Antigravity wrote against the code.
+- Antigravity writes all documentation, code comments and on-screen (UI) text. Claude does not write them: Claude gives Antigravity the decisions and facts, the wording is Antigravity's, and Claude reviews the result against the code.
 - Antigravity reviews Claude's code changes. Claude reviews Antigravity's text.
 
 ## Ask first
@@ -76,7 +76,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 
 ## Working with agents
 
-Agents are in `.claude/agents/`. `CLAUDE.md` imports this file. Model names in agent files are aliases: change them to what your plan offers. Do not override agent models without maintainer approval; escalate one level after two failures on the same task. Fable is not used by default; ask the maintainer.
+Shared AI instructions live in `.agents/` (rules in `.agents/rules/`, skills in `.agents/skills/`); edit text there, never in the pointers. `.claude/` holds only what Claude Code needs: agent definitions (`.claude/agents/`) and pointers to the shared rule and skill. Before briefing a worker or Antigravity, read `.agents/skills/briefing-agents/SKILL.md` (handing work to another agent, correcting it and reporting; Claude agents can load it by name, but on Windows Git may check out the link as a text file, so the `.agents/` path always works). Model names in agent files are aliases: change them to what your plan offers. Do not override agent models without maintainer approval; escalate one level after two failures on the same task. Fable is not used by default; ask the maintainer.
 
 | Agent | Model | Use for |
 |---|---|---|
