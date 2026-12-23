@@ -1,7 +1,7 @@
 import type { Profile } from '../api/generated/Profile';
 import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapColumn } from './mapModel';
-import { columnEnd, columnStart, hasDates, isFinished, time } from './sprints';
+import { columnEnd, hasDates, isFinished, time } from './sprints';
 import { isBlocked, isInProgress } from './workspace';
 
 export type Bucket = 'done' | 'late' | 'blocked' | 'inProgress' | 'notStarted' | 'removed';
@@ -58,25 +58,6 @@ export function sprintIndices(columns: readonly MapColumn[]): number[] {
     if (c.path !== null) out.push(i);
   });
   return out;
-}
-
-export function defaultSprint(columns: readonly MapColumn[], asOf: string, open: readonly boolean[]): number | null {
-  const idx = sprintIndices(columns);
-  if (idx.length === 0) return null;
-  const now = time(asOf);
-  if (columns.some(hasDates) && now !== null) {
-    let lastStarted: number | null = null;
-    for (const i of idx) {
-      const s = columnStart(columns[i] ?? { start: null });
-      const e = columnEnd(columns[i] ?? { finish: null });
-      if (s === null) continue;
-      if (s <= now && (e === null || now < e)) return i;
-      if (s <= now) lastStarted = i;
-    }
-    if (lastStarted !== null) return lastStarted;
-    return idx[0] ?? null;
-  }
-  return idx.find((i) => open[i]) ?? idx[0] ?? null;
 }
 
 export interface Velocity {

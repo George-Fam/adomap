@@ -2,7 +2,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { TeamCalendar } from '../../api/generated/TeamCalendar';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { workingDaysBetween } from '../calendar';
-import { calendarDays, currentIndex, isFinished, time } from '../sprints';
+import { calendarDays, isCurrent, isFinished, time } from '../sprints';
 import { sprintIndices } from '../sprintReview';
 import type { PaceInput } from './input';
 import { formatNumber, percentile, plural } from './stats';
@@ -35,11 +35,10 @@ export interface CycleData {
 function windows(input: PaceInput): { now: number[]; before: number[] } {
   const { model, asOf } = input;
   const dated = model.columns.some((c) => c.path !== null && c.start && c.finish);
-  const running = currentIndex(model.columns, asOf);
   const past = sprintIndices(model.columns).filter((i) => {
     const c = model.columns[i];
     if (!c) return false;
-    return dated ? isFinished(c, asOf) || i === running : i <= input.sprint;
+    return dated ? isFinished(c, asOf) || isCurrent(c, asOf) : i <= input.sprint;
   });
   const now = past.slice(-CYCLE_WINDOW);
   return { now, before: past.slice(-2 * CYCLE_WINDOW, -now.length || undefined) };

@@ -507,7 +507,7 @@ fn days_off_window(sprints: &[TeamSprint]) -> Vec<String> {
         .collect()
 }
 
-/// Covers the sprint `defaultSprint` in `src/domain/sprintReview.ts` picks (first running today,
+/// Covers the sprint `shownSprint` in `src/domain/currentSprint.ts` picks (earliest running today,
 /// else last started, else first), plus any sprints overlapping its dates because their days off
 /// apply to the same days.
 fn shown_sprints(sprints: &[TeamSprint], today: i64) -> Vec<&str> {
@@ -516,7 +516,8 @@ fn shown_sprints(sprints: &[TeamSprint], today: i64) -> Vec<&str> {
         let finish = s.iteration.finish.as_deref().and_then(day_number);
         Some((start, finish.unwrap_or(i64::MAX - SHOWN_SPRINT_MARGIN)))
     };
-    let spans: Vec<(i64, i64)> = sprints.iter().filter_map(span).collect();
+    let mut spans: Vec<(i64, i64)> = sprints.iter().filter_map(span).collect();
+    spans.sort_unstable();
     let started = |s: &(i64, i64), margin: i64| s.0 + margin <= today;
     let current = |s: &(i64, i64), margin: i64| started(s, margin) && today <= s.1 - margin;
     let mut shown: Vec<(i64, i64)> = Vec::new();
@@ -2195,7 +2196,7 @@ mod tests {
                     ("b", "2026-04-06", "2026-05-01"),
                     ("c", "2026-04-27", "2026-05-08"),
                 ],
-                vec!["a", "b"],
+                vec!["a", "b", "c"],
             ),
         ] {
             assert_eq!(days_off(&read(&dates, team_a(), burndown).1), want);

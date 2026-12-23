@@ -100,6 +100,6 @@ describe('roadmap model', () => {
       { path: 'P\\S1', name: 'S1', start: '2026-01-01T00:00:00Z', finish: '2026-01-15T00:00:00Z' },
       { path: 'P\\S2', name: 'S2', start: '2026-01-15T00:00:00Z', finish: '2026-01-29T00:00:00Z' },
     ];
-    expect(columnTimings(touching, '2026-01-15T10:00:00Z')).toEqual(['future', 'current']);
+    expect(columnTimings(touching, '2026-01-15T10:00:00Z')).toEqual(['current', 'future']);
   });
 });

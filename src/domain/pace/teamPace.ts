@@ -1,7 +1,8 @@
 import type { Iteration } from '../../api/generated/Iteration';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import { columnIndex, mapColumns, type MapModel } from '../mapModel';
-import { currentIndex, hasDates } from '../sprints';
+import { hasDates } from '../sprints';
+import { shownSprint } from '../currentSprint';
 import type { PaceInput } from './input';
 
 export interface ForecastTeams {
@@ -71,5 +72,5 @@ export function teamInput(
     }
   }
   const model: MapModel = { ...input.model, columns, groups: [{ item: null, cells }] };
-  return { ...input, model, sprint: Math.max(0, currentIndex(columns, input.asOf)), teams: undefined, team };
+  return { ...input, model, sprint: shownSprint({ model, asOf: input.asOf }) ?? 0, teams: undefined, team };
 }

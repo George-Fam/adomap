@@ -2,7 +2,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { TeamCalendar } from '../../api/generated/TeamCalendar';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapModel } from '../mapModel';
-import { currentIndex } from '../sprints';
+import { shownSprint } from '../currentSprint';
 import { descendantsIn, type Links } from '../workspace';
 import {
   forecastNow,
@@ -63,7 +63,7 @@ export function forecastInput(base: ForecastBase): PaceInput {
     links,
     asOf,
     calendar,
-    sprint: Math.max(0, currentIndex(model.columns, asOf)),
+    sprint: shownSprint(base) ?? 0,
     usePoints: profile.fields.points !== null,
     visible: () => true,
     teams: forecastTeams,

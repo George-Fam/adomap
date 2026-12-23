@@ -1,7 +1,8 @@
 import type { KeptItem } from '../../api/generated/KeptItem';
 import type { Change } from '../../domain/overview/changes';
 import { formatNumber } from '../../domain/pace/stats';
-import { hasDates, isCurrent } from '../../domain/sprints';
+import { currentPaths } from '../../domain/currentSprint';
+import { hasDates } from '../../domain/sprints';
 import { tellsBlocked } from '../../domain/workspace';
 import type { ViewContext } from '../contract';
 
@@ -17,7 +18,7 @@ export interface Line {
   items: LineItem[];
 }
 
-type Facts = Pick<ViewContext, 'byId' | 'profile' | 'sprints' | 'asOf'>;
+type Facts = Pick<ViewContext, 'byId' | 'profile' | 'sprints' | 'asOf' | 'model' | 'forecastTeams'>;
 
 interface Place {
   name: string;
@@ -26,11 +27,11 @@ interface Place {
 }
 
 // "Later" as in the Roadmap: in no sprint, or in one without dates. The first part of a path is the project itself.
-function placeOf(path: string, { sprints, asOf }: Facts): Place {
+function placeOf(path: string, { sprints }: Facts, running: ReadonlySet<string>): Place {
   const own = sprints.get(path);
   const name = own?.name ?? path.split('\\').slice(1).pop();
   if (name === undefined) return { name: 'Later', later: true, current: false };
-  return { name, later: own !== undefined && !hasDates(own), current: own !== undefined && isCurrent(own, asOf) };
+  return { name, later: own !== undefined && !hasDates(own), current: running.has(path) };
 }
 
 const amount = (points: number | null): string => (points === null ? 'no points' : `${formatNumber(points)} pt`);
@@ -42,6 +43,7 @@ function estimate(from: number | null, to: number | null): string {
 
 export function changeLines(changes: readonly Change[], facts: Facts): Line[] {
   const { byId, profile } = facts;
+  const running = currentPaths(facts);
   const lists = new Map<string, LineItem[]>();
   const add = (key: string, id: number, detail = ''): void => {
     const list = lists.get(key);
@@ -50,7 +52,7 @@ export function changeLines(changes: readonly Change[], facts: Facts): Line[] {
   };
   const currents = new Set<string>();
   const arrived = (id: number, path: string): boolean => {
-    const place = placeOf(path, facts);
+    const place = placeOf(path, facts, running);
     if (!place.current) return false;
     currents.add(place.name);
     add('added', id, place.name);
@@ -67,8 +69,8 @@ export function changeLines(changes: readonly Change[], facts: Facts): Line[] {
   };
   const moved = (id: number, from: string, to: string): void => {
     if (arrived(id, to)) return;
-    const place = placeOf(to, facts);
-    if (place.later && !placeOf(from, facts).later) add('later', id);
+    const place = placeOf(to, facts, running);
+    if (place.later && !placeOf(from, facts, running).later) add('later', id);
     else add('moved', id, `to ${place.name}`);
   };
   // Two things are said once, each only where another line names the item: a state that is itself what blocks it,
