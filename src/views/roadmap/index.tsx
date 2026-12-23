@@ -27,8 +27,10 @@ import {
   computeCard,
   isUndated,
   plannedIn,
+  targetPlacer,
   type ColumnTiming,
   type RoadmapCard,
+  type TargetPlace,
 } from './model';
 import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
 import { SATISFIED_NOTE } from '../shared/graph';
@@ -36,12 +38,13 @@ import { attachDeps, ConflictMark, type Deps } from './deps';
 import { boardFacts } from './facts';
 import { FoldButtons, groupKey, useFold } from './fold';
 import { type GroupCard, GroupHead, groupProgress } from './group';
-import { plural, shortDate, shortRange } from '../shared/format';
+import { plural, shortRange } from '../shared/format';
 import { BoardTip, type TipOf } from '../shared/boardTip';
 import { plainFacts, type CardFacts } from '../shared/cardFacts';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch } from '../shared/ui';
-import { BlockedMark, UndatedNote, waveBadges, type WaveBadges } from './marks';
+import { targetText, type TargetText } from '../shared/dueText';
+import { BlockedMark, TargetLegend, UndatedNote, UnknownTargets, waveBadges, type WaveBadges } from './marks';
 
 type Props = ContentViewProps & { state: MapViewState; status: StatusFilter };
 
@@ -75,6 +78,8 @@ const place = (first: number, last: number): string => `${first + 2} / ${last + 
 interface Row {
   card: WorkItem;
   data: RoadmapCard;
+  target: TargetText | null;
+  mark: TargetPlace | null;
 }
 
 interface Plan {
@@ -101,14 +106,25 @@ function plan(ctx: ViewContext): Plan {
   const cardCount = model.groups.reduce((k, g) => k + g.cells.reduce((m, c) => m + c.length, 0), 0);
   const dataById = new Map<number, RoadmapCard>();
   for (const g of model.groups)
-    for (const c of g.cells.flat()) dataById.set(c.id, computeCard(c, kids, cols, profile, asOf, placeOf));
+    for (const c of g.cells.flat()) dataById.set(c.id, computeCard(c, kids, cols, profile, placeOf));
   const timeOf = boardTime(axis, cols);
   const planned = new Map(
     model.groups.flatMap((g) => g.cells.flat()).map((c) => [c.id, plannedIn(c, kids, timeOf)] as const),
   );
   const conflicts = findConflicts(openEdges(model), planned);
+  const undated = isUndated(cols);
+  const placeTarget = targetPlacer(cols);
+  const rowOf = (card: WorkItem): Row => {
+    const target = targetText(card, ctx.sprints, asOf);
+    const date = target?.day.date;
+    const at = target?.day.sprint == null ? 'dayStart' : 'dayEnd';
+    // The end of the sprint says nothing more about a done card, and on a big board most cards are done.
+    const drawn = date && !undated && (at === 'dayStart' || !isDone(card));
+    const mark = drawn ? placeTarget(date, at) : null;
+    return { card, data: dataById.get(card.id) as RoadmapCard, target, mark };
+  };
   const groups = model.groups.map((g, gi) => {
-    const rows = g.cells.flat().map((card) => ({ card, data: dataById.get(card.id) as RoadmapCard }));
+    const rows = g.cells.flat().map(rowOf);
     rows.sort((a, b) => (a.data.span?.first ?? n) - (b.data.span?.first ?? n));
     return {
       key: String(g.item?.id ?? `u${gi}`),
@@ -118,7 +134,7 @@ function plan(ctx: ViewContext): Plan {
   });
   const grouped = model.groupLevel !== model.cardLevel;
   const timings = columnTimings(cols, asOf);
-  return { model, axis: axis ?? null, cols, timings, undated: isUndated(cols), cardCount, conflicts, grouped, groups };
+  return { model, axis: axis ?? null, cols, timings, undated, cardCount, conflicts, grouped, groups };
 }
 
 export function RoadmapView(props: Props) {
@@ -148,7 +164,7 @@ function RowBody({
   factsOf: (row: Row) => CardFacts;
   wave: WaveBadges;
 }) {
-  const { card, data: d } = row;
+  const { card, data: d, target, mark } = row;
   const { cols } = p;
   const n = cols.length;
   const select = (): void => actions.select(card.id);
@@ -209,16 +225,18 @@ function RowBody({
           {String(d.openUnplanned)}
         </button>
       )}
-      {d.target && !p.undated && (
+      {target && mark && (
         <span
-          className={`rm-target${d.target.late ? ' rm-late' : ''}`}
+          className={`rm-target${target.day.sprint === null ? '' : ' rm-byend'}${mark.after ? ' rm-after' : ''}${target.late ? ' rm-late' : ''}`}
           style={
             {
-              gridColumn: place(d.target.column, d.target.column),
-              '--rm-at': `${(Math.min(1, Math.max(0, d.target.frac)) * 100).toFixed(1)}%`,
+              gridColumn: place(mark.column, mark.column),
+              '--rm-at': `${(mark.frac * 100).toFixed(1)}%`,
             } as CSSProperties
           }
-          title={`Target ${shortDate(card.target)}${d.target.late ? ' (late)' : ''}`}
+          title={`Target: ${target.text}. ${target.source}${mark.after ? '. After the last sprint with dates' : ''}`}
+          onClick={select}
+          onDoubleClick={open}
         />
       )}
     </>
@@ -281,8 +299,8 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
   const { conflictsOf, factsOf, tipOf } = useMemo(() => {
     const byCard = new Map<number, Conflict[]>();
     for (const c of conflicts) for (const id of [c.pred, c.succ]) byCard.set(id, [...(byCard.get(id) ?? []), c]);
-    const facts = ({ card, data }: Row): CardFacts =>
-      boardFacts(card, data, byCard.get(card.id) ?? [], (id) => ctx.byId.get(id)?.title ?? '');
+    const facts = ({ card, data, target }: Row): CardFacts =>
+      boardFacts(card, data, byCard.get(card.id) ?? [], (id) => ctx.byId.get(id)?.title ?? '', target);
     const rows = new Map(p.groups.flatMap((g) => g.rows).map((r) => [r.card.id, r]));
     const tip: TipOf = (el) => {
       const row = rows.get(Number(el.closest<HTMLElement>('.rm-card')?.dataset['id']));
@@ -317,6 +335,8 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
   // null (the same key as Ungrouped); a remembered fold of Ungrouped must not hide them.
   const isFolded = (g: Plan['groups'][number]): boolean => p.grouped && state.collapsed.has(groupKey(g.item));
   const shown = groups.reduce((n, x) => n + x.vis, 0);
+  const shownRows = groups.flatMap(({ g, flags }) => g.rows.filter((_r, i) => flags[i]));
+  const unknown = shownRows.filter((r) => r.target?.day.why).length;
   const onlyDone = shown === 0 && !showDone && p.groups.some((g) => g.rows.some((r) => visible(r.card.id)));
 
   const applyWidth = (w: number): void => setColW(Math.max(30, w));
@@ -507,6 +527,8 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
             </ToolbarButton>
           </Tooltip>
         )}
+        {!p.undated && <TargetLegend after={shownRows.some((r) => r.mark?.after)} />}
+        <UnknownTargets n={unknown} />
         {p.grouped && (
           <FoldButtons keys={p.groups.map((g) => groupKey(g.item))} collapsed={state.collapsed} actions={actions} />
         )}

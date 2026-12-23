@@ -187,7 +187,7 @@ export function buildLanes(
       place(card.iteration);
       const entry: LaneCard = {
         card,
-        d: computeCard(card, kids, model.columns, profile, asOf),
+        d: computeCard(card, kids, model.columns, profile),
         lane,
         alsoIn: candidates.filter((n) => n !== lane.team),
         group,

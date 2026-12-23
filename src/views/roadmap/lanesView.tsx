@@ -26,7 +26,8 @@ import { cubicPath } from '../shared/helpers';
 import { uid } from '../shared/dom';
 import { FoldButtons, groupKey, useFold } from './fold';
 import { GroupHead, groupProgress } from './group';
-import { BlockedMark, UndatedNote, waveBadges, type WaveBadges } from './marks';
+import { targetText, type TargetText } from '../shared/dueText';
+import { BlockedMark, UndatedNote, UnknownTargets, waveBadges, type WaveBadges } from './marks';
 import {
   buildLanes,
   laneGroups,
@@ -65,6 +66,7 @@ export function LanesView({
     [ctx, input],
   );
   const wave = useMemo(() => waveBadges(ctx.model), [ctx.model]);
+  const targetOf = useMemo(() => (c: LaneCard) => targetText(c.card, ctx.sprints, ctx.asOf), [ctx]);
   if (data.cards.length === 0)
     return (
       <div className="rm-root ln-root">
@@ -76,6 +78,7 @@ export function LanesView({
       data={data}
       profile={ctx.profile}
       wave={wave}
+      targetOf={targetOf}
       collapsed={state.collapsed}
       status={status}
       actions={actions}
@@ -89,6 +92,7 @@ function LanesBoard({
   data,
   profile,
   wave,
+  targetOf,
   collapsed,
   status,
   actions,
@@ -98,6 +102,7 @@ function LanesBoard({
   data: LanesModel;
   profile: Profile;
   wave: WaveBadges;
+  targetOf: Paint['targetOf'];
   collapsed: ReadonlySet<GroupKey>;
   status: StatusFilter;
   actions: ViewActions;
@@ -133,9 +138,10 @@ function LanesBoard({
       cards,
       matching,
       actions,
+      targetOf,
       links: linkIndex(data),
     };
-  }, [data, wave, actions, width, visible, off, showDone]);
+  }, [data, wave, targetOf, actions, width, visible, off, showDone]);
 
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
@@ -223,6 +229,7 @@ function LanesBoard({
           onChange={(_, d) => setShowDone(d.checked === true)}
         />
         <Caption1 className="rm-count">{p ? `${p.cards.length} of ${data.cards.length}` : null}</Caption1>
+        <UnknownTargets n={p?.cards.filter((c) => targetOf(c)?.day.why).length ?? 0} />
         {groups && <FoldButtons keys={groups.map(groupKey)} collapsed={collapsed} actions={actions} />}
         {data.undated && <UndatedNote planned={data.extras.some((x) => x.path !== null)} />}
         {data.links.some((l) => !l.open) && <Caption1 className="rm-count">{SATISFIED_NOTE}</Caption1>}
@@ -264,6 +271,7 @@ interface Paint {
   // Every card that passes the filters, done ones included: progress covers them all.
   matching: LaneCard[];
   actions: ViewActions;
+  targetOf: (c: LaneCard) => TargetText | null;
   links: Map<LaneCard, { waits: LaneLink[]; holds: LaneLink[] }>;
 }
 
@@ -410,7 +418,7 @@ const pctOf = (c: LaneCard): string => `${Math.round(c.d.pct * 100)}%`;
 
 function factsOf(p: Paint, c: LaneCard): CardFacts {
   const { waits, holds } = linksOf(p, c);
-  return laneFacts(c, waits, holds);
+  return laneFacts(c, waits, holds, p.targetOf(c));
 }
 
 function CardBar({ c, p }: { c: LaneCard; p: Paint }) {

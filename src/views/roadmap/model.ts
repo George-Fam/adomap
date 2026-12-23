@@ -3,9 +3,17 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { cardSpan, columnPlacer, type Placer } from '../../domain/cardSpan';
 import type { MapColumn } from '../../domain/mapModel';
 import type { Planned, TimeSpan } from '../../domain/roadmapConflicts';
-import { columnEnd, columnStart, currentIndex, hasDates, isFinished, localDayStart } from '../../domain/sprints';
+import {
+  columnEnd,
+  columnStart,
+  currentIndex,
+  hasDates,
+  isFinished,
+  localDayEnd,
+  localDayStart,
+} from '../../domain/sprints';
 import type { TeamAxis, TimeOf } from '../../domain/teamAxis';
-import { descendantsIn, isBlocked, isDependencyItem, isDone, isLate, tally } from '../../domain/workspace';
+import { descendantsIn, isBlocked, isDependencyItem, isDone, tally } from '../../domain/workspace';
 
 export interface RoadmapCard {
   span: { first: number; last: number } | null;
@@ -17,27 +25,45 @@ export interface RoadmapCard {
   donePoints: number;
   blocked: number;
   openDeps: number;
-  target: { column: number; frac: number; late: boolean } | null;
 }
 
-export function targetPlace(iso: string, columns: readonly MapColumn[]): { column: number; frac: number } | null {
-  const t = localDayStart(iso);
-  if (t === null) return null;
-  let prev: { i: number; end: number } | null = null;
-  let next: { i: number; s: number } | null = null;
-  for (let i = 0; i < columns.length; i++) {
-    const c = columns[i];
-    const s = c ? columnStart(c) : null;
-    const end = c ? columnEnd(c) : null;
-    if (s === null || end === null) continue;
-    if (t >= s && t < end) return { column: i, frac: end > s ? (t - s) / (end - s) : 0 };
-    if (end <= t && (prev === null || end > prev.end)) prev = { i, end };
-    if (s > t && (next === null || s < next.s)) next = { i, s };
-  }
-  if (prev && next) return t - prev.end <= next.s - t ? { column: prev.i, frac: 1 } : { column: next.i, frac: 0 };
-  if (prev) return { column: prev.i, frac: 1 };
-  if (next) return { column: next.i, frac: 0 };
-  return null;
+export interface TargetPlace {
+  column: number;
+  frac: number;
+  // Past the last sprint with dates, where columns no longer show time.
+  after: boolean;
+}
+
+export type TargetPlacer = (iso: string, at?: 'dayStart' | 'dayEnd') => TargetPlace | null;
+
+// The column dates are read once for the whole board, not once per card.
+export function targetPlacer(columns: readonly MapColumn[]): TargetPlacer {
+  const dated = columns.flatMap((c, i) => {
+    const [start, end] = [columnStart(c), columnEnd(c)];
+    return start === null || end === null ? [] : [{ i, start, end }];
+  });
+  const last = dated.at(-1)?.i ?? 0;
+  // Never plainly at the end of the last sprint, where it would look due now. An undated sprint such as Later takes
+  // the mark; Unplanned does not, because the card can have a sprint: the mark then stands on the edge before it.
+  const later = columns[last + 1]?.path != null;
+  const beyond: TargetPlace = later
+    ? { column: last + 1, frac: 0, after: true }
+    : { column: last, frac: 1, after: true };
+  return (iso, at = 'dayStart') => {
+    const day = at === 'dayStart' ? localDayStart(iso) : localDayEnd(iso);
+    if (day === null) return null;
+    const t = at === 'dayStart' ? day : day - 1;
+    let prev: { i: number; end: number } | null = null;
+    let next: { i: number; start: number } | null = null;
+    for (const { i, start, end } of dated) {
+      if (t >= start && t < end) return { column: i, frac: (t - start) / (end - start), after: false };
+      if (end <= t && (prev === null || end > prev.end)) prev = { i, end };
+      if (start > t && (next === null || start < next.start)) next = { i, start };
+    }
+    if (prev && !next) return beyond;
+    if (prev && next && t - prev.end <= next.start - t) return { column: prev.i, frac: 1, after: false };
+    return next && { column: next.i, frac: 0, after: false };
+  };
 }
 
 export function computeCard(
@@ -45,7 +71,6 @@ export function computeCard(
   kids: Map<number, WorkItem[]>,
   columns: readonly MapColumn[],
   profile: Profile,
-  asOf: string,
   place: Placer = columnPlacer(columns),
 ): RoadmapCard {
   const below = descendantsIn(card.id, kids);
@@ -64,17 +89,6 @@ export function computeCard(
     if (place(it.iteration) === undefined && !isDone(it)) openUnplanned += 1;
   }
 
-  let target: RoadmapCard['target'] = null;
-  if (card.target) {
-    const late = isLate(card, asOf);
-    const place = targetPlace(card.target, columns);
-    target = place
-      ? { ...place, late }
-      : localDayStart(card.target) === null
-        ? null
-        : { column: columns.length - 1, frac: 1, late };
-  }
-
   const { count, done, points, donePoints } = tally(work);
   const pct = points > 0 ? donePoints / points : count > 0 ? done / count : 0;
   return {
@@ -87,7 +101,6 @@ export function computeCard(
     donePoints,
     blocked,
     openDeps,
-    target,
   };
 }
 
