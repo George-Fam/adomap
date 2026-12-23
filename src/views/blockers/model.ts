@@ -1,5 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { lateCheck } from '../../domain/due';
+import type { MapColumn } from '../../domain/mapModel';
 import { plural } from '../shared/format';
 import {
   chain,
@@ -9,7 +11,6 @@ import {
   isBlocked,
   isDependencyItem,
   isDone,
-  isLate,
   type Links,
 } from '../../domain/workspace';
 
@@ -33,6 +34,7 @@ export interface Inputs {
   byId: Map<number, WorkItem>;
   profile: Profile;
   links: Links;
+  sprints: ReadonlyMap<string, MapColumn>;
   asOf: string;
   cardIds: ReadonlySet<number>;
 }
@@ -73,6 +75,7 @@ export function dependencyRows(inp: Inputs): { open: DependencyRow[]; closed: De
   const kids = childrenIndex(inp.byId.values());
   const open: DependencyRow[] = [];
   const closed: DependencyRow[] = [];
+  const isLate = lateCheck(inp.sprints, inp.asOf);
   for (const item of inp.byId.values()) {
     if (!isDependencyItem(item, inp.profile)) continue;
     const parent = item.parent === null ? undefined : inp.byId.get(item.parent);
@@ -82,7 +85,7 @@ export function dependencyRows(inp: Inputs): { open: DependencyRow[]; closed: De
     const row: DependencyRow = {
       item,
       age: ageOf(item, inp.asOf),
-      late: isLate(item, inp.asOf),
+      late: isLate(item),
       parentTitle: parent?.title ?? null,
       waiting,
       affects: parent ? openDescendants(parent.id, kids) - (isDone(item) ? 0 : 1) : 0,

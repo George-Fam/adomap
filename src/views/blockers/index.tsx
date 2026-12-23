@@ -133,7 +133,14 @@ export function BlockersView({ ctx, actions, visible, selected }: ContentViewPro
 
   const { cardIds, haveBlocked, haveDeps, blockedAll, deps } = useMemo(() => {
     const cardIds = new Set(cardRows(ctx.model).map((r) => r.item.id));
-    const inp = { byId: ctx.byId, profile: ctx.profile, links: ctx.links, asOf: ctx.asOf, cardIds };
+    const inp = {
+      byId: ctx.byId,
+      profile: ctx.profile,
+      links: ctx.links,
+      sprints: ctx.sprints,
+      asOf: ctx.asOf,
+      cardIds,
+    };
     const haveBlocked = tellsBlocked(ctx.profile);
     const haveDeps = ctx.profile.dependency_types.length > 0;
     return {
@@ -143,7 +150,7 @@ export function BlockersView({ ctx, actions, visible, selected }: ContentViewPro
       blockedAll: haveBlocked ? blockedRows(inp) : [],
       deps: haveDeps ? dependencyRows(inp) : { open: [], closed: [] },
     };
-  }, [ctx.model, ctx.byId, ctx.profile, ctx.links, ctx.asOf]);
+  }, [ctx.model, ctx.byId, ctx.profile, ctx.links, ctx.sprints, ctx.asOf]);
 
   // On `selected`, not its id: selecting the same item again scrolls to it again.
   useEffect(() => {

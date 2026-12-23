@@ -46,7 +46,39 @@ describe('summarize span', () => {
       item(3, { iteration: 'P\\S1', state_category: 'completed' }),
       item(4, { iteration: '' }),
     ];
-    const s = summarize(work, work, profile, '2026-01-01T00:00:00Z', (i) => (i ? col(i) : 3), 3);
+    const s = summarize(
+      work,
+      work,
+      profile,
+      () => false,
+      (i) => (i ? col(i) : 3),
+      3,
+      null,
+    );
     expect(s).toMatchObject({ first: 1, last: 2, unplanned: true, blocked: 1 });
+  });
+});
+
+describe('summarize late', () => {
+  const profile = { blocked_states: [], dependency_types: [] } as never;
+  const lateIds = new Set([1, 2]);
+  const marks = (self: WorkItem, subtree: WorkItem[]) => {
+    const s = summarize(
+      subtree,
+      subtree,
+      profile,
+      (it) => lateIds.has(it.id),
+      () => 3,
+      3,
+      self,
+    );
+    return [s.late, s.ownLate, s.lateBelow];
+  };
+  it('marks a late group apart from the late items below it, and counts no item twice', () => {
+    expect(marks(item(1), [item(2), item(3)])).toEqual([1, true, 1]);
+    expect(marks(item(1), [item(3)])).toEqual([0, true, 0]);
+    expect(marks(item(4), [item(2), item(3)])).toEqual([1, false, 1]);
+    const alone = item(1);
+    expect(marks(alone, [alone])).toEqual([1, true, 0]);
   });
 });

@@ -11,12 +11,12 @@ import {
   daysSince,
   isBlocked,
   isDone,
-  isLate,
   matchesFilters,
   noFilters,
   tally,
   openEdges,
 } from '../../src/domain/workspace';
+import { lateCheck } from '../../src/domain/due';
 import { ageOf } from '../../src/views/blockers/model';
 import {
   columnLookup,
@@ -121,7 +121,15 @@ function rollupOf(ctx: Context, it: WorkItem): { summary: Summary; work: WorkIte
   const work = desc.length > 0 ? desc : [it];
   const cols = ctx.model.columns;
   return {
-    summary: summarize(work, [it, ...desc], ctx.doc.profile, ctx.asOf, columnLookup(cols), cols.length - 1),
+    summary: summarize(
+      work,
+      [it, ...desc],
+      ctx.doc.profile,
+      lateCheck(ctx.sprints, ctx.asOf),
+      columnLookup(cols),
+      cols.length - 1,
+      it,
+    ),
     work,
   };
 }
@@ -162,7 +170,7 @@ export const getProjectSummary = defineTool({
         ready: open.filter((c) => ctx.ready.has(c.id)).length,
       },
       blocked: snapshot.items.filter((it) => !isDone(it) && isBlocked(it, profile)).length,
-      late: snapshot.items.filter((it) => isLate(it, ctx.asOf)).length,
+      late: snapshot.items.filter(lateCheck(ctx.sprints, ctx.asOf)).length,
       dependencies: {
         card_links: ctx.model.edges.length,
         open_card_links: ctx.model.openLinks.length,
@@ -218,9 +226,10 @@ export const getRollup = defineTool({
         fallback ?? work,
         fallback ?? subtree,
         ctx.doc.profile,
-        ctx.asOf,
+        lateCheck(ctx.sprints, ctx.asOf),
         columnLookup(cols),
         cols.length - 1,
+        g.item,
       );
       return { g, s, cards: cards.length, work: fallback ?? work };
     });
@@ -231,6 +240,7 @@ export const getRollup = defineTool({
         group: g.item ? brief(g.item) : 'Ungrouped',
         cards,
         ...summaryOut(ctx, s),
+        itself_late: s.ownLate,
         forecast: rollupForecastOut(ctx, work),
       })),
       more_groups: list.more,
@@ -478,7 +488,7 @@ export const getItem = defineTool({
       age_in_state_days: ageOf(it, ctx.asOf),
       closed: it.closed,
       target: it.target,
-      late: isLate(it, ctx.asOf),
+      late: lateCheck(ctx.sprints, ctx.asOf)(it),
       days_since_change: daysSince(it.changed, ctx.asOf),
       url: it.url,
       parent: it.parent === null ? null : ref(ctx, it.parent),

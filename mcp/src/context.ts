@@ -1,5 +1,6 @@
 // Keep in sync with rebuild() in src/views/workspace/index.ts.
 import type { WorkItem } from '../../src/api/generated/WorkItem';
+import { snapshotSprints } from '../../src/domain/due';
 import { anyItem, splitItems } from '../../src/domain/linkItems';
 import { buildMap, type MapColumn, type MapModel, type MapOptions } from '../../src/domain/mapModel';
 import {
@@ -25,6 +26,7 @@ export interface Context {
   rows: CardRow[];
   cardIds: Set<number>;
   ready: Set<number>;
+  sprints: ReadonlyMap<string, MapColumn>;
   kids: Map<number, WorkItem[]>;
   asOf: string;
 }
@@ -47,6 +49,7 @@ export function buildContext(doc: SnapshotDoc, options: MapOptions = {}): Contex
     rows,
     cardIds: new Set(cards.map((c) => c.id)),
     ready: new Set(cards.filter((c) => isReady(c.id, l)).map((c) => c.id)),
+    sprints: snapshotSprints(model.columns, snapshot),
     kids: childrenIndex(counted),
     asOf: asOfDate(counted, doc.fetched_at),
   };

@@ -39,7 +39,14 @@ export const getBlockers = defineTool({
   run(ctx, args) {
     const limit = args.limit ?? 50;
     const profile = ctx.doc.profile;
-    const inp = { byId: ctx.byId, profile, links: ctx.links, asOf: ctx.asOf, cardIds: ctx.cardIds };
+    const inp = {
+      byId: ctx.byId,
+      profile,
+      links: ctx.links,
+      sprints: ctx.sprints,
+      asOf: ctx.asOf,
+      cardIds: ctx.cardIds,
+    };
     const haveBlocked = tellsBlocked(profile);
     const haveDeps = profile.dependency_types.length > 0;
     const blocked = haveBlocked ? blockedRows(inp) : [];
@@ -99,6 +106,7 @@ const RULE_KEYS = [
   'orphan',
   'mismatch',
   'lateTarget',
+  'late',
   'blockedNoReason',
   'next',
 ] as const satisfies readonly RuleKey[];
@@ -122,6 +130,7 @@ export const getAttention = defineTool({
       items: ctx.doc.snapshot.items,
       cards: ctx.rows.map((r) => ({ item: r.item, column: r.column, grouped: r.group !== null })),
       columns: ctx.model.columns,
+      sprints: ctx.sprints,
       profile: ctx.doc.profile,
       asOf: ctx.asOf,
       ready: ctx.ready,

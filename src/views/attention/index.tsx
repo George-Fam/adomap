@@ -17,8 +17,7 @@ import {
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ContentViewProps, ViewActions, ViewContext } from '../contract';
 import '../../styles/attention.css';
-import { cardRows } from '../../domain/workspace';
-import { DEFAULT_STALE_DAYS, runRules, type Hit as RuleHit } from './model';
+import { attentionInput, DEFAULT_STALE_DAYS, runRules, type Hit as RuleHit } from './model';
 import { EmptyState, NoMatch, StateBadge } from '../shared/ui';
 
 const THRESHOLDS = [7, 14, 30] as const;
@@ -68,22 +67,12 @@ export function AttentionView({ ctx, actions, visible, selected }: ContentViewPr
   // Boxed as an object so re-opening the same section still triggers the scroll effect.
   const [scrollTo, setScrollTo] = useState<{ key: string } | null>(null);
 
-  const cards = useMemo(
-    () => cardRows(ctx.model).map((r) => ({ item: r.item, column: r.column, grouped: r.group !== null })),
-    [ctx.model],
-  );
+  const input = useMemo(() => attentionInput(ctx, staleDays), [ctx, staleDays]);
+  const { cards } = input;
+  // `late` stands for these two; the MCP tool still lists them.
   const results = useMemo(
-    () =>
-      runRules({
-        items: [...ctx.byId.values()],
-        cards,
-        columns: ctx.model.columns,
-        profile: ctx.profile,
-        asOf: ctx.asOf,
-        ready: ctx.ready,
-        staleDays,
-      }),
-    [ctx.byId, ctx.model.columns, ctx.profile, ctx.asOf, ctx.ready, cards, staleDays],
+    () => runRules(input).filter((r) => r.key !== 'carryOver' && r.key !== 'lateTarget'),
+    [input],
   );
 
   useLayoutEffect(() => {
