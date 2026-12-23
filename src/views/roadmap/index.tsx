@@ -21,7 +21,7 @@ import { defaultTeamAxis, type TeamAxis } from '../../domain/teamAxis';
 import { childrenIndex, isDone, openEdges } from '../../domain/workspace';
 import type { ContentViewProps, GroupKey, MapViewState, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
-import { cardTimeSpan, columnTiming, computeCard, type RoadmapCard } from './model';
+import { cardFacts, cardTimeSpan, columnTiming, computeCard, type RoadmapCard } from './model';
 import { SATISFIED_NOTE } from '../shared/graph';
 import { attachDeps, ConflictMark, conflictText, type Deps } from './deps';
 import { FoldButtons, groupKey, useFold } from './fold';
@@ -165,15 +165,15 @@ function RowBody({
   const pctText = `${Math.round(d.pct * 100)}%`;
   const ttl = (id: number): string => `#${id} ${ctx.byId.get(id)?.title ?? ''}`.trim();
   const summary =
-    `${card.title} (#${card.id}), ${card.state}, ${pctText} done` +
+    `${cardFacts(card)}, ${pctText} done` +
     (d.blocked > 0 ? `, ${d.blocked} blocked` : '') +
     (d.openDeps > 0 ? `, ${d.openDeps} open external dependencies` : '') +
     mine.map((c) => `. Planning conflict: ${conflictText(c, cols, p.spanOf, ttl)}`).join('');
-  const unplannedText = `${plural(d.openUnplanned, 'open item')} without an iteration`;
+  const unplannedText = `${summary}. ${plural(d.openUnplanned, 'open item')} without an iteration`;
   return (
     <>
       <div className="rm-label">
-        <button type="button" className="rm-title" title={card.title} onClick={select}>
+        <button type="button" className="rm-title" title={summary} onClick={select}>
           {card.title}
         </button>
         {wave(card.id)}
@@ -224,7 +224,7 @@ function RowBody({
           className="rm-hatch"
           style={{ gridColumn: place(n - 1, n - 1) }}
           title={unplannedText}
-          aria-label={`${card.title}: ${unplannedText}`}
+          aria-label={unplannedText}
           onClick={select}
         >
           {String(d.openUnplanned)}
