@@ -259,6 +259,7 @@ mod tests {
                     profile_id: p.profile_id.clone(),
                     process_template_id: p.process_template_id.clone(),
                     overlay: ProjectOverlay::default(),
+                    team_units: Default::default(),
                 })
                 .collect(),
             process_defaults: case.defaults.process_defaults.clone(),

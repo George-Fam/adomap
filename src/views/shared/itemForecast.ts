@@ -33,7 +33,7 @@ export function canForecast(ctx: ViewContext, item: WorkItem): boolean {
 
 export function paceContextOf(
   ctx: ViewContext,
-  actions: Pick<ViewActions, 'loadHistory' | 'select' | 'openItem'>,
+  actions: Pick<ViewActions, 'loadHistory' | 'select' | 'openItem' | 'setTeamUnit'>,
 ): PaceContext {
   const input = forecastInput(ctx);
   return {

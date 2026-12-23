@@ -9,6 +9,7 @@ import type { ItemLinks } from '../domain/linkItems';
 import type { MapColumn, MapModel } from '../domain/mapModel';
 import type { ForecastTeams } from '../domain/pace/teamPace';
 import type { PaceUnits } from '../domain/pace/teamUnit';
+import type { BurndownUnit } from '../domain/pace/unit';
 import type { Links } from '../domain/workspace';
 import type { ProjectMemory } from '../state/projectPrefs';
 
@@ -37,6 +38,7 @@ export interface ViewActions {
   select(id: number | null): void;
   openItem(id: number): void;
   setCardLevel(level: number): void;
+  setTeamUnit?(team: string, unit: BurndownUnit | null): void;
   toggleGroup(key: GroupKey): void;
   setGroupsOpen(keys: readonly GroupKey[], open: boolean): void;
   loadHistory(request: HistoryRequest): Promise<HistoryResult | AppError>;

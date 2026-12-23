@@ -1,3 +1,4 @@
+import type { BurndownUnit } from '../../domain/pace/unit';
 import {
   Button,
   Checkbox,
@@ -58,6 +59,7 @@ import { CONTROLS, PURPOSE } from './views';
 export interface WorkspaceHost {
   openItem(id: number): unknown;
   history(request: HistoryRequest): Promise<HistoryResult | AppError>;
+  saveTeamUnit(team: string, unit: BurndownUnit | null): unknown;
 }
 
 const VIEW_LABELS = new Map(VIEWS);
@@ -201,6 +203,7 @@ export function Workspace({
   }
 
   const projectName = projects.find((x) => x.id === projectId)?.name;
+  const teamUnits = activeProject(settings)?.team_units;
   const wholeProject = (activeProject(settings)?.team ?? '').trim() === '';
 
   const built = useMemo(() => {
@@ -212,6 +215,7 @@ export function Workspace({
         fetchedAt,
         mapOptionsFor(snapshot, profile, levelOptions(profile, levels)),
         wholeProject,
+        teamUnits,
       );
       return { ...c, asOf: asOf ?? c.asOf, projectName };
     };
@@ -233,7 +237,7 @@ export function Workspace({
       prios: profile.fields.priority ? priorities(cards) : [],
       totals: totalsOf(cards.filter(ctx.isOwn), ctx.model, ctx.byId.values(), profile),
     };
-  }, [input, levels, projectName, wholeProject]);
+  }, [input, levels, projectName, wholeProject, teamUnits]);
 
   if (filters.priority !== null && !built.prios.includes(filters.priority)) setFilters({ ...filters, priority: null });
   const known = selected !== null && anyItem(built.fullCtx, selected) !== undefined;
@@ -303,6 +307,7 @@ export function Workspace({
       },
       openItem: (id) => void store.openItem(id),
       loadHistory: (request) => store.history(request),
+      setTeamUnit: (team, unit) => void store.saveTeamUnit(team, unit),
       remember,
       setCardLevel: (level) => {
         // Cards cannot sit above Rows, so showing a level above Rows moves Rows up with it.

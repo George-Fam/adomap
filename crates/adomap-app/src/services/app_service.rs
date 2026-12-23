@@ -1358,6 +1358,7 @@ mod tests {
                     profile_id: None,
                     process_template_id: String::new(),
                     overlay: ProjectOverlay::default(),
+                    team_units: Default::default(),
                 }],
                 theme: Theme::System,
                 ..Settings::default()
@@ -1570,6 +1571,7 @@ mod tests {
             profile_id: None,
             process_template_id: template.into(),
             overlay: ProjectOverlay::default(),
+            team_units: Default::default(),
         };
         f.settings.projects = vec![entry("a", "t1"), entry("b", "t1"), entry("c", "t2")];
         f.settings.active_project = Some("a".into());
