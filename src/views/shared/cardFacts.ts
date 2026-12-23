@@ -1,3 +1,4 @@
+import { formatNumber } from '../../domain/pace/stats';
 import type { WorkItem } from '../../api/generated/WorkItem';
 
 export interface Fact {
@@ -29,7 +30,7 @@ export interface CardFacts {
 
 export function mainFacts({ item, pct }: Pick<CardFacts, 'item' | 'pct'>): string[] {
   const out = [item.assignee || 'Unassigned'];
-  if (item.points !== null) out.push(`${item.points} pt`);
+  if (item.points !== null) out.push(`${formatNumber(item.points)} pt`);
   if (pct !== null) out.push(`${Math.round(pct * 100)}% done`);
   return out;
 }

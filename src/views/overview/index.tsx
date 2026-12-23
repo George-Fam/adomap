@@ -11,6 +11,7 @@ import { ChevronRightRegular } from '@fluentui/react-icons';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { isAppError } from '../../api/client';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { formatNumber } from '../../domain/pace/stats';
 import { PACE_WORD, sprintPace, type SprintPace } from '../../domain/overview/pace';
 import { defaultSprint } from '../../domain/sprintReview';
 import { isDone, type ViewMode } from '../../domain/workspace';
@@ -197,7 +198,8 @@ export function OverviewView({ ctx, actions, team, open: openView, workingOnly }
   const level = ctx.profile.levels[ctx.model.cardLevel]?.name ?? 'cards';
   const pct = done.count ? Math.round((100 * done.done) / done.count) : 0;
   const doneParts = [`${done.done} of ${done.count} ${level} done`];
-  if (ctx.profile.fields.points && done.points > 0) doneParts.push(`${done.donePoints} of ${done.points} points`);
+  if (ctx.profile.fields.points && done.points > 0)
+    doneParts.push(`${formatNumber(done.donePoints)} of ${formatNumber(done.points)} points`);
   const open = options.open;
   return (
     <div className="ov">

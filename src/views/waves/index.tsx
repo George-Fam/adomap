@@ -20,6 +20,7 @@ import {
   ZoomOutRegular,
 } from '@fluentui/react-icons';
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { formatNumber } from '../../domain/pace/stats';
 import { historicalOrder } from '../../domain/mapModel';
 import { heldText, isDone, waitsOn, openEdges, type StatusFilter } from '../../domain/workspace';
 import { loadWavePrefs, saveWavePrefs, type WavePrefs } from '../../state/mapPrefs';
@@ -169,7 +170,7 @@ function Waves({
   const capParts: string[] = [];
   if (sched.deferred.size > 0) capParts.push(`${sched.deferred.size} deferred by the wave limit`);
   if (sched.unestimated > 0 && sched.unestimatedCost !== null) {
-    const pts = Math.round(sched.unestimatedCost * 10) / 10;
+    const pts = formatNumber(sched.unestimatedCost);
     capParts.push(`${plural(sched.unestimated, 'open card')} without points counted as ${pts} pt each`);
   }
   const nWaves = l.columns.filter((c) => c.wave !== null).length;
@@ -250,7 +251,7 @@ function Waves({
               )}
               <StateBadge item={it} profile={profile} className="wv-chip" inTip />
               <span className="wv-id">{`#${it.id}`}</span>
-              {it.points !== null && <span className="wv-pts">{`${it.points} pt`}</span>}
+              {it.points !== null && <span className="wv-pts">{`${formatNumber(it.points)} pt`}</span>}
               <span className="wv-deferred" hidden={from === undefined}>
                 {from === undefined ? null : `⇥ ready W${from + 1}`}
               </span>
