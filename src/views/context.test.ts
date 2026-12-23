@@ -6,7 +6,7 @@ import { tableRows } from '../domain/tableModel';
 import { primaryOnly } from '../domain/teams';
 import { heldText, waitsOn } from '../domain/workspace';
 import { workItem } from '../testing/workItem';
-import { runRules } from './attention/model';
+import { attentionInput, runRules } from './attention/model';
 import { viewContext } from './context';
 import { overviewSignals } from './overview/model';
 
@@ -106,4 +106,20 @@ describe.each([
     const main = primaryOnly({ ...snap(items, []), teams: lanes }, p, false);
     expect(main.items.map((i) => i.id)).toEqual([2, 21, 22]);
   });
+});
+
+it('judges items of a chosen team by the sprints of other teams, and reads an older snapshot without them', () => {
+  const sprint = (name: string, start: string, finish: string) => ({ path: `P\\${name}`, name, start, finish });
+  const own = sprint('Own', '2026-01-01T00:00:00Z', '2026-01-14T00:00:00Z');
+  const other = sprint('Other', '2025-12-15T00:00:00Z', '2025-12-26T00:00:00Z');
+  const items = [workItem(1, { item_type: 'Feature' }), workItem(2, { parent: 1, iteration: other.path })];
+  const chosen = { ...snap(items, []), iterations: [own], teams: [{ project: 'P', team: 'A', iterations: [own] }] };
+  const read = (s: Snapshot) => {
+    const ctx = viewContext(s, profile(), 1_767_225_600, { groupLevel: 0, cardLevel: 1 }, true);
+    const rules = runRules(attentionInput(ctx, 14));
+    const hits = (key: string) => rules.find((r) => r.key === key)?.hits.map((h) => h.id);
+    return [ctx.model.columns.length, hits('late'), hits('carryOver'), hits('next')];
+  };
+  expect(read(chosen)).toEqual([2, [], [], [2]]);
+  expect(read({ ...chosen, project_iterations: [own, other] })).toEqual([2, [2], [2], []]);
 });

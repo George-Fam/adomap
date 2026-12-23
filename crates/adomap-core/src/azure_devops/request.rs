@@ -969,6 +969,7 @@ mod tests {
             "My%20Project/Team%20A/_apis/work/teamsettings/teamfieldvalues",
             "My%20Project/_apis/work/teamsettings/iterations?api-version=7.1",
             "My%20Project/_apis/work/teamsettings/teamfieldvalues",
+            "My%20Project/_apis/wit/classificationnodes/Iterations?%24depth=10",
         ] {
             assert!(ok("GET", &format!("{base}/{res}")), "{res}");
             for m in ["POST", "PATCH", "DELETE"] {

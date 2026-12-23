@@ -18,4 +18,9 @@ outside_dependencies: Array<Dependency>, default_team: string | null,
 /**
  * Whole-project forecast data only; never drawn as Roadmap lanes (those are in `teams`).
  */
-forecast_teams: Array<ForecastTeam>, };
+forecast_teams: Array<ForecastTeam>, 
+/**
+ * Every sprint of the project when one team is chosen, for the dates of items in other teams'
+ * sprints; never drawn as columns. Absent from a snapshot cached by an older version.
+ */
+project_iterations?: Array<Iteration>, };

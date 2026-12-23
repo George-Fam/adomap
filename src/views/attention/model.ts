@@ -2,7 +2,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { teamSprints, type TeamSprints } from '../../domain/currentSprint';
 import { dueCheck } from '../../domain/due';
-import { columnIndex, visibleLevels, type MapColumn } from '../../domain/mapModel';
+import { visibleLevels, type MapColumn } from '../../domain/mapModel';
 import {
   calendarDays,
   columnEnd,
@@ -145,11 +145,10 @@ export function ruleNotStarted(inp: AttentionInput): Hit[] {
 }
 
 export function ruleCarryOver(inp: AttentionInput): Hit[] {
-  const index = columnIndex(inp.columns);
   const out: Hit[] = [];
   for (const it of inp.items) {
     if (isDone(it)) continue;
-    const col = inp.columns[index.get(it.iteration) ?? -1];
+    const col = inp.sprints.get(it.iteration);
     if (col && isFinished(col, inp.asOf)) out.push({ id: it.id, detail: `left in ${col.name}`, card: false });
   }
   return out;
@@ -269,8 +268,13 @@ export function ruleBlockedNoReason(inp: AttentionInput): Hit[] {
 
 export function ruleNext(inp: AttentionInput, limit = 10): Hit[] {
   const rank = (n: number | null): number => n ?? Number.POSITIVE_INFINITY;
+  // With one team chosen, a sprint of another team has no column.
+  const planned = (c: AttentionInput['cards'][number]): boolean => {
+    const sprint = inp.sprints.get(c.item.iteration);
+    return inp.columns[c.column]?.path != null || (sprint !== undefined && hasDates(sprint));
+  };
   return inp.cards
-    .filter((c) => !isDone(c.item) && inp.ready.has(c.item.id) && inp.columns[c.column]?.path == null)
+    .filter((c) => !isDone(c.item) && inp.ready.has(c.item.id) && !planned(c))
     .map((c) => c.item)
     .sort((a, b) => rank(a.rank) - rank(b.rank) || rank(a.priority) - rank(b.priority) || a.id - b.id)
     .slice(0, limit)
