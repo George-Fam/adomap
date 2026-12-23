@@ -134,6 +134,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.map-from-items {
+  color: var(--map-muted);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+}
 .map-badge {
   margin-left: auto;
 }

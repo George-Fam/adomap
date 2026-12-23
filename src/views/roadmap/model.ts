@@ -1,6 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { columnIndex, type MapColumn } from '../../domain/mapModel';
+import { cardSpan, columnPlacer, type Placer } from '../../domain/cardSpan';
+import type { MapColumn } from '../../domain/mapModel';
 import type { TimeSpan } from '../../domain/roadmapConflicts';
 import { columnEnd, columnStart, currentIndex, isFinished, localDayStart } from '../../domain/sprints';
 import { descendantsIn, isBlocked, isDependencyItem, isDone, isLate, tally } from '../../domain/workspace';
@@ -38,16 +39,6 @@ export function targetPlace(iso: string, columns: readonly MapColumn[]): { colum
   return null;
 }
 
-export type Placer = (path: string) => { first: number; last: number } | undefined;
-
-function columnPlacer(columns: readonly MapColumn[]): Placer {
-  const columnOf = columnIndex(columns);
-  return (path) => {
-    const i = columnOf.get(path);
-    return i === undefined ? undefined : { first: i, last: i };
-  };
-}
-
 export function computeCard(
   card: WorkItem,
   kids: Map<number, WorkItem[]>,
@@ -59,8 +50,6 @@ export function computeCard(
   const below = descendantsIn(card.id, kids);
   const work = below.length > 0 ? below : [card];
 
-  let first = Infinity;
-  let last = -Infinity;
   let openUnplanned = 0;
   let blocked = 0;
   let openDeps = 0;
@@ -71,20 +60,7 @@ export function computeCard(
   }
   for (const it of work) {
     if (it.state_category === 'removed') continue;
-    const at = place(it.iteration);
-    if (at === undefined) {
-      if (!isDone(it)) openUnplanned += 1;
-    } else {
-      first = Math.min(first, at.first);
-      last = Math.max(last, at.last);
-    }
-  }
-  if (first === Infinity) {
-    const own = place(card.iteration);
-    if (own !== undefined) {
-      first = own.first;
-      last = own.last;
-    }
+    if (place(it.iteration) === undefined && !isDone(it)) openUnplanned += 1;
   }
 
   let target: RoadmapCard['target'] = null;
@@ -101,7 +77,7 @@ export function computeCard(
   const { count, done, points, donePoints } = tally(work);
   const pct = points > 0 ? donePoints / points : count > 0 ? done / count : 0;
   return {
-    span: first === Infinity ? null : { first, last },
+    span: cardSpan(card, below, place),
     openUnplanned,
     pct,
     count,
