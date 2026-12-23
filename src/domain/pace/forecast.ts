@@ -521,16 +521,23 @@ function teamsSimulated(
   };
 }
 
+// "By" only stands before a date: runs that do not finish within the horizon give a share, not a date.
+function likelyText({ done50, done85 }: Simulation, at: (k: number) => string, of = ''): string {
+  const horizon = `within the next ${MAX_SPRINTS} sprints${of}`;
+  if (done50 === null) return `less than 50% likely done ${horizon}`;
+  const later = done85 === null ? `less than 85% likely ${horizon}` : `85% likely by ${at(done85)}`;
+  return `50% likely done by ${at(done50)}, ${later}`;
+}
+
 function teamNote(t: TeamForecast, now: number): string {
   const { long, amount } = unitWords(t.unit);
   const head = `${t.team}: ${amount(t.left)}`;
   if (!t.sim) return `${head}, no forecast: no ${long} done in its last ${t.sample} sprints.`;
-  const at = (k: number | null): string => {
-    if (k === null) return 'not within 100 sprints';
+  const at = (k: number): string => {
     const f = t.future[k - 1];
     return f ? `${f.name} (ends ${day(lastDay(f.end), now)})` : '';
   };
-  return `${head} at the pace of its last ${t.sample} sprints, 50% likely done by ${at(t.sim.done50)}, 85% by ${at(t.sim.done85)}.`;
+  return `${head} at the pace of its last ${t.sample} sprints, ${likelyText(t.sim, at)}.`;
 }
 
 export const ATTRIBUTION_NOTE =
@@ -603,8 +610,7 @@ function datesOnly(d: Forecast): boolean {
   return d.byDate === true && (d.teams?.length ?? 0) > 1;
 }
 
-export function forecastOutcome(d: Forecast, k: number | null): string {
-  if (k === null) return datesOnly(d) ? 'not within the next 100 sprints of each team' : 'not within 100 sprints';
+export function forecastOutcome(d: Forecast, k: number): string {
   const f = d.future[k - 1];
   if (!f) return '';
   const date = day(lastDay(f.end), forecastNow(d).now);
@@ -653,20 +659,21 @@ function wholeSentence(d: Forecast): string {
   if (d.byDate) {
     const teams = d.teams ?? [];
     const runs = `${sim.runs.toLocaleString('en')} simulated runs`;
-    const outcomes = `50% likely done by ${forecastOutcome(d, sim.done50)}, 85% likely by ${forecastOutcome(d, sim.done85)}`;
+    const outcomes = likelyText(sim, (k) => forecastOutcome(d, k), datesOnly(d) ? ' of each team' : '');
+    const last = sim.done50 === null ? '' : ', when the last team is done';
     const one = teams.length === 1 ? teams[0] : undefined;
     if (one) {
       let s = `${amount(left)} left${scope}. At the pace of ${one.team}'s last ${one.sample} sprints (${runs}): ${outcomes}.`;
       if (extrapolated) s += ` Past its last planned sprint, dates assume its usual sprint length.`;
       return s;
     }
-    let s = `${amount(left)} left${scope}, across ${teams.length} teams, each at its own pace (${runs}): ${outcomes}, when the last team is done.`;
+    let s = `${amount(left)} left${scope}, across ${teams.length} teams, each at its own pace (${runs}): ${outcomes}${last}.`;
     if (extrapolated) s += " Past a team's last planned sprint, its dates assume its usual sprint length.";
     return s;
   }
   let sentence =
     `${amount(left)} left${scope}. At the pace of the last ${sim.sample} sprints (${sim.runs.toLocaleString('en')} simulated runs): ` +
-    `50% likely done by ${forecastOutcome(d, sim.done50)}, 85% likely by ${forecastOutcome(d, sim.done85)}.`;
+    `${likelyText(sim, (k) => forecastOutcome(d, k))}.`;
   if (extrapolated) sentence += ` From ${extrapolated.name} on, dates assume the usual ${d.lengthDays}-day sprint.`;
   return sentence;
 }
