@@ -1,6 +1,6 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { ancestorOfType, columnIndex, visibleLevels, type MapModel } from '../mapModel';
+import { ancestorOfType, columnIndex, isShownCard, visibleLevels, type MapModel } from '../mapModel';
 import type { PaceInput } from './input';
 
 export type PointsLevel = { kind: 'here' } | { kind: 'elsewhere'; level: number; note: string; action: string };
@@ -11,9 +11,9 @@ export function pointsLevel(
   items: Iterable<WorkItem>,
 ): PointsLevel {
   if (!profile.fields.points) return { kind: 'here' };
-  const hidden = new Set(profile.hidden_types);
+  const shown = isShownCard(profile);
   const pointed = new Set<string>();
-  for (const it of items) if (it.points !== null && !hidden.has(it.item_type)) pointed.add(it.item_type);
+  for (const it of items) if (it.points !== null && shown(it)) pointed.add(it.item_type);
   const has = (i: number): boolean => (profile.levels[i]?.types ?? []).some((t) => pointed.has(t));
   const card = model.cardLevel;
   if (has(card)) return { kind: 'here' };

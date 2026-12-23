@@ -99,4 +99,13 @@ describe('pointsLevel', () => {
     expect(pointsLevel(profile, model(3, 1), items)).toMatchObject({ level: 2, action: 'Show Stories' });
     expect(pointsLevel(profile, model(3, 3), items)).toEqual({ kind: 'here' });
   });
+
+  it('does not offer a level whose pointed items are all in hidden states', () => {
+    const hiddenStates = { ...profile, hidden_states: ['Removed'] } as unknown as Profile;
+    const removed = [
+      workItem(2, { item_type: 'Story', points: 3, state: 'Removed' }),
+      workItem(3, { item_type: 'Task' }),
+    ];
+    expect(pointsLevel(hiddenStates, model(1), removed)).toEqual({ kind: 'here' });
+  });
 });
