@@ -40,6 +40,7 @@ export interface CacheStorage {
   putHistory(entries: HistoryEntry[]): Promise<void>;
   removeHistory(keys: string[]): Promise<void>;
   listHistory(): Promise<Pick<HistoryEntry, 'key' | 'used_at'>[]>;
+  historyKeys(): Promise<string[]>;
 }
 
 // 32-bit FNV-1a hex digest.
@@ -130,6 +131,26 @@ export function hashScope(text: string): string {
   return hashText(text) + hashText([...text].reverse().join(''));
 }
 
+const ACCOUNT_MARK = '@';
+
+// Hashes the user id so raw ids are never stored; empty falls back to the unprefixed keys of earlier versions.
+export function accountPrefix(userId: string): string {
+  return userId ? `${ACCOUNT_MARK}${hashScope(userId)}|` : '';
+}
+
+// Earlier keys start with '[' (snapshots) or a hex digit (history), never ACCOUNT_MARK; failures retry on the next load.
+export async function dropUnownedEntries(storage: CacheStorage): Promise<void> {
+  const unowned = (key: string) => !key.startsWith(ACCOUNT_MARK);
+  try {
+    const snapshots = (await storage.list()).map((m) => m.key).filter(unowned);
+    if (snapshots.length) await storage.remove(snapshots);
+    const history = (await storage.historyKeys()).filter(unowned);
+    if (history.length) await storage.removeHistory(history);
+  } catch {
+    return;
+  }
+}
+
 export interface HistoryCache {
   read(keys: string[]): Promise<Map<string, HistorySnapshot>>;
   write(scope: string, snapshots: Map<string, HistorySnapshot>): Promise<void>;
@@ -198,6 +219,7 @@ export function memoryCacheStorage(): CacheStorage & {
     putHistory: async (list) => void list.forEach((e) => history.set(e.key, structuredClone(e))),
     removeHistory: async (keys) => void keys.forEach((k) => history.delete(k)),
     listHistory: async () => [...history.values()].map(({ key, used_at }) => ({ key, used_at })),
+    historyKeys: async () => [...history.keys()],
     get: async (key) => entries.get(key),
     put: async (entry) => void entries.set(entry.key, structuredClone(entry)),
     remove: async (keys) => void keys.forEach((k) => entries.delete(k)),
@@ -259,6 +281,11 @@ export function indexedDbStorage(factory: IDBFactory | undefined = globalThis.in
         d.transaction(HISTORY, 'readonly').objectStore(HISTORY).getAll() as IDBRequest<HistoryEntry[]>,
       );
       return all.map(({ key, used_at }) => ({ key, used_at }));
+    },
+    async historyKeys() {
+      const d = await db();
+      const keys = await wrap(d.transaction(HISTORY, 'readonly').objectStore(HISTORY).getAllKeys());
+      return keys.filter((k) => typeof k === 'string');
     },
     async list() {
       const d = await db();
