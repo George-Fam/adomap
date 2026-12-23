@@ -27,7 +27,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 
 - Keep the app read-only. Every Azure DevOps REST transport may send `GET` and `OPTIONS` under the collection (covering `adomap-cli`'s `GET` of shared web extension profile documents in extension data), and `POST` only to WIQL and `workitemsbatch`. Keep that allowlist in one place (`check_allowed` in `crates/adomap-core/src/azure_devops/request.rs`) and tested.
 - The web extension may save and delete its own settings documents through the Extension SDK data manager (outside any `Transport`; `check_allowed` does not change). These are the only writes the app makes. The desktop app never writes, and nothing touches work items.
-- Never hard-code a work item type, state, field or link name. Take them from the profile (discovered or configured). Presets are data files.
+- Never hard-code a work item type, state, field or link name. Take them from the profile (discovered or configured). Presets are data files. Exception: the server's own bookkeeping names used by the history feed (`System.AuthorizedDate`, `System.IsDeleted`, the `$Removed` area) are constants in `feed.rs`.
 - Keep layers one-way: `commands` -> `services` -> `domain`; `infra` implements ports. Adapters never import each other.
 - Verify TLS. Trust the OS store plus an optional PEM file. There is no "ignore errors" option.
 - Test with synthetic fixtures only. Say in the report what was not run or not verified, especially anything needing a real server.
