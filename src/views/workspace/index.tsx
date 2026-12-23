@@ -141,6 +141,8 @@ export function Workspace({
     if (ready) void loadWhenIdle(ALL_PARTS);
   }, [ready]);
   const focusOnOpen = useRef(false);
+  const content = useRef<HTMLDivElement>(null);
+  const clicked = useRef<Element | null>(null);
   const [filter, setFilter] = useState<string | undefined>(session.first.filter);
   const tabs = useRef<TabsHandle>(null);
   const tabIds = useTabIds();
@@ -334,6 +336,30 @@ export function Workspace({
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [deselect, actions]);
+
+  // A double click starts by selecting a card, which opens the details panel, a modal drawer with a backdrop.
+  // The second click then lands on that panel or its backdrop and closes it or presses a button instead.
+  // Take that click from the panel and fire dblclick on the element clicked first; each view's onDoubleClick decides whether to react.
+  useEffect(() => {
+    const onMouse = (e: MouseEvent): void => {
+      const inView = e.target instanceof Element && content.current?.contains(e.target) ? e.target : null;
+      if (e.detail < 2) {
+        if (e.type === 'click') clicked.current = inView;
+        return;
+      }
+      if (!deselect || inView || !clicked.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.type === 'click' && e.detail === 2)
+        clicked.current.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    };
+    document.addEventListener('mousedown', onMouse, true);
+    document.addEventListener('click', onMouse, true);
+    return () => {
+      document.removeEventListener('mousedown', onMouse, true);
+      document.removeEventListener('click', onMouse, true);
+    };
+  }, [deselect]);
 
   // Move focus to the selected tab so it is not lost when the Retry button unmounts.
   const focusTab = (): void => tabs.current?.focus?.();
@@ -546,7 +572,7 @@ export function Workspace({
       )}
       {panelFailed && sel !== null && <LoadFailed part={PANEL_PART} onRetry={focusTab} />}
       <div className="ws-body">
-        <div className="ws-content" id={ids.panel} role="tabpanel" aria-labelledby={ids.tab.get(view)}>
+        <div className="ws-content" ref={content} id={ids.panel} role="tabpanel" aria-labelledby={ids.tab.get(view)}>
           <div className="ws-view" key={session.round}>
             {drawView?.({
               props: { ctx: built.ctx, actions, visible, selected: selBox },
