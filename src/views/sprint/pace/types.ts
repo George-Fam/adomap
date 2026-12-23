@@ -3,6 +3,7 @@ import type { AppError } from '../../../api/generated/AppError';
 import type { HistoryRequest } from '../../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../../api/generated/HistoryResult';
 import type { PaceInput } from '../../../domain/pace/input';
+import type { BurndownUnit } from '../../../domain/pace/unit';
 import { pointedInput } from '../../../domain/pace/points';
 import type { ViewActions, ViewContext } from '../../contract';
 import type { Overlay } from './overlays';
@@ -31,6 +32,8 @@ export interface PacePrefs {
   onWorkingOnlyChange(listener: (source: Element | null) => void): () => void;
   readonly overlays: ReadonlySet<Overlay>;
   toggleOverlay(overlay: Overlay): void;
+  readonly unit: BurndownUnit;
+  setUnit(unit: BurndownUnit): void;
 }
 
 export function paceInput(ctx: PaceContext): PaceInput {

@@ -1,3 +1,4 @@
+import { parseUnit, type BurndownUnit } from '../domain/pace/unit';
 import { viewMode, type StatusFilter, type ViewMode } from '../domain/workspace';
 import type { LevelPrefs } from './mapPrefs';
 
@@ -18,6 +19,7 @@ export interface PacePrefs {
   overlays: string[];
   workingOnly: boolean;
   teamsOpen: boolean;
+  unit: BurndownUnit;
 }
 
 export interface ProjectMemory {
@@ -78,7 +80,13 @@ export function readMemory(v: unknown): ProjectMemory {
     sprint: str(o.sprint),
     pace: p
       ? nonEmpty(
-          compact({ open: bool(p.open), overlays, workingOnly: bool(p.workingOnly), teamsOpen: bool(p.teamsOpen) }),
+          compact({
+            open: bool(p.open),
+            overlays,
+            workingOnly: bool(p.workingOnly),
+            teamsOpen: bool(p.teamsOpen),
+            unit: parseUnit(p.unit),
+          }),
         )
       : undefined,
   });

@@ -28,16 +28,18 @@ import {
 import { sprintStart, usualFrom, usualPlan, usualSentence, type Usual } from '../../../domain/pace/usual';
 import type { PaceInput } from '../../../domain/pace/input';
 import { countsIn } from '../../../domain/pace/input';
+import { inUnit, type BurndownUnit } from '../../../domain/pace/unit';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
 import { AxisLeft } from '../../shared/chart/axes';
 import { Chart, type Plot } from '../../shared/chart/frame';
 import type { LegendItem } from '../../shared/chart/legend';
 import { Line, StackedArea, type Point as XY } from '../../shared/chart/marks';
 import { tipProps, type Tip } from '../../shared/chart/tooltip';
-import { DayAxis, DaysControls, useWorkingOnly } from './day-axis';
+import { DayAxis, DaysControls, useRedraw, useWorkingOnly } from './day-axis';
 import type { Overlay } from './overlays';
 import { pointsAt } from './points-note';
 import { HistoryLine, Loading, loadSprintHistory, type SprintHistory } from './sprint-history';
+import { UnitControl } from './unit-control';
 import { pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
 
 const READY = 'var(--s-proposed)';
@@ -65,12 +67,19 @@ interface Loaded {
 
 const Note = ({ text }: { text: string }) => <p className="sprint-muted pace-note">{text}</p>;
 
-function precheck(ctx: PaceContext): { note: string } | { plan: Plan; input: PaceInput } {
+interface Ready {
+  plan: Plan;
+  input: PaceInput;
+  hasPoints: boolean;
+}
+
+function precheck(ctx: PaceContext): { note: string } | Ready {
   const input = pointsInput(ctx);
-  const plan = burndownPlan(input);
+  const plan = burndownPlan(input, ctx.headless ? 'points' : 'count');
   if ('note' in plan) return plan;
   const at = pointsAt(ctx);
-  return at.kind === 'here' ? { plan, input } : { note: at.note };
+  if (ctx.headless && at.kind !== 'here') return { note: at.note };
+  return { plan, input, hasPoints: ctx.usePoints && at.kind === 'here' };
 }
 
 const pastOf = (res: Awaited<ReturnType<PaceContext['history']>>[]): Loaded['past'] =>
@@ -80,7 +89,6 @@ export const burndown: PaceChart = {
   id: 'sprint-burndown',
   title: 'Sprint burndown',
   wide: true,
-  points: true,
   hostClass: 'burndown',
   View: BurndownView,
   // Everything loaded first, then one synchronous render (the MCP server's images).
@@ -92,21 +100,22 @@ export const burndown: PaceChart = {
       Promise.all(sources.map((src) => ctx.history(src.plan.request))).then(pastOf),
       loadSprintHistory(ctx, pre.plan),
     ]);
-    return (width) => <Body ctx={withWidth(ctx, width)} plan={pre.plan} input={pre.input} loaded={{ past, history }} />;
+    return (width) => <Body ctx={withWidth(ctx, width)} pre={pre} loaded={{ past, history }} />;
   },
 };
 
 export function BurndownView({ ctx }: { ctx: PaceContext }) {
   const pre = useMemo(() => precheck(ctx), [ctx]);
-  return 'note' in pre ? <Note text={pre.note} /> : <Live ctx={ctx} plan={pre.plan} input={pre.input} />;
+  return 'note' in pre ? <Note text={pre.note} /> : <Live ctx={ctx} pre={pre} />;
 }
 
 const NONE: Loaded = { past: null, history: null };
 
-function Live({ ctx, plan, input }: { ctx: PaceContext; plan: Plan; input: PaceInput }) {
+function Live({ ctx, pre }: { ctx: PaceContext; pre: Ready }) {
+  const { plan } = pre;
   // With the requests they answer: answers for another sprint are not shown, those for the same
   // requests stay while asked again (a widget resized, a refresh).
-  const usual = useMemo(() => usualPlan(input), [input]);
+  const usual = useMemo(() => usualPlan(pre.input, 'count'), [pre]);
   const key = JSON.stringify([plan.request, usual.map((src) => src.plan.request)]);
   const [loaded, setLoaded] = useState<{ for: string; l: Loaded } | null>(null);
   useEffect(() => {
@@ -124,18 +133,39 @@ function Live({ ctx, plan, input }: { ctx: PaceContext; plan: Plan; input: PaceI
       dead = true;
     };
   }, [ctx, plan, usual, key]);
-  return <Body ctx={ctx} plan={plan} input={input} loaded={loaded?.for === key ? loaded.l : NONE} />;
+  return <Body ctx={ctx} pre={pre} loaded={loaded?.for === key ? loaded.l : NONE} />;
 }
 
-function Body({ ctx, plan, input, loaded }: { ctx: PaceContext; plan: Plan; input: PaceInput; loaded: Loaded }) {
-  const { history, past } = loaded;
+function useUnit(ctx: PaceContext, pre: Ready): [BurndownUnit, (unit: BurndownUnit) => void] {
+  const redraw = useRedraw();
+  const unit = !pre.hasPoints ? 'count' : ctx.headless ? 'points' : (ctx.prefs?.unit ?? 'points');
+  return [
+    unit,
+    (next) => {
+      ctx.prefs?.setUnit(next);
+      redraw();
+    },
+  ];
+}
+
+function Body({ ctx, pre, loaded }: { ctx: PaceContext; pre: Ready; loaded: Loaded }) {
+  const { history } = loaded;
+  const [unit, setUnit] = useUnit(ctx, pre);
+  const { input } = pre;
+  const mine = useMemo(() => {
+    const all = history?.snapshots;
+    return {
+      snaps: all ? inUnit(all, unit) : null,
+      past: loaded.past ? loaded.past.map((a) => (a ? inUnit(a, unit) : null)) : null,
+    };
+  }, [history, loaded.past, unit]);
+  const { snaps, past } = mine;
   if (!history) return <Loading />;
   const line = <HistoryLine history={history} />;
-  const snaps = history.snapshots;
   if (!snaps) return line;
   if (snaps.every((x) => x.items.length === 0)) {
     // Skip the chart when every snapshot is empty to avoid an empty 0 to 1 plot.
-    const why = past ? usualFrom(input, usualPlan(input), past, [], false, 0) : null;
+    const why = past ? usualFrom(input, usualPlan(input, unit), past, [], false, 0) : null;
     return (
       <>
         {line}
@@ -149,7 +179,15 @@ function Body({ ctx, plan, input, loaded }: { ctx: PaceContext; plan: Plan; inpu
   return (
     <>
       {line}
-      <BurndownChart ctx={ctx} plan={plan} input={input} snaps={snaps} past={past} />
+      <BurndownChart
+        ctx={ctx}
+        plan={pre.plan}
+        input={input}
+        unit={unit}
+        onUnit={pre.hasPoints && ctx.prefs && !ctx.headless ? setUnit : null}
+        snaps={snaps}
+        past={past}
+      />
     </>
   );
 }
@@ -170,10 +208,12 @@ function BurndownChart(props: {
   ctx: PaceContext;
   plan: Plan;
   input: PaceInput;
+  unit: BurndownUnit;
+  onUnit: ((unit: BurndownUnit) => void) | null;
   snaps: readonly HistorySnapshot[];
   past: Loaded['past'];
 }) {
-  const { ctx, plan, input, snaps, past } = props;
+  const { ctx, plan, input, unit, onUnit, snaps, past } = props;
   const { calendar } = ctx.view;
   const live = useWorkingOnly(ctx);
   const { overlays, toggle: toggleOverlay } = useOverlays(ctx);
@@ -181,15 +221,15 @@ function BurndownChart(props: {
   const [pickedAt, setPicked] = useState<{ x: number; only: boolean; plan: Plan } | null>(null);
   const { view, points, usual, flow, scope } = useMemo(() => {
     const view = burndownDays(calendar, plan.bounds, live);
-    const sources = usualPlan(input);
-    const base = sprintStart(plan, snaps, input.profile, countsIn(input));
-    const counts = countsIn(pointsInput(ctx));
+    const sources = usualPlan(input, unit);
+    const counts = countsIn(input);
+    const base = sprintStart(plan, snaps, input.profile, counts);
     const points = burndownSeries(plan, snaps, ctx.view.profile, counts, view);
     const usual: Usual | null = past ? usualFrom(input, sources, past, points, view.only, base) : null;
     const flow = perDayFlow(points);
     const scope = scopeSeries(plan, snaps, counts, points);
     return { view, points, usual, flow, scope };
-  }, [ctx, calendar, plan, input, snaps, past, live]);
+  }, [ctx, calendar, plan, input, unit, snaps, past, live]);
   const { only } = view;
   const picked = pickedAt && pickedAt.only === only && pickedAt.plan === plan ? pickedAt.x : null;
 
@@ -226,13 +266,18 @@ function BurndownChart(props: {
     return b ? { median: r(b.median), low: r(b.low), high: r(b.high) } : null;
   };
 
-  const pts = (n: number): string => `${fmt(n)} pts`;
+  const count = unit === 'count';
+  const short = count ? 'items' : 'pts';
+  const long = count ? 'items' : 'points';
+  const Long = count ? 'Items' : 'Points';
+  const pts = (n: number): string => (count ? `${fmt(n)} ${n === 1 ? 'item' : 'items'}` : `${fmt(n)} pts`);
+  const spoken = (n: number): string => (count ? pts(n) : `${fmt(n)} points`);
   function usualRow(p: Point): Tip['rows'] {
     const u = usualAt(p);
     return u
       ? [
           { label: 'Usual pace', value: pts(u.median), color: USUAL },
-          { label: 'Usual range', value: `${fmt(u.low)}–${fmt(u.high)} pts` },
+          { label: 'Usual range', value: `${fmt(u.low)}–${fmt(u.high)} ${short}` },
         ]
       : [];
   }
@@ -258,9 +303,15 @@ function BurndownChart(props: {
       rows: [
         { label: 'Scope change', value: scopeChangeText(d) },
         ...(sp.added.length > 0 ? [{ label: 'Added', value: `+${pts(d.added)}`, color: SCOPE }] : []),
-        ...cards(sp.added, (c) => `+${pts(c.points)}`),
+        ...cards(sp.added, (c) => (count ? '' : `+${pts(c.points)}`)),
         ...(sp.removed.length > 0 ? [{ label: 'Removed', value: `−${pts(d.removed)}`, color: SCOPE }] : []),
-        ...cards(sp.removed, (c) => `−${pts(c.points)}${c.why === 'moved' ? ' (moved out)' : ' (removed state)'}`),
+        ...cards(sp.removed, (c) =>
+          count
+            ? c.why === 'moved'
+              ? 'moved out'
+              : 'removed state'
+            : `−${pts(c.points)}${c.why === 'moved' ? ' (moved out)' : ' (removed state)'}`,
+        ),
         ...(sp.reestimated.length > 0
           ? [{ label: 'Re-estimated', value: `${signedPoints(d.reestimated)} pts`, color: SCOPE }]
           : []),
@@ -285,10 +336,10 @@ function BurndownChart(props: {
 
   const split = 'split into ready, in progress and blocked or waiting';
   const summary = only
-    ? `Points remaining at the start of the sprint's first working day and at the end of each of its ${last} ` +
+    ? `${Long} remaining at the start of the sprint's first working day and at the end of each of its ${last} ` +
       `working days, ${split}, against the ideal line down to zero. Non-working days are hidden: changes on ` +
       'a non-working day count at the end of the previous working day.'
-    : `Points remaining in the sprint at its start and at the end of each of its ${last} days, ${split}, ` +
+    : `${Long} remaining in the sprint at its start and at the end of each of its ${last} days, ${split}, ` +
       `against the ideal line down to zero${shaded ? ', which goes down on working days only; non-working days are shaded' : ''}.`;
   const line =
     usual === null ? (
@@ -304,16 +355,19 @@ function BurndownChart(props: {
   const n = found?.curves.length ?? 0;
   const usualSummary = band
     ? ` A grey line shows usual pace: the median of the last ${n} finished sprints, each scaled to ` +
-      `this sprint's ${only ? 'working days' : 'days'} and to the points at its start.${band.status ? ` ${usualSentence(band.status)}` : ''}`
+      `this sprint's ${only ? 'working days' : 'days'} and to the ${long} at its start.${band.status ? ` ${usualSentence(band.status)}` : ''}`
     : '';
-  const scopeLine = scopeSentence(scope);
+  const scopeLine = scopeSentence(scope, unit);
   const scopeSummary = !showScope
     ? ''
-    : ' A step line shows the total scope of the sprint (open and completed points); a marker shows each day it changed: ' +
-      `cards added, removed (moved out or set to a removed state) or re-estimated.${scopeLine ? ` ${scopeLine}` : ''}`;
+    : ` A step line shows the total scope of the sprint (open and completed ${long}); a marker shows each day it changed: ` +
+      (count
+        ? 'items added or removed (moved out or set to a removed state).'
+        : 'cards added, removed (moved out or set to a removed state) or re-estimated.') +
+      `${scopeLine ? ` ${scopeLine}` : ''}`;
   const barsSummary = !showDays
     ? ''
-    : ' Under it, one bar per day shows the points completed that day (upward) and the points added ' +
+    : ` Under it, one bar per day shows the ${long} completed that day (upward) and the ${long} added ` +
       'to the sprint (downward).';
   const overlayEntries = (): LegendItem[] => {
     const entries: [Overlay, LegendItem][] = [
@@ -382,7 +436,7 @@ function BurndownChart(props: {
     return (
       <>
         <text className="chart-unit" x={0} y={top - 6} textAnchor="start">
-          pts per day
+          {`${short} per day`}
         </text>
         {!label &&
           (
@@ -417,7 +471,7 @@ function BurndownChart(props: {
                 height={BARS}
                 {...tipProps(o.plot.tip, dayTip(p, d), {
                   onActivate: can ? () => showDay(p) : undefined,
-                  label: `${p.title}: ${fmt(d.completed)} points completed, ${fmt(d.added ?? 0)} points added.${can ? ' List what changed.' : ''}`,
+                  label: `${p.title}: ${spoken(d.completed)} completed, ${spoken(d.added ?? 0)} added.${can ? ' List what changed.' : ''}`,
                 })}
               />
             </Fragment>
@@ -473,7 +527,12 @@ function BurndownChart(props: {
               </Fragment>
             ),
           )}
-        <AxisLeft scale={y} width={width} unit="pts" />
+        <AxisLeft
+          scale={y}
+          width={width}
+          unit={short}
+          tickValues={count ? y.ticks(4).filter(Number.isInteger) : undefined}
+        />
         <DayAxis x={x} full={full} points={points} step={step} />
         <StackedArea xs={xs} series={series} y={y} />
         {/* Usual median above the area fills but below the layer edge lines. */}
@@ -549,7 +608,7 @@ function BurndownChart(props: {
               style={can ? undefined : { cursor: 'default' }}
               {...tipProps(plot.tip, tip(p), {
                 onActivate: can ? () => showDay(p) : undefined,
-                label: `${p.title}: ${fmt(r0?.ready ?? 0)} ready, ${fmt(r0?.progress ?? 0)} in progress, ${fmt(r0?.blocked ?? 0)} blocked or waiting points remaining.${can ? ' List what changed.' : ''}`,
+                label: `${p.title}: ${fmt(r0?.ready ?? 0)} ready, ${fmt(r0?.progress ?? 0)} in progress, ${fmt(r0?.blocked ?? 0)} blocked or waiting ${long} remaining.${can ? ' List what changed.' : ''}`,
               })}
             />
           );
@@ -569,7 +628,7 @@ function BurndownChart(props: {
               fill={SCOPE}
               {...tipProps(plot.tip, scopeTip(p, sp), {
                 onActivate: p.events !== null ? () => showDay(p) : undefined,
-                label: `${p.title}: scope ${scopeChangeText(scopeSums(sp))}, ${fmt(sp.total ?? 0)} points in the sprint.${p.events !== null ? ' List what changed.' : ''}`,
+                label: `${p.title}: scope ${scopeChangeText(scopeSums(sp))}, ${spoken(sp.total ?? 0)} in the sprint.${p.events !== null ? ' List what changed.' : ''}`,
               })}
             />
           );
@@ -586,7 +645,7 @@ function BurndownChart(props: {
       <Chart
         width={ctx.headless?.width}
         exportProject={ctx.view.projectName}
-        summary={`${summary}${usualSummary}${scopeSummary}${barsSummary}${running ? ` The last point is as of now, as ${only ? 'the next working day has not started' : 'today is not over'}.` : ''} Select a day to list what was completed, added, removed, re-estimated or became blocked or waiting.`}
+        summary={`${summary}${usualSummary}${scopeSummary}${barsSummary}${running ? ` The last point is as of now, as ${only ? 'the next working day has not started' : 'today is not over'}.` : ''} Select a day to list what was completed, added, removed${count ? '' : ', re-estimated'} or became blocked or waiting.`}
         height={(ctx.headless?.height ?? 260) + below}
         legend={[
           { label: 'Ready', color: READY },
@@ -603,9 +662,14 @@ function BurndownChart(props: {
               ]
             : []),
         ]}
-        controls={<DaysControls ctx={ctx} calendar={calendar} switchable={view.switchable} only={only} />}
+        controls={
+          <>
+            {onUnit && <UnitControl unit={unit} onChange={onUnit} />}
+            <DaysControls ctx={ctx} calendar={calendar} switchable={view.switchable} only={only} />
+          </>
+        }
         table={{
-          caption: only ? 'Points remaining per working day' : 'Points remaining per day',
+          caption: only ? `${Long} remaining per working day` : `${Long} remaining per day`,
           columns: [
             'Day',
             'Ready',
@@ -644,17 +708,24 @@ function BurndownChart(props: {
         {draw}
       </Chart>
       {pickedPoint && (
-        <DayList ctx={ctx} p={pickedPoint} scope={scopeOf(pickedPoint)} onClose={() => setPicked(null)} />
+        <DayList ctx={ctx} unit={unit} p={pickedPoint} scope={scopeOf(pickedPoint)} onClose={() => setPicked(null)} />
       )}
     </>
   );
 }
 
-function DayList(props: { ctx: PaceContext; p: Point; scope: ScopePoint | undefined; onClose: () => void }) {
+function DayList(props: {
+  ctx: PaceContext;
+  unit: BurndownUnit;
+  p: Point;
+  scope: ScopePoint | undefined;
+  onClose: () => void;
+}) {
   const { ctx, p, scope } = props;
+  const count = props.unit === 'count';
   const pts = (n: number): string => `${formatNumber(n)} pts`;
   const ev = p.events;
-  const group = (title: string, list: readonly Mini[], value = (m: Mini): string => pts(m.points)) =>
+  const group = (title: string, list: readonly Mini[], value = (m: Mini): string => (count ? '' : pts(m.points))) =>
     list.length === 0 ? null : (
       <div className="burndown-day-group" key={title}>
         <h5>{`${title} (${list.length})`}</h5>
@@ -669,7 +740,7 @@ function DayList(props: { ctx: PaceContext; p: Point; scope: ScopePoint | undefi
               >
                 <span className="burndown-card-id">{`#${m.id}`}</span>
                 <span className="burndown-card-title">{m.title}</span>
-                <span className="burndown-card-pts">{value(m)}</span>
+                {value(m) !== '' && <span className="burndown-card-pts">{value(m)}</span>}
               </button>
               <Tooltip content="Open on the server" relationship="description">
                 <Button
@@ -692,10 +763,12 @@ function DayList(props: { ctx: PaceContext; p: Point; scope: ScopePoint | undefi
     group('Completed', ev?.completed ?? []),
     group('Added to the sprint', ev?.added ?? []),
     group('Became blocked or waiting', ev?.blocked ?? []),
-    group(
-      'Removed from the sprint',
-      scope?.removed ?? [],
-      (m) => `−${pts(m.points)}${(m as ScopeCard).why === 'moved' ? ' (moved out)' : ' (removed state)'}`,
+    group('Removed from the sprint', scope?.removed ?? [], (m) =>
+      count
+        ? (m as ScopeCard).why === 'moved'
+          ? 'moved out'
+          : 'removed state'
+        : `−${pts(m.points)}${(m as ScopeCard).why === 'moved' ? ' (moved out)' : ' (removed state)'}`,
     ),
     group('Re-estimated', scope?.reestimated ?? [], (m) => `${signedPoints(m.points)} pts`),
   ].filter((g) => g !== null);
@@ -717,7 +790,7 @@ function DayList(props: { ctx: PaceContext; p: Point; scope: ScopePoint | undefi
       {groups.length > 0 ? (
         groups
       ) : (
-        <p className="sprint-muted pace-note">{`Nothing completed, added, removed, re-estimated or newly blocked or waiting ${span}.`}</p>
+        <p className="sprint-muted pace-note">{`Nothing completed, added, removed${count ? '' : ', re-estimated'} or newly blocked or waiting ${span}.`}</p>
       )}
     </div>
   );
