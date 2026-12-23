@@ -34,6 +34,7 @@ import {
 import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry, servicesOrganization } from '../domain/settings';
 import { hashScope, hashText } from '../domain/hash';
 import { createRedetectMemory } from '../state/projectPrefs';
+import { createMarkStore, indexedDbMarks, type MarkStorage } from './markStorage';
 import { redact, withTimeout } from './safety';
 import {
   accountPrefix,
@@ -80,6 +81,7 @@ export interface ExtClientDeps {
   pageProtocol?: string;
   projectProcess?: () => Promise<string>;
   cache?: CacheStorage | null;
+  marks?: MarkStorage | null;
   // Widget mode: skips project setup and refuses profile writes; missing fields are still filled in memory.
   readOnly?: boolean;
   // Reused across widget redraws, which construct a fresh client each time.
@@ -164,6 +166,15 @@ function canonicalInstant(instant: string): string {
   return m ? `${m[1]}Z` : instant;
 }
 
+// Reading `indexedDB` itself throws in a frame without storage access.
+function orNull<T>(open: () => T | null): T | null {
+  try {
+    return open();
+  } catch {
+    return null;
+  }
+}
+
 function defaultStorage(): ThemeStorage | null {
   try {
     return globalThis.localStorage ?? null;
@@ -195,13 +206,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     deps.readOnly ?? false,
   );
   const getToken: GetToken = () => sdk.getAccessToken();
-  const cacheStorage = ((): CacheStorage | null => {
-    try {
-      return deps.cache === undefined ? indexedDbStorage() : deps.cache;
-    } catch {
-      return null;
-    }
-  })();
+  const cacheStorage = deps.cache === undefined ? orNull(indexedDbStorage) : deps.cache;
   const parts = deps.parts ?? 'all';
   const cache: SnapshotCache | null =
     cacheStorage && parts === 'all' ? createSnapshotCache(cacheStorage, now, isSnapshot) : null;
@@ -398,7 +403,15 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     return `${host.collectionUrl}${encodeURIComponent(host.projectId)}/_workitems/edit/${id}`;
   }
 
+  const markOwner = () => {
+    const c = settings().connection;
+    return { serverUrl: c.server_url, collection: c.collection, userId: host.userId };
+  };
+  const markStorage = deps.marks === undefined ? orNull(indexedDbMarks) : deps.marks;
+
   const client: ExtClient = {
+    ...(deps.readOnly ? {} : { marks: createMarkStore(markStorage, markOwner, now) }),
+
     async getState() {
       await loadProfile();
       await fillProfile();
