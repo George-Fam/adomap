@@ -1,44 +1,19 @@
-import type { MapColumn } from '../../domain/mapModel';
-import type { Conflict, ConflictKind } from '../../domain/roadmapConflicts';
+import type { Conflict } from '../../domain/roadmapConflicts';
 import { chain, type Links } from '../../domain/workspace';
 import { s as svg } from '../shared/chart/svg';
 import { h, uid } from '../shared/dom';
 import { plural } from '../shared/format';
 import { arrowMarker } from '../shared/graph';
 import { cubicPath } from '../shared/helpers';
+import { KIND_LABEL } from './facts';
 
 const NS = 'rm-dep';
-const KIND_LABEL: Record<ConflictKind, string> = {
-  unplanned: 'No sprint yet',
-  same: 'Same sprint',
-  before: 'Too early',
-};
-
-export function conflictText(
-  c: Conflict,
-  cols: readonly MapColumn[],
-  span: (id: number) => { first: number; last: number } | null,
-  title: (id: number) => string,
-): string {
-  const ps = span(c.pred);
-  const ss = span(c.succ);
-  const sName = ss ? (cols[ss.first]?.name ?? '?') : '?';
-  if (c.kind === 'unplanned' || !ps)
-    return `${title(c.pred)} has no sprint, but ${title(c.succ)} is planned in ${sName}`;
-  const pName = cols[ps.last]?.name ?? '?';
-  if (c.kind === 'same') return `${title(c.succ)} starts in ${sName}, the same sprint ${title(c.pred)} ends`;
-  // On the whole project's axis, another team's sprints share columns: judged by their dates.
-  if (sName === pName) return `${title(c.succ)} starts before ${title(c.pred)} ends, both in ${pName}`;
-  return `${title(c.succ)} starts in ${sName}, before ${title(c.pred)} ends in ${pName}`;
-}
-
 export function ConflictMark({ n, soft }: { n: number; soft: boolean }) {
   return (
     <span
       className={`rm-mark rm-conflict${soft ? ' rm-conflict-soft' : ''}`}
       role="img"
       aria-label={plural(n, 'planning conflict')}
-      title={`${plural(n, 'planning conflict')}: select the bar to show dependency arrows`}
     >
       <span className="rm-conflict-glyph" aria-hidden="true">
         ⚠

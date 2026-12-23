@@ -94,10 +94,22 @@ export function noCardsHint(ctx: ViewContext): { text: string; other?: { level: 
   return { text, other: { level: other, name: profile.levels[other]?.name ?? 'another level' } };
 }
 
-export function StateBadge({ item, profile, className }: { item: WorkItem; profile: Profile; className?: string }) {
+export function StateBadge({
+  item,
+  profile,
+  className,
+  inTip = false,
+}: {
+  item: WorkItem;
+  profile: Profile;
+  className?: string;
+  // The badge has a native title with the full state name; with an arranged card
+  // tooltip, inTip leaves it out so no second tooltip opens on top.
+  inTip?: boolean;
+}) {
   const cls = ['state-badge', ...stateClasses(item, profile), className].filter(Boolean).join(' ');
   return (
-    <Badge appearance="tint" shape="rounded" className={cls} title={item.state}>
+    <Badge appearance="tint" shape="rounded" className={cls} title={inTip ? undefined : item.state}>
       <span className="state-badge-text">{item.state}</span>
     </Badge>
   );
