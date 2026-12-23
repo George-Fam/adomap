@@ -115,6 +115,21 @@ describe('buildMap', () => {
     expect(m.waves?.get(6)).toBe(0);
   });
 
+  it('reads 20,000 cards that wait on a cycle one after another', () => {
+    const list = Array.from({ length: 20000 }, (_, i) => item(i + 100, 'Story', null));
+    const m = buildMap(
+      snap(list, [
+        { predecessor: 101, successor: 100 },
+        ...list.slice(1).map((it) => ({ predecessor: it.id - 1, successor: it.id })),
+      ]),
+      profile,
+      { groupLevel: 2, cardLevel: 3 },
+    );
+    expect(m.cycles).toEqual([[100, 101]]);
+    expect(m.waves?.size).toBe(0);
+    expect(m.openLinks.length).toBe(20000);
+  });
+
   it('lets a completed or removed predecessor hold nothing back', () => {
     const list = [
       done(item(20, 'Feature', 2)),
