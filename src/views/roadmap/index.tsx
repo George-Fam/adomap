@@ -19,10 +19,11 @@ import type { MapColumn, MapModel } from '../../domain/mapModel';
 import { findConflicts, type Conflict } from '../../domain/roadmapConflicts';
 import { defaultTeamAxis, type ColumnSpan, type TeamAxis, type TimeOf } from '../../domain/teamAxis';
 import { hasDates } from '../../domain/sprints';
-import { childrenIndex, isDone, openEdges } from '../../domain/workspace';
+import { childrenIndex, isDone, openEdges, type StatusFilter } from '../../domain/workspace';
 import type { ContentViewProps, GroupKey, MapViewState, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
 import { cardFacts, columnTiming, computeCard, isUndated, plannedIn, type RoadmapCard } from './model';
+import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
 import { SATISFIED_NOTE } from '../shared/graph';
 import { attachDeps, ConflictMark, conflictText, type Deps } from './deps';
 import { FoldButtons, groupKey, useFold } from './fold';
@@ -32,7 +33,7 @@ import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch } from '../shared/ui';
 import { BlockedMark, UndatedNote, waveBadges, type WaveBadges } from './marks';
 
-type Props = ContentViewProps & { state: MapViewState };
+type Props = ContentViewProps & { state: MapViewState; status: StatusFilter };
 
 const BASE_COL = 150;
 const LABEL_W = 260;
@@ -277,11 +278,12 @@ function HeadRow({ p, ctx }: { p: Plan; ctx: ViewContext }) {
   );
 }
 
-function Board({ ctx, state, actions, visible, selected: sel, p }: Props & { p: Plan }) {
+function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props & { p: Plan }) {
   const { cols, model, conflicts } = p;
   const n = cols.length;
   const styles = useStyles();
-  const [showDone, setShowDone] = useState(false);
+  const [ownShowDone, setShowDone] = useState(false);
+  const showDone = showsDone(ownShowDone, status);
   const [colW, setColW] = useState(BASE_COL);
   const [allArrows, setAllArrows] = useState(allArrowsPref);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -484,7 +486,13 @@ function Board({ ctx, state, actions, visible, selected: sel, p }: Props & { p: 
         checkedValues={{ show: allArrows ? ['arrows'] : [] }}
         onCheckedValueChange={(_, d) => setAllArrows(d.checkedItems.includes('arrows'))}
       >
-        <Checkbox label="Show done" checked={showDone} onChange={(_, d) => setShowDone(d.checked === true)} />
+        <Checkbox
+          label="Show done"
+          checked={showDone}
+          disabled={status === 'done'}
+          title={status === 'done' ? DONE_BY_FILTER : undefined}
+          onChange={(_, d) => setShowDone(d.checked === true)}
+        />
         <Caption1 className="rm-count">{`${shown} of ${p.cardCount}`}</Caption1>
         {model.edges.length > 0 && (
           <Tooltip

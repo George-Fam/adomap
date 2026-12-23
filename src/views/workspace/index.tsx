@@ -579,6 +579,7 @@ export function Workspace({
               full: { ctx: built.fullCtx, actions, visible, selected: selBox },
               map: mapState,
               filter,
+              status: f.status,
               openView,
               recall,
             })}
