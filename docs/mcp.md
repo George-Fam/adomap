@@ -83,7 +83,7 @@ Set `ADOMAP_BIN` for the Windows portable zip or a custom path. The Linux AppIma
 
 ## Data and caching
 
-Tool calls run `adomap-cli snapshot`. Without `refresh`, it reads the desktop app's cache with no network request or keyring access (120 s timeout). With `refresh: true`, it fetches fresh read-only data (300 s timeout) and keeps that snapshot in memory while the disk cache is older. For very large projects, refresh in the desktop app first and call tools without `refresh`.
+Tool calls run `adomap-cli snapshot`. Without `refresh`, it reads the desktop app's cache with no network request or keyring access (120 s timeout). With `refresh: true`, it fetches fresh read-only data (300 s timeout) and keeps that snapshot in memory while the disk cache is older, dropping it when `sign_in` changes. For very large projects, refresh in the desktop app first and call tools without `refresh`.
 
 History-based pace tools (`get_sprint_burndown`, `get_cumulative_flow`, `get_forecast`) also run `adomap-cli history` (300 s timeout), reading cached past instants from disk and fetching missing ones read-only. Every answer includes `project`, `fetched_at`, `refreshed`, `as_of`, and `levels`.
 

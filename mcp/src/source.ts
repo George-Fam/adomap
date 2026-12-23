@@ -19,25 +19,31 @@ function names(project: string, p: SnapshotDoc['project']): boolean {
   return project === p.id || project.toLowerCase() === p.name.toLowerCase();
 }
 
-// adomap-cli never writes the app cache, so keep each project's last refresh in memory (never on disk)
-// and serve it while the app cache is older. Without any cached data, only fall back when `project` is
-// explicit: otherwise the active project in the app may have changed.
+// `adomap-cli snapshot --refresh` never writes the app cache, so keep each project's last refresh in
+// memory (never on disk) and serve it while the app cache is older. Without any cached data, only fall
+// back when `project` is explicit: otherwise the active project in the app may have changed.
 export function rememberRefreshes(load: Loader): Loader {
   let kept: SnapshotDoc[] = [];
+  const forgetOthers = (signIn: number | undefined): void => {
+    kept = kept.filter((k) => k.sign_in === signIn);
+  };
   const asKept = (d: SnapshotDoc): SnapshotDoc => ({ ...d, refreshed: false });
   return async (req) => {
     if (req.refresh) {
       const doc = await load(req);
+      forgetOthers(doc.sign_in);
       kept = [...kept.filter((k) => !sameProject(k.project, doc.project)), doc];
       return doc;
     }
     try {
       const doc = await load(req);
+      forgetOthers(doc.sign_in);
       const mine = kept.find((k) => sameProject(k.project, doc.project));
       return mine && mine.fetched_at > doc.fetched_at ? asKept(mine) : doc;
     } catch (e) {
       const project = req.project;
       const noCache = e instanceof ToolError && e.message.includes('[not_found]') && /cache/i.test(e.message);
+      if (noCache) forgetOthers(e.signIn);
       const mine = noCache && project !== undefined ? kept.find((k) => names(project, k.project)) : undefined;
       if (mine) return asKept(mine);
       throw e;

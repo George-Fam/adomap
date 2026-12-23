@@ -12,7 +12,8 @@ use adomap_app::services::ports::{
     AuthFactory, Authenticator, CacheStore, ProfileStore, SecretStore, SettingsStore,
 };
 
-// Writes stay in memory because the desktop app may be running and owns the files on disk.
+// Writes stay in memory because the desktop app owns the files on disk, except cache writes
+// enabled via `writing_caches` for `login` and `logout` (clearing saved data and updating `cache/sign-in.json`).
 #[derive(Clone)]
 pub struct SelectedProject {
     files: Option<FileStore>,
@@ -27,6 +28,7 @@ struct Memory {
     profiles: BTreeMap<String, Option<Profile>>,
     caches: BTreeMap<String, Option<Cache>>,
     hide_profile_files: bool,
+    write_caches: bool,
 }
 
 impl SelectedProject {
@@ -43,6 +45,15 @@ impl SelectedProject {
     pub fn with_team(self, team: Option<String>) -> Self {
         self.memory().team = team;
         self
+    }
+
+    pub fn writing_caches(self) -> Self {
+        self.memory().write_caches = true;
+        self
+    }
+
+    fn cache_files(&self, memory: &Memory) -> Option<&FileStore> {
+        self.files.as_ref().filter(|_| memory.write_caches)
     }
 
     pub fn detached(settings: Settings) -> Self {
@@ -150,13 +161,21 @@ impl CacheStore for SelectedProject {
         }
     }
     fn save(&self, project_id: &str, cache: &Cache) -> Result<(), AppError> {
-        self.memory()
+        let mut memory = self.memory();
+        if let Some(files) = self.cache_files(&memory) {
+            return CacheStore::save(files, project_id, cache);
+        }
+        memory
             .caches
             .insert(project_id.to_string(), Some(cache.clone()));
         Ok(())
     }
     fn clear(&self, project_id: &str) {
-        self.memory().caches.insert(project_id.to_string(), None);
+        let mut memory = self.memory();
+        if let Some(files) = self.cache_files(&memory) {
+            return CacheStore::clear(files, project_id);
+        }
+        memory.caches.insert(project_id.to_string(), None);
     }
 }
 
