@@ -3,8 +3,8 @@ import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { toCsv, tableToCsvTable } from '../../src/domain/export/csv';
 import { historicalOrder } from '../../src/domain/mapModel';
 import { AVERAGE_METHOD_LABEL, SIMULATION_METHOD_LABEL, lastDay } from '../../src/domain/pace/forecast';
-import { forecastTeams } from '../../src/domain/pace/teamPace';
-import { currentIndex } from '../../src/domain/sprints';
+import { shownSprint } from '../../src/domain/currentSprint';
+import { isCurrent } from '../../src/domain/sprints';
 import { tableColumns, tableRows } from '../../src/domain/tableModel';
 import {
   chain,
@@ -93,9 +93,8 @@ function forecastOut(f: Forecast): object {
 }
 
 function rollupForecastOut(ctx: Context, work: readonly WorkItem[], subtree: readonly WorkItem[]): object {
-  const teams = forecastTeams(ctx.doc.snapshot);
-  const f = teams
-    ? teamsForecast(work, teams, ctx.asOf, ctx.levelUnits, subtree)
+  const f = ctx.forecastTeams
+    ? teamsForecast(work, ctx.forecastTeams, ctx.asOf, ctx.levelUnits, subtree)
     : forecast(work, ctx.model.columns, ctx.asOf, ctx.levelUnits, subtree);
   if (!f) return { forecast: null };
   if ('none' in f) return { forecast: null, no_forecast: f.none };
@@ -214,7 +213,7 @@ export const getProjectSummary = defineTool({
         open_card_links: ctx.model.openLinks.filter((l) => touchesOwn(l.edge)).length,
         cycles: ctx.model.cycles.filter(touchesOwn).length,
       },
-      current_sprint: sprintOut(cols[currentIndex(cols, ctx.asOf)]),
+      current_sprint: sprintOut(cols.find((c, i) => i === shownSprint(ctx) && isCurrent(c, ctx.asOf))),
       ...rollupForecastOut(ctx, work.filter(ctx.isOwn), subtree.filter(ctx.isOwn)),
       warnings: snapshot.warnings,
     };

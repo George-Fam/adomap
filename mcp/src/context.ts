@@ -3,6 +3,7 @@ import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { isRisk, linkJudge, snapshotSprints } from '../../src/domain/due';
 import { anyItem, openItemLinks, splitItems, type ItemLinks } from '../../src/domain/linkItems';
 import { buildMap, type MapColumn, type MapModel, type MapOptions } from '../../src/domain/mapModel';
+import { forecastTeams, type ForecastTeams } from '../../src/domain/pace/teamPace';
 import { paceUnits, type PaceUnits } from '../../src/domain/pace/teamUnit';
 import {
   asOfDate,
@@ -36,6 +37,7 @@ export interface Context {
   sprints: ReadonlyMap<string, MapColumn>;
   kids: Map<number, WorkItem[]>;
   asOf: string;
+  forecastTeams?: ForecastTeams;
   units: PaceUnits;
   levelUnits: PaceUnits;
 }
@@ -66,6 +68,7 @@ export function buildContext(doc: SnapshotDoc, options: MapOptions = {}): Contex
     sprints: snapshotSprints(model.columns, snapshot),
     kids: childrenIndex(counted),
     asOf,
+    forecastTeams: forecastTeams(snapshot) ?? undefined,
     units,
     levelUnits: levelUnits(units, profile, model, byId.values()),
   };

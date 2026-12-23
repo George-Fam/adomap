@@ -12,6 +12,7 @@ import {
   ToolbarRadioGroup,
 } from '@fluentui/react-components';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { teamSprints } from '../../domain/currentSprint';
 import type { Snooze } from '../../state/projectPrefs';
 import type { HeldUp } from '../blockers/model';
 import type { AttentionViewState, ContentViewProps } from '../contract';
@@ -189,12 +190,17 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
     return ownColumns(key as ReasonKey, { ...attention, byId: ctx.byId, asOf: ctx.asOf });
   }, [key, attention, ctx, snoozed, setSnooze]);
   const action = useMemo<ActionColumn>(() => {
-    const common = [sprintOption(ctx.model.columns, now), weeksOption(now)] as const;
+    const sprintsOf = teamSprints(ctx);
+    const weeks = weeksOption(now);
     return {
       id: 'snooze',
       label: SNOOZE.action,
       cell: (r) => (
-        <SnoozeMenu item={r.item} options={[common[0], changeOption(r.item), common[1]]} onPick={setSnooze} />
+        <SnoozeMenu
+          item={r.item}
+          options={[sprintOption(sprintsOf(r.item.id), now), changeOption(r.item), weeks]}
+          onPick={setSnooze}
+        />
       ),
     };
   }, [ctx, now, setSnooze]);
