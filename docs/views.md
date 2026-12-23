@@ -10,6 +10,8 @@ Tabs are grouped into **Progress**, **Plan**, **Act**, and **Items**. Above the 
 
 adomap remembers your last view, levels, filters, chosen sprint, folded groups, and **Pace** panel choices per project in local storage. A new project opens on **Overview**.
 
+The former **Map** and **Blockers** tabs are gone in both the desktop app and the web extension. **Roadmap** has everything planned by sprint (groups, wave badges, dependency arrows, and planning conflicts). **Attention**'s **Held up** filter has the two lists from **Blockers**. If your last view was **Map**, you start in **Roadmap**. If it was **Blockers**, you start in **Attention** with **Held up** selected. adomap keeps the filters, levels, and folded groups you chose.
+
 ## Progress: Overview, Sprint, and Rollup
 
 These views answer: where does the project stand, how is the sprint going, and how much is done?
@@ -35,22 +37,20 @@ adomap shows two completion estimates for an epic or initiative. Because they us
 
 ![Forecast chart showing remaining points and likely completion dates](images/forecast.png)
 
-## Plan: Roadmap, Map, and Waves
+## Plan: Waves and Roadmap
 
-These views answer: when is work planned, and in what order can it run?
+These views answer: in what order can work run, and when is it planned?
 
+- **Waves**: shows what can start now and what waits on what. By default, waves order open work only: a link stops blocking once either linked item itself is done (completed or removed), and a link to a task inside a story follows the task, not the story. When that open item sits in a finished card, the Waves card, its tooltip, and the side panel name it. A loop is a cycle only when all its links are open. **Ready only**, planning conflicts, **Held up** in **Attention**, critical path, and **Table** use the same rule. Without a limit, wave 1 is the cards that can start now. When **Done cards** is on, waves instead follow the whole chain, including finished work, as a historical order, and cycles count every loop. Wave numbers on **Roadmap**, **Table**, the side panel, and the CSV always count open work only. You can set a per-wave limit in cards or points to see which work defers to later waves.
 - **Roadmap**: shows when each piece of work is planned, sprint by sprint, plotting each card as a bar across iterations with completion fill, target-date markers, blocked and external-dependency badges, and an unplanned column. Cards are grouped under **Rows** items, including in team lanes; each group header stays in view while scrolling, and selecting it opens the item.
+  - **Sprint placement**: a card with planned open or done items below spans from their first to their last sprint, whatever its own sprint is. Without planned items below, it sits in its own sprint if it has one. The hatched box in **Unplanned** counts open items without an iteration. A card can show both a bar and a hatched box, or only the box when it has no bar. Removed items do not count. In **Whole project** scope without extra lanes, columns are the default team's sprints (labelled with that team's name), and other teams' cards are placed by their sprint dates.
   - **Dependency lines**: hover, focus, or select a card to draw its dependency chain, or click **All arrows** to draw every line. Planning conflicts are flagged on bars and lines (**No sprint yet**, **Same sprint**, **Too early**), with a count button (**N planning conflicts**) in the toolbar that steps through them.
-  - **Wave badges**: every card shows its wave at the end of its title, including in team lanes. It uses the same badges as **Map**: **W1**, **W2**, and so on. A card in a dependency cycle shows **Cycle**. A card that depends on a cycle has no wave and shows **After cycle**. Wave badges always count open work only, even when **Done cards** is on in **Waves**. If the project has no dependencies, no wave badges appear.
-  - **Folding groups**: click the arrow in a group header to fold or open that group. Use **Collapse all** and **Expand all** in the toolbar to fold or open all groups. In team lanes, folding a group folds it in every lane where it appears. Folded groups are remembered per project on this computer and shared with **Map**. Selecting a card from another view, or stepping to a planning conflict, opens its group. Arrows to cards in a folded group are not drawn. Folding a group does not change the toolbar's **N of M** count, or the header's card count and percentage.
+  - **Wave badges**: every card shows its wave at the end of its title, including in team lanes: **W1**, **W2**, and so on. A card in a dependency cycle shows **Cycle**. A card that depends on a cycle has no wave and shows **After cycle**. Wave badges always count open work only, even when **Done cards** is on in **Waves**. If the project has no dependencies, no wave badges appear.
+  - **Folding groups**: click the arrow in a group header to fold or open that group. Use **Collapse all** and **Expand all** in the toolbar to fold or open all groups. In team lanes, folding a group folds it in every lane where it appears. Folded groups apply only to **Roadmap** (team lanes included) and are remembered per project on this computer. Selecting a card from another view, or stepping to a planning conflict, opens its group. Arrows to cards in a folded group are not drawn. Folding a group does not change the toolbar's **N of M** count, or the header's card count and percentage.
   - **Card tooltips**: hover a card's title, bar, or **Unplanned** box (including in team lanes) to see the same tooltip. It shows title, ID, state, assignee, the card's own points, percent done, and what is blocked or waiting. In team lanes, it also names the lane. Assignee and points appear only when set on the item. Select a card to see its state, assignee, and points in the side panel as well.
-  - **Undated sprints**: an undated sprint that no card uses gets no column, even between two used sprints that a bar crosses. This applies on **Roadmap**, in team lanes, and on **Map**. Column order in the iteration tree does not show time, so **Too early** needs dates on both sprints. **Same sprint** needs dates, or both cards in the same single sprint. When a card uses both dated and undated sprints, adomap judges conflicts on its dated sprints. **No sprint yet** still flags a planned card that waits on an unplanned one.
+  - **Undated sprints**: an undated sprint that no card uses gets no column, even between two used sprints that a bar crosses. This applies on **Roadmap** and in team lanes. Column order in the iteration tree does not show time, so **Too early** needs dates on both sprints. **Same sprint** needs dates, or both cards in the same single sprint. When a card uses both dated and undated sprints, adomap judges conflicts on its dated sprints. **No sprint yet** still flags a planned card that waits on an unplanned one.
   - **Projects without sprint dates**: when no iteration has dates, each used iteration gets an equal-width column, followed by **Unplanned**. Columns follow the project's iteration tree in Azure DevOps, not time. That tree can mix or separate the sprints of several teams, so a column further right is not necessarily later. Header dates, past and current sprint shading, the today line, and target-date markers are hidden. Set start and finish dates on at least one iteration in Azure DevOps to show the dated timeline.
-- **Map**: shows what is planned in which sprint and what depends on what, laying out groups as rows and iterations as columns with dependency arrows and wave badges. Use **Expanded rows** in the toolbar to choose which groups are expanded.
-  - A card with its own sprint sits in that sprint; one without a sprint of its own sits in the first sprint of its planned items (matching where its **Roadmap** bar starts), marked **From items** (hover to see the first and last sprint). Only a card with nothing planned stays in **Unplanned**, and removed items are ignored.
-  - In **Whole project** scope (without extra team lanes on **Roadmap**), **Roadmap** and **Map** use the default team's sprints as columns (labelled with that team's name) and place other teams' cards by their sprint dates.
-- **Waves**: shows what can start now and what waits on what. By default, waves order open work only: a link stops blocking once either linked item itself is done (completed or removed), and a link to a task inside a story follows the task, not the story. When that open item sits in a finished card, the Waves card, its tooltip, and the side panel name it. A loop is a cycle only when all its links are open. **Ready only**, planning conflicts, **Blockers**, critical path, and **Table** use the same rule. Without a limit, wave 1 is the cards that can start now. When **Done cards** is on, waves instead follow the whole chain, including finished work, as a historical order, and cycles count every loop. Wave numbers on **Roadmap**, **Map**, **Table**, the side panel, and the CSV always count open work only. You can set a per-wave limit in cards or points to see which work defers to later waves.
-- **Satisfied links**: a dependency arrow draws dotted and lighter when every link behind it is satisfied: either linked item is itself done (completed or removed), so the link no longer blocks. This applies on **Roadmap** (including team lanes), **Map**, and **Waves**, in normal, highlighted, and **All arrows** modes. In the side panel's **Waits on** and **Blocks** lists, satisfied links carry a muted note underneath.
+- **Satisfied links**: a dependency arrow draws dotted and lighter when every link behind it is satisfied: either linked item is itself done (completed or removed), so the link no longer blocks. This applies on **Waves** and **Roadmap** (including team lanes), in normal, highlighted, and **All arrows** modes. In the side panel's **Waits on** and **Blocks** lists, satisfied links carry a muted note underneath.
 
 ![Roadmap view showing story bars and dependency lines across sprints](images/plan.png)
 
@@ -58,10 +58,11 @@ These views answer: when is work planned, and in what order can it run?
 
 Open **Lanes** next to **Scope** in the header to pick up to 5 extra teams (6 teams total, including the primary team) and choose **Apply**.
 
-- Each selected team appears as a stacked lane on its own sprints along a shared date axis.
-- Undated iterations that cards use (such as **Later**) and **Unplanned** appear as columns after the dated sprints. When no iteration has dates, all lanes share those equal-width columns, with iteration names in the top row.
-- In **Whole project** scope, cards owned by teams outside your selection appear in an **Other** lane.
-- Cross-lane dependencies draw between lanes, highlighting planning conflicts.
+- **Stacked lanes**: each selected team appears as a stacked lane on its own sprints along a shared date axis.
+- **Undated and unplanned columns**: undated iterations that cards use (such as **Later**) and **Unplanned** appear as columns after the dated sprints. When no iteration has dates, all lanes share those equal-width columns, with iteration names in the top row.
+- **Other lane**: in **Whole project** scope, cards owned by teams outside your selection appear in an **Other** lane.
+- **Cross-lane dependencies**: dependency lines draw between lanes and highlight planning conflicts.
+- **Scope across views**: with extra team lanes loaded, **Roadmap** and the side panel cover all loaded teams; **Attention** (including **Held up**) still lists the team in **Scope** only.
 
 ![Roadmap view with stacked team lanes on a shared date axis](images/roadmap-lanes.png)
 
@@ -70,27 +71,26 @@ Open **Lanes** next to **Scope** in the header to pick up to 5 extra teams (6 te
 adomap also tracks dependency links that end on items it does not show, such as types hidden in the profile or not on any level (most often tasks, since the built-in presets hide Task). On refresh, it runs one link query for the project's open dependency links, using only link types listed as dependencies in the profile. Only links involving those hidden items lead to more loading.
 
 - **How they affect cards**: a card waiting on an open task inside another card is no longer shown as ready, and two linked tasks in two cards link those two cards. As before, a link stops blocking once either linked item is done.
-- **Where this applies**: **Waves**, **Map**, **Roadmap**, **Table**, **Blockers**, critical path, the side panel, **Ready only**, planning conflicts, and the **Held up** widget, across the desktop app, the web extension, and `adomap-mcp`.
+- **Where this applies**: **Waves**, **Roadmap**, **Attention** (including **Held up**), **Table**, critical path, the side panel, **Ready only**, planning conflicts, and the **Held up** widget, across the desktop app, the web extension, and `adomap-mcp`.
 - **No extra cards or counts**: these items never become cards or rows and never change a count, points, a percentage, or a chart. They are named only where adomap says what a card waits on (for example, `#12, still open in finished #8`), and selecting the ID there opens the item in the side panel.
 - **Parent must be in scope**: the item counts through its card, so its parent must be loaded. If the parent is outside the selected team, area path, WIQL filter, or project, or the item has no parent, the link does not hold the card back, the same as a link to a card outside the selection.
 - **Query limit and fallback**: if the server refuses the query or it matches more than 20,000 links, a warning appears, everything else still loads, and a card waiting only on such an item can show as ready.
 - **Sprint burndown**: the burndown is the only chart that judges links from history. Its split into ready, in progress, and "blocked or waiting", and its daily list of cards that became blocked or waiting, do not count links to items whose type is hidden in the profile. A story waiting only on such a task is therefore not in the burndown's "blocked or waiting" part, for past days or for today, while the other views show it as waiting. The burndown's totals and line are not affected.
 
-## Act: Attention and Blockers
+## Act: Attention
 
-These views answer: what needs action this week, and what is stuck?
+This view answers: what needs action this week, and what is stuck?
 
 - **Attention**: shows items that need action in one list, one row per item, with filters across the top. Each filter shows the columns that fit it. Five smaller checks group into one filter when they have no matches (for example, **5 checks with 0**): **Not started**, **Done late**, **Missing assignee**, **Parent and child disagree**, and **Blocked without a reason**. **Held up**, **Late**, **Stale**, **Missing estimate**, and **Orphans** stay visible with 0.
   - **All**: lists each item once with all its reasons (**Why it is here**). Rows sort by the most open items waiting on them (**Waiting on it**), then the most days late, then the longest without a change (in-progress items only).
-  - **Held up**: lists blocked items and open external dependencies, longest first. **Waiting on it** counts open items depending on the item; **Open below** counts open work underneath it.
+  - **Held up**: shows two lists, longest held first: blocked items (with their reason, age, and downstream impact) and open external dependencies. **Waiting on it** counts open items depending on the item; **Open below** counts open work underneath it.
   - **Late**: flags open items past their target date. Without a target date, an item is late once its sprint ends. An item with a later target date in an ended sprint is not late, but appears as **Left in Sprint 7** (with its sprint name). Open items with neither a target date nor a dated sprint are counted under the list as unknown. **Rollup** counts late items by the same rule.
   - **Stale and other checks**: **Stale** finds in-progress items unchanged for **7 d**, **14 d**, or **30 d**. **Missing estimate** skips a card when work below it already has points. Other checks cover **Orphans**, **Not started**, **Done late**, **Missing assignee**, **Parent and child disagree**, and **Blocked without a reason**.
   - **What's next and Nearly done**: these are ideas rather than problems, so they stay out of **All**. **What's next** lists ready cards not in a sprint. **Nearly done** lists open parent items above the stories that are at least 80% done.
   - **Snooze**: hides an item from the other filters **Until next sprint** (or **Until this sprint ends** if no later dated sprint exists), **Until it changes**, or **For 2 weeks**. Changes to items below it do not count as a change. Open **Snoozed** to see hidden items or choose **Bring back now**. Snoozes stay in this browser or app for this project only: colleagues do not see them, nothing is written to Azure DevOps, and **Overview** still counts snoozed items.
   - **Profile settings**: blocked checks need blocked states or **Blocked flag (Yes/No)** set in **Profile**, and dependency checks need external dependency types. The page tells you when a check cannot run.
-- **Blockers**: lists blocked items with their reason, age, and downstream impact, followed by open external dependencies. It uses the same **Profile** settings as **Held up** and tells you when either setting is missing.
 
-![Blockers view listing blocked items, age, and downstream impact](images/act.png)
+![Attention view with the Held up filter showing blocked items and open external dependencies](images/act.png)
 
 ## Items: Table
 

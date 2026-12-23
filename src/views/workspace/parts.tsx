@@ -3,7 +3,6 @@ import { openedView, type ViewMode } from '../../domain/workspace';
 import { createProjectMemory, type ProjectMemory } from '../../state/projectPrefs';
 // Keep view stylesheets in the initial bundle so lazy chunks cannot append CSS after Fluent's styles and override them.
 import '../../styles/attention.css';
-import '../../styles/blockers.css';
 import '../../styles/overview.css';
 import '../../styles/panel.css';
 import '../../styles/chart.css';
@@ -61,10 +60,6 @@ export const VIEW_PARTS: Record<ViewMode, Part<DrawView>> = {
   attention: createPart(async () => {
     const { AttentionView } = await import('../attention');
     return ({ props, filter, recall }) => <AttentionView {...props} open={filter} memory={recall()} />;
-  }),
-  blockers: createPart(async () => {
-    const { BlockersView } = await import('../blockers');
-    return ({ full }) => <BlockersView {...full} />;
   }),
   table: createPart(async () => {
     const { TableView } = await import('../table');

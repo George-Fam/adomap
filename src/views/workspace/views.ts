@@ -7,7 +7,6 @@ export const PURPOSE: Record<ViewMode, string> = {
   roadmap: 'When each piece of work is planned, sprint by sprint',
   waves: 'What can start now, and what waits on what',
   attention: 'What needs action this week',
-  blockers: 'What is blocked or waiting, and what it holds up',
   table: 'Every item, to sort, search and look up',
 };
 
@@ -22,6 +21,5 @@ export const CONTROLS: Record<ViewMode, ReadonlySet<ToolbarControl>> = {
   roadmap: new Set(ALL),
   waves: new Set(ALL),
   attention: new Set(ALL.filter((c) => c !== 'rows')),
-  blockers: new Set(ALL.filter((c) => c !== 'rows')),
   table: new Set(ALL.filter((c) => c !== 'rows')),
 };

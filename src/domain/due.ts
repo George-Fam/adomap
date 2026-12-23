@@ -32,7 +32,7 @@ export interface DueCheck {
   known: boolean;
 }
 
-// Shared lateness rule for Attention, Overview, Blockers, Rollup and the MCP tools.
+// Shared lateness rule for Attention, Overview, Rollup and the MCP tools.
 // A target date decides alone; without one, the end of the item's own sprint decides; with neither, lateness is unknown.
 // The Roadmap target marker, the critical path and the side panel's overdue mark still look at the target date only.
 export function dueCheck(it: WorkItem, sprints: ReadonlyMap<string, MapColumn>, asOf: string): DueCheck {

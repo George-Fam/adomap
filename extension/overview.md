@@ -17,11 +17,9 @@ Use the toolbar to switch between **Whole project** and a single team (**Scope**
 - **Progress: Overview**: five status cards (**Sprint pace**, **Held up**, **Late**, **Stale**, **Done so far**); each opens its view.
 - **Progress: Sprint**: committed versus done work, carry-over, and velocity, plus the **Pace** panel with five charts (burndown, cumulative flow, stacked **All teams** and **By team** velocity in whole-project scope, Monte Carlo forecast, and critical path).
 - **Progress: Rollup**: completion bars, counts, points, blocked and late flags, sprint spans, and on-demand forecasts per group.
-- **Plan: Roadmap**: cards plotted as bars across sprints with completion fill, target dates, badges, on-demand dependency lines with **All arrows** and planning conflict flags, and stacked team lanes (up to 5 extra teams, 6 teams total) on a shared date axis.
-- **Plan: Map**: groups as rows and iterations as columns, with dependency arrows, wave badges, and **Expanded rows**.
 - **Plan: Waves**: open cards ordered into dependency waves, with optional per-wave limits in cards or points.
-- **Act: Attention**: one ranked list (one row per item with all its reasons) with filters for **Held up**, **Late**, **Stale**, **Missing estimate**, **Orphans** and more, **What's next**, **Nearly done**, and **Snoozed**. You can snooze items locally in your browser.
-- **Act: Blockers**: blocked items with age and downstream impact, plus open external dependencies.
+- **Plan: Roadmap**: cards grouped by parent and plotted as bars across sprints, with completion fill, target dates, wave badges, on-demand dependency arrows with **All arrows** and planning conflict flags, and stacked team lanes (up to 5 extra teams, 6 teams total) on a shared date axis.
+- **Act: Attention**: one ranked list (one row per item with all its reasons) with filters for **Held up** (blocked items with age and downstream impact, plus open external dependencies), **Late**, **Stale**, **Missing estimate**, **Orphans** and more, **What's next**, **Nearly done**, and **Snoozed**. You can snooze items locally in your browser.
 - **Items: Table**: sortable list of all matching cards with status, iteration, assignee, points, priority, wave, dependencies, and **Export CSV** / **Copy**.
 
 ![Roadmap view showing stacked team lanes and cross-team dependencies](images/roadmap-lanes.png)

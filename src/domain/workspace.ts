@@ -3,7 +3,7 @@ import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapModel } from './mapModel';
 import { DAY, localDayEnd } from './sprints';
 
-export type ViewMode = 'overview' | 'rollup' | 'roadmap' | 'waves' | 'table' | 'blockers' | 'attention' | 'sprint';
+export type ViewMode = 'overview' | 'rollup' | 'roadmap' | 'waves' | 'table' | 'attention' | 'sprint';
 
 export interface ViewGroup {
   id: 'progress' | 'plan' | 'act' | 'items';
@@ -33,10 +33,7 @@ export const VIEW_GROUPS: readonly ViewGroup[] = [
   {
     id: 'act',
     caption: 'Act',
-    views: [
-      ['attention', 'Attention'],
-      ['blockers', 'Blockers'],
-    ],
+    views: [['attention', 'Attention']],
   },
   { id: 'items', caption: 'Items', views: [['table', 'Table']] },
 ];
@@ -53,6 +50,7 @@ export interface OpenedView {
 // Removed views that users may still have stored in the browser as their last tab.
 const MOVED = {
   map: { view: 'roadmap' },
+  blockers: { view: 'attention', filter: 'heldUp' },
 } satisfies Record<string, OpenedView>;
 
 export type SavedView = ViewMode | keyof typeof MOVED;

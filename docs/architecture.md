@@ -21,7 +21,7 @@ The frontend (`src/`) runs on React 19 and Fluent UI v9 for controls, with custo
 - `api/`: host-neutral `Client` interface (`client.ts`), Tauri `invoke` adapter (`commands.ts`), and `ts-rs` types in `api/generated/` (never edited by hand).
 - `domain/`: pure projections, pace calculations, and filters.
 - `state/`: observable `store.ts` and UI preferences (`mapPrefs.ts`).
-- `views/`: shared shell (`desktop` or `extension` mode), dialogs, detail panel, and 9 `ContentView` views.
+- `views/`: shared shell (`desktop` or `extension` mode), dialogs, detail panel, and 7 `ContentView` views.
 
 ## Request flow
 

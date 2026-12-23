@@ -62,12 +62,12 @@ const DEPENDENCIES: ReadonlyArray<Column<DependencyRow>> = [
 interface Props {
   held: HeldUp;
   // Includes snoozed rows so an empty table can tell "all snoozed" from "nothing here".
-  before?: HeldUp;
+  before: HeldUp;
   shown: (id: number) => boolean;
   profile: Profile;
   selected: number | null;
   actions: ViewActions;
-  action?: ActionColumn;
+  action: ActionColumn;
 }
 
 export function shownHeld(held: HeldUp, shown: (id: number) => boolean): HeldUp {
@@ -80,7 +80,7 @@ export function shownHeld(held: HeldUp, shown: (id: number) => boolean): HeldUp 
   };
 }
 
-export function HeldUpTables({ held: all, before = all, shown, profile, selected, actions, action }: Props) {
+export function HeldUpTables({ held: all, before, shown, profile, selected, actions, action }: Props) {
   const held = useMemo(() => shownHeld(all, shown), [all, shown]);
   const common = { profile, selected, actions, action };
   const guide = (text: string): ReactNode => (

@@ -89,8 +89,8 @@
     <text x="145" y="307" text-anchor="middle" class="badge-text" fill="#9A3412">Frontend (src/ · TS + Vite)</text>
 
     <rect x="46" y="324" width="198" height="60" rx="8" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.5"/>
-    <text x="145" y="349" text-anchor="middle" class="card-title" fill="#7C2D12">8 ContentViews + Shell</text>
-    <text x="145" y="368" text-anchor="middle" class="card-sub" fill="#9A3412">Map · Waves · Roadmap · Table…</text>
+    <text x="145" y="349" text-anchor="middle" class="card-title" fill="#7C2D12">7 ContentViews + Shell</text>
+    <text x="145" y="368" text-anchor="middle" class="card-sub" fill="#9A3412">Overview · Waves · Roadmap…</text>
 
     <rect x="46" y="406" width="198" height="60" rx="8" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.5"/>
     <text x="145" y="431" text-anchor="middle" class="card-title" fill="#7C2D12">Store &amp; MapModel</text>

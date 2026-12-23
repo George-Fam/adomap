@@ -36,7 +36,7 @@ See [docs/setup.md](docs/setup.md) for sign-in options, token scopes, internal C
 
 ## Documentation
 
-- [Views](docs/views.md): Progress (Overview, Sprint with Pace charts, Rollup), Plan (Roadmap with team lanes and dependency lines, Map, Waves), Act (Attention, Blockers), Items (Table), forecasts, export, and dashboard widgets.
+- [Views](docs/views.md): Progress (Overview, Sprint with Pace charts, Rollup), Plan (Waves, Roadmap with team lanes, wave badges, and dependency lines), Act (Attention, including Held up), Items (Table), forecasts, export, and dashboard widgets.
 - [Setup](docs/setup.md): desktop and extension install, sign-in (PAT, Entra ID, Windows), process profiles, internal CAs, and download verification.
 - [adomap-cli](docs/cli.md) and [adomap-mcp](docs/mcp.md): JSON output and MCP tools for scripts and AI assistants.
 - [Diagnose mode](docs/diagnose.md): common server issues (Public URL mismatch, throttling) and metadata-only request traces.
