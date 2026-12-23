@@ -26,9 +26,11 @@ import {
 import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry, servicesOrganization } from '../domain/settings';
 import { redact, withTimeout } from './safety';
 import {
+  accountPrefix,
   CACHE_FRESH_SECS,
   createHistoryCache,
   createSnapshotCache,
+  dropUnownedEntries,
   hashScope,
   hashText,
   indexedDbStorage,
@@ -179,6 +181,8 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   })();
   const cache: SnapshotCache | null = cacheStorage ? createSnapshotCache(cacheStorage, now, isSnapshot) : null;
   const historyCache = cacheStorage ? createHistoryCache(cacheStorage, now) : null;
+  const account = accountPrefix(host.userId);
+  if (cacheStorage && account) void dropUnownedEntries(cacheStorage);
   let cached = false;
   let cacheRead = false;
 
@@ -256,9 +260,8 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
 
   function cacheScope(): string {
     const c = settings().connection;
-    // Without lanes, the key of the versions before them, so their cache still reads.
     const scope = [c.server_url, c.collection, host.projectId, team];
-    return JSON.stringify(lanes.length ? [...scope, lanes] : scope);
+    return `${account}${JSON.stringify(lanes.length ? [...scope, lanes] : scope)}`;
   }
 
   function cacheKey(profile: Profile): string {
@@ -400,7 +403,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
         throw bridgeError(e);
       }
       const key = (instant: string) => JSON.stringify([request.iteration ?? null, canonicalInstant(instant)]);
-      const scopeHash = hashScope(scope);
+      const scopeHash = `${account}${hashScope(scope)}`;
       const storedKey = (instant: string) => `${scopeHash}${key(instant)}`;
       const unseen = request.instants.filter((i) => !past.has(key(i)));
       if (historyCache && unseen.length) {
