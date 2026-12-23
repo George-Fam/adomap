@@ -10,7 +10,7 @@ import {
   Subtitle2,
   Tooltip,
 } from '@fluentui/react-components';
-import { CheckmarkRegular, DismissRegular, OpenRegular, WarningRegular } from '@fluentui/react-icons';
+import { CheckmarkRegular, DismissRegular, OpenRegular, TargetRegular, WarningRegular } from '@fluentui/react-icons';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import '../../styles/panel.css';
 import type { WorkItem } from '../../api/generated/WorkItem';
@@ -280,7 +280,13 @@ function fieldsOf({
   return fields;
 }
 
-function PanelBody({ ctx, item, actions, planned }: Props & { planned: ItemsSpan | null }) {
+function PanelBody({
+  ctx,
+  item,
+  actions,
+  planned,
+  onFocus,
+}: Props & { planned: ItemsSpan | null; onFocus?: (id: number) => void }) {
   const id = item.id;
   const { links, waits } = useMemo(() => linksFor(ctx, id), [ctx, id]);
   const details = useMemo(() => linkDetails(ctx, id), [ctx, id]);
@@ -291,9 +297,16 @@ function PanelBody({ ctx, item, actions, planned }: Props & { planned: ItemsSpan
       <dl className="panel-fields">
         {fields.map(([label, value]) => [<dt key={`t:${label}`}>{label}</dt>, <dd key={`d:${label}`}>{value}</dd>])}
       </dl>
-      <Button icon={<OpenRegular />} onClick={() => actions.openItem(id)}>
-        Open in browser
-      </Button>
+      <div className="panel-actions">
+        <Button icon={<OpenRegular />} onClick={() => actions.openItem(id)}>
+          Open in browser
+        </Button>
+        {onFocus && (
+          <Button icon={<TargetRegular />} onClick={() => onFocus(id)}>
+            Focus on this chain
+          </Button>
+        )}
+      </div>
       <LinkList
         title="Waits on"
         ids={links.before.get(id) ?? []}
@@ -319,7 +332,17 @@ function PanelBody({ ctx, item, actions, planned }: Props & { planned: ItemsSpan
   );
 }
 
-export function DetailPanel({ ctx, id, actions }: { ctx: ViewContext; id: number | null; actions: ViewActions }) {
+export function DetailPanel({
+  ctx,
+  id,
+  actions,
+  onFocus,
+}: {
+  ctx: ViewContext;
+  id: number | null;
+  actions: ViewActions;
+  onFocus?: (id: number) => void;
+}) {
   const item = id === null ? undefined : anyItem(ctx, id);
   const open = item !== undefined;
   // The last item stays drawn while the drawer slides out.
@@ -392,7 +415,14 @@ export function DetailPanel({ ctx, id, actions }: { ctx: ViewContext; id: number
             </Caption1>
           </DrawerHeader>
           <DrawerBody className="panel-body">
-            <PanelBody key={shown.item.id} ctx={shown.ctx} item={shown.item} actions={actions} planned={planned} />
+            <PanelBody
+              key={shown.item.id}
+              ctx={shown.ctx}
+              item={shown.item}
+              actions={actions}
+              planned={planned}
+              onFocus={onFocus}
+            />
           </DrawerBody>
         </>
       )}

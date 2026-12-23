@@ -110,3 +110,9 @@
   text-overflow: clip;
   white-space: normal;
 }
+
+.panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
