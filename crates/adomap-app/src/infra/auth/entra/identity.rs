@@ -789,13 +789,21 @@ where
 #[cfg(test)]
 pub mod testing {
     use std::collections::VecDeque;
+    use std::pin::Pin;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
+    use std::task::{Context, Poll, Waker};
 
     use super::*;
+
+    pub fn poll_once<F: Future + Unpin>(call: &mut F) -> Poll<F::Output> {
+        Pin::new(call).poll(&mut Context::from_waker(Waker::noop()))
+    }
 
     #[derive(Default)]
     pub struct FakeIdentity {
         answers: Mutex<VecDeque<(u16, String)>>,
+        paused: AtomicBool,
         pub requests: Mutex<Vec<(String, String)>>,
     }
 
@@ -803,8 +811,17 @@ pub mod testing {
         pub fn new(answers: &[(u16, &str)]) -> Arc<Self> {
             Arc::new(FakeIdentity {
                 answers: Mutex::new(answers.iter().map(|(s, b)| (*s, b.to_string())).collect()),
-                requests: Mutex::new(Vec::new()),
+                ..FakeIdentity::default()
             })
+        }
+
+        // Statuses that stand for no answer at all.
+        pub const UNREACHABLE: u16 = 0;
+        pub const PANICS: u16 = 1;
+
+        // Requests are recorded at once, but answered only when not paused.
+        pub fn pause(&self, on: bool) {
+            self.paused.store(on, Ordering::SeqCst);
         }
 
         pub fn requests(&self) -> Vec<(String, String)> {
@@ -820,7 +837,19 @@ pub mod testing {
                 .push((url.to_string(), String::from_utf8(body).unwrap()));
             let next = self.answers.lock().unwrap().pop_front();
             Box::pin(async move {
+                std::future::poll_fn(|cx| {
+                    if !self.paused.load(Ordering::SeqCst) {
+                        return Poll::Ready(());
+                    }
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                })
+                .await;
                 let (status, body) = next.expect("no canned answer left");
+                assert_ne!(status, Self::PANICS, "synthetic panic");
+                if status == Self::UNREACHABLE {
+                    return Err(AppError::new(ErrorCode::Network, "unreachable"));
+                }
                 Ok(http::Response::builder()
                     .status(status)
                     .header(header::CONTENT_TYPE, "application/json; charset=utf-8")

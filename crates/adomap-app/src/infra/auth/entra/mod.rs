@@ -4,6 +4,7 @@ pub mod browser;
 pub mod identity;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -51,6 +52,22 @@ struct Pending {
 fn access_tokens() -> &'static Mutex<HashMap<String, Access>> {
     static ACCESS: OnceLock<Mutex<HashMap<String, Access>>> = OnceLock::new();
     ACCESS.get_or_init(Mutex::default)
+}
+
+// One renewal at a time per connection. Its holder keeps `failed` locked during the request to
+// Microsoft only, never during a keyring call. A dropped or panicked holder releases it uncounted,
+// so the next one renews.
+#[derive(Default)]
+struct Renewal {
+    finished: AtomicU64,
+    // How the last one failed, and for which refresh token: another account never gets that answer.
+    failed: tokio::sync::Mutex<Option<(Fingerprint, AppError)>>,
+}
+
+fn renewal(key: &str) -> Arc<Renewal> {
+    static RENEWALS: OnceLock<Mutex<HashMap<String, Arc<Renewal>>>> = OnceLock::new();
+    let mut all = lock(RENEWALS.get_or_init(Mutex::default));
+    all.entry(key.to_string()).or_default().clone()
 }
 
 fn pending_sign_ins() -> &'static Mutex<HashMap<String, Pending>> {
@@ -140,19 +157,42 @@ impl EntraAuthenticator {
         lock(&self.refresh_token).clone()
     }
 
+    // The answer of `renew` when the access token held now will do, else `None`.
+    fn without_renewal(&self, rejected: Option<&Secret>, now: Instant) -> Option<bool> {
+        let (header, expires_at) = held(&self.key, &self.current_refresh_token())?;
+        let fresh = expires_at > now + EXPIRY_MARGIN;
+        match rejected {
+            None if fresh => Some(false),
+            // Another request renewed it since this one was refused.
+            Some(r) if fresh && *r != header => Some(true),
+            _ => None,
+        }
+    }
+
     async fn renew_at(&self, rejected: Option<&Secret>, now: Instant) -> Result<bool, AppError> {
+        let renewal = renewal(&self.key);
+        let finished = renewal.finished.load(Ordering::SeqCst);
+        if let Some(done) = self.without_renewal(rejected, now) {
+            return Ok(done);
+        }
+        let mut failed = renewal.failed.lock().await;
+        if let Some(done) = self.without_renewal(rejected, now) {
+            return Ok(done);
+        }
         let used = self.current_refresh_token();
-        if let Some((header, expires_at)) = held(&self.key, &used) {
-            let fresh = expires_at > now + EXPIRY_MARGIN;
-            match rejected {
-                None if fresh => return Ok(false),
-                // Another request renewed it since this one was refused.
-                Some(r) if fresh && *r != header => return Ok(true),
-                _ => {}
+        // Only for those who waited for it: a later request tries again.
+        if renewal.finished.load(Ordering::SeqCst) != finished {
+            if let Some((_, e)) = failed.as_ref().filter(|(t, _)| *t == fingerprint(&used)) {
+                return Err(e.clone());
             }
         }
-        let tokens = identity::refresh(self.http.clone(), &used).await?;
-        if let Some(latest) = keep(&self.key, Some(&used), tokens, now) {
+        let result = identity::refresh(self.http.clone(), &used).await;
+        *failed = result
+            .as_ref()
+            .err()
+            .map(|e| (fingerprint(&used), e.clone()));
+        renewal.finished.fetch_add(1, Ordering::SeqCst);
+        if let Some(latest) = keep(&self.key, Some(&used), result?, now) {
             if latest != used {
                 *lock(&self.refresh_token) = latest;
                 *lock(&self.rotated) = true;
@@ -332,7 +372,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::identity::testing::{error_body, token_body, FakeIdentity};
+    use super::identity::testing::{error_body, poll_once, token_body, FakeIdentity};
     use super::*;
 
     fn block<F: std::future::Future>(f: F) -> F::Output {
@@ -438,6 +478,152 @@ mod tests {
         let err = block(auth.renew_at(Some(&second), now)).unwrap_err();
         assert_eq!(err.code, ErrorCode::NoToken);
         assert!(err.message.contains("AADSTS700082") && !err.message.contains("synthetic"));
+    }
+
+    fn on(fake: &Arc<FakeIdentity>, key: &str, refresh: &str) -> EntraAuthenticator {
+        EntraAuthenticator::new(key.into(), Some(&Secret::new(refresh)), fake.clone()).unwrap()
+    }
+
+    #[test]
+    fn parallel_requests_share_one_renewal() {
+        let fake = FakeIdentity::new(&[
+            (200, &token_body("synthetic-access-1", None, 3600)),
+            (
+                200,
+                &token_body("synthetic-access-2", Some("synthetic-refresh-2"), 7200),
+            ),
+        ]);
+        let one = on(&fake, "entra:test-shared", "synthetic-refresh-1");
+        let other = on(&fake, "entra:test-shared", "synthetic-refresh-1");
+        block(one.renew(None)).unwrap();
+        let old = Secret::new(header(&one));
+        fake.pause(true);
+        let expired = Instant::now() + Duration::from_secs(3600);
+        let mut first = one.renew(Some(&old));
+        let mut same = one.renew(Some(&old));
+        let mut refused = other.renew(Some(&old));
+        let mut expiring = Box::pin(other.renew_at(None, expired - EXPIRY_MARGIN));
+        assert!(poll_once(&mut first).is_pending());
+        assert!(poll_once(&mut same).is_pending());
+        assert!(poll_once(&mut refused).is_pending());
+        assert!(poll_once(&mut expiring).is_pending());
+        assert_eq!(fake.requests().len(), 2, "one renewal under way");
+        fake.pause(false);
+        assert!(block(first).unwrap());
+        assert!(block(same).unwrap() && block(refused).unwrap());
+        assert!(!block(expiring).unwrap());
+        assert_eq!(header(&one), "Bearer synthetic-access-2");
+        assert_eq!(header(&other), "Bearer synthetic-access-2");
+        assert_eq!(fake.requests().len(), 2);
+    }
+
+    #[test]
+    fn a_failed_renewal_is_the_answer_for_those_who_waited_and_the_next_one_tries_again() {
+        let refused = error_body("invalid_grant", "AADSTS700082");
+        let cases = [
+            ((400, refused.as_str()), ErrorCode::NoToken),
+            ((FakeIdentity::UNREACHABLE, ""), ErrorCode::Network),
+        ];
+        for (answer, code) in cases {
+            let ok = token_body("synthetic-access", None, 3600);
+            let fake = FakeIdentity::new(&[answer, (200, &ok)]);
+            let key = format!("entra:test-shared-failure-{code:?}");
+            let auths = [(); 3].map(|()| on(&fake, &key, "synthetic-refresh"));
+            fake.pause(true);
+            let mut calls: Vec<_> = auths.iter().map(|a| a.renew(None)).collect();
+            assert!(calls.iter_mut().all(|c| poll_once(c).is_pending()));
+            fake.pause(false);
+            let errors: Vec<_> = calls.into_iter().map(|c| block(c).unwrap_err()).collect();
+            assert_eq!(errors[0].code, code);
+            assert!(errors.iter().all(|e| *e == errors[0]));
+            assert_eq!(fake.requests().len(), 1);
+            block(auths[1].renew(None)).unwrap();
+            assert_eq!(header(&auths[1]), "Bearer synthetic-access");
+        }
+    }
+
+    #[test]
+    fn a_cancelled_or_panicked_renewal_leaves_the_next_one_free() {
+        for panics in [false, true] {
+            let ok = token_body("synthetic-access", None, 3600);
+            let lost = if panics { FakeIdentity::PANICS } else { 200 };
+            let fake = FakeIdentity::new(&[(lost, &ok), (200, &ok)]);
+            let key = format!("entra:test-lost-{panics}");
+            let auths = [(); 2].map(|()| on(&fake, &key, "synthetic-refresh"));
+            fake.pause(true);
+            let (mut first, mut second) = (auths[0].renew(None), auths[1].renew(None));
+            assert!(poll_once(&mut first).is_pending());
+            assert!(poll_once(&mut second).is_pending());
+            assert_eq!(fake.requests().len(), 1);
+            fake.pause(false);
+            if panics {
+                let run = std::panic::AssertUnwindSafe(|| poll_once(&mut first));
+                assert!(std::panic::catch_unwind(run).is_err());
+            }
+            drop(first);
+            block(second).unwrap();
+            assert_eq!(header(&auths[1]), "Bearer synthetic-access");
+            assert_eq!(fake.requests().len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_shared_renewal_never_crosses_accounts_or_connections() {
+        let refused = error_body("invalid_grant", "AADSTS700082");
+        let old = token_body("synthetic-access-old", None, 3600);
+        for (n, answer) in [(400, refused.as_str()), (200, old.as_str())]
+            .into_iter()
+            .enumerate()
+        {
+            let fake = FakeIdentity::new(&[
+                answer,
+                (200, &token_body("synthetic-access-elsewhere", None, 3600)),
+                (200, &token_body("synthetic-access-new", None, 3600)),
+            ]);
+            let key = format!("entra:test-accounts-{n}");
+            let before = on(&fake, &key, "synthetic-refresh-old");
+            let after = on(&fake, &key, "synthetic-refresh-new");
+            let elsewhere = on(&fake, &format!("{key}-b"), "synthetic-refresh-old");
+            fake.pause(true);
+            let mut first = before.renew(None);
+            let mut second = after.renew(None);
+            assert!(poll_once(&mut first).is_pending());
+            forget(&key);
+            assert!(poll_once(&mut second).is_pending());
+            assert_eq!(fake.requests().len(), 1);
+            fake.pause(false);
+            block(elsewhere.renew(None)).unwrap();
+            assert_eq!(header(&elsewhere), "Bearer synthetic-access-elsewhere");
+            assert_eq!(block(first).is_ok(), answer.0 == 200);
+            block(second).unwrap();
+            assert_eq!(header(&after), "Bearer synthetic-access-new");
+            assert!(before.begin("dev.azure.com").is_err());
+            assert!(fake.requests()[2].1.contains("synthetic-refresh-new"));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn requests_on_several_threads_share_one_renewal() {
+        const REQUESTS: usize = 16;
+        let ok = token_body("synthetic-access", None, 3600);
+        let fake = FakeIdentity::new(&[(200, ok.as_str()); REQUESTS]);
+        fake.pause(true);
+        let started = Arc::new(tokio::sync::Barrier::new(REQUESTS + 1));
+        let tasks = [(); REQUESTS].map(|()| {
+            let auth = on(&fake, "entra:test-threads", "synthetic-refresh");
+            let started = started.clone();
+            tokio::spawn(async move {
+                started.wait().await;
+                auth.renew(None).await.unwrap();
+                header(&auth)
+            })
+        });
+        started.wait().await;
+        fake.pause(false);
+        for task in tasks {
+            assert_eq!(task.await.unwrap(), "Bearer synthetic-access");
+        }
+        assert_eq!(fake.requests().len(), 1);
     }
 
     #[test]
