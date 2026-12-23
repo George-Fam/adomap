@@ -12,7 +12,8 @@ import {
 } from '../../src/domain/sprintReview';
 import { isFinished } from '../../src/domain/sprints';
 import { isDone, tellsBlocked } from '../../src/domain/workspace';
-import { runRules, type RuleKey } from '../../src/views/attention/model';
+import { attentionInput, runRules, type RuleKey } from '../../src/views/attention/model';
+import { buildAttention } from '../../src/views/attention/rank';
 import { blockedRows, dependencyRows, summary as blockerSummary } from '../../src/views/blockers/model';
 import {
   NO_ITERATIONS,
@@ -31,10 +32,10 @@ import { brief, capped, ref, waitingOn } from './context';
 export const getBlockers = defineTool({
   name: 'get_blockers',
   description:
-    'Blocked items (in a blocked state of the profile, or flagged by its blocked flag field) with age and how much ' +
-    'open work they hold up downstream and below; external dependencies with the cards waiting on them; and open ' +
-    'cards held back by open links. holds_up and waiting count open links only, and open_predecessors carries ' +
-    `in_done_card when the open item sits inside a finished card. ${REFRESH_NOTE}`,
+    'Blocked items (state or blocked flag), open external dependencies, and open cards waiting on open predecessors. ' +
+    'holds_up is open_below plus (for cards) open downstream cards through open card links. waiting_on_it counts ' +
+    'open items through open item links. Dependencies include waiting cards and late (past target date or sprint ' +
+    `end). open_predecessors sets in_done_card for open items inside finished cards. ${REFRESH_NOTE}`,
   inputSchema: schema({ limit: limitProp('rows per list', 50) }),
   run(ctx, args) {
     const limit = args.limit ?? 50;
@@ -72,6 +73,8 @@ export const getBlockers = defineTool({
               reason: r.item.blocked_reason,
               parent: r.parentTitle,
               holds_up: r.holdsUp,
+              waiting_on_it: r.waiting.length,
+              open_below: r.openBelow,
             })),
             more: b.more,
           }
@@ -86,6 +89,7 @@ export const getBlockers = defineTool({
               owner: r.item.external_owner,
               parent: r.parentTitle,
               waiting: r.waitingCards.map(brief),
+              waiting_on_it: r.waiting.length,
               affects: r.affects,
             })),
             more_open: d.more,
@@ -116,9 +120,15 @@ const RULE_KEYS = [
 export const getAttention = defineTool({
   name: 'get_attention',
   description:
-    'The Attention rules: stale work, not started in the current sprint, carry-over, done late, missing estimate or ' +
-    'owner, orphans, parent/child state mismatch, late targets, blocked without a reason, and what is next. A rule ' +
-    `whose data the profile lacks says so in "off". ${REFRESH_NOTE}`,
+    'Items that need attention, both as a ranked list and by rule. Without rules, returns to_review (each item ' +
+    'once, with all reasons, ordered by waiting_on_it, then days_late, then days_without_change for work in ' +
+    'progress), late_unknown (open items with no target date and no dated sprint), and all rules. With rules, ' +
+    'returns only those rules, without to_review or late_unknown. Rules cover late (past target date, or sprint ' +
+    'ended when no target date is set), nearlyDone (open items above the lowest level, at least 80% done), stale, ' +
+    'notStarted, carryOver, doneLate, noEstimate (skips cards with points on work below them), noOwner, orphan, ' +
+    'mismatch, lateTarget, blockedNoReason, and next. late overlaps carryOver and lateTarget, so adding rule ' +
+    'counts double-counts items. Items snoozed in the app still appear here. A rule whose data the profile lacks ' +
+    `says so in "off". ${REFRESH_NOTE}`,
   inputSchema: schema({
     stale_days: z.number().int().min(1).max(3650).optional().describe('Days without change for "stale" (default 14).'),
     rules: z.array(z.enum(RULE_KEYS)).optional().describe('Only these rules (default all).'),
@@ -128,17 +138,28 @@ export const getAttention = defineTool({
     const staleDays = args.stale_days ?? 14;
     const limit = args.limit ?? 25;
     const only = args.rules;
-    const results = runRules({
-      items: ctx.doc.snapshot.items,
-      cards: ctx.rows.map((r) => ({ item: r.item, column: r.column, grouped: r.group !== null })),
-      columns: ctx.model.columns,
-      sprints: ctx.sprints,
-      profile: ctx.doc.profile,
-      asOf: ctx.asOf,
-      ready: ctx.ready,
-      staleDays,
-    });
+    const sources = { ...ctx, profile: ctx.doc.profile };
+    const results = runRules(attentionInput(sources, staleDays));
+    const toReview = (): object => {
+      const { rows, undated } = buildAttention(sources, staleDays);
+      const list = capped(rows, limit);
+      return {
+        to_review: {
+          count: rows.length,
+          items: list.items.map((row) => ({
+            ...brief(row.item),
+            waiting_on_it: row.waiting.length,
+            days_late: row.late?.days ?? 0,
+            days_without_change: row.unchanged,
+            reasons: row.reasons.map((x) => x.text),
+          })),
+          more: list.more,
+        },
+        late_unknown: undated,
+      };
+    };
     return {
+      ...(only === undefined ? toReview() : {}),
       rules: results
         .filter((r) => only === undefined || only.includes(r.key))
         .map((r) => {
