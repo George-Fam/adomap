@@ -1,5 +1,5 @@
 import { columnIndex, mapColumns } from '../mapModel';
-import { columnEnd, columnStart, currentIndex, isCurrent, localDayStart } from '../sprints';
+import { columnEnd, columnStart, currentIndex, isCurrent, localDayStart, time } from '../sprints';
 import { recentAverage, sprintIndices, summarize, velocities, type Summary } from '../sprintReview';
 import type { PaceInput } from './input';
 import { teamInput } from './teamPace';
@@ -38,17 +38,12 @@ export function velocityData(input: PaceInput, last = VELOCITY_SPRINTS, unit = u
   const value = recentAverage(before);
   const average = value === null ? null : { value, n: Math.min(3, before.length) };
   const done = all.slice(-last).map((v): VelocityEntry => ({ ...v, running: false }));
-  const now = currentIndex(model.columns, asOf);
-  const col = model.columns[now];
-  if (col?.path != null && !done.some((d) => d.index === now)) {
-    const d = perSprint.get(now)?.done;
-    done.push({
-      index: now,
-      name: col.name,
-      value: d ? (unit === 'points' ? d.points : d.count) : 0,
-      running: true,
-    });
-  }
+  // With two sprints running, work done in either counts.
+  model.columns.forEach((col, index) => {
+    if (!isCurrent(col, asOf)) return;
+    const d = perSprint.get(index)?.done;
+    done.push({ index, name: col.name, value: d ? (unit === 'points' ? d.points : d.count) : 0, running: true });
+  });
   return { entries: done, average };
 }
 
@@ -126,16 +121,20 @@ export function allTeamsVelocity(input: PaceInput, last = VELOCITY_SPRINTS): All
   const cols = mapColumns([...own]).filter((c) => c.path !== null && columnStart(c) !== null && columnEnd(c) !== null);
   if (!ft || cols.length === 0) return null;
   const at = columnIndex(input.model.columns);
+  const now = time(input.asOf) ?? 0;
+  const current = currentIndex(cols, input.asOf);
   const buckets = new Map<number, AllTeamsEntry>();
   for (const t of teamVelocities(input, last, unitOf(input)) ?? []) {
     for (const e of t.data.entries) {
       const fin = localDayStart(e.finish);
       if (fin === null) continue;
-      let best = 0;
-      let gap = Infinity;
+      // Work in a running sprint is done now, also when that sprint ends after the current one of the default team.
+      let best = e.running ? current : -1;
+      let gap = best >= 0 ? 0 : Infinity;
       cols.forEach((c, i) => {
         const s = columnStart(c) ?? 0;
         const end = columnEnd(c) ?? 0;
+        if (s > now) return;
         const d = fin >= s && fin < end ? 0 : fin < s ? s - fin : fin - end + 1;
         if (d < gap) {
           gap = d;

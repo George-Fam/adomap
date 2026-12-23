@@ -179,7 +179,7 @@ export function futureSprints(columns: readonly MapColumn[], asOf: string, count
     .filter((c): c is { name: string; start: number; end: number; path: string } => {
       return c.path !== null && c.start !== null && c.end !== null && c.end > c.start;
     })
-    .sort((a, b) => a.start - b.start);
+    .sort((a, b) => a.start - b.start || a.end - b.end);
   const starts = dated.map((c) => c.start);
   const steps = starts
     .slice(1)
@@ -191,7 +191,9 @@ export function futureSprints(columns: readonly MapColumn[], asOf: string, count
 
   const cur = columns[currentIndex(columns, asOf)];
   const runningDated = cur ? dated.find((c) => c.path === cur.path) : undefined;
-  const ahead = dated.filter((c) => c.start > now);
+  // A second running sprint is still to come, as in Azure DevOps.
+  const later = runningDated ? dated.slice(dated.indexOf(runningDated) + 1) : dated.filter((c) => c.start > now);
+  const ahead = later.filter((c) => c.end > now);
   const sprints: FutureSprint[] = [];
   if (runningDated) sprints.push({ name: runningDated.name, end: runningDated.end, extrapolated: false });
   for (const c of ahead) {

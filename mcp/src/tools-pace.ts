@@ -34,7 +34,7 @@ import { pointedInput, pointsLevel } from '../../src/domain/pace/points';
 import { scopeSentence, scopeSeries, scopeSums, type ScopeCard } from '../../src/domain/pace/scope';
 import { plural } from '../../src/domain/pace/stats';
 import { unitOfTeam, unitWhy, whyText } from '../../src/domain/pace/teamUnit';
-import { forecastTeams, snapshotTeam } from '../../src/domain/pace/teamPace';
+import { snapshotTeam } from '../../src/domain/pace/teamPace';
 import {
   USUAL_TOLERANCE,
   sprintStart,
@@ -50,6 +50,7 @@ import {
   teamVelocities,
   velocityData,
   VELOCITY_SPRINTS,
+  type VelocityEntry,
 } from '../../src/domain/pace/velocity';
 import { burndown } from '../../src/views/sprint/pace/burndown';
 import { criticalPath as criticalPathChart } from '../../src/views/sprint/pace/critical-path';
@@ -101,10 +102,18 @@ function paceOf(ctx: Context, sprint: number): PaceInput {
     sprint,
     usePoints: doc.profile.fields.points !== null,
     visible: () => true,
-    teams: forecastTeams(doc.snapshot) ?? undefined,
+    teams: ctx.forecastTeams,
     team: snapshotTeam(doc.snapshot),
     units: ctx.units,
   };
+}
+
+// The current sprint, and any later one that is running too.
+function runningOut(entries: readonly VelocityEntry[]): object {
+  const [first, ...more] = entries
+    .filter((e) => e.running)
+    .map((e) => ({ sprint: e.name, done_so_far: round1(e.value) }));
+  return { running: first ?? null, ...(more.length > 0 ? { also_running: more } : {}) };
 }
 
 // Report the unit used by the forecast; omit the reason when it describes a different team unit.
@@ -486,13 +495,12 @@ export const getVelocity = defineTool({
       const allFinished = all?.entries.filter((e) => !e.running) ?? [];
       const allRunning = all?.entries.find((e) => e.running);
       const perTeam = teams.map((t) => {
-        const run = t.data.entries.find((e) => e.running);
         return {
           team: t.team,
           default: t.isDefault,
           ...teamUnitOut(ctx, t.team),
           sprints: t.data.entries.filter((e) => !e.running).map((e) => ({ sprint: e.name, done: round1(e.value) })),
-          running: run ? { sprint: run.name, done_so_far: round1(run.value) } : null,
+          ...runningOut(t.data.entries),
           average_last_3: t.data.average && { value: round1(t.data.average.value), sprints: t.data.average.n },
         };
       });
@@ -510,7 +518,7 @@ export const getVelocity = defineTool({
             done: round1(e.value),
             by_team: e.parts.map((p) => ({ team: p.team, done: round1(p.value) })),
           })),
-          running: allRunning ? { sprint: allRunning.name, done_so_far: round1(allRunning.value) } : null,
+          ...runningOut(all.entries),
           average_last_3: all.average && { value: round1(all.average.value), sprints: all.average.n },
         },
         teams: perTeam,
@@ -531,7 +539,7 @@ export const getVelocity = defineTool({
       unit,
       unit_reason,
       sprints: finished.map((e) => ({ sprint: e.name, done: round1(e.value) })),
-      running: running ? { sprint: running.name, done_so_far: round1(running.value) } : null,
+      ...runningOut(entries),
       average_last_3: average && { value: round1(average.value), sprints: average.n },
       summary:
         `${finished.length} finished sprints: ${finished.map((e) => round1(e.value)).join(', ') || 'none'} ${unit}` +
