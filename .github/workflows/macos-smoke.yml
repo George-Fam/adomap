@@ -1,0 +1,123 @@
+name: macos-smoke
+run-name: macOS smoke test (${{ github.ref_name }})
+
+# Started by hand only. Builds the .dmg with the release build steps (build.yml), installs it
+# on Mac runners, opens the app against the mock server and uploads screenshots and logs.
+# No secrets, read-only token, nothing is published. Details in scripts/macos-smoke.sh.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: macos-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Version
+        id: version
+        run: |
+          version=$(scripts/check-version.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: npm ci
+      - run: npm ci --prefix mcp
+      - name: Pack adomap-mcp
+        run: |
+          npm run --prefix mcp build
+          mkdir npm-package
+          (cd mcp && npm pack --ignore-scripts --pack-destination ../npm-package)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: npm-package/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yml
+    with:
+      name: macos-universal
+      os: macos
+      arch: universal
+      runner: macos-latest
+      target: universal-apple-darwin
+      rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+      bundles: dmg
+      version: ${{ needs.prepare.outputs.version }}
+      sha: ${{ github.sha }}
+      dry_run: true
+
+  smoke:
+    needs: build
+    name: smoke (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # One Apple silicon and one Intel runner, both free for public repositories.
+        runner: [macos-26, macos-15-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with: { toolchain: stable }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: assets-macos-universal
+          path: packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: packages
+      - name: Build the mock server
+        run: cargo build -p adomap-mock --locked
+      - name: Install from the .dmg
+        timeout-minutes: 5
+        run: scripts/macos-smoke.sh install packages/adomap-macos-universal.dmg
+      - name: Start the mock server and write the settings
+        timeout-minutes: 5
+        run: scripts/macos-smoke.sh server target/debug/adomap-mock
+      - name: adomap-cli and the keychain
+        timeout-minutes: 5
+        run: scripts/macos-smoke.sh cli
+      - name: Open the app and take screenshots
+        timeout-minutes: 15
+        run: scripts/macos-smoke.sh app
+      - name: adomap-mcp
+        timeout-minutes: 5
+        run: scripts/macos-smoke.sh mcp packages/adomap-mcp-*.tgz
+      - name: Collect logs
+        id: collect
+        if: ${{ always() }}
+        timeout-minutes: 5
+        run: scripts/macos-smoke.sh collect
+      # Only after the collect step has checked the files for the token.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && steps.collect.outcome == 'success' }}
+        with:
+          name: smoke-${{ matrix.runner }}
+          path: ${{ runner.temp }}/smoke-artifacts/
+          if-no-files-found: warn
+          retention-days: 7
