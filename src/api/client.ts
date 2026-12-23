@@ -7,21 +7,9 @@ import type { Profile } from './generated/Profile';
 import type { ProjectInfo } from './generated/ProjectInfo';
 import type { ProjectOverlay } from './generated/ProjectOverlay';
 import type { TeamInfo } from './generated/TeamInfo';
+import type { ReadMark } from './generated/ReadMark';
 import type { Refreshed } from './generated/Refreshed';
 import type { SettingsForm } from './generated/SettingsForm';
-import type { Kept } from '../domain/overview/changes';
-import type { KeptForecast } from '../domain/overview/forecastChange';
-
-// The state of a project when the person last selected "Mark as read".
-export interface ReadMark extends Kept {
-  format: 1;
-  read_at: string;
-  // Age of the data that was read; older data must not be compared with it.
-  as_of: string;
-  // Fingerprint of the rules that decide which items are listed (see `comparable`).
-  rules: string;
-  forecast: KeptForecast;
-}
 
 export type LoadedMark = { canKeep: false } | { canKeep: true; mark: ReadMark | null };
 

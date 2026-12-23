@@ -7,6 +7,7 @@ use adomap_core::domain::dto::{
 };
 use adomap_core::domain::error::AppError;
 use adomap_core::domain::history::{HistoryRequest, HistoryResult};
+use adomap_core::domain::mark::ReadMark;
 use adomap_core::domain::profile::{Detection, Profile};
 use ts_rs::{Config, TS};
 
@@ -24,6 +25,7 @@ fn generate_into(dir: &Path) {
     Detection::export_all(&cfg).unwrap();
     HistoryRequest::export_all(&cfg).unwrap();
     HistoryResult::export_all(&cfg).unwrap();
+    ReadMark::export_all(&cfg).unwrap();
 }
 
 fn read_all(dir: &Path) -> BTreeMap<String, String> {

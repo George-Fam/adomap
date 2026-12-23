@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::domain::cache::{Cache, SIGN_IN_ID};
 use crate::domain::error::{AppError, ErrorCode};
+use crate::domain::mark::Marks;
 use crate::domain::migrate;
 use crate::domain::profile::{new_profile_id, Profile};
 use crate::domain::settings::{is_valid_id, Connection, Settings};
@@ -119,6 +120,13 @@ fn id_file(sub: &str, id: &str) -> Option<String> {
     is_valid_id(id).then(|| format!("{sub}/{id}.json"))
 }
 
+// Named like a cache file, so `delete_caches` removes it with them on a sign-in change. adomap-cli 0.8.0 and older
+// have no `delete_caches`: a `login` with them changes the keyring only, and the caches and this file stay.
+// No project has such an id: they are GUIDs or `local-` and a hash.
+fn marks_id(project_id: &str) -> String {
+    format!("{project_id}-mark")
+}
+
 // Extracts the project id from a cache file (`id_file`) or its temp file (`write_atomic`).
 fn cache_id(name: &str) -> Option<&str> {
     let (id, rest) = name.split_once(".json")?;
@@ -155,6 +163,11 @@ impl FileStore {
             }
         }
         result
+    }
+
+    fn sign_in(&self) -> Option<u64> {
+        let marker: Option<Cache> = self.read_json(&id_file(CACHES, SIGN_IN_ID)?);
+        Some(marker.map_or(0, |m| m.sign_in))
     }
 
     fn write_json(&self, file: &str, bytes: &[u8]) -> Result<(), StoreError> {
@@ -397,8 +410,7 @@ impl ProfileStore for FileStore {
 impl CacheStore for FileStore {
     fn load(&self, project_id: &str) -> Option<Cache> {
         let cache: Cache = self.read_json(&id_file(CACHES, project_id)?)?;
-        let marker: Option<Cache> = self.read_json(&id_file(CACHES, SIGN_IN_ID)?);
-        (cache.sign_in == marker.map_or(0, |m| m.sign_in)).then_some(cache)
+        (cache.sign_in == self.sign_in()?).then_some(cache)
     }
 
     fn save(&self, project_id: &str, cache: &Cache) -> Result<(), AppError> {
@@ -417,6 +429,21 @@ impl CacheStore for FileStore {
         if let Some(file) = id_file(CACHES, project_id) {
             let _ = fs::remove_file(self.dir.join(file));
         }
+    }
+
+    fn load_marks(&self, project_id: &str) -> Option<Marks> {
+        let marks: Marks = self.read_json(&id_file(CACHES, &marks_id(project_id))?)?;
+        (marks.sign_in == self.sign_in()?).then_some(marks)
+    }
+
+    fn save_marks(&self, project_id: &str, marks: &mut Marks) -> Result<(), AppError> {
+        let file = id_file(CACHES, &marks_id(project_id))
+            .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "Invalid project id."))?;
+        Ok(self.write_json(&file, &marks.to_json()?)?)
+    }
+
+    fn clear_marks(&self, project_id: &str) {
+        CacheStore::clear(self, &marks_id(project_id));
     }
 }
 
@@ -501,6 +528,44 @@ mod tests {
             CacheStore::save(&store, "p", &stamped(sign_in)).unwrap();
             assert_eq!(CacheStore::load(&store, "p").is_some(), readable);
         }
+    }
+
+    #[test]
+    fn marks_go_with_the_caches_and_a_broken_file_counts_as_none() {
+        let d = tempfile::tempdir().unwrap();
+        let store = FileStore::new(d.path().to_path_buf());
+        let connection = Connection::default();
+        let target = crate::domain::settings::Target::new(connection, "Atlas");
+        let marks = |sign_in| Marks::new(&target, sign_in);
+        let project = "00000000-0000-4000-8000-000000000001";
+        store.save_marks(project, &mut marks(0)).unwrap();
+        let file = d.path().join(format!("cache/{project}-mark.json"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert_eq!(store.load_marks(project), Some(marks(0)));
+        CacheStore::clear(&store, project);
+        assert!(file.exists(), "a cleared cache keeps the reading");
+
+        let marker = Cache {
+            sign_in: 7,
+            ..Cache::default()
+        };
+        CacheStore::save(&store, SIGN_IN_ID, &marker).unwrap();
+        assert!(!file.exists(), "deleted with the caches");
+        store.save_marks(project, &mut marks(6)).unwrap();
+        assert!(store.load_marks(project).is_none(), "an earlier sign-in");
+        store.save_marks(project, &mut marks(7)).unwrap();
+        assert!(store.load_marks(project).is_some());
+        fs::write(&file, b"{not json").unwrap();
+        assert!(store.load_marks(project).is_none());
+        store.clear_marks(project);
+        assert!(!file.exists());
+        assert!(store.save_marks("../p", &mut marks(7)).is_err());
+        assert!(store.load_marks("../p").is_none());
     }
 
     #[test]

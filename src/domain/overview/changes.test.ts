@@ -1,16 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import type { Iteration } from '../../api/generated/Iteration';
+import type { KeptItem } from '../../api/generated/KeptItem';
 import type { Profile } from '../../api/generated/Profile';
 import { prng } from '../pace/monteCarlo';
 import { workItem } from '../../testing/workItem';
-import {
-  changesBetween,
-  comparable,
-  keptItems,
-  type Change,
-  type Kept,
-  type KeptItem,
-  type KeptSprint,
-} from './changes';
+import { changesBetween, comparable, keptItems, type Change, type Kept } from './changes';
 
 const profile = {
   levels: [{ name: 'Stories', types: ['Story'] }],
@@ -32,13 +26,13 @@ const item = (id: number, over: Partial<KeptItem> = {}): KeptItem => ({
   blocked: false,
   ...over,
 });
-const sprint = (path: string, start = '2026-01-05', finish = '2026-01-16'): KeptSprint => ({
+const sprint = (path: string, start = '2026-01-05', finish = '2026-01-16'): Iteration => ({
   path,
   name: path.split('\\').pop() ?? '',
   start,
   finish,
 });
-const kept = (items: KeptItem[], sprints: KeptSprint[] = []): Kept => ({ items, sprints });
+const kept = (items: KeptItem[], sprints: Iteration[] = []): Kept => ({ items, sprints });
 const kinds = (before: Partial<KeptItem>, now: Partial<KeptItem>): string[] =>
   changesBetween(kept([item(1, before)]), kept([item(1, now)])).map((c) => c.kind);
 
@@ -84,7 +78,7 @@ describe('changes since the last reading', () => {
   });
 
   it('follows a renamed sprint, and does not guess between two', () => {
-    const run = (now: KeptSprint[], iteration: string): string[] =>
+    const run = (now: Iteration[], iteration: string): string[] =>
       changesBetween(kept([item(1)], [sprint('P\\S1')]), kept([item(1, { iteration })], now)).map((c) => c.kind);
     expect(run([sprint('P\\S1 hardening')], 'P\\S1 hardening')).toEqual([]);
     expect(run([sprint('Q\\S1')], 'Q\\S1')).toEqual([]);
@@ -93,7 +87,7 @@ describe('changes since the last reading', () => {
   });
 
   it('follows a renamed sprint without dates only when one went and one came under the same parent', () => {
-    const undated = (path: string): KeptSprint => ({ path, name: path, start: null, finish: null });
+    const undated = (path: string): Iteration => ({ path, name: path, start: null, finish: null });
     const run = (before: string[], now: string[], to: string): string[] =>
       changesBetween(
         kept([item(1, { iteration: 'P\\Later' })], before.map(undated)),

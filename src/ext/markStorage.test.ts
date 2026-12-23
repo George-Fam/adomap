@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ReadMark } from '../api/client';
+import type { ReadMark } from '../api/generated/ReadMark';
 import { createExtClient } from './extClient';
 import { createMarkStore, MARKS_MAX, type MarkEntry, type MarkStorage } from './markStorage';
 import { fakeBridge, fakeSdk, HOST, memoryStorage } from './testing';

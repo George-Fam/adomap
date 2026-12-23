@@ -5,6 +5,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::domain::dto::{AppSnapshot, ProjectInfo, Refreshed, SettingsForm, TeamInfo};
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::history::{HistoryRequest, HistoryResult};
+use crate::domain::mark::ReadMark;
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::settings::ProjectOverlay;
 use crate::text_file;
@@ -127,6 +128,27 @@ pub fn reveal_trace(handle: AppHandle, file: State<'_, TraceFile>) -> Result<(),
         .opener()
         .reveal_item_in_dir(&file.0)
         .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not show the trace file."))
+}
+
+// Async, so reading and writing the files stays off the main thread.
+#[tauri::command]
+pub async fn read_mark(
+    project_id: String,
+    team: String,
+    app: State<'_, App>,
+) -> Result<Option<ReadMark>, AppError> {
+    Ok(app.read_mark(&project_id, &team))
+}
+
+#[tauri::command]
+pub async fn save_mark(
+    project_id: String,
+    team: String,
+    fetched_at: u64,
+    mark: ReadMark,
+    app: State<'_, App>,
+) -> Result<(), AppError> {
+    app.save_mark(&project_id, &team, fetched_at, mark)
 }
 
 // The page never supplies a path; the user picks the destination in the native dialog.

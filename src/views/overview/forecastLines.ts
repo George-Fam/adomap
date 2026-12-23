@@ -1,13 +1,8 @@
-import type { ReadMark } from '../../api/client';
-import {
-  forecastSetup,
-  outcomeOf,
-  splitDays,
-  type Outcome,
-  type Setup,
-  type Split,
-} from '../../domain/overview/forecastChange';
-import { keptItems, type KeptItem } from '../../domain/overview/changes';
+import type { KeptItem } from '../../api/generated/KeptItem';
+import type { KeptOutcome } from '../../api/generated/KeptOutcome';
+import type { ReadMark } from '../../api/generated/ReadMark';
+import { forecastSetup, outcomeOf, splitDays, type Setup, type Split } from '../../domain/overview/forecastChange';
+import { keptItems } from '../../domain/overview/changes';
 import { day } from '../../domain/pace/forecast';
 import { leftOutText } from '../../domain/pace/teamUnit';
 import { localDayStart } from '../../domain/sprints';
@@ -45,14 +40,14 @@ export interface ForecastText {
 
 const UNSPLIT = 'Days not split:';
 
-function nameOf(o: Outcome, asOf: string): string | null {
+function nameOf(o: KeptOutcome, asOf: string): string | null {
   if (o.kind === 'date') return day(localDayStart(o.day) ?? 0, Date.parse(asOf));
   if (o.kind === 'beyond') return 'not within 100 sprints';
   return o.kind === 'done' ? 'nothing left to do' : null;
 }
 
 // A sentence of its own unless both are dates: "2 May 2027 was not within 100 sprints" reads as one statement.
-export function wasText(now: Outcome, was: Outcome, asOf: string): string {
+export function wasText(now: KeptOutcome, was: KeptOutcome, asOf: string): string {
   const [a, b] = [nameOf(now, asOf), nameOf(was, asOf)];
   if (b === null) return '. No date at your last reading.';
   if (a === b) return ' as before';

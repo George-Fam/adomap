@@ -102,7 +102,9 @@ pub fn run() {
             commands::entra_sign_in,
             commands::open_item,
             commands::reveal_trace,
-            commands::save_text_file
+            commands::save_text_file,
+            commands::read_mark,
+            commands::save_mark
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");
