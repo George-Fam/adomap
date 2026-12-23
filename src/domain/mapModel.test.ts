@@ -3,6 +3,7 @@ import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { WorkItem } from '../api/generated/WorkItem';
 import { workItem } from '../testing/workItem';
+import { links, isReady, waitsOn, heldText } from './workspace';
 import { buildMap, highestLevelWithCards, visibleLevels, withoutIdleColumns } from './mapModel';
 
 const item = (id: number, item_type: string, parent: number | null, iteration = '', state = 'New'): WorkItem =>
@@ -148,6 +149,66 @@ describe('buildMap', () => {
     expect(m.cycles).toEqual([]);
     expect(Object.fromEntries(m.waves ?? [])).toEqual({ 20: 0, 21: 0, 22: 1 });
     expect(m.edges).toHaveLength(3);
+  });
+});
+
+describe('open links', () => {
+  // Features 20 and 21 are the cards; stories 201, 202 sit in 20 and 211, 212 in 21.
+  const list = (...doneIds: number[]): WorkItem[] =>
+    [
+      item(20, 'Feature', 2),
+      item(21, 'Feature', 2),
+      item(201, 'Story', 20),
+      item(202, 'Story', 20),
+      item(211, 'Story', 21),
+      item(212, 'Story', 21),
+    ].map((it) => (doneIds.includes(it.id) ? done(it) : it));
+  const read = (all: WorkItem[], ...pairs: Array<[number, number]>) => {
+    const deps = pairs.map(([predecessor, successor]) => ({ predecessor, successor }));
+    const m = buildMap(snap(all, deps), profile);
+    return {
+      edges: m.edges.length,
+      open: m.openLinks.map((l) => l.items),
+      wave: m.waves?.get(21),
+      ready: isReady(21, links(m)),
+      why: heldText(waitsOn(m).get(21) ?? []),
+      cycles: m.cycles,
+    };
+  };
+  const free = { edges: 1, open: [], wave: 0, ready: true, why: null, cycles: [] };
+
+  it('stops blocking when the linked item is done, whatever its card', () => {
+    expect(read(list(201), [201, 21])).toEqual(free);
+  });
+
+  it('keeps blocking while the linked item is open inside a finished card, and says which', () => {
+    expect(read(list(20), [201, 21])).toEqual({
+      ...free,
+      open: [[[201, 21]]],
+      wave: 1,
+      ready: false,
+      why: '#201, still open in finished #20',
+    });
+  });
+
+  it('waits for the linked card itself, even when everything inside is done', () => {
+    expect(read(list(201, 202), [20, 21])).toMatchObject({ wave: 1, ready: false, why: null });
+  });
+
+  it('no longer counts a link whose successor item is done', () => {
+    expect(read(list(211), [20, 211])).toEqual(free);
+    expect(read(list(211, 212), [20, 21])).toMatchObject({ wave: 1, ready: false });
+  });
+
+  it('blocks while one of several links between two cards is open', () => {
+    const r = read(list(201), [201, 21], [202, 21]);
+    expect(r).toMatchObject({ edges: 1, open: [[[202, 21]]], wave: 1, ready: false });
+    expect(read(list(201, 202), [201, 21], [202, 21])).toEqual(free);
+  });
+
+  it('reports a cycle only through open links', () => {
+    expect(read(list(201), [201, 21], [212, 202])).toMatchObject({ edges: 2, cycles: [], wave: 0, ready: true });
+    expect(read(list(), [201, 21], [212, 202]).cycles).toEqual([[20, 21]]);
   });
 });
 

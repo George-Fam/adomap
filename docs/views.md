@@ -41,7 +41,7 @@ These views answer: when is work planned, and in what order can it run?
 - **Map**: shows what is planned in which sprint and what depends on what, laying out groups as rows and iterations as columns with dependency arrows and wave badges. Use **Expanded rows** in the toolbar to choose which groups are expanded.
   - A card with its own sprint sits in that sprint; one without a sprint of its own sits in the first sprint of its planned items (matching where its **Roadmap** bar starts), marked **From items** (hover to see the first and last sprint). Only a card with nothing planned stays in **Unplanned**, and removed items are ignored.
   - In **Whole project** scope (without extra team lanes on **Roadmap**), **Roadmap** and **Map** use the default team's sprints as columns (labelled with that team's name) and place other teams' cards by their sprint dates.
-- **Waves**: shows what can start now and what waits on what. By default, waves order open work only: every open card a card depends on sits in an earlier column, completed and removed predecessors delay nothing, and a loop is a cycle only when all its cards are open. Without a limit, wave 1 is the cards that can start now. When **Done cards** is on, waves instead follow the whole chain, including finished work, as a historical order, and cycles count every loop. Wave numbers on **Map**, **Table**, the side panel, and the CSV always count open work only. You can set a per-wave limit in cards or points to see which work defers to later waves.
+- **Waves**: shows what can start now and what waits on what. By default, waves order open work only: a link stops blocking once either linked item itself is done (completed or removed), and a link to a task inside a story follows the task, not the story. When that open item sits in a finished card, the Waves card, its tooltip, and the side panel name it. A loop is a cycle only when all its links are open. **Ready only**, planning conflicts, **Blockers**, critical path, and **Table** use the same rule. Without a limit, wave 1 is the cards that can start now. When **Done cards** is on, waves instead follow the whole chain, including finished work, as a historical order, and cycles count every loop. Wave numbers on **Map**, **Table**, the side panel, and the CSV always count open work only. You can set a per-wave limit in cards or points to see which work defers to later waves.
 
 ![Roadmap view showing story bars and dependency lines across sprints](images/plan.png)
 
@@ -69,7 +69,7 @@ These views answer: what needs action this week, and what is stuck?
 
 This view answers: how do I sort, search, and look up every card in one list?
 
-- **Table**: shows all matching cards in a sortable table with ID, title, type, group, state, iteration, assignee, points, priority, wave, and **Waits on** (the items it depends on). Click an ID to open the item in Azure DevOps.
+- **Table**: shows all matching cards in a sortable table with ID, title, type, group, state, iteration, assignee, points, priority, wave, and **Waits on** (only what still holds the card back; an open item inside a finished card shows as `#12 in finished #8`). Click an ID to open the item in Azure DevOps.
 
 ![Table view listing work items with status, iteration, assignee, and dependencies](images/table.png)
 

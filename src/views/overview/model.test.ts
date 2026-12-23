@@ -30,12 +30,13 @@ function ctx(items: WorkItem[], p: Profile = profile) {
     waves: null,
     cycles: [],
     edges: [],
+    openLinks: [],
   } as unknown as MapModel;
   return {
     model,
     profile: p,
     byId: new Map(items.map((i) => [i.id, i])),
-    links: { before: new Map(), after: new Map() },
+    links: { before: new Map(), after: new Map(), open: { before: new Map(), after: new Map() } },
     ready: new Set<number>(),
     asOf: '2026-01-20T12:00:00Z',
   };

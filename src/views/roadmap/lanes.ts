@@ -7,7 +7,7 @@ import type { MapModel } from '../../domain/mapModel';
 import { timeConflict, type ConflictKind } from '../../domain/roadmapConflicts';
 import { DAY, columnEnd, columnStart, time } from '../../domain/sprints';
 import { itemTeams, snapshotTeams } from '../../domain/teams';
-import { childrenIndex, descendantsIn, isDone } from '../../domain/workspace';
+import { childrenIndex, descendantsIn, isDone, openEdges } from '../../domain/workspace';
 import { computeCard, type RoadmapCard } from './model';
 
 const EXTRA_DAYS = 21;
@@ -50,6 +50,7 @@ export interface LaneCard {
 export interface LaneLink {
   pred: LaneCard;
   succ: LaneCard;
+  open: boolean;
   conflict: ConflictKind | null;
   clash: boolean;
 }
@@ -200,12 +201,15 @@ export function buildLanes(
 
   const byCard = new Map(cards.map((c) => [c.card.id, c]));
   const links: LaneLink[] = [];
-  for (const [p, q] of model.edges) {
+  const stillOpen = new Set(openEdges(model));
+  for (const edge of model.edges) {
+    const [p, q] = edge;
     const pred = byCard.get(p);
     const succ = byCard.get(q);
     if (!pred || !succ || pred.lane === succ.lane) continue;
-    const conflict = timeConflict(timeSpan(pred), timeSpan(succ), pred.open);
-    links.push({ pred, succ, conflict, clash: conflict !== null });
+    const open = stillOpen.has(edge);
+    const conflict = open ? timeConflict(timeSpan(pred), timeSpan(succ)) : null;
+    links.push({ pred, succ, open, conflict, clash: conflict !== null });
   }
   for (const d of outsideLinks(snapshot)) {
     const inPred = byId.has(d.predecessor);

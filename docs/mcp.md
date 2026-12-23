@@ -112,12 +112,12 @@ Pace tools (`get_sprint_burndown` through `get_critical_path`) also accept:
 
 | Tool | Arguments | What it returns |
 |---|---|---|
-| `get_project_summary` | | Profile, level progress, card totals (done, in progress, points, ready), blocked, late, card links and cycles, current sprint, forecast, and fetch warnings |
+| `get_project_summary` | | Profile, level progress, card totals (done, in progress, points, ready), blocked, late, card links (total and open) and cycles, current sprint, forecast, and fetch warnings |
 | `get_rollup` | `id`, `include_done`, `limit` | Per group: done/total, points, blocked, open external dependencies, late, sprint span, and forecast (per team with dates in whole-project scope). With `id`: that item and each direct child |
-| `get_waves` | `cap_unit` (`none`, `cards`, `points`), `cap_limit`, `include_done`, `include_unlinked`, `max_waves`, `limit` | By default, orders open work only so open predecessors sit in earlier waves, completed and removed ones delay nothing, wave 1 can start now without a limit, and cycles count only all-open loops (plus ready cards and cards behind a cycle). With `include_done`, waves follow the whole chain, including finished work, as a historical order, and cycles count every loop. With a per-wave limit, `ready_in_wave` shows deferred cards |
-| `get_blockers` | `limit` | Blocked items (by blocked state or blocked flag field) with age, reason, and downstream impact; open external dependencies; open cards waiting on open predecessors |
+| `get_waves` | `cap_unit` (`none`, `cards`, `points`), `cap_limit`, `include_done`, `include_unlinked`, `max_waves`, `limit` | By default, orders open work only: a link stops blocking once either linked item itself is done, wave 1 can start now without a limit, `waiting_on_in_done_cards` lists open linked items sitting inside finished cards, and cycles count only loops of open links (plus ready cards and cards behind a cycle). With `include_done`, waves follow the whole chain, including finished work, as a historical order, and cycles count every loop. With a per-wave limit, `ready_in_wave` shows deferred cards |
+| `get_blockers` | `limit` | Blocked items (by blocked state or blocked flag field) with age, reason, and downstream impact; open external dependencies; open cards waiting on open links (with `in_done_card` when the open item sits inside a finished card) |
 | `get_attention` | `stale_days` (default 14), `rules`, `limit` | Hits for each attention rule, or `off` when the profile lacks the needed data |
-| `get_dependency_chain` | `id` (required), `limit` | Parent lineage, item-level links, rolled-up card, wave, and direct and transitive predecessors and successors |
+| `get_dependency_chain` | `id` (required), `limit` | Parent lineage, item-level links, rolled-up card, wave, `waiting_on` (open links still holding the card back), and direct and transitive predecessors and successors (with `link_open` on each upstream and downstream card) |
 | `get_sprint_review` | `sprint`, `limit` | Committed, done, done late, in progress, blocked, not started, and removed counts and points, per group, items, finished sprint velocity, and planned work versus recent average |
 | `get_sprint_burndown` | `sprint`, `days_mode` (`all`, `working`), `overlays` (`usual`, `scope`, `per_day`; image only) | Daily open points (ready, in progress, blocked or waiting) against the ideal line, non-working days, daily events, `usual` sprint band, `scope` changes, and `per_day` flow |
 | `get_cumulative_flow` | `sprint`, `days_mode` (`all`, `working`) | Daily points by state category (completed, resolved, in progress, not started), `total`, `work_in_progress`, non-working days, and work-in-progress trend |
@@ -126,7 +126,7 @@ Pace tools (`get_sprint_burndown` through `get_critical_path`) also accept:
 | `get_cycle_time` | `sprint`, `limit` | Finished items of the last 6 sprints with cycle time (activated to closed), 85th percentile and median (at least 5 finished items), `trend` against the prior 6 sprints, and `outliers` over 1.5x the 85th percentile |
 | `get_critical_path` | `sprint` | Longest open dependency chain in the sprint by points, item estimates (median cycle time or pace), days left, `verdict` (`on-track`, `at-risk`, `late`), and reason |
 | `search_items` | `query`, `type`, `state`, `open_only`, `limit` | Work items matching `query` in title or ID, filtered by type, state, or open status |
-| `get_item` | `id` (required) | Item fields, parent, children, dependency links, rolled-up card, wave, and readiness |
+| `get_item` | `id` (required) | Item fields, parent, children, dependency links, rolled-up card, wave, readiness, and `waiting_on` |
 | `export_table` | `query`, `status`, `ready_only`, `priority`, `bom` | The Table view as CSV text (RFC 4180, CRLF) instead of JSON; writes no file |
 
 ## Errors

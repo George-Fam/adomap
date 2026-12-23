@@ -18,7 +18,7 @@ import { withSpanColumns } from '../../domain/cardSpan';
 import type { MapColumn, MapModel } from '../../domain/mapModel';
 import { findConflicts, timeConflict, type Conflict, type TimeSpan } from '../../domain/roadmapConflicts';
 import { defaultTeamAxis, type TeamAxis } from '../../domain/teamAxis';
-import { childrenIndex, isDone } from '../../domain/workspace';
+import { childrenIndex, isDone, openEdges } from '../../domain/workspace';
 import type { ContentViewProps, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
 import { cardTimeSpan, columnTiming, computeCard, type RoadmapCard } from './model';
@@ -60,12 +60,11 @@ function timeConflicts(
   edges: ReadonlyArray<readonly [number, number]>,
   shown: ReadonlyMap<number, unknown>,
   span: (id: number) => TimeSpan | null,
-  isOpen: (id: number) => boolean,
 ): Conflict[] {
   const out: Conflict[] = [];
   for (const [pred, succ] of edges) {
     if (!shown.has(pred) || !shown.has(succ)) continue;
-    const kind = timeConflict(span(pred), span(succ), isOpen(pred));
+    const kind = timeConflict(span(pred), span(succ));
     if (kind) out.push({ pred, succ, kind });
   }
   return out;
@@ -100,23 +99,14 @@ function plan(ctx: ViewContext): Plan {
   const dataById = new Map<number, RoadmapCard>();
   for (const g of model.groups)
     for (const c of g.cells.flat()) dataById.set(c.id, computeCard(c, kids, cols, profile, asOf, placeOf));
-  const isOpen = (id: number): boolean => {
-    const it = ctx.byId.get(id);
-    return !!it && !isDone(it);
-  };
   // On the default team's axis, another team's sprint can share a column without overlapping in
   // time: the conflicts are judged by the sprints' dates, as between team lanes.
   const conflicts: Conflict[] = axis
-    ? timeConflicts(
-        model.edges,
-        dataById,
-        (id) => {
-          const it = ctx.byId.get(id);
-          return it ? cardTimeSpan(it, kids, axis.timeOf) : null;
-        },
-        isOpen,
-      )
-    : findConflicts(model.edges, new Map([...dataById].map(([id, d]) => [id, d.span])), isOpen);
+    ? timeConflicts(openEdges(model), dataById, (id) => {
+        const it = ctx.byId.get(id);
+        return it ? cardTimeSpan(it, kids, axis.timeOf) : null;
+      })
+    : findConflicts(openEdges(model), new Map([...dataById].map(([id, d]) => [id, d.span])));
   const groups = model.groups.map((g, gi) => {
     const rows = g.cells.flat().map((card) => ({ card, data: dataById.get(card.id) as RoadmapCard }));
     rows.sort((a, b) => (a.data.span?.first ?? n) - (b.data.span?.first ?? n));

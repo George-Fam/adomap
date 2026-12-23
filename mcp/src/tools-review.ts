@@ -26,14 +26,15 @@ import {
   schema,
   sprintOut,
 } from './args';
-import { brief, capped, ref } from './context';
+import { brief, capped, ref, waitingOn } from './context';
 
 export const getBlockers = defineTool({
   name: 'get_blockers',
   description:
-    'Blocked items (in a blocked state of the profile, or flagged by its blocked flag field) with age and how much open work they hold up downstream and ' +
-    'below; external dependencies with the cards waiting on them; and open cards waiting on open predecessors. ' +
-    REFRESH_NOTE,
+    'Blocked items (in a blocked state of the profile, or flagged by its blocked flag field) with age and how much ' +
+    'open work they hold up downstream and below; external dependencies with the cards waiting on them; and open ' +
+    'cards held back by open links. holds_up and waiting count open links only, and open_predecessors carries ' +
+    `in_done_card when the open item sits inside a finished card. ${REFRESH_NOTE}`,
   inputSchema: schema({ limit: limitProp('rows per list', 50) }),
   run(ctx, args) {
     const limit = args.limit ?? 50;
@@ -48,12 +49,7 @@ export const getBlockers = defineTool({
       .filter((c) => !isDone(c) && !ctx.ready.has(c.id))
       .map((c) => ({
         ...brief(c),
-        open_predecessors: (ctx.links.before.get(c.id) ?? [])
-          .filter((p) => {
-            const it = ctx.byId.get(p);
-            return it !== undefined && !isDone(it);
-          })
-          .map((p) => ref(ctx, p)),
+        open_predecessors: waitingOn(ctx, c.id),
       }));
     const b = capped(blocked, limit);
     const d = capped(deps.open, limit);

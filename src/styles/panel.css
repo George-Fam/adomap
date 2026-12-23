@@ -54,6 +54,11 @@
   vertical-align: middle;
   color: var(--s-completed);
 }
+.panel-links .panel-held {
+  display: block;
+  margin: 0 0 0 1.25rem;
+  color: var(--behind);
+}
 .panel-body .panel-muted {
   display: block;
   color: var(--muted);

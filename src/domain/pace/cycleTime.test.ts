@@ -47,6 +47,7 @@ function input(n: number, cells: WorkItem[][]): PaceInput {
     waves: null,
     cycles: [],
     edges: [],
+    openLinks: [],
   } as MapModel;
   return {
     model,
