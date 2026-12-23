@@ -68,9 +68,9 @@ const NOT_A_TEXT = /\.(rs|py|js|c|h|spdx)$/i;
 // These add to the licence, whichever one is chosen.
 const ALWAYS = /notice|copyright|third.?party|patents/i;
 
-function cargo(args) {
+function cargo(args, cwd = ROOT) {
   return execFileSync('cargo', args, {
-    cwd: ROOT,
+    cwd,
     encoding: 'utf8',
     maxBuffer: 1 << 28,
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -187,16 +187,17 @@ function licenceOf({ crate, version, expression, features }) {
   };
 }
 
-export function rustCrates({ programs, targets }) {
+// `dir`: the checkout to look in, when it is not ours. `ours`: its own crates, which are left out.
+export function rustCrates({ programs, targets, dir = ROOT, ours = OURS }) {
   const found = new Map();
   for (const { crate: program, args } of programs)
     for (const target of targets) {
       const tree = ['tree', '--locked', '-p', program, ...args, '--target', target, '-e', 'normal,no-proc-macro'];
-      for (const line of cargo([...tree, '--prefix', 'none', '--format', '{p}|{l}|{f}'])
+      for (const line of cargo([...tree, '--prefix', 'none', '--format', '{p}|{l}|{f}'], dir)
         .split('\n')
         .filter(Boolean)) {
         const [, crate, version, from, expression, features] = /^(\S+) v(\S+)(?: \((.*)\))?\|(.*)\|(\S*)/.exec(line);
-        if (OURS.has(crate) && from) continue;
+        if (ours.has(crate) && from) continue;
         const name = `${crate} ${version}`;
         if (from)
           throw new Error(`${name} comes from ${from}, not from crates.io: rustCrates.js cannot read its licence`);

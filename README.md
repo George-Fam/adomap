@@ -41,4 +41,4 @@ See [docs/setup.md](docs/setup.md) for sign-in options, token scopes, internal C
 - [adomap-cli](docs/cli.md) and [adomap-mcp](docs/mcp.md): JSON output and MCP tools for scripts and AI assistants.
 - [Diagnose mode](docs/diagnose.md): common server issues (Public URL mismatch, throttling) and metadata-only request traces.
 - [Architecture](docs/architecture.md): layers, data flow, and security boundaries.
-- [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), and [Licence](LICENSE) (GPL-3.0-or-later). Each package has the licences of the npm packages, Rust crates and fonts inside it in `THIRD_PARTY_LICENSES.txt`.
+- [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), and [Licence](LICENSE) (GPL-3.0-or-later). Each package has the licences of the npm packages, Rust crates and fonts inside it in `THIRD_PARTY_LICENSES.txt`. The app and the extension have those of Rust's standard library in `COPYRIGHT-library.html`.

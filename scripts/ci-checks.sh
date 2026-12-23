@@ -13,6 +13,8 @@ fi
 cargo machete
 # The licences of the Rust crates in every package, for all release targets (downloads the crates only they use).
 node scripts/licenses/checkCrates.js
+# The texts we keep for the plugin Tauri adds to the .deb and .rpm fit the Tauri CLI we have.
+node scripts/licenses/gstPlugin.js
 npm run typecheck
 npm run test:ui
 # The MCP package (mcp/, needs `npm ci --prefix mcp`): lint, typecheck, tests and the bundle.

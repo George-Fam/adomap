@@ -61,6 +61,7 @@ if [[ ! -x extension/node_modules/.bin/tfx ]]; then
   exit 1
 fi
 
+node scripts/licenses/rustLibrary.js dist-ext
 cp LICENSE extension/LICENSE # tfx reads content files from its root only
 out="${VSIX_OUT:-extension/out}"
 mkdir -p "$out"

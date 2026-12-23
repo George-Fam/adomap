@@ -11,6 +11,8 @@ target="${1:?usage: scripts/release/build-cli.sh <target-triple> [<rust targets>
 parts="${2:-}"
 out=src-tauri/binaries
 mkdir -p "$out"
+# Packed with the app (src-tauri/tauri.adomap-cli.conf.json) and in the portable zip.
+node scripts/licenses/rustLibrary.js "$out"
 
 build() {
   cargo build -p adomap-cli --release --locked --target "$1"
