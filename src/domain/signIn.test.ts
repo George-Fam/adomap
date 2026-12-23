@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { authDisabled, authHint, authKinds, authLabel, credentialsHint, detectPlatform, type Platform } from './signIn';
+import {
+  authDisabled,
+  authHint,
+  authKinds,
+  authLabel,
+  credentialsHint,
+  detectPlatform,
+  keyringText,
+  type Platform,
+} from './signIn';
 
 const SYSTEMS: Record<Platform, { platform: string; userAgent: string }> = {
   windows: { platform: 'Win32', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/130.0' },
@@ -47,5 +56,17 @@ describe('sign-in choices per system', () => {
 
   it('Services hosts never offer it as a working choice', () => {
     for (const p of ['windows', 'linux', 'other'] as const) expect(authDisabled('windows', p, true)).toBe(true);
+  });
+
+  it('the notices about the saved sign-in name only the store of the own system', () => {
+    const names: Record<Platform, RegExp> = { windows: /credential manager/i, linux: /keyring/i, other: /keychain/i };
+    const all: Platform[] = ['windows', 'linux', 'other'];
+    for (const platform of all) {
+      for (const text of Object.values(keyringText(platform)) as string[]) {
+        for (const p of all) expect(names[p].test(text), text).toBe(p === platform);
+        expect(text).not.toMatch(/macos|linux/i);
+        expect(/always allow/i.test(text), text).toBe(platform === 'other');
+      }
+    }
   });
 });

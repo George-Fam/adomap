@@ -12,6 +12,7 @@ use adomap_app::domain::work_item::{Dependency, StateCategory};
 use adomap_app::infra::auth::DefaultAuthFactory;
 use adomap_app::infra::azure_devops::AzureDevOpsSource;
 use adomap_app::infra::file_store::FileStore;
+use adomap_app::infra::secret_store::AskOnce;
 use adomap_app::services::app_service::AppService;
 use adomap_app::services::ports::{AuthFactory, Authenticator, AzureDevOpsClient, SecretStore};
 use adomap_mock::{MockServer, Options, SCENARIO};
@@ -1286,4 +1287,207 @@ async fn history_is_kept_with_the_project_cache() {
     let before = posts();
     app.history(request).await.unwrap();
     assert!(posts() > before);
+}
+
+#[derive(Clone, Default)]
+struct Keyring(std::sync::Arc<(MemSecrets, std::sync::atomic::AtomicUsize)>);
+
+impl Keyring {
+    fn reads(&self) -> usize {
+        self.0 .1.swap(0, std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl SecretStore for Keyring {
+    fn get(&self, key: &str) -> Result<Option<Secret>, AppError> {
+        self.0 .1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.0 .0.get(key)
+    }
+    fn set(&self, key: &str, token: &str) -> Result<(), AppError> {
+        // The macOS library reads the entry before it replaces it.
+        self.0 .1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.0 .0.set(key, token)
+    }
+    fn delete(&self, key: &str) -> Result<(), AppError> {
+        self.0 .0.delete(key)
+    }
+}
+
+type HeldApp = AppService<AzureDevOpsSource, DefaultAuthFactory, AskOnce<Keyring>, FileStore>;
+type OtherProcess = AppService<AzureDevOpsSource, DefaultAuthFactory, Keyring, FileStore>;
+
+async fn held_app(mock: &MockServer, dir: &std::path::Path) -> (HeldApp, OtherProcess, Keyring) {
+    let keyring = Keyring::default();
+    let files = || FileStore::new(dir.to_path_buf());
+    let cli = AppService::new(
+        AzureDevOpsSource,
+        DefaultAuthFactory,
+        keyring.clone(),
+        files(),
+    );
+    let first = Settings {
+        connection: settings(mock).connection,
+        ..Settings::default()
+    };
+    let mut form = with_project(first, s(&scenario()["project"]));
+    form.token = PAT.into();
+    cli.save_settings(form).unwrap();
+    let detected = cli.detect_profile().await.unwrap();
+    cli.save_profile(detected.profile, None, None).unwrap();
+    keyring.reads();
+    let secrets = AskOnce::new(keyring.clone());
+    let app = AppService::new(AzureDevOpsSource, DefaultAuthFactory, secrets, files())
+        .holding_sign_in(true);
+    (app, cli, keyring)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_saved_sign_in_is_read_once_until_it_changes() {
+    let server = mock(Options::default()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (app, cli, keyring) = held_app(&server, dir.path()).await;
+    assert!(app.load_state().has_token);
+    app.refresh().await.unwrap();
+    app.list_projects().await.unwrap();
+    app.refresh().await.unwrap();
+    assert!(app.load_state().has_token);
+    assert_eq!(keyring.reads(), 1);
+
+    let here = app.load_state().settings.unwrap();
+    let wrong = Secret::new("synthetic-pat-of-another-account");
+    cli.store_token(&here.connection, &wrong).unwrap();
+    let err = app.list_projects().await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Auth);
+    assert!(!err.message.contains(wrong.expose()) && !format!("{err:?}").contains(wrong.expose()));
+    cli.store_token(&here.connection, &Secret::new(PAT))
+        .unwrap();
+    keyring.reads();
+    assert!(app.load_state().has_token);
+    app.list_projects().await.unwrap();
+    assert_eq!(keyring.reads(), 1, "one read after a sign-in elsewhere");
+    cli.forget_token(&here.connection).unwrap();
+    assert!(!app.load_state().has_token);
+    assert_eq!(
+        app.list_projects().await.unwrap_err().code,
+        ErrorCode::NoToken
+    );
+
+    let save = |settings: &Settings, token: &str| {
+        let settings = settings.clone();
+        let token = token.into();
+        app.save_settings(SettingsForm { settings, token }).unwrap()
+    };
+    save(&here, wrong.expose());
+    assert_eq!(app.list_projects().await.unwrap_err().code, ErrorCode::Auth);
+    save(&here, PAT);
+    app.list_projects().await.unwrap();
+    keyring.reads();
+    save(&here, "");
+    app.list_projects().await.unwrap();
+    assert_eq!(keyring.reads(), 0, "the same connection keeps it");
+
+    let options = Options {
+        pat: Some("synthetic-pat-of-the-other-server".into()),
+        ..Options::default()
+    };
+    let elsewhere = MockServer::start(SCENARIO, options).await;
+    let mut there = here.clone();
+    there.connection.server_url = elsewhere.base_url.clone();
+    assert!(!save(&there, "").has_token);
+    assert_eq!(
+        app.list_projects().await.unwrap_err().code,
+        ErrorCode::NoToken
+    );
+    save(&there, "synthetic-pat-of-the-other-server");
+    app.list_projects().await.unwrap();
+    keyring.reads();
+    assert!(save(&here, "").has_token);
+    app.list_projects().await.unwrap();
+    assert!(keyring.reads() > 0, "read again for the first server");
+    let mut other_collection = here.clone();
+    other_collection.connection.collection = "Other".into();
+    assert!(!save(&other_collection, "").has_token);
+    save(&here, "");
+    keyring.reads();
+    let mut no_token = here.clone();
+    no_token.connection.auth = adomap_app::domain::settings::AuthKind::Windows;
+    no_token.connection.server_url = "https://tfs.example.com".into();
+    save(&no_token, "");
+    save(&here, "");
+    assert!(keyring.reads() > 0);
+    app.clear_token().unwrap();
+    assert_eq!(
+        app.list_projects().await.unwrap_err().code,
+        ErrorCode::NoToken
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_the_server_refuses_is_read_again_only_when_asked() {
+    let server = mock(Options::default()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (app, cli, keyring) = held_app(&server, dir.path()).await;
+    let connection = app.load_state().settings.unwrap().connection;
+    let key = connection.token_key();
+    cli.store_token(&connection, &Secret::new("synthetic-expired"))
+        .unwrap();
+    keyring.reads();
+    for _ in 0..3 {
+        let err = app.refresh().await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::Auth);
+        assert!(!format!("{err:?}").contains("synthetic-expired"));
+    }
+    assert!(app.load_state().has_token);
+    assert_eq!(keyring.reads(), 1, "no question by itself");
+    keyring.set(&key, PAT).unwrap();
+    keyring.reads();
+    app.refresh().await.unwrap_err();
+    assert_eq!(keyring.reads(), 0);
+    app.ask_again();
+    app.refresh().await.unwrap();
+    app.refresh().await.unwrap();
+    assert_eq!(keyring.reads(), 1);
+
+    cli.store_token(&connection, &Secret::new("synthetic-expired"))
+        .unwrap();
+    app.refresh().await.unwrap_err();
+    cli.store_token(&connection, &Secret::new(PAT)).unwrap();
+    keyring.reads();
+    app.refresh().await.unwrap();
+    assert_eq!(keyring.reads(), 1, "a new sign-in is read without asking");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_without_one_scope_is_not_refused() {
+    let options = Options::default();
+    *options.refuse_path.lock().unwrap() = Some("/teams".into());
+    let server = mock(options).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _, keyring) = held_app(&server, dir.path()).await;
+    for _ in 0..3 {
+        app.refresh().await.unwrap();
+        let project = app.load_state().settings.unwrap().active_project.unwrap();
+        let err = app.list_teams(&project).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::Auth);
+    }
+    assert_eq!(keyring.reads(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_passing_401_does_not_stop_the_automatic_refreshes() {
+    let options = Options::default();
+    let refuse = options.refuse_path.clone();
+    let server = mock(options).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _, keyring) = held_app(&server, dir.path()).await;
+    app.refresh().await.unwrap();
+    *refuse.lock().unwrap() = Some(String::new());
+    for _ in 0..3 {
+        assert_eq!(app.refresh().await.unwrap_err().code, ErrorCode::Auth);
+    }
+    *refuse.lock().unwrap() = None;
+    app.refresh().await.unwrap();
+    app.ask_again();
+    app.refresh().await.unwrap();
+    assert_eq!(keyring.reads(), 1);
 }

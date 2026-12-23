@@ -22,11 +22,12 @@ use crate::domain::settings::{
     is_provisional_id, is_valid_id, resolve_profile, AuthKind, Connection, ProfileSource,
     ProjectEntry, ProjectOverlay, Settings, Target,
 };
+use crate::services::held_sign_in::HeldSignIn;
 use crate::services::ports::{
     AuthExchange, AuthFactory, Authenticator, AzureDevOpsClient, BoxFuture, CacheStore,
     ProfileStore, SecretStore, SettingsStore,
 };
-use crate::services::{read_pat_token, unix_now};
+use crate::services::unix_now;
 
 pub struct AppService<S, A, K, F> {
     source: S,
@@ -45,6 +46,7 @@ pub struct AppService<S, A, K, F> {
     // Retains dropped history caches by scope so switching a project's team and back avoids refetching (#159).
     parked_history: Mutex<Vec<(String, HistoryCache)>>,
     warnings: Vec<String>,
+    held: Arc<HeldSignIn>,
 }
 
 const PARKED_SCOPES: usize = 4;
@@ -144,8 +146,8 @@ impl<S, A, K, F> AppService<S, A, K, F>
 where
     S: AzureDevOpsClient,
     A: AuthFactory,
-    K: SecretStore,
-    F: SettingsStore + ProfileStore + CacheStore,
+    K: SecretStore + Sync,
+    F: SettingsStore + ProfileStore + CacheStore + Sync,
 {
     pub fn new(source: S, auth: A, secrets: K, files: F) -> Self {
         let sign_in = AtomicU64::new(sign_in_marker(&files));
@@ -161,7 +163,25 @@ where
             field_lists: Mutex::new(HashMap::new()),
             parked_history: Mutex::new(Vec::new()),
             warnings: Vec::new(),
+            held: Arc::default(),
         }
+    }
+
+    // On for the macOS desktop app only.
+    pub fn holding_sign_in(mut self, on: bool) -> Self {
+        self.held = Arc::new(HeldSignIn::new(on));
+        self
+    }
+
+    // The person asked for a refresh or to try again, so a refused sign-in may be read from the
+    // keyring once more.
+    pub fn ask_again(&self) {
+        self.held.ask_again();
+    }
+
+    fn saved_secret(&self, key: &str) -> Result<Option<Secret>, AppError> {
+        self.held
+            .get(key, || self.current_sign_in(), || self.secrets.get(key))
     }
 
     pub fn with_warnings(mut self, warnings: Vec<String>) -> Self {
@@ -253,7 +273,7 @@ where
     }
 
     // Caller holds write_lock. Saving a new marker invalidates and deletes earlier cache files.
-    fn forget_account_data(&self) -> Result<(), AppError> {
+    fn forget_account_data(&self) -> Result<u64, AppError> {
         // Timestamp + PID avoids cross-process collisions while staying below 2^53 for JS readers.
         let unique = unix_now() * 1_000_000 + u64::from(std::process::id() % 1_000_000);
         let last = sign_in_marker(&self.files);
@@ -264,10 +284,11 @@ where
         let saved = CacheStore::save(&self.files, SIGN_IN_ID, &marker);
         self.current_sign_in();
         self.forget_memory();
-        saved
+        saved.map(|()| marker.sign_in)
     }
 
     fn forget_memory(&self) {
+        self.held.forget();
         forget_shared_reads();
         self.parked_history().clear();
         self.failed_lookups().clear();
@@ -296,11 +317,13 @@ where
         };
         self.forget_account_data()?;
         self.secrets.set(&key, token.expose())?;
-        self.forget_account_data()
+        let sign_in = self.forget_account_data()?;
+        self.held.hold_saved(&key, sign_in, token);
+        Ok(())
     }
 
     fn has_token(&self, settings: &Settings) -> bool {
-        let found = |key: &str| matches!(self.secrets.get(key), Ok(Some(_)));
+        let found = |key: &str| matches!(self.saved_secret(key), Ok(Some(_)));
         if settings.connection.auth == AuthKind::Entra {
             return found(&settings.connection.entra_token_key());
         }
@@ -324,14 +347,13 @@ where
 
     fn token(&self, settings: &Settings) -> Result<Option<Secret>, AppError> {
         let _guard = self.lock_writes();
-        let found = read_pat_token(&self.secrets, settings)?;
-        if let Some((token, false)) = found {
+        if let Some(token) = self.saved_secret(&settings.connection.token_key())? {
             return Ok(Some(token));
         }
         let Some(legacy) = settings.legacy_keyring_account.as_deref() else {
             return Ok(None);
         };
-        let token = found.map(|(t, _)| t);
+        let token = self.saved_secret(legacy)?;
         if let Some(t) = &token {
             self.secrets
                 .set(&settings.connection.token_key(), t.expose())?;
@@ -347,7 +369,7 @@ where
         &self,
         settings: &Settings,
         sign_in: u64,
-    ) -> Result<AuthHandle<'_, K>, AppError> {
+    ) -> Result<AuthHandle<'_, K, F>, AppError> {
         self.authenticator_with(settings, sign_in, false).await
     }
 
@@ -356,23 +378,63 @@ where
         settings: &Settings,
         sign_in: u64,
         code_sign_in: bool,
-    ) -> Result<AuthHandle<'_, K>, AppError> {
+    ) -> Result<AuthHandle<'_, K, F>, AppError> {
         let connection = &settings.connection;
         let token = match connection.auth {
-            AuthKind::Pat => Some(self.token(settings)?.ok_or_else(|| {
+            AuthKind::Pat => self.token(settings)?.ok_or_else(|| {
                 AppError::new(ErrorCode::NoToken, "No access token saved for this server.")
-            })?),
-            AuthKind::Windows => None,
+            })?,
+            AuthKind::Windows => {
+                return Ok(AuthHandle {
+                    auth: self.auth.authenticator(connection, None)?,
+                    sign_in,
+                    keep: None,
+                })
+            }
             AuthKind::Entra => {
                 return self
                     .entra_authenticator(settings, sign_in, code_sign_in)
                     .await
             }
         };
-        Ok(AuthHandle {
-            auth: self.auth.authenticator(connection, token)?,
+        if !self.held.is_on() {
+            return Ok(AuthHandle {
+                auth: self.auth.authenticator(connection, Some(token))?,
+                sign_in,
+                keep: None,
+            });
+        }
+        self.watched(connection, connection.token_key(), token, sign_in)
+    }
+
+    fn watched(
+        &self,
+        connection: &Connection,
+        key: String,
+        stored: Secret,
+        sign_in: u64,
+    ) -> Result<AuthHandle<'_, K, F>, AppError> {
+        let inner = self.auth.authenticator(connection, Some(stored.clone()))?;
+        let keep = Arc::new(Keep {
+            secrets: &self.secrets,
+            files: &self.files,
+            held: &self.held,
+            write_lock: &self.write_lock,
+            key,
             sign_in,
-            keep: None,
+            saved: Mutex::new(stored.clone()),
+            stored: stored.clone(),
+            asks: self.held.asks(),
+            refused: AtomicBool::new(false),
+        });
+        Ok(AuthHandle {
+            auth: Box::new(Watched {
+                inner,
+                keep: keep.clone(),
+                used: Mutex::new(stored),
+            }),
+            sign_in,
+            keep: Some(keep),
         })
     }
 
@@ -381,10 +443,10 @@ where
         settings: &Settings,
         mut sign_in: u64,
         code_sign_in: bool,
-    ) -> Result<AuthHandle<'_, K>, AppError> {
+    ) -> Result<AuthHandle<'_, K, F>, AppError> {
         let connection = &settings.connection;
         let key = connection.entra_token_key();
-        let stored = self.secrets.get(&key)?;
+        let stored = self.saved_secret(&key)?;
         let refresh_token = match stored {
             Some(token) => token,
             None => {
@@ -395,32 +457,34 @@ where
                 token
             }
         };
-        let refused = Arc::new(AtomicBool::new(false));
-        let inner = self
-            .auth
-            .authenticator(connection, Some(refresh_token.clone()))?;
-        let handle = AuthHandle {
-            auth: Box::new(Watched {
-                inner,
-                refused: refused.clone(),
-            }),
-            sign_in,
-            keep: Some(Keep {
-                secrets: &self.secrets,
-                write_lock: &self.write_lock,
-                key,
-                stored: refresh_token,
-                refused,
-            }),
-        };
+        let handle = self.watched(connection, key, refresh_token, sign_in)?;
         // On an error, the handle is dropped here: a refused refresh token is deleted.
         handle.renew(None).await?;
         Ok(handle)
     }
 
     pub fn load_state(&self) -> AppSnapshot {
-        let settings = SettingsStore::load(&self.files);
-        let has_token = settings.as_ref().is_some_and(|s| self.has_token(s));
+        let mut settings = SettingsStore::load(&self.files);
+        // The read can last minutes, during which adomap-cli can change the connection.
+        // The loop holds the answer for the settings it shows, and the cache is loaded only
+        // after it, so no data of another connection or account can show.
+        let has_token = loop {
+            let found = settings.as_ref().is_some_and(|s| self.has_token(s));
+            let read_for = settings.map(|s| s.connection);
+            settings = SettingsStore::load(&self.files);
+            if settings.as_ref().map(|s| &s.connection) == read_for.as_ref() {
+                break found;
+            }
+        };
+        self.snapshot(settings, has_token)
+    }
+
+    // Same state without a keyring read, so has_token is always false in it.
+    pub fn peek_state(&self) -> AppSnapshot {
+        self.snapshot(SettingsStore::load(&self.files), false)
+    }
+
+    fn snapshot(&self, settings: Option<Settings>, has_token: bool) -> AppSnapshot {
         let profiles = ProfileStore::list(&self.files);
         let active = settings.as_ref().and_then(|s| s.active().map(|p| (s, p)));
         let resolved = active.and_then(|(s, p)| resolve(s, p, &profiles));
@@ -461,7 +525,7 @@ where
     async fn learn_active(
         &self,
         settings: Settings,
-        auth: &AuthHandle<'_, K>,
+        auth: &AuthHandle<'_, K, F>,
         explicit: bool,
     ) -> Settings {
         let Some(project) = settings.active() else {
@@ -592,7 +656,9 @@ where
         let data = self
             .source
             .fetch_all(&target, &profile, &project.overlay, auth.as_ref())
-            .await?;
+            .await;
+        auth.main_answer(settings.connection.auth, &data);
+        let data = data?;
         let fetched_at = unix_now();
         let _guard = self.same_sign_in(auth.sign_in)?;
         // Past snapshots stay valid across refreshes of the same target, and come back with
@@ -631,7 +697,7 @@ where
         project: &ProjectEntry,
         target: &Target,
         profile: Profile,
-        auth: &AuthHandle<'_, K>,
+        auth: &AuthHandle<'_, K, F>,
     ) -> (Profile, Option<String>) {
         let presets = adomap_core::presets::builtin();
         if profile.id.is_empty() || !needs_new_fields(&profile, &presets) {
@@ -686,7 +752,9 @@ where
         same_connection(&made_for, &settings)?;
         let target = settings.target(active(&settings)?);
         let presets = adomap_core::presets::builtin();
-        self.source.detect(&target, auth.as_ref(), &presets).await
+        let detected = self.source.detect(&target, auth.as_ref(), &presets).await;
+        auth.main_answer(settings.connection.auth, &detected);
+        detected
     }
 
     pub fn save_profile(
@@ -830,6 +898,12 @@ where
             if signing_in {
                 self.forget_account_data()?;
             }
+            // Saving the settings is an action of the person; another server, collection or sign-in
+            // method must not leave the old copy in memory.
+            self.held.ask_again();
+            if old.as_ref().map(|o| &o.connection) != Some(&settings.connection) {
+                self.held.forget();
+            }
             if !token.is_empty() {
                 self.secrets.set(&settings.connection.token_key(), token)?;
                 if let Some(legacy) = &settings.legacy_keyring_account {
@@ -884,7 +958,11 @@ where
                 }
             }
             if signing_in {
-                self.forget_account_data()?;
+                let sign_in = self.forget_account_data()?;
+                if !token.is_empty() && settings.connection.auth == AuthKind::Pat {
+                    let key = settings.connection.token_key();
+                    self.held.hold_saved(&key, sign_in, &Secret::new(token));
+                }
             }
         }
         Ok(self.load_state())
@@ -935,9 +1013,11 @@ where
             }
             Ok(found)
         };
+        // The marker changes before the deletion too, so another process that saves a renewed
+        // token right after it notices the logout. An error here must not stop the deletion.
+        let _ = self.forget_account_data();
         let deleted = delete();
-        // Delete the token first so a cache error cannot leave it behind, and still clear cached
-        // data if deletion fails; propagate either error.
+        // Still clear cached data if deletion fails; propagate either error.
         self.forget_account_data()?;
         deleted
     }
@@ -1064,46 +1144,136 @@ where
     }
 }
 
-struct AuthHandle<'s, K: SecretStore> {
-    auth: Box<dyn Authenticator>,
+struct AuthHandle<'s, K: SecretStore, F: CacheStore> {
+    auth: Box<dyn Authenticator + 's>,
     sign_in: u64,
-    keep: Option<Keep<'s, K>>,
+    keep: Option<Arc<Keep<'s, K, F>>>,
 }
 
-struct Keep<'s, K> {
+struct Keep<'s, K, F> {
     secrets: &'s K,
+    files: &'s F,
+    held: &'s HeldSignIn,
     write_lock: &'s Mutex<()>,
     key: String,
+    sign_in: u64,
     stored: Secret,
-    refused: Arc<AtomicBool>,
+    // The token this request last knew to be in the keyring: `stored` until a renewal is saved.
+    saved: Mutex<Secret>,
+    asks: u64,
+    refused: AtomicBool,
 }
 
-impl<K: SecretStore> std::ops::Deref for AuthHandle<'_, K> {
-    type Target = Box<dyn Authenticator>;
+impl<K: SecretStore, F: CacheStore> Keep<'_, K, F> {
+    fn last_saved(&self) -> Secret {
+        lock_unpoisoned(&self.saved).clone()
+    }
+
+    // Markers only grow, and an unreadable one counts as 0, so a failed read is not a change.
+    fn signed_in_elsewhere(&self) -> bool {
+        sign_in_marker(self.files) > self.sign_in
+    }
+
+    fn entry_is(&self, token: &Secret) -> bool {
+        matches!(self.secrets.get(&self.key), Ok(Some(current)) if current == *token)
+    }
+
+    // Not for macOS, where each save can ask the person. Errors are dropped: the request goes on
+    // with the renewed token, and the save is tried again at the next renewal and at its end.
+    fn save_renewed(&self, token: &Secret) {
+        let _guard = lock_unpoisoned(self.write_lock);
+        // Only over the last token known to be saved: a login or logout since then wins.
+        if !self.entry_is(&self.last_saved())
+            || self.signed_in_elsewhere()
+            || self.secrets.set(&self.key, token.expose()).is_err()
+        {
+            return;
+        }
+        // adomap-cli does not share write_lock, so its login or logout can fall between the
+        // comparison and the save. Signing in again is better than an account that comes back.
+        if self.signed_in_elsewhere() && self.entry_is(token) {
+            let _ = self.secrets.delete(&self.key);
+        }
+        *lock_unpoisoned(&self.saved) = token.clone();
+    }
+}
+
+impl<'s, K: SecretStore, F: CacheStore> std::ops::Deref for AuthHandle<'s, K, F> {
+    type Target = Box<dyn Authenticator + 's>;
 
     fn deref(&self) -> &Self::Target {
         &self.auth
     }
 }
 
-impl<K: SecretStore> Drop for AuthHandle<'_, K> {
+impl<K: SecretStore, F: CacheStore> AuthHandle<'_, K, F> {
+    // Only a full refresh or process detection judges a personal access token: a missing scope
+    // can cause a 401 on one request while the token still works for others.
+    fn main_answer<T>(&self, auth: AuthKind, result: &Result<T, AppError>) {
+        let Some(keep) = self.keep.as_ref().filter(|_| auth == AuthKind::Pat) else {
+            return;
+        };
+        match result {
+            Ok(_) => keep.held.accepted(&keep.stored),
+            Err(e) if e.code == ErrorCode::Auth => {
+                keep.held.refuse(&keep.stored, keep.asks);
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+impl<K: SecretStore, F: CacheStore> Drop for AuthHandle<'_, K, F> {
     fn drop(&mut self) {
         let Some(keep) = &self.keep else {
             return;
         };
-        let _guard = lock_unpoisoned(keep.write_lock);
-        // Only while the entry is still the one this use case started with: a Forget token or
-        // a new sign-in since then wins.
-        if !matches!(keep.secrets.get(&keep.key), Ok(Some(current)) if current == keep.stored) {
+        let refused = keep.refused.load(Ordering::SeqCst);
+        let rotated = self.auth.new_refresh_token();
+        let last_saved = keep.last_saved();
+        let rotated = rotated.filter(|token| !refused && *token != last_saved);
+        // No change to save, so no keyring read, which could ask a question.
+        if !refused && rotated.is_none() {
             return;
         }
+        if let Some(token) = rotated.as_ref().filter(|_| !keep.held.is_on()) {
+            return keep.save_renewed(token);
+        }
+        let _guard = lock_unpoisoned(keep.write_lock);
+        // On macOS, keep renewed tokens in memory first to avoid asking at each renewal.
+        let used = rotated.as_ref().unwrap_or(&keep.stored);
+        let go_on = match &rotated {
+            Some(token) => keep.held.save_due(token),
+            None => keep.held.refuse(used, keep.asks),
+        };
+        if keep.held.is_on() && !go_on {
+            return;
+        }
+        let saved = keep.held.saved_for(used);
+        let saved = saved.unwrap_or(last_saved);
+        // Only while the entry is still the one this use case started with: a Forget token or
+        // a new sign-in since then wins.
+        // The comparison reads the keyring itself, never the copy in memory: the copy could hide
+        // that another program replaced the entry.
+        let current = keep.secrets.get(&keep.key);
+        let unchanged = matches!(&current, Ok(Some(current)) if *current == saved);
         // Errors are dropped: the stored refresh token stays, which is still usable or
         // refused at the next attempt.
-        if keep.refused.load(Ordering::SeqCst) {
-            let _ = keep.secrets.delete(&keep.key);
-        } else if let Some(rotated) = self.auth.new_refresh_token() {
-            if rotated != keep.stored {
-                let _ = keep.secrets.set(&keep.key, rotated.expose());
+        match rotated {
+            Some(token) if unchanged => {
+                let done = keep.secrets.set(&keep.key, token.expose()).is_ok();
+                keep.held.save_tried(&saved, &token, done);
+            }
+            // The entry was replaced by another program, so the copy is out of date.
+            Some(token) if current.is_ok() => keep.held.forget_token(&token),
+            Some(token) => keep.held.save_tried(&saved, &token, false),
+            None => {
+                // The keychain dialog can stay open for minutes; another request may have renewed
+                // the token meanwhile, so check again before deleting a working sign-in.
+                let in_use = !keep.held.is_on() || keep.held.saved_for(&keep.stored).is_some();
+                if unchanged && in_use && keep.secrets.delete(&keep.key).is_ok() {
+                    keep.held.forget_token(&keep.stored);
+                }
             }
         }
     }
@@ -1125,21 +1295,42 @@ fn changed_during_request() -> AppError {
     )
 }
 
-struct Watched {
+struct Watched<'s, K, F> {
     inner: Box<dyn Authenticator>,
-    refused: Arc<AtomicBool>,
+    keep: Arc<Keep<'s, K, F>>,
+    used: Mutex<Secret>,
 }
 
-impl Authenticator for Watched {
+impl<K: SecretStore + Sync, F: CacheStore + Sync> Authenticator for Watched<'_, K, F> {
     fn begin(&self, host: &str) -> Result<Box<dyn AuthExchange>, AppError> {
         self.inner.begin(host)
     }
 
     fn renew<'a>(&'a self, rejected: Option<&'a Secret>) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async move {
+            let before = lock_unpoisoned(&self.used).clone();
             let result = self.inner.renew(rejected).await;
+            let mut used = lock_unpoisoned(&self.used);
             if matches!(&result, Err(e) if e.code == ErrorCode::NoToken) {
-                self.refused.store(true, Ordering::SeqCst);
+                // Parallel calls of one request renew separately: a refusal of the token before
+                // the last renewal says nothing about the renewed one.
+                if self.keep.held.is_on() || *used == before {
+                    self.keep.refused.store(true, Ordering::SeqCst);
+                }
+                return result;
+            }
+            if let Some(token) = self.inner.new_refresh_token() {
+                // Share or save the renewed token at once so a late refusal of the old token
+                // cannot delete a working sign-in.
+                if self.keep.held.is_on() {
+                    self.keep.held.renewed(&used, &token);
+                } else if *used != token {
+                    // Only a new token clears a refusal: `Ok(true)` can also mean that another
+                    // call had already replaced the access token.
+                    self.keep.refused.store(false, Ordering::SeqCst);
+                    self.keep.save_renewed(&token);
+                }
+                *used = token;
             }
             result
         })
@@ -1156,8 +1347,8 @@ impl Authenticator for Watched {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
     use std::collections::{BTreeMap, HashMap};
+    use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
     use super::*;
     use crate::domain::profile::{ProfileOrigin, PROFILE_FORMAT};
@@ -1323,26 +1514,55 @@ mod tests {
         p.process_template_id = String::new();
         p
     }
+    // A `RefCell` that is `Sync`, as the stores must be.
+    #[derive(Default)]
+    struct Shared<T>(RwLock<T>);
+    impl<T> Shared<T> {
+        fn borrow(&self) -> RwLockReadGuard<'_, T> {
+            self.0.read().unwrap()
+        }
+        fn borrow_mut(&self) -> RwLockWriteGuard<'_, T> {
+            self.0.write().unwrap()
+        }
+        fn set(&self, value: T) {
+            *self.borrow_mut() = value;
+        }
+    }
+    impl<T: Copy> Shared<T> {
+        fn get(&self) -> T {
+            *self.borrow()
+        }
+    }
     #[derive(Default)]
     struct Mem {
-        secrets: RefCell<HashMap<String, String>>,
-        settings: RefCell<Option<Settings>>,
-        profiles: RefCell<BTreeMap<String, Profile>>,
-        cache: RefCell<HashMap<String, Cache>>,
-        marks: RefCell<HashMap<String, Marks>>,
+        secrets: Shared<HashMap<String, String>>,
+        settings: Shared<Option<Settings>>,
+        profiles: Shared<BTreeMap<String, Profile>>,
+        cache: Shared<HashMap<String, Cache>>,
+        marks: Shared<HashMap<String, Marks>>,
         meanwhile: Meanwhile,
-        keyring_down: std::cell::Cell<bool>,
-        cache_stuck: std::cell::Cell<bool>,
+        keyring_down: Shared<bool>,
+        keyring_locked: Shared<bool>,
+        reads: Shared<usize>,
+        writes: Shared<usize>,
+        cache_stuck: Shared<bool>,
     }
     struct Fake<'a>(&'a Mem);
     impl SecretStore for Fake<'_> {
         fn get(&self, s: &str) -> Result<Option<Secret>, AppError> {
+            self.0.reads.set(self.0.reads.get() + 1);
+            if self.0.keyring_locked.get() {
+                return Err(AppError::new(ErrorCode::Keyring, "locked"));
+            }
             Ok(self.0.secrets.borrow().get(s).map(Secret::new))
         }
         fn set(&self, s: &str, t: &str) -> Result<(), AppError> {
+            // The macOS library reads the entry before it replaces it.
+            self.0.reads.set(self.0.reads.get() + 1);
             if self.0.keyring_down.get() {
                 return Err(AppError::new(ErrorCode::Storage, "keyring"));
             }
+            self.0.writes.set(self.0.writes.get() + 1);
             self.0.secrets.borrow_mut().insert(s.into(), t.into());
             Ok(())
         }
@@ -1529,6 +1749,38 @@ mod tests {
             assert_eq!(app.source.lookups.load(Ordering::SeqCst), 1);
             assert!(app.load_state().data.is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn a_connection_changed_while_the_keyring_asks_shows_nothing_of_the_old_one() {
+        struct ChangesMeanwhile<'a>(&'a Mem, Mutex<Option<Settings>>);
+        impl SecretStore for ChangesMeanwhile<'_> {
+            fn get(&self, key: &str) -> Result<Option<Secret>, AppError> {
+                if let Some(other) = self.1.lock().unwrap().take() {
+                    *self.0.settings.borrow_mut() = Some(other);
+                }
+                Fake(self.0).get(key)
+            }
+            fn set(&self, _: &str, _: &str) -> Result<(), AppError> {
+                unreachable!()
+            }
+            fn delete(&self, _: &str) -> Result<(), AppError> {
+                unreachable!()
+            }
+        }
+        let mem = Mem::default();
+        let first = app(&mem);
+        first.save_settings(form("secret")).unwrap();
+        first.save_profile(profile(), None, None).unwrap();
+        first.refresh().await.unwrap();
+        assert!(first.load_state().data.is_some());
+        let mut other = mem.settings.borrow().clone().unwrap();
+        other.connection.collection = "Other".into();
+        let secrets = ChangesMeanwhile(&mem, Mutex::new(Some(other.clone())));
+        let app = AppService::new(FakeSource::default(), FakeAuth, secrets, Fake(&mem));
+        let snap = app.load_state();
+        assert_eq!(snap.settings.unwrap().connection, other.connection);
+        assert!(!snap.has_token && snap.data.is_none());
     }
 
     #[tokio::test]
@@ -2440,22 +2692,46 @@ mod tests {
         assert!(mem.secrets.borrow().is_empty());
     }
 
+    #[derive(Clone, Copy)]
+    enum Answer {
+        Renewed,
+        Refused,
+        // The access token was already replaced, so Microsoft is not asked.
+        AlreadyReplaced,
+    }
+    // For parallel calls: how many turns each answer takes.
+    type Script = Arc<Mutex<std::collections::VecDeque<(usize, Answer)>>>;
     struct Rotating {
         renewals: Arc<std::sync::atomic::AtomicUsize>,
         refuse: Arc<AtomicBool>,
+        script: Script,
     }
     impl Authenticator for Rotating {
         fn begin(&self, _: &str) -> Result<Box<dyn AuthExchange>, AppError> {
             unreachable!()
         }
         fn renew<'a>(&'a self, _: Option<&'a Secret>) -> BoxFuture<'a, Result<bool, AppError>> {
-            let result = if self.refuse.load(Ordering::SeqCst) {
-                Err(AppError::new(ErrorCode::NoToken, "Sign in again."))
+            let next = self.script.lock().unwrap().pop_front();
+            let (turns, answer) = next.unwrap_or(if self.refuse.load(Ordering::SeqCst) {
+                (0, Answer::Refused)
             } else {
-                self.renewals.fetch_add(1, Ordering::SeqCst);
+                (0, Answer::Renewed)
+            });
+            Box::pin(async move {
+                for _ in 0..turns {
+                    tokio::task::yield_now().await;
+                }
+                match answer {
+                    Answer::Refused => {
+                        return Err(AppError::new(ErrorCode::NoToken, "Sign in again."));
+                    }
+                    Answer::Renewed => {
+                        self.renewals.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Answer::AlreadyReplaced => {}
+                }
                 Ok(true)
-            };
-            Box::pin(async move { result })
+            })
         }
         fn new_refresh_token(&self) -> Option<Secret> {
             let n = self.renewals.load(Ordering::SeqCst);
@@ -2466,6 +2742,7 @@ mod tests {
     struct RotatingFactory {
         renewals: Arc<std::sync::atomic::AtomicUsize>,
         refuse: Arc<AtomicBool>,
+        script: Script,
         signed_out: Mutex<usize>,
     }
     impl AuthFactory for RotatingFactory {
@@ -2478,6 +2755,7 @@ mod tests {
             Ok(Box::new(Rotating {
                 renewals: self.renewals.clone(),
                 refuse: self.refuse.clone(),
+                script: self.script.clone(),
             }))
         }
         fn sign_out(&self, _: &Connection) {
@@ -2504,13 +2782,19 @@ mod tests {
         mem.secrets
             .borrow_mut()
             .insert(key.clone(), "synthetic-refresh-0".into());
-        let handle = app.authenticator(&settings, 0).await.unwrap();
+        let handle = app
+            .authenticator(&settings, app.current_sign_in())
+            .await
+            .unwrap();
         let refused = Secret::new("Bearer synthetic-access-old");
         handle.renew(Some(&refused)).await.unwrap();
         handle.renew(None).await.unwrap();
         drop(handle);
         assert_eq!(stored(&mem).as_deref(), Some("synthetic-refresh-r3"));
-        let handle = app.authenticator(&settings, 0).await.unwrap();
+        let handle = app
+            .authenticator(&settings, app.current_sign_in())
+            .await
+            .unwrap();
         app.auth.refuse.store(true, Ordering::SeqCst);
         let err = handle.renew(Some(&refused)).await.unwrap_err();
         assert_eq!(err.code, ErrorCode::NoToken);
@@ -2520,11 +2804,365 @@ mod tests {
         mem.secrets
             .borrow_mut()
             .insert(key.clone(), "synthetic-refresh-0".into());
-        let handle = app.authenticator(&settings, 0).await.unwrap();
+        let handle = app
+            .authenticator(&settings, app.current_sign_in())
+            .await
+            .unwrap();
         app.clear_token().unwrap();
         handle.renew(None).await.unwrap();
         drop(handle);
         assert_eq!(stored(&mem), None);
         assert_eq!(*app.auth.signed_out.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_held_entra_sign_in_follows_the_rotation_and_never_decides_over_the_saved_one() {
+        let mem = Mem::default();
+        let app: AppService<FakeSource, RotatingFactory, Fake<'_>, Fake<'_>> = AppService::new(
+            FakeSource::default(),
+            RotatingFactory::default(),
+            Fake(&mem),
+            Fake(&mem),
+        )
+        .holding_sign_in(true);
+        let mut entra = form_for("example-org", "Demo", "");
+        entra.settings.connection.server_url = "https://dev.azure.com".into();
+        entra.settings.connection.auth = AuthKind::Entra;
+        app.save_settings(entra).unwrap();
+        let settings = app.settings().unwrap();
+        let key = settings.connection.entra_token_key();
+        let stored = || mem.secrets.borrow().get(&key).cloned();
+        let save = |token: &str| mem.secrets.borrow_mut().insert(key.clone(), token.into());
+        let held = || {
+            app.saved_secret(&key)
+                .map(|t| t.unwrap().expose().to_string())
+        };
+        save("synthetic-refresh-0");
+        mem.reads.set(0);
+        assert!(app.load_state().has_token);
+        for _ in 0..3 {
+            app.list_projects().await.unwrap();
+        }
+        assert_eq!(mem.reads.get(), 1);
+        assert_eq!(stored().as_deref(), Some("synthetic-refresh-0"));
+        assert_eq!(held().unwrap(), "synthetic-refresh-r1");
+
+        app.held.hold_saved(
+            &key,
+            app.current_sign_in(),
+            &Secret::new("synthetic-refresh-0"),
+        );
+        app.held.age(5 * 60 * 60);
+        app.list_projects().await.unwrap();
+        assert_eq!(mem.reads.get(), 3, "one to compare, one inside the save");
+        assert_eq!(stored().as_deref(), Some("synthetic-refresh-r1"));
+
+        app.held.hold_saved(
+            &key,
+            app.current_sign_in(),
+            &Secret::new("synthetic-refresh-0"),
+        );
+        app.held.age(5 * 60 * 60);
+        save("synthetic-refresh-elsewhere");
+        app.list_projects().await.unwrap();
+        assert_eq!(stored().as_deref(), Some("synthetic-refresh-elsewhere"));
+        assert_eq!(held().unwrap(), "synthetic-refresh-elsewhere");
+
+        save("synthetic-refresh-newer");
+        app.auth.refuse.store(true, Ordering::SeqCst);
+        app.list_projects().await.unwrap_err();
+        assert_eq!(stored().as_deref(), Some("synthetic-refresh-newer"));
+        mem.reads.set(0);
+        for _ in 0..3 {
+            app.list_projects().await.unwrap_err();
+        }
+        assert_eq!(mem.reads.get(), 0, "tried again without the keyring");
+        app.auth.refuse.store(false, Ordering::SeqCst);
+        app.ask_again();
+        app.list_projects().await.unwrap();
+
+        for renewed_first in [true, false] {
+            let first = Secret::new("synthetic-refresh-0");
+            save(first.expose());
+            let sign_in = app.current_sign_in();
+            app.held.hold_saved(&key, sign_in, &first);
+            app.auth.refuse.store(false, Ordering::SeqCst);
+            let start = || app.watched(&settings.connection, key.clone(), first.clone(), sign_in);
+            let (a, b) = (start().unwrap(), start().unwrap());
+            if renewed_first {
+                a.renew(None).await.unwrap();
+            }
+            app.auth.refuse.store(true, Ordering::SeqCst);
+            b.renew(None).await.unwrap_err();
+            drop(b);
+            drop(a);
+            assert_eq!(stored().is_some(), renewed_first);
+            if renewed_first {
+                assert_eq!(held().unwrap(), "synthetic-refresh-r1");
+            }
+        }
+    }
+
+    type EntraApp<'a, K> = AppService<FakeSource, RotatingFactory, K, Fake<'a>>;
+
+    fn entra_app<K: SecretStore + Sync>(mem: &Mem, secrets: K) -> (EntraApp<'_, K>, Connection) {
+        let auth = RotatingFactory::default();
+        let app = AppService::new(FakeSource::default(), auth, secrets, Fake(mem));
+        let mut entra = form_for("example-org", "Demo", "");
+        entra.settings.connection.server_url = "https://dev.azure.com".into();
+        entra.settings.connection.auth = AuthKind::Entra;
+        let connection = entra.settings.connection.clone();
+        app.save_settings(entra).unwrap();
+        mem.secrets
+            .borrow_mut()
+            .insert(connection.entra_token_key(), "synthetic-refresh-0".into());
+        mem.writes.set(0);
+        mem.reads.set(0);
+        (app, connection)
+    }
+
+    fn entra_request<'a, K: SecretStore + Sync>(
+        app: &'a EntraApp<'_, K>,
+        connection: &Connection,
+    ) -> AuthHandle<'a, K, impl CacheStore + 'a> {
+        let first = Secret::new("synthetic-refresh-0");
+        let key = connection.entra_token_key();
+        app.watched(connection, key, first, app.current_sign_in())
+            .unwrap()
+    }
+
+    fn entra_saved(mem: &Mem) -> Option<String> {
+        mem.secrets.borrow().values().next().cloned()
+    }
+
+    #[tokio::test]
+    async fn a_renewed_entra_token_is_saved_before_another_request_is_refused() {
+        for (refused_first, refused_ends_first) in
+            [(false, true), (false, false), (true, false), (true, true)]
+        {
+            let mem = Mem::default();
+            let (app, connection) = entra_app(&mem, Fake(&mem));
+            let a = entra_request(&app, &connection);
+            let b = entra_request(&app, &connection);
+            let refuse = |on| app.auth.refuse.store(on, Ordering::SeqCst);
+            if refused_first {
+                refuse(true);
+                b.renew(None).await.unwrap_err();
+                refuse(false);
+                if refused_ends_first {
+                    drop(b);
+                    a.renew(None).await.unwrap();
+                    drop(a);
+                    assert_eq!(entra_saved(&mem), None, "it was still the refused token");
+                    continue;
+                }
+                a.renew(None).await.unwrap();
+            } else {
+                a.renew(None).await.unwrap();
+                refuse(true);
+                b.renew(None).await.unwrap_err();
+            }
+            let renewed = Some("synthetic-refresh-r1");
+            assert_eq!(entra_saved(&mem).as_deref(), renewed, "saved at once");
+            if refused_ends_first {
+                drop(b);
+                drop(a);
+            } else {
+                drop(a);
+                drop(b);
+            }
+            assert_eq!(entra_saved(&mem).as_deref(), renewed);
+            assert_eq!(mem.writes.get(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_in_a_parallel_call_of_one_request_keeps_the_renewed_token() {
+        for (refused_after, renewed_after) in [(2, 1), (1, 2)] {
+            for refused_again in [false, true] {
+                let mem = Mem::default();
+                let (app, connection) = entra_app(&mem, Fake(&mem));
+                let a = entra_request(&app, &connection);
+                let answers = [
+                    (refused_after, Answer::Refused),
+                    (renewed_after, Answer::Renewed),
+                ];
+                app.auth.script.lock().unwrap().extend(answers);
+                let (refused, renewed) = tokio::join!(a.renew(None), a.renew(None));
+                assert!(refused.is_err() && renewed.is_ok());
+                if refused_again {
+                    app.auth.refuse.store(true, Ordering::SeqCst);
+                    a.renew(None).await.unwrap_err();
+                }
+                drop(a);
+                let expected = (!refused_again).then_some("synthetic-refresh-r1");
+                assert_eq!(entra_saved(&mem).as_deref(), expected);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_late_call_that_renews_nothing_does_not_clear_a_refusal() {
+        let mem = Mem::default();
+        let (app, connection) = entra_app(&mem, Fake(&mem));
+        let a = entra_request(&app, &connection);
+        a.renew(None).await.unwrap();
+        a.renew(None).await.unwrap();
+        assert_eq!(entra_saved(&mem).as_deref(), Some("synthetic-refresh-r2"));
+        let answers = [(0, Answer::Refused), (0, Answer::AlreadyReplaced)];
+        app.auth.script.lock().unwrap().extend(answers);
+        a.renew(None).await.unwrap_err();
+        assert!(a.renew(None).await.unwrap());
+        drop(a);
+        assert_eq!(entra_saved(&mem), None);
+    }
+
+    #[tokio::test]
+    async fn a_refused_renewed_token_is_deleted_and_macos_saves_nothing_at_a_renewal() {
+        let mem = Mem::default();
+        let (app, connection) = entra_app(&mem, Fake(&mem));
+        let a = entra_request(&app, &connection);
+        a.renew(None).await.unwrap();
+        app.auth.refuse.store(true, Ordering::SeqCst);
+        a.renew(None).await.unwrap_err();
+        drop(a);
+        assert_eq!(entra_saved(&mem), None);
+
+        let mem = Mem::default();
+        let (app, connection) = entra_app(&mem, Fake(&mem));
+        let app = app.holding_sign_in(true);
+        let a = entra_request(&app, &connection);
+        a.renew(None).await.unwrap();
+        drop(a);
+        assert_eq!((mem.reads.get(), mem.writes.get()), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_login_or_logout_during_the_request_wins_over_the_renewed_token() {
+        for elsewhere in [false, true] {
+            for login in [false, true] {
+                let mem = Mem::default();
+                let (app, connection) = entra_app(&mem, Fake(&mem));
+                let cli = AppService::new(
+                    FakeSource::default(),
+                    RotatingFactory::default(),
+                    Fake(&mem),
+                    Fake(&mem),
+                );
+                let by = if elsewhere { &cli } else { &app };
+                let a = entra_request(&app, &connection);
+                if login {
+                    let other = Secret::new("synthetic-refresh-other");
+                    by.store_token(&connection, &other).unwrap();
+                } else {
+                    by.forget_token(&connection).unwrap();
+                }
+                a.renew(None).await.unwrap();
+                drop(a);
+                let expected = login.then_some("synthetic-refresh-other");
+                assert_eq!(entra_saved(&mem).as_deref(), expected);
+            }
+        }
+    }
+
+    // Another process acts between the comparison and the save.
+    struct CliDuringSave<'a> {
+        mem: &'a Mem,
+        login: bool,
+        connection: Mutex<Option<Connection>>,
+    }
+    impl SecretStore for CliDuringSave<'_> {
+        fn get(&self, key: &str) -> Result<Option<Secret>, AppError> {
+            Fake(self.mem).get(key)
+        }
+        fn set(&self, key: &str, token: &str) -> Result<(), AppError> {
+            if let Some(connection) = self.connection.lock().unwrap().take() {
+                let auth = RotatingFactory::default();
+                let mem = self.mem;
+                let cli = AppService::new(FakeSource::default(), auth, Fake(mem), Fake(mem));
+                if self.login {
+                    let other = Secret::new("synthetic-refresh-other");
+                    cli.store_token(&connection, &other)?;
+                } else {
+                    cli.forget_token(&connection)?;
+                }
+            }
+            Fake(self.mem).set(key, token)
+        }
+        fn delete(&self, key: &str) -> Result<(), AppError> {
+            SecretStore::delete(&Fake(self.mem), key)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_login_or_logout_of_another_process_during_the_save_never_brings_the_old_one_back() {
+        for login in [false, true] {
+            let mem = Mem::default();
+            let secrets = CliDuringSave {
+                mem: &mem,
+                login,
+                connection: Mutex::default(),
+            };
+            let (app, connection) = entra_app(&mem, secrets);
+            let a = entra_request(&app, &connection);
+            *app.secrets.connection.lock().unwrap() = Some(connection.clone());
+            a.renew(None).await.unwrap();
+            a.renew(None).await.unwrap();
+            drop(a);
+            assert_eq!(entra_saved(&mem), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_logout_changes_the_marker_before_it_deletes() {
+        struct MarkerAtDelete<'a>(&'a Mem, Mutex<Vec<u64>>);
+        impl SecretStore for MarkerAtDelete<'_> {
+            fn get(&self, key: &str) -> Result<Option<Secret>, AppError> {
+                Fake(self.0).get(key)
+            }
+            fn set(&self, _: &str, _: &str) -> Result<(), AppError> {
+                unreachable!()
+            }
+            fn delete(&self, key: &str) -> Result<(), AppError> {
+                self.1.lock().unwrap().push(sign_in_marker(&Fake(self.0)));
+                SecretStore::delete(&Fake(self.0), key)
+            }
+        }
+        let mem = Mem::default();
+        let (app, connection) = entra_app(&mem, MarkerAtDelete(&mem, Mutex::default()));
+        let before = app.current_sign_in();
+        app.forget_token(&connection).unwrap();
+        let seen = app.secrets.1.lock().unwrap();
+        assert!(!seen.is_empty() && seen.iter().all(|m| *m > before));
+    }
+
+    #[tokio::test]
+    async fn a_failed_save_keeps_the_request_and_is_tried_again_at_its_end() {
+        for locked in [true, false] {
+            for back in [true, false] {
+                let mem = Mem::default();
+                let (app, connection) = entra_app(&mem, Fake(&mem));
+                let fails = if locked {
+                    &mem.keyring_locked
+                } else {
+                    &mem.keyring_down
+                };
+                let a = entra_request(&app, &connection);
+                fails.set(true);
+                a.renew(None).await.unwrap();
+                let first = Some("synthetic-refresh-0");
+                assert_eq!(entra_saved(&mem).as_deref(), first);
+                fails.set(!back);
+                drop(a);
+                let expected = if back {
+                    Some("synthetic-refresh-r1")
+                } else {
+                    first
+                };
+                assert_eq!(entra_saved(&mem).as_deref(), expected);
+                fails.set(false);
+                app.list_projects().await.unwrap();
+            }
+        }
     }
 }

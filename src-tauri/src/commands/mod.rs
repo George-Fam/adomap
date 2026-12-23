@@ -1,4 +1,6 @@
-use tauri::ipc::Request;
+use std::time::Duration;
+
+use tauri::ipc::{Channel, Request};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -9,18 +11,49 @@ use crate::domain::history::{HistoryRequest, HistoryResult};
 use crate::domain::mark::ReadMark;
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::settings::ProjectOverlay;
-use crate::{pdf_file, text_file, App, TraceFile};
+use crate::{pdf_file, text_file, App, Keyring, TraceFile};
 
+const SLOW_KEYRING: Duration = Duration::from_secs(1);
+
+// Commands that can touch the keyring are async, so they run off the main thread.
+// A command that is not async runs on the main thread, which also draws the window:
+// a keyring dialog there leaves the window blank. The bool in the answer says the
+// keyring could not be read.
 #[tauri::command]
-pub fn get_state(app: State<'_, App>) -> AppSnapshot {
-    app.load_state()
+pub async fn get_state(
+    ask: bool,
+    peek: bool,
+    waiting: Channel<()>,
+    handle: AppHandle,
+) -> Result<(AppSnapshot, bool), AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let keyring = handle.state::<Keyring>();
+        if peek {
+            return (handle.state::<App>().peek_state(), false);
+        }
+        if ask {
+            keyring.ask_again();
+            handle.state::<App>().ask_again();
+        }
+        let notify = move || {
+            let _ = waiting.send(());
+        };
+        let snapshot = keyring.watch(SLOW_KEYRING, notify, || handle.state::<App>().load_state());
+        (snapshot, keyring.refused())
+    })
+    .await
+    .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not load the saved state."))
 }
 
 #[tauri::command]
 pub async fn refresh(
     code_sign_in: Option<bool>,
+    asked: Option<bool>,
     app: State<'_, App>,
 ) -> Result<Refreshed, AppError> {
+    if asked.unwrap_or(false) {
+        app.ask_again();
+    }
     app.refresh_with(code_sign_in.unwrap_or(false)).await
 }
 
@@ -32,7 +65,7 @@ pub async fn history(
     app.history(request).await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_settings(
     form: SettingsForm,
     check_only: Option<bool>,
@@ -54,7 +87,7 @@ pub async fn detect_profile(app: State<'_, App>) -> Result<Detection, AppError> 
     app.detect_profile().await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_profile(
     profile: Profile,
     overlay: Option<ProjectOverlay>,
@@ -64,7 +97,7 @@ pub fn save_profile(
     app.save_profile(profile, overlay, project_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_profile(id: String, app: State<'_, App>) -> Result<AppSnapshot, AppError> {
     app.delete_profile(&id)
 }
@@ -102,7 +135,7 @@ pub async fn entra_sign_in(
     .await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clear_token(app: State<'_, App>) -> Result<AppSnapshot, AppError> {
     app.clear_token()
 }

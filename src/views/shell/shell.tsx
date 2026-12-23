@@ -25,7 +25,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { Theme } from '../../api/generated/Theme';
 import { redetectFields, redetectText } from '../../domain/profileUpgrade';
 import { activeProject, defaultProfileUse, type DefaultProfileUse } from '../../domain/settings';
-import { credentialsHint } from '../../domain/signIn';
+import { credentialsHint, detectPlatform, keyringText } from '../../domain/signIn';
 import { createRedetectMemory, DEFAULT_PROFILE_DISMISSED_KEY } from '../../state/projectPrefs';
 import type { AppState, Store } from '../../state/store';
 import type { ProfileOptions } from '../profile/profileView';
@@ -224,7 +224,11 @@ export function Shell() {
   }
 
   async function doRefresh(): Promise<void> {
-    await store.refresh();
+    if (store.get().keyring === 'unread') {
+      await store.load(true);
+      if (store.get().keyring === 'unread') return;
+    }
+    await store.refreshAsked();
     const e = store.get().error;
     // Entra ID: the banner says how to sign in and offers the browser sign-in; Settings would hide it.
     if (e?.code === 'no_token' && desktop && !signsInWithEntra(store.get().snapshot))
@@ -239,6 +243,8 @@ export function Shell() {
 
   const snap = st.snapshot;
   const name = activeProject(snap?.settings)?.name ?? '';
+  // The dialogs need the saved settings; opened before those are loaded, they would show empty forms.
+  const loading = desktop && (st.keyring === 'waiting' || (!snap && st.busy));
   const drawable = !!(snap?.data && snap.profile);
 
   const theme = snap?.settings?.theme;
@@ -274,6 +280,23 @@ export function Shell() {
   const signIn = !!error && error.code === 'no_token' && desktop && entra && !!store.browserSignIn;
 
   const bars: ReactElement[] = [];
+  if (st.keyring === 'waiting')
+    bars.push(
+      <MessageBar key="keyring" intent="info">
+        <MessageBarBody>{keyringText(detectPlatform()).waiting}</MessageBarBody>
+      </MessageBar>,
+    );
+  else if (st.keyring === 'unread')
+    bars.push(
+      <MessageBar key="keyring" intent="warning">
+        <MessageBarBody>{keyringText(detectPlatform()).unread}</MessageBarBody>
+        <MessageBarActions>
+          <Button disabled={st.busy} onClick={() => void start(options, true)}>
+            Try again
+          </Button>
+        </MessageBarActions>
+      </MessageBar>,
+    );
   if (error)
     bars.push(
       <MessageBar key="error" intent="error" politeness="assertive">
@@ -334,6 +357,7 @@ export function Shell() {
           {desktop && (
             <ToolbarButton
               icon={<FolderRegular />}
+              disabled={loading}
               onClick={() => {
                 if (store.get().snapshot?.settings)
                   openProjects(store, {
@@ -348,12 +372,14 @@ export function Shell() {
           )}
           <ToolbarButton
             icon={<DocumentBulletListRegular />}
+            disabled={loading}
             onClick={() => openProfile(store, profileOptions(options, afterProfileSave))}
           >
             Profile
           </ToolbarButton>
           <ToolbarButton
             icon={<SettingsRegular />}
+            disabled={loading}
             onClick={() => openSettings(store, { required: false, connection: desktop })}
           >
             Settings
@@ -383,14 +409,20 @@ export function Shell() {
   );
 }
 
-export async function start(options: ShellOptions): Promise<void> {
+export async function start(options: ShellOptions, ask = false): Promise<void> {
   const { store } = options;
   const desktop = (options.mode ?? 'desktop') === 'desktop';
-  await store.load();
-  const snap = store.get().snapshot;
+  await store.load(ask);
+  const { snapshot: snap, keyring } = store.get();
   if (!snap) return;
   if (!snap.settings) {
     if (desktop) openSettings(store, { required: true, onSaved: () => void afterSettings(options) });
+    return;
+  }
+  // With an unread sign-in, no request is started and no sign-in dialog opens, because the
+  // sign-in may exist.
+  if (keyring === 'unread') {
+    loadRememberedView(activeProject(snap.settings)?.id);
     return;
   }
   if (desktop && needsEntraSignIn(snap)) {

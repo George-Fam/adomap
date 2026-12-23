@@ -1,4 +1,4 @@
-//! Entra ID authentication: refresh tokens live in the OS keyring only, access tokens stay in process memory only, and identity requests never use the Azure DevOps transport.
+//! Entra ID authentication: refresh tokens are saved in the OS keyring only (on macOS the desktop app also holds them in process memory while it runs), access tokens stay in process memory only, and identity requests never use the Azure DevOps transport.
 
 pub mod browser;
 pub mod identity;

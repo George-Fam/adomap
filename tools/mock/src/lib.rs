@@ -26,6 +26,8 @@ pub struct Options {
     pub throttle_first: usize,
     /// Serve a scenario whose Predecessor and Successor links form a loop, which a real server refuses.
     pub allow_link_loops: bool,
+    /// Answers 401 to every path that contains this, as for a token without that scope.
+    pub refuse_path: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for Options {
@@ -41,6 +43,7 @@ impl Default for Options {
             fixed_dates: true,
             throttle_first: 0,
             allow_link_loops: false,
+            refuse_path: Arc::default(),
         }
     }
 }

@@ -1,5 +1,5 @@
-import { invoke, type InvokeArgs, type InvokeOptions } from '@tauri-apps/api/core';
-import { toAppError, type Client } from './client';
+import { Channel, invoke, type InvokeArgs, type InvokeOptions } from '@tauri-apps/api/core';
+import { toAppError, type Client, type RefreshOptions, type StateOptions } from './client';
 import type { AppSnapshot } from './generated/AppSnapshot';
 import type { Detection } from './generated/Detection';
 import type { HistoryRequest } from './generated/HistoryRequest';
@@ -22,9 +22,13 @@ async function call<T>(cmd: string, args?: InvokeArgs, options?: InvokeOptions):
 }
 
 export const tauriClient: Client = {
-  getState: () => call<AppSnapshot>('get_state'),
-  refresh: (options?: { codeSignIn?: boolean }) =>
-    call<Refreshed>('refresh', options?.codeSignIn ? { codeSignIn: true } : undefined),
+  async getState({ ask = false, peek = false, onKeyring }: StateOptions = {}) {
+    const waiting = new Channel<null>(() => onKeyring?.('waiting'));
+    const [snapshot, unread] = await call<[AppSnapshot, boolean]>('get_state', { ask, peek, waiting });
+    if (unread) onKeyring?.('unread');
+    return snapshot;
+  },
+  refresh: (options?: RefreshOptions) => call<Refreshed>('refresh', { ...options }),
   history: (request: HistoryRequest) => call<HistoryResult>('history', { request }),
   saveSettings: (form: SettingsForm) => call<AppSnapshot>('save_settings', { form }),
   checkSettings: (form: SettingsForm) => call<null>('save_settings', { form, checkOnly: true }),

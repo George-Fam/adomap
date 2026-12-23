@@ -50,7 +50,7 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 ## Never
 
 - Log or print a token, a password, an `Authorization` header, or a URL with credentials.
-- Write the token to a file, the cache or the page. In the desktop app it lives in the keyring only. The web extension never stores its token.
+- Write the token to a file, the cache or the page. In the desktop app it is saved only in the keyring; on macOS the app holds it in memory while it runs. The web extension never stores its token.
 - Commit real data: exports, `*.csv`, hostnames, user names or text from a real server, `.env`.
 - Mention a real company, server or person in code, docs, fixtures or commits.
 - Add a request that changes server data, other than the extension's own settings writes above.

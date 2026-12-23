@@ -10,12 +10,13 @@ use tauri_plugin_window_state::{StateFlags, WindowExt};
 use crate::infra::auth::DefaultAuthFactory;
 use crate::infra::azure_devops::AzureDevOpsSource;
 use crate::infra::file_store::FileStore;
-use crate::infra::secret_store::KeyringSecretStore;
+use crate::infra::secret_store::{AskOnce, KeyringSecretStore};
 use crate::infra::trace::{self, Tracer};
 use crate::services::app_service::AppService;
 use crate::services::ports::SettingsStore;
 
-pub type App = AppService<AzureDevOpsSource, DefaultAuthFactory, KeyringSecretStore, FileStore>;
+pub type Keyring = AskOnce<KeyringSecretStore>;
+pub type App = AppService<AzureDevOpsSource, DefaultAuthFactory, Keyring, FileStore>;
 
 pub struct TraceFile(pub std::path::PathBuf);
 
@@ -50,14 +51,14 @@ pub fn run() {
             });
             app.manage(TraceFile(tracer.path()));
             trace::install(tracer);
-            let service: App = AppService::new(
-                AzureDevOpsSource,
-                DefaultAuthFactory,
-                KeyringSecretStore,
-                files,
-            )
-            .with_warnings(warnings)
-            .with_migrated_projects(&legacy);
+            let keyring = AskOnce::new(KeyringSecretStore);
+            app.manage(keyring.clone());
+            let service: App =
+                AppService::new(AzureDevOpsSource, DefaultAuthFactory, keyring, files)
+                    // Only macOS asks for each read.
+                    .holding_sign_in(cfg!(target_os = "macos"))
+                    .with_warnings(warnings)
+                    .with_migrated_projects(&legacy);
             app.manage(service);
             let config = app
                 .config()

@@ -1,6 +1,6 @@
 import { withTeamUnit } from '../domain/pace/teamUnit';
 import type { BurndownUnit } from '../domain/pace/unit';
-import { toAppError, type Client } from '../api/client';
+import { toAppError, type Client, type RefreshOptions } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Detection } from '../api/generated/Detection';
@@ -20,6 +20,9 @@ export interface AppState {
   error: AppError | null;
   notice: string | null;
   signIns: number;
+  // waiting = the system has not answered yet; unread = the last read failed and adomap
+  // does not ask again by itself.
+  keyring: 'waiting' | 'unread' | null;
 }
 
 type Listener = (state: AppState) => void;
@@ -29,7 +32,7 @@ export interface StoreOptions {
 }
 
 export function createStore(client: Client, options: StoreOptions = {}) {
-  let state: AppState = { snapshot: null, busy: false, error: null, notice: null, signIns: 0 };
+  let state: AppState = { snapshot: null, busy: false, error: null, notice: null, signIns: 0, keyring: null };
   let signedOut = false;
   let signInChanges = 0;
   const listeners = new Set<Listener>();
@@ -86,9 +89,35 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     const snap = await run(fn);
     signedOut = false;
     signInChanges++;
-    set({ signIns: state.signIns + 1, ...(snap ? { snapshot: snap } : {}) });
+    set({ signIns: state.signIns + 1, ...(snap ? { snapshot: snap, keyring: null } : {}) });
     if (!snap) await reload();
     return !!snap;
+  }
+
+  async function load(ask = false): Promise<boolean> {
+    let answered = false;
+    let unread = false;
+    const read = async (): Promise<AppSnapshot> => {
+      try {
+        const snap = await client.getState({
+          ask,
+          onKeyring(now) {
+            if (now === 'unread') unread = true;
+            // The notice travels apart from the answer and can arrive after it.
+            else if (!answered) set({ keyring: 'waiting' });
+          },
+        });
+        // Signing in with the Windows account or a Kerberos ticket uses no saved token, so a
+        // failed read does not matter.
+        unread &&= snap.settings?.connection.auth !== 'windows';
+        return snap;
+      } finally {
+        answered = true;
+        const keyring = unread ? 'unread' : null;
+        if (state.keyring !== keyring) set({ keyring });
+      }
+    };
+    return snapshotAction(read);
   }
 
   function mayLearn(): boolean {
@@ -109,15 +138,21 @@ export function createStore(client: Client, options: StoreOptions = {}) {
   async function recheck(): Promise<void> {
     const before = state.snapshot;
     if (!before?.data) return;
+    // This runs each time the window gets focus. On macOS, answering the keychain dialog
+    // with Allow (once) gives the focus back, so a keyring read here would open the next
+    // dialog without end. Look without the keyring first, and read it only when the data is gone.
+    const now = await client.getState({ peek: true }).catch(() => null);
+    if (!now || now.data) return;
     const snap = await client.getState().catch(() => null);
     if (snap && !snap.data && state.snapshot === before) set({ snapshot: snap, signIns: state.signIns + 1 });
   }
 
-  async function refresh(codeSignIn = false): Promise<boolean> {
+  async function refresh(how?: RefreshOptions): Promise<boolean> {
     const learn = mayLearn();
     const before = activeProject(state.snapshot?.settings);
     const changesBefore = signInChanges;
-    const r = await run(() => (codeSignIn ? client.refresh({ codeSignIn: true }) : client.refresh()));
+    const r = await run(() => (how ? client.refresh(how) : client.refresh()));
+    if (state.error?.code === 'keyring') set({ error: null, keyring: 'unread' });
     const changed = changesBefore !== signInChanges;
     if (learn || changed) await reload();
     else if (!r && options.hostLearnsProjects) await recheck();
@@ -161,9 +196,10 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     notify(notice: string): void {
       set({ notice });
     },
-    load: () => snapshotAction(() => client.getState()),
+    load,
     refresh: (): Promise<boolean> => refresh(),
-    codeSignIn: (): Promise<boolean> => refresh(true),
+    refreshAsked: (): Promise<boolean> => refresh({ asked: true }),
+    codeSignIn: (): Promise<boolean> => refresh({ codeSignIn: true, asked: true }),
     saveSettings: (form: SettingsForm) => {
       const auth = state.snapshot?.settings?.connection.auth;
       const signIn = form.token.trim() !== '' || (auth !== undefined && auth !== form.settings.connection.auth);
