@@ -22,6 +22,7 @@ export interface WasmBridge {
     get_token: GetToken,
   ): Promise<string>;
   list_projects(settings_json: string, get_token: GetToken): Promise<string>;
+  project_info(settings_json: string, project_id: string, get_token: GetToken): Promise<string>;
   list_teams(settings_json: string, project_id: string, get_token: GetToken): Promise<string>;
   // Pass "null" for fields_json to fetch the project field list (one GET, only while an optional field is unset).
   fill_profile_fields(

@@ -174,7 +174,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   const pageProtocol = deps.pageProtocol ?? defaultProtocol();
   let process: Promise<string> | null = null;
   const projectProcess = (): Promise<string> =>
-    (process ??= (deps.projectProcess ?? processFromList)().catch(() => ''));
+    (process ??= (deps.projectProcess ?? processFromServer)().catch(() => ''));
   const profiles = createProfileStore(
     sdk,
     host.extensionId,
@@ -268,10 +268,10 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     }
   }
 
-  async function processFromList(): Promise<string> {
-    const id = host.projectId.toLowerCase();
-    const list = await client.listProjects();
-    return list.find((p) => p.id.toLowerCase() === id)?.process_template_id ?? '';
+  async function processFromServer(): Promise<string> {
+    const s = JSON.stringify(settings());
+    const info = await bridgeCall<ProjectInfo>(() => bridge.project_info(s, host.projectId, getToken), 'project');
+    return info.process_template_id;
   }
 
   function cacheScope(): string {
