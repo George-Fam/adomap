@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+use futures_util::stream::{self, StreamExt, TryStreamExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
@@ -13,17 +14,24 @@ use crate::domain::profile::{DependencyLink, Profile};
 use super::fetch::{area_field, falls_back, query_ids, Selection};
 use super::transport::{Scope, Transport};
 use super::wiql::{self, decode, BATCH_SIZE};
-use super::wire::{FeedPage, LinkEvent, Relation, Revision as WireRevision, WorkItem};
+use super::wire::{
+    FeedPage, LinkEvent, List, Relation, Revision as WireRevision, Update, WorkItem,
+};
 
 const REVISIONS: &str = "wit/reporting/workitemrevisions";
 const LINKS: &str = "wit/reporting/workitemlinks";
 // Server bookkeeping fields present in every process, so not in the profile.
 // `ASOF` follows `System.AuthorizedDate` (save time), not `System.ChangedDate` (which imports can backdate).
 const AUTHORIZED_DATE: &str = "System.AuthorizedDate";
+const CHANGED_DATE: &str = "System.ChangedDate";
 const IS_DELETED: &str = "System.IsDeleted";
 // Area path assigned to revisions of a deleted area; `ASOF` excludes these items.
 const REMOVED_AREA: &str = "$Removed";
 const MAX_ROWS: usize = 100_000;
+const MAX_LOOKUPS: usize = 20;
+const LOOKUP_CONCURRENCY: usize = 4;
+const LOOKUP_PAGE: usize = 200;
+const MAX_LOOKUP_PAGES: usize = 25;
 
 // Must match the first entry of `needed` in `Shape::new`.
 const PROJECT_COLUMN: usize = 0;
@@ -273,17 +281,44 @@ impl Feed {
             return Ok(FeedRead::Refused);
         }
         // The project feed omits revisions spent in another project; link changes do not bump `rev`, so a gap means the item moved.
-        let moved = items.iter().any(|(id, list)| {
-            let left = !current.contains(id) && list.last().is_some_and(|r| !r.gone);
-            left || !contiguous(list)
-        });
+        let partial: Vec<u32> = items
+            .iter()
+            .filter(|(id, list)| {
+                let left = !current.contains(id) && list.last().is_some_and(|r| !r.gone);
+                left || !contiguous(list)
+            })
+            .map(|(id, _)| *id)
+            .collect();
         let dependency = |l: &&Link| l.pair + 1 < shape.pairs.len();
-        let outside = links
+        let outside: HashSet<u32> = links
             .iter()
             .filter(dependency)
-            .any(|l| items.contains_key(&l.to) && !items.contains_key(&l.from));
-        if moved || outside {
+            .filter(|l| items.contains_key(&l.to) && !items.contains_key(&l.from))
+            .map(|l| l.from)
+            .collect();
+        let lookups = partial.len() + outside.len();
+        if lookups > MAX_LOOKUPS {
             return Ok(FeedRead::Refused);
+        }
+        if 2 * lookups > budget {
+            return costly;
+        }
+        let wanted: Vec<u32> = partial.iter().chain(&outside).copied().collect();
+        let found: Vec<(u32, Option<History>)> = stream::iter(wanted)
+            .map(|id| history_of(transport, id))
+            .buffered(LOOKUP_CONCURRENCY)
+            .try_collect()
+            .await?;
+        for (id, history) in found {
+            let Some(history) = history else {
+                // Unreadable outside predecessors are omitted, matching the per-day method.
+                if outside.contains(&id) {
+                    continue;
+                }
+                return Ok(FeedRead::Refused);
+            };
+            let list = items.entry(id).or_default();
+            history.complete(&shape, list)?;
         }
 
         for list in items.values_mut() {
@@ -397,4 +432,81 @@ fn contiguous(list: &[Revision]) -> bool {
     revs.sort_unstable();
     revs.dedup();
     revs.iter().zip(1..).all(|(rev, n)| *rev == n)
+}
+
+struct History {
+    revisions: Vec<WireRevision>,
+    saved: HashMap<u32, Value>,
+}
+
+impl History {
+    // Single-item revisions omit `System.AuthorizedDate`, so `updates` supplies it.
+    // Falls back to `System.ChangedDate` when absent (accurate for UI moves, too early for backdated imports).
+    fn complete(self, shape: &Shape, list: &mut Vec<Revision>) -> Result<(), AppError> {
+        let known: HashSet<u32> = list.iter().map(|r| r.rev).collect();
+        for r in self.revisions {
+            if known.contains(&r.rev) {
+                continue;
+            }
+            let saved = self.saved.get(&r.rev);
+            let at = date(saved.or_else(|| field(&r.fields, CHANGED_DATE)))?;
+            list.push(shape.revision(at, r.rev, &r.fields));
+        }
+        if !contiguous(list) {
+            return Err(unusable("the revisions of an item are not complete"));
+        }
+        list.sort_by_key(|r| (r.at, r.rev));
+        Ok(())
+    }
+}
+
+async fn history_of<T: Transport>(
+    transport: &T,
+    id: u32,
+) -> Result<(u32, Option<History>), AppError> {
+    let number = |r: &WireRevision| r.rev;
+    let revisions = match item_rows(transport, id, "revisions", number).await {
+        Ok(found) => found,
+        Err(e) if matches!(e.code, ErrorCode::Forbidden | ErrorCode::NotFound) => {
+            return Ok((id, None))
+        }
+        Err(e) => return Err(e),
+    };
+    let updates = item_rows(transport, id, "updates", |u: &Update| u.id).await?;
+    let mut saved = HashMap::new();
+    for mut u in updates {
+        let date = u.fields.remove(AUTHORIZED_DATE).and_then(|c| c.new_value);
+        if let Some(date) = date {
+            saved.entry(u.rev).or_insert(date);
+        }
+    }
+    Ok((id, Some(History { revisions, saved })))
+}
+
+async fn item_rows<T: Transport, R: DeserializeOwned>(
+    transport: &T,
+    id: u32,
+    what: &str,
+    number: impl Fn(&R) -> u32,
+) -> Result<Vec<R>, AppError> {
+    let resource = format!("wit/workItems/{id}/{what}");
+    let top = LOOKUP_PAGE.to_string();
+    let mut out: Vec<R> = Vec::new();
+    for _ in 0..MAX_LOOKUP_PAGES {
+        let skip = out.len().to_string();
+        let query = [("$top", top.as_str()), ("$skip", skip.as_str())];
+        let bytes = transport.get(&Scope::Collection, &resource, &query).await?;
+        let page: List<R> = decode(&bytes, "wit/workItems")?;
+        if let (Some(last), Some(first)) = (out.last(), page.value.first()) {
+            if number(first) <= number(last) {
+                return Err(unusable("the pages of an item do not advance"));
+            }
+        }
+        let read = page.value.len();
+        out.extend(page.value);
+        if read < LOOKUP_PAGE {
+            return Ok(out);
+        }
+    }
+    Err(unusable("an item has too many revisions"))
 }
