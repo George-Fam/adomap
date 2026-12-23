@@ -33,6 +33,7 @@ pub async fn get_state(
         }
         if ask {
             keyring.ask_again();
+            handle.state::<App>().ask_again();
         }
         let notify = move || {
             let _ = waiting.send(());
@@ -47,8 +48,12 @@ pub async fn get_state(
 #[tauri::command]
 pub async fn refresh(
     code_sign_in: Option<bool>,
+    asked: Option<bool>,
     app: State<'_, App>,
 ) -> Result<Refreshed, AppError> {
+    if asked.unwrap_or(false) {
+        app.ask_again();
+    }
     app.refresh_with(code_sign_in.unwrap_or(false)).await
 }
 
