@@ -53,4 +53,9 @@ describe('longestChain', () => {
       ]),
     ).toEqual([1, 2, 3]);
   });
+
+  it('prefers linked items to one item with more points', () => {
+    const items = [1, 1, 5].map((points, i) => item({ id: i + 1, points }));
+    expect(longestChain(items, new Map([[1, [2]]])).map((it) => it.id)).toEqual([1, 2]);
+  });
 });

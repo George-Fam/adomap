@@ -43,6 +43,11 @@ export async function sprintPace(
   const points = burndownSeries(plan, snaps, input.profile, counts, days);
   const usual = usualFrom(input, sources, past, points, days.only, sprintStart(plan, snaps, input.profile, counts));
   if ('note' in usual) return none(usual.note);
-  if (!usual.status) return none('Too early in the sprint to compare.');
+  if (!usual.status)
+    return none(
+      usual.start > 0
+        ? 'Too early in the sprint to compare.'
+        : `Nothing to compare: the sprint started without ${unit === 'points' ? 'any points' : 'any items'}.`,
+    );
   return { kind: 'verdict', sprint: sprint ?? '', status: usual.status, unit, level: otherLevel(cards) };
 }

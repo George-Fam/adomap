@@ -30,7 +30,7 @@ import { pointsAmount } from '../../domain/pace/stats';
 import type { PaceInput } from '../../domain/pace/input';
 import { countedInput, levelName } from '../../domain/pace/points';
 import { unitOf, type BurndownUnit } from '../../domain/pace/unit';
-import { EmptyState } from '../shared/ui';
+import { EmptyState, NO_ITEMS } from '../shared/ui';
 import { PacePanel, sharedHistory } from './pace';
 import { parseOverlays, type Overlay } from './pace/overlays';
 import { BAR_BUCKETS, BUCKET_LABEL as LABEL } from './summaryBar';
@@ -400,9 +400,11 @@ export function SprintView({
         <EmptyState
           className="sprint-empty"
           text={
-            planned
-              ? 'No cards in this sprint (with the current filters).'
-              : `No ${level ?? 'cards at this level'} are planned in any sprint. Sprints usually hold a lower level: pick one in Cards.`
+            ctx.byId.size === 0
+              ? NO_ITEMS
+              : planned
+                ? 'No cards in this sprint (with the current filters).'
+                : `No ${level ?? 'cards at this level'} are planned in any sprint. Sprints usually hold a lower level: pick one in Cards.`
           }
         />
       )}
