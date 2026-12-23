@@ -1,9 +1,9 @@
 import { Button, MessageBar, MessageBarActions, MessageBarBody } from '@fluentui/react-components';
 import { pointsLevel, type PointsLevel } from '../../../domain/pace/points';
-import type { PaceContext } from './types';
+import { paceUnit, type PaceContext } from './types';
 
 export function pointsAt(ctx: PaceContext): PointsLevel {
-  if (!ctx.usePoints) return { kind: 'here' };
+  if (paceUnit(ctx) === 'count') return { kind: 'here' };
   const at = pointsLevel(ctx.view.profile, ctx.view.model, ctx.view.byId.values());
   // Points below the cards: the points charts count there (`pointsInput`).
   return at.kind === 'elsewhere' && at.level > ctx.view.model.cardLevel ? { kind: 'here' } : at;

@@ -20,7 +20,8 @@ import { tipProps } from '../../shared/chart/tooltip';
 import { DayAxis, DaysControls, useWorkingOnly } from './day-axis';
 import { pointsAt } from './points-note';
 import { HistoryLine, Loading, loadSprintHistory, type SprintHistory } from './sprint-history';
-import { pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
+import { UnitLine } from './unit-line';
+import { paceUnit, pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
 
 const LAYERS: Record<FlowCategory, { label: string; color: string }> = {
   completed: { label: 'Completed', color: 'var(--s-completed)' },
@@ -60,7 +61,12 @@ export const cumulativeFlow: PaceChart = {
 
 function CumulativeFlowView({ ctx }: { ctx: PaceContext }) {
   const pre = useMemo(() => precheck(ctx), [ctx]);
-  return 'note' in pre ? <Note text={pre.note} /> : <Live ctx={ctx} plan={pre.plan} />;
+  return (
+    <>
+      <UnitLine ctx={ctx} />
+      {'note' in pre ? <Note text={pre.note} /> : <Live ctx={ctx} plan={pre.plan} />}
+    </>
+  );
 }
 
 function Live({ ctx, plan }: { ctx: PaceContext; plan: Plan }) {
@@ -150,7 +156,7 @@ function flowModel(ctx: PaceContext, plan: Plan, snaps: readonly HistorySnapshot
   // Bottom to top; a category nothing was ever in (no "resolved" state in the process) is left out.
   const layers = FLOW_CATEGORIES.filter((c) => reached.some((p) => (p.flow?.[c] ?? 0) > 0));
   return {
-    words: unitWords(unitOf(ctx)),
+    words: unitWords(paceUnit(ctx)),
     view,
     points,
     last: points.length - 1,

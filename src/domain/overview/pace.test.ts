@@ -87,11 +87,12 @@ describe('sprintPace', () => {
     expect(PACE_WORD.ahead).toBe('Ahead');
   });
 
+  it('counts items without a points field', async () => {
+    const pace = await sprintPace({ ...input, usePoints: false }, [], loader(null), false);
+    expect(pace).toMatchObject({ kind: 'verdict', unit: 'count', status: { pace: 'on' } });
+  });
+
   it('says why there is no verdict', async () => {
-    expect(await sprintPace({ ...input, usePoints: false }, [], loader(null), false)).toMatchObject({
-      kind: 'none',
-      note: 'Burndown needs points. Set a points field in Profile.',
-    });
     const failed = await sprintPace(
       input,
       [],

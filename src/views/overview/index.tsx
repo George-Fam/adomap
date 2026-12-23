@@ -152,6 +152,9 @@ function PaceCard({ ctx, actions, options }: { ctx: ViewContext; actions: ViewAc
         sprint,
         usePoints: ctx.profile.fields.points !== null,
         visible: () => true,
+        teams: ctx.forecastTeams,
+        team: ctx.team,
+        units: ctx.units,
       },
       ctx.byId.values(),
       (request) => actions.loadHistory(request).then((r) => (isAppError(r) ? null : r.snapshots)),
@@ -179,7 +182,7 @@ function PaceCard({ ctx, actions, options }: { ctx: ViewContext; actions: ViewAc
   return (
     <Card spec={paceSpec} empty={false} open={options.open}>
       <Figure text={PACE_WORD[pace.status.pace]} cls={`ov-pace-${pace.status.pace}`} />
-      <Line text={`${pace.sprint}: ${pace.status.label.toLowerCase()}`} />
+      <Line text={`${pace.sprint}: ${pace.status.label.toLowerCase()}, in ${pace.unit}`} />
       <Line text={pace.status.rest} cls="ov-sub" />
     </Card>
   );

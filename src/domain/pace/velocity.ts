@@ -30,10 +30,10 @@ export function sprintSummaries(input: PaceInput): Map<number, Summary> {
   return perSprint;
 }
 
-export function velocityData(input: PaceInput, last = VELOCITY_SPRINTS): VelocityData {
+export function velocityData(input: PaceInput, last = VELOCITY_SPRINTS, unit = unitOf(input)): VelocityData {
   const { model, asOf } = input;
   const perSprint = sprintSummaries(input);
-  const all = velocities(model.columns, perSprint, asOf, input.sprint, input.usePoints);
+  const all = velocities(model.columns, perSprint, asOf, input.sprint, unit === 'points');
   const before = all.filter((v) => v.index < input.sprint).map((v) => v.value);
   const value = recentAverage(before);
   const average = value === null ? null : { value, n: Math.min(3, before.length) };
@@ -42,7 +42,12 @@ export function velocityData(input: PaceInput, last = VELOCITY_SPRINTS): Velocit
   const col = model.columns[now];
   if (col?.path != null && !done.some((d) => d.index === now)) {
     const d = perSprint.get(now)?.done;
-    done.push({ index: now, name: col.name, value: d ? (input.usePoints ? d.points : d.count) : 0, running: true });
+    done.push({
+      index: now,
+      name: col.name,
+      value: d ? (unit === 'points' ? d.points : d.count) : 0,
+      running: true,
+    });
   }
   return { entries: done, average };
 }
@@ -62,25 +67,26 @@ function teamInputs(input: PaceInput): { team: string; isDefault: boolean; own: 
   const out: { team: string; isDefault: boolean; own: PaceInput }[] = [];
   for (const t of ft.teams) {
     const isDefault = t.team === ft.fallback;
-    const own = teamInput(input, t.iterations, (id) => owner(id) === t.team);
+    const own = teamInput(input, t, (id) => owner(id) === t.team);
     if (!isDefault && !own.model.groups.some((g) => g.cells.some((c) => c.length > 0))) continue;
     out.push({ team: t.team, isDefault, own });
   }
   return out;
 }
 
-export function teamVelocities(input: PaceInput, last = VELOCITY_SPRINTS): TeamVelocity[] | null {
+export function teamVelocities(input: PaceInput, last = VELOCITY_SPRINTS, only?: BurndownUnit): TeamVelocity[] | null {
   const teams = teamInputs(input);
   if (!teams) return null;
   const at = columnIndex(input.model.columns);
   const out: TeamVelocity[] = [];
   for (const { team, isDefault, own } of teams) {
-    const data = velocityData(own, last);
+    const unit = only ?? unitOf(own);
+    const data = velocityData(own, last, unit);
     const entries = data.entries.map((e) => {
       const col = own.model.columns[e.index];
       return { ...e, index: at.get(col?.path ?? '') ?? -1, finish: col?.finish ?? null };
     });
-    out.push({ team, isDefault, unit: unitOf(own), data: { ...data, entries } });
+    out.push({ team, isDefault, unit, data: { ...data, entries } });
   }
   return out.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
 }
@@ -114,18 +120,14 @@ export interface AllTeamsVelocity {
   average: { value: number; n: number } | null;
 }
 
-export function allTeamsVelocity(
-  input: PaceInput,
-  teams: readonly TeamVelocity[],
-  last = VELOCITY_SPRINTS,
-): AllTeamsVelocity | null {
+export function allTeamsVelocity(input: PaceInput, last = VELOCITY_SPRINTS): AllTeamsVelocity | null {
   const ft = input.teams;
   const own = ft?.teams.find((t) => t.team === ft.fallback)?.iterations ?? [];
   const cols = mapColumns([...own]).filter((c) => c.path !== null && columnStart(c) !== null && columnEnd(c) !== null);
   if (!ft || cols.length === 0) return null;
   const at = columnIndex(input.model.columns);
   const buckets = new Map<number, AllTeamsEntry>();
-  for (const t of teams) {
+  for (const t of teamVelocities(input, last, unitOf(input)) ?? []) {
     for (const e of t.data.entries) {
       const fin = localDayStart(e.finish);
       if (fin === null) continue;

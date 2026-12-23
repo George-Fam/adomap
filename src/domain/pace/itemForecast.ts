@@ -15,6 +15,7 @@ import {
 import type { PaceInput } from './input';
 import { pointedBelow, pointedInput } from './points';
 import type { ForecastTeams } from './teamPace';
+import { leftOutText, type PaceUnits } from './teamUnit';
 
 export interface ForecastBase {
   model: MapModel;
@@ -25,6 +26,7 @@ export interface ForecastBase {
   byId: Map<number, WorkItem>;
   forecastTeams?: ForecastTeams;
   team?: string;
+  units?: PaceUnits;
 }
 
 function cardTypes(base: Pick<ForecastBase, 'model' | 'profile' | 'byId'>): Set<string> {
@@ -54,7 +56,7 @@ export function itemScope(item: WorkItem): ItemScope {
 }
 
 export function forecastInput(base: ForecastBase): PaceInput {
-  const { model, profile, links, asOf, calendar, forecastTeams, team, byId } = base;
+  const { model, profile, links, asOf, calendar, forecastTeams, team, units, byId } = base;
   const cards: PaceInput = {
     model,
     profile,
@@ -66,13 +68,17 @@ export function forecastInput(base: ForecastBase): PaceInput {
     visible: () => true,
     teams: forecastTeams,
     team,
+    units,
   };
   return pointedInput(cards, byId.values());
 }
 
 export function forecastHint(d: Forecast): { text: string; title: string } {
-  const title = forecastSentence(d);
-  if (d.notes.some((n) => n.includes(' is already ')) || forecastNow(d).left <= 0) return { text: 'done', title };
+  const { leftOut } = d;
+  const done = d.notes.some((n) => n.includes(' is already '));
+  const more = !done && leftOut > 0 && forecastNow(d).left > 0 ? ` ${leftOutText(leftOut)}` : '';
+  const title = forecastSentence(d) + more;
+  if (done || (forecastNow(d).left <= 0 && d.leftOut === 0)) return { text: 'done', title };
   if (!d.sim) return { text: 'no forecast', title };
   const name = d.sim.done50 === null ? '' : forecastStepName(d, d.sim.done50);
   return {

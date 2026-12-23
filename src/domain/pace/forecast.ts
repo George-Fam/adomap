@@ -12,10 +12,12 @@ import {
   simulate,
   summarizeRuns,
   type FutureSprint,
+  type Runs,
   type Simulation,
 } from './monteCarlo';
 import { MONTHS } from './burndown';
 import { teamInput } from './teamPace';
+import { leftOutText, measured, queueOf, unitOfTeam } from './teamUnit';
 import { unitOf, unitWords, type BurndownUnit } from './unit';
 import { sprintSummaries } from './velocity';
 
@@ -89,7 +91,7 @@ export function forecastPlan(input: PaceInput): ForecastPlan {
   const others: { team: string; iterations: (typeof ft.teams)[number]['iterations'] }[] = [];
   for (const t of ft.teams) {
     if (t.team === ft.fallback) continue;
-    const own = teamInput(input, t.iterations, (id) => ownerBefore(id) === t.team);
+    const own = teamInput(input, t, (id) => ownerBefore(id) === t.team);
     if (!own.model.groups.some((g) => g.cells.some((c) => c.length > 0))) continue;
     const n = basePlan(own).sample;
     const why =
@@ -110,7 +112,7 @@ export function forecastPlan(input: PaceInput): ForecastPlan {
   };
   const main = ft.teams.find((t) => t.team === ft.fallback);
   const parts = [...(main ? [main] : []), ...others].map((t): TeamPlan => {
-    const own = teamInput(input, t.iterations, (id) => owner(id) === t.team);
+    const own = teamInput(input, t, (id) => owner(id) === t.team);
     return { team: t.team, input: own, sample: basePlan(own).sample };
   });
   const first = parts[0];
@@ -123,12 +125,16 @@ export function forecastPlan(input: PaceInput): ForecastPlan {
   return { ...base, boundaries, teams: { parts, owner, moved, ownerBefore } };
 }
 
-function basePlan(input: PaceInput): ForecastPlan {
-  const { model, asOf } = input;
-  const perSprint = sprintSummaries(input);
-  const sample = velocities(model.columns, perSprint, asOf, input.sprint, unitOf(input) === 'points')
+function sampleOf(input: PaceInput, unit: BurndownUnit): Velocity[] {
+  const { model, asOf, sprint } = input;
+  return velocities(model.columns, sprintSummaries(input), asOf, sprint, unit === 'points')
     .filter((v) => columnStart(model.columns[v.index] ?? { start: null }) !== null)
     .slice(-LAST);
+}
+
+function basePlan(input: PaceInput): ForecastPlan {
+  const { model, asOf } = input;
+  const sample = sampleOf(input, unitOf(input));
   const now = time(asOf) ?? Date.now();
   const boundaries: Boundary[] = [];
   const add = (label: string, at: number | null, sprint: number | null): void => {
@@ -159,6 +165,8 @@ export function forecastPrecheck(plan: ForecastPlan): string | null {
 
 export interface Forecast {
   unit: BurndownUnit;
+  // Open items the dates leave out; a total in items still counts them.
+  leftOut: number;
   points: { b: Boundary; remaining: number }[];
   sim: Simulation | null;
   future: FutureSprint[];
@@ -218,11 +226,39 @@ function remainingAt(
   result: HistoryResult,
   boundaries: Boundary[],
   item?: ItemScope,
+  measure?: Measure,
 ): Forecast['points'] | null {
   return (
-    remainingBy(input, result, boundaries, item, () => '')?.map(({ b, by }) => ({ b, remaining: by.get('') ?? 0 })) ??
-    null
+    remainingBy(input, result, boundaries, item, () => '', measure)?.map(({ b, by }) => ({
+      b,
+      remaining: by.get('') ?? 0,
+    })) ?? null
   );
+}
+
+type Measure = BurndownUnit | 'unestimated';
+
+function amountOf(it: HistoryItem, measure: Measure): number | null {
+  if (measure === 'points') return it.points;
+  return measure === 'unestimated' && it.points ? null : 1;
+}
+
+function openNow(
+  input: PaceInput,
+  result: HistoryResult,
+  boundaries: Boundary[],
+  item: ItemScope | undefined,
+  measure: Measure,
+): number {
+  return remainingAt(input, result, boundaries.slice(-1), item, measure)?.[0]?.remaining ?? 0;
+}
+
+// Draw a project in items when no open work has points, so unfinished work does not look done.
+// The same applies when forecasting one epic or feature.
+function drawnUnit(input: PaceInput, plan: ForecastPlan, result: HistoryResult, item?: ItemScope): BurndownUnit {
+  const open = (measure: Measure): number => openNow(input, result, plan.boundaries, item, measure);
+  const unit = unitOf(input);
+  return plan.teams && unit === 'points' && open('points') === 0 && open('count') > 0 ? 'count' : unit;
 }
 
 function remainingBy(
@@ -231,7 +267,7 @@ function remainingBy(
   boundaries: Boundary[],
   item: ItemScope | undefined,
   key: (id: number) => string,
-  unit: BurndownUnit = unitOf(input),
+  measure: Measure = unitOf(input),
 ): { b: Boundary; by: Map<string, number> }[] | null {
   const counts = countsIn(input);
   const byInstant = new Map(result.snapshots.map((snap) => [snap.instant, snap]));
@@ -244,7 +280,7 @@ function remainingBy(
     const scope = item ? subtree(snap.items, item.id) : null;
     for (const it of snap.items) {
       if (scope && !scope.has(it.id)) continue;
-      const amount = unit === 'count' ? 1 : it.points;
+      const amount = amountOf(it, measure);
       if (amount === null || !counts(it)) continue;
       pointed = true;
       if (it.state_category !== 'completed' && it.state_category !== 'removed') {
@@ -280,10 +316,11 @@ function fromNow(d: Forecast): Forecast | { note: string } {
 
 export function forecastFrom(input: PaceInput, plan: ForecastPlan, result: HistoryResult): Forecast | { note: string } {
   const only = onlyNow(result, plan.boundaries);
-  const points = remainingAt(input, result, only ? [only] : plan.boundaries);
+  const unit = drawnUnit(input, plan, result);
+  const points = remainingAt(input, result, only ? [only] : plan.boundaries, undefined, unit);
   if (!points || (!only && points.length < 2))
     return { note: `No ${unitWords(unitOf(input)).long} in the backlog history.` };
-  const d = simulated(input, plan, result, points);
+  const d = simulated(input, plan, result, points, unit);
   return only ? fromNow(d) : d;
 }
 
@@ -292,11 +329,18 @@ function simulated(
   plan: ForecastPlan,
   result: HistoryResult,
   points: Forecast['points'],
+  unit: BurndownUnit,
   item?: ItemScope,
 ): Forecast {
-  if (plan.teams) return teamsSimulated(input, plan, plan.teams, result, points, item);
+  if (plan.teams) return teamsSimulated(input, plan.teams, result, points, unit, item);
   const { sprints, firstFraction, lengthDays } = futureSprints(input.model.columns, input.asOf, MAX_SPRINTS);
-  const left = points.at(-1)?.remaining ?? 0;
+  const open = (measure: Measure): number => openNow(input, result, plan.boundaries, item, measure);
+  const { left, leftOut } = measured(unit, {
+    points: open('points'),
+    items: open('count'),
+    unestimated: open('unestimated'),
+    borrowed: 0,
+  });
   const sim =
     left > 0
       ? simulate(
@@ -306,7 +350,8 @@ function simulated(
         )
       : null;
   return {
-    unit: unitOf(input),
+    unit,
+    leftOut,
     points,
     sim,
     future: sprints,
@@ -315,43 +360,68 @@ function simulated(
     warnings: result.warnings,
     filtered: isFiltered(input),
     ...(item ? { item } : {}),
-    notes: [],
+    notes: left > 0 && leftOut > 0 ? [leftOutText(leftOut)] : [],
   };
+}
+
+// Show each team's runs in the chart unit without changing when they finish.
+function scaled(r: Runs, factor: number): Runs {
+  return factor === 1 ? r : { ...r, paths: r.paths.map((path) => path.map((v) => v * factor)) };
 }
 
 function teamsSimulated(
   input: PaceInput,
-  plan: ForecastPlan,
   teams: TeamsPlan,
   result: HistoryResult,
   points: Forecast['points'],
+  chart: BurndownUnit,
   item?: ItemScope,
 ): Forecast {
   const last = points.at(-1)?.b;
   const lastOnly = last ? [last] : [];
-  const lefts = remainingBy(input, result, lastOnly, item, teams.owner)?.[0]?.by ?? new Map<string, number>();
-  const before = remainingBy(input, result, lastOnly, item, teams.ownerBefore)?.[0]?.by ?? new Map<string, number>();
+  const openBy = (measure: Measure, key: (id: number) => string): Map<string, number> =>
+    remainingBy(input, result, lastOnly, item, key, measure)?.[0]?.by ?? new Map<string, number>();
+  const lefts = { points: openBy('points', teams.owner), count: openBy('count', teams.owner) };
+  const before = { points: openBy('points', teams.ownerBefore), count: openBy('count', teams.ownerBefore) };
+  const unestimated = openBy('unestimated', teams.owner);
+  const lent = openBy('unestimated', teams.ownerBefore);
+  const fallback = teams.parts[0]?.team ?? '';
+  const borrowed = teams.moved.reduce((n, m) => n + (lent.get(m.team) ?? 0), 0);
   const now = last?.at ?? time(input.asOf) ?? 0;
-  const parts = teams.parts
-    .map((p) => {
-      const left = lefts.get(p.team) ?? 0;
-      const f = futureSprints(p.input.model.columns, input.asOf, MAX_SPRINTS);
-      const values = p.sample.map((v) => v.value);
-      const r =
-        left > 0
-          ? runs(left, values, {
+  const all = teams.parts.map((p) => {
+    const own = unitOf(p.input);
+    const { unit, left, leftOut } = queueOf(own, {
+      points: lefts.points.get(p.team) ?? 0,
+      items: lefts.count.get(p.team) ?? 0,
+      unestimated: unestimated.get(p.team) ?? 0,
+      borrowed: p.team === fallback ? borrowed : 0,
+    });
+    const sample = unit === own ? p.sample : sampleOf(p.input, unit);
+    const drawn = lefts[chart].get(p.team) ?? 0;
+    const f = futureSprints(p.input.model.columns, input.asOf, MAX_SPRINTS);
+    const r =
+      left > 0
+        ? runs(
+            left,
+            sample.map((v) => v.value),
+            {
               runs: RUNS,
               seed: teamSeed(p.team),
               maxSprints: MAX_SPRINTS,
               firstFraction: f.firstFraction,
-            })
-          : null;
-      return { team: p.team, unit: unitOf(p.input), left, sample: p.sample.length, future: f.sprints, runs: r };
-    })
-    .filter((p) => p.left > 0);
+            },
+          )
+        : null;
+    return { team: p.team, own, unit, left, leftOut, drawn, sample, future: f.sprints, runs: r };
+  });
+  const parts = all.filter((p) => p.left > 0);
   const ready = parts.every((p) => p.runs !== null);
   const c = ready
-    ? combine(parts.flatMap((p) => (p.runs ? [{ runs: p.runs, ends: p.future.map((f) => f.end) }] : [])))
+    ? combine(
+        parts.flatMap((p) =>
+          p.runs ? [{ runs: scaled(p.runs, p.drawn / p.left), ends: p.future.map((f) => f.end) }] : [],
+        ),
+      )
     : null;
   const future: FutureSprint[] = (c?.steps ?? []).map((end) => {
     const ending = parts.flatMap((p) => p.future.filter((f) => f.end === end));
@@ -363,26 +433,37 @@ function teamsSimulated(
     left: p.left,
     sim: p.runs && summarizeRuns(p.runs),
     future: p.future,
-    sample: p.sample,
+    sample: p.sample.length,
   }));
   // Skip per-team notes when only one team remains; the main sentence already covers it.
   const notes = breakdown.length > 1 ? breakdown.map((t) => teamNote(t, now)) : [];
-  const fallback = teams.parts[0]?.team ?? '';
+  const pace = all[0]?.unit ?? chart;
   for (const m of teams.moved) {
-    const left = before.get(m.team) ?? 0;
-    if (left > 0) {
-      notes.push(
-        `${m.team} cannot be forecast (${m.why}), so its ${unitWords(unitOf(input)).amount(left)} use ${fallback}'s pace.`,
-      );
-    }
+    const own = input.units ? unitOfTeam(input.units, m.team) : pace;
+    const left = unitWords(pace).amount(before[pace].get(m.team) ?? 0);
+    if (!before[pace].get(m.team)) continue;
+    notes.push(
+      own === pace
+        ? `${m.team} cannot be forecast (${m.why}), so its ${left} use ${fallback}'s pace.`
+        : `${m.team} has too little history (${m.why}). Its open work is ${unitWords(own).amount(before[own].get(m.team) ?? 0)}, measured as ${left} at ${fallback}'s pace.`,
+    );
   }
+  for (const p of all) {
+    if (p.left > 0 && p.unit !== p.own)
+      notes.push(
+        `${p.team} uses points, but this forecast counts its work in items (${unitWords(p.unit).amount(p.left)}), because part of it has no points. Work of teams that use its pace is included.`,
+      );
+  }
+  const leftOut = all.reduce((n, p) => n + p.leftOut, 0);
+  if (leftOut > 0) notes.push(leftOutText(leftOut));
   return {
-    unit: unitOf(input),
+    unit: chart,
+    leftOut,
     points,
     sim: c?.sim ?? null,
     future,
     lengthDays: futureSprints(teams.parts[0]?.input.model.columns ?? [], input.asOf, 1).lengthDays,
-    sample: plan.sample,
+    sample: teams.parts[0]?.sample ?? [],
     warnings: result.warnings,
     filtered: isFiltered(input),
     ...(item ? { item } : {}),
@@ -409,6 +490,18 @@ export const ATTRIBUTION_NOTE =
   "Assumes the team's whole velocity goes to this item. Other work in the same sprints competes for it, " +
   'so read the dates as the earliest realistic ones.';
 
+function stillOpen(d: Forecast): { text: string; one: boolean } | null {
+  const { left } = forecastNow(d);
+  const unestimated = d.unit === 'points' ? d.leftOut : 0;
+  const parts = [
+    ...(left > 0 ? [unitWords(d.unit).amount(left)] : []),
+    ...(unestimated > 0 ? [`${unitWords('count').amount(unestimated)} without points`] : []),
+  ];
+  if (parts.length === 0) return null;
+  const one = parts.length === 1 && (unestimated === 1 || (d.unit === 'count' && left === 1));
+  return { text: parts.join(' and '), one };
+}
+
 export const TEAMS_ATTRIBUTION_NOTE =
   "Assumes each team's whole velocity goes to this item. Other work in the same sprints competes for it, " +
   'so read the dates as the earliest realistic ones.';
@@ -420,23 +513,23 @@ export function forecastItem(
   item: ItemScope,
 ): Forecast | { note: string } {
   const only = onlyNow(result, plan.boundaries);
-  const points = remainingAt(input, result, only ? [only] : plan.boundaries, item);
+  const unit = drawnUnit(input, plan, result, item);
+  const points = remainingAt(input, result, only ? [only] : plan.boundaries, item, unit);
   if (!points || (!only && points.length < 2)) {
     const why = unitOf(input) === 'count' ? 'No items to count under' : 'No points under';
     const fix = unitOf(input) === 'count' ? '' : ' Estimate its cards to forecast it.';
     return { note: `${why} ${item.label}.${fix}` };
   }
-  const d = simulated(input, plan, result, points, item);
+  const d = simulated(input, plan, result, points, unit, item);
   d.notes.unshift(datesOnly(d) ? TEAMS_ATTRIBUTION_NOTE : ATTRIBUTION_NOTE);
   if (item.category === 'completed' || item.category === 'removed') {
-    const left = forecastNow(d).left;
+    const left = stillOpen(d);
     const what = item.category === 'removed' ? 'removed' : 'done';
     d.notes.push(
       `${item.label} is already ${what} (${item.state}).` +
-        (left > 0
-          ? ` ${unitWords(d.unit).amount(left)} under it ${d.unit === 'count' && left === 1 ? 'is' : 'are'} still open; no forecast is made.`
-          : ''),
+        (left ? ` ${left.text} under it ${left.one ? 'is' : 'are'} still open; no forecast is made.` : ''),
     );
+    d.notes = d.notes.filter((n) => n !== leftOutText(d.leftOut));
     d.sim = null;
   } else if (d.sim && d.sim.done85 === 1) {
     d.notes.push(
@@ -484,10 +577,12 @@ export function forecastSentence(d: Forecast): string {
   const text = wholeSentence(d);
   if (!d.item) return text;
   const { left } = forecastNow(d);
-  const { long, amount } = unitWords(d.unit);
+  const { long } = unitWords(d.unit);
   if (d.notes.some((n) => n.includes(' is already '))) {
-    return `${d.item.label}: already done${left > 0 ? `, with ${amount(left)} still open under it` : ''}.`;
+    const open = stillOpen(d);
+    return `${d.item.label}: already done${open ? `, with ${open.text} still open under it` : ''}.`;
   }
+  if (left <= 0 && d.leftOut > 0) return `${d.item.label}: ${text}`;
   if (left <= 0) return `${d.item.label}: nothing left, all ${long} under it are done.`;
   return `${d.item.label}: ${text}`;
 }
@@ -499,6 +594,8 @@ function wholeSentence(d: Forecast): string {
   const horizon = sim ? sim.bands.length - 1 : 0;
   const extrapolated = d.future.slice(0, horizon).find((f) => f.extrapolated);
   const scope = d.filtered ? ' with the current filters' : '';
+  if (left <= 0 && d.leftOut > 0)
+    return `No forecast in points: no open points remain${scope}, but there is still open work without points (${unitWords('count').amount(d.leftOut)}). Estimate this work or choose Count for the team.`;
   if (left <= 0) {
     return d.filtered
       ? `Nothing left with the current filters: all shown ${long} are done.`

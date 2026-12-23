@@ -468,7 +468,7 @@ export const getVelocity = defineTool({
     // Multi-team snapshots split velocity by team because mixing all project iterations in one list conflates different teams' sprints.
     const teams = teamVelocities(input, last);
     if (teams && teams.length > 0) {
-      const all = allTeamsVelocity(input, teams, last);
+      const all = allTeamsVelocity(input, last);
       const allFinished = all?.entries.filter((e) => !e.running) ?? [];
       const allRunning = all?.entries.find((e) => e.running);
       const perTeam = teams.map((t) => {

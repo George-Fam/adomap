@@ -4,6 +4,7 @@ import { snapshotSprints } from '../domain/due';
 import { openItemLinks, splitItems } from '../domain/linkItems';
 import { buildMap, highestLevelWithCards, visibleLevels, type MapOptions } from '../domain/mapModel';
 import { forecastTeams, snapshotTeam } from '../domain/pace/teamPace';
+import { paceUnits } from '../domain/pace/teamUnit';
 import { asOfDate, cardRows, isReady, links } from '../domain/workspace';
 import { listedBy } from '../domain/teams';
 import type { ViewContext } from './contract';
@@ -23,9 +24,11 @@ export function viewContext(
   wholeProject: boolean,
 ): ViewContext {
   const model = buildMap(snapshot, profile, options);
+  const isOwn = listedBy(snapshot, wholeProject);
   const { counted, linkItems } = splitItems(snapshot.items, profile);
   const byId = new Map(counted.map((it) => [it.id, it]));
   const l = links(model);
+  const asOf = asOfDate(counted, fetchedAt);
   const cards = cardRows(model).map((r) => r.item);
   return {
     model,
@@ -35,12 +38,13 @@ export function viewContext(
     links: l,
     openItemLinks: openItemLinks(snapshot.dependencies, { byId, linkItems }),
     ready: new Set(cards.filter((c) => isReady(c.id, l)).map((c) => c.id)),
-    isOwn: listedBy(snapshot, wholeProject),
+    isOwn,
     sprints: snapshotSprints(model.columns, snapshot),
-    asOf: asOfDate(counted, fetchedAt),
+    asOf,
     // Absent from a snapshot cached by an older version (the extension's, say).
     calendar: snapshot.calendar ?? null,
     forecastTeams: forecastTeams(snapshot) ?? undefined,
     team: snapshotTeam(snapshot),
+    units: paceUnits({ ...snapshot, items: snapshot.items.filter(isOwn) }, profile, asOf),
   };
 }

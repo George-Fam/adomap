@@ -14,6 +14,7 @@ import {
   type BurndownMini as Mini,
   type BurndownPoint as Point,
 } from '../../../domain/pace/burndown';
+import { pointsLevel } from '../../../domain/pace/points';
 import { perDayFlow, type DayFlow } from '../../../domain/pace/perDay';
 import {
   scopeChanged,
@@ -44,10 +45,10 @@ import { Line, StackedArea, type Point as XY } from '../../shared/chart/marks';
 import { tipProps, type Tip } from '../../shared/chart/tooltip';
 import { DayAxis, DaysControls, useRedraw, useWorkingOnly } from './day-axis';
 import type { Overlay } from './overlays';
-import { pointsAt } from './points-note';
 import { HistoryLine, Loading, loadSprintHistory, type SprintHistory } from './sprint-history';
 import { UnitControl } from './unit-control';
-import { pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
+import { UnitLine } from './unit-line';
+import { paceUnit, pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
 
 const READY = 'var(--s-proposed)';
 const PROGRESS = 'var(--s-in_progress)';
@@ -78,6 +79,7 @@ interface Ready {
   plan: Plan;
   input: PaceInput;
   hasPoints: boolean;
+  above: string | null;
 }
 
 function precheck(ctx: PaceContext): { note: string } | Ready {
@@ -85,9 +87,10 @@ function precheck(ctx: PaceContext): { note: string } | Ready {
   const needsPoints = ctx.headless !== undefined && ctx.headless.unit !== 'count';
   const plan = burndownPlan(input, needsPoints ? 'points' : 'count');
   if ('note' in plan) return plan;
-  const at = pointsAt(ctx);
-  if (needsPoints && at.kind !== 'here') return { note: at.note };
-  return { plan, input, hasPoints: ctx.usePoints && at.kind === 'here' };
+  const at = pointsLevel(ctx.view.profile, ctx.view.model, ctx.view.byId.values());
+  const above = at.kind === 'elsewhere' && at.level < ctx.view.model.cardLevel ? at.note : null;
+  if (needsPoints && above !== null) return { note: above };
+  return { plan, input, hasPoints: ctx.usePoints && above === null, above };
 }
 
 const pastOf = (res: Awaited<ReturnType<PaceContext['history']>>[]): Loaded['past'] =>
@@ -146,15 +149,12 @@ function Live({ ctx, pre }: { ctx: PaceContext; pre: Ready }) {
 
 function useUnit(ctx: PaceContext, pre: Ready): [BurndownUnit, (unit: BurndownUnit) => void] {
   const redraw = useRedraw();
-  const unit = !pre.hasPoints
-    ? 'count'
-    : ctx.headless
-      ? (ctx.headless.unit ?? 'points')
-      : (ctx.prefs?.unit ?? 'points');
+  const own = paceUnit(ctx);
+  const unit = !pre.hasPoints ? 'count' : ctx.headless ? (ctx.headless.unit ?? 'points') : (ctx.prefs?.unit ?? own);
   return [
     unit,
     (next) => {
-      ctx.prefs?.setUnit(next);
+      ctx.prefs?.setUnit(next === own ? null : next);
       redraw();
     },
   ];
@@ -173,7 +173,15 @@ function Body({ ctx, pre, loaded }: { ctx: PaceContext; pre: Ready; loaded: Load
   }, [history, loaded.past, unit]);
   const { snaps, past } = mine;
   if (!history) return <Loading />;
-  const line = <HistoryLine history={history} />;
+  const own = paceUnit(ctx);
+  const why =
+    unit === own ? null : (pre.above ?? `Your choice for this chart on this computer; team or project uses ${own}`);
+  const line = (
+    <>
+      <UnitLine ctx={ctx} unit={unit} why={why} />
+      <HistoryLine history={history} />
+    </>
+  );
   if (!snaps) return line;
   if (snaps.every((x) => x.items.length === 0)) {
     // Skip the chart when every snapshot is empty to avoid an empty 0 to 1 plot.
