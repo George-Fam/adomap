@@ -50,4 +50,4 @@ The pace tools (`get_sprint_burndown` through `get_critical_path`) also return a
 
 See [docs/mcp.md](../docs/mcp.md) for client setup snippets (Claude Code, Codex, VS Code, Cursor), tool arguments, error messages, and security details.
 
-Licence: GPL-3.0-or-later. Bundled package licences are in `dist/THIRD_PARTY_LICENSES.txt`, the Noto Sans font licence (SIL Open Font License 1.1) is in `fonts/OFL.txt`, and the Rust crate licences compiled into `dist/resvg.wasm` are in `licenses/resvg-wasm-crates.txt`.
+Licence: GPL-3.0-or-later. The licences of the bundled packages are in `dist/THIRD_PARTY_LICENSES.txt`, the Noto Sans font licence (SIL Open Font License 1.1) is in `fonts/OFL.txt`, and the Rust crate licences compiled into `dist/resvg.wasm` are in `licenses/resvg-wasm-crates.txt`.

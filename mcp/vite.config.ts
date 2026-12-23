@@ -1,9 +1,10 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { normalizePath, type Plugin } from 'vite';
+import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { thirdPartyLicenses } from '../scripts/licenses/thirdParty.js';
 
 // One Node ES module, dist/adomap-mcp.js: the MCP layer (src/), the page's models and pace charts
 // it imports from ../src, and @modelcontextprotocol/sdk, linkedom and @resvg/resvg-wasm with their
@@ -11,58 +12,16 @@ import { defineConfig } from 'vitest/config';
 // no runtime dependencies. `npm run build` in mcp/; Vite and Vitest come from the repository root.
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8')) as { version: string };
-// Module ids use `/` on every platform once normalised, Windows included.
-const NM = '/node_modules/';
 const resvgWasm = createRequire(import.meta.url).resolve('@resvg/resvg-wasm/index_bg.wasm');
 
-/**
- * dist/LICENSE (the repository's) and dist/THIRD_PARTY_LICENSES.txt: the licence of every npm
- * package that ends up in the bundle, which their licences ask to ship with it.
- */
-function licenses(): Plugin {
+// The repository's licence, and the file render.ts loads from next to the bundle.
+function files(): Plugin {
   return {
-    name: 'adomap-licenses',
+    name: 'adomap-files',
     apply: 'build',
-    generateBundle(_options, bundle) {
-      const roots = new Set<string>();
-      for (const chunk of Object.values(bundle)) {
-        if (chunk.type !== 'chunk') continue;
-        for (const raw of chunk.moduleIds) {
-          const id = normalizePath(raw);
-          const at = id.lastIndexOf(NM);
-          if (at < 0) continue;
-          const rest = id.slice(at + NM.length).split('/');
-          const name = rest[0]?.startsWith('@') ? `${rest[0]}/${rest[1]}` : rest[0];
-          if (name) roots.add(id.slice(0, at + NM.length) + name);
-        }
-      }
-      const parts = [...roots].sort().map((dir) => {
-        const meta = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
-          name: string;
-          version: string;
-          license?: string;
-          repository?: string | { url?: string };
-        };
-        const file = readdirSync(dir).find((f) => /^(licen[cs]e|copying)(\.|$)/i.test(f));
-        // A package without its licence file (@resvg/resvg-wasm): the licence's text from licenses/.
-        const known = join(here, 'licenses', `${meta.license ?? ''}.txt`);
-        const text = file
-          ? readFileSync(join(dir, file), 'utf8').trim()
-          : existsSync(known)
-            ? readFileSync(known, 'utf8').trim()
-            : '(no licence file in the package)';
-        const repo = typeof meta.repository === 'string' ? meta.repository : meta.repository?.url;
-        const source = repo ? `\nSource: ${repo}` : '';
-        return `${meta.name}@${meta.version} (${meta.license ?? 'unknown'})${source}\n\n${text}\n`;
-      });
-      // render.ts loads it from next to the bundle.
+    generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'resvg.wasm', source: readFileSync(resvgWasm) });
       this.emitFile({ type: 'asset', fileName: 'LICENSE', source: readFileSync(join(here, '..', 'LICENSE'), 'utf8') });
-      this.emitFile({
-        type: 'asset',
-        fileName: 'THIRD_PARTY_LICENSES.txt',
-        source: `adomap-mcp bundles these packages.\n\n${parts.join(`\n${'-'.repeat(72)}\n\n`)}`,
-      });
     },
   };
 }
@@ -72,7 +31,7 @@ export default defineConfig({
   clearScreen: false,
   // React's production build: the development one is larger and slower.
   define: { __VERSION__: JSON.stringify(pkg.version), 'process.env.NODE_ENV': JSON.stringify('production') },
-  plugins: [licenses()],
+  plugins: [files(), thirdPartyLicenses('adomap-mcp')],
   ssr: { noExternal: true, target: 'node' },
   build: {
     ssr: join(here, 'src', 'main.ts'),

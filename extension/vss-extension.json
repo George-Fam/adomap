@@ -122,6 +122,7 @@
       "packagePath": "widget-config-burndown.html",
       "addressable": true
     },
+    { "path": "../dist-ext/THIRD_PARTY_LICENSES.txt", "packagePath": "THIRD_PARTY_LICENSES.txt", "addressable": true },
     { "path": "../dist-ext/theme.js", "packagePath": "theme.js", "addressable": true },
     { "path": "../dist-ext/assets", "packagePath": "assets", "addressable": true },
     {

@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
+import { thirdPartyLicenses } from './scripts/licenses/thirdParty.js';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
@@ -24,6 +25,7 @@ export default defineConfig({
   publicDir: '../public',
   base: './',
   clearScreen: false,
+  plugins: [thirdPartyLicenses('The adomap web extension')],
   resolve: {
     alias: { 'adomap-wasm-pkg': wasmPkg },
   },
