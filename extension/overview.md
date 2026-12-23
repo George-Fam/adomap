@@ -4,7 +4,7 @@ Read-only map and planning workspace for Azure DevOps Server and Azure DevOps Se
 
 adomap adds an **adomap** hub under **Boards** for your project. It reads your work items and links using your current browser session and works with custom processes. When you open it, it shows the last loaded data at once and refreshes in the background if that data is older than 15 minutes. While open, it refreshes every 5 minutes.
 
-![adomap Overview showing five project status cards](images/overview.png)
+![adomap Overview with What changed, Needs a decision and five status cards](images/overview.png)
 
 - **Read-only for work items**: adomap never changes work items. It saves only its own shared process profile documents in Azure DevOps extension data. Your theme, team scope, lane choices, and the copy used for **What changed** stay in your browser.
 - **Minimal permission**: requests only the `vso.work` scope (read work items).
@@ -22,6 +22,8 @@ Use the toolbar to switch between **Whole project** and a single team (**Scope**
 - **Act: Attention**: one ranked list (one row per item with all its reasons) with filters for **Held up** (blocked items with age and downstream impact, plus open external dependencies), **Late**, **Stale**, **Missing estimate**, **Orphans** and more, **What's next**, **Nearly done**, and **Snoozed**. You can snooze items locally in your browser.
 - **Items: Table**: sortable list of all matching cards with status, iteration, assignee, points, priority, wave, dependencies, and **Export CSV** / **Copy**.
 - **Report**: **Export report** saves a PDF with the figures, charts, roadmap and open cards, with or without the names of people.
+
+![Attention view listing each item once with the reasons why it needs action](images/attention.png)
 
 ![Roadmap view showing stacked team lanes and cross-team dependencies](images/roadmap-lanes.png)
 

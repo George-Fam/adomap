@@ -140,6 +140,8 @@ These views answer: in what order can work run, and when is it planned?
 - **Satisfied links**: a dependency arrow draws dotted and lighter when every link behind it is satisfied: either linked item is itself done (completed or removed), so the link no longer blocks. This applies on **Waves** and **Roadmap** (including team lanes), in normal, highlighted, and **All arrows** modes. In the side panel's **Waits on** and **Blocks** lists, satisfied links carry a muted note underneath.
 - **Links through items inside cards**: in the side panel's **Waits on** and **Blocks** lists, a link that runs through an item inside a card names that item and number under the listed card. When only the listed card holds an item, the line is `through #29 Task title`. When the open card holds an item, `in this card` stands at the end of the line, as in `through #29 Task title in this card`, or `through #29 Task title and #30 Task title in this card` when both cards hold an item. The number opens the item in the side panel. A link between the cards adds no line. Up to three lines show, then `and N more`. When the listed card is finished but an item inside it remains open, **Waits on** names that item in the `still open` line. The through line below names only the waiting item inside the card you have open. If the link ends on that card itself, only the `still open` line appears. **Blocks** has no `still open` line and keeps the through line.
 
+![Waves view with Focus on one chain of three cards and the other groups folded below](images/waves-focus.png)
+
 ![Roadmap view showing story bars and dependency lines across sprints](images/plan.png)
 
 ### Team lanes on the Roadmap
@@ -185,6 +187,8 @@ An open item is late once its target has passed. The rule is the same in every v
 - When neither the waiting item nor the open work inside it has a sprint with dates, there is **no date to compare**. The link is an order to keep, not a late dependency.
 - A link to a task compares the dates of that task, not of its story. A link with a done item is not compared.
 
+![Side panel with the target of a feature and the dates behind a link it waits on](images/panel.png)
+
 A **planning conflict** and a dependency risk are two different checks. A planning conflict compares the sprints in which two cards sit on the Roadmap, including the items below them. A dependency risk compares the dates of the two linked items. One link can have both. The side panel then shows one warning, with the name of the planning conflict, and the dates below it.
 
 With one team chosen, adomap also reads the dates of all other sprints of the project, so items and links in the sprints of other teams are judged as in **Whole project**. The other sprints get no column. If the server cannot give them, adomap shows a warning, everything else still loads, and items in those sprints say that the dates are not loaded. If the server refuses the sign-in, the refresh stops, with the same message as when it refuses it for the work items. A link without dates can still be a risk. Data saved by an older version has these dates after the next **Refresh**.
@@ -203,6 +207,8 @@ This view answers: what needs action this week, and what is stuck?
   - **What's next and Nearly done**: these are ideas rather than problems, so they stay out of **All**. **What's next** lists ready cards not in a sprint. **Nearly done** lists open parent items above the lowest visible level that are at least 80% done after rounding.
   - **Snooze**: hides an item from the other filters **Until next sprint** (or **Until this sprint ends** if no later dated sprint exists), **Until it changes**, or **For 2 weeks**. Changes to items below it do not count as a change. Open **Snoozed** to see hidden items or choose **Bring back now**. Snoozes stay in this browser or app for this project only: colleagues do not see them, nothing is written to Azure DevOps, and **Overview** still counts snoozed items.
   - **Profile settings**: blocked checks need states marked **Blocked** (in **Profile**, table **States**) or the **Blocked flag (Yes/No)** field (under **Advanced**). Dependency checks need types marked **External** (table **Types**). The page tells you when a check cannot run.
+
+![Attention view listing each item once with the reasons why it needs action](images/attention.png)
 
 ![Attention view with the Held up filter showing blocked items and open external dependencies](images/act.png)
 
@@ -231,6 +237,8 @@ Use the report to show the project to people without adomap. It is a normal PDF 
 | Charts | Sprint burndown, full burndown and forecast, and velocity |
 | Roadmap | The open cards, on landscape pages. A long or wide plan continues on the next page, with the titles and the sprints repeated |
 | Open cards | A table of the open cards at the level chosen in **Cards** |
+
+![Export report dialog with the paper size, Leave out people and a preview of page 1](images/report.png)
 
 - **Paper**: A4 or Letter. The dialog shows page 1 before you save.
 - **Leave out people**: leaves out assignees and external owners in the whole file. A name typed inside a title or a blocked reason stays.

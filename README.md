@@ -2,7 +2,7 @@
 
 Read-only map and planning workspace for Azure DevOps Server and Azure DevOps Services, built for custom processes.
 
-![adomap Overview showing six project status cards](docs/images/overview.png)
+![adomap Overview with What changed, Needs a decision and five status cards](docs/images/overview.png)
 
 adomap never changes work items. The web extension saves only its own shared settings documents.
 
