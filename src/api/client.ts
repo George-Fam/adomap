@@ -20,9 +20,19 @@ export interface MarkStore {
   save(projectId: string, team: string, mark: ReadMark, fetchedAt: number | null): Promise<boolean>;
 }
 
+export interface StateOptions {
+  // ask is set only when the person asked to try again: it lets the host read the keyring
+  // again after a failed read.
+  ask?: boolean;
+  // The host does not read the keyring, so has_token in the answer means nothing.
+  // The extension has no keyring and ignores it.
+  peek?: boolean;
+  onKeyring?: (state: 'waiting' | 'unread') => void;
+}
+
 // Host-neutral interface: keep free of host imports so the store and views bundle without one.
 export interface Client {
-  getState(): Promise<AppSnapshot>;
+  getState(options?: StateOptions): Promise<AppSnapshot>;
   refresh(options?: { codeSignIn?: boolean }): Promise<Refreshed>;
   // Read-only (WIQL ASOF and workitemsbatch asOf); past instants are cached by the host and future ones are returned in future, not fetched.
   history(request: HistoryRequest): Promise<HistoryResult>;
