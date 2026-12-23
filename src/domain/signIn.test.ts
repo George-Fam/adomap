@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { authDisabled, authHint, authKinds, authLabel, detectPlatform, type Platform } from './signIn';
+import { authDisabled, authHint, authKinds, authLabel, credentialsHint, detectPlatform, type Platform } from './signIn';
 
 const SYSTEMS: Record<Platform, { platform: string; userAgent: string }> = {
   windows: { platform: 'Win32', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/130.0' },
@@ -38,6 +38,11 @@ describe('sign-in choices per system', () => {
     expect(authKinds('other', false, 'windows')).toEqual(['pat', 'windows']);
     expect(authDisabled('windows', 'other', false)).toBe(true);
     expect(authHint('other', false, 'windows')).toBeTruthy();
+  });
+
+  it('points to the token only when the sign-in uses one', () => {
+    expect(credentialsHint('pat')).toMatch(/token/i);
+    for (const auth of ['windows', 'entra', undefined] as const) expect(credentialsHint(auth)).toBe('');
   });
 
   it('Services hosts never offer it as a working choice', () => {

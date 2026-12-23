@@ -10,6 +10,7 @@ const api = {
   getState: vi.fn(),
   refresh: vi.fn(),
   saveSettings: vi.fn(),
+  checkSettings: vi.fn(),
   clearToken: vi.fn(),
   detectProfile: vi.fn(),
   saveProfile: vi.fn(),
@@ -114,6 +115,18 @@ describe('store', () => {
     const s = createStore(api);
     expect(await s.detectProfile()).toBeUndefined();
     expect(s.get().error?.code).toBe('unexpected');
+  });
+
+  it('checkSettings reports a refusal and saves nothing', async () => {
+    const refusal = { code: 'invalid_input', message: 'refused' } as const;
+    api.checkSettings.mockRejectedValueOnce(refusal).mockResolvedValueOnce(null);
+    const s = createStore(api);
+    const form: SettingsForm = { settings: DEFAULT_SETTINGS, token: '' };
+    expect(await s.checkSettings(form)).toBe(false);
+    expect(s.get()).toMatchObject({ error: refusal, busy: false, snapshot: null });
+    expect(await s.checkSettings(form)).toBe(true);
+    expect(s.get().error).toBeNull();
+    expect(api.saveSettings).not.toHaveBeenCalled();
   });
 
   it('saveSettings replaces the snapshot', async () => {

@@ -32,8 +32,15 @@ pub async fn history(
 }
 
 #[tauri::command]
-pub fn save_settings(form: SettingsForm, app: State<'_, App>) -> Result<AppSnapshot, AppError> {
-    app.save_settings(form)
+pub fn save_settings(
+    form: SettingsForm,
+    check_only: Option<bool>,
+    app: State<'_, App>,
+) -> Result<Option<AppSnapshot>, AppError> {
+    if check_only.unwrap_or(false) {
+        return app.check_settings(form).map(|()| None);
+    }
+    app.save_settings(form).map(Some)
 }
 
 #[tauri::command]

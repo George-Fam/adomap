@@ -784,6 +784,10 @@ where
             .await
     }
 
+    pub fn check_settings(&self, form: SettingsForm) -> Result<(), AppError> {
+        form.settings.normalized().map(drop).map_err(invalid)
+    }
+
     pub fn save_settings(&self, form: SettingsForm) -> Result<AppSnapshot, AppError> {
         let mut settings = form.settings.normalized().map_err(invalid)?;
         {
@@ -1364,6 +1368,24 @@ mod tests {
 
     fn form(token: &str) -> SettingsForm {
         form_for("DefaultCollection", "Demo", token)
+    }
+
+    #[test]
+    fn checking_settings_refuses_what_saving_would_and_saves_nothing() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        let with = |spn: &str| {
+            let mut form = form("");
+            form.settings.connection.auth = AuthKind::Windows;
+            form.settings.connection.kerberos_spn = Some(spn.into());
+            form
+        };
+        let refused = app.check_settings(with("HTTP/tfs.other.org")).unwrap_err();
+        let unsaved = app.save_settings(with("HTTP/tfs.other.org")).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidInput);
+        assert_eq!(refused.message, unsaved.message);
+        app.check_settings(with("HTTP/tfs01.example.com")).unwrap();
+        assert!(app.load_state().settings.is_none());
     }
 
     #[tokio::test]

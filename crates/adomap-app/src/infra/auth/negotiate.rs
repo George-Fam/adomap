@@ -98,6 +98,23 @@ fn not_verified() -> AppError {
     )
 }
 
+fn refused() -> AppError {
+    AppError::new(
+        ErrorCode::Auth,
+        "The server did not accept the credentials.",
+    )
+}
+
+const CHECK_SPN: &str = "A Kerberos SPN is set in the app's Settings. \
+                         One thing to check is that it is correct and registered in the domain.";
+
+fn explain(mut err: AppError, has_spn: bool) -> AppError {
+    if has_spn && err.code == ErrorCode::Auth {
+        err.message = format!("{} {CHECK_SPN}", err.message);
+    }
+    err
+}
+
 fn challenges(value: &str) -> impl Iterator<Item = (Scheme, Option<&str>)> {
     value.split(',').filter_map(|part| {
         let part = part.trim();
@@ -136,6 +153,8 @@ impl AuthExchange for NegotiateExchange {
         };
         let offered: Vec<(Scheme, Option<&str>)> = challenges(value).collect();
         let binding = self.binding.as_deref();
+        let has_spn = self.spn.is_some();
+        let explain = |e| explain(e, has_spn);
         match &mut self.active {
             None => {
                 // Negotiate (Kerberos first, mutual authentication) whenever it is offered,
@@ -151,22 +170,18 @@ impl AuthExchange for NegotiateExchange {
                 if scheme == Scheme::Ntlm && self.spn.is_some() {
                     return Err(AppError::new(
                         ErrorCode::Auth,
-                        "The server offers only NTLM, which cannot be used with a Kerberos SPN \
-                         override. Clear the Kerberos SPN in Settings, or ask the server \
-                         administrator to enable Negotiate (Kerberos).",
+                        "The server offers only NTLM, which cannot be used while a Kerberos SPN is set. Clear the Kerberos SPN in Settings, or ask your server administrator to enable Kerberos (Negotiate).",
                     ));
                 }
                 // First challenge carries no token; start context without input.
-                let Some(mut context) = (self.start)(scheme, &self.host, self.spn.as_deref())?
-                else {
+                let started = (self.start)(scheme, &self.host, self.spn.as_deref());
+                let Some(mut context) = started.map_err(explain)? else {
                     return Err(AppError::new(
                         ErrorCode::Auth,
-                        "The server offers only NTLM for sign-in, which this platform \
-                         does not support. Ask the server administrator to enable Negotiate \
-                         (Kerberos), or use a personal access token.",
+                        "The server offers only NTLM, which this platform does not support. Ask your server administrator to enable Kerberos (Negotiate), or use a personal access token.",
                     ));
                 };
-                let out = context.step(None, binding)?;
+                let out = context.step(None, binding).map_err(explain)?;
                 self.active = Some((scheme, context));
                 Ok(out.map(|t| header(scheme, &t)))
             }
@@ -178,12 +193,18 @@ impl AuthExchange for NegotiateExchange {
                     .collect();
                 // No token for our scheme (absent, or bare after a token was sent): refused.
                 let Some(token) = mine.into_iter().flatten().next() else {
-                    return Ok(None);
+                    return if has_spn && !context.is_complete() {
+                        Err(explain(refused()))
+                    } else {
+                        Ok(None)
+                    };
                 };
                 if context.is_complete() {
                     return Ok(None);
                 }
-                let out = context.step(Some(&decode(token)?), binding)?;
+                let out = context
+                    .step(Some(&decode(token)?), binding)
+                    .map_err(explain)?;
                 Ok(out.map(|t| header(*active, &t)))
             }
         }
@@ -206,7 +227,9 @@ impl AuthExchange for NegotiateExchange {
             if !context.is_complete() {
                 // A last token of our own (an SPNEGO MIC, say) has nowhere to go and is
                 // dropped; what counts is whether the context is now established.
-                let _ = context.step(Some(&decode(token)?), self.binding.as_deref())?;
+                context
+                    .step(Some(&decode(token)?), self.binding.as_deref())
+                    .map_err(|e| explain(e, self.spn.is_some()))?;
             }
         }
         // Established is required; the mutual authentication flag is not checked. GSSAPI
@@ -227,6 +250,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+    use adomap_core::azure_devops::request::redact;
 
     static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -316,6 +340,73 @@ mod tests {
         let err = ex.next(Some("NTLM")).unwrap_err();
         assert_eq!(err.code, ErrorCode::Auth);
         assert!(err.message.contains("offers only NTLM"));
+        assert!(err.message.contains("Kerberos (Negotiate)"));
+        assert_eq!(redact(&err.message), err.message);
+    }
+
+    #[test]
+    fn failures_mention_the_spn_only_when_one_is_set() {
+        fn no_credentials(
+            _: Scheme,
+            _: &str,
+            _: Option<&str>,
+        ) -> Result<Option<Box<dyn AuthContext>>, AppError> {
+            Err(AppError::new(
+                ErrorCode::Auth,
+                "Windows sign-in failed (synthetic, 0x8009030e).",
+            ))
+        }
+        fn starts(
+            scheme: Scheme,
+            _: &str,
+            _: Option<&str>,
+        ) -> Result<Option<Box<dyn AuthContext>>, AppError> {
+            Ok(Some(Box::new(Fake { scheme, step: 0 })))
+        }
+        let spn = "HTTP/tfs01.example.com";
+        let begin = |start: Start, set: bool| {
+            NegotiateAuthenticator::with_start(start, set.then(|| spn.to_string()))
+                .begin("tfs.example.com")
+                .unwrap()
+        };
+        let plain = begin(no_credentials, false)
+            .next(Some("Negotiate"))
+            .unwrap_err();
+        assert!(!plain.message.contains("SPN"), "{}", plain.message);
+        let start = begin(no_credentials, true)
+            .next(Some("Negotiate"))
+            .unwrap_err();
+        assert!(
+            start.message.starts_with(&plain.message),
+            "{}",
+            start.message
+        );
+
+        let bad = format!("Negotiate {}", b64("bad"));
+        let mut ex = begin(starts, true);
+        ex.next(Some("Negotiate")).unwrap().unwrap();
+        let step = ex.next(Some(&bad)).unwrap_err();
+        let mut ex = begin(starts, true);
+        ex.next(Some("Negotiate")).unwrap().unwrap();
+        let finish = ex.finish(&[bad]).unwrap_err();
+        let mut ex = begin(starts, true);
+        ex.next(Some("Negotiate")).unwrap().unwrap();
+        let refused = ex.next(Some("Negotiate, NTLM")).unwrap_err();
+        assert!(refused
+            .message
+            .starts_with("The server did not accept the credentials."));
+        let mut ex = begin(starts, true);
+        ex.next(Some("Negotiate")).unwrap().unwrap();
+        for token in ["s1", "s2"] {
+            ex.next(Some(&format!("Negotiate {}", b64(token)))).unwrap();
+        }
+        assert!(ex.next(Some("Negotiate")).unwrap().is_none());
+        for err in [start, step, finish, refused] {
+            assert_eq!(err.code, ErrorCode::Auth);
+            assert!(err.message.contains("Kerberos SPN"), "{}", err.message);
+            assert!(!err.message.contains(spn), "{}", err.message);
+            assert_eq!(redact(&err.message), err.message);
+        }
     }
 
     #[test]

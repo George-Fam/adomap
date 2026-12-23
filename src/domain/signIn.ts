@@ -61,3 +61,7 @@ export function authHint(platform: Platform, services: boolean, auth: AuthKind):
   if (auth !== 'windows') return undefined;
   return platform === 'windows' ? HINTS.windows : HINTS.linux;
 }
+
+export function credentialsHint(auth: AuthKind | undefined): string {
+  return auth === 'pat' ? 'The server rejected the credentials. Check the token in Settings.' : '';
+}

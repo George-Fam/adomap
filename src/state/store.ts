@@ -166,6 +166,10 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       const signIn = form.token.trim() !== '' || (auth !== undefined && auth !== form.settings.connection.auth);
       return (signIn ? signInAction : snapshotAction)(() => client.saveSettings(form));
     },
+    async checkSettings(form: SettingsForm): Promise<boolean> {
+      const check = client.checkSettings?.bind(client);
+      return !check || (await run(() => check(form))) !== undefined;
+    },
     async switchProject(id: string): Promise<boolean> {
       const settings = state.snapshot?.settings;
       if (!settings || state.busy || settings.active_project === id || !settings.projects.some((p) => p.id === id))

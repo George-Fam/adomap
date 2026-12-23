@@ -86,7 +86,7 @@ const ID_AFTER: [&str; 1] = ["workitems"];
 const MAX_TYPE_KEY: usize = 100;
 // Security allowlist: only these static prefixes are written to traces, never raw error text
 // (must stay in sync with transport and auth errors).
-const FIXED_MESSAGES: [&str; 54] = [
+const FIXED_MESSAGES: [&str; 56] = [
     "The secure connection to the server failed",
     "Could not read the CA certificate file",
     "The CA certificate setting must name a PEM file of at most 1 MiB",
@@ -108,8 +108,10 @@ const FIXED_MESSAGES: [&str; 54] = [
     "Sign-in without a token is not supported on this platform",
     "The server did not prove its identity during sign-in",
     "The server sent an invalid sign-in challenge",
-    "The server offers only NTLM for sign-in",
+    "The server offers only NTLM, which this platform does not support",
+    "The server offers only NTLM, which cannot be used while a Kerberos SPN is set",
     "Windows sign-in failed",
+    "Windows sign-in with a Kerberos SPN override did not complete using Kerberos with mutual authentication",
     "Kerberos sign-in failed",
     "Kerberos sign-in did not authenticate the server",
     "Entra ID sign-in is for Azure DevOps Services over HTTPS only",
@@ -953,6 +955,7 @@ fn is_template_segment(s: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use adomap_core::azure_devops::request::redact;
     use reqwest::header::HeaderValue;
 
     use super::*;
@@ -1284,6 +1287,18 @@ mod tests {
                 json!({ "code": "Auth", "message": "Kerberos sign-in failed" }),
             ),
             (
+                AppError::new(ErrorCode::Auth, "The server offers only NTLM, which cannot be used while a Kerberos SPN is set. Clear it."),
+                json!({ "code": "Auth", "message": "The server offers only NTLM, which cannot be used while a Kerberos SPN is set" }),
+            ),
+            (
+                AppError::new(ErrorCode::Auth, "The server offers only NTLM, which this platform does not support. Ask."),
+                json!({ "code": "Auth", "message": "The server offers only NTLM, which this platform does not support" }),
+            ),
+            (
+                AppError::new(ErrorCode::Auth, "Windows sign-in with a Kerberos SPN override did not complete using Kerberos with mutual authentication. Check."),
+                json!({ "code": "Auth", "message": "Windows sign-in with a Kerberos SPN override did not complete using Kerberos with mutual authentication" }),
+            ),
+            (
                 AppError::new(ErrorCode::NoToken, "To sign in, open https://login.example.test and enter SYNTHCODE"),
                 json!({ "code": "NoToken", "message": "<value>" }),
             ),
@@ -1310,6 +1325,9 @@ mod tests {
         ];
         for (err, expected) in cases {
             assert_eq!(error_value(&err), expected, "{}", err.message);
+        }
+        for message in FIXED_MESSAGES {
+            assert_eq!(redact(message), message);
         }
     }
 

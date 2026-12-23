@@ -17,6 +17,10 @@ export interface Client {
   // Read-only (WIQL ASOF and workitemsbatch asOf); past instants are cached by the host and future ones are returned in future, not fetched.
   history(request: HistoryRequest): Promise<HistoryResult>;
   saveSettings(form: SettingsForm): Promise<AppSnapshot>;
+  // Runs the same host-side validation as saveSettings without saving, so the page can reject
+  // invalid values before asking for confirmation without duplicating the rules; omitted by hosts
+  // that have no such confirmation (the web extension).
+  checkSettings?(form: SettingsForm): Promise<null>;
   learnProject?(): Promise<AppSnapshot>;
   detectProfile(): Promise<Detection>;
   saveProfile(profile: Profile, overlay?: ProjectOverlay | null, projectId?: string | null): Promise<AppSnapshot>;
