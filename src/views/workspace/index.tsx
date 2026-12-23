@@ -115,11 +115,14 @@ export function Workspace({
   store,
   settings,
   input,
+  dataRound,
   memory: given,
 }: {
   store: WorkspaceHost;
   settings: Settings | null;
   input: WorkspaceInput;
+  // Changes when data comes back after there was none: after another team or sign-in.
+  dataRound: number;
   memory?: ProjectMemoryStore;
 }) {
   const [memory] = useState(() => given ?? createProjectMemory());
@@ -159,6 +162,16 @@ export function Workspace({
   const toolbar = useRef<HTMLDivElement>(null);
   const narrow = useNarrow(toolbar, NARROW_PX);
   const projectId = session.id;
+
+  const active = activeProject(settings);
+  const chosen = useMemo(
+    () => JSON.stringify([dataRound, activeId, active?.team.trim() ?? '', active?.overlay ?? null, input.profile]),
+    [dataRound, activeId, active, input],
+  );
+  // Settings arrive before the data they ask for, so what the data is about is noted when the data comes.
+  const [arrived, setArrived] = useState({ input, chosen });
+  if (arrived.input !== input) setArrived({ input, chosen });
+  const subject = `${arrived.chosen} ${chosen}`;
 
   if (session.input !== input || session.projects !== projects) {
     let id = session.id;
@@ -602,6 +615,7 @@ export function Workspace({
               team: built.team,
               openView,
               recall,
+              subject,
               focusCard: setFocusCard,
             })}
             {viewFailed && <LoadFailed part={viewPart} onRetry={focusTab} />}
