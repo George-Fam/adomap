@@ -20,11 +20,6 @@ export interface RoadmapCard {
   target: { column: number; frac: number; late: boolean } | null;
 }
 
-export function cardFacts(card: WorkItem, lane?: string): string {
-  const points = card.points === null ? null : `${card.points} pt`;
-  return [`${card.title} (#${card.id})`, lane, card.state, card.assignee, points].filter(Boolean).join(', ');
-}
-
 export function targetPlace(iso: string, columns: readonly MapColumn[]): { column: number; frac: number } | null {
   const t = localDayStart(iso);
   if (t === null) return null;

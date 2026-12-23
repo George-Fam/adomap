@@ -3,7 +3,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapColumn } from '../../domain/mapModel';
 import { childrenIndex } from '../../domain/workspace';
-import { cardFacts, columnTiming, computeCard, isUndated, plannedIn, targetPlace } from './model';
+import { columnTiming, computeCard, isUndated, plannedIn, targetPlace } from './model';
 
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');
@@ -30,11 +30,6 @@ const item = (id: number, p: Partial<WorkItem>): WorkItem =>
 const profile = { blocked_states: ['Blocked'], dependency_types: ['Dep'] } as unknown as Profile;
 
 describe('roadmap model', () => {
-  it('names the state, the assignee and the points of a card, and only what is set', () => {
-    const card = item(7, { title: 'Export', state: 'Active', assignee: 'Riley Sample', points: 0 });
-    expect(cardFacts(card)).toBe('Export (#7), Active, Riley Sample, 0 pt');
-    expect(cardFacts(item(8, { assignee: null }), 'Team A')).toBe('t (#8), Team A, New');
-  });
   it('spans descendants and counts hatch, blocked and dependencies', () => {
     const card = item(1, { item_type: 'Feature' });
     const items = [

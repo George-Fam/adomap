@@ -31,6 +31,8 @@ import { uid } from '../shared/dom';
 import { plural } from '../shared/format';
 import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
 import { SATISFIED_NOTE, SVG_NS, arrowMarker, highlightChain, type Arrow } from '../shared/graph';
+import { BoardTip, type TipOf } from '../shared/boardTip';
+import { factLines, plainFacts, sentence, type CardFacts, type Fact } from '../shared/cardFacts';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch, StateBadge } from '../shared/ui';
 import { CARD_H, CARD_W, COL_GAP, layoutWaves, linkedIds, PAD, ROW_GAP, SUB_GAP } from './layout';
@@ -208,10 +210,10 @@ function Waves({
   const shortest = Math.min(...l.lanes.map((b) => b.height * s));
 
   const cardParts = useMemo(() => {
-    const waveText = (id: number): string => {
-      if (cycleIds.has(id)) return 'in a dependency cycle';
+    const waveFact = (id: number): Fact => {
+      if (cycleIds.has(id)) return { text: 'in a dependency cycle', tone: 'crit' };
       const w = sched.waves.get(id);
-      return w === undefined ? 'after a dependency cycle' : `wave ${w + 1}`;
+      return w === undefined ? { text: 'after a dependency cycle', tone: 'behind' } : { text: `wave ${w + 1}` };
     };
     return new Map(
       allCards.map((it) => {
@@ -226,10 +228,18 @@ function Waves({
         else if (!waves.has(it.id)) cls.push('is-behind');
         if (from !== undefined) cls.push('is-deferred');
         if (held !== null) cls.push('is-held');
-        const more = [it.state, waveText(it.id)];
-        if (ready) more.push('ready to start');
-        if (from !== undefined) more.push(`ready in wave ${from + 1}, deferred by wave limit`);
-        if (held !== null) more.push(`waiting on ${held}`);
+        const facts: CardFacts = {
+          item: it,
+          pct: null,
+          lines: factLines([
+            sentence([
+              waveFact(it.id),
+              ready && { text: 'ready to start' },
+              from !== undefined && { text: `ready in wave ${from + 1}, deferred by wave limit` },
+            ]),
+            sentence([held !== null && { text: `waiting on ${held}`, tone: 'behind' }]),
+          ]),
+        };
         const body = (
           <>
             <span className="wv-card-top">
@@ -238,7 +248,7 @@ function Waves({
                   ✓
                 </span>
               )}
-              <StateBadge item={it} profile={profile} className="wv-chip" />
+              <StateBadge item={it} profile={profile} className="wv-chip" inTip />
               <span className="wv-id">{`#${it.id}`}</span>
               {it.points !== null && <span className="wv-pts">{`${it.points} pt`}</span>}
               <span className="wv-deferred" hidden={from === undefined}>
@@ -249,10 +259,12 @@ function Waves({
             {held !== null && <span className="wv-held">{`Waiting on ${held}`}</span>}
           </>
         );
-        return [it.id, { cls: cls.join(' '), title: `#${it.id} ${it.title}\n${more.join(' · ')}`, body }];
+        return [it.id, { cls: cls.join(' '), facts, label: plainFacts(facts), body }];
       }),
     );
   }, [allCards, ctx.ready, sched, profile, cycleIds, waves, waits]);
+
+  const tipOf = useCallback<TipOf>((el) => cardParts.get(Number(el.dataset['id']))?.facts ?? null, [cardParts]);
 
   function setChain(): void {
     const g = gfx.current;
@@ -718,7 +730,8 @@ function Waves({
                   className={`${c?.cls ?? 'wv-card'}${it.id === sel.id ? ' is-selected' : ''}`}
                   aria-pressed={it.id === sel.id}
                   data-id={String(it.id)}
-                  title={c?.title}
+                  data-tip="card"
+                  aria-label={c?.label}
                   hidden={!placed.has(it.id)}
                   style={pos}
                   onClick={() => actions.select(it.id)}
@@ -738,6 +751,7 @@ function Waves({
           />
         </div>
       </div>
+      <BoardTip board={boardRef} profile={profile} tipOf={tipOf} />
     </div>
   );
 }
