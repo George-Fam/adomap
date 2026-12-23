@@ -24,7 +24,7 @@ fi
 
 identifier=io.github.adomap
 project=Atlas
-views="rollup roadmap waves map table blockers attention sprint"
+views="rollup roadmap waves table attention sprint"
 app="${APP_DIR:-/Applications}/adomap.app"
 cli="$app/Contents/MacOS/adomap-cli"
 data="$HOME/Library/Application Support/$identifier"
