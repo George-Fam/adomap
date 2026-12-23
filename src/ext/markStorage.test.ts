@@ -34,7 +34,7 @@ describe('saved copy of the last reading', () => {
       () => 1,
     );
     expect(await store.load('p', '')).toEqual({ canKeep: true, mark: null });
-    expect(await store.save('p', '', mark())).toBe(true);
+    expect(await store.save('p', '', mark(), 1)).toBe(true);
     expect(await store.load('p', ' ')).toEqual({ canKeep: true, mark: mark() });
     expect(await store.load('p', 'A')).toEqual({ canKeep: true, mark: null });
     expect(await store.load('q', '')).toEqual({ canKeep: true, mark: null });
@@ -48,12 +48,12 @@ describe('saved copy of the last reading', () => {
       () => owner,
       () => 1,
     );
-    await store.save('p', '', mark());
+    await store.save('p', '', mark(), 1);
     owner = { ...OWNER, userId: 'two' };
     expect(await store.load('p', '')).toEqual({ canKeep: true, mark: null });
     owner = { ...OWNER, userId: '' };
     expect(await store.load('p', '')).toEqual({ canKeep: false });
-    expect(await store.save('p', '', mark())).toBe(false);
+    expect(await store.save('p', '', mark(), 1)).toBe(false);
     expect(storage.entries.size).toBe(1);
     expect([...storage.entries.keys()].join()).not.toContain('one');
   });
@@ -66,7 +66,7 @@ describe('saved copy of the last reading', () => {
       () => OWNER,
       () => ++now,
     );
-    for (let i = 0; i <= MARKS_MAX; i++) await store.save(`p${i}`, '', mark());
+    for (let i = 0; i <= MARKS_MAX; i++) await store.save(`p${i}`, '', mark(), 1);
     expect(storage.entries.size).toBe(MARKS_MAX);
     expect(await store.load('p0', '')).toEqual({ canKeep: true, mark: null });
     for (const e of storage.entries.values()) (e.mark as { format: number }).format = 9;
@@ -81,7 +81,7 @@ describe('saved copy of the last reading', () => {
       () => 1,
     );
     expect(await broken.load('p', '')).toEqual({ canKeep: false });
-    expect(await broken.save('p', '', mark())).toBe(false);
+    expect(await broken.save('p', '', mark(), 1)).toBe(false);
   });
 
   it('drops a copy with one broken entry', async () => {
@@ -102,7 +102,7 @@ describe('saved copy of the last reading', () => {
         () => OWNER,
         () => 1,
       );
-      await store.save('p', '', { ...mark(), items: [good], sprints: [sprint], ...over } as ReadMark);
+      await store.save('p', '', { ...mark(), items: [good], sprints: [sprint], ...over } as ReadMark, 1);
       const loaded = await store.load('p', '');
       const kept = loaded.canKeep && loaded.mark !== null;
       expect(storage.entries.size).toBe(kept ? 1 : 0);

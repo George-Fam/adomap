@@ -21,7 +21,7 @@ export function useAfterPaint<K extends { subject: string }, T>(
     };
     const run = async (): Promise<void> => {
       const value = await work(key, first);
-      if (!dead) setShown({ key, value, done: value !== null });
+      if (!dead) setShown({ key, value, done: true });
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const frame = requestAnimationFrame(() => {

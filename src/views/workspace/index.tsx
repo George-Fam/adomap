@@ -239,8 +239,10 @@ export function Workspace({
   const overlay = activeProject(settings)?.overlay ?? EMPTY_OVERLAY;
   const marks = useMemo(
     () =>
-      store.marks && projectId !== null ? { store: store.marks, projectId, team: teamInScope, overlay } : undefined,
-    [store, projectId, teamInScope, overlay],
+      store.marks && projectId !== null
+        ? { store: store.marks, projectId, team: teamInScope, overlay, fetchedAt: input.fetchedAt }
+        : undefined,
+    [store, projectId, teamInScope, overlay, input],
   );
 
   const built = useMemo(() => {

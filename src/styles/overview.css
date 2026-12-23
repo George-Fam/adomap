@@ -23,9 +23,11 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+/* WebKitGTK keeps the height of an automatic row when the window gets narrower, and the panel cuts off its last item. */
 .ov-panels {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
   gap: 0.75rem;
   padding: 0.9rem 0.75rem 0;
 }
