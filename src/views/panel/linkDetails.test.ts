@@ -86,11 +86,31 @@ describe('linkDetails', () => {
     expect(linkDetails(contextOf(items, pairs([10, 11, 12])), 2).before.get(1)?.more).toBe(0);
   });
 
-  it('carries the planning conflict to both ends, and has nothing for a linked task itself', () => {
+  it('carries the planning conflict to both ends, and only the dates for a linked task itself', () => {
     const items = [feature(1), feature(2, { iteration: 'P\\S1' }), task(10, 1)];
     const ctx = contextOf(items, [[10, 2]]);
     expect(linkDetails(ctx, 2).before.get(1)?.conflict).toBe('unplanned');
     expect(linkDetails(ctx, 1).after.get(2)?.conflict).toBe('unplanned');
-    expect(linkDetails(ctx, 10).after.size).toBe(0);
+    expect(linkDetails(ctx, 10).after.get(2)).toMatchObject({ through: [], conflict: null, dates: [{ days: null }] });
+  });
+
+  it('compares the dates of the linked items, not of their cards, and puts the longest risk first', () => {
+    const items = [
+      feature(1, { target: '2026-01-01T00:00:00Z' }),
+      feature(2, { iteration: 'P\\S1' }),
+      { ...task(10, 1), target: '2026-01-08T00:00:00Z' },
+      { ...task(11, 1), target: '2026-01-20T00:00:00Z' },
+    ];
+    const ctx = contextOf(items, [
+      [10, 2],
+      [11, 2],
+      [1, 2],
+    ]);
+    const detail = linkDetails(ctx, 2).before.get(1);
+    expect(detail?.dates.map((d) => [d.pred, d.days])).toEqual([
+      [11, 15],
+      [10, 3],
+    ]);
+    expect(linkDetails(ctx, 10).after.get(2)?.dates[0]?.days).toBe(3);
   });
 });

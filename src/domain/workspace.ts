@@ -132,11 +132,6 @@ export function linksOf(edges: ReadonlyArray<readonly [number, number]>): LinkEn
   return { before, after };
 }
 
-export function itemLinks(model: MapModel): Links {
-  const open = linksOf(model.openLinks.flatMap((l) => l.items));
-  return { ...open, open };
-}
-
 export function isReady(id: number, l: Links): boolean {
   return !l.open.before.has(id);
 }

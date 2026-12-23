@@ -88,6 +88,14 @@
   color: var(--behind);
   font-weight: 600;
 }
+.panel-unknown,
+.panel-fields .panel-source {
+  color: var(--muted);
+}
+.panel-fields .panel-source {
+  display: block;
+  margin: 0;
+}
 .panel-forecast-body {
   display: block;
   margin-top: 0.5rem;
