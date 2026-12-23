@@ -17,18 +17,21 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnPlacer, withSpanColumns } from '../../domain/cardSpan';
 import type { MapColumn, MapModel } from '../../domain/mapModel';
 import { findConflicts, type Conflict } from '../../domain/roadmapConflicts';
-import { defaultTeamAxis, type ColumnSpan, type TeamAxis, type TimeOf } from '../../domain/teamAxis';
+import { defaultTeamAxis, type TeamAxis, type TimeOf } from '../../domain/teamAxis';
 import { hasDates } from '../../domain/sprints';
 import { childrenIndex, isDone, openEdges, type StatusFilter } from '../../domain/workspace';
 import type { ContentViewProps, GroupKey, MapViewState, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
-import { cardFacts, columnTiming, computeCard, isUndated, plannedIn, type RoadmapCard } from './model';
+import { columnTiming, computeCard, isUndated, plannedIn, type RoadmapCard } from './model';
 import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
 import { SATISFIED_NOTE } from '../shared/graph';
-import { attachDeps, ConflictMark, conflictText, type Deps } from './deps';
+import { attachDeps, ConflictMark, type Deps } from './deps';
+import { boardFacts } from './facts';
 import { FoldButtons, groupKey, useFold } from './fold';
 import { type GroupCard, GroupHead, groupProgress } from './group';
 import { plural, shortDate, shortRange } from '../shared/format';
+import { BoardTip, type TipOf } from '../shared/boardTip';
+import { plainFacts, type CardFacts } from '../shared/cardFacts';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch } from '../shared/ui';
 import { BlockedMark, UndatedNote, waveBadges, type WaveBadges } from './marks';
@@ -74,7 +77,6 @@ interface Plan {
   undated: boolean;
   cardCount: number;
   conflicts: Conflict[];
-  spanOf: (id: number) => ColumnSpan | null;
   grouped: boolean;
   groups: Array<{ key: string; item: WorkItem | null; rows: Row[] }>;
 }
@@ -106,15 +108,6 @@ function plan(ctx: ViewContext): Plan {
     model.groups.flatMap((g) => g.cells.flat()).map((c) => [c.id, plannedIn(c, kids, timeOf)] as const),
   );
   const conflicts = findConflicts(openEdges(model), planned);
-  // For conflict text, prefer dated columns when a card spans both dated and undated sprints,
-  // so the message names the dated sprints that were compared rather than an undated one.
-  const spanOf = (id: number): ColumnSpan | null => {
-    const at = [...(planned.get(id)?.paths ?? [])].flatMap((path) => placeOf(path) ?? []);
-    const dated = at.filter((s) => isDated(s.first));
-    const use = dated.length > 0 ? dated : at;
-    if (use.length === 0) return null;
-    return { first: Math.min(...use.map((s) => s.first)), last: Math.max(...use.map((s) => s.last)) };
-  };
   const groups = model.groups.map((g, gi) => {
     const rows = g.cells.flat().map((card) => ({ card, data: dataById.get(card.id) as RoadmapCard }));
     rows.sort((a, b) => (a.data.span?.first ?? n) - (b.data.span?.first ?? n));
@@ -125,7 +118,7 @@ function plan(ctx: ViewContext): Plan {
     };
   });
   const grouped = model.groupLevel !== model.cardLevel;
-  return { model, axis: axis ?? null, cols, undated: isUndated(cols), cardCount, conflicts, spanOf, grouped, groups };
+  return { model, axis: axis ?? null, cols, undated: isUndated(cols), cardCount, conflicts, grouped, groups };
 }
 
 export function RoadmapView(props: Props) {
@@ -141,11 +134,12 @@ export function RoadmapView(props: Props) {
 }
 
 function RowBody({
-  row: { card, data: d },
+  row,
   p,
   ctx,
   actions,
   conflictsOf,
+  factsOf,
   wave,
 }: {
   row: Row;
@@ -153,25 +147,21 @@ function RowBody({
   ctx: ViewContext;
   actions: ViewActions;
   conflictsOf: ReadonlyMap<number, Conflict[]>;
+  factsOf: (row: Row) => CardFacts;
   wave: WaveBadges;
 }) {
+  const { card, data: d } = row;
   const { cols } = p;
   const n = cols.length;
   const select = (): void => actions.select(card.id);
   const open = (): void => actions.openItem(card.id);
   const mine = conflictsOf.get(card.id) ?? [];
   const pctText = `${Math.round(d.pct * 100)}%`;
-  const ttl = (id: number): string => `#${id} ${ctx.byId.get(id)?.title ?? ''}`.trim();
-  const summary =
-    `${cardFacts(card)}, ${pctText} done` +
-    (d.blocked > 0 ? `, ${d.blocked} blocked` : '') +
-    (d.openDeps > 0 ? `, ${d.openDeps} open external dependencies` : '') +
-    mine.map((c) => `. Planning conflict: ${conflictText(c, cols, p.spanOf, ttl)}`).join('');
-  const unplannedText = `${summary}. ${plural(d.openUnplanned, 'open item')} without an iteration`;
+  const summary = plainFacts(factsOf(row));
   return (
     <>
       <div className="rm-label">
-        <button type="button" className="rm-title" title={summary} onClick={select} onDoubleClick={open}>
+        <button type="button" className="rm-title" title={card.title} onClick={select} onDoubleClick={open}>
           {card.title}
         </button>
         {wave(card.id)}
@@ -196,7 +186,7 @@ function RowBody({
               gridColumn: place(d.span.first, d.span.last),
             } as CSSProperties
           }
-          title={summary}
+          data-tip="card"
           aria-label={summary}
           // Set to true on the selected card's bar (Board), outside this memoised body.
           aria-pressed={false}
@@ -222,8 +212,8 @@ function RowBody({
           type="button"
           className="rm-hatch"
           style={{ gridColumn: place(n - 1, n - 1) }}
-          title={unplannedText}
-          aria-label={unplannedText}
+          data-tip="card"
+          aria-label={d.span ? `${card.title}: ${plural(d.openUnplanned, 'open item')} without an iteration` : summary}
           onClick={select}
           onDoubleClick={open}
         >
@@ -292,20 +282,38 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
   const deps = useRef<Deps | null>(null);
   const rowEls = useRef(new Map<number, HTMLElement>());
 
+  const { conflictsOf, factsOf, tipOf } = useMemo(() => {
+    const byCard = new Map<number, Conflict[]>();
+    for (const c of conflicts) for (const id of [c.pred, c.succ]) byCard.set(id, [...(byCard.get(id) ?? []), c]);
+    const facts = ({ card, data }: Row): CardFacts =>
+      boardFacts(card, data, byCard.get(card.id) ?? [], (id) => ctx.byId.get(id)?.title ?? '');
+    const rows = new Map(p.groups.flatMap((g) => g.rows).map((r) => [r.card.id, r]));
+    const tip: TipOf = (el) => {
+      const row = rows.get(Number(el.closest<HTMLElement>('.rm-card')?.dataset['id']));
+      return row ? facts(row) : null;
+    };
+    return { conflictsOf: byCard, factsOf: facts, tipOf: tip };
+  }, [p, conflicts, ctx]);
+
   const bodies = useMemo(() => {
-    const conflictsOf = new Map<number, Conflict[]>();
-    for (const c of conflicts)
-      for (const id of [c.pred, c.succ]) conflictsOf.set(id, [...(conflictsOf.get(id) ?? []), c]);
     const wave = waveBadges(model);
     const out = new Map<number, ReactNode>();
     for (const g of p.groups)
       for (const row of g.rows)
         out.set(
           row.card.id,
-          <RowBody row={row} p={p} ctx={ctx} actions={actions} conflictsOf={conflictsOf} wave={wave} />,
+          <RowBody
+            row={row}
+            p={p}
+            ctx={ctx}
+            actions={actions}
+            conflictsOf={conflictsOf}
+            factsOf={factsOf}
+            wave={wave}
+          />,
         );
     return { out, head: <HeadRow p={p} ctx={ctx} /> };
-  }, [p, model, conflicts, ctx, actions]);
+  }, [p, model, conflictsOf, factsOf, ctx, actions]);
 
   const groups = useMemo(() => {
     const asCard = (r: Row): GroupCard => ({ card: r.card, d: r.data });
@@ -585,6 +593,7 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
           <div className="rm-dep-wrap" ref={wrapRef} />
         </div>
       </div>
+      <BoardTip board={scrollRef} profile={ctx.profile} tipOf={tipOf} />
     </div>
   );
 }

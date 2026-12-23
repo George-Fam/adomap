@@ -1,5 +1,5 @@
 import type { Snapshot } from '../../api/generated/Snapshot';
-import type { ConflictKind } from '../../domain/roadmapConflicts';
+import type { Profile } from '../../api/generated/Profile';
 import {
   Caption1,
   Checkbox,
@@ -20,7 +20,7 @@ import { DAY } from '../../domain/sprints';
 import type { StatusFilter } from '../../domain/workspace';
 import { s as svg } from '../shared/chart/svg';
 import { NoCards } from '../shared/ui';
-import { shortDate, shortRange, plural } from '../shared/format';
+import { shortDate, shortRange } from '../shared/format';
 import { SATISFIED_NOTE, arrowMarker } from '../shared/graph';
 import { cubicPath } from '../shared/helpers';
 import { uid } from '../shared/dom';
@@ -37,7 +37,9 @@ import {
   type LaneSprint,
   type LanesModel,
 } from './lanes';
-import { cardFacts } from './model';
+import { CONFLICT_NOTE, laneFacts, laneName, linkFacts, NOT_IN_TEAM } from './facts';
+import { BoardTip, type TipOf } from '../shared/boardTip';
+import { plainFacts, type CardFacts } from '../shared/cardFacts';
 import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
 
 export interface LanesInput {
@@ -47,14 +49,6 @@ export interface LanesInput {
 
 const fmtRange = (a: number, b: number): string =>
   shortRange(new Date(a).toISOString(), new Date(b - DAY).toISOString());
-
-const laneName = (l: Lane): string => (l.other ? 'Other' : l.team);
-
-const CONFLICT_NOTE: Record<ConflictKind, string> = {
-  unplanned: 'no sprint yet',
-  same: "starts in the predecessor's last sprint",
-  before: 'starts before the predecessor ends',
-};
 
 export function LanesView({
   ctx,
@@ -79,6 +73,7 @@ export function LanesView({
   return (
     <LanesBoard
       data={data}
+      profile={ctx.profile}
       wave={wave}
       collapsed={state.collapsed}
       status={status}
@@ -91,6 +86,7 @@ export function LanesView({
 
 function LanesBoard({
   data,
+  profile,
   wave,
   collapsed,
   status,
@@ -99,6 +95,7 @@ function LanesBoard({
   sel,
 }: {
   data: LanesModel;
+  profile: Profile;
   wave: WaveBadges;
   collapsed: ReadonlySet<GroupKey>;
   status: StatusFilter;
@@ -154,6 +151,18 @@ function LanesBoard({
     ro.observe(scroll);
     return () => ro.disconnect();
   }, []);
+
+  const tipOf = useMemo<TipOf>(() => {
+    const byId = new Map(p?.cards.map((c) => [c.card.id, c]));
+    return (el) => {
+      const c = byId.get(Number(el.closest<HTMLElement>('.ln-card')?.dataset['id']));
+      if (!p || !c) return null;
+      const kind = el.dataset['tip'];
+      if (kind === 'needs') return linkFacts(linksOf(p, c).waits, kind);
+      if (kind === 'blocks') return linkFacts(linksOf(p, c).holds, kind);
+      return factsOf(p, c);
+    };
+  }, [p]);
 
   const groups = data.groups;
   const onFold = useFold({
@@ -227,6 +236,7 @@ function LanesBoard({
       >
         {p && <Body p={p} collapsed={collapsed} onFold={onFold} selected={sel.id} />}
       </div>
+      <BoardTip board={scrollRef} profile={profile} tipOf={tipOf} />
     </div>
   );
 }
@@ -388,22 +398,15 @@ function linksOf(p: Paint, c: LaneCard): { waits: LaneLink[]; holds: LaneLink[] 
 
 const pctOf = (c: LaneCard): string => `${Math.round(c.d.pct * 100)}%`;
 
-function summaryOf(p: Paint, c: LaneCard): string {
+function factsOf(p: Paint, c: LaneCard): CardFacts {
   const { waits, holds } = linksOf(p, c);
-  const clashes = [...waits, ...holds].filter((l) => l.clash).length;
-  return (
-    `${cardFacts(c.card, laneName(c.lane))}, ${pctOf(c)} done` +
-    (c.d.blocked > 0 ? `, ${c.d.blocked} blocked` : '') +
-    (waits.length > 0 ? `, waits on ${waits.length}` : '') +
-    (holds.length > 0 ? `, holds up ${holds.length}` : '') +
-    (clashes > 0 ? `, ${plural(clashes, 'planning conflict')}` : '')
-  );
+  return laneFacts(c, waits, holds);
 }
 
 function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
   const select = (): void => p.actions.select(c.card.id);
   const open = (): void => p.actions.openItem(c.card.id);
-  const text = summaryOf(p, c);
+  const text = plainFacts(factsOf(p, c));
   if (c.from === null || c.to === null) {
     const col = p.data.extras.find((x) => x.path === null);
     return (
@@ -411,8 +414,8 @@ function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
         <button
           className="rm-hatch ln-hatch"
           type="button"
-          title={`${text}, unplanned`}
-          aria-label={`${text}, unplanned`}
+          data-tip="card"
+          aria-label={text}
           style={
             col
               ? { right: 'auto', left: `${X(p, col.start) + 1}px`, width: `${X(p, col.end) - X(p, col.start) - 2}px` }
@@ -430,15 +433,8 @@ function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
   const depMark = (list: LaneLink[], word: 'needs' | 'blocks') => {
     if (!list.length) return null;
     const clash = list.some((l) => l.clash);
-    const other = (l: LaneLink): LaneCard => (word === 'needs' ? l.pred : l.succ);
-    const title = list
-      .map(
-        (l) =>
-          `${word === 'needs' ? 'Waits on' : 'Holds up'} ${laneName(other(l).lane)}: ${other(l).card.title}${l.conflict ? ` (${CONFLICT_NOTE[l.conflict]})` : ''}`,
-      )
-      .join('\n');
     return (
-      <span className={`rm-mark ln-dep${clash ? ' ln-clash' : ''}`} title={title}>{`${word} ${list.length}`}</span>
+      <span className={`rm-mark ln-dep${clash ? ' ln-clash' : ''}`} data-tip={word}>{`${word} ${list.length}`}</span>
     );
   };
   return (
@@ -446,7 +442,7 @@ function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
       <button
         className="ln-bar"
         type="button"
-        title={text}
+        data-tip="card"
         aria-label={text}
         // Set to true on the selected card's bar (Body), outside this memoised body.
         aria-pressed={false}
@@ -491,7 +487,7 @@ function LabelCell({ c, p }: { c: LaneCard; p: Paint }) {
       <button
         className="rm-title"
         type="button"
-        title={summaryOf(p, c)}
+        title={c.card.title}
         onClick={() => p.actions.select(c.card.id)}
         onDoubleClick={() => p.actions.openItem(c.card.id)}
       >
@@ -671,11 +667,7 @@ function Body({
                   {progress.text}
                 </span>
               </div>
-              {l.other ? (
-                <div className="ln-track ln-sub ln-othernote">Not in a selected team</div>
-              ) : (
-                heads.get(l.index)
-              )}
+              {l.other ? <div className="ln-track ln-sub ln-othernote">{NOT_IN_TEAM}</div> : heads.get(l.index)}
             </div>
             <div className="ln-rows">
               {bands.get(l.index)}
