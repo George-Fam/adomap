@@ -15,7 +15,7 @@ Whole-project Map and plain Roadmap columns use the default team's sprints (`def
 
 In a whole project, an item belongs to the team whose sprint it is in, because only that team's velocity can count it (`ownerOf` in `src/domain/pace/teamPace.ts`). When teams share the sprint, the area decides, then the default team if it has the sprint, then the first of these teams in the order of the server. Without a dated sprint, the item belongs to the only team whose area holds it, or else to the default team.
 
-When history is thin (fewer than 3 finished sprints with dates, or no work completed in them), a single team or whole-backlog forecast shows a note instead of a forecast; in a whole-project forecast, a non-default team with thin history is counted at the default team's pace and listed in a note. Rollup estimates each group from the work finished in that group, so there the default team can be without a pace: then the team that finished the most in the group lends its own (`teamsForecast` in `src/views/rollup/model.ts`).
+When history is thin (fewer than 3 finished sprints with dates, or no work completed in them), a single team or whole-backlog forecast shows a note instead of a forecast; in a whole-project forecast, a non-default team with thin history is counted at the default team's pace and listed in a note. When that pace is in points, a borrowed item without points counts as an average finished item of the default team (`queueOf` in `src/domain/pace/teamUnit.ts`). Rollup estimates each group from the work finished in that group, so there the default team can be without a pace: then the team that finished the most in the group lends its own (`teamsForecast` in `src/views/rollup/model.ts`).
 
 Each team uses points or count under the [team unit rule](../views.md#points-or-count). Automatic choices are derived from fetched data; only manual choices are saved. Each team is simulated in its own unit before runs are combined by date. Points and items are never added. The project chart uses count when teams differ, excluding teams with too few finished cards from that choice.
 
@@ -25,6 +25,7 @@ Each team uses points or count under the [team unit rule](../views.md#points-or-
 - Giving work in an area that two teams share to the default team: its sprints do not hold that work, so no velocity counted it.
 - Counting the nearest level below the cards that has any points (the first version): one feature with a point hid the points of all stories, and two levels gave different dates for the same work.
 - Adding the points of all levels: a feature's estimate and those of its stories describe the same work twice.
+- Measuring all work at a pace in items as soon as one borrowed item has no points (the first version): one item without an estimate threw away all estimates of the default team and moved the date by weeks.
 - Refusing to forecast any team with thin history in a whole-project forecast: hides open work instead of falling back to the default team's pace with a clear note.
 
 ## Consequences

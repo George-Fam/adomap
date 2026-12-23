@@ -26,9 +26,9 @@ import {
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');
 
-const estimated = (f: ReturnType<typeof teamsForecast>): TeamsForecast => {
-  if (!f || 'none' in f) throw new Error('no forecast');
-  return f;
+const estimated = (f: ReturnType<typeof teamsForecast>): TeamsForecast => (f && !('none' in f) ? f : fail());
+const fail = (): never => {
+  throw new Error('no forecast');
 };
 const item = (id: number, o: Partial<WorkItem> = {}): WorkItem =>
   workItem(id, { state: 'Active', state_category: 'in_progress', points: 2, ...o });
@@ -259,8 +259,8 @@ describe('teamsForecast', () => {
     const why = { kind: 'share', from: 'sprints', pointed: 0, finished: 12 } as const;
     const units: PaceUnits = {
       teams: [
-        { team: 'Alpha', unit: 'points', auto: 'points', why },
-        { team: 'Beta', unit: 'count', auto: 'count', why },
+        { team: 'Alpha', unit: 'points', auto: 'points', why, perItem: 4 },
+        { team: 'Beta', unit: 'count', auto: 'count', why, perItem: null },
       ],
       unit: 'count',
       mixed: true,
@@ -283,7 +283,7 @@ describe('teamsForecast', () => {
     ]);
   });
 
-  it("keeps a borrowing team's open work without points: the joined work is measured in items", () => {
+  it('counts a borrowed item without points as an average finished item, or all in items without such an average', () => {
     const at = (path: string, start: string, finish: string) => ({ path, name: path, start, finish });
     const list = [
       at('S0', '2025-12-18', '2025-12-31'),
@@ -299,17 +299,26 @@ describe('teamsForecast', () => {
     };
     const closed = { state_category: 'completed', closed: '2026-01-20T10:00:00Z' } as const;
     const alpha = [1, 2, 3].map((id) => item(id, { ...closed, points: 4 }));
-    const ask = (points: number | null) =>
+    const why = { kind: 'share', from: 'sprints', pointed: 3, finished: 3 } as const;
+    const ask = (points: number | null, perItem: number | null) =>
       teamsForecast(
         [...alpha, item(4, { points: 3 }), item(11, { points }), item(12, { points })],
         teams,
         '2026-01-29T00:00:00Z',
+        {
+          teams: [{ team: 'Alpha', unit: 'points', auto: 'points', why, perItem }],
+          unit: 'points',
+          mixed: false,
+          level: 1,
+        },
       );
-    expect(ask(2)).toMatchObject({ unit: 'pts', remaining: 7, moved: [{ team: 'Beta', remaining: 4 }] });
-    expect(ask(null)).toMatchObject({ unit: 'items', remaining: 3, moved: [{ team: 'Beta', remaining: 2 }] });
-    expect(estimated(ask(null)).parts).toMatchObject([
-      { team: 'Alpha', unit: 'items', remaining: 3, perSprint: 1, sprints: 3 },
-    ]);
+    expect(ask(2, 4)).toMatchObject({ unit: 'pts', remaining: 7, moved: [{ team: 'Beta', remaining: 4, assumed: 0 }] });
+    const average = estimated(ask(null, 4));
+    expect(average).toMatchObject({ unit: 'pts', remaining: 11, moved: [{ team: 'Beta', remaining: 8, assumed: 2 }] });
+    expect(teamsForecastText(average, '2026-01-29T00:00:00Z')).toMatch(/2 items without points count as 4 pts each/);
+    const none = estimated(ask(null, null));
+    expect(none).toMatchObject({ unit: 'items', remaining: 3, moved: [{ team: 'Beta', remaining: 2 }] });
+    expect(none.parts).toMatchObject([{ team: 'Alpha', unit: 'items', remaining: 3, perSprint: 1, sprints: 3 }]);
   });
 
   it('uses the pace of the team that finished the most here when the default team finished nothing, and names it', () => {
@@ -328,11 +337,11 @@ describe('teamsForecast', () => {
     };
     const closed = { state_category: 'completed', closed: '2026-01-20T10:00:00Z' } as const;
     const asOf = '2026-01-29T00:00:00Z';
-    const open = [item(1, { points: 1 }), item(11, { points: 4 }), item(21, { points: 2 })];
+    const open = [item(1, { points: 1 }), item(11, { points: 4 }), item(21, { points: null })];
     const done = [item(12, closed), item(13, closed), item(22, { ...closed, points: null })];
     const why = { kind: 'chosen' } as const;
     const units: PaceUnits = {
-      teams: ['Alpha', 'Beta', 'Gamma'].map((team) => ({ team, unit: 'points', auto: 'points', why })),
+      teams: ['Alpha', 'Beta', 'Gamma'].map((team) => ({ team, unit: 'points', auto: 'points', why, perItem: 2 })),
       unit: 'points',
       mixed: false,
       level: 1,
@@ -355,9 +364,16 @@ describe('teamsForecast', () => {
           team: 'Alpha',
           unit: 'points',
           auto: 'points',
+          perItem: 4,
           why: { kind: 'share', from: 'sprints', pointed: 12, finished: 12 },
         },
-        { team: 'Beta', unit: 'count', auto: 'count', why: { kind: 'few', from: 'sprints', finished: 8 } },
+        {
+          team: 'Beta',
+          unit: 'count',
+          auto: 'count',
+          perItem: null,
+          why: { kind: 'few', from: 'sprints', finished: 8 },
+        },
       ],
       unit: 'points',
       mixed: false,

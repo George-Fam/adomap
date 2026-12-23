@@ -5,20 +5,31 @@ import { cardWorkFinder, countedGroups, forecast, teamsForecast } from '../../vi
 import { buildMap } from '../mapModel';
 import { columnEnd, columnStart, isFinished } from '../sprints';
 import { forecastFrom, forecastItem, forecastNow, forecastPlan, subtree, type Forecast } from './forecast';
+import type { PaceInput } from './input';
 import { countedInput } from './points';
+import { perItemOf } from './teamUnit';
 import { allTeamsVelocity, teamVelocities } from './velocity';
 
 vi.stubEnv('TZ', 'UTC');
 
 const isOpen = (it: WorkItem): boolean => it.state_category !== 'completed' && it.state_category !== 'removed';
-const total = (items: readonly WorkItem[], count: boolean): number =>
-  count ? items.length : items.reduce((n, it) => n + (it.points ?? 0), 0);
-const pointed = (items: readonly WorkItem[]): number => items.filter((it) => (it.points ?? 0) > 0).length;
+// What an item counts for in points: its estimate, or the lending team's average when its team borrows the pace.
+type Worth = (it: WorkItem) => number;
+const worthIn =
+  (input: PaceInput, moved: readonly { team: string }[] = [], lender = input.teams?.fallback ?? ''): Worth =>
+  (it) => {
+    const { fallback = '', owner } = input.teams ?? {};
+    const lent = moved.some((m) => m.team === (owner?.get(it.id) ?? fallback));
+    return it.points || (lent ? (perItemOf(input.units, lender) ?? 0) : 0);
+  };
+const total = (items: readonly WorkItem[], worth: Worth, count: boolean): number =>
+  Math.round(1e6 * (count ? items.length : items.reduce((n, it) => n + worth(it), 0))) / 1e6;
+const round = (n: number): number => Math.round(1e6 * n) / 1e6;
 
 const sumOf = (text: string, each: RegExp): number => [...text.matchAll(each)].reduce((n, m) => n + Number(m[1]), 0);
 
 it('names every open item a forecast leaves out, no more and no less', () => {
-  const seen = { forecasts: 0, estimates: 0, named: 0, compared: 0, inTotal: 0, none: 0, otherLender: 0 };
+  const seen = { forecasts: 0, estimates: 0, named: 0, compared: 0, inTotal: 0, none: 0, otherLender: 0, assumed: 0 };
   for (let seed = 1; seed <= 120; seed++) {
     const { s, asOf, epic } = randomProject(seed);
     const base = countedInput(inputOf(s, asOf), s.items);
@@ -37,6 +48,8 @@ it('names every open item a forecast leaves out, no more and no less', () => {
       if ('note' in d) return null;
       const under = scope ? subtree(history.snapshots.at(-1)?.items ?? [], scope) : null;
       const open = stories.filter((it) => visible(it.id) && (!under || under.has(it.id)));
+      const worth = worthIn(input, own.teams?.moved);
+      const pointed = (items: readonly WorkItem[]): number => items.filter((it) => worth(it) > 0).length;
       const inQueue = (team: string): WorkItem[] => open.filter((it) => own.teams?.owner(it.id) === team);
       const counted = d.teams
         ? d.teams.reduce((n, t) => n + (t.unit === 'count' ? t.left : pointed(inQueue(t.team))), 0)
@@ -48,7 +61,8 @@ it('names every open item a forecast leaves out, no more and no less', () => {
       if (d.leftOut > 0 && said) expect(said).toContain(`${d.leftOut} item`);
       seen.forecasts++;
       if (d.leftOut > 0) seen.named++;
-      expect([seed, name, forecastNow(d).left]).toEqual([seed, name, total(open, d.unit === 'count')]);
+      if (d.notes.some((n) => n.includes('average'))) seen.assumed++;
+      expect([seed, name, round(forecastNow(d).left)]).toEqual([seed, name, total(open, worth, d.unit === 'count')]);
       return d;
     };
     const whole = check('whole', () => true);
@@ -84,6 +98,8 @@ it('names every open item a forecast leaves out, no more and no less', () => {
           continue;
         }
         if ('moved' in f && f.lender !== f.fallback) seen.otherLender++;
+        const worth = worthIn(base, 'moved' in f ? f.moved : [], 'moved' in f ? f.lender : undefined);
+        const pointed = (list: readonly WorkItem[]): number => list.filter((it) => worth(it) > 0).length;
         const queueOf = (id: number): string => {
           const team = teams?.owner.get(id) ?? teams?.fallback ?? '';
           const moved = 'moved' in f && f.moved.some((m) => m.team === team);
@@ -100,10 +116,10 @@ it('names every open item a forecast leaves out, no more and no less', () => {
               ? f.remaining
               : pointed(open);
         expect([seed, `rollup ${cardLevel}`, counted + f.leftOut]).toEqual([seed, `rollup ${cardLevel}`, open.length]);
-        expect([seed, `rollup ${cardLevel}`, f.remaining]).toEqual([
+        expect([seed, `rollup ${cardLevel}`, round(f.remaining)]).toEqual([
           seed,
           `rollup ${cardLevel}`,
-          total(open, f.unit === 'items'),
+          total(open, worth, f.unit === 'items'),
         ]);
         const names = (list: readonly { team: string }[] = []): string[] => list.map((m) => m.team).sort();
         const sameQueues =
@@ -112,7 +128,7 @@ it('names every open item a forecast leaves out, no more and no less', () => {
         if (items === all && whole && forecastNow(whole).left > 0 && units?.level === 1 && sameQueues) {
           expect([seed, f.leftOut]).toEqual([seed, whole.leftOut]);
           const sameUnit = (f.unit === 'items') === (whole.unit === 'count');
-          if (sameUnit) expect([seed, f.remaining]).toEqual([seed, forecastNow(whole).left]);
+          if (sameUnit) expect([seed, round(f.remaining)]).toEqual([seed, round(forecastNow(whole).left)]);
           if (whole.unit === 'count' && whole.leftOut > 0) seen.inTotal++;
           seen.compared++;
         }
@@ -128,6 +144,7 @@ it('names every open item a forecast leaves out, no more and no less', () => {
   expect(seen.none).toBeGreaterThan(5);
   expect(seen.otherLender).toBeGreaterThan(3);
   expect(seen.inTotal).toBeGreaterThan(2);
+  expect(seen.assumed).toBeGreaterThan(10);
 }, 30_000);
 
 it('counts every item done in a sprint for exactly one team', () => {
