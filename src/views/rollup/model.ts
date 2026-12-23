@@ -447,7 +447,7 @@ export function teamsForecast(
 }
 
 export const borrowText = ({ team, remaining, unit, why }: Borrower, lender: string): string =>
-  `${team} has ${why}; its ${estimateAmount(remaining, unit)} ${remaining === 1 ? 'uses' : 'use'} ${lender}'s pace`;
+  `${team} has ${why}; its ${estimateAmount(remaining, unit)} ${Math.round(remaining * 10) === 10 ? 'uses' : 'use'} ${lender}'s pace`;
 
 function unitReason(units: PaceUnits, unit: 'pts' | 'items', parts: readonly TeamPart[] = []): string {
   if (units.unit !== 'points' || unit === 'pts') return unitWhy(units);
@@ -457,7 +457,7 @@ function unitReason(units: PaceUnits, unit: 'pts' | 'items', parts: readonly Tea
     ...counting.map((t) => `${t.team}: ${whyText(t)}`),
     ...(changed || counting.length === 0
       ? [
-          "Estimated in items: none of this group's open work has points, or there are no finished items with points to go by for the work of another team.",
+          "Estimated in items: none of this group's open work has points, or there is no average to use for another team's items without points.",
         ]
       : []),
   ].join('. ');

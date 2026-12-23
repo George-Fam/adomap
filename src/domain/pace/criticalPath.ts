@@ -70,7 +70,10 @@ export function longestChain(
   let start: number | null = null;
   for (const id of byId.keys()) {
     const t = from(id);
-    if (better(t, start === null ? undefined : best.get(start))) start = id;
+    const top = start === null ? undefined : best.get(start);
+    // One big item is not a chain: any two linked items come before it.
+    const linked = Number(t.length > 1) - Number((top?.length ?? 0) > 1);
+    if (linked > 0 || (linked === 0 && better(t, top))) start = id;
   }
   const out: WorkItem[] = [];
   for (let id = start; id !== null; id = best.get(id)?.next ?? null) {

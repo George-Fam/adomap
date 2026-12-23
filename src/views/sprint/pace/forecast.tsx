@@ -186,7 +186,7 @@ function ForecastMarks({ ctx, d, plot }: { ctx: PaceContext; d: Drawn; plot: Plo
   const horizon = sim ? sim.bands.length - 1 : 0;
   const sprintAt = (k: number): FutureSprint | undefined => future[k - 1];
   const endOf = (k: number): number => forecastEnd(d, k);
-  const outcome = (k: number | null): string => forecastOutcome(d, k);
+  const outcome = (k: number): string => forecastOutcome(d, k);
   const tipOf = (p: Drawn['points'][number], i: number): Tip => {
     const prev = points[i - 1];
     const rows: Tip['rows'][number][] = [{ label: 'Remaining', value: amount(p.remaining), color: REMAINING }];
@@ -296,7 +296,7 @@ function Outcomes(props: {
   width: number;
   height: number;
   tip: Plot['tip'];
-  outcome: (k: number | null) => string;
+  outcome: (k: number) => string;
 }) {
   const { sim, x, width, height } = props;
   const same = sim.done50 === sim.done85;

@@ -80,10 +80,13 @@ export function NoCards({ ctx, actions }: { ctx: ViewContext; actions: ViewActio
   );
 }
 
+export const NO_ITEMS = 'No work items were found for this team or project.';
+
 export function noCardsHint(ctx: ViewContext): { text: string; other?: { level: number; name: string } } {
   const { profile, model, byId } = ctx;
   const here = profile.levels[model.cardLevel]?.name;
   const items = [...byId.values()];
+  if (items.length === 0) return { text: NO_ITEMS };
   // Prefer a level at or below Rows to keep the rows; otherwise fall back to the nearest level above.
   // Pass iterations: [] so a planned Rows level does not win over a lower level whose cards are all unplanned.
   let other: number | null = null;
