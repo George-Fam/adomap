@@ -1,23 +1,40 @@
 import { FluentProvider } from '@fluentui/react-components';
-import { lazy, StrictMode, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { StrictMode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { unitWhy } from '../../domain/pace/teamUnit';
 import type { BurndownUnit } from '../../domain/pace/unit';
 import type { Summary } from '../../domain/sprintReview';
 import { isFinished } from '../../domain/sprints';
 import '../../styles/fluent.css';
+import { createPart, usePart } from '../../views/app/part';
 import { useFluentTheme, useThemeVariables } from '../../views/shared/theme';
 import { isoDay } from '../../views/shared/format';
 import type { PaceContext } from '../../views/sprint/pace/types';
 import { summaryWhy } from '../../views/sprint/summaryBar';
 import { SummaryBar } from '../../views/sprint/summaryBarView';
-import type { WidgetView } from './model';
+import type { Profile } from '../../api/generated/Profile';
+import type { HeldUp as HeldUpData, WidgetView } from './model';
 import { MIN_PLOT_PX, RESERVED_PX, spanPx, type RenderDeps, type WidgetBody } from './render';
 import type { WidgetConfig } from './settings';
 
-// Lazy-loaded so widgets without Fluent controls do not load them.
-const HeldUpBody = lazy(() => import('./heldup').then((m) => ({ default: m.HeldUpBody })));
-const BurndownView = lazy(() => import('../../views/sprint/pace/burndown').then((m) => ({ default: m.BurndownView })));
+// In files of their own, so a widget without Fluent controls does not load them. Not with React.lazy: after a Suspense
+// fallback React holds the content back for up to 300 ms.
+const heldUpPart = createPart(() => import('./heldup').then((m) => m.HeldUpBody));
+const burndownPart = createPart(() => import('../../views/sprint/pace/burndown').then((m) => m.BurndownView));
+
+function PartFailed() {
+  return (
+    <p className="aw-message aw-error" role="alert">
+      Could not load this widget.
+    </p>
+  );
+}
+
+function HeldUp(props: { held: HeldUpData; profile: Profile; deps: RenderDeps }) {
+  const { value: Body, failed } = usePart(heldUpPart);
+  if (failed) return <PartFailed />;
+  return Body ? <Body {...props} /> : null;
+}
 
 export interface WidgetScreen {
   name: string;
@@ -80,11 +97,7 @@ function WidgetBodyView({ body, cols, rows }: { body: WidgetBody; cols: number; 
         </>
       );
     case 'heldup':
-      return (
-        <Suspense fallback={null}>
-          <HeldUpBody held={body.held} profile={body.view.ctx.profile} deps={body.deps} />
-        </Suspense>
-      );
+      return <HeldUp held={body.held} profile={body.view.ctx.profile} deps={body.deps} />;
   }
 }
 
@@ -166,11 +179,10 @@ function BurndownChart({
     }),
     [view, sprint, unit, deps, width, height],
   );
+  const { value: View, failed } = usePart(burndownPart);
   return (
     <div ref={host} className="aw-chart burndown">
-      <Suspense fallback={null}>
-        <BurndownView ctx={ctx} />
-      </Suspense>
+      {failed ? <PartFailed /> : View && <View ctx={ctx} />}
     </div>
   );
 }
