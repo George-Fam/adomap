@@ -458,6 +458,7 @@ mod tests {
 
     #[test]
     fn each_instant_asks_as_of_it_by_200_with_the_iteration() {
+        let _alone = alone();
         let ids: Vec<u32> = (1..=250).collect();
         let f = fake(ids, |id| Some(story(id, vec![])));
         let request = HistoryRequest {
@@ -511,6 +512,7 @@ mod tests {
 
     #[test]
     fn predecessors_outside_are_fetched_as_of_the_instant() {
+        let _alone = alone();
         let f = fake(vec![1, 2], |id| match id {
             1 => Some(story(
                 1,
@@ -558,6 +560,7 @@ mod tests {
 
     #[test]
     fn refused_predecessors_are_a_warning_other_errors_stop() {
+        let _alone = alone();
         let mut f = fake(vec![1], |id| Some(story(id, vec![rel("Rel.Pred", 3)])));
         f.refused = Some((3, AppError::new(ErrorCode::Forbidden, "No access.")));
         let request = HistoryRequest {
@@ -579,6 +582,7 @@ mod tests {
 
     #[test]
     fn team_areas_are_read_once_for_the_calls_within_the_ttl() {
+        let _alone = alone();
         let f = fake(vec![1], |id| Some(story(id, vec![])));
         let mut team = target();
         team.team = "Areas Once".into();
@@ -609,8 +613,12 @@ mod tests {
         assert_eq!(f.gets.lock().unwrap().len(), 2);
     }
 
-    #[tokio::test]
-    async fn a_shared_read_is_not_reused_after_the_sign_in_changed() {
+    #[test]
+    fn a_shared_read_is_not_reused_after_the_sign_in_changed() {
+        let _alone = alone();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         let f = fake(vec![1], |id| Some(story(id, vec![])));
         let request = HistoryRequest {
             instants: vec!["2026-04-14T00:00:00Z".into()],
@@ -622,21 +630,21 @@ mod tests {
                 sign_in,
                 ..target()
             };
-            fetch_history(
+            rt.block_on(fetch_history(
                 &f,
                 &team,
                 &profile(),
                 &ProjectOverlay::default(),
                 &request,
                 NOW,
-            )
-            .await
+            ))
             .unwrap();
             assert_eq!(f.gets.lock().unwrap().len(), reads);
         }
     }
 
-    /// Only one finished feed is kept, so tests that count reads must not run side by side.
+    /// Take this in every test that calls `fetch_history`. The shared-read caches are static,
+    /// so a later `now` drops another test's expired entries and breaks its read count.
     fn alone() -> std::sync::MutexGuard<'static, ()> {
         static ALONE: Mutex<()> = Mutex::new(());
         crate::lock_unpoisoned(&ALONE)
