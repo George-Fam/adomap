@@ -52,6 +52,7 @@ case "$os" in
       "$(dpkg-deb --fsys-tarfile "release-assets/adomap-linux-$arch.deb" | tar -t | sed 's|^\./||')"
     holds_cli "adomap-linux-$arch.rpm" /usr/bin/adomap-cli "$(rpm -qlp "release-assets/adomap-linux-$arch.rpm")"
     gst_plugin "adomap-linux-$arch.deb"
+    node scripts/licenses/appImage.js check "release-assets/adomap-linux-$arch.AppImage"
     ;;
   macos)
     one "$bundle/dmg/*.dmg" "adomap-macos-$arch.dmg"
