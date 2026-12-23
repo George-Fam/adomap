@@ -87,6 +87,11 @@ pub struct Snapshot {
     /// Whole-project forecast data only; never drawn as Roadmap lanes (those are in `teams`).
     #[serde(default)]
     pub forecast_teams: Vec<ForecastTeam>,
+    /// Every sprint of the project when one team is chosen, for the dates of items in other teams'
+    /// sprints; never drawn as columns. Absent from a snapshot cached by an older version.
+    #[serde(default)]
+    #[ts(as = "Option<Vec<Iteration>>", optional)]
+    pub project_iterations: Vec<Iteration>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]

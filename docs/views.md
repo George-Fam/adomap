@@ -181,7 +181,7 @@ An open item is late once its target has passed. The rule is the same in every v
 
 A **planning conflict** and a dependency risk are two different checks. A planning conflict compares the sprints in which two cards sit on the Roadmap, including the items below them. A dependency risk compares the dates of the two linked items. One link can have both. The side panel then shows one warning, with the name of the planning conflict, and the dates below it.
 
-With one team chosen, the sprint dates of other teams can be missing. adomap then says that there is no date to compare because the dates are not loaded. The link can still be a risk.
+With one team chosen, adomap also reads the dates of all other sprints of the project, so items and links in the sprints of other teams are judged as in **Whole project**. The other sprints get no column. If the server cannot give them, adomap shows a warning, everything else still loads, and items in those sprints say that the dates are not loaded. If the server refuses the sign-in, the refresh stops, with the same message as when it refuses it for the work items. A link without dates can still be a risk. Data saved by an older version has these dates after the next **Refresh**.
 
 ## Act: Attention
 

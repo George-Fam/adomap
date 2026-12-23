@@ -6,7 +6,7 @@ import { calendarDays, isFinished, localDayEnd, localDayStart } from './sprints'
 import { anyItem, type ItemMaps } from './linkItems';
 import { byBacklog, childrenIndex, descendantsIn, isDone } from './workspace';
 
-// Includes sprint dates from other teams in the loaded data; the main team's columns come last so they win on path collisions.
+// Includes the sprint dates of other teams; the main team's columns come last so they win on path collisions.
 export function sprintsByPath(
   columns: readonly MapColumn[],
   teams: ReadonlyArray<{ iterations: Iteration[] }> = [],
@@ -17,7 +17,8 @@ export function sprintsByPath(
 }
 
 export function snapshotSprints(columns: readonly MapColumn[], snapshot: Snapshot): Map<string, MapColumn> {
-  return sprintsByPath(columns, [...(snapshot.teams ?? []), ...(snapshot.forecast_teams ?? [])]);
+  const project = { iterations: snapshot.project_iterations ?? [] };
+  return sprintsByPath(columns, [project, ...(snapshot.teams ?? []), ...(snapshot.forecast_teams ?? [])]);
 }
 
 // A day taken from an item's own field (sprint null) or from its sprint; `why` says what is missing when there is none.
