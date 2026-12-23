@@ -181,6 +181,14 @@
   opacity: 1;
 }
 
+.map-arrow.is-satisfied {
+  stroke-dasharray: 1.5 4;
+  opacity: 0.35;
+}
+.map-grid.has-chain .map-arrow.is-satisfied.in-chain {
+  opacity: 0.6;
+}
+
 .map-card.is-selected {
   outline: 3px solid var(--map-hl);
   outline-offset: 1px;
