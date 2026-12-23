@@ -18,6 +18,7 @@ $stage = Join-Path $env:RUNNER_TEMP 'portable'
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item $exe (Join-Path $stage 'adomap.exe')
 Copy-Item $cli (Join-Path $stage 'adomap-cli.exe')
+Copy-Item 'dist/THIRD_PARTY_LICENSES.txt' (Join-Path $stage 'THIRD_PARTY_LICENSES.txt')
 @(
   "adomap $env:VERSION, portable ($env:ARCH)",
   '',
