@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: README.md, docs/**/*.md, mcp/README.md, extension/overview.md, CONTRIBUTING.md, SECURITY.md
+trigger: always_on
+paths: README.md, docs/**/*.md, mcp/README.md, extension/overview.md, CONTRIBUTING.md, SECURITY.md
 ---
 
 # Docs style for adomap
