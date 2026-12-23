@@ -1,10 +1,10 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { dueCheck, targetOf, type Day, type Late, type NoDay } from '../../domain/due';
+import { dueCheck, isRisk, targetOf, type Day, type Late, type LinkDates, type NoDay } from '../../domain/due';
 import type { MapColumn } from '../../domain/mapModel';
 import { isDone } from '../../domain/workspace';
 import { isoDay, plural } from './format';
 
-export const CANNOT_ASSESS = 'Cannot assess';
+const CANNOT_ASSESS = 'Cannot assess';
 
 export interface TargetText {
   day: Day;
@@ -12,6 +12,8 @@ export interface TargetText {
   text: string;
   source: string;
 }
+
+const lower = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
 
 function missing({ why, sprint }: NoDay): string {
   if (why === 'noDates') return `No target date, and ${sprint} has no dates`;
@@ -30,4 +32,28 @@ export function targetText(it: WorkItem, sprints: ReadonlyMap<string, MapColumn>
     text: `${isoDay(day.date)}${late ? ` (${plural(late.days, 'day')} late)` : ''}`,
     source: day.sprint === null ? 'Target date field' : `No target date, so the end of ${day.sprint} is used`,
   };
+}
+
+function noNeededBy({ why, sprint }: NoDay, succ: number): string {
+  if (why === 'noDates') return `#${succ} is in ${sprint}, which has no dates`;
+  if (why === 'notLoaded') return `the dates of ${sprint}, the sprint of #${succ}, are not loaded`;
+  return `#${succ} has no sprint`;
+}
+
+const plannedName = ({ succ, planned }: LinkDates): string =>
+  planned === succ ? `#${succ}` : `#${planned} inside #${succ}`;
+
+// Null when the target is not after the needed-by date. That is not said as good news: the item can still be late.
+export function linkText(d: LinkDates, whose: string): string | null {
+  const { neededBy, target, succ } = d;
+  if (neededBy.why !== null) {
+    const text = `No date to compare: ${noNeededBy(neededBy, succ)}.`;
+    // Dates that exist but are not loaded could still show a risk, so nothing is ruled out then.
+    return neededBy.why === 'notLoaded' ? text : `${text} This is an order to keep, not a late dependency.`;
+  }
+  const needed = `Needed by ${isoDay(neededBy.date)}, start of ${neededBy.sprint}, when ${plannedName(d)} is planned.`;
+  if (target.why !== null) return `${needed} ${whose} target cannot be assessed: ${lower(missing(target))}.`;
+  if (!isRisk(d)) return null;
+  const source = target.sprint === null ? 'target date field' : `no target date, end of ${target.sprint}`;
+  return `${needed} ${whose} target is ${isoDay(target.date)} (${source}), ${plural(d.days, 'day')} after that.`;
 }

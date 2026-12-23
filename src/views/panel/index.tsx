@@ -17,29 +17,20 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { formatNumber } from '../../domain/pace/stats';
 import type { ItemsSpan } from '../../domain/cardSpan';
 import { anyItem } from '../../domain/linkItems';
-import {
-  chain,
-  heldText,
-  isBlocked,
-  isDone,
-  isLate,
-  isReady,
-  itemLinks,
-  waitsOn,
-  type Links,
-  type Wait,
-} from '../../domain/workspace';
+import { chain, heldText, isBlocked, isDone, isReady, waitsOn, type Links, type Wait } from '../../domain/workspace';
 import type { ViewActions, ViewContext } from '../contract';
 import { hexColor } from '../shared/helpers';
-import { eventDay, isoDay, waveLabel } from '../shared/format';
+import { eventDay, plural, waveLabel } from '../shared/format';
 import { canForecast, paceContextOf } from '../shared/itemForecast';
 import { ForecastView } from '../sprint/pace/forecast';
 import { AVERAGE_METHOD_LABEL, SIMULATION_METHOD_LABEL } from '../../domain/pace/forecast';
 import { itemScope } from '../../domain/pace/itemForecast';
+import { linkText, targetText } from '../shared/dueText';
 import { StateBadge } from '../shared/ui';
 import { KIND_LABEL } from '../roadmap/facts';
 import { itemsPlannedFinder } from './itemsPlanned';
-import { linkDetails, type LinkDetail, type LinkDetails } from './linkDetails';
+import { isRisk, type LinkDates } from '../../domain/due';
+import { isCardOf, linkDetails, ownLinks, type LinkDetail, type LinkDetails } from './linkDetails';
 
 interface Props {
   ctx: ViewContext;
@@ -49,7 +40,23 @@ interface Props {
 
 const THROUGH = { through: 'through', and: 'and', here: 'in this card', more: (n: number) => `and ${n} more` };
 
-function DetailLines({ detail, ctx, actions }: { detail: LinkDetail; ctx: ViewContext; actions: ViewActions }) {
+const RISK = { heading: 'Dependency risk', more: (n: number) => `and ${plural(n, 'more risk')}` };
+
+function DetailLines({
+  detail,
+  listed,
+  open,
+  ctx,
+  actions,
+}: {
+  detail: LinkDetail;
+  listed: number;
+  open: number;
+  ctx: ViewContext;
+  actions: ViewActions;
+}) {
+  const whose = ({ pred }: LinkDates): string =>
+    pred === listed ? 'Its own' : pred === open ? "This item's" : `#${pred}'s`;
   const name = (id: number): ReactNode => (
     <>
       <Link as="button" onClick={() => actions.select(id)}>
@@ -58,7 +65,9 @@ function DetailLines({ detail, ctx, actions }: { detail: LinkDetail; ctx: ViewCo
       {` ${anyItem(ctx, id)?.title ?? ''}`}
     </>
   );
-  const { through, more, conflict } = detail;
+  const { through, more, conflict, dates, moreRisks } = detail;
+  // One warning per link: a planning conflict already names it, and the dates below say by how much.
+  const heading = conflict ? KIND_LABEL[conflict] : dates.some(isRisk) ? RISK.heading : null;
   return (
     <>
       {through.map(({ there, here }) => (
@@ -75,13 +84,23 @@ function DetailLines({ detail, ctx, actions }: { detail: LinkDetail; ctx: ViewCo
           {THROUGH.more(more)}
         </Caption1>
       )}
-      {conflict && (
+      {heading && (
         <Caption1 as="p" className={`panel-conflict${conflict === 'unplanned' ? ' is-soft' : ''}`}>
           <WarningRegular aria-hidden="true" />
           <span>
-            <span className="sr-only">Planning conflict: </span>
-            {KIND_LABEL[conflict]}
+            {conflict && <span className="sr-only">Planning conflict: </span>}
+            {heading}
           </span>
+        </Caption1>
+      )}
+      {dates.map((d) => (
+        <Caption1 as="p" key={`${d.pred}>${d.succ}`} className="panel-through">
+          {linkText(d, whose(d))}
+        </Caption1>
+      ))}
+      {moreRisks > 0 && (
+        <Caption1 as="p" className="panel-through">
+          {RISK.more(moreRisks)}
         </Caption1>
       )}
     </>
@@ -90,6 +109,7 @@ function DetailLines({ detail, ctx, actions }: { detail: LinkDetail; ctx: ViewCo
 
 function LinkList({
   title,
+  open,
   ids,
   openIds = [],
   waits = [],
@@ -98,6 +118,7 @@ function LinkList({
   actions,
 }: {
   title: string;
+  open: number;
   ids: number[];
   openIds?: number[];
   waits?: Wait[];
@@ -142,7 +163,7 @@ function LinkList({
                       </Caption1>
                     ),
                 )}
-                {detail && <DetailLines detail={detail} ctx={ctx} actions={actions} />}
+                {detail && <DetailLines detail={detail} listed={other} open={open} ctx={ctx} actions={actions} />}
               </li>
             );
           })}
@@ -185,13 +206,9 @@ interface ItemLinks {
 }
 
 function linksFor(ctx: ViewContext, id: number): ItemLinks {
-  if (!ctx.linkItems.has(id)) return { links: ctx.links, waits: waitsOn(ctx.model).get(id) ?? [] };
-  const links = itemLinks(ctx.model);
+  if (isCardOf(ctx, id)) return { links: ctx.links, waits: waitsOn(ctx.model).get(id) ?? [] };
+  const links = ownLinks(ctx);
   return { links, waits: (links.open.before.get(id) ?? []).map((w) => ({ id: w, inDone: null })) };
-}
-
-function isCardOf(ctx: ViewContext, id: number): boolean {
-  return ctx.model.groups.some((g) => g.cells.some((c) => c.some((w) => w.id === id)));
 }
 
 function fieldsOf({
@@ -254,13 +271,19 @@ function fieldsOf({
   if (item.blocked_reason) row('Blocked', item.blocked_reason);
   else if (isBlocked(item, ctx.profile)) row('Blocked', 'Yes (no reason given)');
   if (item.external_owner) row('External owner', item.external_owner);
-  if (item.target) {
-    const late = isLate(item, ctx.asOf);
+  const target = targetText(item, ctx.sprints, ctx.asOf);
+  if (target)
     row(
       'Target',
-      late ? <span className="panel-overdue">{`${isoDay(item.target)} (overdue)`}</span> : isoDay(item.target),
+      <>
+        <span className={target.late ? 'panel-overdue' : target.day.why ? 'panel-unknown' : undefined}>
+          {target.text}
+        </span>
+        <Caption1 as="p" className="panel-source">
+          {target.source}
+        </Caption1>
+      </>,
     );
-  }
   if (item.changed) row('Changed', eventDay(item.changed));
   if (item.state_changed) row('State changed', eventDay(item.state_changed));
   if (item.closed) row('Closed', eventDay(item.closed));
@@ -309,6 +332,7 @@ function PanelBody({
       </div>
       <LinkList
         title="Waits on"
+        open={id}
         ids={links.before.get(id) ?? []}
         openIds={links.open.before.get(id)}
         waits={waits}
@@ -318,6 +342,7 @@ function PanelBody({
       />
       <LinkList
         title="Blocks"
+        open={id}
         ids={links.after.get(id) ?? []}
         openIds={links.open.after.get(id)}
         details={details.after}
