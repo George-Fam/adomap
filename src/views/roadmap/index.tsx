@@ -22,6 +22,7 @@ import { childrenIndex, isDone, openEdges } from '../../domain/workspace';
 import type { ContentViewProps, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
 import { cardTimeSpan, columnTiming, computeCard, type RoadmapCard } from './model';
+import { SATISFIED_NOTE } from '../shared/graph';
 import { attachDeps, ConflictMark, conflictText, type Deps } from './deps';
 import { type GroupCard, GroupHead, groupProgress } from './group';
 import { plural, shortDate, shortRange } from '../shared/format';
@@ -350,6 +351,7 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
       wrap,
       labelW: LABEL_W,
       edges: model.edges,
+      openEdges: openEdges(model),
       links: ctx.links,
       conflicts,
       anchor: (id) => {
@@ -367,7 +369,7 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
       d.destroy();
       deps.current = null;
     };
-  }, [model.edges, ctx.links, conflicts, actions]);
+  }, [model, ctx.links, conflicts, actions]);
 
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
@@ -445,7 +447,7 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
         {model.edges.length > 0 && (
           <Tooltip
             relationship="description"
-            content="Show all dependency arrows. When off, only the hovered or selected bar's chain is shown."
+            content={`Show all dependency arrows. When off, only the hovered or selected bar's chain is shown. ${SATISFIED_NOTE}`}
           >
             <ToolbarToggleButton name="show" value="arrows" appearance="subtle" icon={<FlowRegular />}>
               All arrows

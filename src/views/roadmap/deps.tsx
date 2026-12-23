@@ -55,6 +55,7 @@ export interface DepsHost {
   // Width of the pinned label column; dependency lines are clipped so they never draw over it.
   labelW: number;
   edges: ReadonlyArray<readonly [number, number]>;
+  openEdges: ReadonlyArray<readonly [number, number]>;
   links: Links;
   conflicts: readonly Conflict[];
   anchor(id: number): { bar: HTMLElement | null; row: HTMLElement } | null;
@@ -76,6 +77,7 @@ type Pt = { x: number; y: number };
 export function attachDeps(host: DepsHost): Deps {
   const { scroll, grid, conflicts } = host;
   const bad = new Map<string, Conflict>(conflicts.map((c) => [`${c.pred}>${c.succ}`, c]));
+  const open = new Set(host.openEdges);
   let selected: number | null = null;
   let hovered: number | null = null;
   let all = host.allArrows;
@@ -170,7 +172,8 @@ export function attachDeps(host: DepsHost): Deps {
       (x, y) => Number(bad.has(`${x[0]}>${x[1]}`)) - Number(bad.has(`${y[0]}>${y[1]}`)),
     );
     // Every point measured first, then the lines and pills added: no layout between two measures.
-    const drawn = list.flatMap(([p, s]) => {
+    const drawn = list.flatMap((edge) => {
+      const [p, s] = edge;
       const c = bad.get(`${p}>${s}`);
       const inChain = !!near && near.has(p) && near.has(s);
       if (!all && !inChain) return [];
@@ -180,9 +183,9 @@ export function attachDeps(host: DepsHost): Deps {
       if (!a || !z || host.anchor(s)?.bar == null) return [];
       // Right of both bars, on the predecessor's row: clear of the bracket and the row borders.
       const ends = c && back ? [point(p, 'out'), point(s, 'out')].map((e) => e?.x ?? 0) : [];
-      return [{ p, s, c, inChain, back, a, z, ends }];
+      return [{ p, s, c, satisfied: !open.has(edge), inChain, back, a, z, ends }];
     });
-    for (const { p, s, c, inChain, back, a, z, ends } of drawn) {
+    for (const { p, s, c, satisfied, inChain, back, a, z, ends } of drawn) {
       const direct = f !== null && (p === f || s === f);
       const faint = all && f !== null && !inChain && !c;
       const cls = [
@@ -190,6 +193,7 @@ export function attachDeps(host: DepsHost): Deps {
         c ? `${NS}-bad ${NS}-${c.kind}` : '',
         direct ? `${NS}-direct` : '',
         all && !direct && !c ? `${NS}-all` : '',
+        satisfied ? `${NS}-satisfied` : '',
         faint ? `${NS}-dim` : '',
       ]
         .filter(Boolean)

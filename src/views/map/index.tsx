@@ -12,7 +12,7 @@ import '../../styles/map.css';
 import { arrowPath, dependencyChain, hexColor, type Box, type Edge } from '../shared/helpers';
 import { shortRange, waveLabel } from '../shared/format';
 import { NoCards, NoMatch, StateBadge } from '../shared/ui';
-import { SVG_NS, arrowMarker, highlightChain, type Arrow } from '../shared/graph';
+import { SATISFIED_NOTE, SVG_NS, arrowMarker, highlightChain, type Arrow } from '../shared/graph';
 import { uid } from '../shared/dom';
 
 type Props = ContentViewProps & { state: MapViewState };
@@ -147,10 +147,11 @@ function Board({
       const markerId = uid('map-arrowhead');
       defs.append(arrowMarker(markerId, 'map-arrowtip'));
       svg.append(defs);
+      const open = new Set(m.openLinks.map((l) => l.edge));
       for (const edge of edges) {
         if (!cardEls.has(edge[0]) || !cardEls.has(edge[1])) continue;
         const path = document.createElementNS(SVG_NS, 'path');
-        path.setAttribute('class', 'map-arrow');
+        path.setAttribute('class', open.has(edge) ? 'map-arrow' : 'map-arrow is-satisfied');
         path.setAttribute('marker-end', `url(#${markerId})`);
         svg.append(path);
         paths.push({ path, edge });
@@ -208,7 +209,7 @@ function Board({
       svg?.replaceChildren();
       arrows.current = null;
     };
-  }, [edges, rowsKey]);
+  }, [m, edges, rowsKey]);
 
   useLayoutEffect(() => arrows.current?.draw(), [visible]);
   // A render may rewrite a card's class: put the hovered chain back.
@@ -243,6 +244,7 @@ function Board({
           {`Columns show ${axisTeam}'s sprints. A card from another team's sprint appears in the first column its dates overlap.`}
         </p>
       )}
+      {edges.length > m.openLinks.length && <p className="map-note">{SATISFIED_NOTE}</p>}
       <NoMatch actions={actions} hidden={shown > 0} />
       <div className="map-scroll" tabIndex={0} role="region" aria-label="Planning map" ref={scrollRef}>
         <div
