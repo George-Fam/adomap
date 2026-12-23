@@ -20,6 +20,8 @@ on:
       version: { type: string, required: true }
       sha: { type: string, required: true }
       dry_run: { type: boolean, required: true }
+      # False for dry runs without sign_macos and for macos-smoke.yml (those keep the ad hoc signature).
+      sign_macos: { type: boolean, default: false }
 
 jobs:
   # Same job id as before the split, so the Rust cache keys stay the same.
@@ -27,9 +29,10 @@ jobs:
     name: build (${{ inputs.name }})
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 90
-    # The Azure federated credential trusts only the `release` environment; only signed Windows builds get it.
-    # Its secrets reach this job through the environment, not from the caller.
-    environment: ${{ inputs.os == 'windows' && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != '' && 'release' || '' }}
+    # Signed macOS builds enter `release-macos` (main branch only), separate from `release` so the Windows
+    # and extension jobs cannot reach the Apple key. Signed Windows builds enter `release`, which the Azure
+    # federated credential trusts. All other legs (Linux, unsigned builds) enter no environment and get no secrets.
+    environment: ${{ inputs.sign_macos && 'release-macos' || inputs.os == 'windows' && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != '' && 'release' || '' }}
     env:
       VERSION: ${{ inputs.version }}
       TARGET: ${{ inputs.target }}
@@ -76,7 +79,7 @@ jobs:
           }
 
       # adomap-cli is its own crate, without Tauri: built here, staged in src-tauri/binaries/, and bundled next to
-      # the app by every `tauri` command below through CLI_CONFIG (externalBin). Before any Azure session.
+      # the app by every `tauri` command below through CLI_CONFIG (externalBin). Runs before any signing secret is present.
       - name: Build adomap-cli
         shell: bash
         env:
@@ -85,17 +88,41 @@ jobs:
           scripts/release/build-cli.sh "$TARGET" "$RUST_TARGETS"
           echo "CLI_CONFIG=src-tauri/tauri.adomap-cli.conf.json" >> "$GITHUB_ENV"
 
-      # Windows compiles first with no Azure session, then logs in, bundles and signs, and logs out.
+      # Windows and signed macOS builds compile first before any signing secret or Azure session is present,
+      # then bundle and sign in a separate step below.
       - name: Build
-        if: ${{ inputs.os != 'windows' }}
+        if: ${{ inputs.os != 'windows' && !inputs.sign_macos }}
         env:
           # The binary is already stripped by the release profile; linuxdeploy's strip fails on new toolchains.
           NO_STRIP: 'true'
         run: npm run tauri build -- --target "$TARGET" --bundles "$BUNDLES" --config "$CLI_CONFIG"
-      - name: Compile (Windows)
-        if: ${{ inputs.os == 'windows' }}
+      - name: Compile (Windows, signed macOS)
+        if: ${{ inputs.os == 'windows' || inputs.sign_macos }}
         shell: bash
         run: npm run tauri build -- --target "$TARGET" --no-bundle --config "$CLI_CONFIG"
+
+      - name: Bundle, sign and notarize (macOS)
+        if: ${{ inputs.sign_macos }}
+        env:
+          # Overrides the "-" (ad hoc) signing identity in src-tauri/tauri.conf.json.
+          APPLE_SIGNING_IDENTITY: 'Developer ID Application:'
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          APPLE_API_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
+        run: |
+          trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$APPLE_API_KEY_PATH"
+          # Tauri signs the app and adomap-cli, then notarizes and staples the app only.
+          npm run tauri bundle -- --target "$TARGET" --bundles "$BUNDLES" --config "$CLI_CONFIG"
+          # Notarize and staple the .dmg ourselves. If Apple refuses it, notarytool still exits 0
+          # and stapler fails; inspect the reason with `xcrun notarytool log <id>` using the printed id.
+          dmg=$(ls "target/$TARGET/release/bundle/dmg/"*.dmg)
+          xcrun notarytool submit "$dmg" --wait \
+            --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"
+          xcrun stapler staple "$dmg"
 
       - name: Windows signing setup
         if: ${{ env.WINDOWS_SIGN == 'true' }}
@@ -151,6 +178,26 @@ jobs:
         if: ${{ inputs.os == 'windows' }}
         shell: pwsh
         run: scripts/release/windows-portable.ps1
+      - name: Signature, notarization and Gatekeeper check (macOS)
+        if: ${{ inputs.sign_macos }}
+        env:
+          TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          dmg="release-assets/adomap-macos-$ARCH.dmg"
+          app="$RUNNER_TEMP/dmg/adomap.app"
+          mkdir "$RUNNER_TEMP/dmg"
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "$dmg"
+          # Apple refuses to notarize without hardened runtime, secure timestamp and a Developer ID
+          # certificate, so those are not tested again. adomap-cli is listed separately because
+          # verifying the app does not prove which team signed it.
+          codesign --verify --deep --strict --verbose=2 --check-notarization \
+            -R="notarized and anchor apple generic and certificate leaf[subject.OU] = \"$TEAM_ID\"" \
+            "$dmg" "$app" "$app/Contents/MacOS/adomap-cli"
+          # Tauri continues if stapling the app fails, so validate the ticket here.
+          xcrun stapler validate "$app"
+          spctl --status 2>&1 | grep 'assessments enabled'
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          spctl --assess --type execute --verbose=2 "$app"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
