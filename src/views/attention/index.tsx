@@ -16,7 +16,7 @@ import type { Snooze } from '../../state/projectPrefs';
 import type { HeldUp } from '../blockers/model';
 import type { AttentionViewState, ContentViewProps } from '../contract';
 import '../../styles/attention.css';
-import { EmptyState, NoMatch } from '../shared/ui';
+import { EmptyState, NoMatch, TeamNote } from '../shared/ui';
 import { ownColumns, REASONS, snoozedColumns } from './columns';
 import { Grid, type ActionColumn, type Column } from './grid';
 import { HeldUpTables, shownHeld } from './heldUp';
@@ -88,9 +88,9 @@ function Quiet({ lists }: { lists: readonly FilterList[] }) {
   );
 }
 
-type Props = ContentViewProps & { open?: string; memory?: AttentionViewState };
+type Props = ContentViewProps & { team: string | null; open?: string; memory?: AttentionViewState };
 
-export function AttentionView({ ctx, actions, visible, selected, open, memory }: Props) {
+export function AttentionView({ ctx, actions, visible, selected, team, open, memory }: Props) {
   const [staleDays, setStaleDays] = useState<number>(DEFAULT_STALE_DAYS);
   const [picked, setPicked] = useState<string>(open ?? ALL_KEY);
   const [snoozes, setSnoozes] = useState<Snoozes>(memory?.snoozes ?? NO_SNOOZES);
@@ -226,6 +226,7 @@ export function AttentionView({ ctx, actions, visible, selected, open, memory }:
           ))}
         </ToolbarRadioGroup>
       </Toolbar>
+      <TeamNote team={team} />
       <div className="att-order">
         <Caption1>{list.hint}</Caption1>
         {!!list.asleep && (

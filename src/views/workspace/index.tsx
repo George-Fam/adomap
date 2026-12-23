@@ -28,7 +28,7 @@ import { anyItem } from '../../domain/linkItems';
 import { highestLevelWithCards, visibleLevels, type MapModel } from '../../domain/mapModel';
 import { pointedWork } from '../../domain/pace/points';
 import { activeProject } from '../../domain/settings';
-import { hasLanes, primaryOnly } from '../../domain/teams';
+import { hasLanes, listedTeam, primaryOnly } from '../../domain/teams';
 import {
   cardRows,
   VIEWS,
@@ -223,6 +223,7 @@ export function Workspace({
       // so links come from all loaded teams while the list keeps the main team.
       ctx: fullCtx === ctx ? ctx : { ...ctx, openItemLinks: fullCtx.openItemLinks },
       fullCtx,
+      team: listedTeam(all, wholeProject),
       prios: profile.fields.priority ? priorities(cards) : [],
       totals: totalsOf(cards, ctx.model, ctx.byId.values(), profile),
     };
@@ -580,6 +581,7 @@ export function Workspace({
               map: mapState,
               filter,
               status: f.status,
+              team: built.team,
               openView,
               recall,
             })}

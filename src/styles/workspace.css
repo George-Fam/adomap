@@ -163,6 +163,21 @@ body {
   min-height: 0;
 }
 
+.ws-view .team-note {
+  display: block;
+  margin: 0;
+  padding: 0.4rem 0.75rem 0;
+  color: var(--muted);
+}
+.team-note-name {
+  display: inline-block;
+  max-width: min(20rem, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
 .ws-totals > span {
   overflow: hidden;
   text-overflow: ellipsis;
