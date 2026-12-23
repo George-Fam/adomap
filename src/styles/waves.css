@@ -234,6 +234,13 @@ button.wv-lane-inner:focus-visible {
   stroke-width: 2;
   opacity: 1;
 }
+.wv-arrow.is-satisfied {
+  stroke-dasharray: 1.5 4;
+  opacity: 0.3;
+}
+.wv-content .wv-arrow.is-satisfied.on {
+  opacity: 0.6;
+}
 .wv-content .wv-arrow.gone {
   display: none;
 }

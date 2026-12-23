@@ -32,12 +32,14 @@ interface Props {
 function LinkList({
   title,
   ids,
+  openIds = [],
   waits = [],
   ctx,
   actions,
 }: {
   title: string;
   ids: number[];
+  openIds?: number[];
   waits?: Wait[];
   ctx: ViewContext;
   actions: ViewActions;
@@ -62,6 +64,11 @@ function LinkList({
                   {`#${other}`}
                 </Link>
                 <span className="panel-link-title">{it ? ` ${it.title}` : ''}</span>
+                {!openIds.includes(other) && (
+                  <Caption1 as="p" className="panel-satisfied">
+                    Satisfied: no longer blocks
+                  </Caption1>
+                )}
                 {waits.map(
                   (w) =>
                     w.inDone === other && (
@@ -194,11 +201,18 @@ function PanelBody({ ctx, item, actions }: Props) {
       <LinkList
         title="Waits on"
         ids={ctx.links.before.get(id) ?? []}
+        openIds={ctx.links.open.before.get(id)}
         waits={waitsOn(ctx.model).get(id)}
         ctx={ctx}
         actions={actions}
       />
-      <LinkList title="Blocks" ids={ctx.links.after.get(id) ?? []} ctx={ctx} actions={actions} />
+      <LinkList
+        title="Blocks"
+        ids={ctx.links.after.get(id) ?? []}
+        openIds={ctx.links.open.after.get(id)}
+        ctx={ctx}
+        actions={actions}
+      />
       <Body1 as="p" className="panel-muted">
         {`Full chain: ${c.upstream.size} upstream, ${c.downstream.size} downstream.`}
       </Body1>

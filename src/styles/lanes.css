@@ -286,6 +286,10 @@
   stroke-dasharray: none;
   stroke-width: 2;
 }
+.ln-arrow.is-satisfied {
+  stroke-dasharray: 1.5 4;
+  opacity: 0.45;
+}
 .ln-ah-ok {
   fill: var(--muted);
 }

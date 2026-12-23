@@ -355,6 +355,13 @@
   stroke-width: 2.25;
   opacity: 1;
 }
+.rm-dep-line.rm-dep-satisfied {
+  stroke-dasharray: 1.5 4;
+  opacity: 0.35;
+}
+.rm-dep-line.rm-dep-satisfied.rm-dep-direct {
+  opacity: 0.65;
+}
 .rm-dep-line.rm-dep-dim {
   opacity: 0.2;
 }

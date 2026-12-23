@@ -28,7 +28,7 @@ import type { ContentViewProps } from '../contract';
 import { arrowPath, dependencyChain, stateClasses } from '../shared/helpers';
 import { uid } from '../shared/dom';
 import { plural } from '../shared/format';
-import { SVG_NS, arrowMarker, highlightChain, type Arrow } from '../shared/graph';
+import { SATISFIED_NOTE, SVG_NS, arrowMarker, highlightChain, type Arrow } from '../shared/graph';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch, StateBadge } from '../shared/ui';
 import { CARD_H, CARD_W, layoutWaves, linkedIds } from './layout';
@@ -311,9 +311,10 @@ function Waves({
       defs.append(arrowMarker(id, cls));
     }
     svg.append(defs);
+    const open = new Set(openEdges(model));
     const paths = edges.map((edge) => {
       const path = document.createElementNS(SVG_NS, 'path');
-      path.setAttribute('class', 'wv-arrow');
+      path.setAttribute('class', open.has(edge) ? 'wv-arrow' : 'wv-arrow is-satisfied');
       path.setAttribute('marker-end', `url(#${tipId})`);
       svg.append(path);
       return { path, edge };
@@ -372,7 +373,7 @@ function Waves({
       svg.replaceChildren();
       gfx.current = null;
     };
-  }, [allCards, edges, syncStrips, zoomTo]);
+  }, [allCards, edges, model, syncStrips, zoomTo]);
 
   useLayoutEffect(() => {
     const g = gfx.current;
@@ -480,7 +481,7 @@ function Waves({
         {edges.length > 0 && (
           <Tooltip
             relationship="description"
-            content="Show all dependency arrows faintly. When off, only the hovered or selected card's chain is shown."
+            content={`Show all dependency arrows faintly. When off, only the hovered or selected card's chain is shown. ${SATISFIED_NOTE}`}
           >
             <ToolbarToggleButton name="show" value="arrows" appearance="subtle" icon={<FlowRegular />}>
               All arrows

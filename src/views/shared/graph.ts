@@ -1,3 +1,6 @@
+export const SATISFIED_NOTE =
+  'Dotted arrows show satisfied links: either linked item is done, so the link no longer blocks.';
+
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export function arrowMarker(id: string, tipClass?: string): SVGMarkerElement {
