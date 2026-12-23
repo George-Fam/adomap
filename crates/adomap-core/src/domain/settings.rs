@@ -105,6 +105,10 @@ pub struct Connection {
     pub allow_http: bool,
     #[serde(default)]
     pub ca_cert_path: String,
+    /// Optional HTTP SPN override for Windows integrated (Negotiate) sign-in when the server URL uses an alias.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kerberos_spn: Option<String>,
 }
 
 impl Default for Connection {
@@ -116,6 +120,7 @@ impl Default for Connection {
             api_version: default_api_version(),
             allow_http: false,
             ca_cert_path: String::new(),
+            kerberos_spn: None,
         }
     }
 }
@@ -316,6 +321,10 @@ impl Settings {
         c.collection = validate_segment(&c.collection, "collection")?;
         c.api_version = c.api_version_or_default();
         c.ca_cert_path = c.ca_cert_path.trim().to_string();
+        if c.auth == AuthKind::Windows {
+            c.kerberos_spn =
+                checked_kerberos_spn(c.kerberos_spn.as_deref(), &c.server_url, c.allow_http)?;
+        }
         if c.auth == AuthKind::Entra && !is_services_host(&c.server_url) {
             return invalid(
                 "Entra ID sign-in is for Azure DevOps Services (https://dev.azure.com) only. Use a personal access token for this server.",
@@ -484,6 +493,92 @@ pub fn validate_segment(raw: &str, what: &str) -> Result<String, ValidationError
     Ok(s.to_string())
 }
 
+const MAX_SPN_LEN: usize = 255;
+
+/// Validates an optional Kerberos SPN (`HTTP/<host>[:<port>]`); returns `Ok(None)` when empty.
+pub fn validate_kerberos_spn(raw: &str) -> Result<Option<String>, ValidationError> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    if is_http_spn(s) {
+        Ok(Some(s.to_string()))
+    } else {
+        invalid("Invalid Kerberos service principal (example: HTTP/tfs.example.com or HTTP/tfs.example.com:8080).")
+    }
+}
+
+/// Validates an optional SPN and enforces the same-domain rule against `server_url` so tickets are never requested for an unrelated service.
+pub fn checked_kerberos_spn(
+    raw: Option<&str>,
+    server_url: &str,
+    allow_http: bool,
+) -> Result<Option<String>, ValidationError> {
+    let Some(spn) = raw.map(validate_kerberos_spn).transpose()?.flatten() else {
+        return Ok(None);
+    };
+    let server = validate_server_url(server_url, allow_http)?;
+    let url = url::Url::parse(&server).ok();
+    let Some(host) = url.as_ref().and_then(url::Url::host_str) else {
+        return invalid(SPN_OTHER_DOMAIN);
+    };
+    check_kerberos_spn_host(&spn, host)?;
+    Ok(Some(spn))
+}
+
+const SPN_OTHER_DOMAIN: &str =
+    "The Kerberos service principal must name the server's host or another host in the same domain.";
+
+/// Requires the SPN host to match `server_host` or share a multi-label parent domain (IP literals refused), preventing tickets for unrelated services.
+pub fn check_kerberos_spn_host(spn: &str, server_host: &str) -> Result<(), ValidationError> {
+    let server = match url::Host::parse(server_host) {
+        Ok(url::Host::Domain(d)) => d.strip_suffix('.').unwrap_or(&d).to_ascii_lowercase(),
+        Ok(_) => return invalid(
+            "A Kerberos service principal cannot be used when the server address is an IP address.",
+        ),
+        Err(_) => return invalid(SPN_OTHER_DOMAIN),
+    };
+    let spn_host = spn
+        .strip_prefix("HTTP/")
+        .and_then(|rest| rest.split(':').next())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let parent = |h: &str| h.split_once('.').map(|(_, p)| p.to_string());
+    let same_domain = parent(&server)
+        .filter(|p| p.contains('.'))
+        .is_some_and(|p| parent(&spn_host).as_deref() == Some(p.as_str()));
+    if spn_host == server || same_domain {
+        Ok(())
+    } else {
+        invalid(SPN_OTHER_DOMAIN)
+    }
+}
+
+fn is_http_spn(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix("HTTP/").filter(|_| s.len() <= MAX_SPN_LEN) else {
+        return false;
+    };
+    let (host, port) = match rest.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (rest, None),
+    };
+    let label_ok = |l: &str| {
+        !l.is_empty()
+            && l.len() <= 63
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    let port_ok = |p: &str| {
+        !p.is_empty()
+            && !p.starts_with('0')
+            && p.len() <= 5
+            && p.bytes().all(|b| b.is_ascii_digit())
+            && p.parse::<u16>().is_ok_and(|n| n > 0)
+    };
+    host.split('.').all(label_ok) && port.is_none_or(port_ok)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -616,6 +711,161 @@ mod tests {
         let mut bad = s.clone();
         bad.projects[0].lane_teams = vec!["a/b".into()];
         assert!(bad.normalized().is_err());
+    }
+
+    #[test]
+    fn kerberos_spn_is_optional_and_validated() {
+        let s: Settings =
+            serde_json::from_str(r#"{"format":2,"connection":{"server_url":"https://x.org"}}"#)
+                .unwrap();
+        assert_eq!(s.connection.kerberos_spn, None);
+        let json = serde_json::to_value(&s.connection).unwrap();
+        assert!(json.get("kerberos_spn").is_none(), "{json}");
+        for (raw, expected) in [
+            ("", None),
+            ("  ", None),
+            ("HTTP/tfs.example.com", Some("HTTP/tfs.example.com")),
+            (" HTTP/tfs01 ", Some("HTTP/tfs01")),
+            (
+                "HTTP/tfs.example.com:8080",
+                Some("HTTP/tfs.example.com:8080"),
+            ),
+            (
+                "HTTP/tfs-01.example.com:443",
+                Some("HTTP/tfs-01.example.com:443"),
+            ),
+        ] {
+            assert_eq!(
+                validate_kerberos_spn(raw).unwrap().as_deref(),
+                expected,
+                "{raw}"
+            );
+        }
+        let long = format!("HTTP/{}.example.com", ["a"; 130].join("."));
+        for bad in [
+            "tfs.example.com",
+            "http/tfs.example.com",
+            "HOST/tfs.example.com",
+            "HTTP@tfs.example.com",
+            "HTTP/",
+            "HTTP/tfs example.com",
+            "HTTP/tfs\n.example.com",
+            "HTTP/tfs..example.com",
+            "HTTP/-tfs.example.com",
+            "HTTP/tfs.example.com:",
+            "HTTP/tfs.example.com:0",
+            "HTTP/tfs.example.com:65536",
+            "HTTP/tfs.example.com:+80",
+            "HTTP/tfs.example.com@",
+            "HTTP/tfs.example.com@EXAMPLE.COM",
+            "HTTP/tfs.example.com:443@EXAMPLE.COM",
+            "HTTP/tfs.example.com:080",
+            "HTTP/tfs.example.com@A@B",
+            "HTTP/tfs.example.com/x",
+            "HTTP/[::1]",
+            "HTTP/tfs.example.com:80:80",
+            "HTTP/t\u{e9}.example.com",
+            long.as_str(),
+        ] {
+            assert!(validate_kerberos_spn(bad).is_err(), "{bad}");
+        }
+        let with = |spn: &str| Settings {
+            connection: Connection {
+                server_url: "https://tfs.example.com".into(),
+                auth: AuthKind::Windows,
+                kerberos_spn: Some(spn.into()),
+                ..Connection::default()
+            },
+            ..Settings::default()
+        };
+        let s = with(" HTTP/tfs.example.com ").normalized().unwrap();
+        assert_eq!(
+            s.connection.kerberos_spn.as_deref(),
+            Some("HTTP/tfs.example.com")
+        );
+        let json = serde_json::to_value(&s.connection).unwrap();
+        assert_eq!(json["kerberos_spn"], "HTTP/tfs.example.com");
+        assert_eq!(
+            with(" ").normalized().unwrap().connection.kerberos_spn,
+            None
+        );
+        assert!(with("HTTP/tfs example").normalized().is_err());
+        assert!(with("HTTP/other.org").normalized().is_err());
+        let mut pat = with(" not an spn ");
+        pat.connection.auth = AuthKind::Pat;
+        assert_eq!(
+            pat.normalized().unwrap().connection.kerberos_spn.as_deref(),
+            Some(" not an spn ")
+        );
+    }
+
+    #[test]
+    fn kerberos_spn_names_the_server_host_or_its_domain() {
+        let check = |spn: &str, host: &str| check_kerberos_spn_host(spn, host).is_ok();
+        let server = "tfs.corp.example.com";
+        for ok in [
+            "HTTP/tfs.corp.example.com",
+            "HTTP/TFS.Corp.Example.COM",
+            "HTTP/tfs.corp.example.com:8080",
+            "HTTP/x.corp.example.com",
+            "HTTP/x.corp.example.com:443",
+        ] {
+            assert!(check(ok, server), "{ok}");
+        }
+        for bad in [
+            "HTTP/example.com",
+            "HTTP/corp.example.com",
+            "HTTP/other.org",
+            "HTTP/a.x.corp.example.com",
+            "HTTP/x.corp.example.com.evil.org",
+            "HTTP/xcorp.example.com",
+            "HTTP/x.other.example.com",
+        ] {
+            assert!(!check(bad, server), "{bad}");
+        }
+        assert!(check("HTTP/tfs.local", "tfs.local"));
+        assert!(check("HTTP/TFS.local:8080", "tfs.local"));
+        assert!(!check("HTTP/x.local", "tfs.local"));
+        assert!(!check("HTTP/local", "tfs.local"));
+        assert!(check("HTTP/tfs01", "tfs01"));
+        assert!(!check("HTTP/tfs02", "tfs01"));
+        assert!(check("HTTP/x.corp.example.com", "tfs.corp.example.com."));
+        assert!(!check(
+            "HTTP/tfs.corp.example.com",
+            "tfs.corp.example.com.."
+        ));
+        for ip in ["192.168.122.50", "[::1]", "[fe80::1]"] {
+            let err = check_kerberos_spn_host("HTTP/tfs.corp.example.com", ip).unwrap_err();
+            assert!(err.0.contains("IP address"), "{ip}: {}", err.0);
+        }
+        let spn = "HTTP/x.other.org";
+        let err = check_kerberos_spn_host(spn, server).unwrap_err();
+        assert!(!err.0.contains("other.org"), "{}", err.0);
+        let checked = |spn: &str, url: &str| checked_kerberos_spn(Some(spn), url, false);
+        assert_eq!(
+            checked(
+                " HTTP/x.corp.example.com ",
+                "https://tfs.corp.example.com/tfs"
+            )
+            .unwrap(),
+            Some("HTTP/x.corp.example.com".into())
+        );
+        assert_eq!(checked("", "https://192.168.122.50/tfs").unwrap(), None);
+        assert!(checked("HTTP/tfs.corp.example.com", "https://192.168.122.50/tfs").is_err());
+        assert!(checked("HTTP/tfs.corp.example.com", "not a url").is_err());
+        assert!(checked(
+            "HTTP/tfs.corp.example.com",
+            "https://u:p@tfs.corp.example.com"
+        )
+        .is_err());
+        assert!(checked("HTTP/tfs.corp.example.com", "http://tfs.corp.example.com").is_err());
+        assert!(checked_kerberos_spn(
+            Some("HTTP/tfs.corp.example.com"),
+            "http://tfs.corp.example.com",
+            true
+        )
+        .is_ok());
+        assert!(checked("HOST/tfs.corp.example.com", "https://tfs.corp.example.com").is_err());
     }
 
     fn project(pinned: Option<&str>, template: &str) -> ProjectEntry {

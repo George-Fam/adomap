@@ -5,4 +5,8 @@ export type Connection = { server_url: string, collection: string, auth: AuthKin
 /**
  * On-prem servers are often plain HTTP on an intranet; this must be a conscious choice.
  */
-allow_http: boolean, ca_cert_path: string, };
+allow_http: boolean, ca_cert_path: string, 
+/**
+ * Optional HTTP SPN override for Windows integrated (Negotiate) sign-in when the server URL uses an alias.
+ */
+kerberos_spn?: string, };
