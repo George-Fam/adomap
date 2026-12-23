@@ -48,7 +48,23 @@ import {
   sprintOut,
 } from './args';
 import { ToolError } from './cli';
-import { brief, capped, cardOf, columnName, lineage, ref, waitingOn, type Context } from './context';
+import {
+  brief,
+  capped,
+  cardOf,
+  columnName,
+  lineage,
+  linkDatesOut,
+  ref,
+  targetOut,
+  waitingOn,
+  type Context,
+} from './context';
+
+const LINK_DATES_NOTE =
+  'link_dates compares the two items of each open link: needed_by is the start of the sprint the successor is in, ' +
+  'and dependency_risk is true when the predecessor target is after it. days_after_needed_by is null when a date is ' +
+  'missing: then nothing is known, which does not mean the link is on time. ';
 
 function capArgs(args: { cap_unit?: WaveCapUnit; cap_limit?: number }): { unit: WaveCapUnit; capLimit: number } {
   const unit: WaveCapUnit = args.cap_unit ?? 'none';
@@ -388,7 +404,7 @@ export const getDependencyChain = defineTool({
     'Full upstream and downstream dependency chains of an item (satisfied links included), with direct predecessors ' +
     'and successors, wave, and parent lineage. Each upstream and downstream card has done (card state) and link_open ' +
     '(whether it connects through open links only). waiting_on lists what the card still waits on directly, with ' +
-    `in_done_card when the open item sits inside a finished card. ${REFRESH_NOTE}`,
+    `in_done_card when the open item sits inside a finished card. ${LINK_DATES_NOTE}${REFRESH_NOTE}`,
   inputSchema: schema({ id: itemId, limit: limitProp('items per direction', 100) }),
   run(ctx, args) {
     const it = findAnyItem(ctx, args.id);
@@ -430,6 +446,7 @@ export const getDependencyChain = defineTool({
       direct_predecessors: (ctx.links.before.get(card) ?? []).map((id) => ref(ctx, id)),
       direct_successors: (ctx.links.after.get(card) ?? []).map((id) => ref(ctx, id)),
       waiting_on: waitingOn(ctx, card),
+      link_dates: linkDatesOut(ctx, card),
       upstream: out(c.upstream, open.upstream),
       downstream: out(c.downstream, open.downstream),
     };
@@ -483,7 +500,9 @@ export const getItem = defineTool({
   description:
     'One work item: its fields (state, iteration, points, priority, dates, assignee, blocked reason), parent and ' +
     'children, dependency links, wave, readiness, and waiting_on (what its card still waits on, with in_done_card ' +
-    `when an open item sits inside a finished card). ${REFRESH_NOTE}`,
+    'when an open item sits inside a finished card). target is the raw target date field; assessed_target is that ' +
+    "field or else the end of the item's own sprint, with its source, or cannot_assess with the reason. " +
+    `${LINK_DATES_NOTE}${REFRESH_NOTE}`,
   inputSchema: schema({ id: itemId }),
   run(ctx, args) {
     const it = findAnyItem(ctx, args.id);
@@ -508,6 +527,7 @@ export const getItem = defineTool({
       age_in_state_days: ageOf(it, ctx.asOf),
       closed: it.closed,
       target: it.target,
+      assessed_target: targetOut(ctx, it),
       late: lateCheck(ctx.sprints, ctx.asOf)(it),
       days_since_change: daysSince(it.changed, ctx.asOf),
       url: it.url,
@@ -523,6 +543,7 @@ export const getItem = defineTool({
       wave: wave === undefined ? null : wave + 1,
       ready: card !== null && isReadyCard(ctx, card),
       waiting_on: card === null ? [] : waitingOn(ctx, card),
+      link_dates: linkDatesOut(ctx, it.id),
     };
   },
 });

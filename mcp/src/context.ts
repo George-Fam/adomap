@@ -1,6 +1,6 @@
 // Keep in sync with rebuild() in src/views/workspace/index.ts.
 import type { WorkItem } from '../../src/api/generated/WorkItem';
-import { snapshotSprints } from '../../src/domain/due';
+import { isRisk, linkJudge, snapshotSprints } from '../../src/domain/due';
 import { anyItem, openItemLinks, splitItems, type ItemLinks } from '../../src/domain/linkItems';
 import { buildMap, type MapColumn, type MapModel, type MapOptions } from '../../src/domain/mapModel';
 import { paceUnits, type PaceUnits } from '../../src/domain/pace/teamUnit';
@@ -15,6 +15,8 @@ import {
   type Links,
   type Wait,
 } from '../../src/domain/workspace';
+import { linkText, targetText } from '../../src/views/shared/dueText';
+import { isoDay } from '../../src/views/shared/format';
 import { listedBy } from '../../src/domain/teams';
 import { levelUnits } from '../../src/views/rollup/model';
 import type { SnapshotDoc } from './cli';
@@ -90,6 +92,47 @@ export function waitingOn(ctx: Context, card: number): Array<Brief | { id: numbe
     ...ref(ctx, w.id),
     ...(w.inDone === null ? {} : { in_done_card: ref(ctx, w.inDone) }),
   }));
+}
+
+// The same target as the side panel. Null for a done item without a date.
+export function targetOut(ctx: Context, it: WorkItem): object | null {
+  const t = targetText(it, ctx.sprints, ctx.asOf);
+  if (!t) return null;
+  if (t.day.why !== null) return { date: null, cannot_assess: t.source };
+  const { sprint } = t.day;
+  return {
+    date: isoDay(t.day.date),
+    source: sprint === null ? 'target date field' : 'end of sprint',
+    ...(sprint === null ? {} : { sprint }),
+    days_late: t.late?.days ?? 0,
+  };
+}
+
+// The open links of an item and, when it is a card, of the items inside it, each judged by its two exact items.
+export function linkDatesOut(ctx: Context, id: number, side: 'both' | 'before' = 'both'): object[] {
+  const ofCard = ctx.model.openLinks.filter(({ edge }) => edge[1] === id || (side === 'both' && edge[0] === id));
+  const own = ctx.openItemLinks.exact.filter((l) => l.succ === id || (side === 'both' && l.pred === id));
+  const pairs = new Map(
+    [...ofCard.flatMap((l) => l.items), ...own.map((l) => [l.pred, l.succ] as const)].map((p) => [p.join('>'), p]),
+  );
+  const judge = linkJudge(ctx);
+  return [...pairs.values()].flatMap(([p, s]) => {
+    const [pred, d] = [anyItem(ctx, p), judge(p, s)];
+    if (!pred || !d) return [];
+    const { date, sprint } = d.neededBy;
+    return {
+      predecessor: p,
+      successor: s,
+      needed_by:
+        date === null
+          ? null
+          : { date: isoDay(date), start_of: sprint, ...(d.planned === s ? {} : { planned_item: d.planned }) },
+      predecessor_target: targetOut(ctx, pred),
+      days_after_needed_by: d.days,
+      dependency_risk: isRisk(d),
+      text: linkText(d, `#${p}'s`),
+    };
+  });
 }
 
 export function columnName(columns: readonly MapColumn[], i: number | null): string | null {
