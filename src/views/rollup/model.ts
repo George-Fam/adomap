@@ -15,7 +15,6 @@ import {
   whyText,
   type OpenWork,
   type PaceUnits,
-  type Queue,
 } from '../../domain/pace/teamUnit';
 import { unitWords, type BurndownUnit } from '../../domain/pace/unit';
 import { columnEnd, columnStart, dateOrder, isFinished, time } from '../../domain/sprints';
@@ -195,24 +194,6 @@ export interface Forecast {
   sprints: number;
 }
 
-export function forecast(
-  work: readonly WorkItem[],
-  columns: readonly MapColumn[],
-  asOf: string,
-  units?: PaceUnits,
-  subtree: readonly WorkItem[] = work,
-): Forecast | null {
-  const counted = countable(work, subtree, units);
-  const weights = weigh(work, units?.types);
-  const own = units?.unit === 'count' || !counted.some((w) => weights.points(w) > 0) ? 'count' : 'points';
-  const { unit, left, leftOut } = queueOf(own, openWork(counted, weights));
-  const pace = paceOf(counted, columns, asOf, weights[unit], false);
-  if (pace.finished === 0 || pace.perSprint <= 0 || left <= 0) return null;
-  const { perSprint } = pace;
-  const sprints = Math.ceil(left / perSprint);
-  return { perSprint, unit: unit === 'points' ? 'pts' : 'items', remaining: left, leftOut, sprints };
-}
-
 // Use the forecast's level: the cards' own, or the nearest one below when no card has points.
 // A story's points then count and its tasks' points do not. Without any points in the project,
 // there is no such level and all work below a card counts.
@@ -227,65 +208,97 @@ export function levelUnits(
   return { ...units, types: new Set(profile.levels[level]?.types ?? []) };
 }
 
-// Count only the level carrying points so tasks below it do not inflate the total.
-function weigh(work: readonly WorkItem[], types: PaceUnits['types'] = null): Record<BurndownUnit, Weight> {
-  const inWork = new Set(work);
-  const atLevel = (w: WorkItem): boolean => (types ? types.has(w.item_type) : inWork.has(w));
-  return {
-    points: (w) => (atLevel(w) ? (w.points ?? 0) : 0),
-    count: (w) => (atLevel(w) ? 1 : 0),
-  };
+// `work` holds the items below a card, `subtree` also the card itself. With a counted level the card must be in, or a
+// story with tasks would be lost, and only the items of that level count, or tasks would inflate the total.
+function countable(
+  work: readonly WorkItem[],
+  subtree: readonly WorkItem[],
+  types: PaceUnits['types'] = null,
+): WorkItem[] {
+  return (types ? subtree.filter((w) => types.has(w.item_type)) : work).filter((w) => w.state_category !== 'removed');
 }
 
-type Weight = (w: WorkItem) => number;
+// Why there is no estimate although work is open.
+export interface NoEstimate {
+  none: string;
+}
 
-function openWork(
-  items: readonly WorkItem[],
-  { points, count }: Record<BurndownUnit, Weight>,
-  lent: (w: WorkItem) => boolean = () => false,
-): OpenWork {
+function noEstimate(paces: readonly Pace[], unit: BurndownUnit, open: string): NoEstimate {
+  const closed = paces.some((p) => p.closed > 0);
+  const why = !paces.some((p) => p.finished > 0)
+    ? 'there is no finished sprint'
+    : unit === 'points' && closed
+      ? 'only items without points were finished here in a finished sprint'
+      : 'nothing was finished here in a finished sprint';
+  return { none: `No estimate: ${why}. Open: ${open}.` };
+}
+
+// Null when nothing is open.
+export function forecast(
+  work: readonly WorkItem[],
+  columns: readonly MapColumn[],
+  asOf: string,
+  units?: PaceUnits,
+  subtree: readonly WorkItem[] = work,
+): Forecast | NoEstimate | null {
+  const counted = countable(work, subtree, units?.types);
+  const own = units?.unit === 'count' || !counted.some(hasPoints) ? 'count' : 'points';
+  const { unit, left, leftOut } = queueOf(own, openWork(counted));
+  const pace = paceOf(counted, columns, asOf, unit, false);
+  if (left <= 0) return null;
+  if (pace.perSprint <= 0) return noEstimate([pace], unit, unitWords(unit).amount(left));
+  const { perSprint } = pace;
+  const sprints = Math.ceil(left / perSprint);
+  return { perSprint, unit: unit === 'points' ? 'pts' : 'items', remaining: left, leftOut, sprints };
+}
+
+const amountOf = (w: WorkItem, unit: BurndownUnit): number => (unit === 'points' ? (w.points ?? 0) : 1);
+const hasPoints = (w: WorkItem): boolean => (w.points ?? 0) > 0;
+
+function openWork(items: readonly WorkItem[], lent: (w: WorkItem) => boolean = () => false): OpenWork {
   const open = items.filter((w) => !isDone(w));
-  const sum = (weight: Weight, of: readonly WorkItem[]): number => of.reduce((n, w) => n + weight(w), 0);
   const bare = open.filter((w) => !hasPoints(w));
   return {
-    points: sum(points, open),
-    items: sum(count, open),
-    unestimated: sum(count, bare),
-    borrowed: sum(count, bare.filter(lent)),
+    points: open.reduce((n, w) => n + amountOf(w, 'points'), 0),
+    items: open.length,
+    unestimated: bare.length,
+    borrowed: bare.filter(lent).length,
   };
 }
 
-const hasPoints = (w: WorkItem): boolean => w.state_category !== 'removed' && (w.points ?? 0) > 0;
-
-// `work` holds the items below a card, `subtree` also the card itself.
-// With a counted level the card must be in, or a story with tasks would be lost.
-const countable = (work: readonly WorkItem[], subtree: readonly WorkItem[], units: PaceUnits | undefined): WorkItem[] =>
-  (units?.types ? subtree : work).filter((w) => w.state_category !== 'removed');
+interface Pace {
+  perSprint: number;
+  // How many sprints are over, and how many items were closed in them.
+  finished: number;
+  closed: number;
+}
 
 function paceOf(
   counted: readonly WorkItem[],
   columns: readonly MapColumn[],
   asOf: string,
-  weight: Weight,
+  unit: BurndownUnit,
   dated: boolean,
-): { perSprint: number; remaining: number; finished: number } {
+): Pace {
   const sprints = columns.filter(
     (c) => c.path !== null && isFinished(c, asOf) && (!dated || (columnStart(c) !== null && columnEnd(c) !== null)),
   );
-  const remaining = counted.filter((w) => !isDone(w)).reduce((s, w) => s + weight(w), 0);
-  if (sprints.length === 0) return { perSprint: 0, remaining, finished: 0 };
+  if (sprints.length === 0) return { perSprint: 0, finished: 0, closed: 0 };
   const bounds = sprints.map((s) => ({
     start: columnStart(s) ?? -Infinity,
     end: columnEnd(s) as number,
   }));
   let closed = 0;
+  let amount = 0;
   for (const w of counted) {
     if (w.state_category !== 'completed' || !w.closed) continue;
     const t = Date.parse(w.closed);
     if (Number.isNaN(t)) continue;
-    if (bounds.some((b) => t >= b.start && t < b.end)) closed += weight(w);
+    if (!bounds.some((b) => t >= b.start && t < b.end)) continue;
+    closed += 1;
+    amount += amountOf(w, unit);
   }
-  return { perSprint: closed / sprints.length, remaining, finished: sprints.length };
+  return { perSprint: amount / sprints.length, finished: sprints.length, closed };
 }
 
 export interface TeamPart {
@@ -298,6 +311,13 @@ export interface TeamPart {
   extrapolated: boolean;
 }
 
+export interface Borrower {
+  team: string;
+  remaining: number;
+  unit: 'pts' | 'items';
+  why: string;
+}
+
 export interface TeamsForecast {
   unit: 'pts' | 'items';
   remaining: number;
@@ -305,8 +325,19 @@ export interface TeamsForecast {
   end: number;
   extrapolated: boolean;
   parts: TeamPart[];
-  moved: { team: string; remaining: number; why: string }[];
+  // Teams without a pace of their own here, and the team whose pace they use.
+  moved: Borrower[];
+  lender: string;
   fallback: string;
+}
+
+function whyBorrow(pace: Pace, unit: BurndownUnit, enough: number): string | null {
+  const n = pace.finished;
+  if (n === 0) return 'no finished sprint with dates';
+  if (n < enough) return `only ${plural(n, 'finished sprint')} with dates`;
+  if (pace.perSprint > 0) return null;
+  const what = unit === 'points' && pace.closed > 0 ? 'no points' : 'nothing';
+  return `finished ${what} here in its ${plural(n, 'finished sprint')}`;
 }
 
 export function teamsForecast(
@@ -315,94 +346,96 @@ export function teamsForecast(
   asOf: string,
   units?: PaceUnits,
   subtree: readonly WorkItem[] = work,
-): TeamsForecast | null {
-  const counted = countable(work, subtree, units);
-  const weights = weigh(work, units?.types);
-  const pointed = counted.some((w) => weights.points(w) > 0);
+): TeamsForecast | NoEstimate | null {
+  const counted = countable(work, subtree, units?.types);
+  if (counted.every(isDone)) return null;
+  const pointed = counted.some(hasPoints);
   const ownUnit = (team: string): BurndownUnit =>
     pointed && (!units || unitOfTeam(units, team) === 'points') ? 'points' : 'count';
-  const queues = new Map<string, Queue>();
-  const weightOf = (team: string): Weight => weights[queues.get(team)?.unit ?? ownUnit(team)];
   const before = (id: number): string => teams.owner.get(id) ?? teams.fallback;
-  const columnsOf = new Map(teams.teams.map((t) => [t.team, mapColumns([...t.iterations])]));
-  const able = new Set([teams.fallback]);
-  const borrowers: { team: string; why: string; own: WorkItem[] }[] = [];
-  for (const t of teams.teams) {
-    if (t.team === teams.fallback) continue;
-    const own = counted.filter((w) => before(w.id) === t.team);
-    if (own.length === 0) continue;
-    const pace = paceOf(own, columnsOf.get(t.team) ?? [], asOf, weightOf(t.team), true);
-    const n = pace.finished;
-    const why =
-      n < MIN_SPRINTS
-        ? `${plural(n, 'finished sprint')} with dates`
-        : pace.perSprint > 0
-          ? null
-          : `nothing closed in its ${n} finished sprints`;
-    if (why === null) able.add(t.team);
-    else borrowers.push({ team: t.team, why, own });
-  }
-  const owner = (id: number): string => (able.has(before(id)) ? before(id) : teams.fallback);
-  // Work of teams that use this team's pace; openWork counts only the items without points as borrowed.
-  for (const team of able) {
-    const its = counted.filter((w) => owner(w.id) === team);
-    queues.set(
-      team,
-      queueOf(
-        ownUnit(team),
-        openWork(its, weights, (w) => before(w.id) !== team),
-      ),
-    );
-  }
-  const moved = borrowers.flatMap(({ team, why, own }) => {
-    const { remaining } = paceOf(own, [], asOf, weightOf(teams.fallback), true);
-    return remaining > 0 ? [{ team, remaining, why }] : [];
+  const here = teams.teams.flatMap(({ team, iterations }) => {
+    const own = counted.filter((w) => before(w.id) === team);
+    if (own.length === 0 && team !== teams.fallback) return [];
+    const columns = mapColumns([...iterations]);
+    const pace = paceOf(own, columns, asOf, ownUnit(team), team !== teams.fallback);
+    const why = whyBorrow(pace, ownUnit(team), team === teams.fallback ? 0 : MIN_SPRINTS);
+    return [{ team, own, columns, pace, why }];
   });
-  const parts: TeamPart[] = [];
-  for (const t of teams.teams) {
-    if (!able.has(t.team)) continue;
-    const columns = columnsOf.get(t.team) ?? [];
-    const pace = paceOf(
-      counted.filter((w) => owner(w.id) === t.team),
-      columns,
-      asOf,
-      weightOf(t.team),
-      false,
-    );
-    const remaining = queues.get(t.team)?.left ?? 0;
-    if (remaining <= 0) continue;
-    // The default team's pace unknown: no forecast.
-    if (pace.perSprint <= 0) return null;
-    const sprints = Math.ceil(remaining / pace.perSprint);
-    const last = futureSprints(columns, asOf, sprints).sprints[sprints - 1];
-    if (!last) return null;
-    parts.push({
-      team: t.team,
-      unit: queues.get(t.team)?.unit === 'points' ? 'pts' : 'items',
-      remaining,
-      perSprint: pace.perSprint,
-      sprints,
-      end: last.end,
-      extrapolated: last.extrapolated,
+  const estimateWith = (lender: string, borrowers: typeof here): TeamsForecast | 'no pace' | null => {
+    const moving = new Set(borrowers.map((t) => t.team));
+    const parts: TeamPart[] = [];
+    let leftOut = 0;
+    let lent: BurndownUnit = ownUnit(lender);
+    for (const t of here) {
+      if (moving.has(t.team)) continue;
+      const lends = t.team === lender;
+      const its = lends ? counted.filter((w) => before(w.id) === lender || moving.has(before(w.id))) : t.own;
+      // openWork counts only the items without points as borrowed.
+      const work = openWork(its, (w) => before(w.id) !== t.team);
+      const queue = queueOf(ownUnit(t.team), work);
+      if (lends) lent = queue.unit;
+      leftOut += queue.leftOut;
+      if (queue.left <= 0) continue;
+      const pace = paceOf(its, t.columns, asOf, queue.unit, false);
+      const sprints = pace.perSprint > 0 ? Math.ceil(queue.left / pace.perSprint) : 0;
+      const last = futureSprints(t.columns, asOf, sprints).sprints[sprints - 1];
+      if (!last) return 'no pace';
+      parts.push({
+        team: t.team,
+        unit: queue.unit === 'points' ? 'pts' : 'items',
+        remaining: queue.left,
+        perSprint: pace.perSprint,
+        sprints,
+        end: last.end,
+        extrapolated: last.extrapolated,
+      });
+    }
+    if (parts.length === 0) return null;
+    parts.sort((a, b) => Number(b.team === teams.fallback) - Number(a.team === teams.fallback));
+    const latest = parts.reduce((a, b) => (b.end > a.end ? b : a));
+    // Points only when every team has them; else the number of open items.
+    const unit = parts.every((p) => p.unit === 'pts') ? 'pts' : 'items';
+    const moved = borrowers.flatMap(({ team, why, own }): Borrower[] => {
+      const work = openWork(own);
+      const remaining = lent === 'points' ? work.points : work.items;
+      return remaining > 0 ? [{ team, remaining, unit: lent === 'points' ? 'pts' : 'items', why: why ?? '' }] : [];
     });
-  }
-  if (parts.length === 0) return null;
-  parts.sort((a, b) => Number(b.team === teams.fallback) - Number(a.team === teams.fallback));
-  const latest = parts.reduce((a, b) => (b.end > a.end ? b : a));
-  const same = parts.every((p) => p.unit === parts[0]?.unit);
-  const names = new Set(parts.map((p) => p.team));
-  const open = counted.filter((w) => !isDone(w) && names.has(owner(w.id)));
-  return {
-    unit: same ? (parts[0]?.unit ?? 'items') : 'items',
-    remaining: same ? parts.reduce((s, p) => s + p.remaining, 0) : open.reduce((s, w) => s + weights.count(w), 0),
-    leftOut: [...queues.values()].reduce((n, q) => n + q.leftOut, 0),
-    end: latest.end,
-    extrapolated: latest.extrapolated,
-    parts,
-    moved,
-    fallback: teams.fallback,
+    return {
+      unit,
+      remaining: unit === 'pts' ? parts.reduce((s, p) => s + p.remaining, 0) : openWork(counted).items,
+      leftOut,
+      end: latest.end,
+      extrapolated: latest.extrapolated,
+      parts,
+      moved,
+      lender,
+      fallback: teams.fallback,
+    };
   };
+
+  // The default team lends its pace when it has one here, counting what the borrowers finished in its sprints; else the
+  // team that finished the most here. A team with few sprints lends only when no other can.
+  const others = here
+    .filter((t) => t.team !== teams.fallback && t.pace.closed > 0)
+    .sort((a, b) => Number(a.why !== null) - Number(b.why !== null) || b.pace.closed - a.pace.closed);
+  for (const lender of [teams.fallback, ...others.map((t) => t.team)]) {
+    const borrowers = here.filter((t) => t.team !== lender && t.why !== null);
+    const f = estimateWith(lender, borrowers);
+    if (f !== 'no pace') return f;
+  }
+  const open = here.flatMap((t) => {
+    const n = t.own.filter((w) => !isDone(w)).length;
+    return n > 0 ? [`${t.team} ${unitWords('count').amount(n)}`] : [];
+  });
+  return noEstimate(
+    here.map((t) => paceOf(counted, t.columns, asOf, 'count', false)),
+    ownUnit(teams.fallback),
+    open.join(', '),
+  );
 }
+
+export const borrowText = ({ team, remaining, unit, why }: Borrower, lender: string): string =>
+  `${team} has ${why}; its ${estimateAmount(remaining, unit)} ${remaining === 1 ? 'uses' : 'use'} ${lender}'s pace`;
 
 function unitReason(units: PaceUnits, unit: 'pts' | 'items', parts: readonly TeamPart[] = []): string {
   if (units.unit !== 'points' || unit === 'pts') return unitWhy(units);
@@ -420,10 +453,14 @@ function unitReason(units: PaceUnits, unit: 'pts' | 'items', parts: readonly Tea
 
 export function estimateWhy(
   units: PaceUnits,
-  f: { unit: 'pts' | 'items'; leftOut: number; parts?: readonly TeamPart[] },
+  f: { unit: 'pts' | 'items'; leftOut: number } & Partial<Pick<TeamsForecast, 'parts' | 'moved' | 'lender'>>,
 ): string {
-  const why = unitReason(units, f.unit, f.parts);
-  return f.leftOut > 0 ? `${why.replace(/\.$/, '')}. ${leftOutText(f.leftOut)}` : why;
+  const parts = [
+    unitReason(units, f.unit, f.parts),
+    ...(f.moved ?? []).map((m) => borrowText(m, f.lender ?? '')),
+    ...(f.leftOut > 0 ? [leftOutText(f.leftOut)] : []),
+  ];
+  return parts.map((text, i) => (i < parts.length - 1 ? text.replace(/\.$/, '') : text)).join('. ');
 }
 
 export const estimateAmount = (n: number, unit: 'pts' | 'items'): string =>
@@ -434,7 +471,7 @@ export const leftOutPart = (n: number): string => (n > 0 ? `; ${leftOutShort(n)}
 export function teamsForecastText(f: TeamsForecast, asOf: string): string {
   const by = day(lastDay(f.end), time(asOf) ?? f.end);
   const sprints = (k: number): string => plural(k, 'sprint');
-  const moved = f.moved.map((m) => `; ${m.team} uses ${f.fallback}'s pace: ${m.why}`).join('') + leftOutPart(f.leftOut);
+  const moved = f.moved.map((m) => `; ${m.team} uses ${f.lender}'s pace: ${m.why}`).join('') + leftOutPart(f.leftOut);
   const one = f.parts.length === 1 ? f.parts[0] : undefined;
   if (one) {
     return (
