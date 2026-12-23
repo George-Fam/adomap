@@ -44,7 +44,7 @@ Every host sends Azure DevOps REST requests through `adomap-core`'s `azure_devop
 
 ## Where data is stored
 
-- **Desktop and CLI:** app data directory (`io.github.adomap`) holds atomic `0700`/`0600` JSON files: `settings.json`, `legacy-keyring.json`, `profiles/<id>.json`, and `cache/<project id>.json` (which also caches past history instants older than 1 hour). PAT and Entra ID refresh tokens are saved in the OS keyring only. On macOS, the desktop app also holds the saved sign-in in its process memory while it runs. It drops the copy when you save, clear, or replace the sign-in or change the connection. A login or logout through `adomap-cli` invalidates it before the next request. Saving a new token (including a renewed token for the same account), forgetting it, changing the sign-in type, or signing in with Entra ID clears the saved work item caches so the next load is fresh.
+- **Desktop and CLI:** app data directory (`io.github.adomap`) holds atomic `0700`/`0600` JSON files: `settings.json`, `legacy-keyring.json`, `profiles/<id>.json`, and `cache/<project id>.json` (which also caches past history instants older than 1 hour). PAT and Entra ID refresh tokens are saved in the OS keyring only. On macOS, the desktop app also holds the saved sign-in in its process memory while it runs. It drops the copy when you save, clear, or replace the sign-in or change the connection. A login or logout through `adomap-cli` invalidates it before the next request. Saving a new token yourself (including a renewed token for the same account), forgetting it, changing the sign-in type, or signing in with Entra ID clears the saved work item caches so the next load is fresh. The automatic save of a renewed Entra token does not.
 - **Web extension:** shared profiles are saved in Azure DevOps extension data through the Extension SDK data manager (outside `Transport`, the only write adomap makes). The last snapshot (up to 5 keys, background refresh when older than 15 minutes) and past history snapshots (up to 240 entries, also held in memory for the page load) are cached in the browser's IndexedDB (`src/ext/snapshotCache.ts`, no tokens). Entries are separated per signed-in account when the host provides a user id, and entries from older versions are dropped.
 
 ### Sign-in held on macOS
@@ -54,6 +54,10 @@ macOS **Allow** covers one keychain read. Only the macOS desktop app holds a sav
 Sign-in or connection changes drop it; CLI login or logout invalidates it before the next request. Only authentication errors from a full refresh or process detection count as a personal access token refusal. Automatic refreshes keep using that copy. Your next **Refresh**, **Try again** or settings save drops it; the next request rereads the keychain.
 
 Microsoft's refusal of an Entra refresh token deletes the matching keychain entry, then drops the copy. A newer token is protected. See `held_sign_in.rs` and `app_service.rs` for refusal tracking and cleanup checks.
+
+### Renewed Entra sign-in on Windows and Linux
+
+The desktop app saves a renewed refresh token at the renewal, not at the end of the request, so a later refusal of the older token, in the same or an overlapping request, leaves the newer entry. If the refused request ends before the renewal is saved, the entry is still deleted and the person signs in again. The save compares the keyring entry with the last token the request knows to be saved (after a failed save, not the one the renewal came from) and checks the sign-in marker before and after writing. `adomap-cli` shares the marker but no lock with the app. If its login or logout falls exactly around the write, the app deletes the entry (its own or, in one order, the new one from `adomap-cli`) and the person signs in again. The marker covers all connections, so a login or logout for another connection has the same effect. Rarely, a login or logout at that moment can leave the old sign-in saved.
 
 ## Hard rules
 
