@@ -199,6 +199,30 @@ This view answers: how do I sort, search, and look up every card in one list?
 
 ![Export controls on the Table view](images/export.png)
 
+### Report (PDF)
+
+Use the report to show the project to people without adomap. It is a normal PDF file, with page numbers and text you can select. In the web extension, select **Export report** in the header, then **Save PDF**. The desktop app does not have this button yet.
+
+| Pages | Content |
+|---|---|
+| 1 | The figures of **Overview**, the top 5 of **Needs a decision**, **What changed**, the forecast and what it assumes, and when the data was fetched |
+| Charts | Sprint burndown, full burndown and forecast, and velocity |
+| Roadmap | The open cards, on landscape pages. A long or wide plan continues on the next page, with the titles and the sprints repeated |
+| Open cards | A table of the open cards at the level chosen in **Cards** |
+
+- **Paper**: A4 or Letter. The dialog shows page 1 before you save.
+- **Leave out people**: leaves out assignees and external owners in the whole file. A name typed inside a title or a blocked reason stays.
+- **Filters**: the Roadmap and the table follow **Status**, **Ready only**, **Priority** and the search. The figures and the charts do not. The table names the filters, but not the words of a search.
+- **Sprint**: the figures and the burndown are about the current sprint, also when **Sprint** shows another one. The burndown follows your choice of working days, usual pace and scope. Bars per day are not in the report.
+- **Forecast**: counted on the level that carries the points, as **Overview** does. **Sprint** forecasts the level chosen in **Cards**, so its dates can differ.
+- **What changed**: only there when **Overview** can compare with your last reading.
+- **Team lanes**: the report covers the main team only.
+- **Letters**: Latin, Greek and Cyrillic. Other characters, such as emoji, are left blank. The dialog tells you which titles have them.
+- **Length**: the dialog says how many cards the table lists. Above 500 cards the report gets long. A filter, or a higher level in **Cards**, makes it shorter.
+- **Missing history**: when the history cannot be read, the report has no sprint pace, no burndown and no forecast. The dialog and page 1 say so.
+
+The file holds no token and no server address. adomap does not send it anywhere: you save it and share it yourself.
+
 ## Dashboard widgets (web extension)
 
 When using the web extension, you can add three read-only widgets to any Azure DevOps project dashboard: **Sprint burndown**, **Sprint summary**, and **Held up**. When a sprint has no history yet, the burndown shows "No history for this sprint yet." See [extension/overview.md](../extension/overview.md#dashboard-widgets) for widget sizes and details.

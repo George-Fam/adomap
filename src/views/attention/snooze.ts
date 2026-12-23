@@ -17,7 +17,7 @@ const WEEKS = 2;
 
 // Timed snoozes run on the real local day, not snapshot time, because loaded data can be an old cache.
 // Every timed snooze ends at local midnight, so the day is enough and the page re-renders only when the day changes.
-function today(): string {
+export function today(): string {
   const d = new Date();
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).toISOString();
 }

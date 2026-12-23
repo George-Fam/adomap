@@ -327,6 +327,7 @@ function compose(
   width: number,
   shift: number,
   pal: ReadonlyMap<string, string>,
+  plain = false,
 ): Composed {
   const inner = width - 2 * PAD;
   const header = svgHeader(title, subtitle, pal);
@@ -390,7 +391,7 @@ function compose(
     parts.push(`<g transform="translate(${PAD + shift},${y})" style="${rootStyle}">${plot.innerHTML}</g>`);
     y += h;
   }
-  for (const p of after) para(p);
+  if (!plain) for (const p of after) para(p);
   return svgDocument(parts, width, y, pal);
 }
 
@@ -401,12 +402,13 @@ export interface ChartJob {
   overlays?: readonly Overlay[];
   unit?: BurndownUnit;
   subtitle: string;
+  // Without the text under the chart, for a reader that prints it elsewhere.
+  plain?: boolean;
 }
 
 // Renders a chart into an element of the host's own document: the page's, or linkedom's in Node.
 export type RenderInto = (chart: ReactElement, className: string) => Element;
 
-/** @public */
 export async function chartSvg(job: ChartJob, width: number, theme: Theme, render: RenderInto): Promise<Composed> {
   const at = await job.chart.image({
     ...job.ctx,
@@ -417,5 +419,5 @@ export async function chartSvg(job: ChartJob, width: number, theme: Theme, rende
   let drawn = host(full);
   const over = overflow(drawn);
   if (over.left + over.right > 0) drawn = host(full - over.left - over.right);
-  return compose(drawn, job.chart.title, job.subtitle, width, over.left, palette(theme));
+  return compose(drawn, job.chart.title, job.subtitle, width, over.left, palette(theme), job.plain);
 }

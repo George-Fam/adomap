@@ -17,7 +17,18 @@ import {
   Tooltip,
 } from '@fluentui/react-components';
 import { DismissRegular } from '@fluentui/react-icons';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+  type RefObject,
+} from 'react';
 import type { MarkStore } from '../../api/client';
 import type { AppError } from '../../api/generated/AppError';
 import type { HistoryRequest } from '../../api/generated/HistoryRequest';
@@ -49,6 +60,7 @@ import { createProjectMemory, type ProjectMemory } from '../../state/projectPref
 import '../../styles/workspace.css';
 import type { GroupKey, ViewActions, ViewContext } from '../contract';
 import { isDialogOpen } from '../app/dialogs';
+import { openReport } from '../app/openDialogs';
 import { LoadFailed, loadWhenIdle, usePart } from '../app/part';
 import { mapOptionsFor, viewContext } from '../context';
 import { renamedProjects, type ProjectMemoryStore } from './memory';
@@ -119,6 +131,7 @@ export function Workspace({
   input,
   dataRound,
   memory: given,
+  report,
 }: {
   store: WorkspaceHost;
   settings: Settings | null;
@@ -126,6 +139,8 @@ export function Workspace({
   // Changes when data comes back after there was none: after another team or sign-in.
   dataRound: number;
   memory?: ProjectMemoryStore;
+  // Opens the report dialog with what is on screen now: its button is outside, in the header.
+  report?: Ref<() => void>;
 }) {
   const [memory] = useState(() => given ?? createProjectMemory());
   const projects = settings?.projects ?? NO_PROJECTS;
@@ -352,6 +367,12 @@ export function Workspace({
     }),
     [store, remember, built, setLevels, setCollapsed],
   );
+
+  useImperativeHandle(report, () => () => {
+    const { loadHistory } = actions;
+    const team = teamInScope || null;
+    openReport({ ctx: built.ctx, team, fetchedAt: input.fetchedAt, filters, memory: recall(), loadHistory, marks });
+  });
 
   const mapState = useMemo(() => ({ collapsed }), [collapsed]);
   const selBox = useMemo(() => ({ id: sel, round: selRound }), [sel, selRound]);

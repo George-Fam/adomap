@@ -21,6 +21,7 @@ Use the toolbar to switch between **Whole project** and a single team (**Scope**
 - **Plan: Roadmap**: cards grouped by parent and plotted as bars across sprints, with completion fill, target dates, wave badges, on-demand dependency arrows with **All arrows** and planning conflict flags, and stacked team lanes (up to 5 extra teams, 6 teams total) on a shared date axis.
 - **Act: Attention**: one ranked list (one row per item with all its reasons) with filters for **Held up** (blocked items with age and downstream impact, plus open external dependencies), **Late**, **Stale**, **Missing estimate**, **Orphans** and more, **What's next**, **Nearly done**, and **Snoozed**. You can snooze items locally in your browser.
 - **Items: Table**: sortable list of all matching cards with status, iteration, assignee, points, priority, wave, dependencies, and **Export CSV** / **Copy**.
+- **Report**: **Export report** saves a PDF with the figures, charts, roadmap and open cards, with or without the names of people.
 
 ![Roadmap view showing stacked team lanes and cross-team dependencies](images/roadmap-lanes.png)
 

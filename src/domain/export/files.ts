@@ -17,8 +17,8 @@ export function isoDay(date: Date): string {
   return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
 }
 
-export function exportFileName(project: string | null | undefined, kind: string, date: Date): string {
-  return `${slug(project ?? '', 'adomap')}-${slug(kind, 'table')}-${isoDay(date)}.csv`;
+export function exportFileName(project: string | null | undefined, kind: string, date: Date, type = 'csv'): string {
+  return `${slug(project ?? '', 'adomap')}-${slug(kind, 'table')}-${isoDay(date)}.${type}`;
 }
 
 export function toTsv(table: CsvTable): string {
