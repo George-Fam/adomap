@@ -30,7 +30,7 @@ import {
 } from '../../src/domain/pace/forecast';
 import { countsIn, type PaceInput } from '../../src/domain/pace/input';
 import { busiestDay, perDayFlow } from '../../src/domain/pace/perDay';
-import { pointedInput, pointsLevel } from '../../src/domain/pace/points';
+import { countedInput, countedLevel, levelName } from '../../src/domain/pace/points';
 import { scopeSentence, scopeSeries, scopeSums, type ScopeCard } from '../../src/domain/pace/scope';
 import { plural } from '../../src/domain/pace/stats';
 import { unitOfTeam, unitWhy, whyText } from '../../src/domain/pace/teamUnit';
@@ -77,6 +77,10 @@ const PACE_NOTE =
   'Numbers of the Pace panel of the Sprint view, computed as the app computes them. Reads the history of the ' +
   'project through adomap-cli: past instants from the app cache, the others (always "now") from the server, read-only.';
 
+const COUNTED_NOTE =
+  'Whatever card_level is, one level counts: the one where most items have points, named in counted_level; ' +
+  'without points anywhere, the cards. ';
+
 const NO_POINTS_NOTE = 'No item in this sprint has points. Pass unit "count" for a burndown by item count.';
 
 // Neither chart has a unit choice, so these point nowhere; flow checks the selected sprint, velocity checks the sprints it charts (the last finished ones, up to `last`, and the running one).
@@ -118,18 +122,14 @@ function runningOut(entries: readonly VelocityEntry[]): object {
 
 // Report the unit used by the forecast; omit the reason when it describes a different team unit.
 function teamUnitOut(ctx: Context, team: string, used = unitOfTeam(ctx.units, team)): object {
-  const { teams, types } = ctx.units;
-  const own = teams.find((t) => t.team === team) ?? (types === null ? teams[0] : undefined);
+  const { teams, level } = ctx.units;
+  const own = teams.find((t) => t.team === team) ?? (level === null ? teams[0] : undefined);
   return { unit: unitWords(used).long, ...(own?.unit === used ? { unit_reason: whyText(own) } : {}) };
 }
 
-function pointsOff(ctx: Context): string | null {
-  if (ctx.units.unit === 'count') return null;
-  const at = pointsLevel(ctx.doc.profile, ctx.model, ctx.byId.values());
-  // Points below the cards: the points tools count there (`pointsArg`).
-  if (at.kind === 'here' || at.level > ctx.model.cardLevel) return null;
-  return `${at.note} Try again with card_level "${ctx.doc.profile.levels[at.level]?.name ?? ''}".`;
-}
+const countedLevelOut = (ctx: Context): object => ({
+  counted_level: levelName(ctx.doc.profile, countedLevel(ctx)),
+});
 
 function paceArg(ctx: Context, sprint?: string): PaceInput {
   const chosen = pickSprint(ctx, sprint);
@@ -137,8 +137,8 @@ function paceArg(ctx: Context, sprint?: string): PaceInput {
   return paceOf(ctx, chosen);
 }
 
-function pointsArg(ctx: Context, sprint?: string): PaceInput {
-  return pointedInput(paceArg(ctx, sprint), ctx.byId.values());
+function countedArg(ctx: Context, sprint?: string): PaceInput {
+  return countedInput(paceArg(ctx, sprint), ctx.byId.values());
 }
 
 function sprintOf(input: PaceInput): object | null {
@@ -212,8 +212,10 @@ export const getSprintBurndown = defineTool({
     'with the cards added, removed (moved out of the sprint or set to a removed state) and re-estimated since the ' +
     'point before (a re-estimate counts by its difference, apart from added and removed). ' +
     'days_mode "working" leaves the non-working days out of the axis. ' +
-    'Returns unit; unit_reason explains the team choice and is omitted with an explicit unit. When cards have no points and a lower level has points, both units measure items at that lower level. Otherwise, both measure the cards at card_level. Count gives each measured item 1 in both JSON (unit "items", start_items and usual items fields, no ' +
-    're-estimates) and image, and works without points or when points are above card_level. The JSON is always ' +
+    'Returns unit; unit_reason explains the team choice and is omitted with an explicit unit. ' +
+    COUNTED_NOTE +
+    'Count gives each of them 1 in both JSON (unit "items", start_items and usual items fields, no ' +
+    're-estimates) and image, and works without points. The JSON is always ' +
     'complete. The image ' +
     'draws the essentials (the three layers, the ideal line, non-working days) and, with `overlays`, any of: ' +
     '"usual" (the usual sprint\'s line), "scope" (the scope line and its markers), "per_day" (the per-day bars). ' +
@@ -227,7 +229,7 @@ export const getSprintBurndown = defineTool({
       .enum(['points', 'count'])
       .optional()
       .describe(
-        'Omit to use the team unit. "points": story points; "count": each measured item counts as 1, estimated or not. Both units measure cards at card_level, or items at a lower level with points when the cards have none. Applies to JSON and image. An explicit unit omits unit_reason.',
+        'Omit to use the team unit. "points": story points; "count": each item counts as 1, estimated or not. Applies to JSON and image. An explicit unit omits unit_reason.',
       ),
     overlays: z
       .array(z.enum(['usual', 'scope', 'per_day']))
@@ -236,22 +238,20 @@ export const getSprintBurndown = defineTool({
   }),
   charts: (ctx, args) => ({
     charts: [burndown],
-    input: pointsArg(ctx, args.sprint),
+    input: countedArg(ctx, args.sprint),
     workingOnly: args.days_mode === 'working',
     overlays: [...new Set(args.overlays ?? [])],
     unit: args.unit,
   }),
   async run(ctx, args, env) {
     const mode = args.days_mode ?? 'all';
-    const input = pointsArg(ctx, args.sprint);
+    const input = countedArg(ctx, args.sprint);
     const unit = args.unit ?? unitOf(input);
     const why = args.unit ? {} : { unit_reason: unitWhy(ctx.units) };
     const noun = unit === 'count' ? 'items' : 'points';
     const { word } = unitWords(unit);
     const plan = burndownPlan(input, unit);
     if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
-    const off = unit === 'points' ? pointsOff(ctx) : null;
-    if (off) return { sprint: sprintOf(input), note: off, summary: off };
     const history = await env.history(plan.request);
     const snaps = inUnit(history.snapshots, unit);
     const days = burndownDays(input.calendar, plan.bounds, mode === 'working');
@@ -286,6 +286,7 @@ export const getSprintBurndown = defineTool({
       sprint: sprintOf(input),
       unit: noun,
       ...why,
+      ...countedLevelOut(ctx),
       days_mode: days.only ? 'working' : 'all',
       ...(notes.length > 0 ? { note: notes.join(' ') } : {}),
       team_calendar: input.calendar !== null,
@@ -375,6 +376,7 @@ export const getCumulativeFlow = defineTool({
     'Cumulative flow as in the Pace panel: points or items in the team unit by state category (completed, resolved, in ' +
     'progress, not started) at the start of the sprint and at the end of each day, the same days and snapshots as ' +
     'the burndown; work in progress (in progress plus resolved) and its trend. Removed items are left out. Returns unit and unit_reason. ' +
+    COUNTED_NOTE +
     `days_mode "working" leaves the non-working days out of the axis. ${PACE_NOTE}`,
   inputSchema: paceSchema({
     days_mode: z
@@ -384,18 +386,16 @@ export const getCumulativeFlow = defineTool({
   }),
   charts: (ctx, args) => ({
     charts: [cumulativeFlow],
-    input: pointsArg(ctx, args.sprint),
+    input: countedArg(ctx, args.sprint),
     workingOnly: args.days_mode === 'working',
   }),
   async run(ctx, args, env) {
     const mode = args.days_mode ?? 'all';
-    const input = pointsArg(ctx, args.sprint);
+    const input = countedArg(ctx, args.sprint);
     const unit = unitOf(input);
     const { word, long: noun } = unitWords(unit);
     const plan = burndownPlan(input, unit, 'Cumulative flow');
     if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
-    const off = pointsOff(ctx);
-    if (off) return { sprint: sprintOf(input), note: off, summary: off };
     const history = await env.history(plan.request);
     const snaps = inUnit(history.snapshots, unit);
     if (noPoints(snaps, countsIn(input))) {
@@ -419,6 +419,7 @@ export const getCumulativeFlow = defineTool({
       sprint: sprintOf(input),
       unit: noun,
       unit_reason: unitWhy(ctx.units),
+      ...countedLevelOut(ctx),
       days_mode: days.only ? 'working' : 'all',
       ...(mode === 'working' && !days.only ? { note: WORKING_DAYS_NOTE } : {}),
       team_calendar: input.calendar !== null,
@@ -461,6 +462,7 @@ export const getVelocity = defineTool({
     'finished sprints, the running sprint so far, and the average of the last 3 sprints finished before the ' +
     "selected one (the Sprint view's plan line). For the whole project with its teams, as the chart: all_teams (every " +
     "team's work in the project unit on the default team's sprints) first, then teams (each in its own unit and sprints). Returns unit and unit_reason overall and per team. " +
+    COUNTED_NOTE +
     REFRESH_NOTE,
   inputSchema: paceSchema({
     last: z
@@ -471,12 +473,10 @@ export const getVelocity = defineTool({
       .optional()
       .describe(`Finished sprints to list (default ${VELOCITY_SPRINTS}).`),
   }),
-  charts: (ctx, args) => ({ charts: [velocity], input: pointsArg(ctx, args.sprint), workingOnly: false }),
+  charts: (ctx, args) => ({ charts: [velocity], input: countedArg(ctx, args.sprint), workingOnly: false }),
   run(ctx, args) {
     const last = args.last ?? VELOCITY_SPRINTS;
-    const input = pointsArg(ctx, args.sprint);
-    const off = pointsOff(ctx);
-    if (off) return { selected_sprint: input.model.columns[input.sprint]?.name ?? null, note: off, summary: off };
+    const input = countedArg(ctx, args.sprint);
     if (unitOf(input) === 'points' && noPointedItems(input, last)) {
       const sprint = input.model.columns[input.sprint]?.name ?? null;
       return {
@@ -511,6 +511,7 @@ export const getVelocity = defineTool({
         selected_sprint: input.model.columns[input.sprint]?.name ?? null,
         unit,
         unit_reason,
+        ...countedLevelOut(ctx),
         all_teams: all && {
           on_sprints_of: all.team,
           sprints: allFinished.map((e) => ({
@@ -538,6 +539,7 @@ export const getVelocity = defineTool({
       selected_sprint: input.model.columns[input.sprint]?.name ?? null,
       unit,
       unit_reason,
+      ...countedLevelOut(ctx),
       sprints: finished.map((e) => ({ sprint: e.name, done: round1(e.value) })),
       ...runningOut(entries),
       average_last_3: average && { value: round1(average.value), sprints: average.n },
@@ -558,7 +560,7 @@ export const getForecast = defineTool({
     `85% likely done. Different dates from get_rollup and get_project_summary (${AVERAGE_METHOD_LABEL}) are expected ` +
     'because the two methods differ. Returns unit and, when it matches the chosen unit, unit_reason. In teams, unit is the unit used by the forecast; unit_reason is omitted when it differs from the team unit. velocities_unit is the default team unit used for velocities and can differ from unit. left_out_items counts open items without points that the dates leave out. Teams combine by date, never adding points and items. With item: the same for one epic or feature, counting open work ' +
     'below it in the team unit, at the whole team velocity (other work competes for it, so the dates are the earliest ' +
-    `realistic ones; see notes). ${PACE_NOTE}`,
+    `realistic ones; see notes). ${COUNTED_NOTE}${PACE_NOTE}`,
   inputSchema: paceSchema({
     item: z
       .number()
@@ -568,17 +570,15 @@ export const getForecast = defineTool({
   }),
   charts: (ctx, args) => ({
     charts: [forecastChart(forecastScope(ctx, args.item))],
-    input: pointsArg(ctx, args.sprint),
+    input: countedArg(ctx, args.sprint),
     workingOnly: false,
   }),
   async run(ctx, args, env) {
     const scope = forecastScope(ctx, args.item);
-    const input = pointsArg(ctx, args.sprint);
+    const input = countedArg(ctx, args.sprint);
     const plan = forecastPlan(input);
     const why = forecastPrecheck(plan);
     if (why) return { note: why, summary: why };
-    const off = pointsOff(ctx);
-    if (off) return { note: off, summary: off };
     const history = await env.history({ instants: plan.boundaries.map((b) => b.instant), iteration: null });
     const d = scope ? forecastItem(input, plan, history, scope) : forecastFrom(input, plan, history);
     if ('note' in d) return { ...(scope ? { item: scope.id } : {}), note: d.note, summary: d.note };
@@ -589,6 +589,7 @@ export const getForecast = defineTool({
       method_note: SIMULATION_FORECAST_NOTE,
       unit: unitWords(d.unit).long,
       ...(d.unit === ctx.units.unit ? { unit_reason: unitWhy(ctx.units) } : {}),
+      ...countedLevelOut(ctx),
       remaining: d.points.map((p) => ({
         at: p.b.label,
         date: localDay(p.b.at),

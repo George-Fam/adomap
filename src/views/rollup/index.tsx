@@ -28,6 +28,7 @@ import { pointsAmount } from '../../domain/pace/stats';
 import { lateCheck } from '../../domain/due';
 import { childrenIndex, isDone } from '../../domain/workspace';
 import '../../styles/rollup.css';
+import { otherLevelText } from '../../domain/pace/points';
 import type { ContentViewProps, ViewContext } from '../contract';
 import { forecastHint } from '../../domain/pace/itemForecast';
 import { AVERAGE_METHOD_LABEL, SIMULATION_METHOD_LABEL } from '../../domain/pace/forecast';
@@ -43,7 +44,8 @@ import {
   estimateAmount,
   estimateWhy,
   leftOutPart,
-  levelUnits,
+  countedGroups,
+  countedOf,
   doneText,
   doneWidth,
   forecast,
@@ -356,8 +358,12 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       }
       return i;
     };
-    const summaryOf = (work: WorkItem[], subtree: WorkItem[], self: WorkItem | null): Summary =>
-      summarize(work, subtree, profile, isLate, columnOf, ranks, self);
+    const summaryOf = (
+      work: WorkItem[],
+      subtree: WorkItem[],
+      self: WorkItem | null,
+      counted = countedOf(profile, ctx.units, subtree),
+    ): Summary => summarize(work, subtree, profile, isLate, columnOf, ranks, self, counted);
     const cached = (cache: Map<number, Summary>, it: WorkItem, make: () => Summary): Summary => {
       let v = cache.get(it.id);
       if (!v) {
@@ -401,33 +407,35 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
     };
   }, [ctx, model, profile, asOf, actions]);
 
-  const units = useMemo(
-    () => ctx.units && levelUnits(ctx.units, profile, model, ctx.byId.values()),
-    [ctx.units, ctx.byId, profile, model],
+  const { units } = ctx;
+  const counted = useMemo(
+    () => countedGroups({ model, profile, visible, units }, ctx.byId.values()),
+    [model, profile, visible, units, ctx.byId],
   );
   const forecastText = useCallback(
-    (work: WorkItem[], subtree: WorkItem[]): { text: string; why?: string } | null => {
+    (work: WorkItem[]): { text: string; why?: string } | null => {
+      const level = otherLevelText({ units, model, profile });
       if (ctx.forecastTeams) {
-        const t = teamsForecast(work, ctx.forecastTeams, asOf, units, subtree);
+        const t = teamsForecast(work, ctx.forecastTeams, asOf, units);
         if (t && 'none' in t) return { text: NO_ESTIMATE, why: t.none };
-        return t && { text: teamsForecastText(t, asOf), why: units && estimateWhy(units, t) };
+        return t && { text: teamsForecastText(t, asOf), why: units && estimateWhy(units, t, level) };
       }
-      const f = forecast(work, model.columns, asOf, units, subtree);
+      const f = forecast(work, model.columns, asOf, units);
       if (!f) return null;
       if ('none' in f) return { text: NO_ESTIMATE, why: f.none };
       return {
         text:
           `≈ ${plural(f.sprints, 'sprint')} left ` +
           `(${AVERAGE_METHOD_LABEL}: ${estimateAmount(f.remaining, f.unit)} remaining, avg ${estimateAmount(f.perSprint, f.unit)}/sprint${leftOutPart(f.leftOut)})`,
-        why: units && estimateWhy(units, f),
+        why: units && estimateWhy(units, f, level),
       };
     },
-    [ctx.forecastTeams, units, model.columns, asOf],
+    [ctx.forecastTeams, units, model, profile, asOf],
   );
 
   const groups = useMemo(
     () =>
-      model.groups.map((g) => {
+      model.groups.map((g, i) => {
         const all = g.cells.flat();
         const cards = all.filter((c) => visible(c.id));
         if (flat) return { g, all, cards, summary: null, forecast: null };
@@ -439,10 +447,15 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
           return desc.length > 0 ? desc : [item];
         };
         const fallback = cards.length === 0 && all.length === 0 && g.item ? ownOf(g.item) : [];
-        const summary = summaryOf(cards.length > 0 ? works : fallback, cards.length > 0 ? subtree : fallback, g.item);
-        return { g, all, cards, summary, forecast: cards.length > 0 ? forecastText(works, subtree) : null };
+        const summary = summaryOf(
+          cards.length > 0 ? works : fallback,
+          cards.length > 0 ? subtree : fallback,
+          g.item,
+          counted?.[i],
+        );
+        return { g, all, cards, summary, forecast: cards.length > 0 ? forecastText(counted?.[i] ?? works) : null };
       }),
-    [model.groups, visible, flat, cardWork, kids, summaryOf, forecastText],
+    [model.groups, visible, flat, cardWork, kids, summaryOf, counted, forecastText],
   );
 
   const nodes = useMemo(() => {

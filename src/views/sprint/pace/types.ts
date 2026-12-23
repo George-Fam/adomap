@@ -4,7 +4,7 @@ import type { HistoryRequest } from '../../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../../api/generated/HistoryResult';
 import type { PaceInput } from '../../../domain/pace/input';
 import { unitOf, type BurndownUnit } from '../../../domain/pace/unit';
-import { pointedInput } from '../../../domain/pace/points';
+import { countedInput } from '../../../domain/pace/points';
 import type { ViewActions, ViewContext } from '../../contract';
 import type { Overlay } from './overlays';
 
@@ -15,7 +15,6 @@ export interface PaceContext {
   visible: (id: number) => boolean;
   selectSprint(index: number): void;
   actions: Pick<ViewActions, 'select' | 'openItem' | 'setTeamUnit'>;
-  setCardLevel?(level: number): void;
   // Never rejects; answers to the same request are cached and shared until the next data update.
   history(request: HistoryRequest): Promise<HistoryResult | AppError>;
   prefs?: PacePrefs;
@@ -62,8 +61,8 @@ export function paceInput(ctx: PaceContext): PaceInput {
 
 export const paceUnit = (ctx: PaceContext): BurndownUnit => unitOf(paceInput(ctx));
 
-export function pointsInput(ctx: PaceContext): PaceInput {
-  return pointedInput(paceInput(ctx), ctx.view.byId.values());
+export function countedPace(ctx: PaceContext): PaceInput {
+  return countedInput(paceInput(ctx), ctx.view.byId.values());
 }
 
 export function withWidth(ctx: PaceContext, width: number): PaceContext {
@@ -76,7 +75,6 @@ export interface PaceChart {
   id: string;
   title: string;
   wide?: boolean;
-  points?: boolean;
   View: ComponentType<{ ctx: PaceContext }>;
   // Preloads data so the returned render function can run synchronously for MCP images.
   image(ctx: PaceContext): Promise<(width: number) => ReactElement>;

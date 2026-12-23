@@ -210,8 +210,7 @@ export function isReadyCard(ctx: Context, card: number): boolean {
   return it !== undefined && !isDone(it) && ctx.ready.has(card);
 }
 
-export function cardsIn(ctx: Context, col: number, groupIndex?: number): WorkItem[] {
-  if (groupIndex !== undefined) return ctx.model.groups[groupIndex]?.cells[col] ?? [];
+export function cardsIn(ctx: Context, col: number): WorkItem[] {
   return ctx.model.groups.flatMap((g) => g.cells[col] ?? []);
 }
 

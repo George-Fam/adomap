@@ -1,5 +1,7 @@
 import { unitWhy } from '../../src/domain/pace/teamUnit';
 import { z } from 'zod';
+import type { WorkItem } from '../../src/api/generated/WorkItem';
+import { countedInput, countedLevel, levelName } from '../../src/domain/pace/points';
 import type { MapColumn } from '../../src/domain/mapModel';
 import {
   BUCKETS,
@@ -28,7 +30,7 @@ import {
   schema,
   sprintOut,
 } from './args';
-import { brief, capped, linkDatesOut, ref, targetOut, waitingOn } from './context';
+import { brief, capped, linkDatesOut, ref, shownOf, targetOut, waitingOn } from './context';
 
 export const getBlockers = defineTool({
   name: 'get_blockers',
@@ -190,14 +192,14 @@ export const getSprintReview = defineTool({
   name: 'get_sprint_review',
   description:
     'Sprint review as in the Sprint view: committed vs done, done late, in progress, blocked, not started and ' +
-    'removed (counts and points), per group, the items, and velocity of finished sprints against the plan. ' +
+    'removed (counts and points of the items at counted_level, where most items have points), per group, the cards, and velocity of finished sprints against the plan. ' +
     `Default sprint: the current one, else the last started. ${REFRESH_NOTE}`,
   inputSchema: schema({
     sprint: optStr('Sprint name or iteration path (any case). Default: the current sprint.'),
     limit: limitProp('items', 100),
   }),
   run(ctx, args) {
-    const { columns, groups } = ctx.model;
+    const { columns } = ctx.model;
     const profile = ctx.doc.profile;
     const limit = args.limit ?? 100;
     const sprints = sprintIndices(columns);
@@ -212,8 +214,11 @@ export const getSprintReview = defineTool({
       ...Object.fromEntries(BUCKETS.map((b) => [b, amount(s[b])])),
     });
     const items = cardsIn(ctx, cur);
+    // The amounts are those of the counted level, as in the Sprint view; the list holds the cards.
+    const counted = countedInput({ ...shownOf(ctx), visible: () => true }, ctx.byId.values()).model.groups;
+    const countedIn = (i: number): WorkItem[] => counted.flatMap((g) => g.cells[i] ?? []);
     const perSprint = new Map(
-      sprints.map((i) => [i, sprintSummarize(cardsIn(ctx, i), columns[i]?.finish ?? null, profile)]),
+      sprints.map((i) => [i, sprintSummarize(countedIn(i), columns[i]?.finish ?? null, profile)]),
     );
     const vel = velocities(columns, perSprint, ctx.asOf, cur, usePoints);
     const before = vel.filter((v) => v.index < cur).map((v) => v.value);
@@ -228,9 +233,10 @@ export const getSprintReview = defineTool({
       sprint: { ...sprintOut(col), finished: isFinished(col, ctx.asOf) },
       unit: usePoints ? 'points' : 'items',
       unit_reason: unitWhy(ctx.units),
-      ...sumOut(perSprint.get(cur) ?? sprintSummarize(items, col.finish, profile)),
-      by_group: groups
-        .map((g, gi) => ({ g, its: cardsIn(ctx, cur, gi) }))
+      counted_level: levelName(profile, countedLevel(ctx)),
+      ...sumOut(perSprint.get(cur) ?? sprintSummarize(countedIn(cur), col.finish, profile)),
+      by_group: counted
+        .map((g) => ({ g, its: g.cells[cur] ?? [] }))
         .filter(({ its }) => its.length > 0)
         .map(({ g, its }) => ({
           group: g.item ? brief(g.item) : 'Ungrouped',

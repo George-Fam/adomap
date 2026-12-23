@@ -1,7 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { pointedBelow } from '../../domain/pace/points';
+import { countedLevel } from '../../domain/pace/points';
 import type { TeamUnits } from '../../domain/pace/teamUnit';
 import { unitOf, type BurndownUnit } from '../../domain/pace/unit';
 import { shownSprint } from '../../domain/currentSprint';
@@ -16,7 +16,7 @@ export interface WidgetView {
   unit: BurndownUnit;
 }
 
-// Fall back to a pointed level below when default cards have no story points, matching Sprint view.
+// The widgets show one level: the counted one, as the summary of the Sprint view.
 export function widgetView(
   snapshot: Snapshot,
   profile: Profile,
@@ -28,8 +28,8 @@ export function widgetView(
   const options = mapOptionsFor(snapshot, profile);
   const ctx = viewContext(snapshot, profile, fetchedAt, options, wholeProject, teamUnits);
   const unit = unitOf({ usePoints, units: ctx.units, team: ctx.team, teams: ctx.forecastTeams });
-  const level = usePoints ? pointedBelow(profile, ctx.model, snapshot.items) : null;
-  if (level === null) return { ctx, usePoints, unit };
+  const level = countedLevel(ctx);
+  if (level === ctx.model.cardLevel) return { ctx, usePoints, unit };
   return {
     ctx: viewContext(snapshot, profile, fetchedAt, { ...options, cardLevel: level }, wholeProject, teamUnits),
     usePoints,

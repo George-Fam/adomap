@@ -1,5 +1,6 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { cardRows, tally, type Tally } from '../../domain/workspace';
+import { pointTotals, type PointTotals } from '../../domain/pace/points';
 import type { ViewContext } from '../contract';
 import { plural } from '../shared/format';
 import {
@@ -28,10 +29,10 @@ export interface OverviewSignals {
   heldUp: Signal & { blocked: number; dependencies: number };
   late: Signal & { undated: number };
   stale: Signal;
-  done: Tally;
+  done: Tally & PointTotals;
 }
 
-type Inputs = HeldUpContext & Pick<ViewContext, 'ready'>;
+type Inputs = HeldUpContext & Pick<ViewContext, 'ready' | 'units'>;
 
 // Both rules list the worst first.
 function listed(hits: readonly Hit[], byId: ReadonlyMap<number, WorkItem>): Signal {
@@ -73,5 +74,7 @@ export function overviewSignals(ctx: Inputs): OverviewSignals {
     ? listed(ruleStale(input), byId)
     : off('Needs the changed date field in the profile.');
 
-  return { heldUp: heldUpSignal, late: { ...late, undated }, stale, done: tally(cards.filter(ctx.isOwn)) };
+  const own = [...byId.values()].filter(ctx.isOwn);
+  const done = { ...tally(cards.filter(ctx.isOwn)), ...pointTotals(ctx, own) };
+  return { heldUp: heldUpSignal, late: { ...late, undated }, stale, done };
 }

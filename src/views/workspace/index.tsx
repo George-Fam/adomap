@@ -39,8 +39,8 @@ import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { formatNumber, pointsAmount } from '../../domain/pace/stats';
 import { anyItem } from '../../domain/linkItems';
-import { highestLevelWithCards, visibleLevels, type MapModel } from '../../domain/mapModel';
-import { pointedWork } from '../../domain/pace/points';
+import { highestLevelWithCards, visibleLevels } from '../../domain/mapModel';
+import { pointTotals } from '../../domain/pace/points';
 import { activeProject, EMPTY_OVERLAY } from '../../domain/settings';
 import { hasLanes, listedTeam, primaryOnly } from '../../domain/teams';
 import {
@@ -274,7 +274,7 @@ export function Workspace({
       fullCtx,
       team: listedTeam(all, wholeProject),
       prios: profile.fields.priority ? priorities(cards) : [],
-      totals: totalsOf(cards.filter(ctx.isOwn), ctx.model, ctx.byId.values(), profile),
+      totals: totalsOf(cards.filter(ctx.isOwn), ctx),
     };
   }, [input, levels, projectName, wholeProject, teamUnits]);
 
@@ -663,23 +663,15 @@ export function Workspace({
   );
 }
 
-function totalsOf(
-  items: WorkItem[],
-  model: MapModel,
-  all: Iterable<WorkItem>,
-  profile: Profile,
-): { pct: number; text: string; title: string } {
+function totalsOf(items: WorkItem[], ctx: ViewContext): { pct: number; text: string; title: string } {
   const t = tally(items);
   const pct = t.count ? Math.round((100 * t.done) / t.count) : 0;
   const parts = [`${t.done}/${t.count} done`];
   let title = 'Cards at the current card level, excluding removed items';
-  if (profile.fields.points) {
-    // Fall back to points from a lower level when card-level items carry none.
-    const below = pointedWork(profile, model, all, new Set(items.map((it) => it.id)));
-    const pts = below ? tally(below.items) : t;
-    const on = below ? ` (${profile.levels[below.level]?.name ?? ''})` : '';
-    parts.push(`${formatNumber(pts.donePoints)}/${pointsAmount(pts.points)}${on}`);
-    if (below) title += `; points from their ${profile.levels[below.level]?.name ?? ''}`;
+  if (ctx.profile.fields.points) {
+    const { points, donePoints, level } = pointTotals(ctx, [...ctx.byId.values()].filter(ctx.isOwn));
+    parts.push(`${formatNumber(donePoints)}/${pointsAmount(points)}${level ? ` (${level})` : ''}`);
+    if (level) title += `; points of all ${level}, the level where most items have points`;
   }
   if (t.inProgress) parts.push(`${t.inProgress} in progress`);
   return { pct, text: parts.join(' · '), title };
