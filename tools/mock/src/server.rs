@@ -1266,6 +1266,32 @@ fn type_filter(query: &str) -> Option<BTreeSet<String>> {
     )
 }
 
+fn excluded(query: &str, start: &str) -> BTreeSet<String> {
+    let lower = query.to_ascii_lowercase();
+    lower
+        .match_indices(start)
+        .filter_map(|(at, _)| query[at + start.len()..].split('\'').next())
+        .map(str::to_string)
+        .collect()
+}
+
+// Detects an `OR` that joins conditions from different groups (source, target, link type).
+// The mock is deliberately strict and refuses these with 400 so no query relies on them.
+// UNVERIFIED: whether the real server refuses them, and its status, type key, and message.
+fn mixes_link_groups(clause: &str) -> bool {
+    let mut clause = clause.trim();
+    while wrapped(clause) {
+        clause = clause[1..clause.len() - 1].trim();
+    }
+    if split_top(clause, " or ").len() > 1 {
+        let lower = clause.to_ascii_lowercase();
+        let groups = ["[source].", "[target].", "[system.links.linktype]"];
+        return groups.iter().filter(|g| lower.contains(*g)).count() > 1;
+    }
+    let all = split_top(clause, " and ");
+    all.len() > 1 && all.into_iter().any(mixes_link_groups)
+}
+
 // `sep` must be lowercase ASCII; matching ASCII bytes keeps UTF-8 slice boundaries valid.
 fn split_top<'a>(s: &'a str, sep: &str) -> Vec<&'a str> {
     let lower = s.to_ascii_lowercase().into_bytes();
@@ -1376,6 +1402,8 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
         Err(res) => return *res,
     };
     let filter = type_filter(query);
+    let not_source = excluded(query, "[source].[system.state] <> '");
+    let not_target = excluded(query, "[target].[system.state] <> '");
     let areas = path_filter(query, AREA_PATH);
     let iterations = path_filter(query, ITERATION_PATH);
     let passes = |conds: &[Vec<AreaCondition>], value: &str| {
@@ -1400,6 +1428,16 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
             StatusCode::OK,
             json!({ "queryType": "flat", "queryResultType": "workItem", "columns": columns,
                     "workItems": rows }),
+        );
+    }
+
+    let filters = lower.find(" where ").map(|at| &query[at + 7..]);
+    let filters = filters.map(|f| f.rsplit_once(" MODE ").map_or(f, |(f, _)| f));
+    if filters.is_some_and(mixes_link_groups) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "WorkItemTrackingQueryException",
+            "Source, target and link type conditions can only be joined with AND.",
         );
     }
 
@@ -1429,10 +1467,18 @@ fn wiql(sh: &Shared, body: &[u8]) -> Response<Body> {
     if dep {
         let reverse = named(DEP_REV) && !named(DEP_FWD);
         let mut roots = BTreeSet::new();
+        let stays = |id: u32, not: &BTreeSet<String>| {
+            sh.item_at(id as usize - 1, at)
+                .is_some_and(|v| !not.contains(&v.state))
+        };
         for (pred, succ) in &sh.deps_at(at) {
-            if ids.contains(pred) && ids.contains(succ) {
+            let (source, other) = if reverse { (succ, pred) } else { (pred, succ) };
+            if ids.contains(pred)
+                && ids.contains(succ)
+                && stays(*source, &not_source)
+                && stays(*other, &not_target)
+            {
                 // A root row for each source before its first link, as on the 25H2 VM.
-                let source = if reverse { succ } else { pred };
                 if roots.insert(*source) {
                     rels.push(json!({ "rel": null, "source": null, "target": { "id": source } }));
                 }

@@ -337,3 +337,18 @@ async fn hierarchy_wiql_field_limited_batch_and_link_pairs() {
         .iter()
         .any(|r| r["attributes"]["usage"] == "resourceLink"));
 }
+
+#[tokio::test]
+async fn link_query_refuses_or_between_source_and_target() {
+    let m = MockServer::start(SCENARIO, Options::default()).await;
+    let ask = async |filters: &str| {
+        let q = format!("SELECT [System.Id] FROM WorkItemLinks WHERE ([Source].[System.TeamProject] = @project) AND {filters} MODE (MustContain)");
+        let path = "/DefaultCollection/Atlas/_apis/wit/wiql?api-version=7.1";
+        let body = json!({ "query": q });
+        http(&m.base_url, "POST", path, &[], Some(&body)).await.0
+    };
+    let types = |end: &str| format!("[{end}].[System.WorkItemType] IN ('Task')");
+    let (source, target) = (types("Source"), types("Target"));
+    assert_eq!(ask(&format!("({source} OR {target})")).await, 400);
+    assert_eq!(ask(&format!("({source}) AND ({target})")).await, 200);
+}
