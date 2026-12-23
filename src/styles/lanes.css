@@ -19,10 +19,6 @@
 .ln-other {
   --team: var(--muted);
 }
-.ln-root .ln-toolbar {
-  flex-wrap: wrap;
-  row-gap: 0.35rem;
-}
 .ln-item .ln-swatch {
   display: inline-block;
 }

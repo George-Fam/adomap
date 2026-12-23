@@ -59,7 +59,7 @@ export interface DepsHost {
   links: Links;
   conflicts: readonly Conflict[];
   anchor(id: number): { bar: HTMLElement | null; row: HTMLElement } | null;
-  select(id: number): void;
+  listed(id: number): boolean;
   allArrows: boolean;
 }
 
@@ -68,7 +68,8 @@ export interface Deps {
   setSelected(id: number | null): void;
   hover(id: number | null): void;
   setAll(on: boolean): void;
-  next(): void;
+  next(): Conflict | undefined;
+  reveal(id: number): void;
   destroy(): void;
 }
 
@@ -98,13 +99,11 @@ export function attachDeps(host: DepsHost): Deps {
 
   const focus = (): number | null => hovered ?? selected;
 
-  function next(): void {
-    const shown = conflicts.filter((c) => host.anchor(c.succ)?.bar);
-    if (shown.length === 0) return;
+  function next(): Conflict | undefined {
+    const shown = conflicts.filter((c) => host.listed(c.succ));
+    if (shown.length === 0) return undefined;
     cursor = (cursor + 1) % shown.length;
-    const c = shown[cursor] as Conflict;
-    host.select(c.succ);
-    reveal(c.succ);
+    return shown[cursor];
   }
 
   // Scroll past the pinned label column so the bar is not hidden under it.
@@ -243,6 +242,7 @@ export function attachDeps(host: DepsHost): Deps {
       redraw();
     },
     next,
+    reveal,
     destroy() {
       scroll.removeEventListener('scroll', onScroll);
       ro?.disconnect();

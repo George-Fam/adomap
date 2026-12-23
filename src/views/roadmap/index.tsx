@@ -19,16 +19,19 @@ import type { MapColumn, MapModel } from '../../domain/mapModel';
 import { findConflicts, timeConflict, type Conflict, type TimeSpan } from '../../domain/roadmapConflicts';
 import { defaultTeamAxis, type TeamAxis } from '../../domain/teamAxis';
 import { childrenIndex, isDone, openEdges } from '../../domain/workspace';
-import type { ContentViewProps, ViewActions, ViewContext } from '../contract';
+import type { ContentViewProps, GroupKey, MapViewState, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
 import { cardTimeSpan, columnTiming, computeCard, type RoadmapCard } from './model';
 import { SATISFIED_NOTE } from '../shared/graph';
 import { attachDeps, ConflictMark, conflictText, type Deps } from './deps';
+import { FoldButtons, groupKey, useFold } from './fold';
 import { type GroupCard, GroupHead, groupProgress } from './group';
 import { plural, shortDate, shortRange } from '../shared/format';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch } from '../shared/ui';
 import { BlockedMark } from './marks';
+
+type Props = ContentViewProps & { state: MapViewState };
 
 const BASE_COL = 150;
 const LABEL_W = 260;
@@ -122,7 +125,7 @@ function plan(ctx: ViewContext): Plan {
   return { model, axis: axis ?? null, cols, cardCount, conflicts, spanOf, grouped, groups };
 }
 
-export function RoadmapView(props: ContentViewProps) {
+export function RoadmapView(props: Props) {
   const { ctx, actions } = props;
   const p = useMemo(() => plan(ctx), [ctx]);
   if (p.cardCount === 0)
@@ -272,7 +275,7 @@ function HeadRow({ p, ctx }: { p: Plan; ctx: ViewContext }) {
   );
 }
 
-function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & { p: Plan }) {
+function Board({ ctx, state, actions, visible, selected: sel, p }: Props & { p: Plan }) {
   const { cols, model, conflicts } = p;
   const n = cols.length;
   const styles = useStyles();
@@ -306,6 +309,9 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
       return { g, flags, vis: vis.length, progress: groupProgress(matching.map(asCard), vis.map(asCard)) };
     });
   }, [p.groups, visible, showDone]);
+  // When Rows and Cards are the same level there are no group headers, and all cards share key
+  // null (the same key as Ungrouped); a remembered fold of Ungrouped must not hide them.
+  const isFolded = (g: Plan['groups'][number]): boolean => p.grouped && state.collapsed.has(groupKey(g.item));
   const shown = groups.reduce((n, x) => n + x.vis, 0);
   const onlyDone = shown === 0 && !showDone && p.groups.some((g) => g.rows.some((r) => visible(r.card.id)));
 
@@ -336,6 +342,7 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
   }, []);
 
   const selNow = useRef<number | null>(null);
+  const jump = useRef<number | null>(null);
   // A group header can select an item with no card here; passing it would dim
   // every arrow, so pass only ids that have a card.
   const selectedCard = (): number | null =>
@@ -356,10 +363,13 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
       conflicts,
       anchor: (id) => {
         const r = rowEls.current.get(id);
-        if (!r || r.hidden) return null;
+        if (!r || r.closest('[hidden]')) return null;
         return { bar: r.querySelector('.rm-bar'), row: r };
       },
-      select: (id) => actions.select(id),
+      listed: (id) => {
+        const r = rowEls.current.get(id);
+        return r !== undefined && !r.hidden && r.querySelector('.rm-bar') !== null;
+      },
       allArrows: allArrowsPref,
     });
     deps.current = d;
@@ -410,7 +420,7 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
     };
   }, [cols, ctx.asOf, ctx.projectName, zoomBy]);
 
-  useLayoutEffect(() => deps.current?.redraw(), [visible, showDone, colW]);
+  useLayoutEffect(() => deps.current?.redraw(), [visible, showDone, colW, state.collapsed]);
   useLayoutEffect(() => {
     allArrowsPref = allArrows;
     deps.current?.setAll(allArrows);
@@ -423,9 +433,35 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
   useLayoutEffect(() => {
     selNow.current = sel.id;
     deps.current?.setSelected(selectedCard());
-    const r = sel.id === null ? undefined : rowEls.current.get(sel.id);
-    if (r && !r.hidden) r.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [sel]);
+  const foldedGroupOf = (id: number): GroupKey | undefined => {
+    const r = rowEls.current.get(id);
+    if (!r || r.hidden) return undefined;
+    const g = p.groups.find((x) => x.rows.some((row) => row.card.id === id));
+    return g && isFolded(g) ? groupKey(g.item) : undefined;
+  };
+  const onFold = useFold({
+    selected: sel,
+    ready: true,
+    foldedGroupOf,
+    show: (id) => {
+      const r = rowEls.current.get(id);
+      if (jump.current === id) deps.current?.reveal(id);
+      else if (r && !r.hidden) r.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      jump.current = null;
+    },
+    actions,
+  });
+  const nextConflict = (): void => {
+    const c = deps.current?.next();
+    if (!c) return;
+    // Open the predecessor's group too, otherwise the arrow explaining the conflict has no start
+    // anchor and is not drawn.
+    const waiting = foldedGroupOf(c.pred);
+    if (waiting !== undefined) actions.setGroupsOpen([waiting], true);
+    jump.current = c.succ;
+    actions.select(c.succ);
+  };
 
   const onOver = (e: { target: EventTarget }): void => {
     const row = (e.target as HTMLElement).closest<HTMLElement>('.rm-card');
@@ -456,10 +492,13 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
         )}
         {conflicts.length > 0 && (
           <Tooltip relationship="description" content="Jump to the first planning conflict; select again for the next">
-            <ToolbarButton className={styles.conflicts} icon={<WarningRegular />} onClick={() => deps.current?.next()}>
+            <ToolbarButton className={styles.conflicts} icon={<WarningRegular />} onClick={nextConflict}>
               {plural(conflicts.length, 'planning conflict')}
             </ToolbarButton>
           </Tooltip>
+        )}
+        {p.grouped && (
+          <FoldButtons keys={p.groups.map((g) => groupKey(g.item))} collapsed={state.collapsed} actions={actions} />
         )}
         <ToolbarGroup className="rm-zoom" role="group" aria-label="Zoom">
           <Tooltip relationship="label" content="Zoom out">
@@ -511,17 +550,21 @@ function Board({ ctx, actions, visible, selected: sel, p }: ContentViewProps & {
               aria-label={p.grouped ? (g.item?.title ?? 'Ungrouped') : undefined}
               hidden={vis === 0}
             >
-              {p.grouped && <GroupHead item={g.item} progress={progress} actions={actions} />}
-              {g.rows.map((r, i) => (
-                <div
-                  key={r.card.id}
-                  className={`rm-row rm-card${r.card.id === sel.id ? ' rm-selected' : ''}`}
-                  data-id={String(r.card.id)}
-                  hidden={!flags[i]}
-                >
-                  {bodies.out.get(r.card.id)}
-                </div>
-              ))}
+              {p.grouped && (
+                <GroupHead item={g.item} progress={progress} folded={isFolded(g)} onFold={onFold} actions={actions} />
+              )}
+              <div hidden={isFolded(g)}>
+                {g.rows.map((r, i) => (
+                  <div
+                    key={r.card.id}
+                    className={`rm-row rm-card${r.card.id === sel.id ? ' rm-selected' : ''}`}
+                    data-id={String(r.card.id)}
+                    hidden={!flags[i]}
+                  >
+                    {bodies.out.get(r.card.id)}
+                  </div>
+                ))}
+              </div>
             </div>
           ))}
           <div className="rm-dep-wrap" ref={wrapRef} />

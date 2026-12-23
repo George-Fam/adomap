@@ -48,10 +48,10 @@ import {
   type StatusFilter,
   type ViewMode,
 } from '../../domain/workspace';
-import { levelOptions, loadCollapsed, saveCollapsed, type LevelPrefs } from '../../state/mapPrefs';
+import { levelOptions, type LevelPrefs } from '../../state/mapPrefs';
 import { createProjectMemory, type ProjectMemory } from '../../state/projectPrefs';
 import '../../styles/workspace.css';
-import type { ViewActions, ViewContext } from '../contract';
+import type { GroupKey, ViewActions, ViewContext } from '../contract';
 import { isDialogOpen } from '../app/dialogs';
 import { LoadFailed, loadWhenIdle, usePart } from '../app/part';
 import { mapOptionsFor, viewContext } from '../context';
@@ -90,7 +90,13 @@ function openProject(
     readyOnly: m.filters?.readyOnly ?? noFilters.readyOnly,
     priority: m.filters?.priority ?? noFilters.priority,
   };
-  return { id, input, projects, round, first: { view: m.view ?? DEFAULT_VIEW, levels: { ...m.levels }, filters } };
+  return {
+    id,
+    input,
+    projects,
+    round,
+    first: { view: m.view ?? DEFAULT_VIEW, levels: { ...m.levels }, filters, collapsed: m.collapsed ?? [] },
+  };
 }
 
 const NARROW_PX = 900;
@@ -130,7 +136,7 @@ export function Workspace({
   const [selected, setSelected] = useState<number | null>(null);
   // Bumped on every selection (even the same item) so views re-scroll to it.
   const [selRound, setSelRound] = useState(0);
-  const [collapsed, setCollapsedState] = useState<ReadonlySet<number | null>>(() => new Set(loadCollapsed()));
+  const [collapsed, setCollapsedState] = useState<ReadonlySet<GroupKey>>(() => new Set(session.first.collapsed));
   const [hint, setHint] = useState<string | null>(() =>
     memory.hasUpgradeHint() ? (VIEW_LABELS.get(session.first.view) ?? session.first.view) : null,
   );
@@ -160,6 +166,7 @@ export function Workspace({
       setViewState(next.first.view);
       setLevelsState(next.first.levels);
       setFilters(next.first.filters);
+      setCollapsedState(new Set(next.first.collapsed));
       setSelected(null);
     } else {
       setSession({ ...session, id, input, projects });
@@ -259,21 +266,24 @@ export function Workspace({
     opened.current = { focus: true, anchor };
   }
 
-  const setCollapsed = useCallback((keys: Array<number | null>, open: boolean, others?: Array<number | null>): void => {
-    setCollapsedState((cur) => {
-      const next = new Set(cur);
-      for (const key of keys) {
-        if (open) next.delete(key);
-        else next.add(key);
-      }
-      for (const key of others ?? []) {
-        if (open) next.add(key);
-        else next.delete(key);
-      }
-      saveCollapsed([...next]);
-      return next;
-    });
-  }, []);
+  const setCollapsed = useCallback(
+    (keys: readonly GroupKey[], open: boolean, others?: readonly GroupKey[]): void => {
+      setCollapsedState((cur) => {
+        const next = new Set(cur);
+        for (const key of keys) {
+          if (open) next.delete(key);
+          else next.add(key);
+        }
+        for (const key of others ?? []) {
+          if (open) next.add(key);
+          else next.delete(key);
+        }
+        remember({ collapsed: [...next] });
+        return next;
+      });
+    },
+    [remember],
+  );
 
   function clearFilters(): void {
     setAndRemember({ ...noFilters });
@@ -305,9 +315,10 @@ export function Workspace({
         setCollapsedState((cur) => {
           const next = new Set(cur);
           if (!next.delete(key)) next.add(key);
-          saveCollapsed([...next]);
+          remember({ collapsed: [...next] });
           return next;
         }),
+      setGroupsOpen: (keys, open) => setCollapsed(keys, open),
       clearFilters: () => {
         setFilters({ ...noFilters });
         remember({
@@ -315,7 +326,7 @@ export function Workspace({
         });
       },
     }),
-    [store, remember, built, setLevels],
+    [store, remember, built, setLevels, setCollapsed],
   );
 
   const mapState = useMemo(() => ({ collapsed }), [collapsed]);

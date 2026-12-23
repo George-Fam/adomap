@@ -12,7 +12,7 @@ import {
   Toolbar,
 } from '@fluentui/react-components';
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import type { ContentViewProps, ViewActions } from '../contract';
+import type { ContentViewProps, GroupKey, MapViewState, ViewActions } from '../contract';
 // The lanes use the Roadmap's bar, mark and hatch classes too.
 import '../../styles/roadmap.css';
 import '../../styles/lanes.css';
@@ -23,6 +23,7 @@ import { shortDate, shortRange, plural } from '../shared/format';
 import { SATISFIED_NOTE, arrowMarker } from '../shared/graph';
 import { cubicPath } from '../shared/helpers';
 import { uid } from '../shared/dom';
+import { FoldButtons, groupKey, useFold } from './fold';
 import { GroupHead, groupProgress } from './group';
 import { BlockedMark } from './marks';
 import {
@@ -52,7 +53,14 @@ const CONFLICT_NOTE: Record<ConflictKind, string> = {
   before: 'starts before the predecessor ends',
 };
 
-export function LanesView({ ctx, actions, input, visible, selected }: ContentViewProps & { input: LanesInput }) {
+export function LanesView({
+  ctx,
+  state,
+  actions,
+  input,
+  visible,
+  selected,
+}: ContentViewProps & { state: MapViewState; input: LanesInput }) {
   const data = useMemo(
     () => buildLanes(input.snapshot, ctx.model, ctx.profile, ctx.asOf, input.wholeProject),
     [ctx, input],
@@ -70,18 +78,29 @@ export function LanesView({ ctx, actions, input, visible, selected }: ContentVie
         <EmptyState text="No sprints have dates, so there is no timeline. Set start and finish dates on the iterations." />
       </div>
     );
-  return <LanesBoard data={data} axis={axis} actions={actions} visible={visible} sel={selected} />;
+  return (
+    <LanesBoard
+      data={data}
+      axis={axis}
+      collapsed={state.collapsed}
+      actions={actions}
+      visible={visible}
+      sel={selected}
+    />
+  );
 }
 
 function LanesBoard({
   data,
   axis,
+  collapsed,
   actions,
   visible,
   sel,
 }: {
   data: LanesModel;
   axis: { start: number; end: number };
+  collapsed: ReadonlySet<GroupKey>;
   actions: ViewActions;
   visible: ContentViewProps['visible'];
   sel: ContentViewProps['selected'];
@@ -132,16 +151,25 @@ function LanesBoard({
     return () => ro.disconnect();
   }, []);
 
-  useLayoutEffect(() => {
-    if (sel.id === null) return;
-    scrollRef.current?.querySelector(`.ln-card[data-id="${sel.id}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [sel]);
+  const groups = data.groups;
+  const onFold = useFold({
+    selected: sel,
+    ready: p !== null,
+    foldedGroupOf: (id) => {
+      const c = p?.cards.find((x) => x.card.id === id);
+      if (!c || !groups) return undefined;
+      const key = groupKey(groups[c.group]);
+      return collapsed.has(key) ? key : undefined;
+    },
+    show: (id) => scrollRef.current?.querySelector(`.ln-card[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' }),
+    actions,
+  });
 
   const shownLanes = data.lanes.filter((l) => !off.has(laneName(l)));
 
   return (
     <div className="rm-root ln-root">
-      <Toolbar className="rm-toolbar ln-toolbar" size="small" aria-label="Roadmap, team lanes">
+      <Toolbar className="rm-toolbar" size="small" aria-label="Roadmap, team lanes">
         <Menu
           checkedValues={{ lanes: shownLanes.map((l) => String(l.index)) }}
           onCheckedValueChange={(_, d) => {
@@ -175,6 +203,7 @@ function LanesBoard({
         </Menu>
         <Checkbox label="Show done" checked={showDone} onChange={(_, d) => setShowDone(d.checked === true)} />
         <Caption1 className="rm-count">{p ? `${p.cards.length} of ${data.cards.length}` : null}</Caption1>
+        {groups && <FoldButtons keys={groups.map(groupKey)} collapsed={collapsed} actions={actions} />}
         {data.links.some((l) => !l.open) && <Caption1 className="rm-count">{SATISFIED_NOTE}</Caption1>}
       </Toolbar>
       <div
@@ -185,7 +214,7 @@ function LanesBoard({
         ref={scrollRef}
         style={p ? ({ '--ln-label': `${p.label}px`, '--ln-w': `${p.w}px` } as CSSProperties) : undefined}
       >
-        {p && <Body p={p} selected={sel.id} />}
+        {p && <Body p={p} collapsed={collapsed} onFold={onFold} selected={sel.id} />}
       </div>
     </div>
   );
@@ -520,19 +549,32 @@ function laneRows(p: Paint) {
   });
 }
 
-function Body({ p, selected }: { p: Paint; selected: number | null }) {
+function Body({
+  p,
+  collapsed,
+  onFold,
+  selected,
+}: {
+  p: Paint;
+  collapsed: ReadonlySet<GroupKey>;
+  onFold: (key: GroupKey, head: HTMLElement) => void;
+  selected: number | null;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const spans = useRef(new Map<string, HTMLElement>());
   const [narrow, setNarrow] = useState<Narrow>({ p: null, keys: new Set() });
   useLayoutEffect(() => {
+    // Measure full sprint date ranges before paint; shorten any that overflow to their start date.
+    const keys = new Set([...spans.current].filter(([, e]) => e.scrollWidth > e.clientWidth).map(([k]) => k));
+    setNarrow({ p, keys });
+  }, [p]);
+  // The measurement and arrow effects stay separate: folding a group moves rows, and a combined
+  // effect would re-measure the already shortened labels, find they fit, and restore the clipped text.
+  useLayoutEffect(() => {
     const body = ref.current;
     const sv = svgRef.current;
     if (!body || !sv) return;
-    // Measure full sprint date ranges before paint; shorten any that overflow to their start date.
-    const keys = new Set<string>();
-    for (const [k, e] of spans.current) if (e.scrollWidth > e.clientWidth) keys.add(k);
-    setNarrow({ p, keys });
     const rows = new Map<number, HTMLElement>();
     for (const r of body.querySelectorAll<HTMLElement>('.ln-card[data-id]')) rows.set(Number(r.dataset['id']), r);
     const frame = requestAnimationFrame(() => arrows(sv, body, p, rows));
@@ -540,7 +582,7 @@ function Body({ p, selected }: { p: Paint; selected: number | null }) {
       cancelAnimationFrame(frame);
       sv.replaceChildren();
     };
-  }, [p]);
+  }, [p, collapsed]);
   // The selected card's bar is pressed; the bodies are kept across selections, so set here.
   useLayoutEffect(() => {
     for (const b of ref.current?.querySelectorAll<HTMLElement>('.ln-card[data-id] .ln-bar') ?? [])
@@ -602,12 +644,21 @@ function Body({ p, selected }: { p: Paint; selected: number | null }) {
             <div className="ln-rows">
               {bands.get(l.index)}
               {groups
-                ? groups.map((g) => (
-                    <div key={g.item?.id ?? 'u'} role="group" aria-label={g.item?.title ?? 'Ungrouped'}>
-                      <GroupHead item={g.item} progress={g.progress} actions={p.actions} />
-                      {rowsOf(g.cards)}
-                    </div>
-                  ))
+                ? groups.map((g) => {
+                    const folded = collapsed.has(groupKey(g.item));
+                    return (
+                      <div key={g.item?.id ?? 'u'} role="group" aria-label={g.item?.title ?? 'Ungrouped'}>
+                        <GroupHead
+                          item={g.item}
+                          progress={g.progress}
+                          folded={folded}
+                          onFold={onFold}
+                          actions={p.actions}
+                        />
+                        {!folded && rowsOf(g.cards)}
+                      </div>
+                    );
+                  })
                 : rowsOf(mine)}
             </div>
           </section>
