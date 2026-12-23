@@ -13,8 +13,8 @@ interface Placed {
   end: number;
 }
 
-// Without lanes: the Map's span. With lanes the items can sit in several teams' sprints, so the row names the
-// sprints the earliest and the latest planned items are really in (undated ones after the dated), as the Roadmap bar spans them.
+// Without lanes: the Roadmap bar's span on the default axis. With lanes, items can sit in several teams' sprints, so
+// the row names the earliest and latest planned sprints (undated after dated), as the Roadmap bar spans them.
 export function itemsPlannedFinder(ctx: ViewContext): (item: WorkItem) => ItemsSpan | null {
   const items = [...ctx.byId.values()];
   if (!ctx.lanes) return itemsSpanFinder(ctx.model, ctx.forecastTeams, items);

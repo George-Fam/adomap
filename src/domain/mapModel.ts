@@ -75,7 +75,7 @@ export function mapColumns(iterations: Snapshot['iterations']): MapColumn[] {
   ];
 }
 
-// Prefer a level with planned cards so Map does not open on an empty grid when higher-level items sit in Unplanned.
+// Prefer a level with cards in a sprint so sprint views like Roadmap do not open empty when higher items sit in Unplanned.
 export function highestLevelWithCards(
   snapshot: {
     items: ReadonlyArray<Pick<WorkItem, 'item_type' | 'state' | 'iteration'>>;

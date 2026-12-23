@@ -3,14 +3,6 @@ import {
   Checkbox,
   Dropdown,
   Label,
-  Menu,
-  MenuButton,
-  MenuDivider,
-  MenuItem,
-  MenuItemCheckbox,
-  MenuList,
-  MenuPopover,
-  MenuTrigger,
   MessageBar,
   MessageBarActions,
   MessageBarBody,
@@ -39,10 +31,10 @@ import { activeProject } from '../../domain/settings';
 import { hasLanes, primaryOnly } from '../../domain/teams';
 import {
   cardRows,
-  DEFAULT_VIEW,
   VIEWS,
   matchesFilters,
   noFilters,
+  openedView,
   priorities,
   tally,
   type Filters,
@@ -96,7 +88,7 @@ function openProject(
     input,
     projects,
     round,
-    first: { view: m.view ?? DEFAULT_VIEW, levels: { ...m.levels }, filters, collapsed: m.collapsed ?? [] },
+    first: { ...openedView(m.view), levels: { ...m.levels }, filters, collapsed: m.collapsed ?? [] },
   };
 }
 
@@ -149,7 +141,7 @@ export function Workspace({
     if (ready) void loadWhenIdle(ALL_PARTS);
   }, [ready]);
   const focusOnOpen = useRef(false);
-  const [filter, setFilter] = useState<string>();
+  const [filter, setFilter] = useState<string | undefined>(session.first.filter);
   const tabs = useRef<TabsHandle>(null);
   const tabIds = useTabIds();
   const rowsId = useId();
@@ -169,7 +161,7 @@ export function Workspace({
       setLevelsState(next.first.levels);
       setFilters(next.first.filters);
       setCollapsedState(new Set(next.first.collapsed));
-      setFilter(undefined);
+      setFilter(next.first.filter);
       setSelected(null);
     } else {
       setSession({ ...session, id, input, projects });
@@ -183,6 +175,9 @@ export function Workspace({
     for (const [from, to] of renamedProjects(knownBefore.current, projects)) memory.rename(from, to);
     knownBefore.current = projects;
   }, [memory, projects]);
+  useEffect(() => {
+    if (projectId !== null) memory.settleView(projectId);
+  }, [memory, projectId]);
 
   const remember = useCallback(
     (patch: ProjectMemory): void => {
@@ -231,18 +226,6 @@ export function Workspace({
     };
   }, [input, levels, projectName, wholeProject]);
 
-  // Persist Map's auto-picked card level on first open; set during render so the next render sees it.
-  const [keptCard, setKeptCard] = useState<{ project: string | null; card: string } | null>(null);
-  const mapCard =
-    view === 'map' && levels.card === undefined ? input.profile.levels[built.ctx.model.cardLevel]?.name : undefined;
-  if (mapCard !== undefined) {
-    setLevelsState({ ...levels, card: mapCard });
-    setKeptCard({ project: projectId, card: mapCard });
-  }
-  useEffect(() => {
-    if (keptCard && keptCard.project !== null) memory.setCardLevel(keptCard.project, keptCard.card);
-  }, [memory, keptCard]);
-
   if (filters.priority !== null && !built.prios.includes(filters.priority)) setFilters({ ...filters, priority: null });
   const known = selected !== null && anyItem(built.fullCtx, selected) !== undefined;
   if (selected !== null && !known) setSelected(null);
@@ -276,16 +259,12 @@ export function Workspace({
   }
 
   const setCollapsed = useCallback(
-    (keys: readonly GroupKey[], open: boolean, others?: readonly GroupKey[]): void => {
+    (keys: readonly GroupKey[], open: boolean): void => {
       setCollapsedState((cur) => {
         const next = new Set(cur);
         for (const key of keys) {
           if (open) next.delete(key);
           else next.add(key);
-        }
-        for (const key of others ?? []) {
-          if (open) next.add(key);
-          else next.delete(key);
         }
         remember({ collapsed: [...next] });
         return next;
@@ -368,15 +347,12 @@ export function Workspace({
   const rowLevels = vis;
   const cardLevels = vis.filter((i) => i >= model.groupLevel);
   const setCount = [f.status !== noFilters.status, f.readyOnly, f.priority !== null].filter(Boolean).length;
-  const groups = model.groups;
-  const shownRows = groups.filter((g) => !collapsed.has(g.item?.id ?? null)).length;
   const totals = built.totals;
 
   const levelLabel = (levels: number[], at: number | undefined): string =>
     at === undefined || !levels.includes(at) ? '' : levelName(at);
   const statusLabels: Record<StatusFilter, string> = { all: 'Status: all', open: 'Open', done: 'Done' };
   const prios = built.prios;
-  const rowsKeys = groups.map((g) => g.item?.id ?? null);
 
   const levelControls = (
     <>
@@ -491,49 +467,6 @@ export function Workspace({
     />
   );
 
-  const rowsMenu = use.has('rowsMenu') && (
-    <Menu
-      checkedValues={{ rows: rowsKeys.filter((k) => !collapsed.has(k)).map(String) }}
-      onCheckedValueChange={(_, d) => {
-        const on = new Set(d.checkedItems);
-        setCollapsed(
-          rowsKeys.filter((k) => on.has(String(k))),
-          true,
-          rowsKeys.filter((k) => !on.has(String(k))),
-        );
-      }}
-    >
-      <MenuTrigger disableButtonEnhancement>
-        <MenuButton className="ws-menu">
-          {model ? `Expanded rows (${shownRows}/${groups.length})` : 'Expanded rows'}
-        </MenuButton>
-      </MenuTrigger>
-      <MenuPopover className="ws-menu-body">
-        <MenuList>
-          {model && (
-            <>
-              <MenuItem persistOnClick onClick={() => setCollapsed(rowsKeys, true)}>
-                Expand all
-              </MenuItem>
-              <MenuItem persistOnClick onClick={() => setCollapsed(rowsKeys, false)}>
-                Collapse all
-              </MenuItem>
-              <MenuDivider />
-            </>
-          )}
-          {groups.map((g) => {
-            const key = g.item?.id ?? null;
-            return (
-              <MenuItemCheckbox key={String(key)} name="rows" value={String(key)}>
-                {g.item ? `${g.item.title} #${g.item.id}` : 'Ungrouped'}
-              </MenuItemCheckbox>
-            );
-          })}
-        </MenuList>
-      </MenuPopover>
-    </Menu>
-  );
-
   const inPopover = filtering || use.has('rows') || use.has('cards');
 
   return (
@@ -564,7 +497,6 @@ export function Workspace({
               {narrow ? (
                 <>
                   {search}
-                  {rowsMenu}
                   <FiltersPopover
                     count={setCount}
                     query={f.query !== ''}
@@ -582,8 +514,6 @@ export function Workspace({
                   {(use.has('rows') || use.has('cards')) && filtering && <ToolbarDivider />}
                   {search}
                   {filterControls}
-                  {rowsMenu && <ToolbarDivider />}
-                  {rowsMenu}
                 </>
               )}
             </Toolbar>

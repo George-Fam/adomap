@@ -5,14 +5,13 @@ export const PURPOSE: Record<ViewMode, string> = {
   sprint: 'How the sprint is going, and what it left open',
   rollup: 'How far along each part of the work is',
   roadmap: 'When each piece of work is planned, sprint by sprint',
-  map: 'What is planned in which sprint, and what depends on what',
   waves: 'What can start now, and what waits on what',
   attention: 'What needs action this week',
   blockers: 'What is blocked or waiting, and what it holds up',
   table: 'Every item, to sort, search and look up',
 };
 
-export type ToolbarControl = 'rows' | 'cards' | 'filters' | 'rowsMenu' | 'totals';
+export type ToolbarControl = 'rows' | 'cards' | 'filters' | 'totals';
 
 const ALL: readonly ToolbarControl[] = ['rows', 'cards', 'filters', 'totals'];
 
@@ -21,7 +20,6 @@ export const CONTROLS: Record<ViewMode, ReadonlySet<ToolbarControl>> = {
   sprint: new Set(ALL),
   rollup: new Set(ALL),
   roadmap: new Set(ALL),
-  map: new Set([...ALL, 'rowsMenu']),
   waves: new Set(ALL),
   attention: new Set(ALL.filter((c) => c !== 'rows')),
   blockers: new Set(ALL.filter((c) => c !== 'rows')),

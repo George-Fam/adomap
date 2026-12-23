@@ -31,7 +31,8 @@ export interface ItemsSpan {
   last: MapColumn;
 }
 
-// Uses the same axis and span as the Map "From items" mark and Roadmap bar so every view agrees on an unplanned item's span.
+// Uses the same axis and span as the Roadmap bar so the side panel
+// names the same sprints for an item without a sprint of its own.
 export function itemsSpanFinder(
   model: MapModel,
   teams: ForecastTeams | undefined,
@@ -48,28 +49,6 @@ export function itemsSpanFinder(
     const last = span ? full.columns[span.last] : undefined;
     return first && last ? { first, last } : null;
   };
-}
-
-// Map only: leaves model untouched; burndown, velocity, forecasts, Rollup and Table read its cells as the card's own sprint.
-export function placeByItems(
-  model: MapModel,
-  kids: ReadonlyMap<number, WorkItem[]>,
-  place: Placer = columnPlacer(model.columns),
-): { model: MapModel; fromItems: Map<number, ItemsSpan> } {
-  const unplanned = model.columns.length - 1;
-  const fromItems = new Map<number, ItemsSpan>();
-  const groups = model.groups.map((g) => {
-    const cells = g.cells.map((cell, i) => (i === unplanned ? [] : [...cell]));
-    for (const card of g.cells[unplanned] ?? []) {
-      const span = cardSpan(card, descendantsIn(card.id, kids), place);
-      const first = span ? model.columns[span.first] : undefined;
-      const last = span ? model.columns[span.last] : undefined;
-      if (span && first && last) fromItems.set(card.id, { first, last });
-      cells[span?.first ?? unplanned]?.push(card);
-    }
-    return { ...g, cells };
-  });
-  return { model: { ...model, groups }, fromItems };
 }
 
 // withoutIdleColumns checks only each card's own sprint, so it would drop an undated column (like Later) used only by items below a card.

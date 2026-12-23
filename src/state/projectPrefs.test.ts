@@ -18,7 +18,7 @@ describe('project memory', () => {
     m.remember('a', { view: 'map', filters: { status: 'open' } });
     m.remember('a', { filters: { priority: 2 }, sprint: 'P\\S2' });
     m.remember('b', { view: 'table' });
-    m.setCardLevel('a', 'Feature');
+    m.remember('a', { levels: { card: 'Feature' } });
     const again = createProjectMemory(s);
     expect(again.recall('a')).toEqual({
       view: 'map',
@@ -75,6 +75,19 @@ describe('project memory', () => {
     expect(readMemory({ snoozes: { x: weeks, 3: { kind: 'forever' }, 4: { kind: 'weeks' }, 5: change } })).toEqual({
       snoozes: { 5: change },
     });
+  });
+
+  it('replaces a removed view name only in the project that was opened', () => {
+    const s = fakeStorage();
+    const m = createProjectMemory(s);
+    m.remember('a', { view: 'map', filters: { status: 'open' } });
+    m.remember('b', { view: 'map' });
+    m.settleView('a');
+    m.settleView('never seen');
+    const again = createProjectMemory(s);
+    expect(again.recall('a')).toEqual({ view: 'roadmap', filters: { status: 'open' } });
+    expect(again.recall('b')).toEqual({ view: 'map' });
+    expect(again.recall('never seen')).toEqual({});
   });
 
   it('shows no hint for a new user', () => {

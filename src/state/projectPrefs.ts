@@ -1,5 +1,5 @@
 import { parseUnit, type BurndownUnit } from '../domain/pace/unit';
-import { viewMode, type StatusFilter, type ViewMode } from '../domain/workspace';
+import { openedView, savedView, type SavedView, type StatusFilter } from '../domain/workspace';
 import type { LevelPrefs } from './mapPrefs';
 
 // Local browser storage only; never sent to the host as part of Settings.
@@ -32,7 +32,7 @@ export interface Snooze {
 }
 
 export interface ProjectMemory {
-  view?: ViewMode;
+  view?: SavedView;
   levels?: LevelPrefs;
   filters?: Partial<ProjectFilters>;
   sprint?: string;
@@ -102,7 +102,7 @@ export function readMemory(v: unknown): ProjectMemory {
     ? p.overlays.filter((x): x is string => typeof x === 'string')
     : undefined;
   return compact({
-    view: viewMode(o.view),
+    view: savedView(o.view),
     levels: readLevels(o.levels),
     filters: f ? nonEmpty(compact({ status, readyOnly: bool(f.readyOnly), priority })) : undefined,
     sprint: str(o.sprint),
@@ -132,7 +132,7 @@ function parse(raw: string | null): unknown {
 }
 
 function legacyMemory(storage: KeyValueStorage): ProjectMemory | undefined {
-  const view = viewMode(obj(parse(storage.getItem(LEGACY_VIEW_KEY)))?.view);
+  const view = savedView(obj(parse(storage.getItem(LEGACY_VIEW_KEY)))?.view);
   const levels = readLevels(parse(storage.getItem(LEGACY_LEVELS_KEY)));
   return nonEmpty(compact({ view, levels }));
 }
@@ -194,8 +194,14 @@ export function createProjectMemory(storage: KeyValueStorage | null = defaultSto
       return structuredClone(legacy);
     },
     remember,
-    setCardLevel(projectId: string, levelName: string): void {
-      remember(projectId, { levels: { card: levelName } });
+    // Runs once this project has opened: stores the current view name in place of a removed one (map, blockers).
+    // Not done on read because the page also reads memory early to preload the view, and would lose the filter the old name stood for.
+    // Left as the old name, a removed view that stood for a view plus a filter forces that filter at every start.
+    settleView(projectId: string): void {
+      const saved = find(projectId)?.view;
+      if (saved === undefined) return;
+      const { view } = openedView(saved);
+      if (view !== saved) remember(projectId, { view });
     },
     rename(fromId: string, toId: string): void {
       const m = find(fromId);

@@ -3,7 +3,7 @@ import { workItem } from '../testing/workItem';
 import type { MapColumn } from './mapModel';
 import { currentIndex } from './sprints';
 import type { Profile } from '../api/generated/Profile';
-import { asOfDate, daysSince, isBlocked, isLate, tellsBlocked } from './workspace';
+import { asOfDate, daysSince, isBlocked, isLate, tellsBlocked, openedView, savedView } from './workspace';
 
 const columns: MapColumn[] = [
   { path: 'P\\S1', name: 'S1', start: '2026-01-01T00:00:00Z', finish: '2026-01-14T00:00:00Z' },
@@ -60,5 +60,17 @@ describe('isBlocked', () => {
   it('ignores the flag when the profile names no flag field', () => {
     expect(isBlocked(workItem(1, { blocked_flag: true }), profile(null))).toBe(false);
     expect(tellsBlocked(profile(null))).toBe(false);
+  });
+});
+
+describe('saved views', () => {
+  it('opens Roadmap for a saved Map view', () => {
+    expect(openedView(savedView('map'))).toEqual({ view: 'roadmap' });
+  });
+
+  it('opens a current view as saved, and Overview for none or an unknown one', () => {
+    expect(openedView(savedView('waves'))).toEqual({ view: 'waves' });
+    expect(openedView(savedView(undefined))).toEqual({ view: 'overview' });
+    expect(openedView(savedView('toString'))).toEqual({ view: 'overview' });
   });
 });

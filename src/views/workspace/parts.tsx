@@ -1,10 +1,9 @@
 import type { ReactNode } from 'react';
-import { DEFAULT_VIEW, type ViewMode } from '../../domain/workspace';
+import { openedView, type ViewMode } from '../../domain/workspace';
 import { createProjectMemory, type ProjectMemory } from '../../state/projectPrefs';
 // Keep view stylesheets in the initial bundle so lazy chunks cannot append CSS after Fluent's styles and override them.
 import '../../styles/attention.css';
 import '../../styles/blockers.css';
-import '../../styles/map.css';
 import '../../styles/overview.css';
 import '../../styles/panel.css';
 import '../../styles/chart.css';
@@ -55,10 +54,6 @@ export const VIEW_PARTS: Record<ViewMode, Part<DrawView>> = {
         <RoadmapView {...full} state={map} />
       );
   }),
-  map: createPart(async () => {
-    const { MapView } = await import('../map');
-    return ({ props, map }) => <MapView {...props} state={map} />;
-  }),
   waves: createPart(async () => {
     const { WavesView } = await import('../waves');
     return ({ props }) => <WavesView {...props} />;
@@ -83,5 +78,5 @@ export const ALL_PARTS: ReadonlyArray<Part<unknown>> = [...Object.values(VIEW_PA
 
 export function loadRememberedView(projectId: string | undefined): void {
   const view = projectId === undefined ? undefined : createProjectMemory().recall(projectId).view;
-  void VIEW_PARTS[view ?? DEFAULT_VIEW].load();
+  void VIEW_PARTS[openedView(view).view].load();
 }

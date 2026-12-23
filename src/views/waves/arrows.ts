@@ -19,7 +19,6 @@ export interface SameWave {
 // Satisfied (dotted) links no longer push a card to a later wave, so linked cards can share a wave. The usual
 // right-edge-to-left-edge curve would then run behind the cards and leave only fragments, so these arrows
 // stay in the free strips between cards instead: the gutter beside a sub-column and the gap between rows.
-// Lives here rather than in shared/helpers arrowPath so the Map keeps its look.
 export function wavesArrowPath(from: Box, to: Box, same: SameWave | null): string {
   if (!same) return arrowPath(from, to);
   const y1 = from.top + from.height / 2;
