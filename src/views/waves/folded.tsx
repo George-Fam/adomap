@@ -35,11 +35,14 @@ export function Folded({
   open,
   onFocus,
   onLeave,
+  toChain,
 }: {
   focus: ChainFocus;
   open: boolean;
   onFocus: (id: number) => void;
   onLeave: () => void;
+  // Leaving goes back to the chain that was in focus before, not to the whole board.
+  toChain: boolean;
 }) {
   const [limit, setLimit] = useState(STEP);
   const list = useRef<HTMLUListElement>(null);
@@ -60,7 +63,7 @@ export function Folded({
       <div className="wv-folded-head">
         <Caption1>{`${plural(cards, 'card')} folded below this chain`}</Caption1>
         <Button size="small" onClick={onLeave}>
-          Back to board (Escape)
+          {toChain ? 'Back to the chain before (Escape)' : 'Back to board (Escape)'}
         </Button>
       </div>
       <ul ref={list}>
