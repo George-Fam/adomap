@@ -62,7 +62,7 @@ These views answer: in what order can work run, and when is it planned?
 
 Open **Lanes** next to **Scope** in the header to pick up to 5 extra teams (6 teams total, including the primary team) and choose **Apply**.
 
-- **Stacked lanes**: each selected team appears as a stacked lane on its own sprints along a shared date axis.
+- **Stacked lanes**: each selected team appears as a stacked lane on its own sprints along a shared date axis. Overlapping sprints appear on separate lines within the lane. Sprints that share only a boundary day can use the same line.
 - **Undated and unplanned columns**: undated iterations that cards use (such as **Later**) and **Unplanned** appear as columns after the dated sprints. When no iteration has dates, all lanes share those equal-width columns, with iteration names in the top row.
 - **Other lane**: in **Whole project** scope, cards owned by teams outside your selection appear in an **Other** lane.
 - **Cross-lane dependencies**: dependency lines draw between lanes and highlight planning conflicts.

@@ -21,7 +21,15 @@ import { defaultTeamAxis, type TeamAxis } from '../../domain/teamAxis';
 import { childrenIndex, isDone, openEdges, type StatusFilter } from '../../domain/workspace';
 import type { ContentViewProps, GroupKey, MapViewState, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
-import { boardTime, columnTiming, computeCard, isUndated, plannedIn, type RoadmapCard } from './model';
+import {
+  boardTime,
+  columnTimings,
+  computeCard,
+  isUndated,
+  plannedIn,
+  type ColumnTiming,
+  type RoadmapCard,
+} from './model';
 import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
 import { SATISFIED_NOTE } from '../shared/graph';
 import { attachDeps, ConflictMark, type Deps } from './deps';
@@ -73,6 +81,7 @@ interface Plan {
   model: MapModel;
   axis: TeamAxis | null;
   cols: readonly MapColumn[];
+  timings: ColumnTiming[];
   undated: boolean;
   cardCount: number;
   conflicts: Conflict[];
@@ -108,7 +117,8 @@ function plan(ctx: ViewContext): Plan {
     };
   });
   const grouped = model.groupLevel !== model.cardLevel;
-  return { model, axis: axis ?? null, cols, undated: isUndated(cols), cardCount, conflicts, grouped, groups };
+  const timings = columnTimings(cols, asOf);
+  return { model, axis: axis ?? null, cols, timings, undated: isUndated(cols), cardCount, conflicts, grouped, groups };
 }
 
 export function RoadmapView(props: Props) {
@@ -126,7 +136,6 @@ export function RoadmapView(props: Props) {
 function RowBody({
   row,
   p,
-  ctx,
   actions,
   conflictsOf,
   factsOf,
@@ -134,7 +143,6 @@ function RowBody({
 }: {
   row: Row;
   p: Plan;
-  ctx: ViewContext;
   actions: ViewActions;
   conflictsOf: ReadonlyMap<number, Conflict[]>;
   factsOf: (row: Row) => CardFacts;
@@ -156,15 +164,6 @@ function RowBody({
         </button>
         {wave(card.id)}
       </div>
-      {/* Each background cell sits in its own column: auto-placed cells would skip the columns a bar
-          occupies and spill into extra columns past the last sprint. */}
-      {cols.map((_c, i) => (
-        <div
-          key={i}
-          className={`rm-cell rm-${columnTiming(cols, i, ctx.asOf)}${i === n - 1 ? ' rm-last' : ''}`}
-          style={{ gridColumn: place(i, i) }}
-        />
-      ))}
       {d.span && (
         <button
           type="button"
@@ -227,7 +226,7 @@ function RowBody({
 }
 
 function HeadRow({ p, ctx }: { p: Plan; ctx: ViewContext }) {
-  const { axis, cols } = p;
+  const { axis, cols, timings } = p;
   return (
     <>
       <div className="rm-label rm-headcell">
@@ -244,17 +243,24 @@ function HeadRow({ p, ctx }: { p: Plan; ctx: ViewContext }) {
       {cols.map((c, i) => {
         const dates = shortRange(c.start, c.finish);
         return (
-          <div
-            key={i}
-            className={`rm-headcell rm-${columnTiming(cols, i, ctx.asOf)}`}
-            title={c.name + (dates ? ` (${dates})` : '')}
-          >
+          <div key={i} className={`rm-headcell rm-${timings[i]}`} title={c.name + (dates ? ` (${dates})` : '')}>
             <div className="rm-colname">{c.name}</div>
             {dates ? <div className="rm-coldates">{dates}</div> : null}
           </div>
         );
       })}
     </>
+  );
+}
+
+// Share sprint backgrounds across rows to avoid one background element per row and sprint.
+function Bands({ p }: { p: Plan }) {
+  return (
+    <div className="rm-bands" aria-hidden="true">
+      {p.timings.map((timing, i) => (
+        <div key={i} className={`rm-cell rm-${timing}`} style={{ gridColumn: place(i, i) }} />
+      ))}
+    </div>
   );
 }
 
@@ -292,17 +298,9 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
       for (const row of g.rows)
         out.set(
           row.card.id,
-          <RowBody
-            row={row}
-            p={p}
-            ctx={ctx}
-            actions={actions}
-            conflictsOf={conflictsOf}
-            factsOf={factsOf}
-            wave={wave}
-          />,
+          <RowBody row={row} p={p} actions={actions} conflictsOf={conflictsOf} factsOf={factsOf} wave={wave} />,
         );
-    return { out, head: <HeadRow p={p} ctx={ctx} /> };
+    return { out, head: <HeadRow p={p} ctx={ctx} />, bands: <Bands p={p} /> };
   }, [p, model, conflictsOf, factsOf, ctx, actions]);
 
   const groups = useMemo(() => {
@@ -393,7 +391,7 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
     if (kept !== null && kept.project === ctx.projectName && Date.now() - kept.at < REFRESH_MS)
       scroll.scrollLeft = kept.left;
     else {
-      const cur = cols.findIndex((_c, i) => columnTiming(cols, i, ctx.asOf) === 'current');
+      const cur = p.timings.indexOf('current');
       if (cur > 0) {
         // The columns start right after the pinned label: a whole number of columns, so the first
         // visible sprint is never cut. The browser would clamp a larger scroll to a partial column.
@@ -424,7 +422,7 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
       stopPan();
       scroll.removeEventListener('wheel', onWheel);
     };
-  }, [cols, ctx.asOf, ctx.projectName, zoomBy]);
+  }, [p.timings, ctx.projectName, zoomBy]);
 
   useLayoutEffect(() => deps.current?.redraw(), [visible, showDone, colW, state.collapsed]);
   useLayoutEffect(() => {
@@ -553,6 +551,7 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
           onFocus={onOver}
           onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && onLeave()}
         >
+          {bodies.bands}
           <div className="rm-row rm-headrow" ref={headRef}>
             {bodies.head}
           </div>

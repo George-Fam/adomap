@@ -4,9 +4,10 @@ import type { Profile } from '../../api/generated/Profile';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { buildMap } from '../../domain/mapModel';
+import { DAY } from '../../domain/sprints';
 import { primaryOnly } from '../../domain/teams';
 import { workItem } from '../../testing/workItem';
-import { buildLanes, laneGroups, owningTeam } from './lanes';
+import { buildLanes, laneGroups, owningTeam, sprintRows } from './lanes';
 
 vi.stubEnv('TZ', 'UTC');
 
@@ -54,6 +55,26 @@ const lanesOf = (snap: Snapshot, whole = false) => {
   const model = buildMap(snap, profile, { groupLevel: 0, cardLevel: 0 });
   return buildLanes(snap, model, profile, '2026-01-20T00:00:00Z', whole);
 };
+
+describe('sprintRows', () => {
+  const sprint = (path: string, start: number, end: number) => ({
+    path,
+    name: path,
+    start: start * DAY,
+    end: end * DAY,
+  });
+  it('gives sprints that overlap a row each, and keeps sprints in a line on one', () => {
+    const line = [sprint('A1', 0, 14), sprint('A2', 14, 28)];
+    expect(sprintRows(line).count).toBe(1);
+    expect(sprintRows([sprint('S1', 0, 15), sprint('S2', 14, 29)]).count).toBe(1);
+    const mixed = [...line, sprint('B1', 0, 21), sprint('B2', 21, 42), sprint('C', 25, 30)];
+    const { rows, count } = sprintRows(mixed);
+    expect(count).toBe(3);
+    for (const a of mixed)
+      for (const b of mixed)
+        if (a !== b && rows.get(a.path) === rows.get(b.path)) expect(a.end <= b.start || b.end <= a.start).toBe(true);
+  });
+});
 
 describe('owningTeam', () => {
   it('takes the team whose sprints hold the work, else the fewest members, else the first', () => {

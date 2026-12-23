@@ -95,6 +95,19 @@ function dated(it: Iteration): LaneSprint | null {
   return start !== null && end !== null && end > start ? { name: it.name, path: it.path, start, end } : null;
 }
 
+// Allow a shared boundary day because some sprints finish on the day the next starts.
+export function sprintRows(sprints: readonly LaneSprint[]): { rows: Map<string, number>; count: number } {
+  const ends: number[] = [];
+  const rows = new Map<string, number>();
+  for (const s of [...sprints].sort((a, b) => a.start - b.start || a.end - b.end)) {
+    const free = ends.findIndex((end) => end - DAY <= s.start);
+    const row = free >= 0 ? free : ends.length;
+    ends[row] = s.end;
+    rows.set(s.path, row);
+  }
+  return { rows, count: ends.length };
+}
+
 export interface LaneSprints {
   byPath: Map<string, LaneSprint>;
   undated: Map<string, string>;

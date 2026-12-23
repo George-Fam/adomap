@@ -3,7 +3,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapColumn } from '../../domain/mapModel';
 import { childrenIndex } from '../../domain/workspace';
-import { columnTiming, computeCard, isUndated, plannedIn, targetPlace } from './model';
+import { columnTimings, computeCard, isUndated, plannedIn, targetPlace } from './model';
 
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');
@@ -93,15 +93,13 @@ describe('roadmap model', () => {
     expect(targetPlace('2026-01-21T00:00:00Z', nested)).toEqual({ column: 0, frac: 1 });
   });
   it('classifies columns', () => {
-    expect(columnTiming(cols, 0, '2026-01-20T00:00:00Z')).toBe('past');
-    expect(columnTiming(cols, 1, '2026-01-20T00:00:00Z')).toBe('current');
+    expect(columnTimings(cols, '2026-01-20T00:00:00Z')).toEqual(['past', 'current', 'future']);
   });
   it('marks one column current when finish equals the next start', () => {
     const touching: MapColumn[] = [
       { path: 'P\\S1', name: 'S1', start: '2026-01-01T00:00:00Z', finish: '2026-01-15T00:00:00Z' },
       { path: 'P\\S2', name: 'S2', start: '2026-01-15T00:00:00Z', finish: '2026-01-29T00:00:00Z' },
     ];
-    const t = touching.map((_c, i) => columnTiming(touching, i, '2026-01-15T10:00:00Z'));
-    expect(t).toEqual(['future', 'current']);
+    expect(columnTimings(touching, '2026-01-15T10:00:00Z')).toEqual(['future', 'current']);
   });
 });
