@@ -24,7 +24,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { formatNumber } from '../../domain/pace/stats';
+import { pointsAmount } from '../../domain/pace/stats';
 import { lateCheck } from '../../domain/due';
 import { childrenIndex, isDone } from '../../domain/workspace';
 import '../../styles/rollup.css';
@@ -40,6 +40,7 @@ import {
   columnLookup,
   columnRanks,
   descendantsOf,
+  estimateAmount,
   estimateWhy,
   leftOutPart,
   levelUnits,
@@ -231,7 +232,7 @@ function Cells({ n, env, hint }: { n: Node; env: Env; hint: HintState | undefine
     return (
       <>
         <div />
-        <div className="ru-counts">{it.points !== null ? `${formatNumber(it.points)} pts` : ''}</div>
+        <div className="ru-counts">{it.points !== null ? pointsAmount(it.points) : ''}</div>
         {n.summary && <Flags s={n.summary()} />}
         <div className="ru-span">{env.sprintName(it)}</div>
       </>
@@ -411,11 +412,10 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       }
       const f = forecast(work, model.columns, asOf, units, subtree);
       if (!f) return null;
-      const avg = Math.round(f.perSprint * 10) / 10;
       return {
         text:
           `≈ ${plural(f.sprints, 'sprint')} left ` +
-          `(${AVERAGE_METHOD_LABEL}: ${f.remaining} ${f.unit} remaining, avg ${avg} ${f.unit}/sprint${leftOutPart(f.leftOut)})`,
+          `(${AVERAGE_METHOD_LABEL}: ${estimateAmount(f.remaining, f.unit)} remaining, avg ${estimateAmount(f.perSprint, f.unit)}/sprint${leftOutPart(f.leftOut)})`,
         why: units && estimateWhy(units, f),
       };
     },

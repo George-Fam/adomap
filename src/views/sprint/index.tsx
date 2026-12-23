@@ -26,6 +26,7 @@ import {
   type Summary,
 } from '../../domain/sprintReview';
 import { summaryWhy } from './summaryBar';
+import { pointsAmount } from '../../domain/pace/stats';
 import { pointedInput, pointedWork } from '../../domain/pace/points';
 import { unitOf, type BurndownUnit } from '../../domain/pace/unit';
 import { EmptyState } from '../shared/ui';
@@ -81,7 +82,7 @@ function ItemRow({
       <span className="sprint-item-state" title={it.state}>
         {it.state}
       </span>
-      {hasField && it.points !== null && <span className="sprint-item-pts">{`${fmt(it.points)} pts`}</span>}
+      {hasField && it.points !== null && <span className="sprint-item-pts">{pointsAmount(it.points)}</span>}
     </button>
   );
 }

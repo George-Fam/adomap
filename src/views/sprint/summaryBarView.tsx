@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 import type { Summary } from '../../domain/sprintReview';
+import { pointsAmount, pointsWord } from '../../domain/pace/stats';
 import { unitWords } from '../../domain/pace/unit';
 import { summaryBarModel, type BucketEntry } from './summaryBar';
 
@@ -10,8 +11,9 @@ function fmt(n: number): string {
 export function SummaryBar({ summary, usePoints, why }: { summary: Summary; usePoints: boolean; why?: string }) {
   const m = summaryBarModel(summary, usePoints);
   const count = unitWords('count').amount;
-  const unit = usePoints ? 'pts' : m.total === 1 ? 'item' : 'items';
-  const amount = (e: BucketEntry): string => (usePoints ? `${fmt(e.value)} pts, ${count(e.count)}` : count(e.count));
+  const unit = usePoints ? pointsWord(m.total) : m.total === 1 ? 'item' : 'items';
+  const amount = (e: BucketEntry): string =>
+    usePoints ? `${pointsAmount(e.value)}, ${count(e.count)}` : count(e.count);
   return (
     <section className="sprint-sum" aria-label="Sprint summary">
       <div className="sprint-sum-head">
@@ -24,7 +26,7 @@ export function SummaryBar({ summary, usePoints, why }: { summary: Summary; useP
               <span key={c.bucket} className="chip sprint-sum-chip" data-bucket={c.bucket}>
                 <i className="sprint-sum-sq" aria-hidden="true" />
                 {`${c.label} `}
-                <b>{usePoints ? `${fmt(c.value)} pts` : fmt(c.count)}</b>
+                <b>{usePoints ? pointsAmount(c.value) : fmt(c.count)}</b>
                 {usePoints ? ` (${count(c.count)})` : ''}
               </span>
             ))}

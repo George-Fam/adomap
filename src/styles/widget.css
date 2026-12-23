@@ -199,6 +199,13 @@ body {
 .adomap-widget[data-rows='1'] .aw-worst-lead {
   display: none;
 }
+/* One row leaves 117px under the title: without this the card is cut off at the bottom. */
+.adomap-widget[data-rows='1'] .aw-split {
+  margin: -2px 0;
+}
+.adomap-widget[data-rows='1'] .aw-worst.fui-Button {
+  margin-top: 0;
+}
 .adomap-widget[data-cols='1'] .aw-worst.fui-Button,
 .adomap-widget[data-cols='1'] .aw-foot {
   display: none;
