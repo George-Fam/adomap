@@ -89,9 +89,13 @@
   background: var(--track);
   font-size: var(--fontSizeBase200);
 }
-.att-reason.is-late {
+.att-reason.is-late,
+.att-late {
   color: var(--behind);
   font-weight: 600;
+}
+.att-body .att-quiet {
+  max-width: 50rem;
 }
 .att-body .att-more {
   margin: 0.5rem 0;

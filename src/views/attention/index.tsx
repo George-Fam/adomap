@@ -1,50 +1,88 @@
-import { Caption1, Toolbar, ToolbarRadioButton, ToolbarRadioGroup } from '@fluentui/react-components';
+import {
+  Caption1,
+  Table,
+  TableBody,
+  TableCell,
+  TableHeader,
+  TableHeaderCell,
+  TableRow,
+  Toolbar,
+  ToolbarRadioButton,
+  ToolbarRadioGroup,
+} from '@fluentui/react-components';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ContentViewProps } from '../contract';
 import '../../styles/attention.css';
 import { EmptyState, NoMatch } from '../shared/ui';
-import { Grid, type Column } from './grid';
+import { ownColumns, REASONS } from './columns';
+import { Grid } from './grid';
 import { DEFAULT_STALE_DAYS } from './model';
 import { atThreshold, buildAttention, filterRows, THRESHOLDS, type ReasonKey, type Row } from './rank';
-import { ALL, EMPTY, FILTERS, NEXT, notChecked, STALE_AFTER, undatedNote, WHY } from './text';
+import { ALL, EMPTY, FILTERS, MINOR, NEXT, notChecked, QUIET, quietLabel, STALE_AFTER, undatedNote } from './text';
 
 const ALL_KEY = 'all';
 
-const REASONS: ReadonlyArray<Column<Row>> = [
-  {
-    id: 'why',
-    label: WHY,
-    share: 9,
-    cell: (r) => (
-      <span className="att-reasons">
-        {r.reasons.map((x) => (
-          <span key={x.key} className={`att-reason is-${x.key}`}>
-            {x.text}
-          </span>
+const QUIET_KEY = 'quiet';
+
+interface FilterList {
+  key: string;
+  label: string;
+  hint: string;
+  rows: Row[];
+}
+
+function Quiet({ lists }: { lists: readonly FilterList[] }) {
+  return (
+    <Table size="small" aria-label={QUIET.hint} className="att-quiet">
+      <TableHeader>
+        <TableRow>
+          <TableHeaderCell>{QUIET.check}</TableHeaderCell>
+          <TableHeaderCell>{QUIET.looksFor}</TableHeaderCell>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {lists.map((l) => (
+          <TableRow key={l.key}>
+            <TableCell>{l.label}</TableCell>
+            <TableCell className="att-muted">{l.hint}</TableCell>
+          </TableRow>
         ))}
-      </span>
-    ),
-  },
-];
+      </TableBody>
+    </Table>
+  );
+}
 
 export function AttentionView({ ctx, actions, visible, selected, open }: ContentViewProps & { open?: string }) {
   const [staleDays, setStaleDays] = useState<number>(DEFAULT_STALE_DAYS);
   const [picked, setPicked] = useState<string>(open ?? ALL_KEY);
   const body = useRef<HTMLDivElement>(null);
   const attention = useMemo(() => buildAttention(ctx), [ctx]);
-  const { lists, hidden } = useMemo(() => {
+  const { lists, quiet, hidden } = useMemo(() => {
     const isShown = (r: Row): boolean => !r.card || visible(r.item.id);
     const all = atThreshold(attention.rows, staleDays);
     const rows = all.filter(isShown);
     const off = new Set<string>(attention.off.map((o) => o.key));
-    const lists = [
+    const checks: FilterList[] = FILTERS.filter((f) => !off.has(f.key)).map((f) => ({
+      ...f,
+      rows: filterRows(rows, f.key),
+    }));
+    const isQuiet = (l: FilterList): boolean => MINOR.has(l.key as ReasonKey) && l.rows.length === 0;
+    const quiet = checks.filter(isQuiet);
+    const lists: FilterList[] = [
       { key: ALL_KEY, ...ALL, rows },
-      ...FILTERS.filter((f) => !off.has(f.key)).map((f) => ({ ...f, rows: filterRows(rows, f.key as ReasonKey) })),
+      ...checks.filter((l) => !isQuiet(l)),
+      ...(quiet.length > 0 ? [{ key: QUIET_KEY, label: quietLabel(quiet.length), hint: QUIET.hint, rows: [] }] : []),
       { key: 'next', ...NEXT, rows: attention.next.filter(isShown) },
     ];
-    return { lists, hidden: rows.length < all.length };
+    return { lists, quiet, hidden: rows.length < all.length };
   }, [attention, staleDays, visible]);
   const list = lists.find((l) => l.key === picked) ?? lists[0];
+  const key = list?.key ?? ALL_KEY;
+  const own = useMemo(
+    () =>
+      key === ALL_KEY ? [REASONS] : ownColumns(key as ReasonKey, { ...attention, byId: ctx.byId, asOf: ctx.asOf }),
+    [key, attention, ctx],
+  );
 
   // On `selected`, not its id: selecting the same item again scrolls to it again.
   useEffect(() => {
@@ -67,7 +105,7 @@ export function AttentionView({ ctx, actions, visible, selected, open }: Content
         <ToolbarRadioGroup className="att-chips">
           {lists.map((l) => (
             <ToolbarRadioButton key={l.key} name="filter" value={l.key} appearance="subtle" className="att-chip">
-              {`${l.label} ${l.rows.length}`}
+              {l.key === QUIET_KEY ? l.label : `${l.label} ${l.rows.length}`}
             </ToolbarRadioButton>
           ))}
         </ToolbarRadioGroup>
@@ -92,12 +130,14 @@ export function AttentionView({ ctx, actions, visible, selected, open }: Content
         )}
       </div>
       <div className="att-body" key={list.key} ref={body}>
-        {list.rows.length > 0 ? (
+        {key === QUIET_KEY ? (
+          <Quiet lists={quiet} />
+        ) : list.rows.length > 0 ? (
           <Grid
             key={list.key}
             label={list.label}
             rows={list.rows}
-            own={REASONS}
+            own={own}
             profile={ctx.profile}
             selected={selected.id}
             actions={actions}
