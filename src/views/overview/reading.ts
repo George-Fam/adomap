@@ -1,6 +1,7 @@
-import type { LoadedMark, MarkStore, ReadMark } from '../../api/client';
+import type { LoadedMark, MarkStore } from '../../api/client';
+import type { ReadMark } from '../../api/generated/ReadMark';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
-import { changesBetween, comparable, type Kept } from '../../domain/overview/changes';
+import { changesBetween, comparable } from '../../domain/overview/changes';
 import type { ViewContext } from '../contract';
 import { dayMonth, plural } from '../shared/format';
 import { forecastNow, itemsNow, setupOf } from './forecastLines';
@@ -23,7 +24,7 @@ const OTHER_RULES =
   'Cannot assess: the profile or the project filter changed since you last read this. Select Mark as read to start again.';
 const OLDER_DATA = 'Cannot assess: this data is older than what you last read. Select Refresh.';
 
-function keptNow(ctx: ViewContext): Kept {
+function keptNow(ctx: ViewContext): Pick<ReadMark, 'items' | 'sprints'> {
   return {
     items: itemsNow(ctx),
     sprints: [...ctx.sprints.values()].flatMap(({ path, name, start, finish }) =>
