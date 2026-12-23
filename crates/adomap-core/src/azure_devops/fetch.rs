@@ -198,11 +198,12 @@ async fn whole_project_teams<T: Transport>(
     let answers: Vec<Result<(ForecastTeam, bool), AppError>> = stream::iter(scopes)
         .map(|t| async move {
             let members = match read_team_areas(transport, &t, profile).await? {
-                Ok((clause, count))
-                    if count <= MAX_TEAM_AREAS
-                        && base_len + " AND ".len() + clause.chars().count() <= MAX_WIQL_CHARS =>
+                Ok(areas)
+                    if areas.terms.len() <= MAX_TEAM_AREAS
+                        && base_len + " AND ".len() + areas.clause.chars().count()
+                            <= MAX_WIQL_CHARS =>
                 {
-                    let query = build_wiql(profile, team_overlay, Some(&clause))?;
+                    let query = build_wiql(profile, team_overlay, Some(&areas.clause))?;
                     let mut ids = query_ids(transport, query).await?;
                     ids.retain(|id| known.contains(id));
                     Some(ids)
@@ -262,7 +263,7 @@ async fn team_query<T: Transport>(
         _ => None,
     };
     Ok(match &areas {
-        Some(clause) => (build_wiql(profile, overlay, Some(clause))?, true),
+        Some(areas) => (build_wiql(profile, overlay, Some(&areas.clause))?, true),
         None => (base, false),
     })
 }
@@ -527,12 +528,33 @@ pub(crate) async fn team_areas<T: Transport>(
     profile: &Profile,
     base_len: usize,
     warnings: &mut Vec<String>,
-) -> Result<Option<String>, AppError> {
+) -> Result<Option<TeamAreas>, AppError> {
     let read = read_team_areas(transport, team, profile).await?;
     Ok(team_area_filter(team, read, base_len, warnings))
 }
 
-pub(crate) type TeamRead = Result<(String, usize), String>;
+#[derive(Clone)]
+pub(crate) struct PathTerm {
+    pub(crate) field: String,
+    pub(crate) under: bool,
+    pub(crate) value: String,
+}
+
+impl PathTerm {
+    pub(crate) fn wiql(&self) -> Result<String, AppError> {
+        let op = if self.under { "UNDER" } else { "=" };
+        let field = wiql_field(&self.field)?;
+        Ok(format!("{field} {op} {}", wiql_quote(&self.value)))
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct TeamAreas {
+    pub(crate) clause: String,
+    pub(crate) terms: Vec<PathTerm>,
+}
+
+pub(crate) type TeamRead = Result<TeamAreas, String>;
 
 pub(crate) async fn read_team_areas<T: Transport>(
     transport: &T,
@@ -542,8 +564,7 @@ pub(crate) async fn read_team_areas<T: Transport>(
     let read = async {
         let bytes = transport.get(&team.scope, TEAM_FIELD_VALUES, &[]).await?;
         let values: TeamFieldValues = decode(&bytes, TEAM_FIELD_VALUES)?;
-        let clause = team_area_clause(&values, area_field(profile).as_deref())?;
-        Ok::<_, AppError>((clause, values.values.len()))
+        team_area_clause(&values, area_field(profile).as_deref())
     };
     match read.await {
         Ok(found) => Ok(Ok(found)),
@@ -557,8 +578,8 @@ pub(crate) fn team_area_filter(
     read: TeamRead,
     base_len: usize,
     warnings: &mut Vec<String>,
-) -> Option<String> {
-    let (clause, count) = match read {
+) -> Option<TeamAreas> {
+    let areas = match read {
         Ok(found) => found,
         Err(message) => {
             warnings.push(format!(
@@ -568,7 +589,8 @@ pub(crate) fn team_area_filter(
             return None;
         }
     };
-    if count > MAX_TEAM_AREAS || base_len + " AND ".len() + clause.chars().count() > MAX_WIQL_CHARS
+    if areas.terms.len() > MAX_TEAM_AREAS
+        || base_len + " AND ".len() + areas.clause.chars().count() > MAX_WIQL_CHARS
     {
         warnings.push(format!(
             "{} has too many area paths to filter by; showing the whole project's work items.",
@@ -576,36 +598,38 @@ pub(crate) fn team_area_filter(
         ));
         return None;
     }
-    Some(clause)
+    Some(areas)
 }
 
 /// `UNDER` works only on tree paths (the area field); custom team fields must use `=`.
 /// The server-supplied field name is validated by `wiql_field` against bracket injection.
-fn team_area_clause(team: &TeamFieldValues, area_field: Option<&str>) -> Result<String, AppError> {
+fn team_area_clause(
+    team: &TeamFieldValues,
+    area_field: Option<&str>,
+) -> Result<TeamAreas, AppError> {
     let server = |m: &str| AppError::new(ErrorCode::Server, m);
     let name = team
         .field
         .as_ref()
         .ok_or_else(|| server("the team settings name no team field"))?;
-    let field = wiql_field(&name.reference_name)
+    wiql_field(&name.reference_name)
         .map_err(|_| server("the team field is not a valid field reference"))?;
     if team.values.is_empty() {
         return Err(server("the team has no area paths"));
     }
     let is_tree = area_field.is_some_and(|a| a.eq_ignore_ascii_case(&name.reference_name));
-    let terms: Vec<String> = team
+    let terms: Vec<PathTerm> = team
         .values
         .iter()
-        .map(|v| {
-            let op = if v.include_children && is_tree {
-                "UNDER"
-            } else {
-                "="
-            };
-            format!("{field} {op} {}", wiql_quote(&v.value))
+        .map(|v| PathTerm {
+            field: name.reference_name.clone(),
+            under: v.include_children && is_tree,
+            value: v.value.clone(),
         })
         .collect();
-    Ok(format!("({})", terms.join(" OR ")))
+    let clause: Vec<String> = terms.iter().map(PathTerm::wiql).collect::<Result<_, _>>()?;
+    let clause = format!("({})", clause.join(" OR "));
+    Ok(TeamAreas { clause, terms })
 }
 
 struct TeamSprint {
@@ -700,12 +724,7 @@ pub(crate) fn hidden_type(profile: &Profile, overlay: &ProjectOverlay, t: &str) 
     has(&profile.hidden_types) || has(&overlay.hidden_types)
 }
 
-/// The overlay's area path, when set, replaces `team_areas`; the two are never ANDed.
-pub(crate) fn build_wiql(
-    profile: &Profile,
-    overlay: &ProjectOverlay,
-    team_areas: Option<&str>,
-) -> Result<Option<String>, AppError> {
+fn visible_types<'a>(profile: &'a Profile, overlay: &ProjectOverlay) -> Vec<&'a str> {
     let mut types: Vec<&str> = Vec::new();
     // Dependency types may sit outside every level; the Blockers view still needs them.
     let level_types = profile.levels.iter().flat_map(|l| l.types.iter());
@@ -714,6 +733,35 @@ pub(crate) fn build_wiql(
             types.push(t);
         }
     }
+    types
+}
+
+fn overlay_area(profile: &Profile, overlay: &ProjectOverlay) -> Result<Option<PathTerm>, AppError> {
+    let area = overlay.area_path.trim();
+    if area.is_empty() {
+        return Ok(None);
+    }
+    let Some(field) = area_field(profile) else {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "The project has an area path, but the profile names no area path field. Set \
+             it in the profile editor.",
+        ));
+    };
+    Ok(Some(PathTerm {
+        field,
+        under: true,
+        value: area.to_string(),
+    }))
+}
+
+/// The overlay's area path, when set, replaces `team_areas`; the two are never ANDed.
+pub(crate) fn build_wiql(
+    profile: &Profile,
+    overlay: &ProjectOverlay,
+    team_areas: Option<&str>,
+) -> Result<Option<String>, AppError> {
+    let types = visible_types(profile, overlay);
     if types.is_empty() {
         return Ok(None);
     }
@@ -730,23 +778,10 @@ pub(crate) fn build_wiql(
         wiql_field(&f.item_type)?,
         list
     );
-    let area = overlay.area_path.trim();
-    if let Some(clause) = team_areas.filter(|_| area.is_empty()) {
-        q.push_str(&format!(" AND {clause}"));
-    }
-    if !area.is_empty() {
-        let Some(field) = area_field(profile) else {
-            return Err(AppError::new(
-                ErrorCode::InvalidInput,
-                "The project has an area path, but the profile names no area path field. Set \
-                 it in the profile editor.",
-            ));
-        };
-        q.push_str(&format!(
-            " AND {} UNDER {}",
-            wiql_field(&field)?,
-            wiql_quote(area)
-        ));
+    match (overlay_area(profile, overlay)?, team_areas) {
+        (Some(area), _) => q.push_str(&format!(" AND {}", area.wiql()?)),
+        (None, Some(clause)) => q.push_str(&format!(" AND {clause}")),
+        (None, None) => {}
     }
     let filter = overlay.wiql_filter.trim();
     if !filter.is_empty() {
@@ -1656,15 +1691,19 @@ mod tests {
             ],
         };
         assert_eq!(
-            team_area_clause(&team("C.Team"), Some("F.Area")).unwrap(),
+            team_area_clause(&team("C.Team"), Some("F.Area"))
+                .unwrap()
+                .clause,
             "([C.Team] = 'Web' OR [C.Team] = 'Ops')"
         );
         assert_eq!(
-            team_area_clause(&team("f.area"), Some("F.Area")).unwrap(),
+            team_area_clause(&team("f.area"), Some("F.Area"))
+                .unwrap()
+                .clause,
             "([f.area] UNDER 'Web' OR [f.area] = 'Ops')"
         );
         assert_eq!(
-            team_area_clause(&team("F.Area"), None).unwrap(),
+            team_area_clause(&team("F.Area"), None).unwrap().clause,
             "([F.Area] = 'Web' OR [F.Area] = 'Ops')"
         );
     }
