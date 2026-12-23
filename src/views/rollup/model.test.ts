@@ -19,11 +19,16 @@ import {
   teamsForecast,
   teamsForecastText,
   type TeamPart,
+  type TeamsForecast,
 } from './model';
 
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');
 
+const estimated = (f: ReturnType<typeof teamsForecast>): TeamsForecast => {
+  if (!f || 'none' in f) throw new Error('no forecast');
+  return f;
+};
 const item = (id: number, o: Partial<WorkItem> = {}): WorkItem =>
   workItem(id, { state: 'Active', state_category: 'in_progress', points: 2, ...o });
 const cols: MapColumn[] = [
@@ -107,9 +112,15 @@ describe('forecast', () => {
     );
     expect(f).toMatchObject({ unit: 'pts', remaining, leftOut });
   });
-  it('is null without completed sprints or closed dates', () => {
-    expect(forecast([item(1)], cols, '2026-01-05T00:00:00Z')).toBeNull();
-    expect(forecast([item(1)], cols, '2026-03-01T00:00:00Z')).toBeNull();
+  it('says why there is no estimate, and is null when nothing is open', () => {
+    const why = (asOf: string, ...work: WorkItem[]) => forecast(work, cols, asOf);
+    expect(why('2026-01-05T00:00:00Z', item(1))).toEqual({
+      none: 'No estimate: there is no finished sprint. Open: 2 pts.',
+    });
+    expect(why('2026-03-01T00:00:00Z', item(1))).toMatchObject({
+      none: expect.stringMatching(/nothing was finished here/),
+    });
+    expect(why('2026-03-01T00:00:00Z')).toBeNull();
   });
 });
 
@@ -283,9 +294,9 @@ describe('teamsForecast', () => {
       story(13, { points: null }),
       item(14, { item_type: 'Task', points: null }),
     ];
-    const f = teamsForecast(work, teams, '2026-01-29T00:00:00Z', units);
+    const f = estimated(teamsForecast(work, teams, '2026-01-29T00:00:00Z', units));
     expect(f).toMatchObject({ unit: 'items', remaining: 3 });
-    expect(f?.parts.map((p) => [p.team, p.unit, p.remaining])).toEqual([
+    expect(f.parts.map((p) => [p.team, p.unit, p.remaining])).toEqual([
       ['Alpha', 'pts', 4],
       ['Beta', 'items', 2],
     ]);
@@ -315,7 +326,45 @@ describe('teamsForecast', () => {
       );
     expect(ask(2)).toMatchObject({ unit: 'pts', remaining: 7, moved: [{ team: 'Beta', remaining: 4 }] });
     expect(ask(null)).toMatchObject({ unit: 'items', remaining: 3, moved: [{ team: 'Beta', remaining: 2 }] });
-    expect(ask(null)?.parts).toMatchObject([{ team: 'Alpha', unit: 'items', remaining: 3, perSprint: 1, sprints: 3 }]);
+    expect(estimated(ask(null)).parts).toMatchObject([
+      { team: 'Alpha', unit: 'items', remaining: 3, perSprint: 1, sprints: 3 },
+    ]);
+  });
+
+  it('uses the pace of the team that finished the most here when the default team finished nothing, and names it', () => {
+    const at = (name: string, start: string, finish: string) => ({ path: name, name, start, finish });
+    const list = [
+      at('S0', '2025-12-18', '2025-12-31'),
+      ...cols.slice(0, 2).map((c) => at(c.name, c.start!, c.finish!)),
+    ];
+    const teams = {
+      fallback: 'Alpha',
+      teams: ['Alpha', 'Beta', 'Gamma'].map((team) => ({ team, iterations: list })),
+      owner: new Map([
+        ...[11, 12, 13, 14].map((id) => [id, 'Beta'] as const),
+        ...[21, 22].map((id) => [id, 'Gamma'] as const),
+      ]),
+    };
+    const closed = { state_category: 'completed', closed: '2026-01-20T10:00:00Z' } as const;
+    const asOf = '2026-01-29T00:00:00Z';
+    const open = [item(1, { points: 1 }), item(11, { points: 4 }), item(21, { points: 2 })];
+    const done = [item(12, closed), item(13, closed), item(22, { ...closed, points: null })];
+    const why = { kind: 'chosen' } as const;
+    const units: PaceUnits = {
+      teams: ['Alpha', 'Beta', 'Gamma'].map((team) => ({ team, unit: 'points', auto: 'points', why })),
+      unit: 'points',
+      mixed: false,
+      types: null,
+    };
+    const f = estimated(teamsForecast([...open, ...done], teams, asOf, units));
+    expect(f).toMatchObject({ unit: 'pts', remaining: 7, lender: 'Beta', parts: [{ team: 'Beta', remaining: 7 }] });
+    const tip = estimateWhy(units, f);
+    expect(tip).toContain("Alpha has finished nothing here in its 3 finished sprints; its 1 pt uses Beta's pace");
+    expect(tip).toContain("Gamma has finished no points here in its 3 finished sprints; its 2 pts use Beta's pace");
+    expect(teamsForecast(open, teams, asOf, units)).toEqual({
+      none: 'No estimate: nothing was finished here in a finished sprint. Open: Alpha 1 item, Beta 1 item, Gamma 1 item.',
+    });
+    expect(teamsForecast(done, teams, asOf, units)).toBeNull();
   });
 
   it('explains an estimate in items by the team that counts, else by the work without points', () => {
@@ -352,7 +401,7 @@ describe('teamsForecast', () => {
     };
     const work = [item(1, closed), item(2), item(3, { points: null }), item(4, { points: 0 })];
     const asOf = '2026-01-29T00:00:00Z';
-    const f = teamsForecast(work, teams, asOf);
+    const f = estimated(teamsForecast(work, teams, asOf));
     expect(f).toMatchObject({ unit: 'pts', remaining: 2, leftOut: 2 });
     expect(teamsForecastText(f!, asOf)).toMatch(/2 items/);
     expect(forecast(work, cols, asOf)).toMatchObject({ unit: 'pts', remaining: 2, leftOut: 2 });

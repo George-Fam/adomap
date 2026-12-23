@@ -104,6 +104,7 @@ function flatten(entries: Entry[], level: number, parent: string | undefined, to
   });
 }
 
+const NO_ESTIMATE = `No estimate (${AVERAGE_METHOD_LABEL})`;
 const NO_HINTS: ReadonlyMap<number, HintState> = new Map();
 
 interface Env {
@@ -408,10 +409,12 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
     (work: WorkItem[], subtree: WorkItem[]): { text: string; why?: string } | null => {
       if (ctx.forecastTeams) {
         const t = teamsForecast(work, ctx.forecastTeams, asOf, units, subtree);
+        if (t && 'none' in t) return { text: NO_ESTIMATE, why: t.none };
         return t && { text: teamsForecastText(t, asOf), why: units && estimateWhy(units, t) };
       }
       const f = forecast(work, model.columns, asOf, units, subtree);
       if (!f) return null;
+      if ('none' in f) return { text: NO_ESTIMATE, why: f.none };
       return {
         text:
           `≈ ${plural(f.sprints, 'sprint')} left ` +

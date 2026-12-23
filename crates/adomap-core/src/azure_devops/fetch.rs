@@ -306,7 +306,7 @@ async fn whole_project_teams<T: Transport>(
     }
     if !missing.is_empty() {
         warnings.push(format!(
-            "The area paths or sprints of {} are unavailable; the forecast counts their cards at the pace of {default}.",
+            "The area paths or sprints of {} are unavailable; the forecast counts cards it cannot match to a team at the pace of {default}.",
             missing.join(", ")
         ));
     }
