@@ -216,21 +216,6 @@ impl AuthContext for SspiContext {
         if status.is_ok() {
             self.ctx = Some(new_ctx);
         }
-        // SAFETY: Because ISC_REQ_ALLOCATE_MEMORY was requested and pvBuffer started as null,
-        // any non-null pvBuffer was allocated by SSPI with cbBuffer valid bytes. We copy those
-        // bytes here and free the buffer once on every exit path below.
-        let token = unsafe {
-            if out_buffer.pvBuffer.is_null() {
-                None
-            } else {
-                let bytes = slice::from_raw_parts(
-                    out_buffer.pvBuffer.cast::<u8>(),
-                    out_buffer.cbBuffer as usize,
-                )
-                .to_vec();
-                Some(bytes)
-            }
-        };
         if status.is_err() {
             if !out_buffer.pvBuffer.is_null() {
                 // SAFETY: pvBuffer is non-null, was allocated by SSPI above, and has not been freed yet.
@@ -251,6 +236,22 @@ impl AuthContext for SspiContext {
                 }
             }
         }
+        // Copy after CompleteAuthToken, which can modify the output token in place.
+        // SAFETY: ISC_REQ_ALLOCATE_MEMORY was requested and pvBuffer started as null, so a
+        // non-null pvBuffer was allocated by SSPI with cbBuffer valid bytes. Earlier error exits
+        // free it and return, so it is still live here, then freed once below and never read again.
+        let token = unsafe {
+            if out_buffer.pvBuffer.is_null() {
+                None
+            } else {
+                let bytes = slice::from_raw_parts(
+                    out_buffer.pvBuffer.cast::<u8>(),
+                    out_buffer.cbBuffer as usize,
+                )
+                .to_vec();
+                Some(bytes)
+            }
+        };
         if !out_buffer.pvBuffer.is_null() {
             // SAFETY: pvBuffer is non-null, was allocated by SSPI above, its bytes were already
             // copied into token, and it has not been freed yet.
