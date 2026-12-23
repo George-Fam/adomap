@@ -15,7 +15,8 @@ import type { ProjectsOptions } from '../projects/projectsDialog';
 import type { ReportRequest } from '../report/reportDialog';
 import { closesOn, openDialog } from '../settings/dialog';
 import type { SettingsOptions } from '../settings/settingsDialog';
-import { createPart, LoadFailed, usePart, type Part } from './part';
+import { LoadFailed } from './loadFailed';
+import { createPart, usePart, type Part } from './part';
 
 const profile = createPart(() => import('../profile/profileView').then((m) => m.ProfileDialog));
 const projects = createPart(() => import('../projects/projectsDialog').then((m) => m.ProjectsDialog));
