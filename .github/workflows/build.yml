@@ -1,6 +1,7 @@
 name: build
 
-# Builds and uploads the packages of one platform. Called by release.yml only, once per matrix leg.
+# Builds and uploads the packages of one platform. Called by release.yml, once per matrix leg,
+# and by macos-smoke.yml for the macOS package.
 #
 # No `permissions` here on purpose: a called workflow gets the caller job's token and may only lower it.
 # release.yml gives `id-token: write` to the Windows legs only; the other legs get `contents: read`.
