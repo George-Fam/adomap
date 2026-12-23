@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
+import { extension } from './scripts/licenses/rustCrates.js';
 import { thirdPartyLicenses } from './scripts/licenses/thirdParty.js';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
@@ -25,7 +26,7 @@ export default defineConfig({
   publicDir: '../public',
   base: './',
   clearScreen: false,
-  plugins: [thirdPartyLicenses('The adomap web extension')],
+  plugins: [thirdPartyLicenses('The adomap web extension', extension)],
   resolve: {
     alias: { 'adomap-wasm-pkg': wasmPkg },
   },
