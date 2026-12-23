@@ -51,6 +51,28 @@ describe('attention list', () => {
     ]);
   });
 
+  it('names when an item is needed on the item waited on, and stays silent without a date', () => {
+    const { rows } = build(
+      [
+        active(1, { target: '2026-02-04' }),
+        active(2, { iteration: 'P\\S1', target: '2026-03-01' }),
+        active(3, { target: '2026-02-04' }),
+        active(4),
+        workItem(5, { item_type: 'Task', parent: 4, target: '2026-01-07' }),
+      ],
+      [
+        [1, 2],
+        [3, 4],
+        [5, 2],
+      ],
+    );
+    const risks = rows.flatMap((r) => r.reasons.filter((x) => x.key === 'risk').map((x) => [r.item.id, x.text]));
+    expect(risks).toEqual([
+      [1, 'Needed by 2026-01-05 for #2, target is 30 days later'],
+      [4, '#5 inside: needed by 2026-01-05 for #2, target is 2 days later'],
+    ]);
+  });
+
   it('orders by open items waiting, then days late, then days without a change', () => {
     const old = '2026-01-01T00:00:00Z';
     const { rows } = build(
