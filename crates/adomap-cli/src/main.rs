@@ -513,7 +513,7 @@ fn login(a: &LoginArgs) -> Result<(), AppError> {
             if settings.connection.auth == AuthKind::Windows && !a.entra {
                 return Err(AppError::new(
                     ErrorCode::InvalidInput,
-                    "The app signs in to this server with Windows: it needs no token.",
+                    "The app signs in to this server without a token.",
                 ));
             }
             let project = match &a.project {

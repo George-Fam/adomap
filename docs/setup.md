@@ -13,7 +13,8 @@ On first launch, adomap opens the **Connect to Azure DevOps** dialog. You can op
 3. Choose **Authentication**:
    - **Personal access token** (Server and Services)
    - **Microsoft Entra ID** (Services only)
-   - **Windows integrated (experimental)** (Server only)
+   - **Windows account** (Server only, Windows)
+   - **Kerberos ticket (experimental)** (Server only, Linux)
 4. Leave **API version** at `7.1`, or enter the version your server supports. adomap probes lower versions (`7.0`, `6.0`, `5.0`) if the server rejects it.
 5. Complete sign-in: paste your token into **Token** and choose **Save**, or choose **Sign in with Microsoft** for Entra ID.
 
@@ -45,17 +46,17 @@ Choose **Microsoft Entra ID** under **Authentication** in **Settings**, then sel
 - If browser sign-in cannot work on your machine, select **Use a code instead** (the device-code fallback, also used by `adomap-cli login --entra`). Some organizations block device-code sign-in.
 - adomap stores the refresh token in the OS keyring only. Choose **Forget token** in **Settings** to sign out.
 
-### Windows integrated sign-in (Server only)
+### Windows account and Kerberos ticket (Server only)
 
-Choose **Windows integrated (experimental)** under **Authentication** in **Settings** to sign in without a token. Requires HTTPS.
+Sign in to Azure DevOps Server without a token under **Authentication** in **Settings**. Requires HTTPS.
 
-- **Windows**: uses SSPI (`Negotiate`, or `NTLM` if the server offers only NTLM) with your Windows session.
-- **Linux**: uses GSSAPI (Kerberos over SPNEGO) with your `kinit` ticket cache.
-- **macOS**: not supported.
+- **Windows**: choose **Windows account**. Uses the signed-in user's Windows account via SSPI (`Negotiate`, or `NTLM` only if the server offers only NTLM).
+- **Linux**: choose **Kerberos ticket (experimental)**. Uses your `kinit` Kerberos ticket via GSSAPI (Kerberos over SPNEGO).
+- **macOS**: not supported. This option is not shown on macOS; if a settings file already holds it, **Settings** marks it as not available so you can pick another option.
 
 #### Kerberos with an alias host name
 
-If your server URL uses a DNS alias (CNAME) or load balancer name whose HTTP service principal name (SPN) is registered only on the real host name, Kerberos sign-in fails because the client requests `HTTP/<alias>`. When you cannot change the server or URL, set **Kerberos SPN** in **Settings** (visible when **Authentication** is **Windows integrated**).
+If your server URL uses a DNS alias (CNAME) or load balancer name whose HTTP service principal name (SPN) is registered only on the real host name, Kerberos sign-in fails because the client requests `HTTP/<alias>`. When you cannot change the server or URL, set **Kerberos SPN** in **Settings** (visible when **Authentication** is **Windows account** on Windows or **Kerberos ticket (experimental)** on Linux).
 
 - **Accepted form**: `HTTP/<host>` or `HTTP/<host>:<port>` (uppercase `HTTP`, ASCII DNS labels, optional port 1 to 65535, no spaces, at most 255 characters). Do not include `@REALM`; the realm comes from `krb5.conf` on Linux and from Active Directory on Windows. Example: `HTTP/tfs01.corp.example.com`.
 - **When set**: Windows excludes NTLM at the security-package level (`!ntlm`), passes the SPN straight through as the SSPI target name, and requires Kerberos with mutual authentication. Linux imports the SPN as a Kerberos principal name without DNS canonicalization and uses the Kerberos mechanism directly instead of SPNEGO so no other mechanism (such as `gss-ntlmssp`) can be chosen. If the server offers only NTLM, sign-in fails instead of falling back to NTLM.
@@ -63,7 +64,7 @@ If your server URL uses a DNS alias (CNAME) or load balancer name whose HTTP ser
   - **Same domain only**: the SPN host must match the server URL host or share the same multi-label parent domain (for example, `tfs.corp.example.com` allows `HTTP/tfs01.corp.example.com`, not `HTTP/corp.example.com` or `HTTP/other.org`). An SPN override cannot be used when the server URL is an IP address. Note that the check does not use the Public Suffix List, so a server directly under a two-label public suffix (such as `example.co.uk`) allows any host under that suffix (`<name>.co.uk`).
   - **Settings only**: configured only in desktop **Settings** (no CLI option or environment variable). `adomap-cli` uses the SPN saved in the app's settings.
   - **Kerberos only**: applied only to Kerberos under `Negotiate`, never to NTLM, PAT, or Entra ID.
-- **Confirmation and server changes**: when you save a new or changed SPN (or change the server URL while using Windows integrated sign-in), **Settings** shows a confirmation step with the server host and service principal. Changing the server URL while using another sign-in method clears any saved SPN. Only use an SPN given to you by your administrator.
+- **Confirmation and server changes**: when you save a new or changed SPN (or change the server URL while using **Windows account** or **Kerberos ticket (experimental)**), **Settings** shows a confirmation step with the server host and service principal. Changing the server URL while using another sign-in method clears any saved SPN. Only use an SPN given to you by your administrator.
 
 Prefer a server-side fix when available: register the alias SPN in Active Directory (`setspn -S HTTP/<alias> <account>`), connect using the canonical host name in the server URL, or (on Linux) configure `dns_canonicalize_hostname` in `krb5.conf`.
 

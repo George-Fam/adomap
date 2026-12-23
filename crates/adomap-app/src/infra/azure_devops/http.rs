@@ -241,7 +241,7 @@ impl<'a> HttpTransport<'a> {
         if windows && roots.collection().scheme() != "https" {
             return Err(AppError::new(
                 ErrorCode::InvalidInput,
-                "Windows sign-in needs HTTPS. Use an https:// server address, or a personal access token.",
+                "Sign-in without a token needs HTTPS. Use an https:// server address, or a personal access token.",
             ));
         }
         // Security: Entra Bearer tokens only go to Azure DevOps Services over HTTPS;
@@ -1314,7 +1314,7 @@ mod tests {
             assert_eq!(err.code, ErrorCode::InvalidInput);
             assert_eq!(
                 err.message,
-                "Windows sign-in needs HTTPS. Use an https:// server address, or a personal access token."
+                "Sign-in without a token needs HTTPS. Use an https:// server address, or a personal access token."
             );
             assert!(stub.legs().is_empty());
             assert!(seen().is_empty());
