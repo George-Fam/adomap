@@ -142,6 +142,10 @@ function linksFor(ctx: ViewContext, id: number): ItemLinks {
   return { links, waits: (links.open.before.get(id) ?? []).map((w) => ({ id: w, inDone: null })) };
 }
 
+function isCardOf(ctx: ViewContext, id: number): boolean {
+  return ctx.model.groups.some((g) => g.cells.some((c) => c.some((w) => w.id === id)));
+}
+
 function fieldsOf({
   ctx,
   item,
@@ -152,6 +156,7 @@ function fieldsOf({
 }: Props & ItemLinks & { planned: ItemsSpan | null }): [string, ReactNode][] {
   const id = item.id;
   const linkOnly = ctx.linkItems.has(id);
+  const isCard = isCardOf(ctx, id);
   const fields: [string, ReactNode][] = [];
   const row = (label: string, value: ReactNode): void => {
     fields.push([label, value]);
@@ -172,9 +177,9 @@ function fieldsOf({
   if (item.parent !== null) {
     const parentId = item.parent;
     const parent = anyItem(ctx, parentId);
-    const isCard = ctx.model.groups.some((g) => g.cells.some((c) => c.some((w) => w.id === parentId)));
+    const parentIsCard = isCardOf(ctx, parentId);
     const label = parent ? `${parent.title} (#${parentId})` : `#${parentId}`;
-    if (isCard)
+    if (parentIsCard)
       row(
         'Parent',
         <Link as="button" className="panel-link" onClick={() => actions.select(parentId)}>
@@ -213,7 +218,8 @@ function fieldsOf({
   if (item.closed) row('Closed', eventDay(item.closed));
 
   const waves = ctx.model.waves;
-  if (waves && !linkOnly) {
+  // A group header is no card: it has no wave and no card-level links, so Wave and Ready are left out.
+  if (waves && isCard) {
     const w = waves.get(id);
     const inCycle = ctx.model.cycles.some((c) => c.includes(id));
     row('Wave', waveLabel({ wave: inCycle ? null : (w ?? null), inCycle }));
@@ -222,7 +228,7 @@ function fieldsOf({
 
   const open = waits.filter((w) => w.inDone === null).length;
   const why = [open > 0 ? `${open} open predecessor(s)` : null, heldText(waits)].filter((w) => w !== null);
-  row('Ready', isReady(id, links) ? 'Yes' : `No: waiting on ${why.join(' and on ')}`);
+  if (isCard || linkOnly) row('Ready', isReady(id, links) ? 'Yes' : `No: waiting on ${why.join(' and on ')}`);
   return fields;
 }
 
