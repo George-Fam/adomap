@@ -48,6 +48,7 @@ export interface WaveLayout {
   width: number;
   height: number;
   unlinked: number;
+  hiddenUnlinked: number;
 }
 
 export function linkedIds(edges: readonly Edge[]): Set<number> {
@@ -62,7 +63,9 @@ export function linkedIds(edges: readonly Edge[]): Set<number> {
 export function layoutWaves(input: WaveInput): WaveLayout {
   const linked = linkedIds(input.edges);
   const all = input.lanes.flatMap((l) => l.cards);
-  const unlinked = all.filter((c) => !linked.has(c.id)).length;
+  const loose = all.filter((c) => !linked.has(c.id));
+  const unlinked = loose.length;
+  const hiddenUnlinked = input.showUnlinked ? 0 : loose.filter((c) => input.visible(c.id)).length;
   const shown = (c: WorkItem): boolean => (input.showUnlinked || linked.has(c.id)) && input.visible(c.id);
 
   let nWaves = 0;
@@ -137,5 +140,5 @@ export function layoutWaves(input: WaveInput): WaveLayout {
     });
   }
 
-  return { columns, lanes, cards, width, height: top, unlinked };
+  return { columns, lanes, cards, width, height: top, unlinked, hiddenUnlinked };
 }

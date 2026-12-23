@@ -53,6 +53,13 @@ describe('layoutWaves', () => {
     expect(l.columns.map((c) => c.count)).toEqual([1, 1, 1]);
   });
 
+  it('counts the matching cards that are hidden only for having no links', () => {
+    const only4 = { lanes, waves, edges, visible: (id: number) => id === 4 };
+    const l = layoutWaves(input({ ...only4, showUnlinked: false }));
+    expect([l.cards.size, l.hiddenUnlinked]).toEqual([0, 1]);
+    expect(layoutWaves(input({ ...only4, showUnlinked: true })).hiddenUnlinked).toBe(0);
+  });
+
   it('splits a tall cell into sub-columns and sizes the lane by the stack', () => {
     const many = Array.from({ length: 10 }, (_, i) => card(100 + i));
     const l = layoutWaves(input({ lanes: [{ key: 1, cards: many }], waves: new Map(many.map((c) => [c.id, 0])) }));
