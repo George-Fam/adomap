@@ -21,9 +21,15 @@ use crate::transport::{fetch_mode, request_headers, Backend, FetchMode, PageOrig
 // Same bound as the desktop transport's whole-request timeout.
 const REQUEST_TIMEOUT_MS: u32 = 60_000;
 
+#[derive(Clone)]
+struct Page {
+    origin: String,
+    opaque: bool,
+}
+
 struct BrowserBackend {
     get_token: Function,
-    page: Option<String>,
+    page: Option<Page>,
 }
 
 fn js_detail(err: &JsValue) -> String {
@@ -65,10 +71,16 @@ fn property(target: &JsValue, key: &str) -> JsValue {
 }
 
 // Fail closed if `location.origin` is missing, except in Node (for tests).
-fn page_origin() -> Result<Option<String>, String> {
+// Azure DevOps Server 25H2 hosts dashboard widgets and their configuration in iframes
+// sandboxed without `allow-same-origin`, so `self.origin` is `"null"` while `location.origin`
+// still holds the page URL's origin for the collection check. The parent cannot forge it;
+// `srcdoc` and `data:` pages yield `"null"`, which is refused; a `blob:` page reports its
+// creator's origin, so only one made by an opaque origin yields `"null"`.
+fn page_origin() -> Result<Option<Page>, String> {
     let global = js_sys::global();
     if let Some(origin) = property(&property(&global, "location"), "origin").as_string() {
-        return Ok(Some(origin));
+        let opaque = property(&global, "origin").as_string().as_deref() == Some("null");
+        return Ok(Some(Page { origin, opaque }));
     }
     let node = property(&property(&property(&global, "process"), "versions"), "node");
     if node.as_string().is_some() {
@@ -80,10 +92,15 @@ fn page_origin() -> Result<Option<String>, String> {
     )))
 }
 
-fn page(origin: &Option<String>) -> PageOrigin<'_> {
-    origin
-        .as_deref()
-        .map_or(PageOrigin::NotABrowser, PageOrigin::Page)
+fn page(page: &Option<Page>) -> PageOrigin<'_> {
+    match page {
+        Some(Page {
+            origin,
+            opaque: true,
+        }) => PageOrigin::Sandboxed(origin),
+        Some(Page { origin, .. }) => PageOrigin::Page(origin),
+        None => PageOrigin::NotABrowser,
+    }
 }
 
 impl Backend for BrowserBackend {

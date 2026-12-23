@@ -55,7 +55,17 @@ fn bearer(token: &Secret) -> Result<Secret, AppError> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageOrigin<'a> {
     Page(&'a str),
+    Sandboxed(&'a str),
     NotABrowser,
+}
+
+impl<'a> PageOrigin<'a> {
+    fn served_from(self) -> Option<&'a str> {
+        match self {
+            PageOrigin::Page(origin) | PageOrigin::Sandboxed(origin) => Some(origin),
+            PageOrigin::NotABrowser => None,
+        }
+    }
 }
 
 const MARKETPLACE_CDN_SUFFIX: &str = ".gallerycdn.vsassets.io";
@@ -81,14 +91,19 @@ pub enum FetchMode {
     Cors,
 }
 
-// Default to `SameOrigin` so the browser itself blocks foreign origins; `Cors` is only for the Services CDN exception.
+// Default to `SameOrigin` so the browser itself blocks foreign origins. Use `Cors` only for
+// the Services CDN exception, or for a sandboxed frame without `allow-same-origin` (opaque
+// origin `"null"`, where `SameOrigin` is always refused) requesting the origin that served it.
 pub fn fetch_mode(page: PageOrigin<'_>, request_origin: &str) -> FetchMode {
-    match page {
-        PageOrigin::Page(origin)
+    match page.served_from() {
+        Some(origin)
             if origin != request_origin
                 && is_marketplace_cdn_origin(origin)
                 && is_services_host(request_origin) =>
         {
+            FetchMode::Cors
+        }
+        Some(origin) if matches!(page, PageOrigin::Sandboxed(_)) && origin == request_origin => {
             FetchMode::Cors
         }
         _ => FetchMode::SameOrigin,
@@ -101,10 +116,10 @@ pub fn fetch_mode(page: PageOrigin<'_>, request_origin: &str) -> FetchMode {
 pub fn check_page_origin(roots: &Roots, page: PageOrigin<'_>) -> Result<(), AppError> {
     let collection = roots.collection();
     let collection_origin = collection.origin().ascii_serialization();
-    match page {
-        PageOrigin::NotABrowser => Ok(()),
-        PageOrigin::Page(origin) if collection_origin == origin => Ok(()),
-        PageOrigin::Page(origin)
+    match page.served_from() {
+        None => Ok(()),
+        Some(origin) if collection_origin == origin => Ok(()),
+        Some(origin)
             if is_marketplace_cdn_origin(origin)
                 && is_services_host(&collection_origin)
                 && collection
@@ -114,12 +129,12 @@ pub fn check_page_origin(roots: &Roots, page: PageOrigin<'_>) -> Result<(), AppE
             Ok(())
         }
         // CDN pages have no Server Public URL to point the user to.
-        PageOrigin::Page(origin) if is_marketplace_cdn_origin(origin) => Err(AppError::new(
+        Some(origin) if is_marketplace_cdn_origin(origin) => Err(AppError::new(
             ErrorCode::Blocked,
             "Blocked: from Azure DevOps Services, only dev.azure.com or <organization>.visualstudio.com can be reached.",
         )),
         // Both values are origins only (never a path, query, or userinfo).
-        PageOrigin::Page(origin) => Err(AppError::new(
+        Some(origin) => Err(AppError::new(
             ErrorCode::Blocked,
             format!(
                 "You opened Azure DevOps at {origin}, but its Public URL is {collection_origin}. Open Azure DevOps at {collection_origin}, or ask an admin to update the Public URL."
@@ -439,15 +454,23 @@ pub(crate) mod tests {
             "null",
             "",
         ] {
-            let err = FetchTransport::new(&target(), &fake, PageOrigin::Page(page))
-                .err()
-                .unwrap();
-            assert_eq!(err.code, ErrorCode::Blocked, "{page}");
-            assert_eq!(
-                err.message,
-                format!("You opened Azure DevOps at {page}, but its Public URL is https://tfs.example.com. Open Azure DevOps at https://tfs.example.com, or ask an admin to update the Public URL."),
-            );
+            for page_origin in [PageOrigin::Page(page), PageOrigin::Sandboxed(page)] {
+                let err = FetchTransport::new(&target(), &fake, page_origin)
+                    .err()
+                    .unwrap();
+                assert_eq!(err.code, ErrorCode::Blocked, "{page_origin:?}");
+                assert_eq!(
+                    err.message,
+                    format!("You opened Azure DevOps at {page}, but its Public URL is https://tfs.example.com. Open Azure DevOps at https://tfs.example.com, or ask an admin to update the Public URL."),
+                );
+            }
         }
+        assert!(FetchTransport::new(
+            &target(),
+            &fake,
+            PageOrigin::Sandboxed("https://tfs.example.com")
+        )
+        .is_ok());
         let mut s = target();
         s.connection.server_url = "https://tfs.example.com:8443/tfs".into();
         let err = FetchTransport::new(&s, &fake, PAGE).err().unwrap();
@@ -579,9 +602,22 @@ pub(crate) mod tests {
         assert_eq!(*fake.tokens.lock().unwrap(), 0);
     }
 
+    const SANDBOXED: PageOrigin = PageOrigin::Sandboxed("https://tfs.example.com");
+
     #[test]
-    fn fetch_mode_is_cors_only_from_the_cdn_to_services() {
+    fn fetch_mode_is_cors_only_from_the_cdn_to_services_or_a_sandboxed_page_to_its_own_origin() {
         assert_eq!(fetch_mode(CDN, "https://dev.azure.com"), FetchMode::Cors);
+        assert_eq!(
+            fetch_mode(SANDBOXED, "https://tfs.example.com"),
+            FetchMode::Cors
+        );
+        assert_eq!(
+            fetch_mode(
+                PageOrigin::Sandboxed("https://examplepub.gallerycdn.vsassets.io"),
+                "https://dev.azure.com"
+            ),
+            FetchMode::Cors
+        );
         assert_eq!(
             fetch_mode(CDN, "https://example-org.visualstudio.com"),
             FetchMode::Cors
@@ -595,6 +631,13 @@ pub(crate) mod tests {
                 "https://dev.azure.com",
             ),
             (PageOrigin::NotABrowser, "https://dev.azure.com"),
+            (SANDBOXED, "https://other.example.com"),
+            (SANDBOXED, "http://tfs.example.com"),
+            (SANDBOXED, "https://tfs.example.com:8443"),
+            (
+                PageOrigin::Sandboxed("https://dev.azure.com"),
+                "https://example-org.visualstudio.com",
+            ),
         ] {
             assert_eq!(
                 fetch_mode(page, origin),
