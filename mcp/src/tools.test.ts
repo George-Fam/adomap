@@ -115,3 +115,34 @@ describe('tools on a synthetic snapshot', () => {
     expect(open.csv).not.toContain('Closed');
   });
 });
+
+it('a task outside the levels holds a card back, is named, opens by id, and changes no number', async () => {
+  const items = doc.snapshot.items.map((it) => (it.id === 3 ? { ...it, state_category: 'completed' as const } : it));
+  const task = workItem(31, { parent: 3, item_type: 'Task', title: 'Wire it', points: 50, state: 'Blocked' });
+  const plain = { ...doc, snapshot: { ...doc.snapshot, items, dependencies: [] } };
+  const linked = {
+    ...plain,
+    snapshot: { ...plain.snapshot, items: [...items, task], dependencies: [{ predecessor: 31, successor: 4 }] },
+  };
+  const call = async (d: SnapshotDoc, name: string, args = {}) => {
+    const tool = TOOLS.find((t) => t.name === name);
+    if (!tool) throw new Error(name);
+    return (await runTool(tool, d, args)) as Record<string, unknown>;
+  };
+  const named = { id: 31, title: 'Wire it', type: 'Task', state: 'Blocked' };
+  expect(await call(linked, 'get_item', { id: 4 })).toMatchObject({
+    ready: false,
+    waiting_on: [{ ...named, in_done_card: { id: 3 } }],
+  });
+  expect(await call(linked, 'get_item', { id: 31 })).toMatchObject({
+    ...named,
+    card: { id: 3 },
+    successors: [{ id: 4 }],
+  });
+  for (const name of ['get_rollup', 'get_attention', 'search_items'])
+    expect(
+      await call(linked, name, name === 'get_attention' ? { rules: ['stale', 'noEstimate', 'mismatch'] } : {}),
+    ).toEqual(await call(plain, name, name === 'get_attention' ? { rules: ['stale', 'noEstimate', 'mismatch'] } : {}));
+  const summary = await call(linked, 'get_project_summary');
+  expect(summary).toMatchObject({ items: 4, blocked: 0, cards: { count: 3, points: 3 } });
+});

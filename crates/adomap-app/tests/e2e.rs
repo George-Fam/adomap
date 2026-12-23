@@ -569,7 +569,7 @@ async fn lane_teams_come_in_one_fetch() {
             .filter(|r| r.method == "POST" && r.path_and_query.contains(end))
             .count()
     };
-    assert_eq!(posts("/wiql"), 2);
+    assert_eq!(posts("/wiql"), 3);
     assert!(posts("/workitemsbatch") >= 2, "the union, then the parents");
 
     let all = fetch(Target {

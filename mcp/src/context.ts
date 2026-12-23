@@ -1,5 +1,6 @@
 // Keep in sync with rebuild() in src/views/workspace/index.ts.
 import type { WorkItem } from '../../src/api/generated/WorkItem';
+import { anyItem, splitItems } from '../../src/domain/linkItems';
 import { buildMap, type MapColumn, type MapModel, type MapOptions } from '../../src/domain/mapModel';
 import {
   asOfDate,
@@ -18,6 +19,7 @@ export interface Context {
   doc: SnapshotDoc;
   model: MapModel;
   byId: Map<number, WorkItem>;
+  linkItems: Map<number, WorkItem>;
   links: Links;
   waits: Map<number, Wait[]>;
   rows: CardRow[];
@@ -30,21 +32,23 @@ export interface Context {
 export function buildContext(doc: SnapshotDoc, options: MapOptions = {}): Context {
   const { snapshot, profile } = doc;
   const model = buildMap(snapshot, profile, options);
-  const byId = new Map(snapshot.items.map((it) => [it.id, it]));
+  const { counted, linkItems } = splitItems(snapshot.items, profile);
+  const byId = new Map(counted.map((it) => [it.id, it]));
   const l = links(model);
   const rows = cardRows(model);
   const cards = rows.map((r) => r.item);
   return {
-    doc,
+    doc: { ...doc, snapshot: { ...snapshot, items: counted } },
     model,
     byId,
+    linkItems,
     links: l,
     waits: waitsOn(model),
     rows,
     cardIds: new Set(cards.map((c) => c.id)),
     ready: new Set(cards.filter((c) => isReady(c.id, l)).map((c) => c.id)),
-    kids: childrenIndex(snapshot.items),
-    asOf: asOfDate(snapshot.items, doc.fetched_at),
+    kids: childrenIndex(counted),
+    asOf: asOfDate(counted, doc.fetched_at),
   };
 }
 
@@ -60,7 +64,7 @@ export function brief(it: WorkItem): Brief {
 }
 
 export function ref(ctx: Context, id: number): Brief | { id: number } {
-  const it = ctx.byId.get(id);
+  const it = anyItem(ctx, id);
   return it ? brief(it) : { id };
 }
 
@@ -77,11 +81,11 @@ export function columnName(columns: readonly MapColumn[], i: number | null): str
 
 export function cardOf(ctx: Context, id: number): number | null {
   const seen = new Set<number>();
-  let cur = ctx.byId.get(id);
+  let cur = anyItem(ctx, id);
   while (cur && !seen.has(cur.id)) {
     if (ctx.cardIds.has(cur.id)) return cur.id;
     seen.add(cur.id);
-    cur = cur.parent === null ? undefined : ctx.byId.get(cur.parent);
+    cur = cur.parent === null ? undefined : anyItem(ctx, cur.parent);
   }
   return null;
 }
@@ -90,9 +94,9 @@ export function cardOf(ctx: Context, id: number): number | null {
 export function lineage(ctx: Context, id: number): WorkItem[] {
   const out: WorkItem[] = [];
   const seen = new Set<number>([id]);
-  let parent = ctx.byId.get(id)?.parent ?? null;
+  let parent = anyItem(ctx, id)?.parent ?? null;
   while (parent !== null && !seen.has(parent)) {
-    const it = ctx.byId.get(parent);
+    const it = anyItem(ctx, parent);
     if (!it) break;
     out.push(it);
     seen.add(it.id);

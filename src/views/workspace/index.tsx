@@ -32,6 +32,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { Settings } from '../../api/generated/Settings';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { anyItem } from '../../domain/linkItems';
 import { highestLevelWithCards, visibleLevels, type MapModel } from '../../domain/mapModel';
 import { pointedWork } from '../../domain/pace/points';
 import { activeProject } from '../../domain/settings';
@@ -209,18 +210,20 @@ export function Workspace({
       );
       return { ...c, asOf: asOf ?? c.asOf, projectName };
     };
-    const snapshot = primaryOnly(all, wholeProject);
+    const snapshot = primaryOnly(all, profile, wholeProject);
     const ctx = contextOf(snapshot);
     const cards = cardRows(ctx.model).map((r) => r.item);
     // With team lanes, include all fetched teams for Roadmap, Blockers and the detail panel.
-    const fullCtx: ViewContext = hasLanes(all, wholeProject)
-      ? { ...contextOf(all, ctx.asOf), lanes: { snapshot: all, wholeProject } }
-      : ctx;
+    const withLanes = (c: ViewContext): ViewContext => ({
+      ...c,
+      lanes: { snapshot: { ...all, items: [...c.byId.values()] }, wholeProject },
+    });
+    const fullCtx = hasLanes(all, wholeProject) ? withLanes(contextOf(all, ctx.asOf)) : ctx;
     return {
       ctx,
       fullCtx,
       prios: profile.fields.priority ? priorities(cards) : [],
-      totals: totalsOf(cards, ctx.model, snapshot.items, profile),
+      totals: totalsOf(cards, ctx.model, ctx.byId.values(), profile),
     };
   }, [input, levels, projectName, wholeProject]);
 
@@ -237,9 +240,10 @@ export function Workspace({
   }, [memory, keptCard]);
 
   if (filters.priority !== null && !built.prios.includes(filters.priority)) setFilters({ ...filters, priority: null });
-  if (selected !== null && !built.fullCtx.byId.has(selected)) setSelected(null);
+  const known = selected !== null && anyItem(built.fullCtx, selected) !== undefined;
+  if (selected !== null && !known) setSelected(null);
   const f = filters;
-  const sel = selected !== null && built.fullCtx.byId.has(selected) ? selected : null;
+  const sel = known ? selected : null;
 
   const visible = useMemo((): ((id: number) => boolean) => {
     const c = view === 'roadmap' || view === 'blockers' ? built.fullCtx : built.ctx;

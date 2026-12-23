@@ -15,7 +15,19 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import '../../styles/panel.css';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { ItemsSpan } from '../../domain/cardSpan';
-import { chain, heldText, isBlocked, isDone, isLate, isReady, waitsOn, type Wait } from '../../domain/workspace';
+import { anyItem } from '../../domain/linkItems';
+import {
+  chain,
+  heldText,
+  isBlocked,
+  isDone,
+  isLate,
+  isReady,
+  itemLinks,
+  waitsOn,
+  type Links,
+  type Wait,
+} from '../../domain/workspace';
 import type { ViewActions, ViewContext } from '../contract';
 import { hexColor } from '../shared/helpers';
 import { eventDay, isoDay, waveLabel } from '../shared/format';
@@ -59,7 +71,7 @@ function LinkList({
       ) : (
         <ul>
           {ids.map((other) => {
-            const it = ctx.byId.get(other);
+            const it = anyItem(ctx, other);
             return (
               <li key={other}>
                 {it && isDone(it) && <CheckmarkRegular className="panel-done" aria-label="Done" />}
@@ -119,8 +131,27 @@ function ForecastSection({ item, ctx, actions }: Props) {
   );
 }
 
-function fieldsOf({ ctx, item, actions, planned }: Props & { planned: ItemsSpan | null }): [string, ReactNode][] {
+interface ItemLinks {
+  links: Links;
+  waits: Wait[];
+}
+
+function linksFor(ctx: ViewContext, id: number): ItemLinks {
+  if (!ctx.linkItems.has(id)) return { links: ctx.links, waits: waitsOn(ctx.model).get(id) ?? [] };
+  const links = itemLinks(ctx.model);
+  return { links, waits: (links.open.before.get(id) ?? []).map((w) => ({ id: w, inDone: null })) };
+}
+
+function fieldsOf({
+  ctx,
+  item,
+  actions,
+  planned,
+  links,
+  waits,
+}: Props & ItemLinks & { planned: ItemsSpan | null }): [string, ReactNode][] {
   const id = item.id;
+  const linkOnly = ctx.linkItems.has(id);
   const fields: [string, ReactNode][] = [];
   const row = (label: string, value: ReactNode): void => {
     fields.push([label, value]);
@@ -140,7 +171,7 @@ function fieldsOf({ ctx, item, actions, planned }: Props & { planned: ItemsSpan 
 
   if (item.parent !== null) {
     const parentId = item.parent;
-    const parent = ctx.byId.get(parentId);
+    const parent = anyItem(ctx, parentId);
     const isCard = ctx.model.groups.some((g) => g.cells.some((c) => c.some((w) => w.id === parentId)));
     const label = parent ? `${parent.title} (#${parentId})` : `#${parentId}`;
     if (isCard)
@@ -163,7 +194,8 @@ function fieldsOf({ ctx, item, actions, planned }: Props & { planned: ItemsSpan 
       planned.first === planned.last ? planned.first.name : `${planned.first.name} to ${planned.last.name}`,
     );
   row('Assignee', item.assignee ?? 'Unassigned');
-  if (ctx.profile.fields.points) row('Points', item.points !== null ? String(item.points) : 'Not estimated');
+  if (ctx.profile.fields.points && !linkOnly)
+    row('Points', item.points !== null ? String(item.points) : 'Not estimated');
   if (ctx.profile.fields.priority) row('Priority', item.priority !== null ? String(item.priority) : 'None');
 
   if (item.blocked_reason) row('Blocked', item.blocked_reason);
@@ -181,24 +213,24 @@ function fieldsOf({ ctx, item, actions, planned }: Props & { planned: ItemsSpan 
   if (item.closed) row('Closed', eventDay(item.closed));
 
   const waves = ctx.model.waves;
-  if (waves) {
+  if (waves && !linkOnly) {
     const w = waves.get(id);
     const inCycle = ctx.model.cycles.some((c) => c.includes(id));
     row('Wave', waveLabel({ wave: inCycle ? null : (w ?? null), inCycle }));
   }
   if (item.tags.length > 0) row('Tags', item.tags.join(', '));
 
-  const waits = waitsOn(ctx.model).get(id) ?? [];
   const open = waits.filter((w) => w.inDone === null).length;
   const why = [open > 0 ? `${open} open predecessor(s)` : null, heldText(waits)].filter((w) => w !== null);
-  row('Ready', isReady(id, ctx.links) ? 'Yes' : `No: waiting on ${why.join(' and on ')}`);
+  row('Ready', isReady(id, links) ? 'Yes' : `No: waiting on ${why.join(' and on ')}`);
   return fields;
 }
 
 function PanelBody({ ctx, item, actions, planned }: Props & { planned: ItemsSpan | null }) {
   const id = item.id;
-  const fields = fieldsOf({ ctx, item, actions, planned });
-  const c = chain(id, ctx.links);
+  const { links, waits } = useMemo(() => linksFor(ctx, id), [ctx, id]);
+  const fields = fieldsOf({ ctx, item, actions, planned, links, waits });
+  const c = chain(id, links);
   return (
     <>
       <dl className="panel-fields">
@@ -209,16 +241,16 @@ function PanelBody({ ctx, item, actions, planned }: Props & { planned: ItemsSpan
       </Button>
       <LinkList
         title="Waits on"
-        ids={ctx.links.before.get(id) ?? []}
-        openIds={ctx.links.open.before.get(id)}
-        waits={waitsOn(ctx.model).get(id)}
+        ids={links.before.get(id) ?? []}
+        openIds={links.open.before.get(id)}
+        waits={waits}
         ctx={ctx}
         actions={actions}
       />
       <LinkList
         title="Blocks"
-        ids={ctx.links.after.get(id) ?? []}
-        openIds={ctx.links.open.after.get(id)}
+        ids={links.after.get(id) ?? []}
+        openIds={links.open.after.get(id)}
         ctx={ctx}
         actions={actions}
       />
@@ -231,7 +263,7 @@ function PanelBody({ ctx, item, actions, planned }: Props & { planned: ItemsSpan
 }
 
 export function DetailPanel({ ctx, id, actions }: { ctx: ViewContext; id: number | null; actions: ViewActions }) {
-  const item = id === null ? undefined : ctx.byId.get(id);
+  const item = id === null ? undefined : anyItem(ctx, id);
   const open = item !== undefined;
   // The last item stays drawn while the drawer slides out.
   const [last, setLast] = useState<{ item: WorkItem; ctx: ViewContext } | null>(null);

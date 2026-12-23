@@ -65,6 +65,17 @@ Open **Lanes** next to **Scope** in the header to pick up to 5 extra teams (6 te
 
 ![Roadmap view with stacked team lanes on a shared date axis](images/roadmap-lanes.png)
 
+### Links to hidden items
+
+adomap also tracks dependency links that end on items it does not show, such as types hidden in the profile or not on any level (most often tasks, since the built-in presets hide Task). On refresh, it runs one link query for the project's open dependency links, using only link types listed as dependencies in the profile. Only links involving those hidden items lead to more loading.
+
+- **How they affect cards**: a card waiting on an open task inside another card is no longer shown as ready, and two linked tasks in two cards link those two cards. As before, a link stops blocking once either linked item is done.
+- **Where this applies**: **Waves**, **Map**, **Roadmap**, **Table**, **Blockers**, critical path, the side panel, **Ready only**, planning conflicts, and the **Held up** widget, across the desktop app, the web extension, and `adomap-mcp`.
+- **No extra cards or counts**: these items never become cards or rows and never change a count, points, a percentage, or a chart. They are named only where adomap says what a card waits on (for example, `#12, still open in finished #8`), and selecting the ID there opens the item in the side panel.
+- **Parent must be in scope**: the item counts through its card, so its parent must be loaded. If the parent is outside the selected team, area path, WIQL filter, or project, or the item has no parent, the link does not hold the card back, the same as a link to a card outside the selection.
+- **Query limit and fallback**: if the server refuses the query or it matches more than 20,000 links, a warning appears, everything else still loads, and a card waiting only on such an item can show as ready.
+- **Sprint burndown**: the burndown is the only chart that judges links from history. Its split into ready, in progress, and "blocked or waiting", and its daily list of cards that became blocked or waiting, do not count links to items whose type is hidden in the profile. A story waiting only on such a task is therefore not in the burndown's "blocked or waiting" part, for past days or for today, while the other views show it as waiting. The burndown's totals and line are not affected.
+
 ## Act: Attention and Blockers
 
 These views answer: what needs action this week, and what is stuck?

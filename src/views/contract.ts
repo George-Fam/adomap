@@ -14,6 +14,7 @@ export interface ViewContext {
   model: MapModel;
   profile: Profile;
   byId: Map<number, WorkItem>;
+  linkItems: Map<number, WorkItem>;
   links: Links;
   ready: Set<number>;
   asOf: string;

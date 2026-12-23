@@ -1,6 +1,8 @@
+import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
 import type { TeamLane } from '../api/generated/TeamLane';
 import type { WorkItem } from '../api/generated/WorkItem';
+import { isLinkOnly } from './linkItems';
 import { ancestors } from './mapModel';
 
 // Primary team plus five lane teams; must stay in sync with MAX_LANE_TEAMS in adomap-core.
@@ -24,7 +26,7 @@ export function hasLanes(snapshot: Snapshot, wholeProject: boolean): boolean {
   return wholeProject ? n >= 1 : n >= 2;
 }
 
-export function primaryOnly(snapshot: Snapshot, wholeProject: boolean): Snapshot {
+export function primaryOnly(snapshot: Snapshot, profile: Profile, wholeProject: boolean): Snapshot {
   const main = primaryTeam(snapshot, wholeProject);
   if (main === null || !hasLanes(snapshot, wholeProject)) return snapshot;
   const byId = new Map(snapshot.items.map((it) => [it.id, it]));
@@ -36,6 +38,12 @@ export function primaryOnly(snapshot: Snapshot, wholeProject: boolean): Snapshot
       if (keep.has(a.id)) break;
       keep.add(a.id);
     }
+  }
+  const linkOnly = isLinkOnly(profile);
+  for (const it of snapshot.items) {
+    if (!linkOnly(it)) continue;
+    const above = [...ancestors(it, byId)].find((a) => !linkOnly(a));
+    if (above && keep.has(above.id)) keep.add(it.id);
   }
   const items = snapshot.items.filter((it) => keep.has(it.id));
   const dependencies = snapshot.dependencies.filter((d) => keep.has(d.predecessor) && keep.has(d.successor));

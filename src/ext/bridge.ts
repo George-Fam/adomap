@@ -6,7 +6,7 @@ import type { Snapshot } from '../api/generated/Snapshot';
 import { redact } from './safety';
 
 export type GetToken = () => Promise<string>;
-export type SnapshotParts = 'all' | 'burndown' | 'cards';
+export type SnapshotParts = 'all' | 'burndown' | 'cards' | 'linked_cards';
 
 // Bridge rejects with JSON AppError; asks for the token via get_token per request and never retains it.
 export interface WasmBridge {

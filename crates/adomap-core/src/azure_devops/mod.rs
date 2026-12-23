@@ -3,6 +3,7 @@ pub mod extension_data;
 mod feed;
 pub mod fetch;
 pub mod history;
+mod linked;
 pub mod request;
 mod shared_read;
 pub mod throttle;

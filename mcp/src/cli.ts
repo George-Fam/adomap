@@ -10,7 +10,7 @@ import type { ProjectOverlay } from '../../src/api/generated/ProjectOverlay';
 import type { Snapshot } from '../../src/api/generated/Snapshot';
 import { primaryOnly } from '../../src/domain/teams';
 
-export const SNAPSHOT_FORMATS: readonly number[] = [1, 2];
+export const SNAPSHOT_FORMATS: readonly number[] = [1, 2, 3];
 
 export class ToolError extends Error {
   signIn?: number;
@@ -123,7 +123,7 @@ function checkFormat(d: { format?: unknown; app_version?: unknown }, what: strin
   const app = typeof d.app_version === 'string' && /^\d+\.\d+\.\d+$/.test(d.app_version) ? d.app_version : null;
   throw new ToolError(
     `adomap-cli returned ${what} format ${JSON.stringify(d.format)}${app ? ` (adomap ${app})` : ''}; ` +
-      `this adomap-mcp reads formats ${SNAPSHOT_FORMATS.join(' and ')} only. Use the adomap-mcp version that matches the installed ` +
+      `this adomap-mcp reads formats ${SNAPSHOT_FORMATS.join(', ')} only. Use the adomap-mcp version that matches the installed ` +
       `adomap app${app ? `: npx -y adomap-mcp@${app}` : ''}.`,
   );
 }
@@ -145,7 +145,7 @@ export function checkDoc(doc: unknown): SnapshotDoc {
     throw new ToolError(`adomap-cli returned format ${String(d.format)} without a profile or snapshot.`);
   }
   const full = d as SnapshotDoc;
-  return { ...full, snapshot: primaryOnly(full.snapshot, (full.project?.team ?? '').trim() === '') };
+  return { ...full, snapshot: primaryOnly(full.snapshot, full.profile, (full.project?.team ?? '').trim() === '') };
 }
 
 export interface SnapshotRequest {

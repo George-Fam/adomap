@@ -11,7 +11,10 @@ use adomap_app::domain::work_item::Snapshot;
 // fields; readers refuse unknown versions. Shared by snapshot and history.
 /// Format 2 includes lane teams' items in `snapshot.items` (attributed via `WorkItem::teams`),
 /// with `snapshot.teams` listing the primary team first.
-pub const FORMAT: u32 = 2;
+/// Format 3 also includes link-only items in `snapshot.items` (types hidden in the profile, or
+/// on no level and not a dependency type). Readers must leave them out of counts; bumping the
+/// format ensures an older `adomap-mcp` refuses the output instead of counting them.
+pub const FORMAT: u32 = 3;
 
 #[derive(Debug, Serialize)]
 pub struct SnapshotOutput<'a> {
@@ -90,7 +93,7 @@ mod tests {
                 "snapshot"
             ]
         );
-        assert_eq!(v["format"], 2);
+        assert_eq!(v["format"], 3);
         assert_eq!(v["project"]["lane_teams"], serde_json::json!([]));
         assert_eq!(v["project"]["id"], "local-demo");
         assert_eq!(v["profile_source"], "pinned");

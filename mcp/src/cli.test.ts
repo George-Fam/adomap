@@ -47,9 +47,9 @@ describe('parseResult', () => {
   });
 
   it('refuses a snapshot format it does not know', () => {
-    const stdout = JSON.stringify({ format: 3, app_version: '9.0.0' });
+    const stdout = JSON.stringify({ format: 4, app_version: '9.0.0' });
     expect(() => parseResult({ exitCode: 0, stdout, stderr: '' }, false)).toThrow(
-      /format 3 \(adomap 9\.0\.0\); this adomap-mcp reads formats 1 and 2 only/,
+      /format 4 \(adomap 9\.0\.0\); this adomap-mcp reads formats 1, 2, 3 only/,
     );
   });
 
