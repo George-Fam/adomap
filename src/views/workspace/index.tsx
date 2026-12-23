@@ -210,7 +210,7 @@ export function Workspace({
     const snapshot = primaryOnly(all, profile, wholeProject);
     const ctx = contextOf(snapshot);
     const cards = cardRows(ctx.model).map((r) => r.item);
-    // With team lanes, include all fetched teams for Roadmap, Blockers and the detail panel.
+    // With team lanes, Roadmap and the detail panel need all loaded teams; Attention lists the main team.
     const withLanes = (c: ViewContext): ViewContext => ({
       ...c,
       lanes: { snapshot: { ...all, items: [...c.byId.values()] }, wholeProject },
@@ -233,7 +233,7 @@ export function Workspace({
   const sel = known ? selected : null;
 
   const visible = useMemo((): ((id: number) => boolean) => {
-    const c = view === 'roadmap' || view === 'blockers' ? built.fullCtx : built.ctx;
+    const c = view === 'roadmap' ? built.fullCtx : built.ctx;
     return (id) => {
       const it = c.byId.get(id);
       return it ? matchesFilters(it, f, c.ready.has(id)) : false;

@@ -90,6 +90,15 @@ describe('project memory', () => {
     expect(again.recall('never seen')).toEqual({});
   });
 
+  it('opens Held up once for a saved Blockers view, then remembers Attention', () => {
+    const s = fakeStorage();
+    createProjectMemory(s).remember('a', { view: 'blockers' });
+    const m = createProjectMemory(s);
+    expect(m.recall('a')).toEqual({ view: 'blockers' });
+    m.settleView('a');
+    expect(createProjectMemory(s).recall('a')).toEqual({ view: 'attention' });
+  });
+
   it('shows no hint for a new user', () => {
     const m = createProjectMemory(fakeStorage());
     expect(m.takeUpgradeHint()).toBe(false);

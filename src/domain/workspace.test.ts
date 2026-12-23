@@ -68,6 +68,10 @@ describe('saved views', () => {
     expect(openedView(savedView('map'))).toEqual({ view: 'roadmap' });
   });
 
+  it('opens Attention with the Held up filter for a saved Blockers view', () => {
+    expect(openedView(savedView('blockers'))).toEqual({ view: 'attention', filter: 'heldUp' });
+  });
+
   it('opens a current view as saved, and Overview for none or an unknown one', () => {
     expect(openedView(savedView('waves'))).toEqual({ view: 'waves' });
     expect(openedView(savedView(undefined))).toEqual({ view: 'overview' });

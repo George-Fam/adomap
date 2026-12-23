@@ -61,7 +61,7 @@ describe('countsIn', () => {
     expect([left(1), left(2), left(3)]).toEqual([0, 8, 2]);
   });
 
-  it('counts a flagged item as blocked when the profile names a flag field, as Blockers does', () => {
+  it('counts a flagged item as blocked when the profile names a flag field, as Held up does', () => {
     const at = new Date(Date.parse(snap.instant));
     const plan = { bounds: [at, new Date(at.getTime() + 86_400_000)], nowMs: at.getTime(), nowInstant: snap.instant };
     const days = { working: [true], only: false };

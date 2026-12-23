@@ -847,7 +847,8 @@ pub(crate) fn hidden_type(profile: &Profile, overlay: &ProjectOverlay, t: &str) 
 
 fn visible_types<'a>(profile: &'a Profile, overlay: &ProjectOverlay) -> Vec<&'a str> {
     let mut types: Vec<&str> = Vec::new();
-    // Dependency types may sit outside every level; the Blockers view still needs them.
+    // Dependency types may sit outside every level; Held up in Attention,
+    // the Held up widget and get_blockers still list them.
     let level_types = profile.levels.iter().flat_map(|l| l.types.iter());
     for t in level_types.chain(profile.dependency_types.iter()) {
         if !hidden_type(profile, overlay, t) && !types.contains(&t.as_str()) {
