@@ -200,11 +200,12 @@ export const SNAPSHOT: Snapshot = {
 };
 
 export function fakeBridge() {
-  const seen: { settings: string[]; profiles: string[]; tokens: string[]; validated: string[] } = {
+  const seen: { settings: string[]; profiles: string[]; tokens: string[]; validated: string[]; parts: string[] } = {
     settings: [],
     profiles: [],
     tokens: [],
     validated: [],
+    parts: [],
   };
   const bridge: WasmBridge = {
     list_presets: () => JSON.stringify([profile('Agile (preset)')]),
@@ -229,7 +230,8 @@ export function fakeBridge() {
       seen.tokens.push(await get_token());
       return JSON.stringify({ profile: profile('Detected'), notes: [] });
     },
-    async fetch_snapshot(settings_json: string, profile_json: string, get_token: GetToken) {
+    async fetch_snapshot(settings_json: string, profile_json: string, parts: string, get_token: GetToken) {
+      seen.parts.push(parts);
       seen.settings.push(settings_json);
       seen.profiles.push(profile_json);
       seen.tokens.push(await get_token());
