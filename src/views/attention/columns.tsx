@@ -1,11 +1,13 @@
+import { ProgressBar } from '@fluentui/react-components';
 import type { ReactNode } from 'react';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { daysSince, descendantsIn, isDone } from '../../domain/workspace';
 import { eventDay, isoDay, plural } from '../shared/format';
 import { days, late, none } from './cells';
 import type { Column } from './grid';
+import { percent, progress, type Progress } from './model';
 import type { Attention, ReasonKey, Row } from './rank';
-import { HEADS, NO_POINTS, TARGET_DATE, under, WHY } from './text';
+import { HEADS, NEARLY, NO_POINTS, TARGET_DATE, under, WHY } from './text';
 
 type Facts = Pick<Attention, 'kids' | 'sprints'> & { byId: ReadonlyMap<number, WorkItem>; asOf: string };
 
@@ -24,7 +26,36 @@ export const REASONS: Column<Row> = {
   ),
 };
 
-// The shares of one filter add up to 9, like REASONS: the first four columns then keep their place.
+function Done({ progress: p }: { progress: Progress | null }) {
+  const n = p ? percent(p) : 0;
+  return (
+    <span className="att-done">
+      <b>{`${n}%`}</b>
+      <ProgressBar value={n / 100} color="success" thickness="large" aria-hidden />
+    </span>
+  );
+}
+
+const LEFT = 3;
+
+function Left({ items }: { items: readonly WorkItem[] }) {
+  if (items.length === 0) return none(NEARLY.nothingLeft);
+  // Show a 4th item directly instead of replacing it with "and 1 more".
+  const shown = items.length > LEFT + 1 ? items.slice(0, LEFT) : items;
+  return (
+    <span>
+      {shown.map((it) => (
+        <span key={it.id} className="att-left">
+          {`#${it.id} ${it.title}`}
+          <span className="att-type">{`${it.state}, ${it.points === null ? NO_POINTS.toLowerCase() : `${it.points} pt`}`}</span>
+        </span>
+      ))}
+      {items.length > shown.length && <span className="att-type">{NEARLY.more(items.length - shown.length)}</span>}
+    </span>
+  );
+}
+
+// Each filter's column shares must sum to 9 (matching REASONS) so the first four columns stay aligned across filters.
 export function ownColumns(key: ReasonKey, facts: Facts): Column<Row>[] {
   const { kids, sprints, byId, asOf } = facts;
   const col = (id: keyof typeof HEADS, share: number, cell: (r: Row) => ReactNode): Column<Row> => ({
@@ -91,6 +122,13 @@ export function ownColumns(key: ReasonKey, facts: Facts): Column<Row>[] {
     case 'notStarted':
     case 'noOwner':
       return [sprint(2.4), priority(1.6), pointsLeft(2), parent(3)];
+    case 'nearlyDone':
+      return [
+        col('done', 1.5, (r) => <Done progress={progress(r.item, kids)} />),
+        col('whatIsLeft', 3.5, (r) => <Left items={progress(r.item, kids)?.left ?? []} />),
+        col('unchanged', 1.5, (r) => days(daysSince(r.item.changed, asOf))),
+        assignee(2.5),
+      ];
     case 'next':
       return [priority(1.8), pointsLeft(2.2), assignee(2.8), parent(2.2)];
     default:

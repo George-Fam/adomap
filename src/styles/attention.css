@@ -106,6 +106,18 @@
 .att-body .att-quiet {
   max-width: 50rem;
 }
+.att-done {
+  display: grid;
+  gap: 0.25rem;
+  width: 100%;
+  max-width: 6rem;
+}
+.att-left {
+  display: block;
+}
+.att-left + .att-left {
+  margin-top: 0.25rem;
+}
 .att-body .att-more {
   margin: 0.5rem 0;
 }

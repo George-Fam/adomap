@@ -110,6 +110,7 @@ const RULE_KEYS = [
   'late',
   'blockedNoReason',
   'next',
+  'nearlyDone',
 ] as const satisfies readonly RuleKey[];
 
 export const getAttention = defineTool({
