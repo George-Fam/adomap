@@ -91,6 +91,7 @@
 }
 .att-reason.is-blocked,
 .att-reason.is-late,
+.att-reason.is-risk,
 .att-late {
   color: var(--behind);
   font-weight: 600;
