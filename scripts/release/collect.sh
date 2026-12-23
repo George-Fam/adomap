@@ -27,6 +27,19 @@ holds_cli() {
   fi
 }
 
+# Tauri adds a ready-made plugin to the deb and the rpm. The licence texts packed beside it are for one version of it.
+gst_plugin() {
+  local so=usr/lib/adomap/gstreamer-1.0/libgsttauriasset.so tmp
+  tmp=$(mktemp -d)
+  dpkg-deb -x "release-assets/$1" "$tmp"
+  if [[ -f "$tmp/$so" ]]; then
+    node scripts/licenses/gstPlugin.js "$arch" "$tmp/$so"
+  else
+    echo "::warning::$1 does not hold $so any more. Its licence texts can go: see scripts/licenses/gstPlugin.js."
+  fi
+  rm -rf "$tmp"
+}
+
 case "$os" in
   windows)
     one "$bundle/nsis/*-setup.exe" "adomap-windows-$arch-setup.exe"
@@ -38,6 +51,7 @@ case "$os" in
     holds_cli "adomap-linux-$arch.deb" usr/bin/adomap-cli \
       "$(dpkg-deb --fsys-tarfile "release-assets/adomap-linux-$arch.deb" | tar -t | sed 's|^\./||')"
     holds_cli "adomap-linux-$arch.rpm" /usr/bin/adomap-cli "$(rpm -qlp "release-assets/adomap-linux-$arch.rpm")"
+    gst_plugin "adomap-linux-$arch.deb"
     ;;
   macos)
     one "$bundle/dmg/*.dmg" "adomap-macos-$arch.dmg"
