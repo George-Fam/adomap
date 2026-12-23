@@ -25,6 +25,7 @@ import { childrenIndex, isDone, isLate } from '../../domain/workspace';
 import '../../styles/rollup.css';
 import type { ContentViewProps, ViewContext } from '../contract';
 import { forecastHint } from '../../domain/pace/itemForecast';
+import { AVERAGE_METHOD_LABEL, SIMULATION_METHOD_LABEL } from '../../domain/pace/forecast';
 import { plural } from '../shared/format';
 import { canForecast, itemForecast } from '../shared/itemForecast';
 import { EmptyState, StateBadge } from '../shared/ui';
@@ -147,7 +148,7 @@ function Hint({ it, state, onStart }: { it: WorkItem; state: HintState | undefin
     return (
       <span className="ru-hint" aria-live="polite">
         <Tooltip
-          content="Forecast when this will finish. Loads backlog history once for all rows."
+          content={`Run a ${SIMULATION_METHOD_LABEL} over past sprints for a 50% likely finish date. Loads backlog history once for all rows.`}
           relationship="description"
         >
           <Button
@@ -356,7 +357,10 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       const f = forecast(work, model.columns, asOf);
       if (!f) return null;
       const avg = Math.round(f.perSprint * 10) / 10;
-      return `≈ ${plural(f.sprints, 'sprint')} left (${f.remaining} ${f.unit} remaining, avg ${avg} ${f.unit}/sprint)`;
+      return (
+        `≈ ${plural(f.sprints, 'sprint')} left ` +
+        `(${AVERAGE_METHOD_LABEL}: ${f.remaining} ${f.unit} remaining, avg ${avg} ${f.unit}/sprint)`
+      );
     },
     [ctx.forecastTeams, model.columns, asOf],
   );
