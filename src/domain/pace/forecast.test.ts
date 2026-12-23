@@ -7,6 +7,7 @@ import {
   forecastFrom,
   forecastItem,
   forecastNow,
+  forecastPlan,
   forecastSentence,
   subtree,
   type Boundary,
@@ -16,6 +17,7 @@ import {
   type ItemScope,
 } from './forecast';
 import type { PaceInput } from './input';
+import { workItem } from '../../testing/workItem';
 import { FORECAST_AS_OF, FORECAST_COLUMNS, TEN_A_SPRINT } from '../../testing/forecast';
 
 vi.stubEnv('TZ', 'UTC');
@@ -27,6 +29,7 @@ const profile = {
     { name: 'Epics', types: ['Epic'] },
     { name: 'Stories', types: ['Story'] },
   ],
+  blocked_states: [],
 } as unknown as Profile;
 const input = {
   model: { columns, groups: [], cardLevel: 1 } as unknown as MapModel,
@@ -141,6 +144,28 @@ describe('forecastItem', () => {
     });
     const lone = { ...epic, id: 77, label: 'Epic #77 Empty' };
     expect('note' in forecastItem(input, plan, result(tree(20), tree(20)), lone)).toBe(true);
+  });
+});
+
+describe('in count', () => {
+  const count = { ...input, usePoints: false };
+
+  it('counts every open item, estimated or not, and names items', () => {
+    const d = ok(forecastItem(count, plan, result(tree(20), tree(20)), epic));
+    expect([d.unit, forecastNow(d).left, d.sim?.done50]).toEqual(['count', 3, 1]);
+    expect(forecastSentence(d)).toMatch(/^Epic #1 Onboarding: 3 items left\. /);
+  });
+
+  it('draws the number of finished items of a past sprint, not their points', () => {
+    const cells = columns.map((c, i) =>
+      Array.from({ length: i < 3 ? i + 1 : 0 }, (_, k) =>
+        workItem(i * 10 + k, { iteration: c.path ?? '', points: 5, state_category: 'completed' }),
+      ),
+    );
+    const model = { ...input.model, groups: [{ item: null, cells }] } as MapModel;
+    const values = (i: PaceInput): number[] => forecastPlan({ ...i, model, asOf }).sample.map((v) => v.value);
+    expect(values(count)).toEqual([1, 2]);
+    expect(values(input)).toEqual([5, 10]);
   });
 });
 

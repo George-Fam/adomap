@@ -42,7 +42,7 @@ import {
   usualSentence,
   type Usual,
 } from '../../src/domain/pace/usual';
-import { inUnit, noPoints } from '../../src/domain/pace/unit';
+import { inUnit, noPoints, unitOf, unitWords } from '../../src/domain/pace/unit';
 import {
   allTeamsVelocity,
   noPointedItems,
@@ -369,16 +369,19 @@ export const getCumulativeFlow = defineTool({
   async run(ctx, args, env) {
     const mode = args.days_mode ?? 'all';
     const input = pointsArg(ctx, args.sprint);
-    const plan = burndownPlan(input);
+    const unit = unitOf(input);
+    const { short, long: noun } = unitWords(unit);
+    const plan = burndownPlan(input, unit);
     if ('note' in plan) return { sprint: sprintOf(input), note: plan.note, summary: plan.note };
     const off = pointsOff(ctx);
     if (off) return { sprint: sprintOf(input), note: off, summary: off };
     const history = await env.history(plan.request);
-    if (noPoints(history.snapshots, countsIn(input))) {
+    const snaps = inUnit(history.snapshots, unit);
+    if (noPoints(snaps, countsIn(input))) {
       return { sprint: sprintOf(input), unit: 'points', note: NO_POINTS_FLOW_NOTE, summary: NO_POINTS_FLOW_NOTE };
     }
     const days = burndownDays(input.calendar, plan.bounds, mode === 'working');
-    const points = cumulativeFlowSeries(plan, history.snapshots, countsIn(input), days);
+    const points = cumulativeFlowSeries(plan, snaps, countsIn(input), days);
     const reached = points.filter((p) => p.flow !== null);
     const first = reached[0]?.flow;
     const last = reached.at(-1);
@@ -393,7 +396,7 @@ export const getCumulativeFlow = defineTool({
       p.label === 'Start' ? 'the start' : `the end of ${p.label}${p.sofar ? ', so far' : ''}`;
     return {
       sprint: sprintOf(input),
-      unit: 'points',
+      unit: noun,
       days_mode: days.only ? 'working' : 'all',
       ...(mode === 'working' && !days.only ? { note: WORKING_DAYS_NOTE } : {}),
       team_calendar: input.calendar !== null,
@@ -420,9 +423,9 @@ export const getCumulativeFlow = defineTool({
       warnings: history.warnings,
       summary:
         last?.flow && first
-          ? `${sprint}: ${round1(flowTotal(last.flow))} pts at ${at(last)}: ${round1(last.flow.completed)} completed, ` +
+          ? `${sprint}: ${round1(flowTotal(last.flow))} ${short} at ${at(last)}: ${round1(last.flow.completed)} completed, ` +
             `${round1(last.flow.resolved)} resolved, ${round1(last.flow.in_progress)} in progress, ${round1(last.flow.proposed)} not started. ` +
-            `Work in progress ${trend}: ${round1(from)} pts at ${at(reached[0] ?? { label: 'Start' })}, ${round1(to)} at the last point` +
+            `Work in progress ${trend}: ${round1(from)} ${short} at ${at(reached[0] ?? { label: 'Start' })}, ${round1(to)} at the last point` +
             (peak > 0 && peakAt ? `, peak ${round1(peak)} at ${at(peakAt)}.` : '.')
           : `${sprint}: no history for this sprint yet.`,
     };
@@ -547,7 +550,7 @@ export const getForecast = defineTool({
     const scope = forecastScope(ctx, args.item);
     const input = pointsArg(ctx, args.sprint);
     const plan = forecastPlan(input);
-    const why = forecastPrecheck(input, plan);
+    const why = forecastPrecheck(plan);
     if (why) return { note: why, summary: why };
     const off = pointsOff(ctx);
     if (off) return { note: off, summary: off };
@@ -559,7 +562,7 @@ export const getForecast = defineTool({
       ...(scope ? { item: scope.id, item_label: scope.label, item_state: scope.state } : {}),
       method: SIMULATION_METHOD_LABEL,
       method_note: SIMULATION_FORECAST_NOTE,
-      unit: 'points',
+      unit: unitWords(d.unit).long,
       remaining: d.points.map((p) => ({
         at: p.b.label,
         date: localDay(p.b.at),
@@ -706,7 +709,7 @@ export const getCriticalPath = defineTool({
         ...(cp.inDays ? { estimate_days: round1(cp.estimate[k] ?? 0) } : {}),
         ...(cp.late.has(it.id) ? { target_passed: true } : {}),
       })),
-      points: round1(cp.points),
+      [unitWords(cp.measure).long]: round1(cp.points),
       basis: cp.inDays ? 'median cycle time' : 'pace',
       unit: cp.unit,
       estimate: round1(cp.total),

@@ -3,6 +3,7 @@ import { columnEnd, columnStart, currentIndex, isCurrent, localDayStart } from '
 import { recentAverage, sprintIndices, summarize, velocities, type Summary } from '../sprintReview';
 import type { PaceInput } from './input';
 import { teamInput } from './teamPace';
+import { unitOf, type BurndownUnit } from './unit';
 
 export const VELOCITY_SPRINTS = 8;
 
@@ -49,6 +50,7 @@ export function velocityData(input: PaceInput, last = VELOCITY_SPRINTS): Velocit
 export interface TeamVelocity {
   team: string;
   isDefault: boolean;
+  unit: BurndownUnit;
   data: VelocityData;
 }
 
@@ -78,7 +80,7 @@ export function teamVelocities(input: PaceInput, last = VELOCITY_SPRINTS): TeamV
       const col = own.model.columns[e.index];
       return { ...e, index: at.get(col?.path ?? '') ?? -1, finish: col?.finish ?? null };
     });
-    out.push({ team, isDefault, data: { ...data, entries } });
+    out.push({ team, isDefault, unit: unitOf(own), data: { ...data, entries } });
   }
   return out.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
 }

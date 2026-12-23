@@ -28,7 +28,14 @@ import {
 import { sprintStart, usualFrom, usualPlan, usualSentence, type Usual } from '../../../domain/pace/usual';
 import type { PaceInput } from '../../../domain/pace/input';
 import { countsIn } from '../../../domain/pace/input';
-import { inUnit, noPoints, NO_POINTS_HUB, NO_POINTS_WIDGET, type BurndownUnit } from '../../../domain/pace/unit';
+import {
+  inUnit,
+  noPoints,
+  NO_POINTS_HUB,
+  NO_POINTS_WIDGET,
+  unitWords,
+  type BurndownUnit,
+} from '../../../domain/pace/unit';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
 import { AxisLeft } from '../../shared/chart/axes';
 import { Chart, type Plot } from '../../shared/chart/frame';
@@ -276,11 +283,7 @@ function BurndownChart(props: {
   };
 
   const count = unit === 'count';
-  const short = count ? 'items' : 'pts';
-  const long = count ? 'items' : 'points';
-  const Long = count ? 'Items' : 'Points';
-  const pts = (n: number): string => (count ? `${fmt(n)} ${n === 1 ? 'item' : 'items'}` : `${fmt(n)} pts`);
-  const spoken = (n: number): string => (count ? pts(n) : `${fmt(n)} points`);
+  const { short, long, Long, amount: pts, spoken } = unitWords(unit);
   function usualRow(p: Point): Tip['rows'] {
     const u = usualAt(p);
     return u
