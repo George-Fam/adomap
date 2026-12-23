@@ -6,6 +6,9 @@
       "binaries/COPYRIGHT-library.html": "COPYRIGHT-library.html"
     },
     "linux": {
+      "appimage": {
+        "files": { "/usr": "binaries/appimage" }
+      },
       "deb": {
         "files": {
           "/usr/lib/adomap/gstreamer-1.0/libgsttauriasset-licenses.txt": "../scripts/licenses/texts/libgsttauriasset.txt"

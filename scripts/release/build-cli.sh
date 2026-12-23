@@ -48,6 +48,8 @@ case "$target" in
   *)
     build "$target"
     cp "target/$target/release/adomap-cli" "$out/adomap-cli-$target"
+    # Packed into the AppImage as /usr.
+    node scripts/licenses/appImage.js stage "$out/appimage"
     ;;
 esac
 ls -l "$out"
