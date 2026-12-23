@@ -17,6 +17,7 @@ const COMMANDS: &[&str] = &[
     "save_text_file",
     "read_mark",
     "save_mark",
+    "save_pdf_file",
 ];
 
 fn main() {

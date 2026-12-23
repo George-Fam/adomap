@@ -21,20 +21,23 @@ fn filter_for(mime: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+pub fn is_plain_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.len() <= MAX_NAME_BYTES
+        && name != "."
+        && name != ".."
+        && !name
+            .chars()
+            .any(|c| c == '/' || c == '\\' || c == ':' || c.is_control())
+}
+
 pub fn check(name: &str, mime: &str, text: &str) -> Result<SaveRequest, AppError> {
     let invalid = |m: &str| AppError::new(ErrorCode::InvalidInput, m);
     if text.len() > MAX_BYTES {
         return Err(invalid("The export is larger than 20 MB."));
     }
     let filter = filter_for(mime).ok_or_else(|| invalid("This file type cannot be saved."))?;
-    let plain = !name.trim().is_empty()
-        && name.len() <= MAX_NAME_BYTES
-        && name != "."
-        && name != ".."
-        && !name
-            .chars()
-            .any(|c| c == '/' || c == '\\' || c == ':' || c.is_control());
-    if !plain {
+    if !is_plain_name(name) {
         return Err(invalid("The suggested file name is not valid."));
     }
     Ok(SaveRequest {

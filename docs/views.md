@@ -204,7 +204,7 @@ This view answers: how do I sort, search, and look up every card in one list?
 
 ### Report (PDF)
 
-Use the report to show the project to people without adomap. It is a normal PDF file, with page numbers and text you can select. In the web extension, select **Export report** in the header, then **Save PDF**. The desktop app does not have this button yet. From a terminal, use [`adomap-mcp report`](mcp.md#report-pdf).
+Use the report to show the project to people without adomap. It is a normal PDF file, with page numbers and text you can select. Select **Export report** in the header, then **Save PDF**. The desktop app opens a Save dialog; the web extension downloads the file. From a terminal, use [`adomap-mcp report`](mcp.md#report-pdf).
 
 | Pages | Content |
 |---|---|
