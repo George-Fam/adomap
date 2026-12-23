@@ -32,6 +32,7 @@ import {
   type ProfileView,
 } from './profileStore';
 import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry, servicesOrganization } from '../domain/settings';
+import { hashScope, hashText } from '../domain/hash';
 import { createRedetectMemory } from '../state/projectPrefs';
 import { redact, withTimeout } from './safety';
 import {
@@ -40,8 +41,6 @@ import {
   createHistoryCache,
   createSnapshotCache,
   dropUnownedEntries,
-  hashScope,
-  hashText,
   indexedDbStorage,
   type CacheStorage,
   type SnapshotCache,
