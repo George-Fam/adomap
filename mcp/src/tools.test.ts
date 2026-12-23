@@ -186,11 +186,7 @@ describe('tools on a synthetic snapshot', () => {
     const teams = [{ project: 'Demo', team: 'Red', iterations }];
     const ask = async (team: string, unit: 'points' | 'count' = 'points', tool = 'get_project_summary') => {
       const snapshot = { ...doc.snapshot, items, iterations, teams, dependencies };
-      return run(
-        tool,
-        {},
-        { ...doc, project: { id: 'p1', name: 'Demo', team, team_units: { Red: unit } }, snapshot },
-      );
+      return run(tool, {}, { ...doc, project: { id: 'p1', name: 'Demo', team, team_units: { Red: unit } }, snapshot });
     };
     expect(await ask('Red')).toMatchObject({
       items: 2,
