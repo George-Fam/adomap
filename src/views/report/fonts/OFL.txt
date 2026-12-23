@@ -4,7 +4,7 @@ This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
 https://openfontlicense.org
 
-NotoSans-Regular.ttf and NotoSans-Bold.ttf here are Noto Sans 2.015 cut down to Latin characters.
+NotoSans-Regular.ttf and NotoSans-Bold.ttf here are Noto Sans 2.015 cut down to Latin, Greek and Cyrillic characters.
 
 -----------------------------------------------------------
 SIL OPEN FONT LICENSE
