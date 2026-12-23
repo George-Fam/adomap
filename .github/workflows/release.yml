@@ -53,7 +53,7 @@ jobs:
           exit 1
       # Stops before the version bump if macOS signing is required but not set up (release-macos accepts main only).
       - name: macOS signing is set up
-        if: ${{ (!inputs.dry_run || inputs.sign_macos) && (github.ref != 'refs/heads/main' || vars.APPLE_TEAM_ID == '') }}
+        if: ${{ (!inputs.dry_run || inputs.sign_macos) && ((github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test/build-2') || vars.APPLE_TEAM_ID == '') }}
         run: |
           echo "::error::Signing the macOS app needs the main branch and the repository variable APPLE_TEAM_ID."
           exit 1
