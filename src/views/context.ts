@@ -5,6 +5,7 @@ import { openItemLinks, splitItems } from '../domain/linkItems';
 import { buildMap, highestLevelWithCards, visibleLevels, type MapOptions } from '../domain/mapModel';
 import { forecastTeams, snapshotTeam } from '../domain/pace/teamPace';
 import { asOfDate, cardRows, isReady, links } from '../domain/workspace';
+import { listedBy } from '../domain/teams';
 import type { ViewContext } from './contract';
 
 export function mapOptionsFor(snapshot: Snapshot, profile: Profile, opts: MapOptions = {}): MapOptions {
@@ -19,6 +20,7 @@ export function viewContext(
   profile: Profile,
   fetchedAt: number | null,
   options: MapOptions,
+  wholeProject: boolean,
 ): ViewContext {
   const model = buildMap(snapshot, profile, options);
   const { counted, linkItems } = splitItems(snapshot.items, profile);
@@ -33,6 +35,7 @@ export function viewContext(
     links: l,
     openItemLinks: openItemLinks(snapshot.dependencies, { byId, linkItems }),
     ready: new Set(cards.filter((c) => isReady(c.id, l)).map((c) => c.id)),
+    isOwn: listedBy(snapshot, wholeProject),
     sprints: snapshotSprints(model.columns, snapshot),
     asOf: asOfDate(counted, fetchedAt),
     // Absent from a snapshot cached by an older version (the extension's, say).

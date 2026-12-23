@@ -116,7 +116,7 @@ export function buildAttention(ctx: AttentionContext, staleDays: number = THRESH
     ...apart,
     undated: undatedItems(input).length,
     held,
-    kids: childrenIndex(input.items),
+    kids: childrenIndex(input.loaded),
     sprints: input.sprints,
     rowOf,
     off,

@@ -29,7 +29,7 @@ function contextOf(items: WorkItem[], links: Array<[number, number]>) {
     warnings: [],
     teams: [],
   } as unknown as Snapshot;
-  return viewContext(snapshot, profile, null, { groupLevel: 0, cardLevel: 0 });
+  return viewContext(snapshot, profile, null, { groupLevel: 0, cardLevel: 0 }, true);
 }
 
 describe('linkDetails', () => {

@@ -43,7 +43,7 @@ const off = (needs: string): Signal => ({ count: 0, worst: null, off: needs });
 
 export function overviewSignals(ctx: Inputs): OverviewSignals {
   const { model, profile, byId } = ctx;
-  const rows = cardRows(model);
+  const cards = cardRows(model).map((r) => r.item);
   const input = attentionInput(ctx, DEFAULT_STALE_DAYS);
 
   const { blocked, open: deps } = heldUp(ctx);
@@ -73,5 +73,5 @@ export function overviewSignals(ctx: Inputs): OverviewSignals {
     ? listed(ruleStale(input), byId)
     : off('Needs the changed date field in the profile.');
 
-  return { heldUp: heldUpSignal, late: { ...late, undated }, stale, done: tally(rows.map((r) => r.item)) };
+  return { heldUp: heldUpSignal, late: { ...late, undated }, stale, done: tally(cards.filter(ctx.isOwn)) };
 }

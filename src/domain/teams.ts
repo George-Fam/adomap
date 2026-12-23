@@ -21,6 +21,11 @@ export function primaryTeam(snapshot: Snapshot, wholeProject: boolean): string |
   return snapshotTeams(snapshot)[0]?.team ?? null;
 }
 
+export function listedBy(snapshot: Snapshot, wholeProject: boolean): (item: WorkItem) => boolean {
+  const main = primaryTeam(snapshot, wholeProject);
+  return (item) => main === null || itemTeams(item).includes(main);
+}
+
 export function hasLanes(snapshot: Snapshot, wholeProject: boolean): boolean {
   const n = snapshotTeams(snapshot).length;
   return wholeProject ? n >= 1 : n >= 2;

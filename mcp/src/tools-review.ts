@@ -48,6 +48,7 @@ export const getBlockers = defineTool({
       openItemLinks: ctx.openItemLinks,
       asOf: ctx.asOf,
       cardIds: ctx.cardIds,
+      isOwn: ctx.isOwn,
     };
     const haveBlocked = tellsBlocked(profile);
     const haveDeps = profile.dependency_types.length > 0;
@@ -55,7 +56,7 @@ export const getBlockers = defineTool({
     const deps = haveDeps ? dependencyRows(inp) : { open: [], closed: [] };
     const waiting = ctx.rows
       .map((r) => r.item)
-      .filter((c) => !isDone(c) && !ctx.ready.has(c.id))
+      .filter((c) => ctx.isOwn(c) && !isDone(c) && !ctx.ready.has(c.id))
       .map((c) => ({
         ...brief(c),
         open_predecessors: waitingOn(ctx, c.id),

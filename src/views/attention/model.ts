@@ -23,6 +23,7 @@ import {
   isLate,
   tally,
   tellsBlocked,
+  type CardRow,
 } from '../../domain/workspace';
 import type { ViewContext } from '../contract';
 import { plural } from '../shared/format';
@@ -30,7 +31,10 @@ import { plural } from '../shared/format';
 export const DEFAULT_STALE_DAYS = 14;
 
 export interface AttentionInput {
+  // Keep lists within the team in scope; loaded retains other teams for checks below an item,
+  // because its children can belong to another team.
   items: readonly WorkItem[];
+  loaded: readonly WorkItem[];
   cards: ReadonlyArray<{ item: WorkItem; column: number; grouped: boolean }>;
   columns: readonly MapColumn[];
   // Sprint dates by path, including other teams' sprints that have no map column.
@@ -41,12 +45,19 @@ export interface AttentionInput {
   staleDays: number;
 }
 
-type Sources = Pick<ViewContext, 'model' | 'profile' | 'byId' | 'ready' | 'asOf' | 'sprints'>;
+type Sources = Pick<ViewContext, 'model' | 'profile' | 'byId' | 'ready' | 'isOwn' | 'asOf' | 'sprints'>;
 
 export function attentionInput(ctx: Sources, staleDays: number): AttentionInput {
+  const loaded = [...ctx.byId.values()];
+  const { groupLevel, cardLevel } = ctx.model;
+  const top = cardLevel === visibleLevels(ctx.profile)[0];
+  const underParent = (r: CardRow): boolean =>
+    groupLevel === cardLevel ? top || r.item.parent !== null : r.group !== null;
+  const own = cardRows(ctx.model).filter((r) => ctx.isOwn(r.item));
   return {
-    items: [...ctx.byId.values()],
-    cards: cardRows(ctx.model).map((r) => ({ item: r.item, column: r.column, grouped: r.group !== null })),
+    items: loaded.filter(ctx.isOwn),
+    loaded,
+    cards: own.map((r) => ({ item: r.item, column: r.column, grouped: underParent(r) })),
     columns: ctx.model.columns,
     sprints: ctx.sprints,
     profile: ctx.profile,
@@ -155,7 +166,7 @@ export function ruleDoneLate(inp: AttentionInput): Hit[] {
 }
 
 export function ruleNoEstimate(inp: AttentionInput): Hit[] {
-  const below = childrenIndex(inp.items);
+  const below = childrenIndex(inp.loaded);
   const estimatedBelow = (it: WorkItem): boolean =>
     descendantsIn(it.id, below).some((k) => k.points !== null && k.state_category !== 'removed');
   return inp.cards
@@ -179,7 +190,7 @@ export function ruleOrphan(inp: AttentionInput): Hit[] {
 
 export function ruleMismatch(inp: AttentionInput): Hit[] {
   const out: Hit[] = [];
-  const below = childrenIndex(inp.items);
+  const below = childrenIndex(inp.loaded);
   for (const it of inp.items) {
     const kids = descendantsIn(it.id, below).filter((k) => k.state_category !== 'removed');
     if (kids.length === 0) continue;
@@ -252,7 +263,7 @@ export function ruleNext(inp: AttentionInput, limit = 10): Hit[] {
     }));
 }
 
-const NEARLY_DONE = 0.8;
+const NEARLY_DONE = 80;
 
 export interface Progress {
   pct: number;
@@ -288,13 +299,13 @@ export function percent({ pct, left }: Progress): number {
 
 export function ruleNearlyDone(inp: AttentionInput): Hit[] {
   const types = groupTypes(inp.profile);
-  const kids = childrenIndex(inp.items);
+  const kids = childrenIndex(inp.loaded);
   const points = (p: Progress): number => p.left.reduce((n, k) => n + (k.points ?? 0), 0);
   return inp.items
     .flatMap((it) => {
       if (isDone(it) || !types.has(it.item_type)) return [];
       const p = progress(it, kids);
-      return p && p.pct >= NEARLY_DONE ? [{ it, p }] : [];
+      return p && percent(p) >= NEARLY_DONE ? [{ it, p }] : [];
     })
     .sort((a, b) => a.p.left.length - b.p.left.length || points(a.p) - points(b.p) || a.it.id - b.it.id)
     .map(({ it, p }) => ({

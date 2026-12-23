@@ -45,6 +45,7 @@ export interface Inputs {
   openItemLinks: ItemLinks;
   asOf: string;
   cardIds: ReadonlySet<number>;
+  isOwn: (item: WorkItem) => boolean;
 }
 
 export function openDescendants(id: number, kids: ReadonlyMap<number, WorkItem[]>): number {
@@ -62,7 +63,7 @@ export function blockedRows(inp: Inputs): BlockedRow[] {
   const kids = childrenIndex(inp.byId.values());
   const rows: BlockedRow[] = [];
   for (const item of inp.byId.values()) {
-    if (isDone(item) || !isBlocked(item, inp.profile)) continue;
+    if (!inp.isOwn(item) || isDone(item) || !isBlocked(item, inp.profile)) continue;
     const openBelow = openDescendants(item.id, kids);
     let holds = openBelow;
     if (inp.cardIds.has(item.id)) {
@@ -88,7 +89,7 @@ export function dependencyRows(inp: Inputs): { open: DependencyRow[]; closed: De
   const open: DependencyRow[] = [];
   const closed: DependencyRow[] = [];
   for (const item of inp.byId.values()) {
-    if (!isDependencyItem(item, inp.profile)) continue;
+    if (!inp.isOwn(item) || !isDependencyItem(item, inp.profile)) continue;
     const parent = item.parent === null ? undefined : inp.byId.get(item.parent);
     const waitingCards = (inp.links.open.after.get(item.id) ?? [])
       .map((i) => inp.byId.get(i))
@@ -120,7 +121,7 @@ export interface HeldUp {
 
 export type HeldUpContext = Pick<
   ViewContext,
-  'model' | 'profile' | 'byId' | 'links' | 'openItemLinks' | 'sprints' | 'asOf'
+  'model' | 'profile' | 'byId' | 'links' | 'openItemLinks' | 'isOwn' | 'sprints' | 'asOf'
 >;
 
 export function heldUp(ctx: HeldUpContext): HeldUp {

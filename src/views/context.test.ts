@@ -43,7 +43,7 @@ const snap = (items: WorkItem[], pairs: Array<[number, number]>): Snapshot => ({
 });
 
 const read = (items: WorkItem[], pairs: Array<[number, number]>, p = profile()) =>
-  viewContext(snap(items, pairs), p, 1_767_225_600, { groupLevel: 0, cardLevel: 1 });
+  viewContext(snap(items, pairs), p, 1_767_225_600, { groupLevel: 0, cardLevel: 1 }, true);
 const why = (ctx: ReturnType<typeof read>, id: number) => heldText(waitsOn(ctx.model).get(id) ?? []);
 
 const hiddenLevel = profile({
@@ -83,6 +83,7 @@ describe.each([
         signals: overviewSignals(ctx),
         rules: runRules({
           items: [...ctx.byId.values()],
+          loaded: [...ctx.byId.values()],
           cards: [],
           columns: ctx.model.columns,
           sprints: ctx.sprints,
