@@ -19,28 +19,48 @@ interface Best {
   next: number | null;
 }
 
+interface Step {
+  id: number;
+  own: number;
+  top: Best;
+  tried: number;
+}
+
 export function longestChain(items: readonly WorkItem[], after: ReadonlyMap<number, readonly number[]>): WorkItem[] {
   const byId = new Map(items.map((it) => [it.id, it]));
   const best = new Map<number, Best>();
   const visiting = new Set<number>();
   const better = (a: Best, b: Best | undefined): boolean =>
     !b || a.points > b.points || (a.points === b.points && a.length > b.length);
-  function from(id: number): Best {
-    const known = best.get(id);
-    if (known) return known;
+  const enter = (id: number): Step => {
     visiting.add(id);
     const own = byId.get(id)?.points ?? 0;
-    let top: Best = { points: own, length: 1, next: null };
-    for (const n of after.get(id) ?? []) {
-      if (!byId.has(n) || visiting.has(n)) continue;
-      const t = from(n);
+    return { id, own, top: { points: own, length: 1, next: null }, tried: 0 };
+  };
+  const from = (root: number): Best => {
+    const path = best.has(root) ? [] : [enter(root)];
+    for (let step = path.at(-1); step; step = path.at(-1)) {
+      const { id, own } = step;
+      const n = after.get(id)?.[step.tried];
+      if (n === undefined) {
+        visiting.delete(id);
+        best.set(id, step.top);
+        path.pop();
+        continue;
+      }
+      const usable = byId.has(n) && !visiting.has(n);
+      const t = best.get(n);
+      if (usable && !t) {
+        path.push(enter(n));
+        continue;
+      }
+      step.tried += 1;
+      if (!usable || !t) continue;
       const cand: Best = { points: own + t.points, length: 1 + t.length, next: n };
-      if (better(cand, top)) top = cand;
+      if (better(cand, step.top)) step.top = cand;
     }
-    visiting.delete(id);
-    best.set(id, top);
-    return top;
-  }
+    return best.get(root) as Best;
+  };
   let start: number | null = null;
   for (const id of byId.keys()) {
     const t = from(id);
