@@ -18,10 +18,9 @@ import { Chart, type Plot } from '../../shared/chart/frame';
 import { Line, StackedArea, type Point as XY } from '../../shared/chart/marks';
 import { tipProps } from '../../shared/chart/tooltip';
 import { DayAxis, DaysControls, useWorkingOnly } from './day-axis';
-import { pointsAt } from './points-note';
 import { HistoryLine, Loading, loadSprintHistory, type SprintHistory } from './sprint-history';
 import { UnitLine } from './unit-line';
-import { paceUnit, pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
+import { paceUnit, countedPace, withWidth, type PaceChart, type PaceContext } from './types';
 
 const LAYERS: Record<FlowCategory, { label: string; color: string }> = {
   completed: { label: 'Completed', color: 'var(--s-completed)' },
@@ -36,18 +35,15 @@ type Plan = Extract<ReturnType<typeof burndownPlan>, { bounds: unknown }>;
 const Note = ({ text }: { text: string }) => <p className="sprint-muted pace-note">{text}</p>;
 
 function precheck(ctx: PaceContext): { note: string } | { plan: Plan } {
-  const input = pointsInput(ctx);
+  const input = countedPace(ctx);
   const plan = burndownPlan(input, unitOf(input), 'Cumulative flow');
-  if ('note' in plan) return { note: plan.note };
-  const at = pointsAt(ctx);
-  return at.kind === 'here' ? { plan } : { note: at.note };
+  return 'note' in plan ? { note: plan.note } : { plan };
 }
 
 export const cumulativeFlow: PaceChart = {
   id: 'cumulative-flow',
   title: 'Cumulative flow',
   wide: true,
-  points: true,
   hostClass: 'burndown',
   View: CumulativeFlowView,
   // The history loaded first, then one synchronous render (the MCP server's images).
@@ -86,7 +82,7 @@ function Live({ ctx, plan }: { ctx: PaceContext; plan: Plan }) {
 }
 
 function Body({ ctx, plan, history }: { ctx: PaceContext; plan: Plan; history: SprintHistory }) {
-  const input = useMemo(() => pointsInput(ctx), [ctx]);
+  const input = useMemo(() => countedPace(ctx), [ctx]);
   const unit = unitOf(input);
   const snaps = useMemo(() => history.snapshots && inUnit(history.snapshots, unit), [history, unit]);
   return (
@@ -150,7 +146,7 @@ function rowLabel(p: FlowPoint): string {
 
 function flowModel(ctx: PaceContext, plan: Plan, snaps: readonly HistorySnapshot[], only: boolean) {
   const view = burndownDays(ctx.view.calendar, plan.bounds, only);
-  const points = cumulativeFlowSeries(plan, snaps, countsIn(pointsInput(ctx)), view);
+  const points = cumulativeFlowSeries(plan, snaps, countsIn(countedPace(ctx)), view);
   const offDays = view.working.filter((w) => !w).length;
   const reached = points.filter((p) => p.flow !== null);
   // Bottom to top; a category nothing was ever in (no "resolved" state in the process) is left out.

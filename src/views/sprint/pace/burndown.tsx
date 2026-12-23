@@ -14,7 +14,6 @@ import {
   type BurndownMini as Mini,
   type BurndownPoint as Point,
 } from '../../../domain/pace/burndown';
-import { pointsLevel } from '../../../domain/pace/points';
 import { perDayFlow, type DayFlow } from '../../../domain/pace/perDay';
 import {
   scopeChanged,
@@ -49,7 +48,7 @@ import type { Overlay } from './overlays';
 import { HistoryLine, Loading, loadSprintHistory, type SprintHistory } from './sprint-history';
 import { UnitControl } from './unit-control';
 import { UnitLine } from './unit-line';
-import { paceUnit, pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
+import { paceUnit, countedPace, withWidth, type PaceChart, type PaceContext } from './types';
 
 const READY = 'var(--s-proposed)';
 const PROGRESS = 'var(--s-in_progress)';
@@ -80,18 +79,14 @@ interface Ready {
   plan: Plan;
   input: PaceInput;
   hasPoints: boolean;
-  above: string | null;
 }
 
 function precheck(ctx: PaceContext): { note: string } | Ready {
-  const input = pointsInput(ctx);
+  const input = countedPace(ctx);
   const needsPoints = ctx.headless !== undefined && (ctx.headless.unit ?? paceUnit(ctx)) === 'points';
   const plan = burndownPlan(input, needsPoints ? 'points' : 'count');
   if ('note' in plan) return plan;
-  const at = pointsLevel(ctx.view.profile, ctx.view.model, ctx.view.byId.values());
-  const above = at.kind === 'elsewhere' && at.level < ctx.view.model.cardLevel ? at.note : null;
-  if (needsPoints && above !== null) return { note: above };
-  return { plan, input, hasPoints: ctx.usePoints && above === null, above };
+  return { plan, input, hasPoints: ctx.usePoints };
 }
 
 const pastOf = (res: Awaited<ReturnType<PaceContext['history']>>[]): Loaded['past'] =>
@@ -175,8 +170,7 @@ function Body({ ctx, pre, loaded }: { ctx: PaceContext; pre: Ready; loaded: Load
   const { snaps, past } = mine;
   if (!history) return <Loading />;
   const own = paceUnit(ctx);
-  const why =
-    unit === own ? null : (pre.above ?? `Your choice for this chart on this computer; team or project uses ${own}`);
+  const why = unit === own ? null : `Your choice for this chart on this computer; team or project uses ${own}`;
   const line = (
     <>
       <UnitLine ctx={ctx} unit={unit} why={why} />
