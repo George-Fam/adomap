@@ -462,6 +462,10 @@ export function forecastStepName(d: Forecast, k: number): string {
   return datesOnly(d) ? day(lastDay(f.end), forecastNow(d).now) : f.name;
 }
 
+// Shared labels for the two finish-date methods so Rollup, side panel, Overview and MCP tools name them the same way.
+export const AVERAGE_METHOD_LABEL = 'simple average';
+export const SIMULATION_METHOD_LABEL = 'pace simulation';
+
 export function forecastSentence(d: Forecast): string {
   const text = wholeSentence(d);
   if (!d.item) return text;

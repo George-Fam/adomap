@@ -21,6 +21,7 @@ import { hexColor } from '../shared/helpers';
 import { eventDay, isoDay, waveLabel } from '../shared/format';
 import { canForecast, paceContextOf } from '../shared/itemForecast';
 import { ForecastView } from '../sprint/pace/forecast';
+import { AVERAGE_METHOD_LABEL, SIMULATION_METHOD_LABEL } from '../../domain/pace/forecast';
 import { itemScope } from '../../domain/pace/itemForecast';
 import { StateBadge } from '../shared/ui';
 import { itemsPlannedFinder } from './itemsPlanned';
@@ -101,7 +102,8 @@ function ForecastSection({ item, ctx, actions }: Props) {
         Forecast
       </Subtitle2>
       <Body1 as="p" className="panel-muted" id="panel-forecast-help">
-        Estimated completion for the points under this item, based on past sprint pace. Loads backlog history.
+        Estimated completion for the points under this item from a {SIMULATION_METHOD_LABEL} over past sprints. Separate
+        from the {AVERAGE_METHOD_LABEL} in Rollup. Loads backlog history.
       </Body1>
       {!shown && (
         <Button aria-describedby="panel-forecast-help" onClick={() => setShown(true)}>

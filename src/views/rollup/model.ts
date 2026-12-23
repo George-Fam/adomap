@@ -1,7 +1,7 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, mapColumns, type MapColumn } from '../../domain/mapModel';
-import { day, lastDay, MIN_SPRINTS } from '../../domain/pace/forecast';
+import { AVERAGE_METHOD_LABEL, day, lastDay, MIN_SPRINTS } from '../../domain/pace/forecast';
 import { futureSprints } from '../../domain/pace/monteCarlo';
 import type { ForecastTeams } from '../../domain/pace/teamPace';
 import { columnEnd, columnStart, isFinished, time } from '../../domain/sprints';
@@ -194,9 +194,12 @@ export function teamsForecastText(f: TeamsForecast, asOf: string): string {
   if (one) {
     return (
       `≈ ${plural(one.sprints, `${one.team} sprint`)} left, done by ${by} ` +
-      `(${n(f.remaining)} ${f.unit} remaining, avg ${n(one.perSprint)} ${f.unit}/sprint${moved})`
+      `(${AVERAGE_METHOD_LABEL}: ${n(f.remaining)} ${f.unit} remaining, avg ${n(one.perSprint)} ${f.unit}/sprint${moved})`
     );
   }
   const parts = f.parts.map((p) => `${p.team}: ${sprints(p.sprints)} at ${n(p.perSprint)} ${f.unit}/sprint`).join('; ');
-  return `≈ done by ${by}, each team at its own pace (${n(f.remaining)} ${f.unit} remaining; ${parts}${moved})`;
+  return (
+    `≈ done by ${by}, each team at its own pace ` +
+    `(${AVERAGE_METHOD_LABEL}: ${n(f.remaining)} ${f.unit} remaining; ${parts}${moved})`
+  );
 }

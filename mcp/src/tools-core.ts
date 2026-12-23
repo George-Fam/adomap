@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { toCsv, tableToCsvTable } from '../../src/domain/export/csv';
 import { historicalOrder } from '../../src/domain/mapModel';
-import { lastDay } from '../../src/domain/pace/forecast';
+import { AVERAGE_METHOD_LABEL, SIMULATION_METHOD_LABEL, lastDay } from '../../src/domain/pace/forecast';
 import { forecastTeams } from '../../src/domain/pace/teamPace';
 import { currentIndex } from '../../src/domain/sprints';
 import { tableColumns, tableRows } from '../../src/domain/tableModel';
@@ -54,9 +54,20 @@ function capArgs(args: { cap_unit?: WaveCapUnit; cap_limit?: number }): { unit: 
   return { unit, capLimit: unit === 'none' ? 0 : (args.cap_limit ?? 0) };
 }
 
+const ROLLUP_FORECAST_NOTE =
+  `Uses the ${AVERAGE_METHOD_LABEL} method: divides remaining work by the average done per finished sprint. ` +
+  `Different dates from get_forecast (${SIMULATION_METHOD_LABEL}) are expected because the two methods differ.`;
+
 function forecastOut(f: Forecast | null): object | null {
   return (
-    f && { sprints_left: f.sprints, remaining: round1(f.remaining), per_sprint: round1(f.perSprint), unit: f.unit }
+    f && {
+      method: AVERAGE_METHOD_LABEL,
+      method_note: ROLLUP_FORECAST_NOTE,
+      sprints_left: f.sprints,
+      remaining: round1(f.remaining),
+      per_sprint: round1(f.perSprint),
+      unit: f.unit,
+    }
   );
 }
 
@@ -66,6 +77,8 @@ function rollupForecastOut(ctx: Context, work: readonly WorkItem[]): object | nu
   const f = teamsForecast(work, teams, ctx.asOf);
   return (
     f && {
+      method: AVERAGE_METHOD_LABEL,
+      method_note: ROLLUP_FORECAST_NOTE,
       by_date: true,
       done_by: localDay(lastDay(f.end)),
       extrapolated: f.extrapolated,
@@ -117,7 +130,8 @@ export const getProjectSummary = defineTool({
   description:
     'Overview of a project: profile, levels with progress, card totals (ready, blocked, late), dependencies ' +
     '(card_links for all pairs, open_card_links for pairs with a link still open, and cycles), the current sprint ' +
-    `and a forecast. ${REFRESH_NOTE}`,
+    `and a ${AVERAGE_METHOD_LABEL} forecast (remaining work divided by average done per finished sprint; ` +
+    `different dates from get_forecast's ${SIMULATION_METHOD_LABEL} are expected). ${REFRESH_NOTE}`,
   inputSchema: schema({}),
   run(ctx) {
     const { profile, snapshot } = ctx.doc;
@@ -164,8 +178,9 @@ export const getRollup = defineTool({
   name: 'get_rollup',
   description:
     'Progress rollup as in the Rollup view: per group (top level), done/total, points, blocked, open external ' +
-    'dependencies, late items, sprint span and a forecast. With id: that item and each direct child. ' +
-    `Done rows are left out unless include_done. ${REFRESH_NOTE}`,
+    `dependencies, late items, sprint span and a ${AVERAGE_METHOD_LABEL} forecast (remaining work divided by ` +
+    `average done per finished sprint; different dates from get_forecast's ${SIMULATION_METHOD_LABEL} are ` +
+    `expected). With id: that item and each direct child. Done rows are left out unless include_done. ${REFRESH_NOTE}`,
   inputSchema: schema({
     id: z.number().int().optional().describe('Roll up this item and its direct children instead of the groups.'),
     include_done: optBool('Also list rows with nothing open (default false).'),

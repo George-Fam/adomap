@@ -15,6 +15,8 @@ import {
   type FinishedItem,
 } from '../../src/domain/pace/cycleTime';
 import {
+  AVERAGE_METHOD_LABEL,
+  SIMULATION_METHOD_LABEL,
   forecastEnd,
   forecastFrom,
   forecastItem,
@@ -81,6 +83,11 @@ const NO_POINTS_VELOCITY_NOTE = 'No item in the sprints charted has points, so t
 
 const WORKING_DAYS_NOTE =
   'Showing working days only has no effect here: there is no team calendar, or no non-working days in this sprint.';
+
+const SIMULATION_FORECAST_NOTE =
+  `Uses the ${SIMULATION_METHOD_LABEL} method: simulates over past sprint velocities and reports the dates 50% ` +
+  `and 85% likely done. Different dates from get_rollup and get_project_summary (${AVERAGE_METHOD_LABEL}) are ` +
+  'expected because the two methods differ.';
 
 function paceOf(ctx: Context, sprint: number): PaceInput {
   const { model, links, asOf, doc } = ctx;
@@ -517,11 +524,13 @@ export const getVelocity = defineTool({
 export const getForecast = defineTool({
   name: 'get_forecast',
   description:
-    'Full burndown and forecast as in the Pace panel: remaining story points of the whole backlog at the start of ' +
-    'each of the last finished sprints and now, then a Monte Carlo forecast over their velocities (fixed seed, so ' +
-    `the same data gives the same answer): the sprint and date by which it is 50% and 85% likely done. With item: ` +
-    'the same for one epic or feature, counting the open cards with points below it, at the whole team velocity ' +
-    `(other work competes for it, so the dates are the earliest realistic ones; see notes). ${PACE_NOTE}`,
+    `Full burndown and ${SIMULATION_METHOD_LABEL} forecast as in the Pace panel: remaining story points of the whole ` +
+    'backlog at the start of each of the last finished sprints and now, then a Monte Carlo simulation over their ' +
+    'velocities (fixed seed, so the same data gives the same answer): the sprint and date by which it is 50% and ' +
+    `85% likely done. Different dates from get_rollup and get_project_summary (${AVERAGE_METHOD_LABEL}) are expected ` +
+    'because the two methods differ. With item: the same for one epic or feature, counting the open cards with ' +
+    'points below it, at the whole team velocity (other work competes for it, so the dates are the earliest ' +
+    `realistic ones; see notes). ${PACE_NOTE}`,
   inputSchema: paceSchema({
     item: z
       .number()
@@ -548,6 +557,8 @@ export const getForecast = defineTool({
     const { sim } = d;
     return {
       ...(scope ? { item: scope.id, item_label: scope.label, item_state: scope.state } : {}),
+      method: SIMULATION_METHOD_LABEL,
+      method_note: SIMULATION_FORECAST_NOTE,
       unit: 'points',
       remaining: d.points.map((p) => ({
         at: p.b.label,

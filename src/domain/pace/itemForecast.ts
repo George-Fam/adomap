@@ -4,7 +4,14 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapModel } from '../mapModel';
 import { currentIndex } from '../sprints';
 import { descendantsIn, type Links } from '../workspace';
-import { forecastNow, forecastSentence, forecastStepName, type Forecast, type ItemScope } from './forecast';
+import {
+  forecastNow,
+  forecastSentence,
+  forecastStepName,
+  SIMULATION_METHOD_LABEL,
+  type Forecast,
+  type ItemScope,
+} from './forecast';
 import type { PaceInput } from './input';
 import { pointedBelow, pointedInput } from './points';
 import type { ForecastTeams } from './teamPace';
@@ -68,5 +75,8 @@ export function forecastHint(d: Forecast): { text: string; title: string } {
   if (d.notes.some((n) => n.includes(' is already ')) || forecastNow(d).left <= 0) return { text: 'done', title };
   if (!d.sim) return { text: 'no forecast', title };
   const name = d.sim.done50 === null ? '' : forecastStepName(d, d.sim.done50);
-  return { text: name ? `≈ ${name} (50%)` : '≈ beyond 100 sprints', title };
+  return {
+    text: name ? `≈ ${name} (50%, ${SIMULATION_METHOD_LABEL})` : `≈ beyond 100 sprints (${SIMULATION_METHOD_LABEL})`,
+    title,
+  };
 }

@@ -88,7 +88,7 @@ describe('forecastHint', () => {
   };
   it('names the sprint the median run finishes in', () => {
     const hint = run([story(2, 25)]);
-    expect(hint.text).toBe('≈ Sprint 5 (50%)');
+    expect(hint.text).toBe('≈ Sprint 5 (50%, pace simulation)');
     expect(hint.title).toMatch(/^Epic #1 T1: 25 pts left\./);
   });
   it('says done when nothing is left or the item is done', () => {
