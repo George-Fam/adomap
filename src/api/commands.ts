@@ -1,5 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
-import { toAppError, type Client } from './client';
+import { Channel, invoke } from '@tauri-apps/api/core';
+import { toAppError, type Client, type StateOptions } from './client';
 import type { AppSnapshot } from './generated/AppSnapshot';
 import type { Detection } from './generated/Detection';
 import type { HistoryRequest } from './generated/HistoryRequest';
@@ -21,7 +21,12 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 }
 
 export const tauriClient: Client = {
-  getState: () => call<AppSnapshot>('get_state'),
+  async getState({ ask = false, peek = false, onKeyring }: StateOptions = {}) {
+    const waiting = new Channel<null>(() => onKeyring?.('waiting'));
+    const [snapshot, unread] = await call<[AppSnapshot, boolean]>('get_state', { ask, peek, waiting });
+    if (unread) onKeyring?.('unread');
+    return snapshot;
+  },
   refresh: (options?: { codeSignIn?: boolean }) =>
     call<Refreshed>('refresh', options?.codeSignIn ? { codeSignIn: true } : undefined),
   history: (request: HistoryRequest) => call<HistoryResult>('history', { request }),
