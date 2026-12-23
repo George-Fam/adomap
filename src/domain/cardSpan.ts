@@ -1,7 +1,8 @@
 import type { WorkItem } from '../api/generated/WorkItem';
 import { columnIndex, withoutIdleColumns, type MapColumn, type MapModel } from './mapModel';
-import type { ColumnSpan, TeamAxis } from './teamAxis';
-import { descendantsIn } from './workspace';
+import type { ForecastTeams } from './pace/teamPace';
+import { defaultTeamAxis, type ColumnSpan, type TeamAxis } from './teamAxis';
+import { childrenIndex, descendantsIn } from './workspace';
 
 export type Placer = ReturnType<TeamAxis['placeOn']>;
 
@@ -28,6 +29,25 @@ export function cardSpan(card: WorkItem, below: readonly WorkItem[], place: Plac
 export interface ItemsSpan {
   first: MapColumn;
   last: MapColumn;
+}
+
+// Uses the same axis and span as the Map "From items" mark and Roadmap bar so every view agrees on an unplanned item's span.
+export function itemsSpanFinder(
+  model: MapModel,
+  teams: ForecastTeams | undefined,
+  items: Iterable<WorkItem>,
+): (item: WorkItem) => ItemsSpan | null {
+  const axis = defaultTeamAxis(model, teams);
+  const full = axis?.model ?? model;
+  const place = axis?.placeOn(full.columns) ?? columnPlacer(full.columns);
+  const kids = childrenIndex(items);
+  return (item) => {
+    if (place(item.iteration)) return null;
+    const span = cardSpan(item, descendantsIn(item.id, kids), place);
+    const first = span ? full.columns[span.first] : undefined;
+    const last = span ? full.columns[span.last] : undefined;
+    return first && last ? { first, last } : null;
+  };
 }
 
 // Map only: leaves model untouched; burndown, velocity, forecasts, Rollup and Table read its cells as the card's own sprint.
