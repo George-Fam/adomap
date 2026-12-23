@@ -3,7 +3,7 @@ import { byDate, columnPlacer, withSpanColumns } from '../../domain/cardSpan';
 import type { MapColumn, MapModel } from '../../domain/mapModel';
 import { findConflicts, type Conflict } from '../../domain/roadmapConflicts';
 import { defaultTeamAxis, type TeamAxis } from '../../domain/teamAxis';
-import { childrenIndex, isDone, openEdges } from '../../domain/workspace';
+import { byBacklog, childrenIndex, isDone, openEdges } from '../../domain/workspace';
 import type { ViewContext } from '../contract';
 import { targetText, type TargetText } from '../shared/dueText';
 import {
@@ -68,7 +68,7 @@ export function plan(ctx: ViewContext): Plan {
   };
   const groups = model.groups.map((g, gi) => {
     const rows = g.cells.flat().map(rowOf);
-    rows.sort((a, b) => (a.data.span?.first ?? n) - (b.data.span?.first ?? n));
+    rows.sort((a, b) => (a.data.span?.first ?? n) - (b.data.span?.first ?? n) || byBacklog(a.card, b.card));
     return {
       key: String(g.item?.id ?? `u${gi}`),
       item: g.item,

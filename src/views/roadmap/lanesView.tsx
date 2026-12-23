@@ -30,6 +30,7 @@ import { targetText, type TargetText } from '../shared/dueText';
 import { BlockedMark, UndatedNote, UnknownTargets, waveBadges, type WaveBadges } from './marks';
 import {
   buildLanes,
+  byStart,
   laneGroups,
   sprintRows,
   type Lane,
@@ -578,7 +579,7 @@ function arrows(sv: SVGSVGElement, host: HTMLElement, p: Paint, rows: Map<number
 function laneRows(p: Paint) {
   const split = (list: readonly LaneCard[]): Map<Lane, LaneCard[]> => {
     const by = new Map<Lane, LaneCard[]>(p.lanes.map((l) => [l, []]));
-    for (const c of [...list].sort((a, b) => (a.from ?? Infinity) - (b.from ?? Infinity))) by.get(c.lane)?.push(c);
+    for (const c of [...list].sort(byStart)) by.get(c.lane)?.push(c);
     return by;
   };
   const allBy = split(p.matching);

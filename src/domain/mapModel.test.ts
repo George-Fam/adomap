@@ -70,6 +70,26 @@ describe('buildMap', () => {
     expect(m.waves).toBeNull();
   });
 
+  it('puts groups and cards in backlog order, and those without a rank last by ID', () => {
+    const ranks = new Map([
+      [2, 20],
+      [12, 10],
+      [3, 9],
+      [6, 5],
+      [10, 1],
+      [11, 7],
+    ]);
+    const extra = [
+      item(13, 'Feature', 12, 'P\\S2'),
+      item(14, 'Feature', 12, 'P\\S2'),
+      item(15, 'Feature', 12, 'P\\S2'),
+    ];
+    ranks.set(15, 3);
+    const m = buildMap(snap([...items, ...extra].map((it) => ({ ...it, rank: ranks.get(it.id) ?? null }))), profile);
+    expect(m.groups.map((g) => g.item?.id ?? null)).toEqual([12, 2, null]);
+    expect(m.groups[0]?.cells[1]?.map((c) => c.id)).toEqual([15, 11, 13, 14]);
+  });
+
   it('removes hidden states and types', () => {
     const all = buildMap(snap(items), profile).groups.flatMap((g) => g.cells.flat().map((i) => i.id));
     expect(all).not.toContain(7);

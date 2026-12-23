@@ -57,6 +57,17 @@ The copy for this comparison stays on your computer. It has sprint and team name
 
 **Needs a decision** shows the first five items of **Attention**, in the same order, with the reasons. Snoozed items stay hidden. The toolbar filters do not apply to this panel. Select **Attention** for the full list.
 
+## Order of groups and cards
+
+**Rollup**, **Roadmap** and **Waves** follow the order of your backlog in Azure DevOps:
+
+- Groups follow the backlog order, and so do the cards inside a group.
+- **Roadmap** first sorts the cards of a group by the sprint they start in. Cards that start together follow the backlog order.
+- **Waves** first places linked cards near each other. The waves themselves come from the links.
+- Items without a place in the backlog come last, by ID.
+
+The order comes from the **Backlog rank** field in **Profile**. adomap detects it for your process: Stack Rank or Backlog Priority. Without this field, the order is by ID. **Table** lists the groups in this order too, and the cards of a group by sprint, wave and ID until you select a column to sort by. **Attention** has its own order.
+
 ## Points or count
 
 adomap chooses a unit for each team and shows why beside it. This applies to all five **Pace** charts and the **Sprint** summary, **By group**, and **Plan** lines. It also applies to **Overview** sprint pace, **Rollup**'s simple average, side panel forecasts, dashboard widgets, and MCP tools.

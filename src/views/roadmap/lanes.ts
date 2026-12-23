@@ -8,7 +8,7 @@ import { plannedConflict, type ConflictKind, type Planned } from '../../domain/r
 import { DAY, columnEnd, columnStart, time } from '../../domain/sprints';
 import type { TimeOf } from '../../domain/teamAxis';
 import { itemTeams, snapshotTeams } from '../../domain/teams';
-import { childrenIndex, descendantsIn, isDone, openEdges } from '../../domain/workspace';
+import { byBacklog, childrenIndex, descendantsIn, isDone, openEdges } from '../../domain/workspace';
 import { computeCard, plannedIn, type RoadmapCard } from './model';
 
 const EXTRA_DAYS = 21;
@@ -255,6 +255,11 @@ export function buildLanes(
   const axis = { start: Math.min(datedEnd, ...starts), end: ends.length ? Math.max(...ends) : datedEnd };
   const groups = model.groupLevel === model.cardLevel ? null : model.groups.map((g) => g.item);
   return { lanes, cards, groups, links, axis, undated: noDates, extras, now: time(asOf) ?? Date.now() };
+}
+
+// Infinity - Infinity is NaN, which is falsy: two cards without a sprint fall through to the backlog order.
+export function byStart(a: Pick<LaneCard, 'card' | 'from'>, b: Pick<LaneCard, 'card' | 'from'>): number {
+  return (a.from ?? Infinity) - (b.from ?? Infinity) || byBacklog(a.card, b.card);
 }
 
 export function laneGroups(
