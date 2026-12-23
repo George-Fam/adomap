@@ -3,6 +3,8 @@ import { chain, isDone, linksOf } from '../../domain/workspace';
 import type { Edge } from './layout';
 import { longestFirst, startFinder, type Reach } from './starts';
 
+export const FOCUS_ABOVE = 40;
+
 export interface FocusInput {
   cards: readonly WorkItem[];
   edges: readonly Edge[];
