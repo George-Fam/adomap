@@ -5,6 +5,38 @@ import { longestFirst, startFinder, type Reach } from './starts';
 
 export const FOCUS_ABOVE = 40;
 
+export interface FocusState {
+  // Null until somebody chooses: then the number of cards decides.
+  on: boolean | null;
+  start: number | null;
+  // One look at one chain from the side panel. It lies over the choice and never changes it.
+  look: Look | null;
+}
+
+export interface Look {
+  start: number;
+  // What leaving has to put back: done cards that were hidden, another chain in focus, the zoom.
+  doneShown: boolean;
+  overChain: boolean;
+  scale: number;
+}
+
+export const focusWanted = (f: FocusState, cards: number): boolean => f.look !== null || (f.on ?? cards > FOCUS_ABOVE);
+
+export function startAt(f: FocusState, start: number | null): FocusState {
+  return f.look && start !== null ? { ...f, look: { ...f.look, start } } : { on: true, start, look: null };
+}
+
+// A look from within a look still goes back to what was there before the first one.
+export function lookAt(f: FocusState, look: Look): FocusState {
+  const { look: first } = f;
+  return { ...f, look: { ...look, ...first, start: look.start, doneShown: look.doneShown || !!first?.doneShown } };
+}
+
+export function leave(f: FocusState): FocusState {
+  return f.look ? { ...f, look: null } : { ...f, on: false };
+}
+
 export interface FocusInput {
   cards: readonly WorkItem[];
   edges: readonly Edge[];

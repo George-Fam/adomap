@@ -73,7 +73,9 @@ export const VIEW_PARTS: Record<ViewMode, Part<DrawView>> = {
   }),
   waves: createPart(async () => {
     const { WavesView } = await import('../waves');
-    return ({ props, status, focusCard }) => <WavesView {...props} status={status} focusCard={focusCard} />;
+    return ({ props, status, focusCard, recall }) => (
+      <WavesView {...props} status={status} focusCard={focusCard} memory={recall()} />
+    );
   }),
   attention: createPart(async () => {
     const { AttentionView } = await import('../attention');
