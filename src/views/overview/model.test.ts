@@ -38,7 +38,7 @@ function ctx(items: WorkItem[], p: Profile = profile) {
     profile: p,
     byId: new Map(items.map((i) => [i.id, i])),
     links: { before: new Map(), after: new Map(), open: { before: new Map(), after: new Map() } },
-    openItemLinks: { before: new Map(), after: new Map(), through: new Set<number>() },
+    openItemLinks: { before: new Map(), after: new Map(), through: new Set<number>(), exact: [] },
     ready: new Set<number>(),
     isOwn: () => true,
     sprints: sprintsByPath(columns),

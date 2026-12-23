@@ -44,6 +44,15 @@ export function anyItem(ctx: ItemMaps, id: number): WorkItem | undefined {
 export interface ItemLinks extends LinkEnds {
   // Open link-only items under a finished item: the chain passes through them, but they are not counted.
   through: ReadonlySet<number>;
+  // The same links with the exact items they point to, for rules that compare those items' own dates.
+  exact: readonly ExactLink[];
+}
+
+export interface ExactLink {
+  pred: number;
+  succ: number;
+  // Listed item to report the predecessor on: itself, or the nearest one above a link-only item, done or not.
+  row: number;
 }
 
 // A link counts by its endpoints only while both are open. A link-only item stands under its nearest listed ancestor,
@@ -51,7 +60,7 @@ export interface ItemLinks extends LinkEnds {
 // is loaded, it holds nothing back.
 export function openItemLinks(dependencies: readonly Dependency[], maps: ItemMaps): ItemLinks {
   const through = new Set<number>();
-  const standIn = (id: number): number | null => {
+  const standIn = (id: number): { id: number; row: number } | null => {
     const it = anyItem(maps, id);
     if (!it || isDone(it)) return null;
     const seen = new Set<number>();
@@ -61,16 +70,19 @@ export function openItemLinks(dependencies: readonly Dependency[], maps: ItemMap
       cur = cur.parent === null ? undefined : anyItem(maps, cur.parent);
     }
     if (!cur || !maps.byId.has(cur.id)) return null;
-    if (!isDone(cur)) return cur.id;
+    if (!isDone(cur)) return { id: cur.id, row: cur.id };
     through.add(id);
-    return id;
+    return { id, row: cur.id };
   };
   const pairs = new Map<string, readonly [number, number]>();
+  const exact = new Map<string, ExactLink>();
   for (const { predecessor, successor } of dependencies) {
     const [from, to] = [standIn(predecessor), standIn(successor)];
-    if (from !== null && to !== null && from !== to) pairs.set(`${from}>${to}`, [from, to]);
+    if (from === null || to === null || from.id === to.id) continue;
+    pairs.set(`${from.id}>${to.id}`, [from.id, to.id]);
+    exact.set(`${predecessor}>${successor}`, { pred: predecessor, succ: successor, row: from.row });
   }
-  return { ...linksOf([...pairs.values()]), through };
+  return { ...linksOf([...pairs.values()]), through, exact: [...exact.values()] };
 }
 
 export function waitingOnIt(id: number, open: ItemLinks): number[] {
