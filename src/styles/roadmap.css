@@ -243,6 +243,7 @@
   height: 100%;
   padding: 0 0.35rem;
   font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
   white-space: nowrap;
   color: var(--fg);
 }
@@ -300,6 +301,7 @@
   );
   color: var(--fg);
   font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
   cursor: pointer;
   z-index: 1;
 }
