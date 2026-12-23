@@ -51,6 +51,7 @@
     "@fluentui/react-components": "^9.75.3",
     "@fluentui/react-icons": "^2.0.348",
     "azure-devops-extension-sdk": "^5.0.0",
+    "pdfmake": "0.3.16",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
