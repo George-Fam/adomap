@@ -1,3 +1,4 @@
+use adomap_core::azure_devops::fetch::SnapshotParts;
 use adomap_core::azure_devops::{discovery, extension_data, fetch, history};
 use std::collections::BTreeSet;
 
@@ -104,14 +105,27 @@ pub async fn detect_profile<B: Backend>(
 pub async fn fetch_snapshot<B: Backend>(
     settings_json: &str,
     profile_json: &str,
+    parts: &str,
     backend: B,
     page: PageOrigin<'_>,
+    now: impl FnOnce() -> u64,
 ) -> Result<String, String> {
     async {
         let (target, overlay) = active_project(settings_json)?;
         let profile: Profile = parse(profile_json, "The profile is not valid")?;
         let transport = FetchTransport::new(&target, backend, page)?;
-        to_json(&fetch::fetch_teams(&transport, &target, &profile, &overlay).await?)
+        let parts = match parts {
+            "all" => SnapshotParts::All,
+            "burndown" => SnapshotParts::Burndown { now: now() },
+            "cards" => SnapshotParts::Cards,
+            _ => {
+                return Err(AppError::new(
+                    ErrorCode::InvalidInput,
+                    "The snapshot parts are not valid.",
+                ))
+            }
+        };
+        to_json(&fetch::fetch_parts(&transport, &target, &profile, &overlay, parts).await?)
     }
     .await
     .map_err(|e| error_json(&e))
@@ -292,11 +306,31 @@ mod tests {
         let err = error(&block_on(detect_profile(secret_like, &fake, PAGE, || 0)).unwrap_err());
         assert_eq!(err.code, ErrorCode::InvalidInput);
         assert!(!err.message.contains("synthetic0token0value"));
-        let err = error(&block_on(fetch_snapshot(&settings_json(), "{", &fake, PAGE)).unwrap_err());
+        let err = error(
+            &block_on(fetch_snapshot(
+                &settings_json(),
+                "{",
+                "all",
+                &fake,
+                PAGE,
+                || 0,
+            ))
+            .unwrap_err(),
+        );
         assert_eq!(err.code, ErrorCode::InvalidInput);
         let no_project = r#"{"format":2,"connection":{"server_url":"https://tfs.example.com"}}"#;
         let profile = serde_json::to_string(&presets::builtin()[0]).unwrap();
-        let err = error(&block_on(fetch_snapshot(no_project, &profile, &fake, PAGE)).unwrap_err());
+        let err = error(
+            &block_on(fetch_snapshot(
+                no_project,
+                &profile,
+                "all",
+                &fake,
+                PAGE,
+                || 0,
+            ))
+            .unwrap_err(),
+        );
         assert_eq!(err.code, ErrorCode::InvalidInput);
         assert!(fake.sent().is_empty());
         assert_eq!(
@@ -316,7 +350,7 @@ mod tests {
         let profile = serde_json::to_string(&presets::builtin()[0]).unwrap();
         let errors = [
             block_on(detect_profile(foreign, &fake, PAGE, || 0)).unwrap_err(),
-            block_on(fetch_snapshot(foreign, &profile, &fake, PAGE)).unwrap_err(),
+            block_on(fetch_snapshot(foreign, &profile, "all", &fake, PAGE, || 0)).unwrap_err(),
         ];
         for err in errors {
             assert_eq!(error(&err).code, ErrorCode::Blocked);
@@ -342,7 +376,15 @@ mod tests {
             ..FakeBackend::default()
         };
         let profile = serde_json::to_string(&presets::builtin()[0]).unwrap();
-        let json = block_on(fetch_snapshot(&settings_json(), &profile, &fake, PAGE)).unwrap();
+        let json = block_on(fetch_snapshot(
+            &settings_json(),
+            &profile,
+            "all",
+            &fake,
+            PAGE,
+            || 0,
+        ))
+        .unwrap();
         let snapshot: Snapshot = serde_json::from_str(&json).unwrap();
         assert!(snapshot.items.is_empty());
         assert!(fake

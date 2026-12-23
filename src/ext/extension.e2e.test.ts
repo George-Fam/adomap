@@ -3,7 +3,7 @@ import scenarioText from '../../tools/scenario/scenario.json?raw';
 import type { AppError } from '../api/generated/AppError';
 import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
-import type { WasmBridge } from './bridge';
+import type { SnapshotParts, WasmBridge } from './bridge';
 import { profileNotice, projectsUsing } from '../domain/settings';
 import { createExtClient } from './extClient';
 import { LEGACY_COLLECTION, PROFILES_COLLECTION } from './profileStore';
@@ -271,7 +271,7 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
       JSON.stringify({ ...loaded.settings!, projects: loaded.settings!.projects.map((p) => ({ ...p, team })) });
     const fetchFor = async (team: string) =>
       JSON.parse(
-        await bridge.fetch_snapshot(withTeam(team), JSON.stringify(shared), () => fake.sdk.getAccessToken()),
+        await bridge.fetch_snapshot(withTeam(team), JSON.stringify(shared), 'all', () => fake.sdk.getAccessToken()),
       ) as Snapshot;
     const team = sc.teams[1]!;
     const scoped = await fetchFor(team.name);
@@ -379,5 +379,25 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     const sent = (await logged()).slice(before);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain(`/_apis/projects/${MOCK_PROJECT}?`);
+  });
+
+  it('reads only the parts of a snapshot each widget draws', async () => {
+    const settings = JSON.stringify({
+      format: 2,
+      connection: { server_url: baseUrl, collection: sc.collection, allow_http: true },
+      projects: [{ id: MOCK_PROJECT, name: sc.project, team: sc.teams[0]!.name }],
+      active_project: MOCK_PROJECT,
+    });
+    const token = async () => TOKEN;
+    const { profile } = JSON.parse(await bridge.detect_profile(settings, token)) as { profile: Profile };
+    const read = async (parts: SnapshotParts) => {
+      const before = (await logged()).length;
+      const snap = JSON.parse(await bridge.fetch_snapshot(settings, JSON.stringify(profile), parts, token)) as Snapshot;
+      return { snap, count: (await logged()).length - before };
+    };
+    const [all, burndown, cards] = [await read('all'), await read('burndown'), await read('cards')];
+    expect([all.count, burndown.count, cards.count]).toEqual([13, 6, 4]);
+    expect(burndown.snap).toEqual(all.snap);
+    expect(cards.snap).toEqual({ ...all.snap, calendar: null });
   });
 });

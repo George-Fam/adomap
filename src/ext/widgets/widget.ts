@@ -54,6 +54,9 @@ export function bootWidget(opts: WidgetBootOptions, kind: WidgetKind): IConfigur
       readOnly: true,
       fieldLookup,
       team,
+      // An opaque origin (Azure DevOps Server 25H2 sandbox) has no storage, so read only what this
+      // widget draws; elsewhere read the whole snapshot so the hub and other widgets share it via cache.
+      parts: globalThis.origin === 'null' ? (kind === 'burndown' ? 'burndown' : 'cards') : 'all',
       themeStorage: null,
     });
     show(message('Loading…'));
