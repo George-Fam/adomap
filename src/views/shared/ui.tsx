@@ -1,4 +1,4 @@
-import { Badge, Body1, Button, Tooltip } from '@fluentui/react-components';
+import { Badge, Body1, Button, Caption1, Tooltip } from '@fluentui/react-components';
 import { ArrowDownloadRegular, CopyRegular } from '@fluentui/react-icons';
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
@@ -49,6 +49,24 @@ export function NoMatch({
       hidden={hidden}
       className={className}
     />
+  );
+}
+
+const ONE_TEAM = {
+  before: 'Listed and counted items are from',
+  after: '. Whole project in Scope covers all teams.',
+};
+
+export function TeamNote({ team }: { team: string | null }) {
+  if (team === null) return null;
+  return (
+    <Caption1 as="p" className="team-note">
+      {ONE_TEAM.before}{' '}
+      <span className="team-note-name" title={team}>
+        {team}
+      </span>
+      {ONE_TEAM.after}
+    </Caption1>
   );
 }
 

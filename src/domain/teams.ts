@@ -26,6 +26,10 @@ export function hasLanes(snapshot: Snapshot, wholeProject: boolean): boolean {
   return wholeProject ? n >= 1 : n >= 2;
 }
 
+export function listedTeam(snapshot: Snapshot, wholeProject: boolean): string | null {
+  return hasLanes(snapshot, wholeProject) ? primaryTeam(snapshot, wholeProject) : null;
+}
+
 export function primaryOnly(snapshot: Snapshot, profile: Profile, wholeProject: boolean): Snapshot {
   const main = primaryTeam(snapshot, wholeProject);
   if (main === null || !hasLanes(snapshot, wholeProject)) return snapshot;

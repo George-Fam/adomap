@@ -24,6 +24,7 @@ export interface ViewInput {
   map: MapViewState;
   filter: string | undefined;
   status: StatusFilter;
+  team: string | null;
   openView: (view: ViewMode, filter?: string) => void;
   recall: () => ProjectMemory;
 }
@@ -33,8 +34,8 @@ type DrawView = (input: ViewInput) => ReactNode;
 export const VIEW_PARTS: Record<ViewMode, Part<DrawView>> = {
   overview: createPart(async () => {
     const { OverviewView } = await import('../overview');
-    return ({ props, openView, recall }) => (
-      <OverviewView {...props} open={openView} workingOnly={recall().pace?.workingOnly ?? false} />
+    return ({ props, team, openView, recall }) => (
+      <OverviewView {...props} team={team} open={openView} workingOnly={recall().pace?.workingOnly ?? false} />
     );
   }),
   sprint: createPart(async () => {
@@ -60,7 +61,9 @@ export const VIEW_PARTS: Record<ViewMode, Part<DrawView>> = {
   }),
   attention: createPart(async () => {
     const { AttentionView } = await import('../attention');
-    return ({ props, filter, recall }) => <AttentionView {...props} open={filter} memory={recall()} />;
+    return ({ props, filter, team, recall }) => (
+      <AttentionView {...props} team={team} open={filter} memory={recall()} />
+    );
   }),
   table: createPart(async () => {
     const { TableView } = await import('../table');
