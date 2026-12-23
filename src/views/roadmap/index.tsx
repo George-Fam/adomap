@@ -157,6 +157,7 @@ function RowBody({
   const { cols } = p;
   const n = cols.length;
   const select = (): void => actions.select(card.id);
+  const open = (): void => actions.openItem(card.id);
   const mine = conflictsOf.get(card.id) ?? [];
   const pctText = `${Math.round(d.pct * 100)}%`;
   const ttl = (id: number): string => `#${id} ${ctx.byId.get(id)?.title ?? ''}`.trim();
@@ -169,7 +170,7 @@ function RowBody({
   return (
     <>
       <div className="rm-label">
-        <button type="button" className="rm-title" title={summary} onClick={select}>
+        <button type="button" className="rm-title" title={summary} onClick={select} onDoubleClick={open}>
           {card.title}
         </button>
         {wave(card.id)}
@@ -199,6 +200,7 @@ function RowBody({
           // Set to true on the selected card's bar (Board), outside this memoised body.
           aria-pressed={false}
           onClick={select}
+          onDoubleClick={open}
         >
           <span className="rm-fill" />
           <span className="rm-marks">
@@ -222,6 +224,7 @@ function RowBody({
           title={unplannedText}
           aria-label={unplannedText}
           onClick={select}
+          onDoubleClick={open}
         >
           {String(d.openUnplanned)}
         </button>

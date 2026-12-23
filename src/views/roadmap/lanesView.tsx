@@ -389,6 +389,7 @@ function summaryOf(p: Paint, c: LaneCard): string {
 
 function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
   const select = (): void => p.actions.select(c.card.id);
+  const open = (): void => p.actions.openItem(c.card.id);
   const text = summaryOf(p, c);
   if (c.from === null || c.to === null) {
     const col = p.data.extras.find((x) => x.path === null);
@@ -405,6 +406,7 @@ function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
               : undefined
           }
           onClick={select}
+          onDoubleClick={open}
         >
           Unplanned
         </button>
@@ -444,6 +446,7 @@ function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
           } as CSSProperties
         }
         onClick={select}
+        onDoubleClick={open}
       >
         <span className="rm-fill" />
         <span className="rm-marks">
@@ -472,7 +475,13 @@ function LabelCell({ c, p }: { c: LaneCard; p: Paint }) {
   const first = outside[0];
   return (
     <div className="ln-labelcell">
-      <button className="rm-title" type="button" title={summaryOf(p, c)} onClick={() => p.actions.select(c.card.id)}>
+      <button
+        className="rm-title"
+        type="button"
+        title={summaryOf(p, c)}
+        onClick={() => p.actions.select(c.card.id)}
+        onDoubleClick={() => p.actions.openItem(c.card.id)}
+      >
         {c.card.title}
       </button>
       {c.alsoIn.length > 0 && (
