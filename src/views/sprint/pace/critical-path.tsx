@@ -2,6 +2,7 @@ import { Fragment, useMemo } from 'react';
 import type { WorkItem } from '../../../api/generated/WorkItem';
 import { criticalPath as computeCriticalPath, type CriticalPath } from '../../../domain/pace/criticalPath';
 import { plural } from '../../../domain/pace/stats';
+import { unitWords } from '../../../domain/pace/unit';
 import { formatNumber, linearScale, truncate } from '../../shared/chart/layout';
 import { AxisBottom } from '../../shared/chart/axes';
 import { Chart } from '../../shared/chart/frame';
@@ -39,6 +40,7 @@ function Critical({ ctx }: { ctx: PaceContext }) {
 function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
   const { chain, points, inDays, day, unit, estimate, sizes, total, left, capacity, perDay } = cp;
   const { label, late } = cp;
+  const words = unitWords(cp.measure);
   const { calendar } = ctx.view;
   const fmt = formatNumber;
 
@@ -47,7 +49,9 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
     title: `#${it.id} ${it.title}`,
     rows: [
       { label: 'State', value: it.state },
-      { label: 'Points', value: it.points === null ? 'not estimated' : `${fmt(it.points)} pts` },
+      ...(cp.measure === 'points'
+        ? [{ label: 'Points', value: it.points === null ? 'not estimated' : `${fmt(it.points)} pts` }]
+        : []),
       ...(inDays ? [{ label: 'Estimate', value: plural(estimate[k] ?? 0, day) }] : []),
       { label: 'Chain so far', value: `${fmt(from + (sizes[k] ?? 0))} of ${amount(total)}` },
       ...(late.has(it.id) ? [{ label: 'Target date', value: 'passed', color: LATE }] : []),
@@ -62,13 +66,13 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
         `The longest open dependency chain of the sprint: ${plural(chain.length, 'item')}, ` +
         (inDays
           ? `about ${plural(total, day)} in sequence, against ${plural(left, day)} left.`
-          : `${fmt(points)} points, against ${fmt(capacity)} points of pace in the ${plural(left, day)} left.`) +
+          : `${words.spoken(points)}, against ${words.spoken(capacity)} of pace in the ${plural(left, day)} left.`) +
         ` ${label}. Select an item to open it.`
       }
       height={150}
       margin={{ left: 56 }}
       legend={[
-        { label: `Open item in the chain (width = ${inDays ? `estimated ${day}s` : 'points'})`, color: OPEN },
+        { label: `Open item in the chain (width = ${inDays ? `estimated ${day}s` : words.long})`, color: OPEN },
         ...(late.size > 0 ? [{ label: 'Past its target date', color: LATE }] : []),
         inDays
           ? {
@@ -77,7 +81,7 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
               kind: 'outline' as const,
             }
           : {
-              label: `Pace until the sprint ends (${fmt(perDay)} pts/${day})`,
+              label: `Pace until the sprint ends (${fmt(perDay)} ${words.short}/${day})`,
               color: CAPACITY,
               kind: 'outline' as const,
             },
@@ -88,7 +92,7 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
           'Order',
           'Item',
           'State',
-          'Points',
+          ...(cp.measure === 'points' ? ['Points'] : []),
           ...(inDays ? [`Estimated ${day}s`] : []),
           'Chain so far',
           'Target passed',
@@ -97,7 +101,7 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
           String(i + 1),
           `#${it.id} ${it.title}`,
           it.state,
-          it.points === null ? '' : fmt(it.points),
+          ...(cp.measure === 'points' ? [it.points === null ? '' : fmt(it.points)] : []),
           ...(inDays ? [fmt(estimate[i] ?? 0)] : []),
           fmt(sizes.slice(0, i + 1).reduce((a, n) => a + n, 0)),
           late.has(it.id) ? 'yes' : '',
@@ -136,7 +140,10 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
                 {...tipProps(tip, tipOf(it, k, from), {
                   onActivate: () => ctx.actions.openItem(it.id),
                   label:
-                    `#${it.id} ${it.title}, ${it.points === null ? 'no points' : `${fmt(it.points)} points`}, ` +
+                    `#${it.id} ${it.title}, ` +
+                    (cp.measure === 'points'
+                      ? `${it.points === null ? 'no points' : `${fmt(it.points)} points`}, `
+                      : '') +
                     `${inDays ? `${plural(n, day)} estimated, ` : ''}${it.state}` +
                     `${isLateItem ? ', past its target date' : ''}. Open this item.`,
                 })}
@@ -192,7 +199,7 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
               ))}
             {!inDays && x(capacity) > 120 && (
               <text className="chart-bar-label" x={8} y={capY + rowH / 2} dy="0.32em">
-                {`${plural(left, day)} × ${fmt(perDay)} pts`}
+                {`${plural(left, day)} × ${fmt(perDay)} ${words.short}`}
               </text>
             )}
             {bars}

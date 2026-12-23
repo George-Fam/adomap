@@ -14,7 +14,7 @@ import { AxisBottom, AxisLeft } from '../../shared/chart/axes';
 import { Chart, type ChartProps, type Plot } from '../../shared/chart/frame';
 import { BarRect, RefLine } from '../../shared/chart/marks';
 import { tipProps, type Tip } from '../../shared/chart/tooltip';
-import { NO_POINTS_VELOCITY } from '../../../domain/pace/unit';
+import { NO_POINTS_VELOCITY, unitOf, unitWords } from '../../../domain/pace/unit';
 import { pointsAt } from './points-note';
 import { pointsInput, withWidth, type PaceChart, type PaceContext } from './types';
 
@@ -38,11 +38,10 @@ function velocityOf(
   | { note: string }
   | { teams: TeamVelocity[]; all: AllTeamsVelocity | null }
   | { data: ReturnType<typeof velocityData> } {
-  if (!ctx.usePoints) return { note: 'Velocity needs points; this profile has no points field.' };
   const at = pointsAt(ctx);
   if (at.kind !== 'here') return { note: at.note };
   const input = pointsInput(ctx);
-  if (noPointedItems(input)) return { note: NO_POINTS_VELOCITY };
+  if (unitOf(input) === 'points' && noPointedItems(input)) return { note: NO_POINTS_VELOCITY };
   const teams = teamVelocities(input);
   if (teams && teams.length > 0) return { teams, all: allTeamsVelocity(input, teams) };
   return { data: velocityData(input) };
@@ -53,17 +52,18 @@ function Velocity({ ctx }: { ctx: PaceContext }) {
   if ('note' in v) return <Note text={v.note} />;
   if ('teams' in v) return <Teams ctx={ctx} teams={v.teams} all={v.all} />;
   const { entries: data, average: avg } = v.data;
+  const { short, Long, amount, spoken } = unitWords(unitOf(ctx));
   if (data.length === 0) return <Note text="No finished sprints yet." />;
   const finished = data.filter((d) => !d.running);
   const average = avg?.value ?? null;
-  const averageLabel = avg ? `avg of last ${avg.n}: ${fmt(avg.value)} pts` : '';
+  const averageLabel = avg ? `avg of last ${avg.n}: ${amount(avg.value)}` : '';
   const running = data.some((d) => d.running);
   return (
     <Chart
       width={ctx.headless?.width}
       exportProject={ctx.view.projectName}
       summary={
-        `Points done in each of the last ${finished.length} finished sprints` +
+        `${Long} done in each of the last ${finished.length} finished sprints` +
         (avg ? `, ${averageLabel}` : '') +
         (running ? ', and in the running sprint so far' : '') +
         '. Select a bar to open that sprint.'
@@ -75,8 +75,8 @@ function Velocity({ ctx }: { ctx: PaceContext }) {
         ...(average === null ? [] : [{ label: averageLabel, color: AVERAGE, kind: 'dashed' as const }]),
       ]}
       table={{
-        caption: 'Points done per sprint',
-        columns: ['Sprint', 'Points done', 'Status'],
+        caption: `${Long} done per sprint`,
+        columns: ['Sprint', `${Long} done`, 'Status'],
         rows: data.map((d) => [d.name, fmt(d.value), status(d)]),
       }}
     >
@@ -91,10 +91,10 @@ function Velocity({ ctx }: { ctx: PaceContext }) {
           tip={tip}
           tipOf={(d) => ({
             title: d.running ? `${d.name} (running)` : d.name,
-            rows: [{ label: d.running ? 'Done so far' : 'Done', value: `${fmt(d.value)} pts`, color: DONE }],
+            rows: [{ label: d.running ? 'Done so far' : 'Done', value: amount(d.value), color: DONE }],
           })}
-          label={(d) => `${d.name}${d.running ? ', running' : ''}: ${fmt(d.value)} points done.`}
-          unit="pts"
+          label={(d) => `${d.name}${d.running ? ', running' : ''}: ${spoken(d.value)} done.`}
+          unit={short}
         />
       )}
     </Chart>
@@ -240,6 +240,7 @@ function Stack(props: {
   tip: Plot['tip'];
 }) {
   const { ctx, stack, width } = props;
+  const { amount, spoken } = unitWords(unitOf(ctx));
   const data = props.panel.entries as Array<Entry & { parts?: Parts }>;
   const x = bandScale(
     data.map((d) => d.name),
@@ -273,12 +274,12 @@ function Stack(props: {
         ]
           .filter(Boolean)
           .join(' ');
-        const label = `${st.team}, ${d.name}${d.running ? ', running' : ''}: ${fmt(b.value)} points done.`;
+        const label = `${st.team}, ${d.name}${d.running ? ', running' : ''}: ${spoken(b.value)} done.`;
         const tip: Tip = {
           title: d.running ? `${d.name} (running)` : d.name,
           rows: [
-            { label: d.running ? 'All teams, so far' : 'All teams', value: `${fmt(d.value)} pts`, color: DONE },
-            { label: st.team, value: `${fmt(b.value)} pts`, color: st.color },
+            { label: d.running ? 'All teams, so far' : 'All teams', value: amount(d.value), color: DONE },
+            { label: st.team, value: amount(b.value), color: st.color },
           ],
         };
         return (
@@ -319,7 +320,8 @@ function Stack(props: {
 const status = (d: Entry): string => (d.running ? 'running' : 'finished');
 
 function AllTeams({ ctx, all, teamNames }: { ctx: PaceContext; all: AllTeamsVelocity; teamNames: string[] }) {
-  const avg = all.average ? `avg of last ${all.average.n}: ${fmt(all.average.value)} pts` : '';
+  const { Long, amount, spoken } = unitWords(unitOf(ctx));
+  const avg = all.average ? `avg of last ${all.average.n}: ${amount(all.average.value)}` : '';
   const partsOf = (d: Entry): Parts => all.entries.find((e) => e.name === d.name && e.index === d.index)?.parts ?? [];
   const running = all.entries.some((d) => d.running);
   return (
@@ -333,17 +335,17 @@ function AllTeams({ ctx, all, teamNames }: { ctx: PaceContext; all: AllTeamsVelo
           tip: (d) => ({
             title: d.running ? `${d.name} (running)` : d.name,
             rows: [
-              { label: d.running ? 'All teams, so far' : 'All teams', value: `${fmt(d.value)} pts`, color: DONE },
-              ...partsOf(d).map((p) => ({ label: p.team, value: `${fmt(p.value)} pts`, color: DONE })),
+              { label: d.running ? 'All teams, so far' : 'All teams', value: amount(d.value), color: DONE },
+              ...partsOf(d).map((p) => ({ label: p.team, value: amount(p.value), color: DONE })),
             ],
           }),
-          label: (d) => `All teams, ${d.name}${d.running ? ', running' : ''}: ${fmt(d.value)} points done.`,
+          label: (d) => `All teams, ${d.name}${d.running ? ', running' : ''}: ${spoken(d.value)} done.`,
           stack: teamNames.map((team) => ({ team, color: teamColor(ctx, team) })),
         },
       ]}
       opts={{
         summary:
-          `Points done per sprint by all teams together, on ${all.team}'s sprints` +
+          `${Long} done per sprint by all teams together, on ${all.team}'s sprints` +
           (avg ? `, ${avg}` : '') +
           '. Select a bar to open that sprint.',
         legend: [
@@ -354,7 +356,7 @@ function AllTeams({ ctx, all, teamNames }: { ctx: PaceContext; all: AllTeamsVelo
           ...(all.average ? [{ label: avg, color: AVERAGE, kind: 'dashed' as const }] : []),
         ],
         table: {
-          caption: `Points done per sprint, all teams, on ${all.team}'s sprints`,
+          caption: `${Long} done per sprint, all teams, on ${all.team}'s sprints`,
           columns: ['Sprint', 'Status', 'All teams', ...teamNames],
           rows: all.entries.map((d) => [
             d.name,
@@ -371,7 +373,8 @@ function AllTeams({ ctx, all, teamNames }: { ctx: PaceContext; all: AllTeamsVelo
 function ByTeam({ ctx, shown }: { ctx: PaceContext; shown: TeamVelocity[] }) {
   const nameOf = (t: TeamVelocity): string => (t.isDefault && shown.length > 1 ? `${t.team} (default team)` : t.team);
   const avgOf = (t: TeamVelocity): string =>
-    t.data.average ? `avg of last ${t.data.average.n}: ${fmt(t.data.average.value)} pts` : '';
+    t.data.average ? `avg of last ${t.data.average.n}: ${unitWords(t.unit).amount(t.data.average.value)}` : '';
+  const { Long } = unitWords(unitOf(ctx));
   const running = shown.some((t) => t.data.entries.some((d) => d.running));
   const anyAverage = shown.some((t) => t.data.average);
   return (
@@ -383,13 +386,13 @@ function ByTeam({ ctx, shown }: { ctx: PaceContext; shown: TeamVelocity[] }) {
         average: t.data.average?.value ?? null,
         tip: (d) => ({
           title: `${d.running ? `${d.name} (running)` : d.name}, ${t.team}`,
-          rows: [{ label: d.running ? 'Done so far' : 'Done', value: `${fmt(d.value)} pts`, color: DONE }],
+          rows: [{ label: d.running ? 'Done so far' : 'Done', value: unitWords(t.unit).amount(d.value), color: DONE }],
         }),
-        label: (d) => `${t.team}, ${d.name}${d.running ? ', running' : ''}: ${fmt(d.value)} points done.`,
+        label: (d) => `${t.team}, ${d.name}${d.running ? ', running' : ''}: ${unitWords(t.unit).spoken(d.value)} done.`,
       }))}
       opts={{
         summary:
-          `Points done per sprint by each team, on its own sprints: ` +
+          `${Long} done per sprint by each team, on its own sprints: ` +
           shown
             .map(
               (t) =>
@@ -398,15 +401,15 @@ function ByTeam({ ctx, shown }: { ctx: PaceContext; shown: TeamVelocity[] }) {
             .join('; ') +
           '. Select a bar to open that sprint.',
         legend: [
-          { label: 'Points done in a finished sprint', color: DONE },
+          { label: `${Long} done in a finished sprint`, color: DONE },
           ...(running ? [{ label: 'Running sprint, so far', color: DONE, kind: 'outline' as const }] : []),
           ...(anyAverage
             ? [{ label: 'Average of the last 3 finished sprints', color: AVERAGE, kind: 'dashed' as const }]
             : []),
         ],
         table: {
-          caption: 'Points done per sprint, by team',
-          columns: ['Team', 'Sprint', 'Points done', 'Status'],
+          caption: `${Long} done per sprint, by team`,
+          columns: ['Team', 'Sprint', `${Long} done`, 'Status'],
           rows: shown.flatMap((t) => t.data.entries.map((d) => [t.team, d.name, fmt(d.value), status(d)])),
         },
       }}

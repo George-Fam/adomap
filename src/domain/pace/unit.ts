@@ -1,10 +1,39 @@
 import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
+import type { PaceInput } from './input';
+import { formatNumber } from './stats';
 
 export type BurndownUnit = 'points' | 'count';
 
 export function parseUnit(v: unknown): BurndownUnit | undefined {
   return v === 'points' || v === 'count' ? v : undefined;
 }
+
+export function unitOf(input: Pick<PaceInput, 'usePoints'>): BurndownUnit {
+  return input.usePoints ? 'points' : 'count';
+}
+
+export interface UnitWords {
+  short: 'pts' | 'items';
+  long: 'points' | 'items';
+  Long: 'Points' | 'Items';
+  amount: (n: number) => string;
+  spoken: (n: number) => string;
+}
+
+const items = (n: number): string => `${formatNumber(n)} ${n === 1 ? 'item' : 'items'}`;
+
+const WORDS: Record<BurndownUnit, UnitWords> = {
+  points: {
+    short: 'pts',
+    long: 'points',
+    Long: 'Points',
+    amount: (n) => `${formatNumber(n)} pts`,
+    spoken: (n) => `${formatNumber(n)} points`,
+  },
+  count: { short: 'items', long: 'items', Long: 'Items', amount: items, spoken: items },
+};
+
+export const unitWords = (unit: BurndownUnit): UnitWords => WORDS[unit];
 
 // Return copies: snapshots are cached and shared with the other Pace charts.
 export function inUnit(snaps: readonly HistorySnapshot[], unit: BurndownUnit): readonly HistorySnapshot[] {

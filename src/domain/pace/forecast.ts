@@ -14,9 +14,9 @@ import {
   type FutureSprint,
   type Simulation,
 } from './monteCarlo';
-import { formatNumber } from './stats';
 import { MONTHS } from './burndown';
 import { teamInput } from './teamPace';
+import { unitOf, unitWords, type BurndownUnit } from './unit';
 import { sprintSummaries } from './velocity';
 
 const LAST = 8;
@@ -97,7 +97,7 @@ export function forecastPlan(input: PaceInput): ForecastPlan {
         ? `${n.length} finished sprint${n.length === 1 ? '' : 's'} with dates`
         : n.some((v) => v.value > 0)
           ? null
-          : `no points done in its last ${n.length} sprints`;
+          : `no ${unitWords(unitOf(own)).long} done in its last ${n.length} sprints`;
     if (why) moved.push({ team: t.team, why });
     else {
       able.add(t.team);
@@ -126,7 +126,7 @@ export function forecastPlan(input: PaceInput): ForecastPlan {
 function basePlan(input: PaceInput): ForecastPlan {
   const { model, asOf } = input;
   const perSprint = sprintSummaries(input);
-  const sample = velocities(model.columns, perSprint, asOf, input.sprint, true)
+  const sample = velocities(model.columns, perSprint, asOf, input.sprint, unitOf(input) === 'points')
     .filter((v) => columnStart(model.columns[v.index] ?? { start: null }) !== null)
     .slice(-LAST);
   const now = time(asOf) ?? Date.now();
@@ -149,8 +149,7 @@ function basePlan(input: PaceInput): ForecastPlan {
   return { boundaries, sample };
 }
 
-export function forecastPrecheck(input: PaceInput, plan: ForecastPlan): string | null {
-  if (!input.usePoints) return 'Full burndown needs points. Set a points field in Profile.';
+export function forecastPrecheck(plan: ForecastPlan): string | null {
   const n = plan.sample.length;
   if (n < MIN_SPRINTS) {
     return `Full burndown and forecast need ${MIN_SPRINTS} finished sprints with dates; there ${n === 1 ? 'is' : 'are'} ${n}.`;
@@ -159,6 +158,7 @@ export function forecastPrecheck(input: PaceInput, plan: ForecastPlan): string |
 }
 
 export interface Forecast {
+  unit: BurndownUnit;
   points: { b: Boundary; remaining: number }[];
   sim: Simulation | null;
   future: FutureSprint[];
@@ -175,6 +175,7 @@ export interface Forecast {
 
 export interface TeamForecast {
   team: string;
+  unit: BurndownUnit;
   left: number;
   sim: Simulation | null;
   future: FutureSprint[];
@@ -230,6 +231,7 @@ function remainingBy(
   boundaries: Boundary[],
   item: ItemScope | undefined,
   key: (id: number) => string,
+  unit: BurndownUnit = unitOf(input),
 ): { b: Boundary; by: Map<string, number> }[] | null {
   const counts = countsIn(input);
   const byInstant = new Map(result.snapshots.map((snap) => [snap.instant, snap]));
@@ -242,11 +244,12 @@ function remainingBy(
     const scope = item ? subtree(snap.items, item.id) : null;
     for (const it of snap.items) {
       if (scope && !scope.has(it.id)) continue;
-      if (it.points === null || !counts(it)) continue;
+      const amount = unit === 'count' ? 1 : it.points;
+      if (amount === null || !counts(it)) continue;
       pointed = true;
       if (it.state_category !== 'completed' && it.state_category !== 'removed') {
         const k = key(it.id);
-        by.set(k, (by.get(k) ?? 0) + it.points);
+        by.set(k, (by.get(k) ?? 0) + amount);
       }
     }
     out.push({ b, by });
@@ -278,7 +281,8 @@ function fromNow(d: Forecast): Forecast | { note: string } {
 export function forecastFrom(input: PaceInput, plan: ForecastPlan, result: HistoryResult): Forecast | { note: string } {
   const only = onlyNow(result, plan.boundaries);
   const points = remainingAt(input, result, only ? [only] : plan.boundaries);
-  if (!points || (!only && points.length < 2)) return { note: 'No points in the backlog history.' };
+  if (!points || (!only && points.length < 2))
+    return { note: `No ${unitWords(unitOf(input)).long} in the backlog history.` };
   const d = simulated(input, plan, result, points);
   return only ? fromNow(d) : d;
 }
@@ -302,6 +306,7 @@ function simulated(
         )
       : null;
   return {
+    unit: unitOf(input),
     points,
     sim,
     future: sprints,
@@ -341,7 +346,7 @@ function teamsSimulated(
               firstFraction: f.firstFraction,
             })
           : null;
-      return { team: p.team, left, sample: p.sample.length, future: f.sprints, runs: r };
+      return { team: p.team, unit: unitOf(p.input), left, sample: p.sample.length, future: f.sprints, runs: r };
     })
     .filter((p) => p.left > 0);
   const ready = parts.every((p) => p.runs !== null);
@@ -354,6 +359,7 @@ function teamsSimulated(
   });
   const breakdown: TeamForecast[] = parts.map((p) => ({
     team: p.team,
+    unit: p.unit,
     left: p.left,
     sim: p.runs && summarizeRuns(p.runs),
     future: p.future,
@@ -365,10 +371,13 @@ function teamsSimulated(
   for (const m of teams.moved) {
     const left = before.get(m.team) ?? 0;
     if (left > 0) {
-      notes.push(`${m.team} cannot be forecast (${m.why}), so its ${formatNumber(left)} pts use ${fallback}'s pace.`);
+      notes.push(
+        `${m.team} cannot be forecast (${m.why}), so its ${unitWords(unitOf(input)).amount(left)} use ${fallback}'s pace.`,
+      );
     }
   }
   return {
+    unit: unitOf(input),
     points,
     sim: c?.sim ?? null,
     future,
@@ -385,8 +394,9 @@ function teamsSimulated(
 }
 
 function teamNote(t: TeamForecast, now: number): string {
-  const head = `${t.team}: ${formatNumber(t.left)} pts`;
-  if (!t.sim) return `${head}, no forecast: no points done in its last ${t.sample} sprints.`;
+  const { long, amount } = unitWords(t.unit);
+  const head = `${t.team}: ${amount(t.left)}`;
+  if (!t.sim) return `${head}, no forecast: no ${long} done in its last ${t.sample} sprints.`;
   const at = (k: number | null): string => {
     if (k === null) return 'not within 100 sprints';
     const f = t.future[k - 1];
@@ -412,7 +422,9 @@ export function forecastItem(
   const only = onlyNow(result, plan.boundaries);
   const points = remainingAt(input, result, only ? [only] : plan.boundaries, item);
   if (!points || (!only && points.length < 2)) {
-    return { note: `No points under ${item.label}. Estimate its cards to forecast it.` };
+    const why = unitOf(input) === 'count' ? 'No items to count under' : 'No points under';
+    const fix = unitOf(input) === 'count' ? '' : ' Estimate its cards to forecast it.';
+    return { note: `${why} ${item.label}.${fix}` };
   }
   const d = simulated(input, plan, result, points, item);
   d.notes.unshift(datesOnly(d) ? TEAMS_ATTRIBUTION_NOTE : ATTRIBUTION_NOTE);
@@ -421,7 +433,9 @@ export function forecastItem(
     const what = item.category === 'removed' ? 'removed' : 'done';
     d.notes.push(
       `${item.label} is already ${what} (${item.state}).` +
-        (left > 0 ? ` ${formatNumber(left)} pts under it are still open; no forecast is made.` : ''),
+        (left > 0
+          ? ` ${unitWords(d.unit).amount(left)} under it ${d.unit === 'count' && left === 1 ? 'is' : 'are'} still open; no forecast is made.`
+          : ''),
     );
     d.sim = null;
   } else if (d.sim && d.sim.done85 === 1) {
@@ -470,42 +484,43 @@ export function forecastSentence(d: Forecast): string {
   const text = wholeSentence(d);
   if (!d.item) return text;
   const { left } = forecastNow(d);
+  const { long, amount } = unitWords(d.unit);
   if (d.notes.some((n) => n.includes(' is already '))) {
-    return `${d.item.label}: already done${left > 0 ? `, with ${formatNumber(left)} pts still open under it` : ''}.`;
+    return `${d.item.label}: already done${left > 0 ? `, with ${amount(left)} still open under it` : ''}.`;
   }
-  if (left <= 0) return `${d.item.label}: nothing left, all points under it are done.`;
+  if (left <= 0) return `${d.item.label}: nothing left, all ${long} under it are done.`;
   return `${d.item.label}: ${text}`;
 }
 
 function wholeSentence(d: Forecast): string {
   const { sim, sample } = d;
   const { left } = forecastNow(d);
-  const fmt = formatNumber;
+  const { long, amount } = unitWords(d.unit);
   const horizon = sim ? sim.bands.length - 1 : 0;
   const extrapolated = d.future.slice(0, horizon).find((f) => f.extrapolated);
   const scope = d.filtered ? ' with the current filters' : '';
   if (left <= 0) {
     return d.filtered
-      ? 'Nothing left with the current filters: all shown points are done.'
-      : 'Nothing left: all backlog points are done.';
+      ? `Nothing left with the current filters: all shown ${long} are done.`
+      : `Nothing left: all backlog ${long} are done.`;
   }
-  if (!sim) return `No forecast: no points were done in the last ${sample.length} finished sprints${scope}.`;
+  if (!sim) return `No forecast: no ${long} were done in the last ${sample.length} finished sprints${scope}.`;
   if (d.byDate) {
     const teams = d.teams ?? [];
     const runs = `${sim.runs.toLocaleString('en')} simulated runs`;
     const outcomes = `50% likely done by ${forecastOutcome(d, sim.done50)}, 85% likely by ${forecastOutcome(d, sim.done85)}`;
     const one = teams.length === 1 ? teams[0] : undefined;
     if (one) {
-      let s = `${fmt(left)} pts left${scope}. At the pace of ${one.team}'s last ${one.sample} sprints (${runs}): ${outcomes}.`;
+      let s = `${amount(left)} left${scope}. At the pace of ${one.team}'s last ${one.sample} sprints (${runs}): ${outcomes}.`;
       if (extrapolated) s += ` Past its last planned sprint, dates assume its usual sprint length.`;
       return s;
     }
-    let s = `${fmt(left)} pts left${scope}, across ${teams.length} teams, each at its own pace (${runs}): ${outcomes}, when the last team is done.`;
+    let s = `${amount(left)} left${scope}, across ${teams.length} teams, each at its own pace (${runs}): ${outcomes}, when the last team is done.`;
     if (extrapolated) s += " Past a team's last planned sprint, its dates assume its usual sprint length.";
     return s;
   }
   let sentence =
-    `${fmt(left)} pts left${scope}. At the pace of the last ${sim.sample} sprints (${sim.runs.toLocaleString('en')} simulated runs): ` +
+    `${amount(left)} left${scope}. At the pace of the last ${sim.sample} sprints (${sim.runs.toLocaleString('en')} simulated runs): ` +
     `50% likely done by ${forecastOutcome(d, sim.done50)}, 85% likely by ${forecastOutcome(d, sim.done85)}.`;
   if (extrapolated) sentence += ` From ${extrapolated.name} on, dates assume the usual ${d.lengthDays}-day sprint.`;
   return sentence;

@@ -7,6 +7,7 @@ import { isDone, isInProgress, isLate } from '../workspace';
 import { cycleUnit, medianCycleTime } from './cycleTime';
 import type { PaceInput } from './input';
 import { formatNumber, plural } from './stats';
+import { unitOf, unitWords, type BurndownUnit } from './unit';
 import { sprintSummaries } from './velocity';
 
 const SLACK = 0.8;
@@ -26,7 +27,11 @@ interface Step {
   tried: number;
 }
 
-export function longestChain(items: readonly WorkItem[], after: ReadonlyMap<number, readonly number[]>): WorkItem[] {
+export function longestChain(
+  items: readonly WorkItem[],
+  after: ReadonlyMap<number, readonly number[]>,
+  sizeOf: (it: WorkItem) => number = (it) => it.points ?? 0,
+): WorkItem[] {
   const byId = new Map(items.map((it) => [it.id, it]));
   const best = new Map<number, Best>();
   const visiting = new Set<number>();
@@ -34,7 +39,8 @@ export function longestChain(items: readonly WorkItem[], after: ReadonlyMap<numb
     !b || a.points > b.points || (a.points === b.points && a.length > b.length);
   const enter = (id: number): Step => {
     visiting.add(id);
-    const own = byId.get(id)?.points ?? 0;
+    const it = byId.get(id);
+    const own = it ? sizeOf(it) : 0;
     return { id, own, top: { points: own, length: 1, next: null }, tried: 0 };
   };
   const from = (root: number): Best => {
@@ -96,6 +102,7 @@ export interface CriticalPath {
   points: number;
   inDays: boolean;
   day: string;
+  measure: BurndownUnit;
   unit: string;
   estimate: number[];
   sizes: number[];
@@ -113,13 +120,15 @@ export interface CriticalPath {
 }
 
 export function criticalPath(input: PaceInput): CriticalPath | { note: string } {
-  if (!input.usePoints) return { note: 'Critical path needs points. Set a points field in Profile.' };
+  const measure = unitOf(input);
+  const words = unitWords(measure);
+  const sizeOf = (it: WorkItem): number => (measure === 'count' ? 1 : (it.points ?? 0));
   const { model, asOf, calendar } = input;
   const col = model.columns[input.sprint];
   const open = model.groups
     .flatMap((g) => g.cells[input.sprint] ?? [])
     .filter((it) => input.visible(it.id) && !isDone(it));
-  const chain = longestChain(open, input.links.open.after);
+  const chain = longestChain(open, input.links.open.after, sizeOf);
   if (chain.length < 2) {
     return {
       note:
@@ -128,7 +137,7 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
           : 'No dependency chain among open items in this sprint. A chain needs at least two linked items.',
     };
   }
-  const points = chain.reduce((a, it) => a + (it.points ?? 0), 0);
+  const points = chain.reduce((a, it) => a + sizeOf(it), 0);
   if (points <= 0) return { note: 'Items on the longest chain have no points yet.' };
 
   const start = col ? columnStart(col) : null;
@@ -143,26 +152,28 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
       ? Math.max(0, Math.min(length, days(Math.max(now, start), end)))
       : null;
   const fmt = formatNumber;
+  const across =
+    measure === 'count'
+      ? plural(chain.length, 'item')
+      : `${words.amount(points)} across ${plural(chain.length, 'item')}`;
   if (left === null || length <= 0) {
     return {
-      note:
-        `The longest chain has ${fmt(points)} pts across ${plural(chain.length, 'item')}, but this sprint has no ` +
-        'dates to compare against.',
+      note: `The longest chain has ${across}, but this sprint has no dates to compare against.`,
     };
   }
 
   // Fall back from median cycle time to points-per-day pace when cycle times are unavailable.
   const median = medianCycleTime(input);
   const inDays = median !== null;
-  const unit = inDays ? `${day}s` : 'pts';
+  const unit = inDays ? `${day}s` : words.short;
   const estimate = median ? sequentialDays(chain, median.days, now, calendar) : [];
-  const sizes = chain.map((it, k) => (inDays ? (estimate[k] ?? 0) : (it.points ?? 0)));
+  const sizes = chain.map((it, k) => (inDays ? (estimate[k] ?? 0) : sizeOf(it)));
   const total = sizes.reduce((a, n) => a + n, 0);
   let perDay = 0;
   let capacity = left;
   let sprintsUsed = 0;
   if (!inDays) {
-    const before = velocities(model.columns, sprintSummaries(input), asOf, input.sprint, true)
+    const before = velocities(model.columns, sprintSummaries(input), asOf, input.sprint, measure === 'points')
       .filter((v) => v.index < input.sprint)
       .map((v) => v.value);
     const average = recentAverage(before);
@@ -170,7 +181,7 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
     if (average === null) {
       return {
         note:
-          `The longest chain has ${fmt(points)} pts across ${plural(chain.length, 'item')}, but there is no pace to ` +
+          `The longest chain has ${across}, but there is no pace to ` +
           'compare against. This needs finished items with activated and closed dates, or earlier finished sprints.',
       };
     }
@@ -190,8 +201,9 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
   } else {
     reason =
       `no cycle time to estimate with (it needs finished items with activated and closed dates), so by pace: ` +
-      `${fmt(total)} pts left on a chain of ${plural(chain.length, 'item')}, against ${fmt(capacity)} pts of pace in ` +
-      `${plural(left, day)} (${fmt(perDay)} pts/${day}, average of the last ${sprintsUsed} sprints)`;
+      `${measure === 'count' ? `${words.amount(total)} still open on the chain` : `${words.amount(total)} left on a chain of ${plural(chain.length, 'item')}`}, ` +
+      `against ${words.amount(capacity)} of pace in ` +
+      `${plural(left, day)} (${fmt(perDay)} ${words.short}/${day}, average of the last ${sprintsUsed} sprints)`;
   }
   const late = new Set(chain.filter((it) => isLate(it, asOf)).map((it) => it.id));
   return {
@@ -199,6 +211,7 @@ export function criticalPath(input: PaceInput): CriticalPath | { note: string } 
     points,
     inDays,
     day,
+    measure,
     unit,
     estimate,
     sizes,
