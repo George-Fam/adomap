@@ -33,8 +33,12 @@ function subscribe(l: () => void): () => void {
   return () => listeners.delete(l);
 }
 
+export function appSlotsOpen(): boolean {
+  return slots.length > 0;
+}
+
 export function useAppSlotsOpen(): boolean {
-  return useSyncExternalStore(subscribe, () => slots.length > 0);
+  return useSyncExternalStore(subscribe, appSlotsOpen);
 }
 
 export function AppOutlets() {

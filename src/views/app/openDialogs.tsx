@@ -1,0 +1,81 @@
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  DialogBody,
+  DialogContent,
+  DialogSurface,
+  DialogTitle,
+} from '@fluentui/react-components';
+import type { ReactNode } from 'react';
+import type { Store } from '../../state/store';
+import '../../styles/profile.css';
+import type { ProfileOptions } from '../profile/profileView';
+import type { ProjectsOptions } from '../projects/projectsDialog';
+import { closesOn, openDialog } from '../settings/dialog';
+import type { SettingsOptions } from '../settings/settingsDialog';
+import { createPart, LoadFailed, usePart, type Part } from './part';
+
+const profile = createPart(() => import('../profile/profileView').then((m) => m.ProfileDialog));
+const projects = createPart(() => import('../projects/projectsDialog').then((m) => m.ProjectsDialog));
+const settings = createPart(() => import('../settings/settingsDialog').then((m) => m.SettingsDialog));
+
+export const DIALOG_PARTS: ReadonlyArray<Part<unknown>> = [profile, settings, projects];
+
+function LoadedDialog<T>({
+  part,
+  title,
+  onClose,
+  children,
+}: {
+  part: Part<T>;
+  title: string;
+  onClose: () => void;
+  children: (value: T) => ReactNode;
+}) {
+  const { value, failed } = usePart(part);
+  if (value) return children(value);
+  if (!failed) return null;
+  return (
+    <Dialog open modalType="modal" onOpenChange={(_, d) => closesOn(d) && onClose()}>
+      <DialogSurface>
+        <DialogBody>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogContent>
+            <LoadFailed part={part} />
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={onClose}>Close</Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+export function openProfile(store: Store, opts: ProfileOptions = {}): void {
+  store.clearError();
+  openDialog('profile', (close) => (
+    <LoadedDialog part={profile} title="Profile" onClose={close}>
+      {(ProfileDialog) => <ProfileDialog store={store} opts={opts} onClose={close} />}
+    </LoadedDialog>
+  ));
+}
+
+export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
+  store.clearError();
+  openDialog('projects', (close) => (
+    <LoadedDialog part={projects} title="Projects" onClose={close}>
+      {(ProjectsDialog) => <ProjectsDialog store={store} opts={opts} onClose={close} />}
+    </LoadedDialog>
+  ));
+}
+
+export function openSettings(store: Store, opts: SettingsOptions): void {
+  store.clearError();
+  openDialog('settings', (close) => (
+    <LoadedDialog part={settings} title="Settings" onClose={close}>
+      {(SettingsDialog) => <SettingsDialog store={store} opts={opts} onClose={close} />}
+    </LoadedDialog>
+  ));
+}
