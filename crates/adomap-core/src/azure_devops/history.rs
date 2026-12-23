@@ -1,9 +1,6 @@
 //! Checked as a Reader on Server 25H2 (#95): `ASOF` filters on past values, `asOf` returns the
 //! values of that instant. Relations at an instant are NOT verified yet.
 use std::collections::HashSet;
-use std::future::Future;
-use std::sync::Mutex;
-use std::task::{Poll, Waker};
 
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 
@@ -17,10 +14,11 @@ use crate::domain::work_item::WorkItem;
 
 use super::fetch::{
     build_wiql, check_query_len, falls_back, hidden_type, map_items, query_ids, read_team_areas,
-    str_field, target_id, team_area_filter, TeamRead, TeamScope,
+    str_field, target_id, team_area_filter, PathTerm, TeamRead, TeamScope,
 };
+use super::shared_read::SharedReads;
 use super::transport::Transport;
-use super::wiql::{self, field as wiql_field, quote as wiql_quote};
+use super::wiql;
 use super::wire::{BatchRequest, WorkItem as WireItem};
 
 const HISTORY_CONCURRENCY: usize = 4;
@@ -62,31 +60,34 @@ pub async fn fetch_history<T: Transport>(
         None => None,
         Some(base) => {
             let iteration = match request.iteration.as_deref().map(str::trim) {
-                Some(path) if !path.is_empty() => format!(
-                    " AND {} UNDER {}",
-                    wiql_field(&profile.fields.iteration)?,
-                    wiql_quote(path)
-                ),
-                _ => String::new(),
+                Some(path) if !path.is_empty() => Some(PathTerm {
+                    field: profile.fields.iteration.clone(),
+                    under: true,
+                    value: path.to_string(),
+                }),
+                _ => None,
             };
-            let base_len = base.chars().count() + iteration.chars().count() + AS_OF_LEN;
+            let clause = match &iteration {
+                Some(term) => format!(" AND {}", term.wiql()?),
+                None => String::new(),
+            };
+            let base_len = base.chars().count() + clause.chars().count() + AS_OF_LEN;
             check_query_len(base_len)?;
             // The overlay's area path replaces the team's areas: no need to read them.
             let areas = match TeamScope::of(target) {
                 Some(t) if overlay.area_path.trim().is_empty() => {
-                    let read = shared_team_areas(team_key(target, profile), now, || {
-                        read_team_areas(transport, &t, profile)
-                    })
-                    .await?;
-                    team_area_filter(&t, read, base_len, &mut warnings)
+                    let key = team_key(target, profile);
+                    let read = || read_team_areas(transport, &t, profile);
+                    let read = TEAM_AREAS.get(key, now, true, |_, _| true, read).await?;
+                    read.and_then(|r| team_area_filter(&t, r, base_len, &mut warnings))
                 }
                 _ => None,
             };
             let query = match &areas {
-                Some(clause) => build_wiql(profile, overlay, Some(clause))?.unwrap_or(base),
+                Some(a) => build_wiql(profile, overlay, Some(&a.clause))?.unwrap_or(base),
                 None => base,
             };
-            Some(format!("{query}{iteration}"))
+            Some(format!("{query}{clause}"))
         }
     };
     let fetched: Vec<(HistorySnapshot, Vec<String>)> = stream::iter(planned.instants)
@@ -120,110 +121,23 @@ pub async fn fetch_history<T: Transport>(
     })
 }
 
-/// Includes the profile's area field because it decides `UNDER` vs `=`.
-fn team_key(target: &Target, profile: &Profile) -> String {
+fn project_key(target: &Target) -> String {
     let c = &target.connection;
-    let area = profile.fields.area_path.as_deref().unwrap_or_default();
     [
         c.server_url.trim_end_matches('/'),
         &c.collection,
         &target.project,
-        target.team.trim(),
-        area,
     ]
     .join("\n")
 }
 
-enum TeamEntry {
-    Reading(Vec<Waker>),
-    Read { at: u64, read: TeamRead },
+/// Includes the profile's area field because it decides `UNDER` vs `=`.
+fn team_key(target: &Target, profile: &Profile) -> String {
+    let area = profile.fields.area_path.as_deref().unwrap_or_default();
+    [&project_key(target), target.team.trim(), area].join("\n")
 }
 
-static TEAM_AREAS: Mutex<Vec<(String, TeamEntry)>> = Mutex::new(Vec::new());
-
-fn team_areas_lock() -> std::sync::MutexGuard<'static, Vec<(String, TeamEntry)>> {
-    crate::lock_unpoisoned(&TEAM_AREAS)
-}
-
-/// Removes `key`'s reading entry and wakes its waiters, unless the read completed (`done`):
-/// a call dropped or failed mid-read lets the next one read.
-struct ReadingGuard {
-    key: String,
-    done: bool,
-}
-
-impl Drop for ReadingGuard {
-    fn drop(&mut self) {
-        if self.done {
-            return;
-        }
-        let mut entries = team_areas_lock();
-        if let Some(n) = entries.iter().position(|(k, _)| *k == self.key) {
-            if let (_, TeamEntry::Reading(wakers)) = entries.remove(n) {
-                wakers.into_iter().for_each(Waker::wake);
-            }
-        }
-    }
-}
-
-/// Coalesces concurrent reads within `TEAM_AREAS_TTL_SECS`; errors are not cached.
-async fn shared_team_areas<F, Fut>(key: String, now: u64, read: F) -> Result<TeamRead, AppError>
-where
-    F: FnOnce() -> Fut,
-    Fut: Future<Output = Result<TeamRead, AppError>>,
-{
-    loop {
-        let reading = {
-            let mut entries = team_areas_lock();
-            entries.retain(|(_, e)| match e {
-                TeamEntry::Read { at, .. } => now >= *at && now - at < TEAM_AREAS_TTL_SECS,
-                TeamEntry::Reading(_) => true,
-            });
-            match entries.iter().find(|(k, _)| *k == key) {
-                Some((_, TeamEntry::Read { read, .. })) => return Ok(read.clone()),
-                Some((_, TeamEntry::Reading(_))) => true,
-                None => {
-                    entries.push((key.clone(), TeamEntry::Reading(Vec::new())));
-                    false
-                }
-            }
-        };
-        if !reading {
-            break;
-        }
-        std::future::poll_fn(|cx| {
-            let mut entries = team_areas_lock();
-            match entries.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, TeamEntry::Reading(wakers))) => {
-                    wakers.push(cx.waker().clone());
-                    Poll::Pending
-                }
-                _ => Poll::Ready(()),
-            }
-        })
-        .await;
-    }
-    let mut guard = ReadingGuard {
-        key: key.clone(),
-        done: false,
-    };
-    let found = read().await?;
-    let mut entries = team_areas_lock();
-    if let Some((_, entry)) = entries.iter_mut().find(|(k, _)| *k == key) {
-        let previous = std::mem::replace(
-            entry,
-            TeamEntry::Read {
-                at: now,
-                read: found.clone(),
-            },
-        );
-        if let TeamEntry::Reading(wakers) = previous {
-            wakers.into_iter().for_each(Waker::wake);
-        }
-    }
-    guard.done = true;
-    Ok(found)
-}
+static TEAM_AREAS: SharedReads<TeamRead> = SharedReads::new(TEAM_AREAS_TTL_SECS, false);
 
 async fn snapshot_at<T: Transport>(
     transport: &T,
@@ -234,29 +148,18 @@ async fn snapshot_at<T: Transport>(
     instant: String,
     now: u64,
 ) -> Result<(HistorySnapshot, Vec<String>), AppError> {
-    let past = is_past(&instant, now);
     let mut warnings = Vec::new();
     let Some(query) = query else {
-        let snapshot = HistorySnapshot {
-            instant,
-            past,
-            items: Vec::new(),
-            predecessors: Vec::new(),
-            dependencies: Vec::new(),
-        };
-        return Ok((snapshot, warnings));
+        let empty = snapshot(target, profile, overlay, instant, now, &HashSet::new(), &[]);
+        return Ok((empty, warnings));
     };
     let ids = query_ids(transport, Some(with_as_of(query, &instant)?)).await?;
     let mut wire = wiql::work_items(transport, &ids, |ids| batch_as_of(ids, &instant)).await?;
-    let (items, _, _) = map_items(target, profile, overlay, &wire);
-    let kept: HashSet<u32> = items.iter().map(|i| i.id).collect();
+    let kept = kept_ids(target, profile, overlay, &wire);
     let wanted = outside_predecessors(profile, &wire, &kept);
     if !wanted.is_empty() {
         match wiql::work_items(transport, &wanted, |ids| batch_as_of(ids, &instant)).await {
-            Ok(found) => wire.extend(found.into_iter().filter(|w| {
-                let item_type = str_field(w, &profile.fields.item_type).unwrap_or_default();
-                !hidden_type(profile, overlay, &item_type)
-            })),
+            Ok(found) => add_visible(profile, overlay, &mut wire, found),
             Err(e) if falls_back(&e) => warnings.push(format!(
                 "The dependencies outside the selection are unavailable ({}).",
                 e.message
@@ -264,18 +167,53 @@ async fn snapshot_at<T: Transport>(
             Err(e) => return Err(e),
         }
     }
-    // Mapped again with the predecessors: the links between both sides are kept.
-    let (all, dependencies, _) = map_items(target, profile, overlay, &wire);
+    let snapshot = snapshot(target, profile, overlay, instant, now, &kept, &wire);
+    Ok((snapshot, warnings))
+}
+
+fn kept_ids(
+    target: &Target,
+    profile: &Profile,
+    overlay: &ProjectOverlay,
+    wire: &[WireItem],
+) -> HashSet<u32> {
+    let (items, _, _) = map_items(target, profile, overlay, wire);
+    items.iter().map(|i| i.id).collect()
+}
+
+fn add_visible(
+    profile: &Profile,
+    overlay: &ProjectOverlay,
+    wire: &mut Vec<WireItem>,
+    outside: Vec<WireItem>,
+) {
+    wire.extend(outside.into_iter().filter(|w| {
+        let item_type = str_field(w, &profile.fields.item_type).unwrap_or_default();
+        !hidden_type(profile, overlay, &item_type)
+    }));
+}
+
+/// `wire` holds the selection and the predecessors outside it: the links between both sides
+/// are kept.
+fn snapshot(
+    target: &Target,
+    profile: &Profile,
+    overlay: &ProjectOverlay,
+    instant: String,
+    now: u64,
+    kept: &HashSet<u32>,
+    wire: &[WireItem],
+) -> HistorySnapshot {
+    let (all, dependencies, _) = map_items(target, profile, overlay, wire);
     let (inside, outside): (Vec<WorkItem>, Vec<WorkItem>) =
         all.into_iter().partition(|i| kept.contains(&i.id));
-    let snapshot = HistorySnapshot {
+    HistorySnapshot {
+        past: is_past(&instant, now),
         instant,
-        past,
         items: inside.into_iter().map(history_item).collect(),
         predecessors: outside.into_iter().map(history_item).collect(),
         dependencies,
-    };
-    Ok((snapshot, warnings))
+    }
 }
 
 fn outside_predecessors(profile: &Profile, wire: &[WireItem], kept: &HashSet<u32>) -> Vec<u32> {
@@ -313,6 +251,7 @@ fn history_item(w: WorkItem) -> HistoryItem {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+    use std::task::Poll;
 
     use serde_json::{json, Value};
 
@@ -473,7 +412,7 @@ mod tests {
         );
         let posts = f.posts.lock().unwrap();
         assert_eq!(posts.len(), 6);
-        let iteration = wiql_field(&profile().fields.iteration).unwrap();
+        let iteration = wiql::field(&profile().fields.iteration).unwrap();
         for instant in ["2026-04-14T00:00:00Z", "2026-04-19T23:30:00Z"] {
             let n = posts
                 .iter()
