@@ -1,3 +1,4 @@
+use tauri::ipc::Request;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -8,8 +9,7 @@ use crate::domain::history::{HistoryRequest, HistoryResult};
 use crate::domain::mark::ReadMark;
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::settings::ProjectOverlay;
-use crate::text_file;
-use crate::{App, TraceFile};
+use crate::{pdf_file, text_file, App, TraceFile};
 
 #[tauri::command]
 pub fn get_state(app: State<'_, App>) -> AppSnapshot {
@@ -160,11 +160,30 @@ pub async fn save_text_file(
     handle: AppHandle,
 ) -> Result<Option<String>, AppError> {
     let request = text_file::check(&name, &mime, &text)?;
-    let (label, extension) = request.filter;
+    save_where_chosen(&handle, &request.name, request.filter, text.as_bytes()).await
+}
+
+// The bytes are the raw request body: as JSON, every byte would be a number.
+#[tauri::command]
+pub async fn save_pdf_file(
+    request: Request<'_>,
+    handle: AppHandle,
+) -> Result<Option<String>, AppError> {
+    let pdf = pdf_file::check(request.headers(), request.body())?;
+    save_where_chosen(&handle, pdf.name, pdf_file::FILTER, pdf.bytes).await
+}
+
+// Writes only to the file the user picked, and gives back only its name.
+async fn save_where_chosen(
+    handle: &AppHandle,
+    name: &str,
+    (label, extension): (&str, &str),
+    bytes: &[u8],
+) -> Result<Option<String>, AppError> {
     let mut dialog = handle
         .dialog()
         .file()
-        .set_file_name(request.name)
+        .set_file_name(name)
         .add_filter(label, &[extension]);
     if let Some(window) = handle.get_webview_window("main") {
         dialog = dialog.set_parent(&window);
@@ -178,7 +197,7 @@ pub async fn save_text_file(
         return Ok(None);
     };
     let path = chosen.into_path().map_err(|_| unexpected())?;
-    std::fs::write(&path, text)
+    std::fs::write(&path, bytes)
         .map_err(|_| AppError::new(ErrorCode::Storage, "Could not write the file."))?;
     Ok(Some(text_file::shown_name(&path)))
 }
