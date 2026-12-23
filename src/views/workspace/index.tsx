@@ -308,8 +308,8 @@ export function Workspace({
       loadHistory: (request) => store.history(request),
       remember,
       setCardLevel: (level) => {
-        const g = built.ctx.model.groupLevel;
-        if (level >= g) setLevels(g, level);
+        // Cards cannot sit above Rows, so showing a level above Rows moves Rows up with it.
+        setLevels(Math.min(built.ctx.model.groupLevel, level), level);
       },
       toggleGroup: (key) =>
         setCollapsedState((cur) => {
