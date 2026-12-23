@@ -62,7 +62,8 @@ import {
 } from './context';
 
 const LINK_DATES_NOTE =
-  'link_dates compares the two items of each open link: needed_by is the start of the sprint the successor is in, ' +
+  'link_dates compares the two items of each open link: needed_by is the start of the sprint the successor is in, or ' +
+  'without one the earliest sprint with open work inside it (planned_item), ' +
   'and dependency_risk is true when the predecessor target is after it. days_after_needed_by is null when a date is ' +
   'missing: then nothing is known, which does not mean the link is on time. ';
 

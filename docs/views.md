@@ -161,9 +161,9 @@ An open item is late once its target has passed. The rule is the same in every v
 
 **Dependency risk** compares the two items of an open link:
 
-- An item is **needed by** the start of the sprint in which the waiting item is planned. Only the waiting item's own sprint counts, not the sprints of items below it.
-- When the target of the item it waits on is after that date, the link is a risk. The side panel shows both dates and the days between them, under **Waits on** and **Blocks**. For an item that is not a card at the chosen level, the panel lists the item's own open links. **Attention** shows it as a reason on the item that others wait on.
-- When the waiting item has no sprint, or a sprint without dates, there is **no date to compare**. The link is an order to keep, not a late dependency.
+- An item is **needed by** the start of the sprint in which the waiting item is planned. When the waiting item has no sprint, the earliest sprint with open work inside it counts, and adomap names that work.
+- When the target of the item it waits on is after that date, the link is a risk. The side panel shows both dates and the days between them, under **Waits on** and **Blocks**. For an item that is not a card at the chosen level, the panel lists the item's own open links. **Attention** shows it as a reason on the item that others wait on. It leaves out a link inside one sprint when the first item has no target date: the Roadmap already shows that as **Same sprint**.
+- When neither the waiting item nor the open work inside it has a sprint with dates, there is **no date to compare**. The link is an order to keep, not a late dependency.
 - A link to a task compares the dates of that task, not of its story. A link with a done item is not compared.
 
 A **planning conflict** and a dependency risk are two different checks. A planning conflict compares the sprints in which two cards sit on the Roadmap, including the items below them. A dependency risk compares the dates of the two linked items. One link can have both. The side panel then shows one warning, with the name of the planning conflict, and the dates below it.
