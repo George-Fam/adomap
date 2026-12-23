@@ -1,9 +1,12 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { lateCheck } from '../../domain/due';
+import { dueCheck, type Late } from '../../domain/due';
 import type { MapColumn } from '../../domain/mapModel';
+import type { ViewContext } from '../contract';
 import { plural } from '../shared/format';
+import { waitingOnIt, type ItemLinks } from '../../domain/linkItems';
 import {
+  cardRows,
   chain,
   childrenIndex,
   daysSince,
@@ -11,6 +14,7 @@ import {
   isBlocked,
   isDependencyItem,
   isDone,
+  tellsBlocked,
   type Links,
 } from '../../domain/workspace';
 
@@ -19,14 +23,17 @@ export interface BlockedRow {
   age: number | null;
   parentTitle: string | null;
   holdsUp: number;
+  openBelow: number;
+  waiting: number[];
 }
 
 export interface DependencyRow {
   item: WorkItem;
   age: number | null;
-  late: boolean;
+  late: Late | null;
   parentTitle: string | null;
-  waiting: WorkItem[];
+  waiting: number[];
+  waitingCards: WorkItem[];
   affects: number;
 }
 
@@ -35,6 +42,7 @@ export interface Inputs {
   profile: Profile;
   links: Links;
   sprints: ReadonlyMap<string, MapColumn>;
+  openItemLinks: ItemLinks;
   asOf: string;
   cardIds: ReadonlySet<number>;
 }
@@ -43,6 +51,7 @@ export function openDescendants(id: number, kids: ReadonlyMap<number, WorkItem[]
   return descendantsIn(id, kids).filter((it) => !isDone(it)).length;
 }
 
+// Days since the last state change, falling back to last changed when state_changed is absent.
 export function ageOf(it: WorkItem, asOf: string): number | null {
   return daysSince(it.state_changed, asOf) ?? daysSince(it.changed, asOf);
 }
@@ -54,7 +63,8 @@ export function blockedRows(inp: Inputs): BlockedRow[] {
   const rows: BlockedRow[] = [];
   for (const item of inp.byId.values()) {
     if (isDone(item) || !isBlocked(item, inp.profile)) continue;
-    let holds = openDescendants(item.id, kids);
+    const openBelow = openDescendants(item.id, kids);
+    let holds = openBelow;
     if (inp.cardIds.has(item.id)) {
       for (const d of chain(item.id, inp.links.open).downstream) {
         const o = inp.byId.get(d);
@@ -66,6 +76,8 @@ export function blockedRows(inp: Inputs): BlockedRow[] {
       age: ageOf(item, inp.asOf),
       parentTitle: item.parent === null ? null : (inp.byId.get(item.parent)?.title ?? null),
       holdsUp: holds,
+      openBelow,
+      waiting: waitingOnIt(item.id, inp.openItemLinks),
     });
   }
   return rows.sort((a, b) => ageKey(b.age) - ageKey(a.age) || a.item.id - b.item.id);
@@ -75,25 +87,54 @@ export function dependencyRows(inp: Inputs): { open: DependencyRow[]; closed: De
   const kids = childrenIndex(inp.byId.values());
   const open: DependencyRow[] = [];
   const closed: DependencyRow[] = [];
-  const isLate = lateCheck(inp.sprints, inp.asOf);
   for (const item of inp.byId.values()) {
     if (!isDependencyItem(item, inp.profile)) continue;
     const parent = item.parent === null ? undefined : inp.byId.get(item.parent);
-    const waiting = (inp.links.open.after.get(item.id) ?? [])
+    const waitingCards = (inp.links.open.after.get(item.id) ?? [])
       .map((i) => inp.byId.get(i))
       .filter((o): o is WorkItem => o !== undefined);
     const row: DependencyRow = {
       item,
       age: ageOf(item, inp.asOf),
-      late: isLate(item),
+      late: dueCheck(item, inp.sprints, inp.asOf).late,
       parentTitle: parent?.title ?? null,
-      waiting,
+      waiting: waitingOnIt(item.id, inp.openItemLinks),
+      waitingCards,
+      // Open items under the same parent besides this dependency (which is included when open).
       affects: parent ? openDescendants(parent.id, kids) - (isDone(item) ? 0 : 1) : 0,
     };
     (isDone(item) ? closed : open).push(row);
   }
   const byAge = (a: DependencyRow, b: DependencyRow): number => ageKey(b.age) - ageKey(a.age) || a.item.id - b.item.id;
   return { open: open.sort(byAge), closed: closed.sort(byAge) };
+}
+
+export interface HeldUp {
+  hasBlocked: boolean;
+  hasDeps: boolean;
+  blocked: BlockedRow[];
+  open: DependencyRow[];
+  closed: DependencyRow[];
+  cardIds: ReadonlySet<number>;
+}
+
+export type HeldUpContext = Pick<
+  ViewContext,
+  'model' | 'profile' | 'byId' | 'links' | 'openItemLinks' | 'sprints' | 'asOf'
+>;
+
+export function heldUp(ctx: HeldUpContext): HeldUp {
+  const cardIds = new Set(cardRows(ctx.model).map((r) => r.item.id));
+  const inp = { ...ctx, cardIds };
+  const hasBlocked = tellsBlocked(ctx.profile);
+  const hasDeps = ctx.profile.dependency_types.length > 0;
+  return {
+    hasBlocked,
+    hasDeps,
+    blocked: hasBlocked ? blockedRows(inp) : [],
+    ...(hasDeps ? dependencyRows(inp) : { open: [], closed: [] }),
+    cardIds,
+  };
 }
 
 export function summary(blocked: BlockedRow[], openDeps: number): string {

@@ -1,15 +1,16 @@
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { dueCheck, type Late } from '../../domain/due';
 import { waitingOnIt } from '../../domain/linkItems';
-import type { MapColumn } from '../../domain/mapModel';
 import { childrenIndex, daysSince, isInProgress } from '../../domain/workspace';
+import { heldUp, type HeldUp, type HeldUpContext } from '../blockers/model';
 import type { ViewContext } from '../contract';
+import type { MapColumn } from '../../domain/mapModel';
 import { attentionInput, runRules, undatedItems, type RuleKey } from './model';
-import { reasonText } from './text';
+import { heldReason, reasonText } from './text';
 
 export const THRESHOLDS = [7, 14, 30] as const;
 
-export type ReasonKey = Exclude<RuleKey, 'carryOver' | 'lateTarget'> | 'leftIn';
+export type ReasonKey = Exclude<RuleKey, 'carryOver' | 'lateTarget'> | 'leftIn' | 'blocked' | 'dependency';
 
 export interface Reason {
   key: ReasonKey;
@@ -19,7 +20,6 @@ export interface Reason {
 
 export interface Row {
   item: WorkItem;
-  card: boolean;
   waiting: number[];
   late: Late | null;
   unchanged: number | null;
@@ -30,17 +30,17 @@ export interface Attention {
   rows: Row[];
   next: Row[];
   undated: number;
+  held: HeldUp;
   kids: Map<number, WorkItem[]>;
   sprints: ReadonlyMap<string, MapColumn>;
   off: Array<{ key: RuleKey; title: string; needs: string }>;
 }
 
-export type AttentionContext = Pick<
-  ViewContext,
-  'model' | 'profile' | 'byId' | 'ready' | 'asOf' | 'sprints' | 'openItemLinks'
->;
+export type AttentionContext = HeldUpContext & Pick<ViewContext, 'ready'>;
 
 const REASON_ORDER: readonly ReasonKey[] = [
+  'blocked',
+  'dependency',
   'late',
   'stale',
   'leftIn',
@@ -65,10 +65,8 @@ function byImportance(a: Row, b: Row): number {
 
 export function buildAttention(ctx: AttentionContext): Attention {
   const input = attentionInput(ctx, THRESHOLDS[0]);
-  const cards = new Set(input.cards.map((c) => c.item.id));
   const rowOf = (item: WorkItem): Row => ({
     item,
-    card: cards.has(item.id),
     waiting: waitingOnIt(item.id, ctx.openItemLinks),
     late: null,
     // Work in progress only, like the Stale check: the order uses no number the row does not show.
@@ -101,12 +99,18 @@ export function buildAttention(ctx: AttentionContext): Attention {
     if (due.leftIn !== null && !due.late?.sprint)
       rowFor(item).reasons.push({ key: 'leftIn', text: reasonText('leftIn', due.leftIn), amount: 0 });
   }
+  const held = heldUp(ctx);
+  for (const r of held.blocked)
+    rowFor(r.item).reasons.push({ key: 'blocked', text: heldReason('blocked', r), amount: r.age ?? 0 });
+  for (const r of held.open)
+    rowFor(r.item).reasons.push({ key: 'dependency', text: heldReason('dependency', r), amount: r.age ?? 0 });
   const at = (r: Reason): number => REASON_ORDER.indexOf(r.key);
   for (const row of rows.values()) row.reasons.sort((a, b) => at(a) - at(b));
   return {
     rows: [...rows.values()].sort(byImportance),
     next,
     undated: undatedItems(input).length,
+    held,
     kids: childrenIndex(input.items),
     sprints: input.sprints,
     off,

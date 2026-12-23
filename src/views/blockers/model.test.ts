@@ -26,6 +26,13 @@ describe('blockers model', () => {
     profile,
     links: { ...linksOf([[2, 3]]), open: linksOf([[2, 3]]) },
     sprints: sprintsByPath([{ path: 'P\\S1', name: 'S1', start: null, finish: '2026-01-12T00:00:00Z' }]),
+    openItemLinks: {
+      ...linksOf([
+        [1, 3],
+        [2, 3],
+      ]),
+      through: new Set<number>(),
+    },
     asOf: '2026-01-21T00:00:00Z',
     cardIds: new Set([2, 3, 4]),
   };
@@ -34,9 +41,14 @@ describe('blockers model', () => {
     expect(rows.map((r) => [r.item.id, r.age, r.holdsUp])).toEqual([[2, 20, 1]]);
     expect(summary(rows, 1)).toBe('1 blocked · 1 open external dependency · oldest 20 days');
   });
+  it('tells open items waiting by links from open items below', () => {
+    const rows = blockedRows({ ...inp, profile: { ...profile, blocked_states: ['Blocked', 'Active'] } });
+    const one = rows.find((r) => r.item.id === 1);
+    expect([one?.waiting, one?.openBelow]).toEqual([[3], 3]);
+  });
   it('splits dependencies, flags late by target or ended sprint, counts affected siblings', () => {
     const { open, closed } = dependencyRows(inp);
-    expect(open.map((r) => [r.item.id, r.late, r.affects])).toEqual([
+    expect(open.map((r) => [r.item.id, r.late !== null, r.affects])).toEqual([
       [5, true, 2],
       [7, true, 0],
       [8, false, 0],

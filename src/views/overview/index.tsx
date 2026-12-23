@@ -27,7 +27,6 @@ export interface OverviewOptions {
 
 const VIEW_LABEL: Partial<Record<ViewMode, string>> = {
   sprint: 'Sprint',
-  blockers: 'Blockers',
   attention: 'Attention',
   rollup: 'Rollup',
 };
@@ -204,7 +203,7 @@ export function OverviewView({ ctx, actions, open: openView, workingOnly }: Over
       <div className="ov-grid">
         <PaceCard ctx={ctx} actions={actions} options={options} />
         <CountCard
-          spec={{ key: 'held', title: 'Held up', view: 'blockers' }}
+          spec={{ key: 'held', title: 'Held up', view: 'attention', filter: 'heldUp' }}
           sig={heldUp}
           what="open items blocked or waiting on an external dependency"
           none="Nothing blocked or waiting on an external dependency."

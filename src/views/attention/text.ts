@@ -1,3 +1,4 @@
+import type { BlockedRow } from '../blockers/model';
 import { plural } from '../shared/format';
 import type { ReasonKey } from './rank';
 
@@ -7,6 +8,13 @@ export function reasonText(key: ReasonKey, detail: string): string {
   if (key === 'stale') return `No change for ${detail}`;
   if (key === 'leftIn') return `Left in ${detail}`;
   return capital(detail);
+}
+
+export function heldReason(kind: 'blocked' | 'dependency', r: Pick<BlockedRow, 'item' | 'age'>): string {
+  const age = r.age === null ? '' : ` ${plural(r.age, 'day')}`;
+  if (kind === 'dependency') return age ? `External dependency, open${age}` : 'External dependency';
+  const why = (r.item.blocked_reason ?? '').trim();
+  return why ? `Blocked${age}: ${why}` : `Blocked${age}`;
 }
 
 // Checks grouped under the zero-hit filter when they have no matches.
@@ -38,6 +46,21 @@ export const ALL = {
   hint: 'Sorted by open items waiting on it, then days late, then days without a change (in progress only)',
 };
 
+export const HELD = {
+  label: 'Held up',
+  hint: 'Blocked or waiting on someone outside the team, longest first',
+  blocked: 'Blocked items',
+  dependencies: 'External dependencies',
+  closedLabel: 'Closed external dependencies',
+  closed: (n: number): string => `${n} closed`,
+  others: (n: number): string => `${plural(n, 'other open item')} there`,
+  noBlocked: 'Nothing is blocked.',
+  noDeps: 'No open external dependencies.',
+  guideBlocked: 'Select which states count as blocked in Profile → Blocked states.',
+  guideDeps: 'Select which types count as external dependencies in Profile → Dependency types.',
+  guideBoth: 'Select blocked states and external dependency types in Profile → Blocked states and Dependency types.',
+};
+
 export const COLUMNS = { item: 'Item', state: 'State', waiting: 'Waiting on it' };
 export const WHY = 'Why it is here';
 export const NONE = 'None';
@@ -56,6 +79,11 @@ export const HEADS = {
   unchanged: 'No change for',
   closed: 'Closed',
   disagree: 'What disagrees',
+  reason: 'Reason',
+  blockedFor: 'Blocked for',
+  owner: 'Owner',
+  openFor: 'Open for',
+  target: 'Target date',
 };
 
 export const under = (parent: string): string => `under ${parent}`;

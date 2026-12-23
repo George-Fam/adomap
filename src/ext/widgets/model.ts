@@ -3,8 +3,8 @@ import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { pointedBelow } from '../../domain/pace/points';
 import { defaultSprint, summarize, type Summary } from '../../domain/sprintReview';
-import { cardRows, isDone, tellsBlocked } from '../../domain/workspace';
-import { blockedRows, dependencyRows } from '../../views/blockers/model';
+import { isDone } from '../../domain/workspace';
+import { heldUp as heldRows } from '../../views/blockers/model';
 import type { ViewContext } from '../../views/contract';
 import { mapOptionsFor, viewContext } from '../../views/context';
 
@@ -60,12 +60,7 @@ export interface HeldUp {
 }
 
 export function heldUp(ctx: ViewContext): HeldUp {
-  const cardIds = new Set(cardRows(ctx.model).map((r) => r.item.id));
-  const inp = { byId: ctx.byId, profile: ctx.profile, links: ctx.links, sprints: ctx.sprints, asOf: ctx.asOf, cardIds };
-  const hasBlocked = tellsBlocked(ctx.profile);
-  const hasDeps = ctx.profile.dependency_types.length > 0;
-  const blocked = hasBlocked ? blockedRows(inp) : [];
-  const deps = hasDeps ? dependencyRows(inp).open : [];
+  const { hasBlocked, hasDeps, blocked, open: deps } = heldRows(ctx);
   const all: Worst[] = [
     ...blocked.map((r) => ({ item: r.item, kind: 'blocked' as const, age: r.age, holds: r.holdsUp })),
     ...deps.map((r) => ({ item: r.item, kind: 'dependency' as const, age: r.age, holds: r.affects })),

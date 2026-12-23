@@ -2,14 +2,12 @@ import type { ReactNode } from 'react';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { daysSince, descendantsIn, isDone } from '../../domain/workspace';
 import { eventDay, isoDay, plural } from '../shared/format';
+import { days, late, none } from './cells';
 import type { Column } from './grid';
 import type { Attention, ReasonKey, Row } from './rank';
-import { HEADS, NONE, NO_POINTS, TARGET_DATE, under, WHY } from './text';
+import { HEADS, NO_POINTS, TARGET_DATE, under, WHY } from './text';
 
 type Facts = Pick<Attention, 'kids' | 'sprints'> & { byId: ReadonlyMap<number, WorkItem>; asOf: string };
-
-const none = (text = NONE): ReactNode => <span className="att-muted">{text}</span>;
-const strong = (text: string): ReactNode => <b className="att-late">{text}</b>;
 
 export const REASONS: Column<Row> = {
   id: 'why',
@@ -42,7 +40,6 @@ export function ownColumns(key: ReasonKey, facts: Facts): Column<Row>[] {
     return points.length > 0 ? points.reduce((a, b) => a + b, 0) : null;
   };
   const amount = (r: Row): number => r.reasons.find((x) => x.key === key)?.amount ?? 0;
-  const days = (n: number | null): ReactNode => (n === null ? none() : plural(n, 'day'));
   const reason = (r: Row): string => r.reasons.find((x) => x.key === key)?.text ?? '';
 
   const assignee = (share: number) => col('assignee', share, (r) => r.item.assignee || none());
@@ -64,18 +61,18 @@ export function ownColumns(key: ReasonKey, facts: Facts): Column<Row>[] {
   switch (key) {
     case 'late':
       return [
-        col('due', 3, ({ late }) => (
+        col('due', 3, (r) => (
           <span>
-            {isoDay(late?.due)}
-            <span className="att-type">{late?.sprint ?? TARGET_DATE}</span>
+            {isoDay(r.late?.due)}
+            <span className="att-type">{r.late?.sprint ?? TARGET_DATE}</span>
           </span>
         )),
-        col('lateBy', 1.8, (r) => strong(plural(amount(r), 'day'))),
+        col('lateBy', 1.8, (r) => late(plural(amount(r), 'day'))),
         pointsLeft(1.8),
         assignee(2.4),
       ];
     case 'stale':
-      return [col('unchanged', 2, (r) => strong(plural(amount(r), 'day'))), inState(2.2), assignee(2.8), sprint(2)];
+      return [col('unchanged', 2, (r) => late(plural(amount(r), 'day'))), inState(2.2), assignee(2.8), sprint(2)];
     case 'noEstimate':
       return [below(2), sprint(2.2), priority(1.6), assignee(3.2)];
     case 'orphan':
@@ -84,7 +81,7 @@ export function ownColumns(key: ReasonKey, facts: Facts): Column<Row>[] {
       return [
         sprint(2),
         col('closed', 2.2, (r) => eventDay(r.item.closed)),
-        col('lateBy', 1.8, (r) => strong(plural(amount(r), 'day'))),
+        col('lateBy', 1.8, (r) => late(plural(amount(r), 'day'))),
         assignee(3),
       ];
     case 'mismatch':
