@@ -52,8 +52,8 @@ export interface DueCheck {
   known: boolean;
 }
 
-// Shared lateness rule for Attention, Overview, Rollup and the MCP tools: open past its target; with no target, unknown.
-// The Roadmap target marker, the critical path and the side panel's overdue mark still look at the target date only.
+// Shared lateness rule for every view and the MCP tools: open past its target; with no target, unknown.
+// Only the critical path and the MCP rule lateTarget still look at the target date field alone.
 export function dueCheck(it: WorkItem, sprints: ReadonlyMap<string, MapColumn>, asOf: string): DueCheck {
   if (isDone(it)) return { late: null, leftIn: null, known: true };
   const own = sprints.get(it.iteration);
