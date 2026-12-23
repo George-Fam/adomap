@@ -105,7 +105,7 @@ export function WavesView(props: Props) {
   if (total === 0) return <NoCards ctx={ctx} actions={actions} />;
   if (waves === null)
     return (
-      <EmptyState text="No dependencies between the cards shown, so there are no waves. Check the link types in Profile → Dependency types." />
+      <EmptyState text="No dependencies between the cards shown, so there are no waves. Check the dependency links in Profile → Advanced → Link types." />
     );
   return <Waves {...props} openWaves={waves} />;
 }
