@@ -14,7 +14,8 @@ import {
 import { FlowRegular, ScaleFitRegular, WarningRegular, ZoomInRegular, ZoomOutRegular } from '@fluentui/react-icons';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { withoutIdleColumns, type MapColumn, type MapModel } from '../../domain/mapModel';
+import { withSpanColumns } from '../../domain/cardSpan';
+import type { MapColumn, MapModel } from '../../domain/mapModel';
 import { findConflicts, timeConflict, type Conflict, type TimeSpan } from '../../domain/roadmapConflicts';
 import { defaultTeamAxis, type TeamAxis } from '../../domain/teamAxis';
 import { childrenIndex, isDone } from '../../domain/workspace';
@@ -89,12 +90,13 @@ interface Plan {
 function plan(ctx: ViewContext): Plan {
   const { profile, asOf } = ctx;
   const axis = defaultTeamAxis(ctx.model, ctx.forecastTeams);
-  const model = withoutIdleColumns(axis?.model ?? ctx.model);
+  const kids = childrenIndex(ctx.byId.values());
+  const full = axis?.model ?? ctx.model;
+  const model = withSpanColumns(full, kids, axis?.placeOn(full.columns));
   const placeOf = axis?.placeOn(model.columns);
   const cols = model.columns;
   const n = cols.length;
   const cardCount = model.groups.reduce((k, g) => k + g.cells.reduce((m, c) => m + c.length, 0), 0);
-  const kids = childrenIndex(ctx.byId.values());
   const dataById = new Map<number, RoadmapCard>();
   for (const g of model.groups)
     for (const c of g.cells.flat()) dataById.set(c.id, computeCard(c, kids, cols, profile, asOf, placeOf));

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { WorkItem } from '../api/generated/WorkItem';
 import { workItem } from '../testing/workItem';
-import { placeByItems } from './cardSpan';
+import { placeByItems, withSpanColumns } from './cardSpan';
 import { mapColumns, withoutIdleColumns, type MapModel } from './mapModel';
 import { defaultTeamAxis } from './teamAxis';
 import { childrenIndex } from './workspace';
@@ -88,5 +88,17 @@ describe('placeByItems', () => {
     const placed = placeByItems(axis.model, childrenIndex(items), axis.placeOn(axis.model.columns));
     expect(columnOf(placed.model, 1)).toBe('S2');
     expect(placed.fromItems.get(1)).toMatchObject({ first: { name: 'S2' }, last: { name: 'S3' } });
+  });
+});
+
+describe('withSpanColumns', () => {
+  it('keeps an undated sprint only the items below a card use, and drops one nothing uses', () => {
+    const card = workItem(1, { iteration: 'P' });
+    const dated = sprint('S1', '2026-01-01T00:00:00Z', '2026-01-14T00:00:00Z');
+    const model = modelOf(card, mapColumns([dated, sprint('Idle'), sprint('Later')]));
+    const kids = childrenIndex([card, story(2, 'P\\Later')]);
+    const shown = withSpanColumns(model, kids);
+    expect(shown.columns.map((c) => c.name)).toEqual(['S1', 'Later', 'Unplanned']);
+    expect(withSpanColumns(placeByItems(model, kids).model, kids).columns).toEqual(shown.columns);
   });
 });
