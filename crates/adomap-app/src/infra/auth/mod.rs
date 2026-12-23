@@ -9,7 +9,7 @@ mod sspi;
 
 use crate::domain::error::AppError;
 use crate::domain::secret::Secret;
-use crate::domain::settings::{AuthKind, Connection};
+use crate::domain::settings::{checked_kerberos_spn, AuthKind, Connection};
 use crate::services::ports::{AuthExchange, AuthFactory, Authenticator};
 
 use self::entra::EntraAuthenticator;
@@ -41,7 +41,15 @@ impl AuthFactory for DefaultAuthFactory {
     ) -> Result<Box<dyn Authenticator>, AppError> {
         match connection.auth {
             AuthKind::Pat => Ok(Box::new(PatAuthenticator::new(token.as_ref())?)),
-            AuthKind::Windows => Ok(Box::new(NegotiateAuthenticator::new()?)),
+            AuthKind::Windows => {
+                // Re-validate here because adomap-cli constructs connections without `Settings::normalized`.
+                let spn = checked_kerberos_spn(
+                    connection.kerberos_spn.as_deref(),
+                    &connection.server_url,
+                    connection.allow_http,
+                )?;
+                Ok(Box::new(NegotiateAuthenticator::new(spn)?))
+            }
             AuthKind::Entra => {
                 // Fails closed for a settings file edited to another host or to plain HTTP.
                 entra::check_services(&connection.server_url)?;

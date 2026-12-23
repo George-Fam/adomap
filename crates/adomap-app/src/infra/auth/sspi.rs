@@ -1,4 +1,4 @@
-//! Windows SSPI backend; not compiled on Linux CI and not yet verified against a real server.
+//! Windows SSPI backend; not compiled on Linux CI. Verified against a test Azure DevOps Server in a test domain.
 
 use std::ffi::c_void;
 use std::{mem, ptr, slice};
@@ -7,10 +7,11 @@ use windows::core::{HRESULT, PCWSTR};
 use windows::Win32::Foundation::{SEC_E_OK, SEC_I_COMPLETE_AND_CONTINUE, SEC_I_COMPLETE_NEEDED};
 use windows::Win32::Security::Authentication::Identity::{
     AcquireCredentialsHandleW, CompleteAuthToken, DeleteSecurityContext, FreeContextBuffer,
-    FreeCredentialsHandle, InitializeSecurityContextW, SecBuffer, SecBufferDesc,
-    ISC_REQ_ALLOCATE_MEMORY, ISC_REQ_MUTUAL_AUTH, ISC_RET_MUTUAL_AUTH, SECBUFFER_CHANNEL_BINDINGS,
-    SECBUFFER_TOKEN, SECBUFFER_VERSION, SECPKG_CRED_OUTBOUND, SECURITY_NATIVE_DREP,
-    SEC_CHANNEL_BINDINGS,
+    FreeCredentialsHandle, InitializeSecurityContextW, QueryContextAttributesW, SecBuffer,
+    SecBufferDesc, SecPkgContext_NegotiationInfoW, ISC_REQ_ALLOCATE_MEMORY, ISC_REQ_MUTUAL_AUTH,
+    ISC_RET_MUTUAL_AUTH, SECBUFFER_CHANNEL_BINDINGS, SECBUFFER_TOKEN, SECBUFFER_VERSION,
+    SECPKG_ATTR_NEGOTIATION_INFO, SECPKG_CRED_OUTBOUND, SECURITY_NATIVE_DREP, SEC_CHANNEL_BINDINGS,
+    SEC_WINNT_AUTH_IDENTITY_EXW, SEC_WINNT_AUTH_IDENTITY_VERSION,
 };
 use windows::Win32::Security::Credentials::SecHandle;
 
@@ -24,6 +25,45 @@ struct SspiContext {
     target: Vec<u16>,
     complete: bool,
     mutual: bool,
+    kerberos_only: bool,
+}
+
+const SEC_WINNT_AUTH_IDENTITY_UNICODE: u32 = 2;
+
+fn not_kerberos() -> AppError {
+    AppError::new(
+        ErrorCode::Auth,
+        "Windows sign-in with a Kerberos SPN override did not complete using Kerberos with mutual authentication.",
+    )
+}
+
+fn negotiated_package(ctx: &SecHandle) -> Result<String, AppError> {
+    let mut info = SecPkgContext_NegotiationInfoW::default();
+    // SAFETY: ctx is a live security context handle and info is a valid writable
+    // SecPkgContext_NegotiationInfoW matching SECPKG_ATTR_NEGOTIATION_INFO.
+    unsafe {
+        QueryContextAttributesW(
+            ctx,
+            SECPKG_ATTR_NEGOTIATION_INFO,
+            (&mut info as *mut SecPkgContext_NegotiationInfoW).cast(),
+        )
+    }
+    .map_err(|e| failed(e.code()))?;
+    if info.PackageInfo.is_null() {
+        return Ok(String::new());
+    }
+    // SAFETY: info.PackageInfo was checked for null and allocated by SSPI, and its non-null
+    // Name is a NUL-terminated UTF-16 string; we copy it and then free PackageInfo once.
+    unsafe {
+        let name = (*info.PackageInfo).Name;
+        let name = if name.is_null() {
+            String::new()
+        } else {
+            PCWSTR(name).to_string().unwrap_or_default()
+        };
+        let _ = FreeContextBuffer(info.PackageInfo.cast());
+        Ok(name)
+    }
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -48,7 +88,8 @@ fn binding_buffer(application_data: &[u8]) -> Vec<u8> {
         dwApplicationDataOffset: mem::size_of::<SEC_CHANNEL_BINDINGS>() as u32,
         ..Default::default()
     };
-    // SAFETY: `SEC_CHANNEL_BINDINGS` is a `repr(C)` struct of `u32`s without padding.
+    // SAFETY: SEC_CHANNEL_BINDINGS is a repr(C) struct of u32 fields with no padding and all
+    // bytes initialized, so reading its bytes as a u8 slice is valid while header is in scope.
     let header = unsafe {
         slice::from_raw_parts(
             (&header as *const SEC_CHANNEL_BINDINGS).cast::<u8>(),
@@ -58,21 +99,39 @@ fn binding_buffer(application_data: &[u8]) -> Vec<u8> {
     [header, application_data].concat()
 }
 
-pub fn start(scheme: Scheme, host: &str) -> Result<Option<Box<dyn AuthContext>>, AppError> {
+pub fn start(
+    scheme: Scheme,
+    host: &str,
+    spn: Option<&str>,
+) -> Result<Option<Box<dyn AuthContext>>, AppError> {
     let package = wide(match scheme {
         Scheme::Negotiate => "Negotiate",
         Scheme::Ntlm => "NTLM",
     });
+    let kerberos_only = spn.is_some();
+    let mut packages = wide("!ntlm");
+    let identity = SEC_WINNT_AUTH_IDENTITY_EXW {
+        Version: SEC_WINNT_AUTH_IDENTITY_VERSION,
+        Length: mem::size_of::<SEC_WINNT_AUTH_IDENTITY_EXW>() as u32,
+        Flags: SEC_WINNT_AUTH_IDENTITY_UNICODE,
+        PackageList: packages.as_mut_ptr(),
+        PackageListLength: (packages.len() - 1) as u32,
+        ..Default::default()
+    };
+    let auth_data =
+        kerberos_only.then_some((&identity as *const SEC_WINNT_AUTH_IDENTITY_EXW).cast::<c_void>());
     let mut cred = SecHandle::default();
-    // SAFETY: `package` is a NUL-terminated UTF-16 string that outlives the call; `cred` is a
-    // valid out pointer. No principal or auth data: the logged-on user's credentials.
+    // SAFETY: package is a NUL-terminated UTF-16 string that outlives the call, and cred is a
+    // valid writable output handle. Passing a null principal uses the logged-on user's
+    // credentials. When an override is set, identity (with no user, domain, or password) and
+    // its packages buffer both outlive the call.
     unsafe {
         AcquireCredentialsHandleW(
             PCWSTR::null(),
             PCWSTR(package.as_ptr()),
             SECPKG_CRED_OUTBOUND,
             None,
-            None,
+            auth_data,
             None,
             None,
             &mut cred,
@@ -83,9 +142,11 @@ pub fn start(scheme: Scheme, host: &str) -> Result<Option<Box<dyn AuthContext>>,
     Ok(Some(Box::new(SspiContext {
         cred,
         ctx: None,
-        target: wide(&format!("HTTP/{host}")),
+        // Pass an explicit SPN straight through as the SSPI target name instead of HTTP/<host>.
+        target: wide(&spn.map_or_else(|| format!("HTTP/{host}"), str::to_string)),
         complete: false,
         mutual: false,
+        kerberos_only,
     })))
 }
 
@@ -131,9 +192,11 @@ impl AuthContext for SspiContext {
         };
         let mut new_ctx = self.ctx.unwrap_or_default();
         let mut attributes = 0u32;
-        // SAFETY: every pointer refers to a live local or field for the whole call: the input
-        // token and binding buffers, the target name (NUL-terminated), the descriptors and the
-        // handles. On later calls the context handle is passed in and updated in place.
+        // SAFETY: Every pointer refers to a live local variable or struct field for the entire
+        // call: the input token and channel-binding buffers (read-only inputs), the NUL-terminated
+        // target name, the buffer descriptors, and the credential and context handles. On later
+        // calls, the existing context handle is passed in and the updated handle is written to
+        // new_ctx.
         let status = unsafe {
             InitializeSecurityContextW(
                 Some(&self.cred as *const SecHandle),
@@ -153,8 +216,9 @@ impl AuthContext for SspiContext {
         if status.is_ok() {
             self.ctx = Some(new_ctx);
         }
-        // SAFETY: when SSPI set `pvBuffer`, it points to `cbBuffer` bytes it allocated; they
-        // are copied, then freed once.
+        // SAFETY: Because ISC_REQ_ALLOCATE_MEMORY was requested and pvBuffer started as null,
+        // any non-null pvBuffer was allocated by SSPI with cbBuffer valid bytes. We copy those
+        // bytes here and free the buffer once on every exit path below.
         let token = unsafe {
             if out_buffer.pvBuffer.is_null() {
                 None
@@ -169,17 +233,18 @@ impl AuthContext for SspiContext {
         };
         if status.is_err() {
             if !out_buffer.pvBuffer.is_null() {
-                // SAFETY: allocated by SSPI above, not freed yet.
+                // SAFETY: pvBuffer is non-null, was allocated by SSPI above, and has not been freed yet.
                 let _ = unsafe { FreeContextBuffer(out_buffer.pvBuffer) };
             }
             return Err(failed(status));
         }
         if status == SEC_I_COMPLETE_NEEDED || status == SEC_I_COMPLETE_AND_CONTINUE {
             if let Some(ctx) = &self.ctx {
-                // SAFETY: `ctx` is the live context and `out_desc` still holds its token.
+                // SAFETY: ctx is a live security context handle and out_desc still points to the
+                // unfreed output token buffer.
                 if let Err(e) = unsafe { CompleteAuthToken(ctx, &out_desc) } {
                     if !out_buffer.pvBuffer.is_null() {
-                        // SAFETY: as above.
+                        // SAFETY: pvBuffer is non-null, was allocated by SSPI above, and has not been freed yet.
                         let _ = unsafe { FreeContextBuffer(out_buffer.pvBuffer) };
                     }
                     return Err(failed(e.code()));
@@ -187,10 +252,21 @@ impl AuthContext for SspiContext {
             }
         }
         if !out_buffer.pvBuffer.is_null() {
-            // SAFETY: allocated by SSPI above, copied into `token`, not freed yet.
+            // SAFETY: pvBuffer is non-null, was allocated by SSPI above, its bytes were already
+            // copied into token, and it has not been freed yet.
             let _ = unsafe { FreeContextBuffer(out_buffer.pvBuffer) };
         }
-        self.complete = status == SEC_E_OK || status == SEC_I_COMPLETE_NEEDED;
+        let complete = status == SEC_E_OK || status == SEC_I_COMPLETE_NEEDED;
+        if complete && self.kerberos_only {
+            let kerberos = match &self.ctx {
+                Some(ctx) => negotiated_package(ctx)?.eq_ignore_ascii_case("Kerberos"),
+                None => false,
+            };
+            if !kerberos || attributes & ISC_RET_MUTUAL_AUTH == 0 {
+                return Err(not_kerberos());
+            }
+        }
+        self.complete = complete;
         // Requested is not granted. Recorded, not required: see `NegotiateExchange::finish`.
         self.mutual = self.complete && attributes & ISC_RET_MUTUAL_AUTH != 0;
         Ok(token.filter(|t| !t.is_empty()))
@@ -207,7 +283,8 @@ impl AuthContext for SspiContext {
 
 impl Drop for SspiContext {
     fn drop(&mut self) {
-        // SAFETY: both handles were created by SSPI for this context and are released once.
+        // SAFETY: cred and any ctx handle were created by SSPI for this SspiContext and are
+        // released once here, with the context deleted before the credentials handle.
         unsafe {
             if let Some(ctx) = &self.ctx {
                 let _ = DeleteSecurityContext(ctx);
