@@ -6,7 +6,7 @@ adomap adds an **adomap** hub under **Boards** for your project. It reads your w
 
 ![adomap Overview showing five project status cards](images/overview.png)
 
-- **Read-only for work items**: adomap never changes work items. It saves only its own shared process profile documents in Azure DevOps extension data. Your theme, team scope, and lane choices stay in your browser.
+- **Read-only for work items**: adomap never changes work items. It saves only its own shared process profile documents in Azure DevOps extension data. Your theme, team scope, lane choices, and the copy used for **What changed** stay in your browser.
 - **Minimal permission**: requests only the `vso.work` scope (read work items).
 - **Stays on your server or organization**: on Azure DevOps Server, all requests go to your server origin. On Azure DevOps Services, all requests go to your organization (`dev.azure.com` or `<org>.visualstudio.com`). No token is stored and no data leaves your server or organization.
 
@@ -14,7 +14,7 @@ adomap adds an **adomap** hub under **Boards** for your project. It reads your w
 
 Use the toolbar to switch between **Whole project** and a single team (**Scope**), add extra teams as Roadmap lanes (**Lanes**), pick your hierarchy levels (**Rows** and **Cards**), search, and filter (collapsed under **Filters** in narrow windows). Click any work item to open its details panel, with a link to open it in Azure DevOps and an on-demand **Forecast** for epics and features.
 
-- **Progress: Overview**: five status cards (**Sprint pace**, **Held up**, **Late**, **Stale**, **Done so far**); each opens its view.
+- **Progress: Overview**: what changed since you last selected **Mark as read**, the five items that most need a decision, and five status cards (**Sprint pace**, **Held up**, **Late**, **Stale**, **Done so far**); each opens its view.
 - **Progress: Sprint**: committed versus done work, carry-over, and velocity, plus the **Pace** panel with five charts (burndown, cumulative flow, stacked **All teams** and **By team** velocity in whole-project scope, Monte Carlo forecast, and critical path).
 - **Progress: Rollup**: completion bars, counts, points, blocked and late flags, sprint spans, and on-demand forecasts per group.
 - **Plan: Waves**: open cards ordered into dependency waves, with optional per-wave limits in cards or points.

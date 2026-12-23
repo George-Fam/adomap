@@ -64,6 +64,12 @@
   color: var(--muted);
   font-weight: 600;
 }
+.ov-forecast {
+  display: grid;
+  gap: 0.3rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line);
+}
 .ov-changes {
   display: grid;
   gap: 0.3rem;

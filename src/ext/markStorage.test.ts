@@ -20,6 +20,7 @@ const mark = (read_at = '2026-12-21T09:10:00.000Z'): ReadMark => ({
   read_at,
   as_of: read_at,
   rules: 'r',
+  forecast: { outcome: { kind: 'done' }, measure: 'm' },
   items: [],
   sprints: [],
 });
@@ -110,6 +111,8 @@ describe('saved copy of the last reading', () => {
     expect(await read({})).toBe(true);
     const bad = [null, { id: 'x' }, { ...good, points: '3' }, { ...good, state_category: 'other' }];
     for (const it of bad) expect(await read({ items: [good, it] })).toBe(false);
+    for (const outcome of [null, { kind: 'date' }, { kind: 'x' }])
+      expect(await read({ forecast: { outcome, measure: 'm' } })).toBe(false);
     for (const s of [null, {}, { ...sprint, start: 5 }]) expect(await read({ sprints: [s] })).toBe(false);
   });
 
