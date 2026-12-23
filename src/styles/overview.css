@@ -20,6 +20,55 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+.ov-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  padding: 0.9rem 0.75rem 0;
+}
+/* Room for five items, so the cards below stay in place when the list arrives. */
+.ov-panels .ov-panel {
+  min-height: 18.5rem;
+}
+.ov-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.6rem;
+}
+.ov-panel-head > h2 {
+  margin: 0;
+}
+.ov-panel .ov-panel-head .ov-panel-note,
+.ov-panel .ov-panel-body .ov-muted,
+.ov-panel .ov-panel-body .ov-why {
+  color: var(--muted);
+}
+.ov-panel .ov-panel-action {
+  min-width: 0;
+  color: var(--accent);
+}
+.ov-panel-body p {
+  margin: 0;
+}
+.ov-decisions {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ov-decisions > li {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.ov-decisions .fui-Link {
+  text-align: start;
+}
+.ov-decisions .ov-why {
+  display: block;
+}
 .ov-grid .ov-card {
   min-height: 8.5rem;
   cursor: pointer;

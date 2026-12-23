@@ -20,6 +20,8 @@ import type { ContentViewProps, ViewActions, ViewContext } from '../contract';
 import { plural } from '../shared/format';
 import { TeamNote } from '../shared/ui';
 import { DEFAULT_STALE_DAYS } from '../attention/model';
+import type { Snoozes } from '../attention/snooze';
+import { DecisionsPanel } from './decisionsPanel';
 import { overviewSignals, type Signal, type Worst } from './model';
 
 export interface OverviewOptions {
@@ -188,9 +190,13 @@ function PaceCard({ ctx, actions, options }: { ctx: ViewContext; actions: ViewAc
   );
 }
 
-type OverviewProps = ContentViewProps & OverviewOptions & { team: string | null };
+type OverviewProps = ContentViewProps & OverviewOptions & { team: string | null; snoozes?: Snoozes; subject: string };
 
-export function OverviewView({ ctx, actions, team, open: openView, workingOnly }: OverviewProps) {
+const NO_SNOOZES: Snoozes = {};
+
+export function OverviewView({ ctx, actions, team, open: openView, workingOnly, snoozes, subject }: OverviewProps) {
+  // Read once: snoozes change in Attention only, and leaving that view mounts this one again.
+  const [asleep] = useState(snoozes ?? NO_SNOOZES);
   const options: OverviewOptions = { open: openView, workingOnly };
   const { heldUp, late, stale, done } = useMemo(() => overviewSignals(ctx), [ctx]);
   const deps = heldUp.dependencies;
@@ -207,6 +213,15 @@ export function OverviewView({ ctx, actions, team, open: openView, workingOnly }
   return (
     <div className="ov">
       <TeamNote team={team} />
+      <div className="ov-panels">
+        <DecisionsPanel
+          subject={subject}
+          ctx={ctx}
+          snoozes={asleep}
+          select={actions.select}
+          openAttention={() => openView('attention')}
+        />
+      </div>
       <div className="ov-grid">
         <PaceCard ctx={ctx} actions={actions} options={options} />
         <CountCard
