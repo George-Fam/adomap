@@ -14,8 +14,8 @@ export function canDownload(): boolean {
   return hostSave !== null || !('__TAURI_INTERNALS__' in window);
 }
 
-export function downloadText(name: string, text: string, mime = 'text/csv;charset=utf-8'): void {
-  const url = URL.createObjectURL(new Blob([text], { type: mime }));
+export function downloadFile(name: string, content: BlobPart, mime: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type: mime }));
   const a = h('a', { href: url, download: name });
   document.body.append(a);
   a.click();
@@ -32,7 +32,7 @@ export async function saveText(
   name: string,
   mime: string,
   text: string,
-  download: (name: string, text: string, mime: string) => void = downloadText,
+  download: (name: string, text: string, mime: string) => void = downloadFile,
 ): Promise<SaveOutcome> {
   if (!hostSave) {
     download(name, text, mime);
