@@ -75,10 +75,11 @@ interface Ready {
 
 function precheck(ctx: PaceContext): { note: string } | Ready {
   const input = pointsInput(ctx);
-  const plan = burndownPlan(input, ctx.headless ? 'points' : 'count');
+  const needsPoints = ctx.headless !== undefined && ctx.headless.unit !== 'count';
+  const plan = burndownPlan(input, needsPoints ? 'points' : 'count');
   if ('note' in plan) return plan;
   const at = pointsAt(ctx);
-  if (ctx.headless && at.kind !== 'here') return { note: at.note };
+  if (needsPoints && at.kind !== 'here') return { note: at.note };
   return { plan, input, hasPoints: ctx.usePoints && at.kind === 'here' };
 }
 
@@ -95,7 +96,7 @@ export const burndown: PaceChart = {
   async image(ctx) {
     const pre = precheck(ctx);
     if ('note' in pre) return () => <Note text={pre.note} />;
-    const sources = usualPlan(pre.input);
+    const sources = usualPlan(pre.input, 'count');
     const [past, history] = await Promise.all([
       Promise.all(sources.map((src) => ctx.history(src.plan.request))).then(pastOf),
       loadSprintHistory(ctx, pre.plan),
@@ -138,7 +139,11 @@ function Live({ ctx, pre }: { ctx: PaceContext; pre: Ready }) {
 
 function useUnit(ctx: PaceContext, pre: Ready): [BurndownUnit, (unit: BurndownUnit) => void] {
   const redraw = useRedraw();
-  const unit = !pre.hasPoints ? 'count' : ctx.headless ? 'points' : (ctx.prefs?.unit ?? 'points');
+  const unit = !pre.hasPoints
+    ? 'count'
+    : ctx.headless
+      ? (ctx.headless.unit ?? 'points')
+      : (ctx.prefs?.unit ?? 'points');
   return [
     unit,
     (next) => {

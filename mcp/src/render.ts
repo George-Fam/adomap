@@ -10,6 +10,7 @@ import burndownCss from '../../src/styles/burndown.css?raw';
 import chartCss from '../../src/styles/chart.css?raw';
 import indexCss from '../../src/styles/index.css?raw';
 import sprintCss from '../../src/styles/sprint.css?raw';
+import type { BurndownUnit } from '../../src/domain/pace/unit';
 import type { Overlay } from '../../src/views/sprint/pace/overlays';
 import type { PaceChart, PaceContext } from '../../src/views/sprint/pace/types';
 
@@ -424,6 +425,7 @@ export interface ChartJob {
   ctx: PaceContext;
   workingOnly: boolean;
   overlays?: readonly Overlay[];
+  unit?: BurndownUnit;
   subtitle: string;
 }
 
@@ -443,7 +445,7 @@ async function drawChart(job: ChartJob, width: number, theme: Theme): Promise<Co
   const { document } = parseHTML('<!doctype html><html><body></body></html>');
   const at = await job.chart.image({
     ...job.ctx,
-    headless: { width: 0, workingOnly: job.workingOnly, overlays: job.overlays },
+    headless: { width: 0, workingOnly: job.workingOnly, overlays: job.overlays, unit: job.unit },
   });
   const host = (plot: number): Element => {
     const el = document.createElement('div');

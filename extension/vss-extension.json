@@ -33,7 +33,7 @@
     {
       "id": "adomap-widget-burndown",
       "type": "ms.vss-dashboards-web.widget",
-      "targets": ["ms.vss-dashboards-web.widget-catalog", ".adomap-widget-config"],
+      "targets": ["ms.vss-dashboards-web.widget-catalog", ".adomap-widget-config-burndown"],
       "properties": {
         "name": "adomap: Sprint burndown",
         "description": "The current sprint's burndown, with its pace against the usual sprint. Read-only.",
@@ -95,6 +95,16 @@
         "description": "The team an adomap widget shows.",
         "uri": "widget-config.html"
       }
+    },
+    {
+      "id": "adomap-widget-config-burndown",
+      "type": "ms.vss-dashboards-web.widget-configuration",
+      "targets": ["ms.vss-dashboards-web.widget-configuration"],
+      "properties": {
+        "name": "adomap burndown widget settings",
+        "description": "The team and unit an adomap burndown widget shows.",
+        "uri": "widget-config-burndown.html"
+      }
     }
   ],
   "files": [
@@ -107,6 +117,11 @@
     { "path": "../dist-ext/widget-summary.html", "packagePath": "widget-summary.html", "addressable": true },
     { "path": "../dist-ext/widget-heldup.html", "packagePath": "widget-heldup.html", "addressable": true },
     { "path": "../dist-ext/widget-config.html", "packagePath": "widget-config.html", "addressable": true },
+    {
+      "path": "../dist-ext/widget-config-burndown.html",
+      "packagePath": "widget-config-burndown.html",
+      "addressable": true
+    },
     { "path": "../dist-ext/theme.js", "packagePath": "theme.js", "addressable": true },
     { "path": "../dist-ext/assets", "packagePath": "assets", "addressable": true },
     {

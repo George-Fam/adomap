@@ -11,6 +11,7 @@ import type { PaceContext } from '../../views/sprint/pace/types';
 import { SummaryBar } from '../../views/sprint/summaryBarView';
 import type { WidgetView } from './model';
 import { MIN_PLOT_PX, RESERVED_PX, spanPx, type RenderDeps, type WidgetBody } from './render';
+import type { WidgetConfig } from './settings';
 
 // Lazy-loaded so widgets without Fluent controls do not load them.
 const HeldUpBody = lazy(() => import('./heldup').then((m) => ({ default: m.HeldUpBody })));
@@ -66,7 +67,14 @@ function WidgetBodyView({ body, cols, rows }: { body: WidgetBody; cols: number; 
       return (
         <>
           <SprintLine view={body.view} sprint={body.sprint} />
-          <BurndownChart view={body.view} sprint={body.sprint} deps={body.deps} cols={cols} rows={rows} />
+          <BurndownChart
+            view={body.view}
+            sprint={body.sprint}
+            unit={body.unit}
+            deps={body.deps}
+            cols={cols}
+            rows={rows}
+          />
         </>
       );
     case 'heldup':
@@ -100,12 +108,14 @@ function SprintSummary({ view, summary }: { view: WidgetView; summary: Summary }
 function BurndownChart({
   view,
   sprint,
+  unit,
   deps,
   cols,
   rows,
 }: {
   view: WidgetView;
   sprint: number;
+  unit: WidgetConfig['unit'];
   deps: RenderDeps;
   cols: number;
   rows: number;
@@ -142,9 +152,9 @@ function BurndownChart({
       selectSprint: () => undefined,
       actions: { select: (id) => id !== null && deps.openItem(id), openItem: deps.openItem },
       history: deps.history,
-      headless: { width, workingOnly: false, overlays: [], height },
+      headless: { width, workingOnly: false, overlays: [], height, unit },
     }),
-    [view, sprint, deps, width, height],
+    [view, sprint, unit, deps, width, height],
   );
   return (
     <div ref={host} className="aw-chart burndown">

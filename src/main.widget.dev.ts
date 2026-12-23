@@ -1,4 +1,5 @@
 import type { Profile } from './api/generated/Profile';
+import { parseUnit } from './domain/pace/unit';
 import { settingsFromHost } from './ext/extClient';
 import { loadBridge } from './ext/loadWasm';
 import { PROFILES_COLLECTION, SETTINGS_COLLECTION, SETTINGS_DOC_ID } from './ext/profileStore';
@@ -23,6 +24,7 @@ const project = params.get('project') ?? 'Atlas';
 const projectId = params.get('projectId') ?? '00000000-0000-4000-8000-000000000001';
 const team = params.get('team') ?? 'Atlas Team';
 const frameKind = params.get('frame');
+const unit = parseUnit(params.get('unit'));
 const WIDGET_TITLES: Record<WidgetKind, string> = {
   burndown: 'Sprint burndown',
   summary: 'Sprint summary',
@@ -41,7 +43,7 @@ function dashboard(): void {
   if (!root) return;
   document.documentElement.dataset.theme = theme;
   root.className = 'dev-dashboard';
-  const pass = ['theme', 'setup', 'flags', 'team', 'collection', 'project', 'projectId']
+  const pass = ['theme', 'setup', 'flags', 'unit', 'team', 'collection', 'project', 'projectId']
     .filter((k) => params.has(k))
     .map((k) => `&${k}=${encodeURIComponent(params.get(k) ?? '')}`)
     .join('');
@@ -59,7 +61,7 @@ function dashboard(): void {
   for (const kind of WIDGET_KINDS) {
     root.append(h('section', { class: 'dev-row' }, ...SIZES[kind].map((s) => frame(kind, s.columnSpan, s.rowSpan))));
   }
-  root.append(h('section', { class: 'dev-row' }, frame('config', 2, 2)));
+  root.append(h('section', { class: 'dev-row' }, frame('config', 2, 2), frame('config-burndown', 2, 2)));
 }
 
 function sdkFor(host: { register(id: string, o: unknown): void }): WidgetSdk {
@@ -117,9 +119,9 @@ async function runFrame(kind: string): Promise<void> {
   const cols = Number(params.get('cols') ?? 2);
   const rows = Number(params.get('rows') ?? 1);
   const settings: WidgetSettings = {
-    name: kind === 'config' ? 'Settings' : (WIDGET_TITLES[widgetKind(kind) ?? 'summary'] ?? kind),
+    name: kind.startsWith('config') ? 'Settings' : (WIDGET_TITLES[widgetKind(kind) ?? 'summary'] ?? kind),
     size: { columnSpan: cols, rowSpan: rows },
-    customSettings: serializeConfig({ team: '' }),
+    customSettings: serializeConfig({ team: '', unit }),
   };
   const sdk = sdkFor({ register: () => undefined });
   await seedProfile({
@@ -130,8 +132,8 @@ async function runFrame(kind: string): Promise<void> {
     userId: '',
     extensionId: 'example-publisher.adomap',
   });
-  if (kind === 'config') {
-    const config = bootWidgetConfig({ sdk, loadBridge, root });
+  if (kind.startsWith('config')) {
+    const config = bootWidgetConfig({ sdk, loadBridge, root }, kind === 'config' ? null : 'burndown');
     const context: IWidgetConfigurationContext = {
       notify: async (event, args) => {
         console.info('dev-widgets: configuration event', event, JSON.stringify(args));
