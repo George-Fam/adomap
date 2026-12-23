@@ -39,7 +39,7 @@ export interface ScopeHandle {
 
 export function ScopeSwitch({ store, state, ref }: { store: Store; state: AppState; ref?: Ref<ScopeHandle> }) {
   const conn = state.snapshot?.settings?.connection;
-  const connKey = JSON.stringify([conn?.server_url, conn?.collection]);
+  const connKey = JSON.stringify([conn?.server_url, conn?.collection, state.signIns]);
   const [lists, setLists] = useState<Lists>(() => ({ conn: connKey, byId: new Map() }));
   if (lists.conn !== connKey) setLists({ conn: connKey, byId: new Map() });
   const byId = lists.conn === connKey ? lists.byId : NO_LISTS;

@@ -978,6 +978,7 @@ mod tests {
             project: "Atlas Ünits".into(),
             team: "Team A".into(),
             lane_teams: vec!["Lane B".into()],
+            ..Target::default()
         };
         Names::new(&Roots::from_target(&target).unwrap(), &target)
     }
@@ -1075,6 +1076,7 @@ mod tests {
             project: "2026".into(),
             team: "Current".into(),
             lane_teams: vec!["User".into()],
+            ..Target::default()
         };
         let digit_names = Names::new(&Roots::from_target(&target).unwrap(), &target);
         let base = "https://tfs.example.test/100245";
