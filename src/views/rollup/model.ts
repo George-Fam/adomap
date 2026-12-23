@@ -240,7 +240,7 @@ export function forecast(
 ): Forecast | NoEstimate | null {
   const counted = notRemoved(items);
   const own = units?.unit === 'count' || !counted.some(hasPoints) ? 'count' : 'points';
-  const { unit, left, leftOut } = queueOf(own, openWork(counted));
+  const { unit, left, leftOut } = queueOf(own, openWork(counted, units));
   const pace = paceOf(counted, columns, asOf, unit, false);
   if (left <= 0) return null;
   if (pace.perSprint <= 0) return noEstimate([pace], unit, unitWords(unit).amount(left));
@@ -255,11 +255,12 @@ const notRemoved = (items: readonly WorkItem[]): WorkItem[] => items.filter((w) 
 
 function openWork(
   items: readonly WorkItem[],
+  units: PaceUnits | undefined,
   lent: (w: WorkItem) => boolean = () => false,
   perItem: number | null = null,
 ): OpenWork {
   const open = items.filter((w) => !isDone(w));
-  const bare = open.filter((w) => !hasPoints(w));
+  const bare = open.filter((w) => !hasPoints(w) && !units?.external.has(w.item_type));
   return {
     points: open.reduce((n, w) => n + amountOf(w, 'points'), 0),
     items: open.length,
@@ -377,7 +378,7 @@ export function teamsForecast(
       const lends = t.team === lender;
       const its = lends ? counted.filter((w) => before(w.id) === lender || moving.has(before(w.id))) : t.own;
       // openWork counts only the items without points as borrowed.
-      const work = openWork(its, (w) => before(w.id) !== t.team, perItem);
+      const work = openWork(its, units, (w) => before(w.id) !== t.team, perItem);
       const queue = queueOf(ownUnit(t.team), work);
       if (lends) lent = queue.unit;
       leftOut += queue.leftOut;
@@ -396,13 +397,14 @@ export function teamsForecast(
         extrapolated: last.extrapolated,
       });
     }
+    // Open external dependencies alone leave nothing to estimate in points.
     if (parts.length === 0) return null;
     parts.sort((a, b) => Number(b.team === teams.fallback) - Number(a.team === teams.fallback));
     const latest = parts.reduce((a, b) => (b.end > a.end ? b : a));
-    // Points only when every team has them; else the number of open items.
+    // Points only when every team has them; else the number of open items, external dependencies included.
     const unit = parts.every((p) => p.unit === 'pts') ? 'pts' : 'items';
     const moved = borrowers.flatMap(({ team, why, own }): Borrower[] => {
-      const work = openWork(own);
+      const work = openWork(own, units);
       const assumed = lent === 'points' ? work.unestimated : 0;
       const remaining = lent === 'points' ? work.points + assumed * (perItem ?? 0) : work.items;
       return remaining > 0
@@ -411,7 +413,7 @@ export function teamsForecast(
     });
     return {
       unit,
-      remaining: unit === 'pts' ? parts.reduce((s, p) => s + p.remaining, 0) : openWork(counted).items,
+      remaining: unit === 'pts' ? parts.reduce((s, p) => s + p.remaining, 0) : openWork(counted, units).items,
       leftOut,
       end: latest.end,
       extrapolated: latest.extrapolated,

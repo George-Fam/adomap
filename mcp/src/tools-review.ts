@@ -135,7 +135,7 @@ export const getAttention = defineTool({
     'progress), late_unknown (open items with no target date and no dated sprint), and all rules. With rules, ' +
     'returns only those rules, without to_review or late_unknown. Rules cover late (past target date, or sprint ' +
     'ended when no target date is set), nearlyDone (open items above the lowest level, at least 80% done), stale, ' +
-    'notStarted, carryOver, doneLate, noEstimate (skips cards with points on work below them), noOwner, orphan, ' +
+    'notStarted, carryOver, doneLate, noEstimate (skips external dependencies and cards with points on work below them), noOwner, orphan, ' +
     'mismatch, lateTarget, blockedNoReason, and next. late overlaps carryOver and lateTarget, so adding rule ' +
     'counts double-counts items. Items snoozed in the app still appear here. A rule whose data the profile lacks ' +
     'says so in "off". to_review reasons also name a dependency risk: the date an item is needed by, and how many ' +

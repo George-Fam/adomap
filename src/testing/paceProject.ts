@@ -24,13 +24,13 @@ export const sprints = (prefix: string, n: number): Iteration[] =>
 export const profile = {
   levels: [
     { name: 'Features', types: ['Feature'] },
-    { name: 'Stories', types: ['Story'] },
+    { name: 'Stories', types: ['Story', 'Wait'] },
     { name: 'Tasks', types: ['Task'] },
   ],
   hidden_types: [],
   hidden_states: [],
   blocked_states: [],
-  dependency_types: [],
+  dependency_types: ['Wait'],
   fields: { points: 'Points' },
 } as unknown as Profile;
 
@@ -104,7 +104,7 @@ export interface Case {
 
 export function randomProject(seed: number): Case {
   const rand = prng(seed);
-  // A generator of its own, so the projects are otherwise the same as without shared areas.
+  // A generator of its own, so the projects are otherwise the same as without shared areas and dependencies.
   const share = prng(seed + 10_000);
   const pick = <T>(list: readonly T[]): T => list[Math.floor(rand() * list.length)] as T;
   const items: WorkItem[] = [];
@@ -140,12 +140,15 @@ export function randomProject(seed: number): Case {
     if (rand() < 0.3) story({ state_category: 'removed' }, 0.5);
     return { team, iterations, members };
   });
+  // Some stories are external dependencies, which nobody estimates.
+  for (const it of items)
+    if (it.item_type === 'Story' && share() < 0.1) Object.assign(it, { item_type: 'Wait', points: null });
   const [first] = forecast_teams;
   const whole = names.length > 1;
   // Some work sits in an area two teams share, or in the area of a team whose sprint it is not in.
   if (whole)
     for (const it of items) {
-      if (it.item_type !== 'Story' || share() > 0.25) continue;
+      if (it.item_type === 'Feature' || it.item_type === 'Task' || share() > 0.25) continue;
       for (const t of forecast_teams.slice(1)) {
         const at = t.members.indexOf(it.id);
         const joins = share() < 0.6;
