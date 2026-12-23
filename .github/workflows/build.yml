@@ -193,6 +193,9 @@ jobs:
           codesign --verify --deep --strict --verbose=2 --check-notarization \
             -R="notarized and anchor apple generic and certificate leaf[subject.OU] = \"$TEAM_ID\"" \
             "$dmg" "$app" "$app/Contents/MacOS/adomap-cli"
+          # Both programs must keep the same identifier: macOS asks for the keychain password when one
+          # reads the sign-in the other saved.
+          codesign --verify -R='identifier "io.github.adomap"' "$app" "$app/Contents/MacOS/adomap-cli"
           # Tauri continues if stapling the app fails, so validate the ticket here.
           xcrun stapler validate "$app"
           spctl --status 2>&1 | grep 'assessments enabled'
