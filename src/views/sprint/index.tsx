@@ -25,8 +25,9 @@ import {
   type Amount,
   type Summary,
 } from '../../domain/sprintReview';
-import { levelNoun, pointedInput, pointedWork } from '../../domain/pace/points';
-import type { BurndownUnit } from '../../domain/pace/unit';
+import { summaryWhy } from './summaryBar';
+import { pointedInput, pointedWork } from '../../domain/pace/points';
+import { unitOf, type BurndownUnit } from '../../domain/pace/unit';
 import { EmptyState } from '../shared/ui';
 import { PacePanel, sharedHistory } from './pace';
 import { parseOverlays, type Overlay } from './pace/overlays';
@@ -40,8 +41,15 @@ function fmt(n: number): string {
 }
 
 function useUnits(ctx: ViewContext) {
-  const usePoints = ctx.profile.fields.points !== null;
-  return { usePoints, unit: usePoints ? 'pts' : 'items', val: (a: Amount): number => (usePoints ? a.points : a.count) };
+  const hasField = ctx.profile.fields.points !== null;
+  const usePoints =
+    unitOf({ usePoints: hasField, units: ctx.units, team: ctx.team, teams: ctx.forecastTeams }) === 'points';
+  return {
+    hasField,
+    usePoints,
+    unit: usePoints ? 'pts' : 'items',
+    val: (a: Amount): number => (usePoints ? a.points : a.count),
+  };
 }
 
 function ItemRow({
@@ -57,7 +65,7 @@ function ItemRow({
   ctx: ViewContext;
   onItem: (id: number) => void;
 }) {
-  const { usePoints } = useUnits(ctx);
+  const { hasField } = useUnits(ctx);
   return (
     <button
       type="button"
@@ -73,7 +81,7 @@ function ItemRow({
       <span className="sprint-item-state" title={it.state}>
         {it.state}
       </span>
-      {usePoints && it.points !== null && <span className="sprint-item-pts">{`${fmt(it.points)} pts`}</span>}
+      {hasField && it.points !== null && <span className="sprint-item-pts">{`${fmt(it.points)} pts`}</span>}
     </button>
   );
 }
@@ -146,7 +154,7 @@ function pacePrefs(state: SprintViewState, actions: ViewActions): PacePrefs {
   let teamsOpen = state.pace?.teamsOpen ?? false;
   let workingOnly = state.pace?.workingOnly ?? false;
   const overlays = parseOverlays(state.pace?.overlays);
-  let unit: BurndownUnit = state.pace?.unit ?? 'points';
+  let unit: BurndownUnit | null = state.pace?.unit ?? null;
   const workingOnlyListeners = new Set<(source: Element | null) => void>();
   return {
     get open() {
@@ -185,7 +193,7 @@ function pacePrefs(state: SprintViewState, actions: ViewActions): PacePrefs {
     },
     setUnit(next) {
       unit = next;
-      actions.remember?.({ pace: { unit } });
+      actions.remember?.({ pace: { unit: unit ?? undefined } });
     },
   };
 }
@@ -198,7 +206,7 @@ export function SprintView({
   memory: state = {},
 }: ContentViewProps & { memory?: SprintViewState }) {
   const { model, profile } = ctx;
-  const { usePoints, unit, val } = useUnits(ctx);
+  const { hasField, usePoints, unit, val } = useUnits(ctx);
   const sprints = useMemo(() => sprintIndices(model.columns), [model]);
   const selected = sel.id;
   const root = useRef<HTMLDivElement>(null);
@@ -226,18 +234,27 @@ export function SprintView({
     };
     // The summary counts the level below the cards that carries the story points when the cards
     // have none, as the pace charts and the dashboard widget do (`pointedInput`).
-    const pointed = usePoints
+    const pointed = hasField
       ? pointedInput(
-          { model, profile, links: ctx.links, asOf: ctx.asOf, calendar: ctx.calendar, sprint: 0, usePoints, visible },
+          {
+            model,
+            profile,
+            links: ctx.links,
+            asOf: ctx.asOf,
+            calendar: ctx.calendar,
+            sprint: 0,
+            usePoints: hasField,
+            visible,
+          },
           ctx.byId.values(),
         )
       : null;
     const pointedLevel = pointed && pointed.model.cardLevel !== model.cardLevel ? pointed : null;
-    const summaryWork = (col: number): { items: WorkItem[]; noun?: (n: number) => string } => {
-      if (!pointedLevel) return { items: cardsIn(col) };
+    const summaryWork = (col: number): { items: WorkItem[]; level: number } => {
+      if (!pointedLevel) return { items: cardsIn(col), level: model.cardLevel };
       const items = (pointedLevel.model.groups[0]?.cells[col] ?? []).filter((it) => pointedLevel.visible(it.id));
       const level = pointedLevel.model.cardLevel;
-      return { items, noun: (n) => levelNoun(profile, level, n) };
+      return { items, level };
     };
     // Pointed items with no card ancestor go to Ungrouped so the rows add up to the summary.
     const groupWork = (col: number): { gi: number | null; cards: WorkItem[]; work: WorkItem[] }[] => {
@@ -269,7 +286,7 @@ export function SprintView({
       return rows;
     };
     return { cardsIn, pointedLevel, summaryWork, groupWork };
-  }, [ctx, model, profile, usePoints, visible]);
+  }, [ctx, model, profile, hasField, visible]);
 
   // Keyed by iteration path rather than column index so a refresh that adds or drops columns keeps the selection.
   const firstSprint = (): number | null => {
@@ -321,7 +338,7 @@ export function SprintView({
   const summary = useMemo(() => {
     if (chosen === null) return null;
     const sum = work.summaryWork(chosen);
-    return { s: summarize(sum.items, model.columns[chosen]?.finish ?? null, profile), noun: sum.noun };
+    return { s: summarize(sum.items, model.columns[chosen]?.finish ?? null, profile), level: sum.level };
   }, [work, chosen, model, profile]);
   const pace = useMemo<PaceContext | null>(
     () =>
@@ -330,7 +347,7 @@ export function SprintView({
         : {
             view: ctx,
             sprint: chosen,
-            usePoints,
+            usePoints: hasField,
             visible,
             selectSprint: go,
             actions,
@@ -338,7 +355,7 @@ export function SprintView({
             history,
             prefs,
           },
-    [ctx, chosen, usePoints, visible, go, actions, history, prefs],
+    [ctx, chosen, hasField, visible, go, actions, history, prefs],
   );
 
   const col = chosen === null ? undefined : model.columns[chosen];
@@ -431,7 +448,7 @@ export function SprintView({
           }
         />
       )}
-      <SummaryBar summary={summary.s} usePoints={usePoints} noun={summary.noun} />
+      <SummaryBar summary={summary.s} usePoints={usePoints} why={summaryWhy(ctx, summary.level)} />
       <PacePanel ctx={pace} />
       <section className="sprint-section">
         <h3>By group</h3>
@@ -451,7 +468,9 @@ export function SprintView({
                 groupKey={key}
                 name={g?.item ? `#${g.item.id} ${g.item.title}` : 'Ungrouped'}
                 summary={summarize(gw, finish, profile)}
-                nTitle={pl ? `Points of ${levelNoun(profile, pl.model.cardLevel, 2)}` : undefined}
+                nTitle={
+                  pl && usePoints ? `Points of ${profile.levels[pl.model.cardLevel]?.name ?? 'items'}` : undefined
+                }
                 items={cards.length > 0 ? cards : gw}
                 finish={finish}
                 selected={selected}

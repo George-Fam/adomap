@@ -1,6 +1,7 @@
 import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
 import type { PaceInput } from './input';
 import { formatNumber } from './stats';
+import { unitOfTeam } from './teamUnit';
 
 export type BurndownUnit = 'points' | 'count';
 
@@ -8,8 +9,10 @@ export function parseUnit(v: unknown): BurndownUnit | undefined {
   return v === 'points' || v === 'count' ? v : undefined;
 }
 
-export function unitOf(input: Pick<PaceInput, 'usePoints'>): BurndownUnit {
-  return input.usePoints ? 'points' : 'count';
+export function unitOf(input: Pick<PaceInput, 'usePoints' | 'units' | 'team' | 'teams'>): BurndownUnit {
+  const { units, usePoints, team, teams } = input;
+  if (!units) return usePoints ? 'points' : 'count';
+  return teams ? units.unit : unitOfTeam(units, team);
 }
 
 export interface UnitWords {

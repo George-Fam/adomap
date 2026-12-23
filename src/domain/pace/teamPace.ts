@@ -40,7 +40,7 @@ export function snapshotTeam(snapshot: Snapshot): string | undefined {
 
 export function teamInput(
   input: PaceInput,
-  iterations: readonly Iteration[],
+  { team, iterations }: { team: string; iterations: readonly Iteration[] },
   owns: (id: number) => boolean,
 ): PaceInput {
   const columns = mapColumns([...iterations]);
@@ -53,5 +53,5 @@ export function teamInput(
     }
   }
   const model: MapModel = { ...input.model, columns, groups: [{ item: null, cells }] };
-  return { ...input, model, sprint: Math.max(0, currentIndex(columns, input.asOf)), teams: undefined };
+  return { ...input, model, sprint: Math.max(0, currentIndex(columns, input.asOf)), teams: undefined, team };
 }

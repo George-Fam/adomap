@@ -1,17 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { workItem } from '../../testing/workItem';
 import type { MapColumn } from '../../domain/mapModel';
+import { unitWhy, type PaceUnits } from '../../domain/pace/teamUnit';
 import {
   cardWorkFinder,
   columnRanks,
   doneText,
   doneWidth,
+  estimateWhy,
   forecast,
   groupRow,
+  levelUnits,
   pointsText,
   rowAfterKey,
   summarize,
+  teamsForecast,
+  teamsForecastText,
+  type TeamPart,
 } from './model';
 
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
@@ -39,6 +46,66 @@ describe('forecast', () => {
     ];
     const f = forecast(work, cols, '2026-01-29T00:00:00Z');
     expect(f).toMatchObject({ unit: 'pts', perSprint: 3, remaining: 8, sprints: 3 });
+  });
+  it('counts only the level that carries points when a team in points has nothing estimated below an epic', () => {
+    const none = { points: null } as const;
+    const work = [
+      item(1, { ...none, item_type: 'Story', state_category: 'completed', closed: '2026-01-10T10:00:00Z' }),
+      item(2, { ...none, item_type: 'Story' }),
+      ...[3, 4, 5].map((id) => item(id, { ...none, item_type: 'Task' })),
+    ];
+    const units: PaceUnits = { teams: [], unit: 'points', mixed: false, types: new Set(['Story']) };
+    expect(forecast(work, cols, '2026-01-29T00:00:00Z', units)).toMatchObject({ unit: 'items', remaining: 1 });
+  });
+  it('counts a card with tasks below it once, and a card under a card once, in count', () => {
+    const story = (id: number, o: Partial<WorkItem> = {}) => item(id, { points: null, item_type: 'Story', ...o });
+    const closed = { state_category: 'completed', closed: '2026-01-10T10:00:00Z' } as const;
+    const cards = [story(1), story(2, { parent: 1 }), story(3, closed), story(4)];
+    const tasks = [5, 6, 7].map((id) => item(id, { points: null, item_type: 'Task', parent: 2 }));
+    const model = { groups: [{ item: null, cells: [cards] }] } as never;
+    const own = cards.map(cardWorkFinder(model, [...cards, ...tasks]));
+    const units: PaceUnits = { teams: [], unit: 'count', mixed: false, types: new Set(['Story']) };
+    const f = forecast(
+      own.flatMap((w) => w.work),
+      cols,
+      '2026-01-29T00:00:00Z',
+      units,
+      own.flatMap((w) => w.subtree),
+    );
+    expect(f).toMatchObject({ unit: 'items', remaining: 3, perSprint: 0.5 });
+  });
+  it('estimates in items when none of the open work has points', () => {
+    const closed = { state_category: 'completed', closed: '2026-01-10T10:00:00Z' } as const;
+    const work = [item(1, closed), item(2, closed), item(3, { points: null })];
+    expect(forecast(work, cols, '2026-01-29T00:00:00Z')).toMatchObject({ unit: 'items', remaining: 1, sprints: 1 });
+  });
+  it.each([
+    ['own points only', 5, [null, null], 6, 0],
+    ["the tasks' points only", null, [2, 1], 1, 1],
+    ['both', 5, [2, 1], 6, 0],
+    ['neither', null, [null, null], 1, 1],
+  ])('counts a story with tasks as the forecast does: %s', (_, own, tasks, remaining, leftOut) => {
+    const levels = [
+      { name: 'Features', types: ['Feature'] },
+      { name: 'Stories', types: ['Story'] },
+      { name: 'Tasks', types: ['Task'] },
+    ];
+    const profile = { levels, hidden_types: [], hidden_states: [], fields: { points: 'P' } } as unknown as Profile;
+    const story = (id: number, o: Partial<WorkItem>) => item(id, { item_type: 'Story', ...o });
+    const closed = { state_category: 'completed', closed: '2026-01-10T10:00:00Z' } as const;
+    const cards = [story(1, closed), story(2, { points: own }), story(3, { points: 1 })];
+    const all = [...cards, ...tasks.map((points, k) => item(4 + k, { item_type: 'Task', parent: 2, points }))];
+    const model = { groupLevel: 0, cardLevel: 1, groups: [{ item: null, cells: [cards] }] } as never;
+    const work = cards.map(cardWorkFinder(model, all));
+    const units: PaceUnits = { teams: [], unit: 'points', mixed: false, types: new Set(['Task']) };
+    const f = forecast(
+      work.flatMap((w) => w.work),
+      cols,
+      '2026-01-29T00:00:00Z',
+      levelUnits(units, profile, model, all),
+      work.flatMap((w) => w.subtree),
+    );
+    expect(f).toMatchObject({ unit: 'pts', remaining, leftOut });
   });
   it('is null without completed sprints or closed dates', () => {
     expect(forecast([item(1)], cols, '2026-01-05T00:00:00Z')).toBeNull();
@@ -181,5 +248,108 @@ describe('summarize late', () => {
     expect(marks(item(4), [item(2), item(3)])).toEqual([1, false, 1]);
     const alone = item(1);
     expect(marks(alone, [alone])).toEqual([1, true, 0]);
+  });
+});
+
+describe('teamsForecast', () => {
+  it('takes each team in its own unit, never adds points to items, and leaves tasks out of the count', () => {
+    const iterations = cols
+      .slice(0, 3)
+      .map((c) => ({ path: c.path ?? '', name: c.name, start: c.start, finish: c.finish }));
+    const third = { path: 'P\\S0', name: 'S0', start: '2025-12-18', finish: '2025-12-31' };
+    const list = [third, ...iterations];
+    const teams = {
+      fallback: 'Alpha',
+      teams: ['Alpha', 'Beta'].map((team) => ({ team, iterations: list })),
+      owner: new Map([11, 12, 13, 14].map((id) => [id, 'Beta'])),
+    };
+    const why = { kind: 'share', from: 'sprints', pointed: 0, finished: 12 } as const;
+    const units: PaceUnits = {
+      teams: [
+        { team: 'Alpha', unit: 'points', why },
+        { team: 'Beta', unit: 'count', why },
+      ],
+      unit: 'count',
+      mixed: true,
+      types: new Set(['Story']),
+    };
+    const closed = { state_category: 'completed', closed: '2026-01-20T10:00:00Z' } as const;
+    const story = (id: number, o: Partial<WorkItem> = {}) => item(id, { item_type: 'Story', ...o });
+    const work = [
+      story(1, { ...closed, points: 6 }),
+      story(2, { points: 4 }),
+      story(11, { ...closed, points: null }),
+      story(12, { points: null }),
+      story(13, { points: null }),
+      item(14, { item_type: 'Task', points: null }),
+    ];
+    const f = teamsForecast(work, teams, '2026-01-29T00:00:00Z', units);
+    expect(f).toMatchObject({ unit: 'items', remaining: 3 });
+    expect(f?.parts.map((p) => [p.team, p.unit, p.remaining])).toEqual([
+      ['Alpha', 'pts', 4],
+      ['Beta', 'items', 2],
+    ]);
+  });
+
+  it("keeps a borrowing team's open work without points: the joined work is measured in items", () => {
+    const at = (path: string, start: string, finish: string) => ({ path, name: path, start, finish });
+    const list = [
+      at('S0', '2025-12-18', '2025-12-31'),
+      ...cols.slice(0, 2).map((c) => at(c.name, c.start ?? '', c.finish ?? '')),
+    ];
+    const teams = {
+      fallback: 'Alpha',
+      teams: [
+        { team: 'Alpha', iterations: list },
+        { team: 'Beta', iterations: list.slice(1) },
+      ],
+      owner: new Map([11, 12].map((id) => [id, 'Beta'])),
+    };
+    const closed = { state_category: 'completed', closed: '2026-01-20T10:00:00Z' } as const;
+    const alpha = [1, 2, 3].map((id) => item(id, { ...closed, points: 4 }));
+    const ask = (points: number | null) =>
+      teamsForecast(
+        [...alpha, item(4, { points: 3 }), item(11, { points }), item(12, { points })],
+        teams,
+        '2026-01-29T00:00:00Z',
+      );
+    expect(ask(2)).toMatchObject({ unit: 'pts', remaining: 7, moved: [{ team: 'Beta', remaining: 4 }] });
+    expect(ask(null)).toMatchObject({ unit: 'items', remaining: 3, moved: [{ team: 'Beta', remaining: 2 }] });
+    expect(ask(null)?.parts).toMatchObject([{ team: 'Alpha', unit: 'items', remaining: 3, perSprint: 1, sprints: 3 }]);
+  });
+
+  it('explains an estimate in items by the team that counts, else by the work without points', () => {
+    const units: PaceUnits = {
+      teams: [
+        { team: 'Alpha', unit: 'points', why: { kind: 'share', from: 'sprints', pointed: 12, finished: 12 } },
+        { team: 'Beta', unit: 'count', why: { kind: 'few', from: 'sprints', finished: 8 } },
+      ],
+      unit: 'points',
+      mixed: false,
+      types: new Set(['Story']),
+    };
+    const part = (team: string) => ({ team, unit: 'items' }) as TeamPart;
+    expect(estimateWhy(units, { unit: 'items', leftOut: 0, parts: [part('Beta')] })).toMatch(
+      /^Beta: Automatic: 8 finished cards/,
+    );
+    expect(estimateWhy(units, { unit: 'items', leftOut: 0, parts: [part('Alpha')] })).toMatch(/^Estimated in items/);
+    expect(estimateWhy(units, { unit: 'items', leftOut: 0 })).toMatch(/^Estimated in items/);
+    expect(estimateWhy(units, { unit: 'pts', leftOut: 0 })).toBe(unitWhy(units));
+    expect(estimateWhy(units, { unit: 'pts', leftOut: 3 })).toMatch(/3 items/);
+  });
+
+  it('names in the line what the estimate leaves out', () => {
+    const closed = { state_category: 'completed', closed: '2026-01-20T10:00:00Z' } as const;
+    const teams = {
+      fallback: 'Alpha',
+      teams: [{ team: 'Alpha', iterations: cols.slice(0, 2).map((c) => ({ ...c, path: c.path ?? '' })) }],
+      owner: new Map<number, string>(),
+    };
+    const work = [item(1, closed), item(2), item(3, { points: null }), item(4, { points: 0 })];
+    const asOf = '2026-01-29T00:00:00Z';
+    const f = teamsForecast(work, teams, asOf);
+    expect(f).toMatchObject({ unit: 'pts', remaining: 2, leftOut: 2 });
+    expect(teamsForecastText(f!, asOf)).toMatch(/2 items/);
+    expect(forecast(work, cols, asOf)).toMatchObject({ unit: 'pts', remaining: 2, leftOut: 2 });
   });
 });

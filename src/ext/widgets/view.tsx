@@ -1,7 +1,6 @@
 import { FluentProvider } from '@fluentui/react-components';
 import { lazy, StrictMode, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { levelNoun } from '../../domain/pace/points';
 import type { Summary } from '../../domain/sprintReview';
 import { isFinished } from '../../domain/sprints';
 import '../../styles/fluent.css';
@@ -99,9 +98,7 @@ function SprintLine({ view, sprint }: { view: WidgetView; sprint: number }) {
 }
 
 function SprintSummary({ view, summary }: { view: WidgetView; summary: Summary }) {
-  const level = view.pointedLevel;
-  const noun = level === null ? undefined : (n: number): string => levelNoun(view.ctx.profile, level, n);
-  return <SummaryBar summary={summary} usePoints={view.usePoints} noun={noun} />;
+  return <SummaryBar summary={summary} usePoints={view.usePoints} />;
 }
 
 // Starts from an estimated plot height and shrinks if a wrapped legend or status line overflows the fixed widget box.

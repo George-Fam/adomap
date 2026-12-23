@@ -99,9 +99,5 @@ export function pointedWork(
   return { level, items: out };
 }
 
-export function levelNoun(profile: Profile, level: number, n: number): string {
-  const l = profile.levels[level];
-  if (!l) return n === 1 ? 'item' : 'items';
-  const only = l.types.length === 1 ? l.types[0] : undefined;
-  return n === 1 && only !== undefined ? only : l.name;
-}
+export const countedLevelText = (profile: Profile, level: number): string =>
+  `Counted level: ${profile.levels[level]?.name ?? ''}`;

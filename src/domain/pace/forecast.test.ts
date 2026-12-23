@@ -124,8 +124,12 @@ describe('forecastItem', () => {
     const done = { ...epic, state: 'Closed', category: 'completed' as const };
     const d = ok(forecastItem(input, plan, result(tree(20), tree(20)), done));
     expect(d.sim).toBeNull();
-    expect(d.notes.at(-1)).toMatch(/already done \(Closed\)\. 25 pts under it are still open/);
-    expect(forecastSentence(d)).toBe('Epic #1 Onboarding: already done, with 25 pts still open under it.');
+    expect(d.notes.at(-1)).toMatch(
+      /already done \(Closed\)\. 25 pts and 1 item without points under it are still open/,
+    );
+    expect(forecastSentence(d)).toBe(
+      'Epic #1 Onboarding: already done, with 25 pts and 1 item without points still open under it.',
+    );
   });
 
   it('says there is nothing left when every card below it is done', () => {
