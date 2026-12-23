@@ -103,6 +103,14 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     }
   }
 
+  // adomap-cli can change the sign-in while the app runs, clearing the host data the page still shows.
+  async function recheck(): Promise<void> {
+    const before = state.snapshot;
+    if (!before?.data) return;
+    const snap = await client.getState().catch(() => null);
+    if (snap && !snap.data && state.snapshot === before) set({ snapshot: snap, signIns: state.signIns + 1 });
+  }
+
   async function refresh(codeSignIn = false): Promise<boolean> {
     const learn = mayLearn();
     const before = activeProject(state.snapshot?.settings);
@@ -110,6 +118,7 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     const r = await run(() => (codeSignIn ? client.refresh({ codeSignIn: true }) : client.refresh()));
     const changed = changesBefore !== signInChanges;
     if (learn || changed) await reload();
+    else if (!r && options.hostLearnsProjects) await recheck();
     if (changed || !r || !state.snapshot) return false;
     const now = activeProject(state.snapshot.settings);
     // Compared by id. A refresh that learnt the project's GUID changed its id, not its name.
@@ -145,6 +154,7 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     clearError(): void {
       set({ error: null });
     },
+    recheck,
     load: () => snapshotAction(() => client.getState()),
     refresh: (): Promise<boolean> => refresh(),
     codeSignIn: (): Promise<boolean> => refresh(true),

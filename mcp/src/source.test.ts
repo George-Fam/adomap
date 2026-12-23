@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ToolError, type SnapshotDoc, type SnapshotRequest } from './cli';
+import { parseResult, ToolError, type SnapshotDoc, type SnapshotRequest } from './cli';
 import { historyOf, rememberRefreshes } from './source';
 
 const doc = (id: string, name: string, fetched_at: number, refreshed = false): SnapshotDoc =>
@@ -48,6 +48,23 @@ describe('rememberRefreshes', () => {
     });
     await unknown({ project: 'A', refresh: true });
     await expect(unknown({ project: 'A' })).rejects.toThrow(/No tracked project/);
+  });
+
+  it('drops its snapshots when the sign-in changed, with or without cached data', async () => {
+    for (const cached of [true, false]) {
+      let signIn = 1;
+      const load = rememberRefreshes(async (req) => {
+        if (req.refresh) return { ...doc('a', 'A', 200, true), sign_in: signIn };
+        if (cached) return { ...doc('a', 'A', 100), sign_in: signIn };
+        const stderr = `adomap-cli: sign_in ${signIn}\nadomap-cli: error [not_found]: No cached data for project 'A' yet`;
+        return parseResult({ exitCode: 1, stdout: '', stderr }, false);
+      });
+      await load({ project: 'A', refresh: true });
+      expect((await load({ project: 'A' })).fetched_at).toBe(200);
+      signIn = 2;
+      if (cached) expect((await load({ project: 'A' })).fetched_at).toBe(100);
+      else await expect(load({ project: 'A' })).rejects.toThrow(/No cached data/);
+    }
   });
 });
 
