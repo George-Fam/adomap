@@ -96,16 +96,22 @@ jobs:
       - name: Install from the .dmg
         timeout-minutes: 5
         run: scripts/macos-smoke.sh install packages/adomap-macos-universal.dmg
+      # Later steps still run after a failed step (unless cancelled), because each run takes about
+      # 15 minutes and should gather as much evidence as possible.
       - name: Start the mock server and write the settings
+        if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: scripts/macos-smoke.sh server target/debug/adomap-mock
       - name: adomap-cli and the keychain
+        if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: scripts/macos-smoke.sh cli
       - name: Open the app and take screenshots
+        if: ${{ !cancelled() }}
         timeout-minutes: 15
         run: scripts/macos-smoke.sh app
       - name: adomap-mcp
+        if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: scripts/macos-smoke.sh mcp packages/adomap-mcp-*.tgz
       - name: Collect logs
