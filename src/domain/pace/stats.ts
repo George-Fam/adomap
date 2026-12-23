@@ -2,6 +2,11 @@ export function formatNumber(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
+// By the number as shown, so 1.04 reads '1.0 pts'.
+export const pointsWord = (n: number): 'pt' | 'pts' => (formatNumber(Math.abs(n)) === '1' ? 'pt' : 'pts');
+
+export const pointsAmount = (n: number): string => `${formatNumber(n)} ${pointsWord(n)}`;
+
 export function plural(n: number, word: string): string {
   return `${formatNumber(n)} ${word}${n === 1 ? '' : 's'}`;
 }

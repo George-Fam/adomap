@@ -1,6 +1,6 @@
 import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
 import type { PaceInput } from './input';
-import { formatNumber } from './stats';
+import { formatNumber, plural, pointsAmount, pointsWord } from './stats';
 import { unitOfTeam } from './teamUnit';
 
 export type BurndownUnit = 'points' | 'count';
@@ -19,21 +19,24 @@ export interface UnitWords {
   short: 'pts' | 'items';
   long: 'points' | 'items';
   Long: 'Points' | 'Items';
+  word: (n: number) => string;
   amount: (n: number) => string;
   spoken: (n: number) => string;
 }
 
-const items = (n: number): string => `${formatNumber(n)} ${n === 1 ? 'item' : 'items'}`;
+const itemWord = (n: number): string => (n === 1 ? 'item' : 'items');
+const items = (n: number): string => `${formatNumber(n)} ${itemWord(n)}`;
 
 const WORDS: Record<BurndownUnit, UnitWords> = {
   points: {
     short: 'pts',
     long: 'points',
     Long: 'Points',
-    amount: (n) => `${formatNumber(n)} pts`,
-    spoken: (n) => `${formatNumber(n)} points`,
+    word: pointsWord,
+    amount: pointsAmount,
+    spoken: (n) => plural(n, 'point'),
   },
-  count: { short: 'items', long: 'items', Long: 'Items', amount: items, spoken: items },
+  count: { short: 'items', long: 'items', Long: 'Items', word: itemWord, amount: items, spoken: items },
 };
 
 export const unitWords = (unit: BurndownUnit): UnitWords => WORDS[unit];

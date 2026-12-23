@@ -37,8 +37,8 @@ const Note = ({ text }: { text: string }) => <p className="sprint-muted pace-not
 
 function precheck(ctx: PaceContext): { note: string } | { plan: Plan } {
   const input = pointsInput(ctx);
-  const plan = burndownPlan(input, unitOf(input));
-  if ('note' in plan) return { note: plan.note.replace('burndown', 'cumulative flow') };
+  const plan = burndownPlan(input, unitOf(input), 'Cumulative flow');
+  if ('note' in plan) return { note: plan.note };
   const at = pointsAt(ctx);
   return at.kind === 'here' ? { plan } : { note: at.note };
 }

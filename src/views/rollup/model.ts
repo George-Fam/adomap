@@ -2,7 +2,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, mapColumns, type MapColumn, type MapModel } from '../../domain/mapModel';
 import { AVERAGE_METHOD_LABEL, day, lastDay, MIN_SPRINTS } from '../../domain/pace/forecast';
-import { formatNumber } from '../../domain/pace/stats';
+import { formatNumber, pointsAmount } from '../../domain/pace/stats';
 import { pointedBelow } from '../../domain/pace/points';
 import { futureSprints } from '../../domain/pace/monteCarlo';
 import type { ForecastTeams } from '../../domain/pace/teamPace';
@@ -17,7 +17,7 @@ import {
   type PaceUnits,
   type Queue,
 } from '../../domain/pace/teamUnit';
-import type { BurndownUnit } from '../../domain/pace/unit';
+import { unitWords, type BurndownUnit } from '../../domain/pace/unit';
 import { columnEnd, columnStart, dateOrder, isFinished, time } from '../../domain/sprints';
 import {
   childrenIndex,
@@ -177,7 +177,7 @@ export function rowAfterKey(
 
 export const doneText = (t: Tally): string => `${t.done}/${t.count}`;
 export const pointsText = (t: Tally): string =>
-  t.points > 0 ? `${formatNumber(t.donePoints)}/${formatNumber(t.points)} pts` : '';
+  t.points > 0 ? `${formatNumber(t.donePoints)}/${pointsAmount(t.points)}` : '';
 
 const DONE_REM = { min: 8.5, max: 14, perChar: 0.5, gap: 0.5 };
 
@@ -426,10 +426,12 @@ export function estimateWhy(
   return f.leftOut > 0 ? `${why.replace(/\.$/, '')}. ${leftOutText(f.leftOut)}` : why;
 }
 
+export const estimateAmount = (n: number, unit: 'pts' | 'items'): string =>
+  unitWords(unit === 'pts' ? 'points' : 'count').amount(Math.round(n * 10) / 10);
+
 export const leftOutPart = (n: number): string => (n > 0 ? `; ${leftOutShort(n)}` : '');
 
 export function teamsForecastText(f: TeamsForecast, asOf: string): string {
-  const n = (v: number): string => String(Math.round(v * 10) / 10);
   const by = day(lastDay(f.end), time(asOf) ?? f.end);
   const sprints = (k: number): string => plural(k, 'sprint');
   const moved = f.moved.map((m) => `; ${m.team} uses ${f.fallback}'s pace: ${m.why}`).join('') + leftOutPart(f.leftOut);
@@ -437,12 +439,14 @@ export function teamsForecastText(f: TeamsForecast, asOf: string): string {
   if (one) {
     return (
       `≈ ${plural(one.sprints, `${one.team} sprint`)} left, done by ${by} ` +
-      `(${AVERAGE_METHOD_LABEL}: ${n(f.remaining)} ${f.unit} remaining, avg ${n(one.perSprint)} ${f.unit}/sprint${moved})`
+      `(${AVERAGE_METHOD_LABEL}: ${estimateAmount(f.remaining, f.unit)} remaining, avg ${estimateAmount(one.perSprint, f.unit)}/sprint${moved})`
     );
   }
-  const parts = f.parts.map((p) => `${p.team}: ${sprints(p.sprints)} at ${n(p.perSprint)} ${p.unit}/sprint`).join('; ');
+  const parts = f.parts
+    .map((p) => `${p.team}: ${sprints(p.sprints)} at ${estimateAmount(p.perSprint, p.unit)}/sprint`)
+    .join('; ');
   return (
     `≈ done by ${by}, each team at its own pace ` +
-    `(${AVERAGE_METHOD_LABEL}: ${n(f.remaining)} ${f.unit} remaining; ${parts}${moved})`
+    `(${AVERAGE_METHOD_LABEL}: ${estimateAmount(f.remaining, f.unit)} remaining; ${parts}${moved})`
   );
 }

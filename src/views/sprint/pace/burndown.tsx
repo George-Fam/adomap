@@ -37,6 +37,7 @@ import {
   unitWords,
   type BurndownUnit,
 } from '../../../domain/pace/unit';
+import { pointsAmount, pointsWord } from '../../../domain/pace/stats';
 import { formatNumber, linearScale } from '../../shared/chart/layout';
 import { AxisLeft } from '../../shared/chart/axes';
 import { Chart, type Plot } from '../../shared/chart/frame';
@@ -333,9 +334,15 @@ function BurndownChart(props: {
             : `−${pts(c.points)}${c.why === 'moved' ? ' (moved out)' : ' (removed state)'}`,
         ),
         ...(sp.reestimated.length > 0
-          ? [{ label: 'Re-estimated', value: `${signedPoints(d.reestimated)} pts`, color: SCOPE }]
+          ? [
+              {
+                label: 'Re-estimated',
+                value: `${signedPoints(d.reestimated)} ${pointsWord(d.reestimated)}`,
+                color: SCOPE,
+              },
+            ]
           : []),
-        ...cards(sp.reestimated, (c) => `${signedPoints(c.points)} pts`),
+        ...cards(sp.reestimated, (c) => `${signedPoints(c.points)} ${pointsWord(c.points)}`),
         { label: 'Scope', value: pts(sp.total ?? 0) },
       ],
     };
@@ -743,7 +750,7 @@ function DayList(props: {
 }) {
   const { ctx, p, scope } = props;
   const count = props.unit === 'count';
-  const pts = (n: number): string => `${formatNumber(n)} pts`;
+  const pts = pointsAmount;
   const ev = p.events;
   const group = (title: string, list: readonly Mini[], value = (m: Mini): string => (count ? '' : pts(m.points))) =>
     list.length === 0 ? null : (
@@ -790,7 +797,7 @@ function DayList(props: {
           : 'removed state'
         : `−${pts(m.points)}${(m as ScopeCard).why === 'moved' ? ' (moved out)' : ' (removed state)'}`,
     ),
-    group('Re-estimated', scope?.reestimated ?? [], (m) => `${signedPoints(m.points)} pts`),
+    group('Re-estimated', scope?.reestimated ?? [], (m) => `${signedPoints(m.points)} ${pointsWord(m.points)}`),
   ].filter((g) => g !== null);
   const span = p.folded > 0 ? 'these days' : 'this day';
   return (
