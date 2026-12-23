@@ -248,9 +248,10 @@ function lentTo(input: PaceInput, teams: TeamsPlan | undefined): Lent {
   return (id) => (perItem !== null && teams && moved.has(teams.ownerBefore(id)) ? perItem : null);
 }
 
-function amountOf(it: HistoryItem, measure: Measure, lent?: Lent): number | null {
-  if (measure === 'points') return it.points || (lent?.(it.id) ?? it.points);
-  return measure === 'unestimated' && it.points ? null : 1;
+function amountOf(it: HistoryItem, measure: Measure, external?: ReadonlySet<string>, lent?: Lent): number | null {
+  const estimated = it.points || external?.has(it.item_type);
+  if (measure === 'points') return estimated ? it.points : (lent?.(it.id) ?? it.points);
+  return measure === 'unestimated' && estimated ? null : 1;
 }
 
 function openNow(
@@ -268,7 +269,7 @@ function openNow(
 function drawnUnit(input: PaceInput, plan: ForecastPlan, result: HistoryResult, item?: ItemScope): BurndownUnit {
   const open = (measure: Measure): number => openNow(input, result, plan.boundaries, item, measure);
   const unit = unitOf(input);
-  return plan.teams && unit === 'points' && open('points') === 0 && open('count') > 0 ? 'count' : unit;
+  return plan.teams && unit === 'points' && open('points') === 0 && open('unestimated') > 0 ? 'count' : unit;
 }
 
 function remainingBy(
@@ -291,7 +292,7 @@ function remainingBy(
     const scope = item ? subtree(snap.items, item.id) : null;
     for (const it of snap.items) {
       if (scope && !scope.has(it.id)) continue;
-      const amount = amountOf(it, measure, lent);
+      const amount = amountOf(it, measure, input.units?.external, lent);
       if (amount === null || !counts(it)) continue;
       pointed = true;
       if (it.state_category !== 'completed' && it.state_category !== 'removed') {

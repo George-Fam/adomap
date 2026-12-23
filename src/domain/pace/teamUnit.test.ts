@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { Profile } from '../../api/generated/Profile';
-import { after, done, iso, open, profile, project, snapshot, sprints } from '../../testing/paceProject';
+import { after, done, inputOf, iso, open, profile, project, snapshot, sprints } from '../../testing/paceProject';
 import { paceUnits, unitWhy, whyText, withTeamUnit } from './teamUnit';
+import { velocityData } from './velocity';
 
 vi.stubEnv('TZ', 'UTC');
 
@@ -130,4 +131,19 @@ describe('the unit of a whole project', () => {
     const noPoints = project([...done('P\\B3', 1, 0), ...open(20, null)], alpha);
     expect(paceUnits(noPoints, profile, after(3))).toMatchObject({ unit: 'count', mixed: true });
   });
+});
+
+it('leaves external dependencies out of the choice, but not out of the count', () => {
+  const waits = (iteration: string, n: number) => done(iteration, n, 0).map((it) => ({ ...it, item_type: 'Wait' }));
+  const items = [1, 2, 3].flatMap((k) => [...done(`P\\S${k}`, 4, 4), ...waits(`P\\S${k}`, 6)]);
+  expect(paceUnits(snapshot(items), profile, after(3))).toMatchObject({
+    unit: 'points',
+    teams: [{ why: { pointed: 12, finished: 12 } }],
+  });
+  const count = { ...inputOf(snapshot(items), after(3)), units: undefined, usePoints: false };
+  expect(
+    velocityData(count)
+      .entries.map((e) => e.value)
+      .slice(0, 3),
+  ).toEqual([10, 10, 10]);
 });
