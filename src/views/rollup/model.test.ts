@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { workItem } from '../../testing/workItem';
 import type { MapColumn } from '../../domain/mapModel';
-import { forecast, summarize } from './model';
+import { cardWorkFinder, columnRanks, forecast, summarize } from './model';
 
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');
@@ -52,10 +52,42 @@ describe('summarize span', () => {
       profile,
       () => false,
       (i) => (i ? col(i) : 3),
-      3,
+      [0, 1, 2, 3],
       null,
     );
     expect(s).toMatchObject({ first: 1, last: 2, unplanned: true, blocked: 1 });
+  });
+});
+
+describe('group work with a card under a card', () => {
+  it('counts every card once and keeps the parent', () => {
+    const [a, b, task] = [item(1), item(2, { parent: 1, points: 3 }), item(3, { parent: 1, points: 1 })] as const;
+    const model = { groups: [{ item: null, cells: [[a, b]] }] };
+    const parts = (items: WorkItem[]) => {
+      const own = [a, b].map(cardWorkFinder(model, items));
+      return [own.flatMap((w) => w.work), own.flatMap((w) => w.subtree)].map((l) => l.map((it) => it.id));
+    };
+    expect(parts([a, b])).toEqual([
+      [1, 2],
+      [1, 2],
+    ]);
+    expect(parts([a, b, task])).toEqual([
+      [3, 2],
+      [1, 3, 2],
+    ]);
+  });
+});
+
+describe('summarize sprint range', () => {
+  it('goes by date when the iteration tree does not', () => {
+    const [s1, s2, s3, unplanned] = cols as [MapColumn, MapColumn, MapColumn, MapColumn];
+    const later: MapColumn = { path: 'P\\Later', name: 'Later', start: null, finish: null };
+    const tree = [s3, later, s1, s2, unplanned];
+    const work = ['P\\S3', 'P\\S1', 'P\\S2'].map((iteration, i) => item(i + 1, { iteration }));
+    const profile = { blocked_states: [], dependency_types: [] } as never;
+    const at = (path: string): number => tree.findIndex((c) => c.path === path);
+    const s = summarize(work, work, profile, () => false, at, columnRanks(tree), null);
+    expect([s.first, s.last].map((i) => tree[i ?? 0]?.name)).toEqual(['S1', 'S3']);
   });
 });
 
@@ -68,7 +100,7 @@ describe('summarize own flags', () => {
       profile,
       () => false,
       () => 3,
-      3,
+      [0, 1, 2, 3],
       self,
     );
     return [s.blocked, s.ownBlocked, s.deps, s.ownDep, s.selfCounted];
@@ -93,7 +125,7 @@ describe('summarize late', () => {
       profile,
       (it) => lateIds.has(it.id),
       () => 3,
-      3,
+      [0, 1, 2, 3],
       self,
     );
     return [s.late, s.ownLate, s.lateBelow];

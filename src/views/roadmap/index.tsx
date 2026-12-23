@@ -14,7 +14,7 @@ import {
 import { FlowRegular, ScaleFitRegular, WarningRegular, ZoomInRegular, ZoomOutRegular } from '@fluentui/react-icons';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { columnPlacer, withSpanColumns } from '../../domain/cardSpan';
+import { byDate, columnPlacer, withSpanColumns } from '../../domain/cardSpan';
 import type { MapColumn, MapModel } from '../../domain/mapModel';
 import { findConflicts, type Conflict } from '../../domain/roadmapConflicts';
 import { defaultTeamAxis, type TeamAxis } from '../../domain/teamAxis';
@@ -84,7 +84,7 @@ function plan(ctx: ViewContext): Plan {
   const { profile, asOf } = ctx;
   const axis = defaultTeamAxis(ctx.model, ctx.forecastTeams);
   const kids = childrenIndex(ctx.byId.values());
-  const full = axis?.model ?? ctx.model;
+  const full = byDate(axis?.model ?? ctx.model);
   const model = withSpanColumns(full, kids, axis?.placeOn(full.columns));
   const placeOf = axis?.placeOn(model.columns) ?? columnPlacer(model.columns);
   const cols = model.columns;

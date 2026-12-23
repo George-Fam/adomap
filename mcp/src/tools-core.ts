@@ -19,7 +19,9 @@ import {
 import { lateCheck } from '../../src/domain/due';
 import { ageOf } from '../../src/views/blockers/model';
 import {
+  cardWorkFinder,
   columnLookup,
+  columnRanks,
   descendantsOf,
   forecast,
   summarize,
@@ -127,7 +129,7 @@ function rollupOf(ctx: Context, it: WorkItem): { summary: Summary; work: WorkIte
       ctx.doc.profile,
       lateCheck(ctx.sprints, ctx.asOf),
       columnLookup(cols),
-      cols.length - 1,
+      columnRanks(cols),
       it,
     ),
     work,
@@ -146,13 +148,16 @@ export const getProjectSummary = defineTool({
     const { profile, snapshot } = ctx.doc;
     const cols = ctx.model.columns;
     const cards = ctx.rows.map((r) => r.item);
-    const open = cards.filter((c) => !isDone(c));
-    const t = tally(cards);
-    const work = cards.flatMap((c) => rollupOf(ctx, c).work);
+    const own = snapshot.items.filter(ctx.isOwn);
+    const ownCards = cards.filter(ctx.isOwn);
+    const t = tally(ownCards);
+    const work = cards.map(cardWorkFinder(ctx.model, ctx.byId.values())).flatMap((w) => w.work);
+    const ownIds = new Set(ownCards.map((c) => c.id));
+    const touchesOwn = (ids: readonly number[]): boolean => ids.some((id) => ownIds.has(id));
     return {
       profile: { name: profile.name, source: ctx.doc.profile_source },
       hierarchy: profile.levels.map((l) => {
-        const lt = tally(snapshot.items.filter((it) => l.types.includes(it.item_type)));
+        const lt = tally(own.filter((it) => l.types.includes(it.item_type)));
         return {
           name: l.name,
           types: l.types,
@@ -161,23 +166,23 @@ export const getProjectSummary = defineTool({
           in_progress: lt.inProgress,
         };
       }),
-      items: snapshot.items.length,
+      items: own.length,
       cards: {
         count: t.count,
         done: t.done,
         in_progress: t.inProgress,
         ...(t.points > 0 ? { points: t.points, done_points: t.donePoints } : {}),
-        ready: open.filter((c) => ctx.ready.has(c.id)).length,
+        ready: ownCards.filter((c) => !isDone(c) && ctx.ready.has(c.id)).length,
       },
-      blocked: snapshot.items.filter((it) => !isDone(it) && isBlocked(it, profile)).length,
-      late: snapshot.items.filter(lateCheck(ctx.sprints, ctx.asOf)).length,
+      blocked: own.filter((it) => !isDone(it) && isBlocked(it, profile)).length,
+      late: own.filter(lateCheck(ctx.sprints, ctx.asOf)).length,
       dependencies: {
-        card_links: ctx.model.edges.length,
-        open_card_links: ctx.model.openLinks.length,
-        cycles: ctx.model.cycles.length,
+        card_links: ctx.model.edges.filter(touchesOwn).length,
+        open_card_links: ctx.model.openLinks.filter((l) => touchesOwn(l.edge)).length,
+        cycles: ctx.model.cycles.filter(touchesOwn).length,
       },
       current_sprint: sprintOut(cols[currentIndex(cols, ctx.asOf)]),
-      forecast: rollupForecastOut(ctx, work),
+      forecast: rollupForecastOut(ctx, work.filter(ctx.isOwn)),
       warnings: snapshot.warnings,
     };
   },
@@ -221,10 +226,12 @@ export const getRollup = defineTool({
       };
     }
     // Groups as the Rollup view computes them: the cards' work, or the group's own items when it has no card.
+    const cardWork = cardWorkFinder(ctx.model, ctx.byId.values());
     const rows = ctx.model.groups.map((g) => {
       const cards = g.cells.flat();
-      const work = cards.flatMap((c) => rollupOf(ctx, c).work);
-      const subtree = cards.flatMap((c) => [c, ...descendantsOf(c.id, ctx.kids)]);
+      const parts = cards.map(cardWork);
+      const work = parts.flatMap((w) => w.work);
+      const subtree = parts.flatMap((w) => w.subtree);
       const own = g.item ? descendantsOf(g.item.id, ctx.kids) : [];
       const fallback = cards.length > 0 ? null : own.length > 0 ? own : g.item ? [g.item] : [];
       const s = summarize(
@@ -233,7 +240,7 @@ export const getRollup = defineTool({
         ctx.doc.profile,
         lateCheck(ctx.sprints, ctx.asOf),
         columnLookup(cols),
-        cols.length - 1,
+        columnRanks(cols),
         g.item,
       );
       return { g, s, cards: cards.length, work: fallback ?? work };
