@@ -33,8 +33,36 @@ work="$RUNNER_TEMP/smoke-private"
 out="$RUNNER_TEMP/smoke-artifacts"
 mkdir -p "$work" "$out/shots"
 
+step="${1:-none}"
+problems="$work/problems-$step"
+
+# macOS commands can wait forever on a dialog that nobody on a runner can answer. In the first
+# run, 'open' used up its step's time limit because it does not return while the Gatekeeper dialog
+# is up. Every command that could raise a dialog runs under a short limit. macOS has no 'timeout'
+# command, so perl's alarm stops it with exit code 142.
+within() {
+  local seconds="$1" rc=0
+  shift
+  perl -e 'alarm shift; exec @ARGV or exit 127' "$seconds" "$@" || rc=$?
+  [[ "$rc" -ne 142 ]] || echo "$(basename "$1") was stopped after $seconds seconds without an answer." >&2
+  return "$rc"
+}
+
+picture() {
+  within 30 screencapture -x "$@" || note "no picture: ${*: -1}"
+}
+
+# Records a failure with a screenshot of the screen and lets the step go on where it can; the
+# step exits non-zero at the end. Use 'fail' instead when nothing useful can follow.
+problem() {
+  echo "::error::$1" >&2
+  note "problem in $step: $1" >&2
+  echo "$1" >>"$problems"
+  picture "$out/shots/problem-$step-$(wc -l <"$problems" | tr -d ' ').png"
+}
+
 fail() {
-  echo "::error::$1"
+  problem "$1"
   exit 1
 }
 
@@ -51,17 +79,19 @@ app_pid() {
   pgrep -x adomap | head -n 1 || true
 }
 
-# Uses a signal instead of AppleScript 'quit': sending Apple events to adomap needs a permission the runner does not have.
+# Uses a signal instead of AppleScript 'quit': the runner images allow osascript to control System Events, not adomap itself.
 stop_app() {
   local pid
   pid=$(app_pid)
   [[ -n "$pid" ]] || return 0
   kill "$pid"
-  for _ in $(seq 20); do
+  for _ in $(seq 10); do
     [[ -n "$(app_pid)" ]] || { sleep 2; return 0; }
     sleep 1
   done
-  fail "The app did not stop."
+  note "the app did not stop on a signal, killed"
+  kill -9 "$pid" || true
+  sleep 2
 }
 
 crash_reports() {
@@ -77,16 +107,16 @@ quarantined_files() {
 }
 
 install_app() {
-  local dmg="$work/adomap.dmg" mnt="$work/mnt" pid flagged
+  local dmg="$work/adomap.dmg" mnt="$work/mnt" pid flagged opener
   facts sw_vers
   facts uname -m
   facts spctl --status
   cp "$1" "$dmg"
   quarantine "$dmg"
   mkdir -p "$mnt"
-  hdiutil attach -readonly -nobrowse -mountpoint "$mnt" "$dmg" >/dev/null
-  ditto "$mnt/adomap.app" "$app"
-  hdiutil detach "$mnt" >/dev/null
+  within 60 hdiutil attach -readonly -nobrowse -mountpoint "$mnt" "$dmg" >/dev/null || fail "The .dmg does not mount."
+  within 60 ditto "$mnt/adomap.app" "$app" || fail "The app cannot be copied from the .dmg."
+  hdiutil detach "$mnt" >/dev/null || note "the .dmg stays mounted"
   if xattr -p com.apple.quarantine "$app" >/dev/null 2>&1; then
     note "quarantine: carried over from the .dmg by the copy"
   else
@@ -95,23 +125,30 @@ install_app() {
   fi
   flagged=$(quarantined_files)
   note "files with the quarantine flag: $flagged"
-  [[ "$flagged" -gt 0 ]] || fail "The quarantine flag could not be set or read."
+  [[ "$flagged" -gt 0 ]] || problem "The quarantine flag could not be set or read."
   facts lipo -archs "$app/Contents/MacOS/adomap"
   facts lipo -archs "$cli"
   codesign --verify --deep --strict --verbose=2 "$app" 2>&1 | tee -a "$out/facts.txt" ||
-    fail "The code signature of the app is not valid."
+    problem "The code signature of the app is not valid."
   facts codesign -d --verbose=2 "$app"
   facts spctl --assess --type execute --verbose=2 "$app"
 
-  # Records what a user sees when opening the app before following docs/setup.md.
-  # Not a check: the runner image may have Gatekeeper set differently from a user's Mac.
-  facts open "$app"
-  sleep 10
-  screencapture -x "$out/shots/00-first-open-quarantined.png" || note "no screenshot of the first open"
+  # Records what a user sees when opening the app before following docs/setup.md. Both runner
+  # images have Gatekeeper on, so 'open' runs in the background because it does not return while
+  # the Gatekeeper dialog is up. Kept as a record, not a check.
+  within 30 open "$app" &
+  opener=$!
+  sleep 12
+  picture "$out/shots/00-first-open-quarantined.png"
   pid=$(app_pid)
   note "app process after opening it with the quarantine flag: ${pid:-none}"
-  stop_app
-  # Closes the Gatekeeper dialog.
+  # 'open' ends only when the Gatekeeper dialog is answered. Ending CoreServicesUIAgent while 'open'
+  # waits brings the dialog back, and it then covers the later pictures. Pressing Done works because
+  # the runner images allow osascript to control System Events (unlike adomap itself in stop_app).
+  within 15 osascript -e 'tell application "System Events" to tell process "CoreServicesUIAgent" to click button "Done" of window 1' ||
+    note "the Gatekeeper dialog could not be answered with Done"
+  wait "$opener" || note "open with the quarantine flag: exit $?"
+  [[ -z "$(app_pid)" ]] || kill -9 "$(app_pid)" || true
   killall CoreServicesUIAgent 2>/dev/null || true
 
   # The command given in docs/setup.md.
@@ -135,13 +172,18 @@ start_server() {
   # localhost, not the IP address the mock prints: Apple's rules ask for a DNS name in the certificate.
   url="https://localhost:$port"
   id=$(printf 'user = ":%s"\n' "$(cat "$work/token")" |
-    curl -sSf -K - --cacert "$work/ca.pem" "$url/DefaultCollection/_apis/projects/$project?api-version=7.1" |
-    jq -r '.id | ascii_downcase')
+    curl -sSf --max-time 20 -K - --cacert "$work/ca.pem" "$url/DefaultCollection/_apis/projects/$project?api-version=7.1" |
+    jq -r '.id | ascii_downcase') || fail "The mock server does not answer for $project."
   echo "$url" >"$work/url"
   echo "$id" >"$work/project-id"
 
   mkdir -p "$data/profiles"
-  jq '.id = "smoke"' "$root/crates/adomap-core/presets/agile.json" >"$data/profiles/smoke.json"
+  jq '.id = "smoke" | .blocked_states = ["Blocked"]
+    | (.types[] | select(.name == "Feature" or .name == "User Story") | .states) += [
+        { name: "Ready for Work", category: "proposed", color: "b2b2b2" },
+        { name: "Blocked", category: "in_progress", color: "cc293d" },
+        { name: "Completed", category: "completed", color: "339933" }
+      ]' "$root/crates/adomap-core/presets/agile.json" >"$data/profiles/smoke.json"
   jq -n --arg url "$url" --arg ca "$work/ca.pem" --arg id "$id" --arg name "$project" '{
     format: 2,
     connection: { server_url: $url, collection: "DefaultCollection", ca_cert_path: $ca },
@@ -153,9 +195,9 @@ start_server() {
 
 check_export() {
   local n
-  n=$(jq '.snapshot.items | length' "$1")
+  n=$(jq '.snapshot.items | length' "$1") || n=0
   note "$2: $n work items, refreshed: $(jq .refreshed "$1")"
-  [[ "$n" -gt 0 ]] || fail "$2 holds no work items."
+  [[ "$n" -gt 0 ]] || problem "$2 holds no work items."
 }
 
 cdhash() {
@@ -176,23 +218,28 @@ check_cli() {
   security default-keychain -d user -s "$keychain"
 
   facts "$cli" --version
-  "$cli" login <"$work/token"
-  "$cli" export --format json --refresh >"$out/export-refresh.json"
+  within 40 "$cli" login <"$work/token" || problem "adomap-cli login failed."
+  within 40 "$cli" export --format json --refresh >"$out/export-refresh.json" || problem "adomap-cli export --refresh failed."
   check_export "$out/export-refresh.json" "adomap-cli export --refresh"
-  "$cli" logout
+  within 40 "$cli" logout || problem "adomap-cli logout failed."
 
   # macOS ties a keychain item to the program that created it. Both binaries are ad hoc signed,
-  # so each counts as another program, and the app reading a token saved by adomap-cli would raise
-  # a password dialog. Recreate the item and allow both programs by code hash.
+  # so each counts as another program. When the app reads a token saved by adomap-cli, macOS shows
+  # a password dialog and the app window stays white until it is answered (seen on both macOS 26
+  # arm64 and macOS 15 Intel in run 51232927800). This test avoids that dialog by recreating the
+  # item and allowing both programs by code hash; it does not test sharing a token without it.
   # Changes the test keychain only, not adomap.
   account="$(cat "$work/url")/DefaultCollection"
-  security add-generic-password -A -s "$identifier" -a "$account" -w "$(cat "$work/token")" "$keychain"
+  within 40 security add-generic-password -A -s "$identifier" -a "$account" -w "$(cat "$work/token")" "$keychain" ||
+    fail "The token could not be added to the test keychain."
   # Apple's securityd gives ad hoc signed programs a 'cdhash:' prefix (partitionIdForProcess in
   # securityd/src/clientid.cpp) and compares the whole text.
-  security set-generic-password-partition-list -S "$(cdhash "$app"),$(cdhash "$cli")" \
-    -s "$identifier" -a "$account" -k "$password" "$keychain" >/dev/null
+  within 40 security set-generic-password-partition-list -S "$(cdhash "$app"),$(cdhash "$cli")" \
+    -s "$identifier" -a "$account" -k "$password" "$keychain" >/dev/null ||
+    fail "The programs allowed to read the token could not be set."
   # Tries the code hash rule with adomap-cli first, because the app depends on the same rule.
-  "$cli" export --format json --refresh >"$work/export-by-hash.json"
+  within 40 "$cli" export --format json --refresh >"$work/export-by-hash.json" ||
+    problem "adomap-cli cannot read the token allowed by code hash."
   check_export "$work/export-by-hash.json" "adomap-cli export with the token allowed by code hash"
 }
 
@@ -215,7 +262,7 @@ for w in windows {
   print(number.intValue, width.intValue, height.intValue)
 }
 SWIFT
-  swiftc -o "$work/window" "$work/window.swift"
+  within 180 swiftc -o "$work/window" "$work/window.swift" || fail "The window tool does not compile."
 }
 
 requests() {
@@ -226,8 +273,8 @@ open_app() {
   local pid=""
   window=""
   asked=$(requests '/teams?')
-  open "$app"
-  for _ in $(seq 60); do
+  within 40 open "$app" || fail "The app does not open."
+  for _ in $(seq 40); do
     pid=$(app_pid)
     if [[ -n "$pid" ]]; then
       window=$("$work/window" "$pid" | head -n 1) || true
@@ -240,7 +287,7 @@ open_app() {
 
 shoot() {
   sleep 6
-  screencapture -x -o -l "${window%% *}" "$out/shots/$1.png" || note "no screenshot of $1"
+  picture -o -l "${window%% *}" "$out/shots/$1.png"
   [[ -n "$(app_pid)" ]] || fail "The app stopped by itself in $1."
   # The page asks for the teams at each start, after its first drawing pass, so this shows the page came up; the app alone does not send it.
   [[ "$(requests '/teams?')" -gt "$asked" ]] || fail "The page did not ask the server for the teams in $1."
@@ -260,7 +307,7 @@ set_view() {
 }
 
 check_app() {
-  local cache view n=1 before
+  local cache view n=1 before failed=0
   cache="$data/cache/$(cat "$work/project-id").json"
   build_window_tool
   [[ ! -e "$cache" ]] || fail "There is a cache before the app ran."
@@ -272,65 +319,73 @@ check_app() {
     [[ ! -s "$cache" ]] || break
     sleep 1
   done
-  if [[ ! -s "$cache" ]]; then
-    screencapture -x "$out/shots/project-not-loaded.png" || true
-    fail "The app did not load the project within 60 seconds."
-  fi
-  [[ "$(requests workitemsbatch)" -gt "$before" ]] || fail "The app did not ask the server for work items."
-  shoot 01-overview
-  screencapture -x "$out/shots/01-overview-whole-screen.png" || note "no screenshot of the whole screen"
+  [[ -s "$cache" ]] || fail "The app did not load the project within 60 seconds."
+  [[ "$(requests workitemsbatch)" -gt "$before" ]] || problem "The app did not ask the server for work items."
+  (shoot 01-overview) || failed=1
+  picture "$out/shots/01-overview-whole-screen.png"
   for view in $views; do
     n=$((n + 1))
-    stop_app
-    set_view "$view"
-    open_app
-    shoot "$(printf '%02d' "$n")-$view"
+    (
+      stop_app
+      set_view "$view"
+      open_app
+      shoot "$(printf '%02d' "$n")-$view"
+    ) || failed=$((failed + 1))
+    # Stop after two failed views: the rest would likely fail for the same reason and use up the step's time.
+    [[ "$failed" -lt 2 ]] || break
   done
   stop_app
 
-  "$cli" export --format json >"$out/export-app-cache.json"
+  within 40 "$cli" export --format json >"$out/export-app-cache.json" || problem "adomap-cli cannot read the app's cache."
   check_export "$out/export-app-cache.json" "the cache the app wrote"
 
   jq -en --slurpfile a "$out/export-refresh.json" --slurpfile b "$out/export-app-cache.json" \
     '[$a, $b | .[0].snapshot.items | map(.id) | sort] | .[0] == .[1]' >/dev/null ||
-    fail "The app's cache does not hold the work items adomap-cli read from the server."
+    problem "The app's cache does not hold the work items adomap-cli read from the server."
 
   sleep 5
-  [[ -z "$(crash_reports)" ]] || fail "There are crash reports: $(crash_reports)"
+  [[ -z "$(crash_reports)" ]] || problem "There are crash reports: $(crash_reports)"
 }
 
 check_mcp() {
-  local reply="$out/mcp.jsonl"
-  npm install --prefix "$work/mcp" --ignore-scripts --no-audit --no-fund "$1"
+  local tgz reply="$out/mcp.jsonl" doc="$out/export-app-cache.json" refresh=false
+  # Asks the server when the app wrote no cache, so this step still gives a result after a failed app step.
+  if [[ ! -s "$doc" ]]; then
+    note "adomap-mcp: there is no app cache, asked to read from the server instead"
+    doc="$out/export-refresh.json" refresh=true
+  fi
+  # Use a full path because npm takes a relative path such as packages/x.tgz for a GitHub repository.
+  tgz="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+  within 120 npm install --prefix "$work/mcp" --ignore-scripts --no-audit --no-fund "$tgz" || fail "adomap-mcp does not install."
   # shellcheck disable=SC2094
   {
     echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}'
     echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
-    echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_project_summary","arguments":{}}}'
+    echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_project_summary","arguments":{"refresh":'"$refresh"'}}}'
     # Keeps stdin open until the answer is there.
     for _ in $(seq 60); do
       grep -q '"id":2' "$reply" 2>/dev/null && break
       sleep 1
     done
-  } | "$work/mcp/node_modules/.bin/adomap-mcp" >"$reply"
-  jq -es --arg project "$project" --slurpfile app "$out/export-app-cache.json" '
+  } | within 90 "$work/mcp/node_modules/.bin/adomap-mcp" >"$reply" || problem "adomap-mcp did not end by itself."
+  jq -es --arg project "$project" --slurpfile app "$doc" --argjson refresh "$refresh" '
     map(select(.id == 2)) | length == 1 and (.[0].result | .isError != true and
-      (.content[0].text | fromjson | .project.name == $project and .refreshed == false
+      (.content[0].text | fromjson | .project.name == $project and .refreshed == $refresh
         and .items == ($app[0].snapshot.items | length) and .cards.count > 0))' \
-    "$reply" >/dev/null || fail "adomap-mcp did not summarize the project in the app's cache."
-  note "adomap-mcp: get_project_summary matches the app's cache"
+    "$reply" >/dev/null || fail "adomap-mcp did not summarize the project."
+  note "adomap-mcp: get_project_summary matches $(basename "$doc")"
 }
 
 collect() {
   local token encoded file
-  screencapture -x "$out/shots/99-end.png" || true
+  picture "$out/shots/99-end.png"
   mkdir -p "$out/crash-reports" "$out/traces"
   while IFS= read -r file; do
     [[ -z "$file" ]] || cp "$file" "$out/crash-reports/"
   done <<<"$(crash_reports)"
   cp "$data"/traces/* "$out/traces/" 2>/dev/null || true
   # securityd logs a refused keychain read with both code hashes.
-  log show --last 30m --style compact \
+  within 120 log show --last 30m --style compact \
     --predicate 'process == "adomap" OR process BEGINSWITH "com.apple.WebKit"
       OR (process == "securityd" AND eventMessage CONTAINS "partition")' >"$out/system-log.txt" 2>&1 || true
   [[ ! -s "$work/mock.pid" ]] || kill "$(cat "$work/mock.pid")" 2>/dev/null || true
@@ -356,3 +411,5 @@ case "${1:-}" in
     exit 2
     ;;
 esac
+
+[[ ! -s "$problems" ]] || exit 1
