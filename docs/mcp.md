@@ -102,6 +102,8 @@ When `card_level` has no story points and a level below it has points, points-ba
 
 List outputs are capped by `limit`, while totals and `more` counts always cover all items.
 
+In a team scope, `get_project_summary` counts only that team's items and uses only their work for its forecast. A dependency link counts when at least one end is that team's own card. A cycle counts when it includes at least one of those cards.
+
 Pace tools (`get_sprint_burndown` through `get_critical_path`) also accept:
 
 | Argument | Meaning |

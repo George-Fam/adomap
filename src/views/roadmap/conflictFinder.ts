@@ -1,3 +1,4 @@
+import { byDate } from '../../domain/cardSpan';
 import { plannedConflict, type ConflictKind, type Planned } from '../../domain/roadmapConflicts';
 import { defaultTeamAxis } from '../../domain/teamAxis';
 import { childrenIndex, openEdges } from '../../domain/workspace';
@@ -14,7 +15,7 @@ export function conflictFinder(ctx: Pick<ViewContext, 'model' | 'byId' | 'foreca
   const { model, byId, lanes } = ctx;
   const timeOf = lanes
     ? laneSprints(lanes.snapshot).timeOf
-    : boardTime(defaultTeamAxis(model, ctx.forecastTeams), model.columns);
+    : boardTime(defaultTeamAxis(model, ctx.forecastTeams), byDate(model).columns);
   const kids = childrenIndex(byId.values());
   const open = new Set(openEdges(model).map(([p, s]) => `${p}>${s}`));
   // Cards are worked out only when asked for: the panel needs a handful, not the whole board.

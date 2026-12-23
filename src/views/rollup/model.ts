@@ -1,15 +1,53 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { columnIndex, mapColumns, type MapColumn } from '../../domain/mapModel';
+import { columnIndex, mapColumns, type MapColumn, type MapModel } from '../../domain/mapModel';
 import { AVERAGE_METHOD_LABEL, day, lastDay, MIN_SPRINTS } from '../../domain/pace/forecast';
 import { futureSprints } from '../../domain/pace/monteCarlo';
 import type { ForecastTeams } from '../../domain/pace/teamPace';
-import { columnEnd, columnStart, isFinished, time } from '../../domain/sprints';
-import { descendantsIn, isBlocked, isDependencyItem, isDone, tally, type Tally } from '../../domain/workspace';
+import { columnEnd, columnStart, dateOrder, isFinished, time } from '../../domain/sprints';
+import {
+  childrenIndex,
+  descendantsIn,
+  isBlocked,
+  isDependencyItem,
+  isDone,
+  tally,
+  type Tally,
+} from '../../domain/workspace';
 import { plural } from '../shared/format';
 
 export function descendantsOf(id: number, kids: ReadonlyMap<number, WorkItem[]>): WorkItem[] {
   return descendantsIn(id, kids).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.id - b.id);
+}
+
+export interface CardWork {
+  work: WorkItem[];
+  subtree: WorkItem[];
+}
+
+// Stop at nested cards so each card owns its work and group totals count no item twice.
+export function cardWorkFinder(
+  model: Pick<MapModel, 'groups'>,
+  items: Iterable<WorkItem>,
+): (card: WorkItem) => CardWork {
+  const cards = new Set(model.groups.flatMap((g) => g.cells.flat().map((c) => c.id)));
+  const kids = childrenIndex([...items].filter((it) => !cards.has(it.id)));
+  const known = new Map<number, CardWork>();
+  return (card) => {
+    let own = known.get(card.id);
+    if (!own) {
+      const below = descendantsOf(card.id, kids);
+      own = { work: below.length > 0 ? below : [card], subtree: [card, ...below] };
+      known.set(card.id, own);
+    }
+    return own;
+  };
+}
+
+export function columnRanks(columns: readonly MapColumn[]): number[] {
+  const ranks: number[] = [];
+  dateOrder(columns).forEach((i, rank) => (ranks[i] = rank));
+  return ranks;
 }
 
 export function columnLookup(columns: readonly MapColumn[]): (iteration: string) => number {
@@ -39,7 +77,7 @@ export function summarize(
   profile: Profile,
   isLate: (it: WorkItem) => boolean,
   columnOf: (iteration: string) => number,
-  unplannedIdx: number,
+  ranks: readonly number[],
   self: WorkItem | null,
 ): Summary {
   let blocked = 0;
@@ -51,6 +89,8 @@ export function summarize(
     if (isDependencyItem(it, profile)) deps += 1;
     if (isLate(it)) late += 1;
   }
+  const unplannedIdx = ranks.length - 1;
+  const rank = (c: number): number => ranks[c] ?? c;
   let first: number | null = null;
   let last: number | null = null;
   let unplanned = false;
@@ -59,8 +99,8 @@ export function summarize(
     const c = columnOf(it.iteration);
     if (c === unplannedIdx) unplanned = true;
     else {
-      first = first === null ? c : Math.min(first, c);
-      last = last === null ? c : Math.max(last, c);
+      if (first === null || rank(c) < rank(first)) first = c;
+      if (last === null || rank(c) > rank(last)) last = c;
     }
   }
   const open = self !== null && !isDone(self) ? self : null;
