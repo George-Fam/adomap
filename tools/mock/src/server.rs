@@ -381,7 +381,57 @@ fn shift_dates(sc: &mut Scenario, now: i64) {
     }
 }
 
+/// The first link of the scenario that closes a loop, as Azure DevOps Server 25H2 refuses it
+/// (TF201035, HTTP 500 inside the batch answer): directly or through a chain of links.
+pub fn link_loop(scenario: &str) -> Option<String> {
+    let sc: Scenario = serde_json::from_str(scenario).expect("invalid scenario JSON");
+    let mut after: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for d in &sc.dependencies {
+        let (from, to) = (d.predecessor.as_str(), d.successor.as_str());
+        if let Some(chain) = path(&after, to, from) {
+            return Some(format!(
+                "scenario link {from} -> {to} closes a loop ({from} -> {}). Azure DevOps Server \
+                 refuses such a link (TF201035). Remove it, or allow loops with --allow-link-loops.",
+                chain.join(" -> ")
+            ));
+        }
+        after.entry(from).or_default().push(to);
+    }
+    None
+}
+
+fn path<'a>(
+    after: &BTreeMap<&'a str, Vec<&'a str>>,
+    from: &'a str,
+    to: &str,
+) -> Option<Vec<&'a str>> {
+    let mut came_from = BTreeMap::from([(from, from)]);
+    let mut open = vec![from];
+    while let Some(at) = open.pop() {
+        if at == to {
+            let mut chain = vec![at];
+            while let Some(&last) = chain.last().filter(|&&last| last != from) {
+                chain.push(came_from[last]);
+            }
+            chain.reverse();
+            return Some(chain);
+        }
+        for &next in after.get(at).into_iter().flatten() {
+            came_from.entry(next).or_insert_with(|| {
+                open.push(next);
+                at
+            });
+        }
+    }
+    None
+}
+
 pub async fn start(scenario: &str, options: Options, port: u16) -> MockServer {
+    if !options.allow_link_loops && !options.without_dependencies {
+        if let Some(refused) = link_loop(scenario) {
+            panic!("{refused}");
+        }
+    }
     let mut sc: Scenario = serde_json::from_str(scenario).expect("invalid scenario JSON");
     if !options.fixed_dates {
         shift_dates(&mut sc, now_secs());
@@ -1671,11 +1721,11 @@ fn batch(sh: &Shared, body: &[u8], host: &str) -> Response<Body> {
         return error(StatusCode::BAD_REQUEST, "BadRequest", "Missing ids.");
     };
     if ids.len() > 200 {
-        // UNVERIFIED: status and wording of the over-limit error.
+        // Azure DevOps Server 25H2 answers 500, not 400. UNVERIFIED: the words after the code.
         return error(
-            StatusCode::BAD_REQUEST,
+            StatusCode::INTERNAL_SERVER_ERROR,
             "VssServiceException",
-            "The maximum number of work item IDs per request is 200.",
+            "VS403474: The maximum number of work item IDs per request is 200.",
         );
     }
     let relations = matches!(
