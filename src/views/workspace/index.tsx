@@ -17,23 +17,14 @@ import {
   Option,
   ProgressBar,
   SearchBox,
+  Spinner,
   Text,
   Toolbar,
   ToolbarDivider,
   Tooltip,
 } from '@fluentui/react-components';
 import { DismissRegular } from '@fluentui/react-icons';
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { AppError } from '../../api/generated/AppError';
 import type { HistoryRequest } from '../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../api/generated/HistoryResult';
@@ -60,22 +51,13 @@ import {
 import { levelOptions, loadCollapsed, saveCollapsed, type LevelPrefs } from '../../state/mapPrefs';
 import { createProjectMemory, type ProjectMemory } from '../../state/projectPrefs';
 import '../../styles/workspace.css';
-import type { ContentViewProps, ViewActions, ViewContext } from '../contract';
+import type { ViewActions, ViewContext } from '../contract';
 import { isDialogOpen } from '../app/dialogs';
+import { LoadFailed, loadWhenIdle, usePart } from '../app/part';
 import { mapOptionsFor, viewContext } from '../context';
-import { AttentionView } from '../attention';
-import { BlockersView } from '../blockers';
-import { MapView } from '../map';
-import { OverviewView } from '../overview';
-import { DetailPanel } from '../panel';
-import { RoadmapView } from '../roadmap';
-import { LanesView } from '../roadmap/lanesView';
-import { RollupView } from '../rollup';
-import { SprintView } from '../sprint';
-import { TableView } from '../table';
-import { WavesView } from '../waves';
 import { renamedProjects, type ProjectMemoryStore } from './memory';
 import { FiltersPopover } from './filtersPopover';
+import { ALL_PARTS, PANEL_PART, VIEW_PARTS } from './parts';
 import { useTabIds, ViewTabs, type TabsHandle } from './tabs';
 import { CONTROLS, PURPOSE } from './views';
 
@@ -152,7 +134,14 @@ export function Workspace({
   const [hint, setHint] = useState<string | null>(() =>
     memory.hasUpgradeHint() ? (VIEW_LABELS.get(session.first.view) ?? session.first.view) : null,
   );
-  const opened = useRef<{ anchor?: string } | null>(null);
+  const viewPart = VIEW_PARTS[view];
+  const { value: drawView, failed: viewFailed } = usePart(viewPart);
+  const ready = drawView !== undefined;
+  const { value: DetailPanel, failed: panelFailed } = usePart(PANEL_PART, selected !== null);
+  useEffect(() => {
+    if (ready) void loadWhenIdle(ALL_PARTS);
+  }, [ready]);
+  const opened = useRef<{ focus: boolean; anchor?: string } | null>(null);
   const tabs = useRef<TabsHandle>(null);
   const tabIds = useTabIds();
   const rowsId = useId();
@@ -255,6 +244,7 @@ export function Workspace({
 
   function setView(v: ViewMode): void {
     if (v === view) return;
+    opened.current = null;
     setViewState(v);
     remember({ view: v });
   }
@@ -265,8 +255,8 @@ export function Workspace({
       if (anchor) document.getElementById(anchor)?.scrollIntoView({ block: 'start' });
       return;
     }
-    opened.current = { anchor };
     setView(v);
+    opened.current = { focus: true, anchor };
   }
 
   const setCollapsed = useCallback((keys: Array<number | null>, open: boolean, others?: Array<number | null>): void => {
@@ -333,10 +323,13 @@ export function Workspace({
   useLayoutEffect(() => {
     const o = opened.current;
     if (!o) return;
+    if (o.focus) tabs.current?.focus?.();
+    o.focus = false;
+    // Wait until the view renders so the anchor element exists in the DOM.
+    if (!ready) return;
     opened.current = null;
-    tabs.current?.focus?.();
     if (o.anchor) document.getElementById(o.anchor)?.scrollIntoView({ block: 'start' });
-  }, [view]);
+  }, [view, ready]);
 
   // A popover, menu or list that took the Escape (and so prevented it) keeps the selection.
   const deselect = sel !== null;
@@ -349,36 +342,8 @@ export function Workspace({
     return () => document.removeEventListener('keydown', onKey);
   }, [deselect, actions]);
 
-  function content(b: typeof built): ReactNode {
-    const props: ContentViewProps = { ctx: b.ctx, actions, visible, selected: selBox };
-    const full: ContentViewProps = { ...props, ctx: b.fullCtx };
-    switch (view) {
-      case 'overview':
-        return (
-          <OverviewView
-            {...props}
-            open={(v, anchor) => openView(v, anchor)}
-            workingOnly={recall().pace?.workingOnly ?? false}
-          />
-        );
-      case 'rollup':
-        return <RollupView {...props} />;
-      case 'roadmap':
-        return b.fullCtx.lanes ? <LanesView {...full} input={b.fullCtx.lanes} /> : <RoadmapView {...full} />;
-      case 'waves':
-        return <WavesView {...props} />;
-      case 'map':
-        return <MapView {...props} state={mapState} />;
-      case 'table':
-        return <TableView {...props} />;
-      case 'blockers':
-        return <BlockersView {...full} />;
-      case 'attention':
-        return <AttentionView {...props} />;
-      case 'sprint':
-        return <SprintView {...props} memory={recall()} />;
-    }
-  }
+  // Move focus to the selected tab so it is not lost when the Retry button unmounts.
+  const focusTab = (): void => tabs.current?.focus?.();
 
   const use = CONTROLS[view];
   const filtering = use.has('filters');
@@ -635,14 +600,23 @@ export function Workspace({
           </MessageBarActions>
         </MessageBar>
       )}
+      {panelFailed && sel !== null && <LoadFailed part={PANEL_PART} onRetry={focusTab} />}
       <div className="ws-body">
         <div className="ws-content" id={ids.panel} role="tabpanel" aria-labelledby={ids.tab.get(view)}>
           <div className="ws-view" key={session.round}>
-            {content(built)}
+            {drawView?.({
+              props: { ctx: built.ctx, actions, visible, selected: selBox },
+              full: { ctx: built.fullCtx, actions, visible, selected: selBox },
+              map: mapState,
+              openView,
+              recall,
+            })}
+            {viewFailed && <LoadFailed part={viewPart} onRetry={focusTab} />}
+            {!ready && !viewFailed && <Spinner className="empty" size="small" label="Loading…" delay={300} />}
           </div>
         </div>
       </div>
-      <DetailPanel ctx={built.fullCtx} id={sel} actions={actions} />
+      {DetailPanel && <DetailPanel ctx={built.fullCtx} id={sel} actions={actions} />}
     </div>
   );
 }

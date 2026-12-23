@@ -41,7 +41,7 @@ import {
 } from '../../domain/projects';
 import type { Store } from '../../state/store';
 import { useAppState } from '../app/hooks';
-import { closesOn, openDialog } from '../settings/dialog';
+import { closesOn } from '../settings/dialog';
 
 export interface ProjectsOptions {
   onActiveChanged?: () => void;
@@ -333,7 +333,7 @@ interface DialogHandle {
   isOpen: () => boolean;
 }
 
-function ProjectsDialog({ store, opts, onClose }: { store: Store; opts: ProjectsOptions; onClose: () => void }) {
+export function ProjectsDialog({ store, opts, onClose }: { store: Store; opts: ProjectsOptions; onClose: () => void }) {
   const open = useRef(true);
   const [handle] = useState<DialogHandle>(() => ({
     isOpen: () => open.current,
@@ -349,9 +349,4 @@ function ProjectsDialog({ store, opts, onClose }: { store: Store; opts: Projects
       </DialogSurface>
     </Dialog>
   );
-}
-
-export function openProjects(store: Store, opts: ProjectsOptions = {}): void {
-  store.clearError();
-  openDialog('projects', (close) => <ProjectsDialog store={store} opts={opts} onClose={close} />);
 }

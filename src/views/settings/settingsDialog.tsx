@@ -33,8 +33,8 @@ import {
 } from '../../domain/settings';
 import type { AppState, Store } from '../../state/store';
 import { useAppState } from '../app/hooks';
-import { openProfile } from '../profile/profileView';
-import { closesOn, openDialog } from './dialog';
+import { openProfile } from '../app/openDialogs';
+import { closesOn } from './dialog';
 import { TokenField } from './tokenField';
 
 export interface SettingsOptions {
@@ -483,8 +483,8 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
   );
 }
 
-function SettingsDialog(props: Omit<Props, 'dlg'> & { onClose: () => void }) {
-  const { opts, onClose } = props;
+export function SettingsDialog({ store, opts, onClose }: Pick<Props, 'store' | 'opts'> & { onClose: () => void }) {
+  const [cur] = useState(() => store.get().snapshot?.settings ?? DEFAULT_SETTINGS);
   const open = useRef(true);
   const dlg: DialogHandle = {
     isOpen: () => open.current,
@@ -500,19 +500,8 @@ function SettingsDialog(props: Omit<Props, 'dlg'> & { onClose: () => void }) {
       onOpenChange={(_, d) => closesOn(d, opts.required) && dlg.close()}
     >
       <DialogSurface>
-        <SettingsView {...props} dlg={dlg} />
+        <SettingsView store={store} opts={opts} connection={opts.connection ?? true} cur={cur} dlg={dlg} />
       </DialogSurface>
     </Dialog>
   );
-}
-
-export function openSettings(store: Store, opts: SettingsOptions): void {
-  const connection = opts.connection ?? true;
-  const snap = store.get().snapshot;
-  const cur = snap?.settings ?? DEFAULT_SETTINGS;
-
-  store.clearError();
-  openDialog('settings', (close) => (
-    <SettingsDialog store={store} opts={opts} connection={connection} cur={cur} onClose={close} />
-  ));
 }
