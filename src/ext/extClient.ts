@@ -149,6 +149,7 @@ export function settingsFromHost(
         profile_id: view?.project.profile_id ?? null,
         process_template_id: view?.project.process_template_id ?? '',
         overlay: view?.project.overlay ?? EMPTY_OVERLAY,
+        team_units: { ...view?.project.team_units },
       }),
     ],
     active_project: host.projectId,
@@ -434,7 +435,9 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       const current = settings();
       const s = JSON.stringify(current);
       const p = JSON.stringify(stored.profile);
-      const scope = JSON.stringify([current.connection, current.projects, p]);
+      // Team units change no fetched data, so leave them out of the saved history key.
+      const projects = current.projects.map(({ team_units: _units, ...rest }) => rest);
+      const scope = JSON.stringify([current.connection, projects, p]);
       const past = pastHistory.get(scope) ?? new Map<string, HistorySnapshot>();
       pastHistory.delete(scope);
       pastHistory.set(scope, past);
@@ -499,6 +502,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       }
       const { default_profile_id, process_defaults } = form.settings;
       await profiles.saveDefaults({ default_profile_id, process_defaults: { ...process_defaults } }, shownDefaults);
+      if (entry) await profiles.saveTeamUnits(entry.team_units ?? {});
       await fillProfile();
       // Only once the shared save went through, so a failed save changes nothing of the scope.
       if (picked !== team || JSON.stringify(pickedLanes) !== JSON.stringify(lanes)) {

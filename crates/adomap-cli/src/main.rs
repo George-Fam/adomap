@@ -279,6 +279,7 @@ fn history(a: &HistoryArgs) -> Result<String, AppError> {
             team: &project.team,
             // History ignores lane teams: it is the primary team's.
             lane_teams: &[],
+            team_units: &project.team_units,
         },
         result: &result,
     };
@@ -458,6 +459,7 @@ fn detached_snapshot(
             profile_id: None,
             process_template_id: String::new(),
             overlay: ProjectOverlay::default(),
+            team_units: Default::default(),
         };
         let mut settings = Settings {
             connection,
@@ -699,6 +701,7 @@ fn render(
             name: &project.name,
             team: &project.team,
             lane_teams: &project.lane_teams,
+            team_units: &project.team_units,
         },
         profile,
         profile_source,

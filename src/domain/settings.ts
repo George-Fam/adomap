@@ -38,6 +38,7 @@ export function projectEntry(
     profile_id: null,
     process_template_id: '',
     overlay: EMPTY_OVERLAY,
+    team_units: {},
     ...over,
   };
 }

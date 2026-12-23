@@ -217,6 +217,30 @@ describe('extClient shared defaults and profiles', () => {
     expect(nameOf(JSON.stringify(doc.profile))).toBe('Detected');
   });
 
+  it("saves a team's unit with the project, beside one saved meanwhile, without asking for data again", async () => {
+    const { client, data, seen } = setup();
+    await client.getState();
+    await client.saveProfile(profile('Mine'));
+    const store = createStore(client);
+    await store.load();
+    await store.refresh();
+    const asked = seen.profiles.length;
+    const doc = data.docs.get(PROJECT_KEY)!;
+    data.docs.set(PROJECT_KEY, { ...doc, team_units: { Beta: 'points' }, __etag: doc.__etag + 1 });
+
+    expect(await store.saveTeamUnit('Alpha', 'count')).toBe(true);
+    expect(data.docs.get(PROJECT_KEY)).toMatchObject({
+      profile_id: 'mine',
+      team_units: { Beta: 'points', Alpha: 'count' },
+    });
+    expect(store.get().snapshot?.settings?.projects[0]?.team_units).toEqual({ Beta: 'points', Alpha: 'count' });
+    expect(store.get().snapshot?.data).not.toBeNull();
+    expect(seen.profiles.length).toBe(asked);
+
+    expect(await store.saveTeamUnit('alpha', null)).toBe(true);
+    expect(data.docs.get(PROJECT_KEY)?.team_units).toEqual({ Beta: 'points' });
+  });
+
   it('uses a legacy profile as it is until a save moves it, onto an identical shared profile', async () => {
     const { client, data } = setup();
     const legacyKey = `${LEGACY_COLLECTION}/${profileDocumentId(PROJECT_ID)}`;

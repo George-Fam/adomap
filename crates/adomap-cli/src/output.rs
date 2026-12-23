@@ -1,10 +1,12 @@
 //! Reuses the core serde shapes directly so `adomap-mcp` and the page's generated TypeScript
 //! models accept the JSON as-is.
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use adomap_app::domain::history::HistoryResult;
 use adomap_app::domain::profile::Profile;
-use adomap_app::domain::settings::{ProfileSource, ProjectOverlay};
+use adomap_app::domain::settings::{PaceUnit, ProfileSource, ProjectOverlay};
 use adomap_app::domain::work_item::Snapshot;
 
 // Bumped only on breaking JSON changes (removed, renamed or re-meaning fields), not on new
@@ -47,6 +49,7 @@ pub struct ProjectRef<'a> {
     pub name: &'a str,
     pub team: &'a str,
     pub lane_teams: &'a [String],
+    pub team_units: &'a BTreeMap<String, PaceUnit>,
 }
 
 #[cfg(test)]
@@ -66,6 +69,7 @@ mod tests {
                 name: "Demo",
                 team: "",
                 lane_teams: &[],
+                team_units: &BTreeMap::new(),
             },
             profile: &profile,
             profile_source: ProfileSource::Pinned,
@@ -113,6 +117,7 @@ mod tests {
                 name: "Demo",
                 team: "",
                 lane_teams: &[],
+                team_units: &BTreeMap::new(),
             },
             result: &result,
         };

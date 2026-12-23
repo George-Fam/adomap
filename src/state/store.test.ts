@@ -55,6 +55,7 @@ const EMPTY_ENTRY = {
   profile_id: null,
   process_template_id: '',
   overlay: EMPTY_OVERLAY,
+  team_units: {},
 };
 
 describe('store', () => {
