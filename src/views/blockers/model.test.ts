@@ -32,6 +32,7 @@ describe('blockers model', () => {
         [2, 3],
       ]),
       through: new Set<number>(),
+      exact: [],
     },
     asOf: '2026-01-21T00:00:00Z',
     cardIds: new Set([2, 3, 4]),
