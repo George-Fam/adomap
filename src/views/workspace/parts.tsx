@@ -27,6 +27,8 @@ export interface ViewInput {
   team: string | null;
   openView: (view: ViewMode, filter?: string) => void;
   recall: () => ProjectMemory;
+  // Same text for data about the same project, team, filter and profile; a refresh does not change it.
+  subject: string;
   focusCard: Ref<(id: number) => void>;
 }
 
@@ -35,9 +37,19 @@ type DrawView = (input: ViewInput) => ReactNode;
 export const VIEW_PARTS: Record<ViewMode, Part<DrawView>> = {
   overview: createPart(async () => {
     const { OverviewView } = await import('../overview');
-    return ({ props, team, openView, recall }) => (
-      <OverviewView {...props} team={team} open={openView} workingOnly={recall().pace?.workingOnly ?? false} />
-    );
+    return ({ props, team, subject, openView, recall }) => {
+      const { pace, snoozes } = recall();
+      return (
+        <OverviewView
+          {...props}
+          team={team}
+          open={openView}
+          workingOnly={pace?.workingOnly ?? false}
+          snoozes={snoozes}
+          subject={subject}
+        />
+      );
+    };
   }),
   sprint: createPart(async () => {
     const { SprintView } = await import('../sprint');

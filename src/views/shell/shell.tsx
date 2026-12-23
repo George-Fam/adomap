@@ -192,8 +192,10 @@ export function Shell() {
     [drawable, data, profile, fetchedAt],
   );
   // Once drawn, the workspace stays mounted (hidden while there is nothing to draw).
-  const [shown, setShown] = useState(input);
-  if (input && input !== shown) setShown(input);
+  const [shown, setShown] = useState({ input, round: 0, gone: input === null });
+  if (input && (shown.gone || input !== shown.input))
+    setShown({ input, round: shown.gone ? shown.round + 1 : shown.round, gone: false });
+  else if (!input && !shown.gone) setShown({ ...shown, gone: true });
 
   let empty = '';
   if (!snap) empty = '';
@@ -301,7 +303,9 @@ export function Shell() {
       {!snap && <Spinner className="empty" size="small" label="Loading…" />}
       <EmptyState className="empty" text={empty} hidden={empty === ''} />
       <section id="map-root" aria-label="Work item map" hidden={!drawable}>
-        {shown && <Workspace store={store} settings={snap?.settings ?? null} input={shown} />}
+        {shown.input && (
+          <Workspace store={store} settings={snap?.settings ?? null} input={shown.input} dataRound={shown.round} />
+        )}
       </section>
       <ShellToaster />
     </>
