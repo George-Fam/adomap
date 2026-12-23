@@ -4,6 +4,7 @@ import type { HistoryRequest } from '../../api/generated/HistoryRequest';
 import type { HistoryResult } from '../../api/generated/HistoryResult';
 import { shareHistory as sharedHistory } from '../../domain/pace/share';
 import { createExtClient, type FieldLookup } from '../extClient';
+import type { SnapshotParts } from '../bridge';
 import { redact } from '../safety';
 import {
   failureText,
@@ -21,6 +22,12 @@ import { widgetView } from './model';
 import { footText, message, type WidgetBody, SETUP_TEXT, widgetBody } from './render';
 import { parseConfig, resolveTeam, type WidgetKind } from './settings';
 import { mountWidget, type WidgetStage } from './view';
+
+const SANDBOX_PARTS: Record<WidgetKind, SnapshotParts> = {
+  summary: 'cards',
+  burndown: 'burndown',
+  heldup: 'linked_cards',
+};
 
 export function bootWidget(opts: WidgetBootOptions, kind: WidgetKind): IConfigurableWidget {
   const { sdk, root } = opts;
@@ -57,7 +64,7 @@ export function bootWidget(opts: WidgetBootOptions, kind: WidgetKind): IConfigur
       team,
       // An opaque origin (Azure DevOps Server 25H2 sandbox) has no storage, so read only what this
       // widget draws; elsewhere read the whole snapshot so the hub and other widgets share it via cache.
-      parts: globalThis.origin === 'null' ? (kind === 'burndown' ? 'burndown' : 'cards') : 'all',
+      parts: globalThis.origin === 'null' ? SANDBOX_PARTS[kind] : 'all',
       themeStorage: null,
     });
     show(message('Loading…'));

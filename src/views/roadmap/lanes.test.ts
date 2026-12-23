@@ -250,11 +250,11 @@ describe('primaryOnly', () => {
       ],
       { dependencies: [{ predecessor: 3, successor: 2 }], outside_dependencies: [{ predecessor: 3, successor: 77 }] },
     );
-    const main = primaryOnly(snap, false);
+    const main = primaryOnly(snap, profile, false);
     expect(main.items.map((i) => i.id)).toEqual([1, 2, 4]);
     expect(main.dependencies).toEqual([]);
     expect(main.outside_dependencies).toEqual([{ predecessor: 3, successor: 2 }]);
-    expect(primaryOnly(snap, true)).toBe(snap);
-    expect(primaryOnly({ ...snap, teams: snap.teams.slice(0, 1) }, false).items).toHaveLength(4);
+    expect(primaryOnly(snap, profile, true)).toBe(snap);
+    expect(primaryOnly({ ...snap, teams: snap.teams.slice(0, 1) }, profile, false).items).toHaveLength(4);
   });
 });

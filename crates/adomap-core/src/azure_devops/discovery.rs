@@ -26,7 +26,7 @@ const ORDER_ROLE: &str = "Order";
 const DEPENDENCY_TOPOLOGY: &str = "dependency";
 const WORK_ITEM_LINK_USAGE: &str = "workItemLink";
 /// WIQL pseudo-field holding a link's type in `FROM WorkItemLinks` queries.
-const WIQL_LINK_TYPE: &str = "System.Links.LinkType";
+pub(crate) const WIQL_LINK_TYPE: &str = "System.Links.LinkType";
 
 pub async fn field_names<T: Transport>(transport: &T) -> Result<BTreeSet<String>, AppError> {
     Ok(list_fields(transport)

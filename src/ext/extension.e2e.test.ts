@@ -396,8 +396,10 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
       return { snap, count: (await logged()).length - before };
     };
     const [all, burndown, cards] = [await read('all'), await read('burndown'), await read('cards')];
-    expect([all.count, burndown.count, cards.count]).toEqual([13, 6, 4]);
+    const linked = await read('linked_cards');
+    expect([all.count, burndown.count, cards.count, linked.count]).toEqual([14, 6, 4, 5]);
     expect(burndown.snap).toEqual(all.snap);
     expect(cards.snap).toEqual({ ...all.snap, calendar: null });
+    expect(linked.snap).toEqual(cards.snap);
   });
 });

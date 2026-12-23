@@ -181,6 +181,10 @@ export function levelOptions(profile: Profile, args: { card_level?: string; grou
   return { cardLevel, groupLevel: groupLevel ?? above[above.length - 1] ?? cardLevel };
 }
 
+export function findAnyItem(ctx: Context, id: number): WorkItem {
+  return ctx.linkItems.get(id) ?? findItem(ctx, id);
+}
+
 export function findItem(ctx: Context, id: number): WorkItem {
   const it = ctx.byId.get(id);
   if (!it) {

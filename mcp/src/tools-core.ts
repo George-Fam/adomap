@@ -33,6 +33,7 @@ import { scheduleWaves, type WaveCapUnit } from '../../src/views/waves/schedule'
 import {
   REFRESH_NOTE,
   defineTool,
+  findAnyItem,
   findItem,
   isReadyCard,
   itemId,
@@ -360,7 +361,7 @@ export const getDependencyChain = defineTool({
     `in_done_card when the open item sits inside a finished card. ${REFRESH_NOTE}`,
   inputSchema: schema({ id: itemId, limit: limitProp('items per direction', 100) }),
   run(ctx, args) {
-    const it = findItem(ctx, args.id);
+    const it = findAnyItem(ctx, args.id);
     const limit = args.limit ?? 100;
     const card = cardOf(ctx, it.id);
     const itemLinks = ctx.doc.snapshot.dependencies;
@@ -455,7 +456,7 @@ export const getItem = defineTool({
     `when an open item sits inside a finished card). ${REFRESH_NOTE}`,
   inputSchema: schema({ id: itemId }),
   run(ctx, args) {
-    const it = findItem(ctx, args.id);
+    const it = findAnyItem(ctx, args.id);
     const card = cardOf(ctx, it.id);
     const kids = ctx.kids.get(it.id) ?? [];
     const deps = ctx.doc.snapshot.dependencies;

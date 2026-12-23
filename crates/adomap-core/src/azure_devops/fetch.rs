@@ -13,6 +13,7 @@ use crate::domain::work_item::{
 use crate::presets;
 
 use super::discovery;
+use super::linked::{keep_open_links, linked_items, unread_warning};
 use super::transport::{Scope, Transport};
 use super::wiql::{self, decode, field as wiql_field, quote as wiql_quote};
 use super::wire::WorkItem as WireItem;
@@ -42,8 +43,20 @@ const FORECAST_TEAMS_CONCURRENCY: usize = 4;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotParts {
     All,
-    Burndown { now: u64 },
+    Burndown {
+        now: u64,
+    },
     Cards,
+    /// What `Cards` reads plus linked unshown items: used by the Held up widget, whose
+    /// "holds up" count follows links (`Cards` serves the sprint summary widget, which shows
+    /// no links).
+    LinkedCards,
+}
+
+impl SnapshotParts {
+    fn judges_links(self) -> bool {
+        matches!(self, SnapshotParts::All | SnapshotParts::LinkedCards)
+    }
 }
 
 pub async fn fetch_teams<T: Transport>(
@@ -122,8 +135,25 @@ pub async fn fetch_parts<T: Transport>(
     if scoped {
         add_ancestors(transport, target, profile, overlay, &mut wire_items).await?;
     }
-    let (mut items, dependencies, outside_dependencies) =
+    let mut linked = HashSet::new();
+    // Optional step: any error becomes a warning and the refresh continues.
+    if parts.judges_links() {
+        match linked_items(transport, target, profile, overlay, &wire_items).await {
+            Ok(found) => {
+                linked.extend(found.iter().map(|w| w.id));
+                wire_items.extend(found);
+            }
+            Err(e) => warnings.push(unread_warning(&e)),
+        }
+    }
+    let (mut items, mut dependencies, mut outside_dependencies) =
         map_items(target, profile, overlay, &wire_items);
+    keep_open_links(
+        &linked,
+        &items,
+        &mut dependencies,
+        &mut outside_dependencies,
+    );
     for item in &mut items {
         if let Some(teams) = members.remove(&item.id) {
             item.teams = teams;
@@ -157,7 +187,7 @@ pub async fn fetch_parts<T: Transport>(
         });
     }
     let calendar = match parts {
-        SnapshotParts::Cards => None,
+        SnapshotParts::Cards | SnapshotParts::LinkedCards => None,
         SnapshotParts::All | SnapshotParts::Burndown { .. } => {
             let mut days_off = days_off_window(&sprints);
             if let SnapshotParts::Burndown { now } = parts {
@@ -941,12 +971,15 @@ pub(crate) fn build_wiql(
 const QUERY_TOO_LARGE_CODE: &str = "VS402337";
 const QUERY_TOO_LARGE_TYPE_KEY: &str = "WorkItemTrackingQueryResultSizeLimitExceededException";
 
-fn query_too_large(e: AppError) -> AppError {
-    let is_limit = e.code == ErrorCode::Unexpected
+pub(crate) fn is_query_limit(e: &AppError) -> bool {
+    e.code == ErrorCode::Unexpected
         && e.message.contains("HTTP 400")
         && (e.message.contains(QUERY_TOO_LARGE_CODE)
-            || e.message.contains(QUERY_TOO_LARGE_TYPE_KEY));
-    if !is_limit {
+            || e.message.contains(QUERY_TOO_LARGE_TYPE_KEY))
+}
+
+fn query_too_large(e: AppError) -> AppError {
+    if !is_query_limit(&e) {
         return e;
     }
     AppError::new(
@@ -976,7 +1009,7 @@ pub(crate) async fn query_ids<T: Transport>(
         .collect())
 }
 
-async fn fetch_batches<T: Transport>(
+pub(crate) async fn fetch_batches<T: Transport>(
     transport: &T,
     ids: &[u32],
 ) -> Result<Vec<WireItem>, AppError> {
@@ -1056,7 +1089,7 @@ pub(crate) fn target_id(url: &str) -> Option<u32> {
     url.trim_end_matches('/').rsplit('/').next()?.parse().ok()
 }
 
-fn parent_of(profile: &Profile, w: &WireItem) -> Option<u32> {
+pub(crate) fn parent_of(profile: &Profile, w: &WireItem) -> Option<u32> {
     w.relations
         .iter()
         .find(|r| r.rel == profile.links.parent)
@@ -1250,6 +1283,7 @@ mod tests {
     struct Fake {
         wiql: Vec<u8>,
         wiql_error: Option<AppError>,
+        links_error: Option<AppError>,
         batches: BatchFn,
         iterations: Vec<u8>,
         team_iterations: Body,
@@ -1274,6 +1308,7 @@ mod tests {
             Fake {
                 wiql: json!({ "workItems": refs }).to_string().into_bytes(),
                 wiql_error: None,
+                links_error: None,
                 batches: Box::new(batches),
                 iterations:
                     json!({ "name": "Atlas", "path": "\\Atlas\\Iteration", "children": [] })
@@ -1339,7 +1374,15 @@ mod tests {
         async fn post(&self, endpoint: PostEndpoint, body: &Value) -> Result<Vec<u8>, AppError> {
             self.posts.lock().unwrap().push((endpoint, body.clone()));
             match endpoint {
-                PostEndpoint::Wiql => match &self.wiql_error {
+                PostEndpoint::Wiql => match self
+                    .links_error
+                    .as_ref()
+                    .filter(|_| {
+                        let q = body["query"].as_str().unwrap();
+                        q.contains(" FROM WorkItemLinks ")
+                    })
+                    .or(self.wiql_error.as_ref())
+                {
                     Some(e) => Err(e.clone()),
                     None => Ok(self.wiql.clone()),
                 },
@@ -2177,5 +2220,159 @@ mod tests {
         assert_eq!(query_too_large(other.clone()), other);
         let server = AppError::new(ErrorCode::Server, "HTTP 400 VS402337");
         assert_eq!(query_too_large(server.clone()), server);
+    }
+
+    /// Stories 1 and 2 are loaded. Each row: id, type, state, parent, successors.
+    type Row = (u32, &'static str, &'static str, u32, &'static [u32]);
+
+    fn linked(rows: &'static [Row]) -> (Fake, Profile) {
+        let mut p = profile();
+        p.types.push(TypeDef {
+            name: "Leaf".into(),
+            color: String::new(),
+            states: vec![
+                state("Todo", StateCategory::Proposed),
+                state("Fin", StateCategory::Completed),
+            ],
+        });
+        let mut f = Fake::new(&[], move |ids| {
+            let one = |&(id, kind, st, parent, next): &Row| {
+                let mut rels: Vec<Value> = next.iter().map(|n| rel("Rel.Succ", *n)).collect();
+                rels.push(rel("Rel.Parent", parent));
+                for (other, _, _, up, links) in rows {
+                    if links.contains(&id) {
+                        rels.push(rel("Rel.Pred", *other));
+                    }
+                    if *up == id {
+                        rels.push(rel("Rel.Child", *other));
+                    }
+                }
+                json!({ "id": id, "relations": rels, "fields": {
+                    "F.Type": kind, "F.State": st, "F.Project": "Atlas & Co", "F.Title": format!("t{id}") } })
+            };
+            let found: Vec<Value> = rows
+                .iter()
+                .filter(|r| ids.contains(&r.0))
+                .map(one)
+                .collect();
+            json!({ "value": found })
+        });
+        let pairs: Vec<Value> = rows
+            .iter()
+            .flat_map(|r| r.4.iter().map(|n| json!({ "rel": "Rel.Succ", "source": { "id": r.0 }, "target": { "id": n } })))
+            .collect();
+        f.wiql = json!({ "workItems": [{ "id": 1 }, { "id": 2 }], "workItemRelations": pairs })
+            .to_string()
+            .into_bytes();
+        (f, p)
+    }
+
+    type Ends = Vec<(u32, u32)>;
+
+    fn links_of(rows: &'static [Row]) -> (Vec<u32>, Ends, Ends) {
+        let (f, p) = linked(rows);
+        let snap = run(&f, &p);
+        assert!(snap.warnings.is_empty(), "{:?}", snap.warnings);
+        let ends =
+            |d: &[Dependency]| -> Ends { d.iter().map(|d| (d.predecessor, d.successor)).collect() };
+        (
+            snap.items.iter().map(|i| i.id).collect(),
+            ends(&snap.dependencies),
+            ends(&snap.outside_dependencies),
+        )
+    }
+
+    const STORY: &str = "O'Neil";
+
+    #[test]
+    fn a_story_waits_on_an_open_item_outside_the_levels() {
+        let open = links_of(&[
+            (1, STORY, "Doing", 0, &[]),
+            (2, STORY, "Doing", 0, &[]),
+            (11, "Leaf", "Todo", 1, &[2]),
+        ]);
+        assert_eq!(open, (vec![1, 2, 11], vec![(11, 2)], vec![]));
+        let done = links_of(&[
+            (1, STORY, "Doing", 0, &[]),
+            (2, STORY, "Doing", 0, &[]),
+            (11, "Leaf", "Fin", 1, &[2]),
+        ]);
+        assert_eq!(done, (vec![1, 2], vec![], vec![(11, 2)]));
+    }
+
+    #[test]
+    fn two_linked_items_outside_the_levels_and_a_nested_one() {
+        let found = links_of(&[
+            (1, STORY, "Doing", 0, &[]),
+            (2, STORY, "Doing", 0, &[]),
+            (11, "Leaf", "Todo", 1, &[]),
+            (12, "Leaf", "Todo", 2, &[]),
+            (13, "Leaf", "Todo", 11, &[12]),
+        ]);
+        assert_eq!(found, (vec![1, 2, 11, 12, 13], vec![(13, 12)], vec![]));
+    }
+
+    #[test]
+    fn a_link_to_an_item_whose_parent_is_not_loaded_stays_outside() {
+        let found = links_of(&[
+            (1, STORY, "Doing", 0, &[]),
+            (2, STORY, "Doing", 0, &[]),
+            (50, STORY, "Doing", 0, &[]),
+            (51, "Leaf", "Todo", 50, &[2]),
+        ]);
+        assert_eq!(found, (vec![1, 2], vec![], vec![(51, 2)]));
+    }
+
+    #[test]
+    fn the_link_query_is_sent_only_when_it_can_find_something() {
+        const ROWS: &[Row] = &[(1, STORY, "Doing", 0, &[]), (11, "Leaf", "Todo", 1, &[1])];
+        let queries = |p: &Profile, o: &ProjectOverlay, parts: SnapshotParts| -> Vec<String> {
+            let (f, _) = linked(ROWS);
+            read_parts(&f, &target(), p, o, parts).unwrap();
+            let posts = f.posts.lock().unwrap();
+            let texts = posts.iter().filter_map(|(_, b)| b["query"].as_str());
+            texts.skip(1).map(str::to_string).collect()
+        };
+        let all = SnapshotParts::All;
+        let none = ProjectOverlay::default();
+        let (_, p) = linked(ROWS);
+        let sent = queries(&p, &none, all);
+        assert_eq!(
+            sent,
+            ["SELECT [F.Id] FROM WorkItemLinks \
+            WHERE ([Source].[F.Project] = @project AND [Source].[F.State] <> 'Fin') \
+            AND ([System.Links.LinkType] = 'Rel.Succ') \
+            AND ([Target].[F.Project] = @project AND [Target].[F.State] <> 'Fin') \
+            MODE (MustContain)"]
+        );
+        let mut hidden_level = p.clone();
+        hidden_level.levels[1].types.push("Leaf".into());
+        assert!(queries(&hidden_level, &none, all).is_empty());
+        hidden_level.hidden_types.push("Leaf".into());
+        assert_eq!(queries(&hidden_level, &none, all), sent);
+        assert_eq!(queries(&p, &none, SnapshotParts::LinkedCards), sent);
+        assert!(queries(&p, &none, SnapshotParts::Cards).is_empty());
+        let mut no_links = p.clone();
+        no_links.links.dependencies.clear();
+        assert!(queries(&no_links, &none, all).is_empty());
+        let off = ProjectOverlay {
+            hidden_types: vec!["Leaf".into()],
+            ..none
+        };
+        assert!(queries(&p, &off, all).is_empty());
+    }
+
+    #[test]
+    fn a_refused_link_query_is_a_warning() {
+        let read = |message: &str| {
+            let (mut f, p) = linked(&[(1, STORY, "Doing", 0, &[]), (11, "Leaf", "Todo", 1, &[])]);
+            f.links_error = Some(AppError::new(ErrorCode::Unexpected, message));
+            let snap = run(&f, &p);
+            assert_eq!(snap.items.len(), 1);
+            assert_eq!(snap.warnings.len(), 1, "{:?}", snap.warnings);
+            snap.warnings[0].clone()
+        };
+        assert!(read("HTTP 400: refused").contains("(HTTP 400: refused)"));
+        assert!(read("HTTP 400: VS402337: too many").contains("20,000"));
     }
 }

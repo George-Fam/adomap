@@ -56,7 +56,7 @@ One JSON object on stdout (shortened here):
 
 ```json
 {
-  "format": 1,
+  "format": 3,
   "app_version": "0.7.0",
   "project": { "id": "00000000-0000-4000-8000-000000000001", "name": "Atlas", "team": "", "lane_teams": [] },
   "profile": { "format": 2, "id": "agile-preset", "name": "Agile (preset)", "levels": [], "types": [], "links": {}, "fields": {} },
@@ -69,7 +69,8 @@ One JSON object on stdout (shortened here):
 }
 ```
 
-- `format`: output schema version. Changes only on breaking changes.
+- `format`: output schema version (currently `3`). Changes only on breaking changes.
+- `snapshot.items` (format 3): also includes link-only items so that `snapshot.dependencies` can be judged. Scripts must leave them out of counts: exclude any item whose type is in `profile.hidden_types`, or is in no level of `profile.levels` and not in `profile.dependency_types`.
 - `profile`, `overlay`, `profile_source`, and `snapshot` match the generated TypeScript types in `src/api/generated/`.
 - `overlay` is already applied to `snapshot`.
 - `fetched_at`: Unix seconds of the fetch. `refreshed`: whether this run fetched fresh data.
@@ -96,7 +97,7 @@ Prints work items as they were at past UTC instants (used by the Pace charts and
 - `--iteration`: restrict to items in or below this iteration path. Absent: whole backlog.
 - `--project`, `--extension`: same as `snapshot`.
 
-Past instants already in the app's cache are read from disk; missing instants and "now" are fetched read-only from the server and not written to cache. Output has `format`, `app_version`, `project`, `snapshots`, `future`, and `warnings` (matching `HistoryResult` in `src/api/generated/`).
+Past instants already in the app's cache are read from disk; missing instants and "now" are fetched read-only from the server and not written to cache. Output has `format`, `app_version`, `project`, `snapshots`, `future`, and `warnings` (matching `HistoryResult` in `src/api/generated/`). `history` uses the same `format` number (`3`), and its content did not change.
 
 ## `adomap-cli login` and `logout`
 

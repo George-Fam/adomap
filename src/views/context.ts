@@ -1,5 +1,6 @@
 import type { Profile } from '../api/generated/Profile';
 import type { Snapshot } from '../api/generated/Snapshot';
+import { splitItems } from '../domain/linkItems';
 import { buildMap, highestLevelWithCards, visibleLevels, type MapOptions } from '../domain/mapModel';
 import { forecastTeams, snapshotTeam } from '../domain/pace/teamPace';
 import { asOfDate, cardRows, isReady, links } from '../domain/workspace';
@@ -19,16 +20,18 @@ export function viewContext(
   options: MapOptions,
 ): ViewContext {
   const model = buildMap(snapshot, profile, options);
-  const byId = new Map(snapshot.items.map((it) => [it.id, it]));
+  const { counted, linkItems } = splitItems(snapshot.items, profile);
+  const byId = new Map(counted.map((it) => [it.id, it]));
   const l = links(model);
   const cards = cardRows(model).map((r) => r.item);
   return {
     model,
     profile,
     byId,
+    linkItems,
     links: l,
     ready: new Set(cards.filter((c) => isReady(c.id, l)).map((c) => c.id)),
-    asOf: asOfDate(snapshot.items, fetchedAt),
+    asOf: asOfDate(counted, fetchedAt),
     // Absent from a snapshot cached by an older version (the extension's, say).
     calendar: snapshot.calendar ?? null,
     forecastTeams: forecastTeams(snapshot) ?? undefined,

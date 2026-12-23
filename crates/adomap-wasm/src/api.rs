@@ -118,6 +118,7 @@ pub async fn fetch_snapshot<B: Backend>(
             "all" => SnapshotParts::All,
             "burndown" => SnapshotParts::Burndown { now: now() },
             "cards" => SnapshotParts::Cards,
+            "linked_cards" => SnapshotParts::LinkedCards,
             _ => {
                 return Err(AppError::new(
                     ErrorCode::InvalidInput,
