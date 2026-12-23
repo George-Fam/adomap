@@ -5,7 +5,6 @@ import type { TableData } from '../../views/shared/chart/table';
 import { workItem } from '../../testing/workItem';
 import { buildMap } from '../mapModel';
 import { cellText, tableColumns, tableRows } from '../tableModel';
-import { links } from '../workspace';
 import { BOM, csvField, tableToCsvTable, toCsv } from './csv';
 
 describe('csv', () => {
@@ -62,7 +61,7 @@ describe('table export', () => {
     calendar: null,
   } as unknown as Snapshot;
   const model = buildMap(snapshot, profile);
-  const rows = tableRows(model, links(model));
+  const rows = tableRows(model);
 
   it('has the columns the Table view shows, in order', () => {
     expect(tableColumns(model, profile).map((c) => c.label)).toEqual([

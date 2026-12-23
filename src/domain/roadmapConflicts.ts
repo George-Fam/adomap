@@ -9,13 +9,12 @@ export interface Conflict {
 }
 
 export function findConflicts(
-  edges: ReadonlyArray<readonly [number, number]>,
+  openEdges: ReadonlyArray<readonly [number, number]>,
   spans: ReadonlyMap<number, Span>,
-  isOpen: (id: number) => boolean,
 ): Conflict[] {
   const out: Conflict[] = [];
-  for (const [pred, succ] of edges) {
-    if (!spans.has(pred) || !spans.has(succ) || !isOpen(pred)) continue;
+  for (const [pred, succ] of openEdges) {
+    if (!spans.has(pred) || !spans.has(succ)) continue;
     const ps = spans.get(pred) ?? null;
     const ss = spans.get(succ) ?? null;
     if (!ss) continue;
@@ -32,8 +31,8 @@ export interface TimeSpan {
   readonly to: number;
 }
 
-export function timeConflict(pred: TimeSpan | null, succ: TimeSpan | null, predOpen: boolean): ConflictKind | null {
-  if (!predOpen || !succ) return null;
+export function timeConflict(pred: TimeSpan | null, succ: TimeSpan | null): ConflictKind | null {
+  if (!succ) return null;
   if (!pred) return 'unplanned';
   if (succ.from < pred.lastFrom) return 'before';
   if (succ.from < pred.to) return 'same';

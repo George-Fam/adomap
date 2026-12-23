@@ -21,7 +21,7 @@ const profile = {
 const base = {
   model: { columns, groups: [], cardLevel: 2 } as unknown as MapModel,
   profile,
-  links: { before: new Map(), after: new Map() },
+  links: { before: new Map(), after: new Map(), open: { before: new Map(), after: new Map() } },
   asOf,
   calendar: null,
   byId: new Map<number, WorkItem>(),

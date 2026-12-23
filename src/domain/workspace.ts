@@ -86,16 +86,24 @@ export function cardRows(model: MapModel): CardRow[] {
   return out;
 }
 
-export interface Links {
+export interface LinkEnds {
   before: Map<number, number[]>;
   after: Map<number, number[]>;
 }
 
-export function links(model: MapModel): Links {
-  return linksOf(model.edges);
+export interface Links extends LinkEnds {
+  open: LinkEnds;
 }
 
-export function linksOf(edges: ReadonlyArray<readonly [number, number]>): Links {
+export function openEdges(model: MapModel): MapModel['edges'] {
+  return model.openLinks.map((l) => l.edge);
+}
+
+export function links(model: MapModel): Links {
+  return { ...linksOf(model.edges), open: linksOf(openEdges(model)) };
+}
+
+export function linksOf(edges: ReadonlyArray<readonly [number, number]>): LinkEnds {
   const before = new Map<number, number[]>();
   const after = new Map<number, number[]>();
   for (const [p, s] of edges) {
@@ -105,11 +113,34 @@ export function linksOf(edges: ReadonlyArray<readonly [number, number]>): Links 
   return { before, after };
 }
 
-export function isReady(id: number, l: Links, byId: Map<number, WorkItem>): boolean {
-  return (l.before.get(id) ?? []).every((p) => {
-    const it = byId.get(p);
-    return !it || isDone(it);
-  });
+export function isReady(id: number, l: Links): boolean {
+  return !l.open.before.has(id);
+}
+
+export interface Wait {
+  id: number;
+  inDone: number | null;
+}
+
+// What each card still waits on: the predecessor card, or its open linked items when that card is done (inDone holds its id).
+export function waitsOn(model: MapModel): Map<number, Wait[]> {
+  const done = new Set(
+    cardRows(model)
+      .filter((r) => isDone(r.item))
+      .map((r) => r.item.id),
+  );
+  const out = new Map<number, Wait[]>();
+  for (const { edge, items } of model.openLinks) {
+    const [p, s] = edge;
+    const ids = done.has(p) ? [...new Set(items.map(([item]) => item))] : [p];
+    out.set(s, [...(out.get(s) ?? []), ...ids.map((id) => ({ id, inDone: done.has(p) ? p : null }))]);
+  }
+  return out;
+}
+
+export function heldText(waits: readonly Wait[]): string | null {
+  const held = waits.flatMap((w) => (w.inDone === null ? [] : [`#${w.id}, still open in finished #${w.inDone}`]));
+  return held.length > 0 ? held.join('; ') : null;
 }
 
 export function matchesFilters(it: WorkItem, f: Filters, ready: boolean): boolean {
@@ -123,7 +154,7 @@ export function matchesFilters(it: WorkItem, f: Filters, ready: boolean): boolea
   return it.title.toLowerCase().includes(q) || String(it.id).includes(q2);
 }
 
-export function chain(id: number, l: Links): { upstream: Set<number>; downstream: Set<number> } {
+export function chain(id: number, l: LinkEnds): { upstream: Set<number>; downstream: Set<number> } {
   const walk = (next: Map<number, number[]>): Set<number> => {
     const seen = new Set<number>();
     const stack = [id];

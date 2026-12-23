@@ -327,6 +327,7 @@ function linkIndex(data: LanesModel): Paint['links'] {
     return e;
   };
   for (const l of data.links) {
+    if (!l.open) continue;
     of(l.succ).waits.push(l);
     of(l.pred).holds.push(l);
   }

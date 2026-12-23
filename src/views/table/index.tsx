@@ -113,7 +113,7 @@ function columnsOf(cols: TableColumn[], ctx: ViewContext, actions: ViewActions):
 
 export function TableView({ ctx, actions, visible, selected }: ContentViewProps) {
   const { model, profile } = ctx;
-  const rows = useMemo(() => tableRows(model, ctx.links), [model, ctx.links]);
+  const rows = useMemo(() => tableRows(model), [model]);
   const allColumns = useMemo(() => tableColumns(model, profile), [model, profile]);
   const [sort, setSort] = useState<SortState | null>(null);
   const [narrow, setNarrow] = useState(false);

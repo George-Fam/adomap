@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import type { Profile } from '../../api/generated/Profile';
+import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { historicalOrder } from '../../domain/mapModel';
+import { buildMap, historicalOrder } from '../../domain/mapModel';
+import { openEdges } from '../../domain/workspace';
 import { workItem } from '../../testing/workItem';
 import type { Edge } from './layout';
 import { scheduleWaves, type ScheduleInput, type WaveCap } from './schedule';
@@ -53,7 +56,6 @@ function run(cards: WorkItem[], edges: Edge[], cap: WaveCap, over: Partial<Sched
     edges,
     items: new Map(cards.map((c) => [c.id, c])),
     isDone,
-    history: false,
     cap,
     ...over,
   });
@@ -74,7 +76,6 @@ describe('scheduleWaves', () => {
       edges,
       items: new Map(cards.map((c) => [c.id, c])),
       isDone,
-      history: false,
       cap: { unit: 'none', limit: 1 },
     });
     expect(s.waves).toBe(base);
@@ -123,31 +124,71 @@ describe('scheduleWaves', () => {
     expect(s.deferred.has(1)).toBe(false);
   });
 
-  it.each(['completed', 'removed'] as const)(
-    'does not let a %s predecessor delay or defer a card',
-    (state_category) => {
-      const cards = [{ ...card(1), state_category }, card(2), card(3), card(4)];
-      const edges: Edge[] = [
-        [1, 2],
-        [2, 3],
-        [1, 4],
-      ];
-      const waves = new Map([
-        [1, 0],
-        [2, 0],
-        [3, 1],
-        [4, 0],
-      ]);
-      for (const unit of ['cards', 'points'] as const) {
-        const roomy = run(cards, edges, { unit, limit: 2 }, { waves });
-        expect(wavesOf(roomy.waves)).toEqual({ 1: 0, 2: 0, 3: 1, 4: 0 });
-        expect(roomy.deferred.size).toBe(0);
-        const tight = run(cards, edges, { unit, limit: 1 }, { waves });
-        expect(wavesOf(tight.waves)).toEqual({ 1: 0, 2: 0, 3: 1, 4: 2 });
-        expect(wavesOf(tight.deferred)).toEqual({ 4: 0 });
-      }
-    },
-  );
+  describe('on the open links of a map', () => {
+    const profile = {
+      levels: [
+        { name: 'Features', types: ['Feature'] },
+        { name: 'Stories', types: ['T'] },
+        { name: 'Tasks', types: ['Task'] },
+      ],
+      hidden_types: [],
+      hidden_states: [],
+    } as unknown as Profile;
+    const task = (id: number, parent: number, over: Partial<WorkItem> = {}): WorkItem =>
+      workItem(id, { item_type: 'Task', parent, ...over });
+    const schedule = (items: WorkItem[], pairs: Array<[number, number]>, cap: WaveCap) => {
+      const dependencies = pairs.map(([predecessor, successor]) => ({ predecessor, successor }));
+      const m = buildMap({ items, dependencies, iterations: [] } as unknown as Snapshot, profile);
+      const cards = items.filter((it) => it.item_type === 'T');
+      const s = scheduleWaves({
+        waves: m.waves ?? new Map(),
+        edges: openEdges(m),
+        items: new Map(cards.map((c) => [c.id, c])),
+        isDone,
+        cap,
+      });
+      return { waves: wavesOf(s.waves), deferred: wavesOf(s.deferred), cycles: m.cycles };
+    };
+
+    it.each(['completed', 'removed'] as const)(
+      'does not let a %s predecessor delay or defer a card',
+      (state_category) => {
+        const items = [{ ...card(1), state_category }, card(2), card(3), card(4)];
+        const pairs: Array<[number, number]> = [
+          [1, 2],
+          [2, 3],
+          [1, 4],
+        ];
+        for (const unit of ['cards', 'points'] as const) {
+          expect(schedule(items, pairs, { unit, limit: 2 })).toMatchObject({
+            waves: { 1: 0, 2: 0, 3: 1, 4: 0 },
+            deferred: {},
+          });
+          expect(schedule(items, pairs, { unit, limit: 1 })).toMatchObject({
+            waves: { 1: 0, 2: 0, 3: 1, 4: 2 },
+            deferred: { 4: 0 },
+          });
+        }
+      },
+    );
+
+    it.each([
+      { unit: 'none', limit: 0 },
+      { unit: 'cards', limit: 1 },
+    ] as const)('follows the linked items, not their cards (limit: $unit)', (cap) => {
+      const doneTask = { state_category: 'completed' } as const;
+      const two = (first: WorkItem, ...tasks: WorkItem[]): WorkItem[] => [first, card(2), ...tasks];
+      const pair: Array<[number, number]> = [[11, 2]];
+      const late = cap.unit === 'none' ? 0 : 1;
+      expect(schedule(two(card(1), task(11, 1, doneTask)), pair, cap).waves).toEqual({ 1: 0, 2: late });
+      expect(schedule(two(card(1, { done: true }), task(11, 1)), pair, cap)).toMatchObject({
+        waves: { 1: 0, 2: 1 },
+        deferred: {},
+      });
+      const loop = schedule(two(card(1), task(11, 1, doneTask)), [...pair, [2, 1]], cap);
+      expect(loop).toEqual({ waves: { 1: 1, 2: 0 }, deferred: {}, cycles: [] });
+    });
+  });
 
   it('counts finished work in the historical order, without letting it use capacity', () => {
     const cards = [
@@ -173,6 +214,7 @@ describe('scheduleWaves', () => {
       waves: null,
       cycles: [],
       edges,
+      openLinks: [],
     });
     expect(wavesOf(order.waves)).toEqual({ 1: 0, 2: 1, 3: 2, 4: 2 });
     expect(order.cycles).toEqual([[5, 6]]);
@@ -181,7 +223,6 @@ describe('scheduleWaves', () => {
       edges,
       items: new Map(cards.map((c) => [c.id, c])),
       isDone,
-      history: true,
       cap: { unit: 'cards', limit: 1 },
     });
     expect(wavesOf(s.waves)).toEqual({ 1: 0, 2: 1, 3: 2, 4: 3 });
@@ -242,7 +283,6 @@ describe('scheduleWaves', () => {
       edges,
       items: new Map(cards.map((c) => [c.id, c])),
       isDone,
-      history: false,
       cap: { unit: 'cards', limit: 1 },
     });
     expect(wavesOf(s.waves)).toEqual({ 1: 0, 2: 1, 3: 2 });

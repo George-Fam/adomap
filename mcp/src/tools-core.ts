@@ -15,6 +15,7 @@ import {
   matchesFilters,
   noFilters,
   tally,
+  openEdges,
 } from '../../src/domain/workspace';
 import { ageOf } from '../../src/views/blockers/model';
 import {
@@ -44,7 +45,7 @@ import {
   sprintOut,
 } from './args';
 import { ToolError } from './cli';
-import { brief, capped, cardOf, columnName, lineage, ref, type Context } from './context';
+import { brief, capped, cardOf, columnName, lineage, ref, waitingOn, type Context } from './context';
 
 function capArgs(args: { cap_unit?: WaveCapUnit; cap_limit?: number }): { unit: WaveCapUnit; capLimit: number } {
   const unit: WaveCapUnit = args.cap_unit ?? 'none';
@@ -114,8 +115,9 @@ function rollupOf(ctx: Context, it: WorkItem): { summary: Summary; work: WorkIte
 export const getProjectSummary = defineTool({
   name: 'get_project_summary',
   description:
-    'Overview of a project: profile, levels with progress, card totals (ready, blocked, late), dependencies and cycles, ' +
-    `the current sprint and a forecast. ${REFRESH_NOTE}`,
+    'Overview of a project: profile, levels with progress, card totals (ready, blocked, late), dependencies ' +
+    '(card_links for all pairs, open_card_links for pairs with a link still open, and cycles), the current sprint ' +
+    `and a forecast. ${REFRESH_NOTE}`,
   inputSchema: schema({}),
   run(ctx) {
     const { profile, snapshot } = ctx.doc;
@@ -146,7 +148,11 @@ export const getProjectSummary = defineTool({
       },
       blocked: snapshot.items.filter((it) => !isDone(it) && isBlocked(it, profile)).length,
       late: snapshot.items.filter((it) => isLate(it, ctx.asOf)).length,
-      dependencies: { card_links: ctx.model.edges.length, cycles: ctx.model.cycles.length },
+      dependencies: {
+        card_links: ctx.model.edges.length,
+        open_card_links: ctx.model.openLinks.length,
+        cycles: ctx.model.cycles.length,
+      },
       current_sprint: sprintOut(cols[currentIndex(cols, ctx.asOf)]),
       forecast: rollupForecastOut(ctx, work),
       warnings: snapshot.warnings,
@@ -221,10 +227,11 @@ export const getWaves = defineTool({
   name: 'get_waves',
   description:
     'Dependency waves as in the Waves view. By default waves count open work only: wave 1 holds the open cards ' +
-    'that can start now, completed and removed predecessors delay nothing, and a cycle is a loop of open cards. ' +
-    'With include_done, done and removed cards are listed. Waves and cycles then follow the whole chain including ' +
-    'finished work, so an open card that is ready can be in a later wave. Also returns ready cards, cycles, and ' +
-    `an optional per-wave limit in cards or points that defers cards to later waves. ${REFRESH_NOTE}`,
+    'that can start now, a link stops delaying once either of its linked items is completed or removed, and a cycle ' +
+    'is a loop of open links. waiting_on_in_done_cards lists open linked items inside already finished cards that ' +
+    'still hold a card back. With include_done, done and removed cards are listed. Waves and cycles then follow the ' +
+    'whole chain including finished work, so an open card that is ready can be in a later wave. Also returns ready ' +
+    `cards, cycles, and an optional per-wave limit in cards or points that defers cards to later waves. ${REFRESH_NOTE}`,
   inputSchema: schema({
     cap_unit: z.enum(['none', 'cards', 'points']).optional().describe('Per-wave limit unit (default none).'),
     cap_limit: z.number().positive().optional().describe('Cards or points per wave, with cap_unit.'),
@@ -261,10 +268,9 @@ export const getWaves = defineTool({
     const linked = linkedIds(edges);
     const sched = scheduleWaves({
       waves,
-      edges,
+      edges: includeDone ? edges : openEdges(ctx.model),
       items,
       isDone,
-      history: includeDone,
       counts: (id) => includeUnlinked || linked.has(id),
       cap: { unit, limit: capLimit },
     });
@@ -287,10 +293,12 @@ export const getWaves = defineTool({
           open: (byWave.get(w) ?? []).filter((c) => !isDone(c)).length,
           items: list.items.map((c) => {
             const d = sched.deferred.get(c.id);
+            const held = isDone(c) ? [] : waitingOn(ctx, c.id).filter((w) => 'in_done_card' in w);
             return {
               ...brief(c),
               ...(c.points !== null ? { points: c.points } : {}),
               ...(d !== undefined ? { ready_in_wave: d + 1 } : {}),
+              ...(held.length > 0 ? { waiting_on_in_done_cards: held } : {}),
             };
           }),
           more: list.more,
@@ -331,9 +339,10 @@ export const getWaves = defineTool({
 export const getDependencyChain = defineTool({
   name: 'get_dependency_chain',
   description:
-    'Everything upstream (must finish first) and downstream (waits on it) of an item, through card-level dependency ' +
-    'links, with its direct predecessors and successors, wave, and parent lineage. ' +
-    REFRESH_NOTE,
+    'Full upstream and downstream dependency chains of an item (satisfied links included), with direct predecessors ' +
+    'and successors, wave, and parent lineage. Each upstream and downstream card has done (card state) and link_open ' +
+    '(whether it connects through open links only). waiting_on lists what the card still waits on directly, with ' +
+    `in_done_card when the open item sits inside a finished card. ${REFRESH_NOTE}`,
   inputSchema: schema({ id: itemId, limit: limitProp('items per direction', 100) }),
   run(ctx, args) {
     const it = findItem(ctx, args.id);
@@ -351,7 +360,8 @@ export const getDependencyChain = defineTool({
       return { ...base, card: null, note: 'Above the card level: the chain is computed between cards.' };
     }
     const c = chain(card, ctx.links);
-    const out = (ids: Iterable<number>): { items: object[]; more: number } => {
+    const open = chain(card, ctx.links.open);
+    const out = (ids: Iterable<number>, still: ReadonlySet<number>): { items: object[]; more: number } => {
       const list = capped(
         [...ids].sort((a, b) => a - b),
         limit,
@@ -359,7 +369,7 @@ export const getDependencyChain = defineTool({
       return {
         items: list.items.map((id) => {
           const x = ctx.byId.get(id);
-          return { ...ref(ctx, id), done: x ? isDone(x) : null };
+          return { ...ref(ctx, id), done: x ? isDone(x) : null, link_open: still.has(id) };
         }),
         more: list.more,
       };
@@ -373,8 +383,9 @@ export const getDependencyChain = defineTool({
       ready: isReadyCard(ctx, card),
       direct_predecessors: (ctx.links.before.get(card) ?? []).map((id) => ref(ctx, id)),
       direct_successors: (ctx.links.after.get(card) ?? []).map((id) => ref(ctx, id)),
-      upstream: out(c.upstream),
-      downstream: out(c.downstream),
+      waiting_on: waitingOn(ctx, card),
+      upstream: out(c.upstream, open.upstream),
+      downstream: out(c.downstream, open.downstream),
     };
   },
 });
@@ -425,7 +436,8 @@ export const getItem = defineTool({
   name: 'get_item',
   description:
     'One work item: its fields (state, iteration, points, priority, dates, assignee, blocked reason), parent and ' +
-    `children, dependency links, wave and readiness. ${REFRESH_NOTE}`,
+    'children, dependency links, wave, readiness, and waiting_on (what its card still waits on, with in_done_card ' +
+    `when an open item sits inside a finished card). ${REFRESH_NOTE}`,
   inputSchema: schema({ id: itemId }),
   run(ctx, args) {
     const it = findItem(ctx, args.id);
@@ -464,6 +476,7 @@ export const getItem = defineTool({
       card: card === null ? null : card === it.id ? 'self' : ref(ctx, card),
       wave: wave === undefined ? null : wave + 1,
       ready: card !== null && isReadyCard(ctx, card),
+      waiting_on: card === null ? [] : waitingOn(ctx, card),
     };
   },
 });
@@ -477,7 +490,7 @@ export const exportTable = defineTool({
   inputSchema: schema({
     query: optStr('Text in the title, or an id ("#123" or "123"). Empty: every card.'),
     status: z.enum(['all', 'open', 'done']).optional().describe('Cards to keep (default all).'),
-    ready_only: optBool('Only open cards with no open predecessor (default false).'),
+    ready_only: optBool('Only open cards that no open link holds back (default false).'),
     priority: z.number().int().optional().describe('Only cards with this priority.'),
     bom: optBool('Start the CSV with a UTF-8 byte order mark, for Excel (default false).'),
   }),
@@ -489,7 +502,7 @@ export const exportTable = defineTool({
       readyOnly: args.ready_only ?? false,
       priority: args.priority ?? null,
     };
-    const rows = sortRows(tableRows(ctx.model, ctx.links), null).filter((r) =>
+    const rows = sortRows(tableRows(ctx.model), null).filter((r) =>
       matchesFilters(r.item, filters, ctx.ready.has(r.item.id)),
     );
     const csv = toCsv(tableToCsvTable(tableColumns(ctx.model, ctx.doc.profile), rows), {

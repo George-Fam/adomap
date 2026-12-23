@@ -62,7 +62,15 @@ export function pointedInput(input: PaceInput, items: Iterable<WorkItem>): PaceI
   }
   return {
     ...input,
-    model: { ...model, cardLevel: level, groups: [{ item: null, cells }], waves: null, cycles: [], edges: [] },
+    model: {
+      ...model,
+      cardLevel: level,
+      groups: [{ item: null, cells }],
+      waves: null,
+      cycles: [],
+      edges: [],
+      openLinks: [],
+    },
     visible: (id) => input.visible(shownBy.get(id) ?? id),
   };
 }
