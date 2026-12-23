@@ -95,6 +95,24 @@ function dated(it: Iteration): LaneSprint | null {
   return start !== null && end !== null && end > start ? { name: it.name, path: it.path, start, end } : null;
 }
 
+export interface LaneSprints {
+  byPath: Map<string, LaneSprint>;
+  undated: Map<string, string>;
+  timeOf: TimeOf;
+}
+
+export function laneSprints(snapshot: Snapshot): LaneSprints {
+  const all = [...snapshot.iterations, ...snapshotTeams(snapshot).flatMap((t) => t.iterations)];
+  const byPath = new Map<string, LaneSprint>();
+  for (const it of all) {
+    const s = dated(it);
+    if (s && !byPath.has(s.path)) byPath.set(s.path, s);
+  }
+  const undated = new Map<string, string>();
+  for (const it of all) if (!byPath.has(it.path) && !undated.has(it.path)) undated.set(it.path, it.name);
+  return { byPath, undated, timeOf: (path) => byPath.get(path) ?? (undated.has(path) ? null : undefined) };
+}
+
 export function buildLanes(
   snapshot: Snapshot,
   model: MapModel,
@@ -113,11 +131,7 @@ export function buildLanes(
   if (other) lanes.push(other);
   const names = teams.map((t) => t.team);
 
-  const byPath = new Map<string, LaneSprint>();
-  for (const it of [...snapshot.iterations, ...teams.flatMap((t) => t.iterations)]) {
-    const s = dated(it);
-    if (s && !byPath.has(s.path)) byPath.set(s.path, s);
-  }
+  const { byPath, undated, timeOf: known } = laneSprints(snapshot);
   // Undated iterations (such as a "Later" backlog) get fixed-width columns after the dated axis when used.
   // When no iteration has dates, the dated axis collapses to 0 so every used iteration becomes a shared column.
   const noDates = byPath.size === 0;
@@ -132,12 +146,9 @@ export function buildLanes(
     later.set(path, known);
     return known;
   };
-  const undated = new Map<string, string>();
-  for (const it of [...snapshot.iterations, ...teams.flatMap((t) => t.iterations)])
-    if (!byPath.has(it.path) && !undated.has(it.path)) undated.set(it.path, it.name);
   const timeOf: TimeOf = (path) => {
-    const s = place(path);
-    return s && !byPath.has(path) ? null : s;
+    place(path);
+    return known(path);
   };
   const sprintPaths = new Map(teams.map((t) => [t.team, new Set(t.iterations.map((i) => i.path))]));
   const size = new Map<string, number>(names.map((n) => [n, 0]));
