@@ -1,6 +1,5 @@
 import { Caption1, Link } from '@fluentui/react-components';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { LoadedMark } from '../../api/client';
 import type { ViewActions, ViewContext } from '../contract';
 import { notify } from '../shared/toast';
 import { pause, useAfterPaint } from './afterPaint';
@@ -8,7 +7,7 @@ import { moreItems, type Line } from './changeLines';
 import { forecastText, type ForecastText } from './forecastLines';
 import { ForecastPart } from './forecastPart';
 import { Panel } from './panel';
-import { newMark, readingOf, sinceText, spokenText, type MarkPlace, type Reading } from './reading';
+import { newMark, NO_COPY, readingOf, sinceText, spokenText, type MarkPlace, type Reading } from './reading';
 
 const SHOWN = 5;
 
@@ -62,7 +61,8 @@ interface Key {
   subject: string;
   ctx: ViewContext;
   place: MarkPlace;
-  loaded: LoadedMark | null;
+  // Goes up when a reading was saved, so that it is read back.
+  saved: number;
 }
 
 interface Result {
@@ -71,8 +71,10 @@ interface Result {
   forecast?: ForecastText | null;
 }
 
-async function compute({ ctx, place, loaded }: Key, first: (part: Result | null) => void): Promise<Result | null> {
-  if (!loaded) return null;
+// The copy is read again for new data and never held here: when the sign-in changed in the meantime, the host has
+// deleted it, and data of the new account must not be compared with it.
+async function compute({ ctx, place }: Key, first: (part: Result) => void): Promise<Result> {
+  const loaded = await place.store.load(place.projectId, place.team);
   const reading = readingOf(ctx, place.overlay, loaded);
   if (reading.kind !== 'changes') return { reading, forecast: null };
   first({ reading });
@@ -91,22 +93,12 @@ export function ChangesPanel({
   place: MarkPlace;
   select: ViewActions['select'];
 }) {
-  const { store, projectId, team } = place;
-  const [got, setGot] = useState<{ projectId: string; team: string; mark: LoadedMark } | null>(null);
+  const [saved, setSaved] = useState(0);
   const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    let dead = false;
-    void store.load(projectId, team).then((mark) => !dead && setGot({ projectId, team, mark }));
-    return () => {
-      dead = true;
-    };
-  }, [store, projectId, team]);
-  // The copy of another project or team never stands in while this one is read.
-  const loaded = got?.projectId === projectId && got.team === team ? got.mark : null;
-  const key = useMemo<Key>(() => ({ subject, ctx, place, loaded }), [subject, ctx, place, loaded]);
+  const key = useMemo<Key>(() => ({ subject, ctx, place, saved }), [subject, ctx, place, saved]);
   // Everything below is drawn from `shown`, never from newer props: list, date and titles are of the same data.
   const shown = useAfterPaint(key, compute);
-  const reading = shown?.value?.reading;
+  const reading = shown?.value.reading;
   // Opening the page is not news, so the first result is not read aloud.
   const [said, setSaid] = useState<{ reading: Reading | null; n: number }>({ reading: null, n: 0 });
   if (reading && reading !== said.reading) setSaid({ reading, n: said.n + 1 });
@@ -117,10 +109,10 @@ export function ChangesPanel({
     if (!shown) return;
     setSaving(true);
     // What the person sees is read, also when newer data has come and is still being compared.
-    const mark = newMark(shown.key.ctx, shown.key.place.overlay, new Date());
-    const ok = await store.save(projectId, team, mark);
+    const { store, projectId, team, overlay, fetchedAt } = shown.key.place;
+    const ok = await store.save(projectId, team, newMark(shown.key.ctx, overlay, new Date()), fetchedAt);
     setSaving(false);
-    if (ok) setGot({ projectId, team, mark: { canKeep: true, mark } });
+    if (ok) setSaved((n) => n + 1);
     else notify('Could not save this reading. The list stays as it is.', 'error');
   }
 
@@ -135,7 +127,7 @@ export function ChangesPanel({
         note={reading?.kind === 'changes' ? sinceText(reading.mark.read_at, new Date()) : undefined}
         busy={!reading}
         action={
-          loaded?.canKeep === false
+          reading?.kind === 'message' && reading.text === NO_COPY
             ? null
             : { label: 'Mark as read', disabled: saving || !reading, run: () => void markAsRead() }
         }
@@ -157,7 +149,7 @@ export function ChangesPanel({
               <p className="ov-muted">No item changed.</p>
             )}
             {reading.notAssessed && <Caption1 className="ov-muted">{reading.notAssessed}</Caption1>}
-            <ForecastPart text={shown.value?.forecast} />
+            <ForecastPart text={shown.value.forecast} />
           </>
         )}
       </Panel>

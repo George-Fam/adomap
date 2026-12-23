@@ -32,7 +32,7 @@ These views answer: where does the project stand, how is the sprint going, and h
 
 These two panels at the top of **Overview** answer: what is new since I last looked, and where am I needed?
 
-**What changed** is in the web extension. The desktop app does not show it yet.
+**What changed**:
 
 - It compares the project with its state when you last selected **Mark as read**. The date and time are beside the title. A refresh does not clear the list.
 - The first time, there is nothing to compare with. Select **Mark as read** to start.
@@ -40,7 +40,7 @@ These two panels at the top of **Overview** answer: what is new since I last loo
 - **No longer in this list** means that the item was deleted, is in another team now, or is open and went into a state that the profile hides. When such an open item leaves the hidden state, it is **new** again. A finished or removed item stays in the list, also in a hidden state.
 - Select a number to open the item. Long lines show the first five numbers. Select **and N more** to see the rest.
 - The list covers the team in **Scope**, or the whole project. Each has its own **Mark as read**. Lanes, filters and **Cards** do not change the list.
-- If adomap is open in a second tab, that tab uses the new reading when you open **Overview** there again or reload the tab. A refresh alone does not change it.
+- If adomap is open in a second browser tab, that tab uses the new reading at its next refresh.
 - After a change of the profile or the project filter, the panel says **Cannot assess**. Select **Mark as read** to start again.
 
 **Forecast** in this panel shows the date by which the work is 50% likely done, and the date it was. The days between them have two parts:
@@ -50,7 +50,10 @@ These two panels at the top of **Overview** answer: what is new since I last loo
 
 Dates move by whole sprints, so a small change can show no days. This forecast always counts the level that the [points or count](#points-or-count) rule uses, and names it when **Cards** shows another level. It needs no extra request.
 
-The copy for this comparison stays in your browser. It has sprint and team names, and sprint paths contain the project name. It has no item titles and no user names. adomap keeps one copy per account, project and team, at most 20. Another account does not see your copies, but they are not deleted when you change the account. To delete them, clear the site data in your browser. See [Where data is stored](architecture.md#where-data-is-stored).
+The copy for this comparison stays on your computer. It has sprint and team names, and sprint paths contain the project name. It has no item titles and no user names. There is one copy per project and team. See [Where data is stored](architecture.md#where-data-is-stored).
+
+- **Web extension**: the copies stay in your browser, at most 20. Another account never sees them, but they are not deleted when you change the account. To delete them, clear the site data in your browser.
+- **Desktop app**: the copies stay beside the app's saved data, for at most 10 teams per project. They are deleted when you save a new token, forget it, or sign in again, and when you remove the project. After that, the panel starts again as on the first visit. A sign-in with `adomap-cli` deletes them too, if it has the same version as the app. With a **Kerberos ticket**, adomap does not notice when you use `kinit` as another person on the same operating system account: the panel then compares with the earlier person's copy. Select **Mark as read** to start again.
 
 **Needs a decision** shows the first five items of **Attention**, in the same order, with the reasons. Snoozed items stay hidden. The toolbar filters do not apply to this panel. Select **Attention** for the full list.
 

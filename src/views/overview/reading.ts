@@ -12,12 +12,14 @@ export interface MarkPlace {
   projectId: string;
   team: string;
   overlay: ProjectOverlay;
+  // Of the data on screen.
+  fetchedAt: number | null;
 }
 
 export type Reading =
   { kind: 'message'; text: string } | { kind: 'changes'; lines: Line[]; notAssessed: string | null; mark: ReadMark };
 
-export const NO_COPY = 'Cannot assess: this browser cannot keep a copy to compare with.';
+export const NO_COPY = 'Cannot assess: adomap cannot keep a copy to compare with here.';
 export const FIRST_VISIT =
   'Nothing to compare with yet. Select Mark as read: from then on, this panel shows what changed.';
 const OTHER_RULES =
@@ -34,12 +36,14 @@ function keptNow(ctx: ViewContext): Pick<ReadMark, 'items' | 'sprints'> {
 }
 
 export function newMark(ctx: ViewContext, overlay: ProjectOverlay, now: Date): ReadMark {
+  const { outcome } = forecastNow(ctx);
   return {
     format: 1,
     read_at: now.toISOString(),
     as_of: ctx.asOf,
     rules: comparable(ctx.profile, overlay),
-    forecast: { outcome: forecastNow(ctx).outcome, measure: setupOf(ctx).measure },
+    // Without the reason a date is missing: that text is not needed later.
+    forecast: { outcome: outcome.kind === 'none' ? { kind: 'none' } : outcome, measure: setupOf(ctx).measure },
     ...keptNow(ctx),
   };
 }

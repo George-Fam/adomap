@@ -16,7 +16,8 @@ export type LoadedMark = { canKeep: false } | { canKeep: true; mark: ReadMark | 
 // One copy per project and team, on this computer only and apart for each signed-in account.
 export interface MarkStore {
   load(projectId: string, team: string): Promise<LoadedMark>;
-  save(projectId: string, team: string, mark: ReadMark): Promise<boolean>;
+  // `fetchedAt` names the data the mark was made from: the desktop app refuses a mark of other data.
+  save(projectId: string, team: string, mark: ReadMark, fetchedAt: number | null): Promise<boolean>;
 }
 
 // Host-neutral interface: keep free of host imports so the store and views bundle without one.
