@@ -17,7 +17,7 @@ In a whole project, an item belongs to the team whose sprint it is in, because o
 
 When history is thin (fewer than 3 finished sprints with dates, or no work completed in them), a single team or whole-backlog forecast shows a note instead of a forecast; in a whole-project forecast, a non-default team with thin history is counted at the default team's pace and listed in a note. When that pace is in points, a borrowed item without points counts as an average finished item of the default team (`queueOf` in `src/domain/pace/teamUnit.ts`). Rollup estimates each group from the work finished in that group, so there the default team can be without a pace: then the team that finished the most in the group lends its own (`teamsForecast` in `src/views/rollup/model.ts`).
 
-Each team uses points or count under the [team unit rule](../views.md#points-or-count). Automatic choices are derived from fetched data; only manual choices are saved. Each team is simulated in its own unit before runs are combined by date. Points and items are never added. The project chart uses count when teams differ, excluding teams with too few finished cards from that choice.
+Each team uses points or count under the [team unit rule](../views.md#points-or-count). Automatic choices are derived from fetched data; only manual choices are saved. Each team is simulated in its own unit before runs are combined by date. Points and items are never added. The project chart uses count when teams differ, excluding teams with too few finished cards from that choice. External dependencies are left out of the choice and are never named as missing an estimate: another party does that work.
 
 ## Alternatives considered
 

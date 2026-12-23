@@ -65,7 +65,7 @@ describe('forecast', () => {
     const all = [item(100, { item_type: 'Epic', points: null }), ...below];
     const snapshot = { items: all, dependencies: [], iterations: [] } as unknown as Snapshot;
     const model = buildMap(snapshot, profile, { groupLevel: 0, cardLevel });
-    const units: PaceUnits = { teams: [], unit, mixed: false, level: 2 };
+    const units: PaceUnits = { teams: [], unit, mixed: false, level: 2, external: new Set() };
     const [epic] = countedGroups({ model, profile, units, visible: () => true }, all) ?? [];
     return forecast(epic ?? [], cols, '2026-01-29T00:00:00Z', units);
   };
@@ -265,6 +265,7 @@ describe('teamsForecast', () => {
       unit: 'count',
       mixed: true,
       level: 1,
+      external: new Set(),
     };
     const closed = { state_category: 'completed', closed: '2026-01-20T10:00:00Z' } as const;
     const story = (id: number, o: Partial<WorkItem> = {}) => item(id, { item_type: 'Story', ...o });
@@ -310,6 +311,7 @@ describe('teamsForecast', () => {
           unit: 'points',
           mixed: false,
           level: 1,
+          external: new Set(),
         },
       );
     expect(ask(2, 4)).toMatchObject({ unit: 'pts', remaining: 7, moved: [{ team: 'Beta', remaining: 4, assumed: 0 }] });
@@ -345,6 +347,7 @@ describe('teamsForecast', () => {
       unit: 'points',
       mixed: false,
       level: 1,
+      external: new Set(),
     };
     const f = estimated(teamsForecast([...open, ...done], teams, asOf, units));
     expect(f).toMatchObject({ unit: 'pts', remaining: 7, lender: 'Beta', parts: [{ team: 'Beta', remaining: 7 }] });
@@ -378,6 +381,7 @@ describe('teamsForecast', () => {
       unit: 'points',
       mixed: false,
       level: 1,
+      external: new Set(),
     };
     const part = (team: string) => ({ team, unit: 'items' }) as TeamPart;
     expect(estimateWhy(units, { unit: 'items', leftOut: 0, parts: [part('Beta')] })).toMatch(
