@@ -4,6 +4,7 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { isShownCard, mapColumns, visibleLevels, type MapColumn } from '../mapModel';
 import { columnEnd, DAY, isFinished, time } from '../sprints';
 import { levelItems } from './points';
+import { pointsAmount } from './stats';
 import { forecastTeams, snapshotTeam } from './teamPace';
 import type { BurndownUnit } from './unit';
 import { USUAL_SPRINTS } from './usual';
@@ -28,6 +29,8 @@ export interface TeamUnit {
   unit: BurndownUnit;
   auto: BurndownUnit;
   why: UnitWhy;
+  // Average points of a finished item, null without any. What an item without points counts for at this team's pace.
+  perItem: number | null;
 }
 
 export interface PaceUnits {
@@ -65,6 +68,7 @@ function pointedLevel(profile: Profile, items: readonly WorkItem[]): number | nu
 type Looked = 'sprints' | 'weeks' | 'all';
 
 interface Tally {
+  points: number;
   pointed: number;
   finished: number;
 }
@@ -74,6 +78,7 @@ const WEEK = 7 * DAY;
 const MONDAY = 4 * DAY;
 
 const tallyOf = (items: readonly WorkItem[]): Tally => ({
+  points: items.reduce((n, it) => n + (it.points ?? 0), 0),
   pointed: items.filter(hasPoints).length,
   finished: items.length,
 });
@@ -82,21 +87,24 @@ function decide(
   columns: readonly MapColumn[],
   items: readonly WorkItem[],
   asOf: string,
-): Pick<TeamUnit, 'unit' | 'why'> {
+): Pick<TeamUnit, 'unit' | 'why' | 'perItem'> {
   const done = items.filter((it) => it.state_category === 'completed');
   const { from, steps, window } = periods(columns, done, asOf);
   let unit: BurndownUnit = 'count';
+  let points = 0;
   let pointed = 0;
   let finished = 0;
   steps.forEach((s, k) => {
     const old = steps[k - window];
+    points += s.points - (old?.points ?? 0);
     pointed += s.pointed - (old?.pointed ?? 0);
     finished += s.finished - (old?.finished ?? 0);
     const [cards, share] = unit === 'points' ? [KEEP_CARDS, POINTS_UNTIL] : [MIN_CARDS, POINTS_FROM];
     unit = finished >= cards && pointed * 100 >= share * finished ? 'points' : 'count';
   });
   const few = unit === 'count' && finished < MIN_CARDS;
-  return { unit, why: few ? { kind: 'few', from, finished } : { kind: 'share', from, pointed, finished } };
+  const perItem = points > 0 ? points / finished : null;
+  return { unit, perItem, why: few ? { kind: 'few', from, finished } : { kind: 'share', from, pointed, finished } };
 }
 
 // Use finished sprints with dates first, then calendar weeks by completion date,
@@ -140,7 +148,9 @@ export interface OpenWork {
   points: number;
   items: number;
   unestimated: number;
+  // Items without points of the teams that use this pace, and what each counts for.
   borrowed: number;
+  perItem: number | null;
 }
 
 export interface Queue {
@@ -151,20 +161,31 @@ export interface Queue {
 
 // The one place that decides what the dates leave out: open items without points in work measured in points.
 // Work measured in items leaves nothing out.
-export const measured = (unit: BurndownUnit, open: OpenWork): Queue =>
+export const measured = (unit: BurndownUnit, open: Pick<OpenWork, 'points' | 'items' | 'unestimated'>): Queue =>
   unit === 'points' ? { unit, left: open.points, leftOut: open.unestimated } : { unit, left: open.items, leftOut: 0 };
 
-// Simulation and Rollup share this measure for work using one pace: use items if borrowed work lacks points or all own open work does.
-// Points would leave that work out, and points and items cannot be added.
+// Simulation and Rollup share this measure for the work using one pace. A borrowed item without points counts as an
+// average finished item of the lending team, so its own estimates stay in use. All is in items when no open work has
+// points, or when there is no such average: points would leave that work out.
 export function queueOf(own: BurndownUnit, open: OpenWork): Queue {
-  const hidden = open.borrowed > 0 || (open.points === 0 && open.items > 0);
-  return measured(own === 'points' && !hidden ? 'points' : 'count', open);
+  const { points, items, unestimated, borrowed, perItem } = open;
+  const hidden = (points === 0 && items > 0) || (borrowed > 0 && perItem === null);
+  if (own === 'count' || hidden) return measured('count', open);
+  return measured('points', { items, points: points + borrowed * (perItem ?? 0), unestimated: unestimated - borrowed });
+}
+
+// The points a borrowed item without an estimate counts for: none when the lending team counts items.
+export function perItemOf(units: PaceUnits | undefined, team: string): number | null {
+  const lender = units?.teams.find((t) => teamKey(t.team) === teamKey(team));
+  return lender?.unit === 'points' ? lender.perItem : null;
 }
 
 const itemCount = (n: number): string => `${n} ${n === 1 ? 'item' : 'items'}`;
 
 export const leftOutText = (n: number): string =>
   `The forecast dates leave out ${itemCount(n)} without points. Estimate ${n === 1 ? 'it' : 'them'}, or choose Count for the team.`;
+export const assumedText = (items: number, each: number, lender: string): string =>
+  `${itemCount(items)} without points ${items === 1 ? 'counts' : 'count'} as ${pointsAmount(each)}${items === 1 ? '' : ' each'}, the average of ${lender}'s finished items`;
 export const leftOutShort = (n: number): string => `estimate leaves out ${itemCount(n)} without points`;
 
 export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string, chosen: TeamUnits = {}): PaceUnits {
@@ -174,7 +195,7 @@ export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string, ch
   if (level === null) {
     const why: UnitWhy = { kind: profile.fields.points === null ? 'no-field' : 'no-points' };
     return {
-      teams: [{ team: snapshotTeam(snapshot) ?? '', unit: 'count', auto: 'count', why }],
+      teams: [{ team: snapshotTeam(snapshot) ?? '', unit: 'count', auto: 'count', why, perItem: null }],
       unit: 'count',
       mixed: false,
       level,
@@ -182,9 +203,11 @@ export function paceUnits(snapshot: Snapshot, profile: Profile, asOf: string, ch
   }
   const cards = levelItems(profile, snapshot.items, level);
   const unitFor = (team: string, columns: readonly MapColumn[], own: readonly WorkItem[]): TeamUnit => {
-    const { unit: auto, why } = decide(columns, own, asOf);
+    const { unit: auto, why, perItem } = decide(columns, own, asOf);
     const byHand = Object.entries(chosen).find(([t]) => teamKey(t) === teamKey(team))?.[1];
-    return byHand ? { team, unit: byHand, auto, why: { kind: 'chosen' } } : { team, unit: auto, auto, why };
+    return byHand
+      ? { team, unit: byHand, auto, why: { kind: 'chosen' }, perItem }
+      : { team, unit: auto, auto, why, perItem };
   };
   if (!ft) {
     const only = unitFor(snapshotTeam(snapshot) ?? '', mapColumns(snapshot.iterations), cards);

@@ -109,7 +109,7 @@ it('follows a unit chosen for the team, whatever its cards say, until it is auto
   const s = team([4, 1], [4, 2], [4, 1]);
   const chosen = withTeamUnit({}, 'alpha ', 'points');
   const units = paceUnits(s, profile, after(3), chosen);
-  expect(units.teams).toEqual([{ team: 'Alpha', unit: 'points', auto: 'count', why: { kind: 'chosen' } }]);
+  expect(units.teams).toEqual([{ team: 'Alpha', unit: 'points', auto: 'count', why: { kind: 'chosen' }, perItem: 1 }]);
   expect(units.unit).toBe('points');
   expect(withTeamUnit(chosen, 'Alpha', null)).toEqual({});
 });

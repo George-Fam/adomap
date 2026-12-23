@@ -7,8 +7,10 @@ import { countedInput, levelItems } from '../../domain/pace/points';
 import { futureSprints } from '../../domain/pace/monteCarlo';
 import type { ForecastTeams } from '../../domain/pace/teamPace';
 import {
+  assumedText,
   leftOutShort,
   leftOutText,
+  perItemOf,
   queueOf,
   unitOfTeam,
   unitWhy,
@@ -251,7 +253,11 @@ const amountOf = (w: WorkItem, unit: BurndownUnit): number => (unit === 'points'
 const hasPoints = (w: WorkItem): boolean => (w.points ?? 0) > 0;
 const notRemoved = (items: readonly WorkItem[]): WorkItem[] => items.filter((w) => w.state_category !== 'removed');
 
-function openWork(items: readonly WorkItem[], lent: (w: WorkItem) => boolean = () => false): OpenWork {
+function openWork(
+  items: readonly WorkItem[],
+  lent: (w: WorkItem) => boolean = () => false,
+  perItem: number | null = null,
+): OpenWork {
   const open = items.filter((w) => !isDone(w));
   const bare = open.filter((w) => !hasPoints(w));
   return {
@@ -259,6 +265,7 @@ function openWork(items: readonly WorkItem[], lent: (w: WorkItem) => boolean = (
     items: open.length,
     unestimated: bare.length,
     borrowed: bare.filter(lent).length,
+    perItem,
   };
 }
 
@@ -312,6 +319,8 @@ export interface Borrower {
   remaining: number;
   unit: 'pts' | 'items';
   why: string;
+  // How many of its items have no points and count as `perItem` each.
+  assumed: number;
 }
 
 export interface TeamsForecast {
@@ -324,6 +333,7 @@ export interface TeamsForecast {
   // Teams without a pace of their own here, and the team whose pace they use.
   moved: Borrower[];
   lender: string;
+  perItem: number | null;
   fallback: string;
 }
 
@@ -358,6 +368,7 @@ export function teamsForecast(
   });
   const estimateWith = (lender: string, borrowers: typeof here): TeamsForecast | 'no pace' | null => {
     const moving = new Set(borrowers.map((t) => t.team));
+    const perItem = units ? perItemOf(units, lender) : null;
     const parts: TeamPart[] = [];
     let leftOut = 0;
     let lent: BurndownUnit = ownUnit(lender);
@@ -366,7 +377,7 @@ export function teamsForecast(
       const lends = t.team === lender;
       const its = lends ? counted.filter((w) => before(w.id) === lender || moving.has(before(w.id))) : t.own;
       // openWork counts only the items without points as borrowed.
-      const work = openWork(its, (w) => before(w.id) !== t.team);
+      const work = openWork(its, (w) => before(w.id) !== t.team, perItem);
       const queue = queueOf(ownUnit(t.team), work);
       if (lends) lent = queue.unit;
       leftOut += queue.leftOut;
@@ -392,8 +403,11 @@ export function teamsForecast(
     const unit = parts.every((p) => p.unit === 'pts') ? 'pts' : 'items';
     const moved = borrowers.flatMap(({ team, why, own }): Borrower[] => {
       const work = openWork(own);
-      const remaining = lent === 'points' ? work.points : work.items;
-      return remaining > 0 ? [{ team, remaining, unit: lent === 'points' ? 'pts' : 'items', why: why ?? '' }] : [];
+      const assumed = lent === 'points' ? work.unestimated : 0;
+      const remaining = lent === 'points' ? work.points + assumed * (perItem ?? 0) : work.items;
+      return remaining > 0
+        ? [{ team, remaining, unit: lent === 'points' ? 'pts' : 'items', why: why ?? '', assumed }]
+        : [];
     });
     return {
       unit,
@@ -404,6 +418,7 @@ export function teamsForecast(
       parts,
       moved,
       lender,
+      perItem,
       fallback: teams.fallback,
     };
   };
@@ -440,7 +455,7 @@ function unitReason(units: PaceUnits, unit: 'pts' | 'items', parts: readonly Tea
     ...counting.map((t) => `${t.team}: ${whyText(t)}`),
     ...(changed || counting.length === 0
       ? [
-          "Estimated in items: either none of this group's open work has points, or it includes work from another team without points.",
+          "Estimated in items: none of this group's open work has points, or there are no finished items with points to go by for the work of another team.",
         ]
       : []),
   ].join('. ');
@@ -468,7 +483,11 @@ export const leftOutPart = (n: number): string => (n > 0 ? `; ${leftOutShort(n)}
 export function teamsForecastText(f: TeamsForecast, asOf: string): string {
   const by = day(lastDay(f.end), time(asOf) ?? f.end);
   const sprints = (k: number): string => plural(k, 'sprint');
-  const moved = f.moved.map((m) => `; ${m.team} uses ${f.lender}'s pace: ${m.why}`).join('') + leftOutPart(f.leftOut);
+  const assumed = f.moved.reduce((n, m) => n + m.assumed, 0);
+  const moved =
+    f.moved.map((m) => `; ${m.team} uses ${f.lender}'s pace: ${m.why}`).join('') +
+    (assumed > 0 && f.perItem !== null ? `; ${assumedText(assumed, f.perItem, f.lender)}` : '') +
+    leftOutPart(f.leftOut);
   const one = f.parts.length === 1 ? f.parts[0] : undefined;
   if (one) {
     return (

@@ -131,6 +131,9 @@ function teamsForecastOut(f: TeamsForecast): object {
       pace_of: f.lender,
       remaining: round1(m.remaining),
       why: `${borrowText(m, f.lender)}.`,
+      ...(m.assumed > 0 && f.perItem !== null
+        ? { items_without_points: m.assumed, points_counted_for_each: round1(f.perItem) }
+        : {}),
     })),
     default_team: f.fallback,
   };

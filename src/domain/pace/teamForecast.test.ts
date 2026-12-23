@@ -65,16 +65,20 @@ describe('a whole project', () => {
     expect([d.unit, forecastNow(d).left, d.teams?.[0]?.unit]).toEqual(['points', 45, 'points']);
   });
 
-  it('keeps open work without points in the dates: the joined work is measured in items', () => {
+  it('counts a borrowed item without points as an average finished item of the lending team, and says so', () => {
     const d = draw(borrowing(done('P\\B3', 2, 0), open(20, null), open(1, 3)), after(3));
-    expect([d.unit, forecastNow(d).left, d.sim?.done50]).toEqual(['points', 3, 6]);
-    expect(d.teams?.map((t) => [t.team, t.unit, t.left])).toEqual([['Alpha', 'count', 21]]);
-    expect(d.leftOut).toBe(0);
+    expect([d.unit, forecastNow(d).left, d.leftOut]).toEqual(['points', 63, 0]);
+    expect(d.teams?.map((t) => [t.team, t.unit, t.left])).toEqual([['Alpha', 'points', 63]]);
+    expect(d.notes.join(' ')).toMatch(/20 items without points count as 3 pts each/);
+    // Its own estimates stay in use, and its own items without points are still left out by name.
+    const own = draw(
+      borrowing(done('P\\B3', 2, 2), [...open(3, 5), ...open(1, null)], [...alphaOpen, ...open(2, null)]),
+      after(3),
+    );
+    expect([own.unit, forecastNow(own).left, own.leftOut]).toEqual(['points', 48, 2]);
+    expect(own.notes.at(-1)).toMatch(/2 items/);
     const none = draw(borrowing(done('P\\B3', 2, 2), open(3, 5), alphaOpen), after(3));
     expect(none.notes).toHaveLength(1);
-    const own = draw(borrowing(done('P\\B3', 2, 2), open(3, 5), [...alphaOpen, ...open(2, null)]), after(3));
-    expect([own.unit, own.leftOut]).toEqual(['points', 2]);
-    expect(own.notes.at(-1)).toMatch(/2 items/);
   });
 
   it('stays in points while the project has open points, and is in count when it has only items without', () => {

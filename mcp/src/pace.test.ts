@@ -446,7 +446,7 @@ it('takes the unit the app and the widget take: counted for a team without point
 });
 
 describe('get_forecast for teams with different units', () => {
-  const forecastOf = async (blueOpen: number | null, units = {}) => {
+  const forecastOf = async (blueOpen: number | null, units = {}, openPoints = true) => {
     const iterations = doc.snapshot.iterations;
     const blue = [
       workItem(301, { points: 3, iteration: path(4), state: 'Closed', state_category: 'completed' }),
@@ -468,17 +468,23 @@ describe('get_forecast for teams with different units', () => {
     const now = async (req: HistoryRequest): Promise<HistoryResult> => {
       const h = await history(req);
       const more = blue.map((it) => ({ ...it, blocked_flag: false }));
-      return { ...h, snapshots: h.snapshots.map((s) => ({ ...s, items: [...s.items, ...more] })) };
+      const strip = (it: HistoryItem): HistoryItem =>
+        openPoints || it.state_category === 'completed' ? it : { ...it, points: null };
+      return { ...h, snapshots: h.snapshots.map((s) => ({ ...s, items: [...s.items, ...more].map(strip) })) };
     };
     const tool = must(TOOLS.find((t) => t.name === 'get_forecast'));
     return (await runTool(tool, d, {}, { history: now })) as Record<string, unknown>;
   };
 
   it('gives each team the unit its forecast used, with the reason only when that is its own unit', async () => {
-    const teams = async (blueOpen: number | null) =>
-      ((await forecastOf(blueOpen)).teams as Array<Record<string, unknown>>).filter((t) => t.team === 'Red');
-    expect(await teams(2)).toEqual([expect.objectContaining({ unit: 'points', unit_reason: expect.any(String) })]);
-    const [red] = await teams(null);
+    const teams = async (blueOpen: number | null, openPoints = true) =>
+      ((await forecastOf(blueOpen, {}, openPoints)).teams as Array<Record<string, unknown>>).filter(
+        (t) => t.team === 'Red',
+      );
+    for (const blue of [2, null])
+      expect(await teams(blue)).toEqual([expect.objectContaining({ unit: 'points', unit_reason: expect.any(String) })]);
+    expect((await forecastOf(null)).notes).toContainEqual(expect.stringMatching(/1 item without points counts as/));
+    const [red] = await teams(null, false);
     expect(red).toMatchObject({ team: 'Red', unit: 'items' });
     expect(red).not.toHaveProperty('unit_reason');
   });
