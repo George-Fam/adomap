@@ -3,7 +3,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapColumn } from '../../domain/mapModel';
 import { childrenIndex } from '../../domain/workspace';
-import { columnTimings, computeCard, isUndated, plannedIn, targetPlace } from './model';
+import { columnTimings, computeCard, isUndated, plannedIn, targetPlacer } from './model';
 
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');
@@ -38,7 +38,7 @@ describe('roadmap model', () => {
       item(3, { parent: 1, iteration: 'P\\S2', state: 'Blocked', points: 1 }),
       item(4, { parent: 1, item_type: 'Dep' }),
     ];
-    const r = computeCard(card, childrenIndex(items), cols, profile, '2026-01-10T00:00:00Z');
+    const r = computeCard(card, childrenIndex(items), cols, profile);
     expect(r.span).toEqual({ first: 0, last: 1 });
     expect(r.openUnplanned).toBe(1);
     expect(r.blocked).toBe(1);
@@ -65,32 +65,32 @@ describe('roadmap model', () => {
     expect(plan('P\\U1').dated).toBeNull();
     expect(plan('P').paths.size).toBe(0);
   });
-  it('places the target by dates and clamps outside the sprints', () => {
-    expect(targetPlace('2026-01-20T00:00:00Z', cols)?.column).toBe(1);
-    expect(targetPlace('2027-01-01T00:00:00Z', cols)).toEqual({ column: 1, frac: 1 });
-    expect(targetPlace('2025-06-01T00:00:00Z', cols)).toEqual({ column: 0, frac: 0 });
-    const card = item(1, { target: '2027-01-01T00:00:00Z' });
-    const r = computeCard(card, childrenIndex([card]), cols, profile, '2026-01-10T00:00:00Z');
-    expect(r.target).toEqual({ column: 1, frac: 1, late: false });
+  it('places the target by dates, and never at the end of the last sprint when it is later', () => {
+    expect(targetPlacer(cols)('2026-01-20T00:00:00Z')?.column).toBe(1);
+    expect(targetPlacer(cols)('2027-01-01T00:00:00Z')).toEqual({ column: 1, frac: 1, after: true });
+    const later = [...cols.slice(0, 2), { ...(cols[2] as MapColumn), path: 'P\\Later' }, cols[2] as MapColumn];
+    expect(targetPlacer(later)('2027-01-01T00:00:00Z')).toEqual({ column: 2, frac: 0, after: true });
+    expect(targetPlacer(cols)('2025-06-01T00:00:00Z')).toEqual({ column: 0, frac: 0, after: false });
+    expect(targetPlacer(cols)('2026-01-28T00:00:00Z', 'dayEnd')).toMatchObject({ column: 1, after: false });
     const gap: MapColumn[] = [
       { path: 'P\\S1', name: 'S1', start: '2026-01-01T00:00:00Z', finish: '2026-01-10T00:00:00Z' },
       { path: 'P\\S2', name: 'S2', start: '2026-02-01T00:00:00Z', finish: '2026-02-10T00:00:00Z' },
     ];
-    expect(targetPlace('2026-01-15T00:00:00Z', gap)).toEqual({ column: 0, frac: 1 });
-    expect(targetPlace('2026-01-28T00:00:00Z', gap)).toEqual({ column: 1, frac: 0 });
+    expect(targetPlacer(gap)('2026-01-15T00:00:00Z')).toEqual({ column: 0, frac: 1, after: false });
+    expect(targetPlacer(gap)('2026-01-28T00:00:00Z')).toEqual({ column: 1, frac: 0, after: false });
   });
   it('keeps the first column in order when columns overlap, and snaps to the latest end in a gap', () => {
     const overlap: MapColumn[] = [
       { path: 'P\\S2', name: 'S2', start: '2026-01-15T00:00:00Z', finish: '2026-01-28T00:00:00Z' },
       { path: 'P\\R1', name: 'R1', start: '2026-01-01T00:00:00Z', finish: '2026-03-31T00:00:00Z' },
     ];
-    expect(targetPlace('2026-01-20T00:00:00Z', overlap)?.column).toBe(0);
+    expect(targetPlacer(overlap)('2026-01-20T00:00:00Z')?.column).toBe(0);
     const nested: MapColumn[] = [
       { path: 'P\\A', name: 'A', start: '2026-01-01T00:00:00Z', finish: '2026-01-19T00:00:00Z' },
       { path: 'P\\B', name: 'B', start: '2026-01-03T00:00:00Z', finish: '2026-01-05T00:00:00Z' },
       { path: 'P\\C', name: 'C', start: '2026-01-25T00:00:00Z', finish: '2026-02-05T00:00:00Z' },
     ];
-    expect(targetPlace('2026-01-21T00:00:00Z', nested)).toEqual({ column: 0, frac: 1 });
+    expect(targetPlacer(nested)('2026-01-21T00:00:00Z')).toEqual({ column: 0, frac: 1, after: false });
   });
   it('classifies columns', () => {
     expect(columnTimings(cols, '2026-01-20T00:00:00Z')).toEqual(['past', 'current', 'future']);

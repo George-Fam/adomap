@@ -2,6 +2,7 @@ import { plural } from '../shared/format';
 import { factLines, sentence, type CardFacts, type Fact, type FactList, type FactRow } from '../shared/cardFacts';
 import type { Conflict, ConflictKind } from '../../domain/roadmapConflicts';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import type { TargetText } from '../shared/dueText';
 import type { Lane, LaneCard, LaneLink } from './lanes';
 import type { RoadmapCard } from './model';
 
@@ -39,11 +40,15 @@ function unplannedFact(d: RoadmapCard): Fact | null {
   return d.openUnplanned > 0 ? { text: `${plural(d.openUnplanned, 'open item')} without an iteration` } : null;
 }
 
+const targetFact = (t: TargetText | null): Fact | null =>
+  t && { text: `Target: ${t.text}. ${t.source}`, ...(t.late ? { tone: 'behind' as const } : {}) };
+
 export function boardFacts(
   item: WorkItem,
   d: RoadmapCard,
   conflicts: readonly Conflict[],
   titleOf: (id: number) => string,
+  target: TargetText | null = null,
 ): CardFacts {
   const row = (lead: string, id: number, kind: ConflictKind): FactRow => ({
     lead,
@@ -55,7 +60,7 @@ export function boardFacts(
   return {
     item,
     pct: d.pct,
-    lines: factLines([[...workFacts(d), unplannedFact(d)]]),
+    lines: factLines([[targetFact(target)], [...workFacts(d), unplannedFact(d)]]),
     conflicts:
       conflicts.length === 0
         ? undefined
@@ -70,13 +75,19 @@ export function boardFacts(
   };
 }
 
-export function laneFacts(c: LaneCard, waits: readonly LaneLink[], holds: readonly LaneLink[]): CardFacts {
+export function laneFacts(
+  c: LaneCard,
+  waits: readonly LaneLink[],
+  holds: readonly LaneLink[],
+  target: TargetText | null = null,
+): CardFacts {
   const clashes = [...waits, ...holds].filter((l) => l.conflict !== null);
   return {
     item: c.card,
     pct: c.d.pct,
     lines: factLines([
       [{ text: c.lane.other ? NOT_IN_TEAM : c.lane.team }, ...workFacts(c.d)],
+      [targetFact(target)],
       sentence([
         waits.length > 0 && { text: `waits on ${waits.length}` },
         holds.length > 0 && { text: `holds up ${holds.length}` },
