@@ -506,7 +506,7 @@ export const getForecast = defineTool({
     if ('note' in d) return { ...(scope ? { item: scope.id } : {}), note: d.note, summary: d.note };
     const { sim } = d;
     return {
-      ...(scope ? { item: scope.id, item_label: scope.label, item_state: scope.state, notes: d.notes } : {}),
+      ...(scope ? { item: scope.id, item_label: scope.label, item_state: scope.state } : {}),
       unit: 'points',
       remaining: d.points.map((p) => ({
         at: p.b.label,
@@ -548,9 +548,9 @@ export const getForecast = defineTool({
               done_50: forecastOutcome(t.future, t.sim?.done50 ?? null),
               done_85: forecastOutcome(t.future, t.sim?.done85 ?? null),
             })),
-            notes: d.notes,
           }
         : {}),
+      ...(d.teams || d.notes.length > 0 ? { notes: d.notes } : {}),
       warnings: d.warnings,
       summary: forecastSentence(d),
     };

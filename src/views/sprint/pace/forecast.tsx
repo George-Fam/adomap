@@ -124,7 +124,7 @@ function Drawing({ ctx, d }: { ctx: PaceContext; d: Drawn }) {
         width={ctx.headless?.width}
         exportProject={ctx.view.projectName}
         summary={
-          `Remaining points of ${d.item ? d.item.label : d.filtered ? 'the backlog with the current filters' : 'the whole backlog'} at the start of each of the last ${points.length - 1} sprints${sprintsOf} and now` +
+          `Remaining points of ${d.item ? d.item.label : d.filtered ? 'the backlog with the current filters' : 'the whole backlog'} ${points.length > 1 ? `at the start of each of the last ${points.length - 1} sprints${sprintsOf} and now` : 'now'}` +
           (sim ? `, then the forecast: ${sentence}` : `. ${sentence}`)
         }
         height={260}
@@ -136,7 +136,8 @@ function Drawing({ ctx, d }: { ctx: PaceContext; d: Drawn }) {
                 ? `Remaining, ${d.item.label}`
                 : d.filtered
                   ? 'Remaining, with the current filters'
-                  : 'Remaining, whole backlog') + (d.sprintsOf ? `, at ${d.sprintsOf}'s sprint starts` : ''),
+                  : 'Remaining, whole backlog') +
+              (d.sprintsOf && points.length > 1 ? `, at ${d.sprintsOf}'s sprint starts` : ''),
             color: REMAINING,
           },
           ...(sim
@@ -198,8 +199,9 @@ function ForecastMarks({ ctx, d, plot }: { ctx: PaceContext; d: Drawn; plot: Plo
     };
   };
 
-  const start = points[0]?.b.at ?? now;
   const end = Math.max(now + 1, endOf(horizon));
+  // With no past point, leave room left of now so its label does not cover the axis.
+  const start = points.length > 1 ? (points[0]?.b.at ?? now) : now - (end - now) * Math.max(0.08, 44 / width);
   const x = timeScale(new Date(start), new Date(end), width);
   const top = Math.max(1, ...points.map((p) => p.remaining), ...(sim?.bands.map((b) => b.high) ?? []));
   const y = linearScale(top, height);
