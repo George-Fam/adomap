@@ -8,6 +8,7 @@ import type { Profile } from './generated/Profile';
 import type { ProjectInfo } from './generated/ProjectInfo';
 import type { ProjectOverlay } from './generated/ProjectOverlay';
 import type { TeamInfo } from './generated/TeamInfo';
+import type { ReadMark } from './generated/ReadMark';
 import type { Refreshed } from './generated/Refreshed';
 import type { SettingsForm } from './generated/SettingsForm';
 
@@ -41,4 +42,16 @@ export const tauriClient: Client = {
   revealTrace: () => call<null>('reveal_trace'),
   saveTextFile: (name: string, mime: string, text: string) =>
     call<string | null>('save_text_file', { name, mime, text }),
+  marks: {
+    load: (projectId, team) =>
+      call<ReadMark | null>('read_mark', { projectId, team }).then(
+        (mark) => ({ canKeep: true, mark }),
+        () => ({ canKeep: false }),
+      ),
+    save: (projectId, team, mark, fetchedAt) =>
+      call<null>('save_mark', { projectId, team, fetchedAt, mark }).then(
+        () => true,
+        () => false,
+      ),
+  },
 };
