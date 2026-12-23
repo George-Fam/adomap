@@ -4,90 +4,109 @@
   flex: 1;
   min-height: 0;
 }
-.att-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.4rem 0.9rem;
+.att .att-filters {
+  padding: 0.3rem 0.75rem;
   border-bottom: 1px solid var(--line);
 }
-.att-chips {
+.att-filters .att-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.3rem;
-  flex: 1;
+  gap: 0.15rem 0.25rem;
 }
-.att-thr-label {
-  color: var(--muted);
-  margin-right: 0.25rem;
-}
-.att-body {
-  container-type: inline-size;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0.3rem 0.9rem 0.6rem;
-}
-.att-group {
-  margin: 0.3rem 0;
-}
-.att-title {
-  font-weight: 600;
-}
-.att-group-head .att-count {
-  margin-left: 0.5rem;
-}
-.att-body .att-panel {
-  margin: 0;
-}
-.att-body .att-row {
-  display: grid;
-  grid-template-columns: 4.5rem minmax(0, 1fr) 8rem 8rem 14rem;
-  gap: 0.6rem;
-  align-items: center;
-  padding: 0.3rem 0.5rem;
-  border-bottom: 1px solid var(--line);
-  cursor: pointer;
-}
-@container (max-width: 44rem) {
-  .att-body .att-row {
-    grid-template-columns: 4rem minmax(0, 1fr) minmax(0, 12rem);
-  }
-  .att-body .att-row > .att-type,
-  .att-body .att-row > .att-state {
-    display: none;
-  }
-}
-.att-body .att-row:hover {
-  background: var(--bg-alt);
-}
-.att-body .att-row:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.att-body .att-row.selected {
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-.att-body .att-row > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.att-chips .att-chip {
+  min-width: 0;
   white-space: nowrap;
 }
-.att-id,
+.att-order {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  min-height: 2rem;
+  padding: 0 0.75rem;
+  color: var(--muted);
+}
+.att-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 0.75rem 0.75rem;
+}
+/* The first four columns keep their place in every filter: the shares of the others always add up to 9. */
+.att-body .att-grid {
+  min-width: 44rem;
+}
+.att-grid .att-row,
+.att-grid .att-headrow {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 5fr) 8.5rem 7rem var(--att-own);
+  column-gap: 0.5rem;
+  align-items: center;
+}
+.att-grid .att-row {
+  min-height: 2.75rem;
+  padding-block: 0.25rem;
+  cursor: pointer;
+}
+.att-grid .att-headrow {
+  align-items: end;
+}
+.att-grid .att-hcell,
+.att-grid .att-cell {
+  min-width: 0;
+  padding-inline: 0.25rem;
+}
+.att-grid .att-hcell {
+  font-weight: 600;
+}
+.att-grid .att-cell {
+  overflow-wrap: anywhere;
+}
+.att-type,
+.att-sub,
+.att-muted {
+  color: var(--muted);
+}
+.att-type,
+.att-sub {
+  font-size: var(--fontSizeBase200);
+}
 .att-type {
-  color: var(--muted);
-}
-.att-detail {
-  color: var(--behind);
-}
-.att-none,
-.att-foot {
   display: block;
-  color: var(--muted);
-  padding: 0.3rem 0.5rem;
-  margin: 0;
 }
-.att-foot {
-  padding: 0.3rem 0.9rem;
+.att-sub > .fui-Link {
+  margin-right: 0.25rem;
+  font-size: inherit;
+}
+.att-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.att-reason {
+  padding: 0.05rem 0.4rem;
+  border-radius: var(--radius-sm);
+  background: var(--track);
+  font-size: var(--fontSizeBase200);
+}
+.att-reason.is-late {
+  color: var(--behind);
+  font-weight: 600;
+}
+.att-body .att-more {
+  margin: 0.5rem 0;
+}
+.att-body .att-note,
+.att .att-foot {
+  display: block;
+  margin: 0;
+  padding: 0.4rem 0.25rem;
+  color: var(--muted);
+}
+.att .att-foot {
+  padding-inline: 0.75rem;
+}
+.att-chips .att-chip[aria-checked='true'] {
+  color: var(--accent);
+  font-weight: 600;
 }

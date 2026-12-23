@@ -21,7 +21,7 @@ import { DEFAULT_STALE_DAYS } from '../attention/model';
 import { overviewSignals, type Signal, type Worst } from './model';
 
 export interface OverviewOptions {
-  open(view: ViewMode, anchor?: string): void;
+  open(view: ViewMode, filter?: string): void;
   workingOnly: boolean;
 }
 
@@ -36,7 +36,7 @@ interface CardSpec {
   key: string;
   title: string;
   view: ViewMode;
-  anchor?: string;
+  filter?: string;
 }
 
 const worstText = (w: Worst): string => `Worst: #${w.item.id} ${w.item.title}, ${w.detail}`;
@@ -62,7 +62,7 @@ function Card(props: {
 }) {
   const { spec, empty } = props;
   const label = VIEW_LABEL[spec.view] ?? spec.view;
-  const go = (): void => props.open(spec.view, spec.anchor);
+  const go = (): void => props.open(spec.view, spec.filter);
   return (
     <FluentCard
       className={`ov-card${empty ? ' is-empty' : ''}`}
@@ -212,7 +212,7 @@ export function OverviewView({ ctx, actions, open: openView, workingOnly }: Over
           open={open}
         />
         <CountCard
-          spec={{ key: 'late', title: 'Late', view: 'attention', anchor: 'att-late' }}
+          spec={{ key: 'late', title: 'Late', view: 'attention', filter: 'late' }}
           sig={late}
           what="open items past their target date, or in an ended sprint with no target date"
           none="Nothing late among open items with a date."
@@ -224,7 +224,7 @@ export function OverviewView({ ctx, actions, open: openView, workingOnly }: Over
           open={open}
         />
         <CountCard
-          spec={{ key: 'stale', title: 'Stale', view: 'attention', anchor: 'att-stale' }}
+          spec={{ key: 'stale', title: 'Stale', view: 'attention', filter: 'stale' }}
           sig={stale}
           what={`in progress without a change for ${plural(DEFAULT_STALE_DAYS, 'day')} or more`}
           none={`Nothing in progress has gone ${plural(DEFAULT_STALE_DAYS, 'day')} without a change.`}

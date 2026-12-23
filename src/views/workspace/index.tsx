@@ -148,7 +148,8 @@ export function Workspace({
   useEffect(() => {
     if (ready) void loadWhenIdle(ALL_PARTS);
   }, [ready]);
-  const opened = useRef<{ focus: boolean; anchor?: string } | null>(null);
+  const focusOnOpen = useRef(false);
+  const [filter, setFilter] = useState<string>();
   const tabs = useRef<TabsHandle>(null);
   const tabIds = useTabIds();
   const rowsId = useId();
@@ -168,6 +169,7 @@ export function Workspace({
       setLevelsState(next.first.levels);
       setFilters(next.first.filters);
       setCollapsedState(new Set(next.first.collapsed));
+      setFilter(undefined);
       setSelected(null);
     } else {
       setSession({ ...session, id, input, projects });
@@ -220,7 +222,9 @@ export function Workspace({
     });
     const fullCtx = hasLanes(all, wholeProject) ? withLanes(contextOf(all, ctx.asOf)) : ctx;
     return {
-      ctx,
+      // With team lanes, an item from another loaded team can wait on one of this team's items,
+      // so links come from all loaded teams while the list keeps the main team.
+      ctx: fullCtx === ctx ? ctx : { ...ctx, openItemLinks: fullCtx.openItemLinks },
       fullCtx,
       prios: profile.fields.priority ? priorities(cards) : [],
       totals: totalsOf(cards, ctx.model, ctx.byId.values(), profile),
@@ -255,19 +259,20 @@ export function Workspace({
 
   function setView(v: ViewMode): void {
     if (v === view) return;
-    opened.current = null;
+    focusOnOpen.current = false;
+    setFilter(undefined);
     setViewState(v);
     remember({ view: v });
   }
 
-  function openView(v: ViewMode, anchor?: string): void {
+  function openView(v: ViewMode, open?: string): void {
     if (v === view) {
       tabs.current?.focus?.();
-      if (anchor) document.getElementById(anchor)?.scrollIntoView({ block: 'start' });
       return;
     }
     setView(v);
-    opened.current = { focus: true, anchor };
+    setFilter(open);
+    focusOnOpen.current = true;
   }
 
   const setCollapsed = useCallback(
@@ -336,15 +341,9 @@ export function Workspace({
   const mapState = useMemo(() => ({ collapsed }), [collapsed]);
   const selBox = useMemo(() => ({ id: sel, round: selRound }), [sel, selRound]);
   useLayoutEffect(() => {
-    const o = opened.current;
-    if (!o) return;
-    if (o.focus) tabs.current?.focus?.();
-    o.focus = false;
-    // Wait until the view renders so the anchor element exists in the DOM.
-    if (!ready) return;
-    opened.current = null;
-    if (o.anchor) document.getElementById(o.anchor)?.scrollIntoView({ block: 'start' });
-  }, [view, ready]);
+    if (focusOnOpen.current) tabs.current?.focus?.();
+    focusOnOpen.current = false;
+  }, [view]);
 
   // A popover, menu or list that took the Escape (and so prevented it) keeps the selection.
   const deselect = sel !== null;
@@ -623,6 +622,7 @@ export function Workspace({
               props: { ctx: built.ctx, actions, visible, selected: selBox },
               full: { ctx: built.fullCtx, actions, visible, selected: selBox },
               map: mapState,
+              filter,
               openView,
               recall,
             })}

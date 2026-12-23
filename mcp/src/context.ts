@@ -1,7 +1,7 @@
 // Keep in sync with rebuild() in src/views/workspace/index.ts.
 import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { snapshotSprints } from '../../src/domain/due';
-import { anyItem, splitItems } from '../../src/domain/linkItems';
+import { anyItem, openItemLinks, splitItems, type ItemLinks } from '../../src/domain/linkItems';
 import { buildMap, type MapColumn, type MapModel, type MapOptions } from '../../src/domain/mapModel';
 import {
   asOfDate,
@@ -22,6 +22,7 @@ export interface Context {
   byId: Map<number, WorkItem>;
   linkItems: Map<number, WorkItem>;
   links: Links;
+  openItemLinks: ItemLinks;
   waits: Map<number, Wait[]>;
   rows: CardRow[];
   cardIds: Set<number>;
@@ -45,6 +46,7 @@ export function buildContext(doc: SnapshotDoc, options: MapOptions = {}): Contex
     byId,
     linkItems,
     links: l,
+    openItemLinks: openItemLinks(snapshot.dependencies, { byId, linkItems }),
     waits: waitsOn(model),
     rows,
     cardIds: new Set(cards.map((c) => c.id)),
