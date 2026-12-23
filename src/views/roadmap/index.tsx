@@ -13,25 +13,11 @@ import {
 } from '@fluentui/react-components';
 import { FlowRegular, ScaleFitRegular, WarningRegular, ZoomInRegular, ZoomOutRegular } from '@fluentui/react-icons';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import type { WorkItem } from '../../api/generated/WorkItem';
-import { byDate, columnPlacer, withSpanColumns } from '../../domain/cardSpan';
-import type { MapColumn, MapModel } from '../../domain/mapModel';
-import { findConflicts, type Conflict } from '../../domain/roadmapConflicts';
-import { defaultTeamAxis, type TeamAxis } from '../../domain/teamAxis';
-import { childrenIndex, isDone, openEdges, type StatusFilter } from '../../domain/workspace';
+import type { Conflict } from '../../domain/roadmapConflicts';
+import { isDone, openEdges, type StatusFilter } from '../../domain/workspace';
 import type { ContentViewProps, GroupKey, MapViewState, ViewActions, ViewContext } from '../contract';
 import '../../styles/roadmap.css';
-import {
-  boardTime,
-  columnTimings,
-  computeCard,
-  isUndated,
-  plannedIn,
-  targetPlacer,
-  type ColumnTiming,
-  type RoadmapCard,
-  type TargetPlace,
-} from './model';
+import { plan, type Plan, type Row } from './plan';
 import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
 import { SATISFIED_NOTE } from '../shared/graph';
 import { attachDeps, ConflictMark, type Deps } from './deps';
@@ -43,7 +29,6 @@ import { BoardTip, type TipOf } from '../shared/boardTip';
 import { plainFacts, type CardFacts } from '../shared/cardFacts';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch } from '../shared/ui';
-import { targetText, type TargetText } from '../shared/dueText';
 import { BlockedMark, TargetLegend, UndatedNote, UnknownTargets, waveBadges, type WaveBadges } from './marks';
 
 type Props = ContentViewProps & { state: MapViewState; status: StatusFilter };
@@ -74,68 +59,6 @@ const useStyles = makeStyles({
 });
 
 const place = (first: number, last: number): string => `${first + 2} / ${last + 3}`;
-
-interface Row {
-  card: WorkItem;
-  data: RoadmapCard;
-  target: TargetText | null;
-  mark: TargetPlace | null;
-}
-
-interface Plan {
-  model: MapModel;
-  axis: TeamAxis | null;
-  cols: readonly MapColumn[];
-  timings: ColumnTiming[];
-  undated: boolean;
-  cardCount: number;
-  conflicts: Conflict[];
-  grouped: boolean;
-  groups: Array<{ key: string; item: WorkItem | null; rows: Row[] }>;
-}
-
-function plan(ctx: ViewContext): Plan {
-  const { profile, asOf } = ctx;
-  const axis = defaultTeamAxis(ctx.model, ctx.forecastTeams);
-  const kids = childrenIndex(ctx.byId.values());
-  const full = byDate(axis?.model ?? ctx.model);
-  const model = withSpanColumns(full, kids, axis?.placeOn(full.columns));
-  const placeOf = axis?.placeOn(model.columns) ?? columnPlacer(model.columns);
-  const cols = model.columns;
-  const n = cols.length;
-  const cardCount = model.groups.reduce((k, g) => k + g.cells.reduce((m, c) => m + c.length, 0), 0);
-  const dataById = new Map<number, RoadmapCard>();
-  for (const g of model.groups)
-    for (const c of g.cells.flat()) dataById.set(c.id, computeCard(c, kids, cols, profile, placeOf));
-  const timeOf = boardTime(axis, cols);
-  const planned = new Map(
-    model.groups.flatMap((g) => g.cells.flat()).map((c) => [c.id, plannedIn(c, kids, timeOf)] as const),
-  );
-  const conflicts = findConflicts(openEdges(model), planned);
-  const undated = isUndated(cols);
-  const placeTarget = targetPlacer(cols);
-  const rowOf = (card: WorkItem): Row => {
-    const target = targetText(card, ctx.sprints, asOf);
-    const date = target?.day.date;
-    const at = target?.day.sprint == null ? 'dayStart' : 'dayEnd';
-    // The end of the sprint says nothing more about a done card, and on a big board most cards are done.
-    const drawn = date && !undated && (at === 'dayStart' || !isDone(card));
-    const mark = drawn ? placeTarget(date, at) : null;
-    return { card, data: dataById.get(card.id) as RoadmapCard, target, mark };
-  };
-  const groups = model.groups.map((g, gi) => {
-    const rows = g.cells.flat().map(rowOf);
-    rows.sort((a, b) => (a.data.span?.first ?? n) - (b.data.span?.first ?? n));
-    return {
-      key: String(g.item?.id ?? `u${gi}`),
-      item: g.item,
-      rows,
-    };
-  });
-  const grouped = model.groupLevel !== model.cardLevel;
-  const timings = columnTimings(cols, asOf);
-  return { model, axis: axis ?? null, cols, timings, undated, cardCount, conflicts, grouped, groups };
-}
 
 export function RoadmapView(props: Props) {
   const { ctx, actions } = props;
