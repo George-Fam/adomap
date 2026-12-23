@@ -24,11 +24,14 @@ export interface ViewContext {
   projectName?: string;
 }
 
+export type GroupKey = number | null;
+
 export interface ViewActions {
   select(id: number | null): void;
   openItem(id: number): void;
   setCardLevel(level: number): void;
-  toggleGroup(groupId: number | null): void;
+  toggleGroup(key: GroupKey): void;
+  setGroupsOpen(keys: readonly GroupKey[], open: boolean): void;
   loadHistory(request: HistoryRequest): Promise<HistoryResult | AppError>;
   clearFilters?: () => void;
   remember?: (patch: SprintViewState) => void;
@@ -37,7 +40,7 @@ export interface ViewActions {
 export type SprintViewState = Pick<ProjectMemory, 'sprint' | 'pace'>;
 
 export interface MapViewState {
-  collapsed: ReadonlySet<number | null>;
+  collapsed: ReadonlySet<GroupKey>;
 }
 
 export type Visible = (id: number) => boolean;

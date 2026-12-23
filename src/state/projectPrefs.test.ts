@@ -30,6 +30,21 @@ describe('project memory', () => {
     expect(again.takeUpgradeHint()).toBe(false);
   });
 
+  it('keeps the folded groups of each project apart, and starts with none', () => {
+    const s = fakeStorage({ 'adomap.view': { collapsed: [null, 7] } });
+    const m = createProjectMemory(s);
+    expect(m.recall('a').collapsed).toBeUndefined();
+    m.remember('a', { view: 'roadmap', collapsed: [null, 7] });
+    m.remember('b', { collapsed: [7] });
+    m.remember('b', { collapsed: [] });
+    m.remember('a', { filters: { status: 'open' } });
+    const again = createProjectMemory(s);
+    expect(again.recall('a').collapsed).toEqual([null, 7]);
+    expect(again.recall('b').collapsed).toEqual([]);
+    expect(again.recall('c').collapsed).toBeUndefined();
+    expect(readMemory({ collapsed: [1, 'x', null, {}] })).toEqual({ collapsed: [1, null] });
+  });
+
   it('keeps the 0.5 saved view for the first project opened, with a one-time hint', () => {
     const s = fakeStorage({
       'adomap.view': { view: 'roadmap', collapsed: [1] },

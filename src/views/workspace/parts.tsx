@@ -47,7 +47,12 @@ export const VIEW_PARTS: Record<ViewMode, Part<DrawView>> = {
   }),
   roadmap: createPart(async () => {
     const [{ RoadmapView }, { LanesView }] = await Promise.all([import('../roadmap'), import('../roadmap/lanesView')]);
-    return ({ full }) => (full.ctx.lanes ? <LanesView {...full} input={full.ctx.lanes} /> : <RoadmapView {...full} />);
+    return ({ full, map }) =>
+      full.ctx.lanes ? (
+        <LanesView {...full} state={map} input={full.ctx.lanes} />
+      ) : (
+        <RoadmapView {...full} state={map} />
+      );
   }),
   map: createPart(async () => {
     const { MapView } = await import('../map');

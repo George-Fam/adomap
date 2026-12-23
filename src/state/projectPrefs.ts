@@ -28,6 +28,7 @@ export interface ProjectMemory {
   filters?: Partial<ProjectFilters>;
   sprint?: string;
   pace?: Partial<PacePrefs>;
+  collapsed?: Array<number | null>;
 }
 
 export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem'>;
@@ -67,6 +68,9 @@ export function readMemory(v: unknown): ProjectMemory {
   const o = obj(v) ?? {};
   const f = obj(o.filters);
   const p = obj(o.pace);
+  const collapsed = Array.isArray(o.collapsed)
+    ? o.collapsed.filter((x): x is number | null => x === null || typeof x === 'number')
+    : undefined;
   const status: StatusFilter | undefined =
     f?.status === 'all' || f?.status === 'open' || f?.status === 'done' ? f.status : undefined;
   const priority = f?.priority === null || typeof f?.priority === 'number' ? f.priority : undefined;
@@ -89,6 +93,7 @@ export function readMemory(v: unknown): ProjectMemory {
           }),
         )
       : undefined,
+    collapsed,
   });
 }
 

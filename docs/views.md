@@ -8,7 +8,7 @@ Use the header at the top to switch projects (**Projects** or the project switch
 
 Tabs are grouped into **Progress**, **Plan**, **Act**, and **Items**. Above the view, pick **Rows** and **Cards** levels from your profile, search by title or `#id`, and filter by status, **Ready only**, or priority. In narrow windows (such as the extension inside Azure DevOps), the level and filter controls collapse into a **Filters** button with a count of active filters; search stays visible. Click any card or row to open its details panel.
 
-adomap remembers your last view, levels, filters, chosen sprint, and **Pace** panel choices per project in local storage. A new project opens on **Overview**.
+adomap remembers your last view, levels, filters, chosen sprint, folded groups, and **Pace** panel choices per project in local storage. A new project opens on **Overview**.
 
 ## Progress: Overview, Sprint, and Rollup
 
@@ -41,6 +41,7 @@ These views answer: when is work planned, and in what order can it run?
 
 - **Roadmap**: shows when each piece of work is planned, sprint by sprint, plotting each card as a bar across iterations with completion fill, target-date markers, blocked and external-dependency badges, and an unplanned column. Cards are grouped under **Rows** items, including in team lanes; each group header stays in view while scrolling, and selecting it opens the item.
   - **Dependency lines**: hover, focus, or select a card to draw its dependency chain, or click **All arrows** to draw every line. Planning conflicts are flagged on bars and lines (**No sprint yet**, **Same sprint**, **Too early**), with a count button (**N planning conflicts**) in the toolbar that steps through them.
+  - **Folding groups**: click the arrow in a group header to fold or open that group. Use **Collapse all** and **Expand all** in the toolbar to fold or open all groups. In team lanes, folding a group folds it in every lane where it appears. Folded groups are remembered per project on this computer and shared with **Map**. Selecting a card from another view, or stepping to a planning conflict, opens its group. Arrows to cards in a folded group are not drawn. Folding a group does not change the toolbar's **N of M** count, or the header's card count and percentage.
 - **Map**: shows what is planned in which sprint and what depends on what, laying out groups as rows and iterations as columns with dependency arrows and wave badges. Use **Expanded rows** in the toolbar to choose which groups are expanded.
   - A card with its own sprint sits in that sprint; one without a sprint of its own sits in the first sprint of its planned items (matching where its **Roadmap** bar starts), marked **From items** (hover to see the first and last sprint). Only a card with nothing planned stays in **Unplanned**, and removed items are ignored.
   - In **Whole project** scope (without extra team lanes on **Roadmap**), **Roadmap** and **Map** use the default team's sprints as columns (labelled with that team's name) and place other teams' cards by their sprint dates.

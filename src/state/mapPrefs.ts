@@ -33,20 +33,6 @@ export function levelOptions(profile: Profile, prefs: LevelPrefs): MapOptions {
   return { groupLevel: index(prefs.group), cardLevel: index(prefs.card) };
 }
 
-// Shared with the 0.5 saved view key; group item ids are unique in the collection, and null is the Ungrouped row.
-const COLLAPSED_KEY = 'adomap.view';
-
-export function loadCollapsed(): Array<number | null> {
-  const o = readPrefs(COLLAPSED_KEY);
-  return Array.isArray(o.collapsed)
-    ? o.collapsed.filter((x): x is number | null => x === null || typeof x === 'number')
-    : [];
-}
-
-export function saveCollapsed(collapsed: Array<number | null>): void {
-  writePrefs(COLLAPSED_KEY, { ...readPrefs(COLLAPSED_KEY), collapsed });
-}
-
 const WAVES_KEY = 'adomap.waves';
 
 export interface WavePrefs {

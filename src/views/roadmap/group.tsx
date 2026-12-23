@@ -1,6 +1,8 @@
+import { ChevronDownRegular, ChevronRightRegular } from '@fluentui/react-icons';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import type { ViewActions } from '../contract';
+import type { GroupKey, ViewActions } from '../contract';
 import { plural } from '../shared/format';
+import { groupKey } from './fold';
 import type { RoadmapCard } from './model';
 
 export interface GroupCard {
@@ -40,16 +42,29 @@ export function groupProgress(all: readonly GroupCard[], listed: readonly GroupC
 export function GroupHead({
   item,
   progress,
+  folded,
+  onFold,
   actions,
 }: {
   item: { id: number; title: string } | null;
   progress: Progress;
+  folded: boolean;
+  onFold: (key: GroupKey, head: HTMLElement) => void;
   actions: ViewActions;
 }) {
   return (
     <>
       <div className="rm-groupband" />
       <div className="rm-groupin">
+        <button
+          type="button"
+          className="rm-fold"
+          aria-expanded={!folded}
+          aria-label={`${item?.title ?? 'Ungrouped'} cards`}
+          onClick={(e) => onFold(groupKey(item), e.currentTarget)}
+        >
+          {folded ? <ChevronRightRegular /> : <ChevronDownRegular />}
+        </button>
         {item ? (
           <button
             type="button"
