@@ -75,6 +75,43 @@ pub struct WorkItem {
     pub relations: Vec<Relation>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedPage<T> {
+    pub values: Vec<T>,
+    #[serde(default)]
+    pub continuation_token: Option<String>,
+    pub is_last_batch: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Revision {
+    pub id: u32,
+    pub rev: u32,
+    #[serde(default)]
+    pub fields: Map<String, Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LinkEvent {
+    pub attributes: LinkEventAttributes,
+}
+
+/// Intentionally omits `changedBy` from the feed payload.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkEventAttributes {
+    pub link_type: String,
+    pub source_id: u32,
+    pub target_id: u32,
+    pub is_active: bool,
+    pub changed_date: String,
+    #[serde(default)]
+    pub source_project_id: Option<String>,
+    #[serde(default)]
+    pub target_project_id: Option<String>,
+}
+
 /// `rel` is a link type reference name; `url` ends with the target work item ID.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Relation {

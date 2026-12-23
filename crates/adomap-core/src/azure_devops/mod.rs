@@ -1,5 +1,6 @@
 pub mod discovery;
 pub mod extension_data;
+mod feed;
 pub mod fetch;
 pub mod history;
 pub mod request;

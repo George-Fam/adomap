@@ -1224,11 +1224,17 @@ async fn history_is_kept_with_the_project_cache() {
     let refreshed = posts();
     assert_eq!(app.history(request.clone()).await.unwrap(), fetched);
     assert_eq!(posts(), refreshed);
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let now = adomap_app::domain::history::instant_from_unix(secs);
+    let unix_secs = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let feed_read_by = unix_secs();
+    while unix_secs() == feed_read_by {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let now = adomap_app::domain::history::instant_from_unix(unix_secs());
     instants.insert(0, now.clone());
     let result = app
         .history(HistoryRequest {
