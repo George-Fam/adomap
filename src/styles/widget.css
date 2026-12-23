@@ -61,6 +61,18 @@ body {
 .aw-error {
   color: var(--crit);
 }
+.aw-sprint .aw-sprint-name,
+.aw-sprint .aw-sprint-range {
+  flex-shrink: 0;
+  max-width: 50%;
+}
+.aw-sprint-unit {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .aw-sprint {
   display: flex;
   gap: 0.5rem;

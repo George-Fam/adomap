@@ -68,16 +68,17 @@ function forecastOut(f: Forecast | null): object | null {
       method_note: ROLLUP_FORECAST_NOTE,
       sprints_left: f.sprints,
       remaining: round1(f.remaining),
+      left_out_items: f.leftOut,
       per_sprint: round1(f.perSprint),
       unit: f.unit,
     }
   );
 }
 
-function rollupForecastOut(ctx: Context, work: readonly WorkItem[]): object | null {
+function rollupForecastOut(ctx: Context, work: readonly WorkItem[], subtree: readonly WorkItem[]): object | null {
   const teams = forecastTeams(ctx.doc.snapshot);
-  if (!teams) return forecastOut(forecast(work, ctx.model.columns, ctx.asOf));
-  const f = teamsForecast(work, teams, ctx.asOf);
+  if (!teams) return forecastOut(forecast(work, ctx.model.columns, ctx.asOf, ctx.levelUnits, subtree));
+  const f = teamsForecast(work, teams, ctx.asOf, ctx.levelUnits, subtree);
   return (
     f && {
       method: AVERAGE_METHOD_LABEL,
@@ -86,9 +87,11 @@ function rollupForecastOut(ctx: Context, work: readonly WorkItem[]): object | nu
       done_by: localDay(lastDay(f.end)),
       extrapolated: f.extrapolated,
       remaining: round1(f.remaining),
+      left_out_items: f.leftOut,
       unit: f.unit,
       teams: f.parts.map((p) => ({
         team: p.team,
+        unit: p.unit,
         sprints_left: p.sprints,
         remaining: round1(p.remaining),
         per_sprint: round1(p.perSprint),
@@ -118,7 +121,7 @@ function summaryOut(ctx: Context, s: Summary): object {
 }
 
 // Progress counts descendants (or the item itself if a leaf), while flags include the item and its descendants.
-function rollupOf(ctx: Context, it: WorkItem): { summary: Summary; work: WorkItem[] } {
+function rollupOf(ctx: Context, it: WorkItem): { summary: Summary; work: WorkItem[]; subtree: WorkItem[] } {
   const desc = descendantsOf(it.id, ctx.kids);
   const work = desc.length > 0 ? desc : [it];
   const cols = ctx.model.columns;
@@ -133,6 +136,7 @@ function rollupOf(ctx: Context, it: WorkItem): { summary: Summary; work: WorkIte
       it,
     ),
     work,
+    subtree: [it, ...desc],
   };
 }
 
@@ -151,7 +155,9 @@ export const getProjectSummary = defineTool({
     const own = snapshot.items.filter(ctx.isOwn);
     const ownCards = cards.filter(ctx.isOwn);
     const t = tally(ownCards);
-    const work = cards.map(cardWorkFinder(ctx.model, ctx.byId.values())).flatMap((w) => w.work);
+    const parts = cards.map(cardWorkFinder(ctx.model, ctx.byId.values()));
+    const work = parts.flatMap((w) => w.work);
+    const subtree = parts.flatMap((w) => w.subtree);
     const ownIds = new Set(ownCards.map((c) => c.id));
     const touchesOwn = (ids: readonly number[]): boolean => ids.some((id) => ownIds.has(id));
     return {
@@ -182,7 +188,7 @@ export const getProjectSummary = defineTool({
         cycles: ctx.model.cycles.filter(touchesOwn).length,
       },
       current_sprint: sprintOut(cols[currentIndex(cols, ctx.asOf)]),
-      forecast: rollupForecastOut(ctx, work.filter(ctx.isOwn)),
+      forecast: rollupForecastOut(ctx, work.filter(ctx.isOwn), subtree.filter(ctx.isOwn)),
       warnings: snapshot.warnings,
     };
   },
@@ -220,7 +226,7 @@ export const getRollup = defineTool({
       return {
         item: brief(it),
         summary: summaryOut(ctx, own.summary),
-        forecast: rollupForecastOut(ctx, own.work),
+        forecast: rollupForecastOut(ctx, own.work, own.subtree),
         children: list.items.map(({ c, r }) => ({ ...brief(c), ...summaryOut(ctx, r.summary) })),
         more_children: list.more,
       };
@@ -243,19 +249,19 @@ export const getRollup = defineTool({
         columnRanks(cols),
         g.item,
       );
-      return { g, s, cards: cards.length, work: fallback ?? work };
+      return { g, s, cards: cards.length, work: fallback ?? work, below: fallback ?? subtree };
     });
     const shown = rows.filter(({ g, s }) => includeDone || hasOpen(s) || (g.item !== null && !isDone(g.item)));
     const list = capped(shown, limit);
     return {
-      groups: list.items.map(({ g, s, cards, work }) => ({
+      groups: list.items.map(({ g, s, cards, work, below }) => ({
         group: g.item ? brief(g.item) : 'Ungrouped',
         cards,
         ...summaryOut(ctx, s),
         itself_blocked: s.ownBlocked,
         itself_open_dependency: s.ownDep,
         itself_late: s.ownLate,
-        forecast: rollupForecastOut(ctx, work),
+        forecast: rollupForecastOut(ctx, work, below),
       })),
       more_groups: list.more,
       hidden_done_groups: rows.length - shown.length,

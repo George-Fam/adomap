@@ -1,3 +1,5 @@
+import { unitWhy } from '../../src/domain/pace/teamUnit';
+import { widgetView } from '../../src/ext/widgets/model';
 import { describe, expect, it, vi } from 'vitest';
 import type { HistoryItem } from '../../src/api/generated/HistoryItem';
 import type { HistoryRequest } from '../../src/api/generated/HistoryRequest';
@@ -414,6 +416,166 @@ describe('pace tools give the numbers of the shared domain functions', () => {
     expect(out.chain.map((c) => c.id)).toEqual([101, 102, 103]);
     expect(out.chain.map((c) => c.estimate_days)).toEqual(cp.estimate);
     expect([out.estimate, out.days_left, out.verdict]).toEqual([cp.total, cp.left, cp.verdict]);
+  });
+});
+
+it('takes the unit the app and the widget take: counted for a team without points, by hand when chosen', async () => {
+  const bare: SnapshotDoc = {
+    ...doc,
+    snapshot: {
+      ...doc.snapshot,
+      items: doc.snapshot.items.map((it, i) => ({ ...it, points: i % 3 === 0 ? it.points : null })),
+    },
+  };
+  const chosen: SnapshotDoc = { ...bare, project: { ...doc.project, team_units: { '': 'points' } } };
+  for (const [d, unit, noun] of [
+    [doc, 'points', 'points'],
+    [bare, 'count', 'items'],
+    [chosen, 'points', 'points'],
+  ] as const) {
+    const view = widgetView(d.snapshot, d.profile, d.fetched_at, true, d.project.team_units);
+    expect(view.unit).toBe(unit);
+    for (const name of ['get_velocity', 'get_forecast', 'get_sprint_burndown', 'get_cumulative_flow']) {
+      const out = (await runTool(must(TOOLS.find((t) => t.name === name)), d, {}, { history })) as Record<
+        string,
+        unknown
+      >;
+      expect([name, out.unit, out.unit_reason]).toEqual([name, noun, unitWhy(must(view.ctx.units))]);
+    }
+  }
+});
+
+describe('get_forecast for teams with different units', () => {
+  const forecastOf = async (blueOpen: number | null, units = {}) => {
+    const iterations = doc.snapshot.iterations;
+    const blue = [
+      workItem(301, { points: 3, iteration: path(4), state: 'Closed', state_category: 'completed' }),
+      workItem(302, { points: blueOpen }),
+    ];
+    const d: SnapshotDoc = {
+      ...doc,
+      project: { ...doc.project, team_units: units },
+      snapshot: {
+        ...doc.snapshot,
+        items: [...items, ...blue],
+        default_team: 'Red',
+        forecast_teams: [
+          { team: 'Red', iterations, members: null },
+          { team: 'Blue', iterations: iterations.slice(2), members: [301, 302] },
+        ],
+      },
+    };
+    const now = async (req: HistoryRequest): Promise<HistoryResult> => {
+      const h = await history(req);
+      const more = blue.map((it) => ({ ...it, blocked_flag: false }));
+      return { ...h, snapshots: h.snapshots.map((s) => ({ ...s, items: [...s.items, ...more] })) };
+    };
+    const tool = must(TOOLS.find((t) => t.name === 'get_forecast'));
+    return (await runTool(tool, d, {}, { history: now })) as Record<string, unknown>;
+  };
+
+  it('gives each team the unit its forecast used, with the reason only when that is its own unit', async () => {
+    const teams = async (blueOpen: number | null) =>
+      ((await forecastOf(blueOpen)).teams as Array<Record<string, unknown>>).filter((t) => t.team === 'Red');
+    expect(await teams(2)).toEqual([expect.objectContaining({ unit: 'points', unit_reason: expect.any(String) })]);
+    const [red] = await teams(null);
+    expect(red).toMatchObject({ team: 'Red', unit: 'items' });
+    expect(red).not.toHaveProperty('unit_reason');
+  });
+
+  it('gives the number of open items without points that the dates leave out', async () => {
+    expect((await forecastOf(2)).left_out_items).toBe(0);
+    const bare = {
+      ...doc,
+      snapshot: { ...doc.snapshot, items: [...items, workItem(401, { parent: 1 }), workItem(402, { parent: 1 })] },
+    };
+    const now = async (req: HistoryRequest): Promise<HistoryResult> => {
+      const h = await history(req);
+      const more = bare.snapshot.items.slice(-2).map((it) => ({ ...it, blocked_flag: false }));
+      return { ...h, snapshots: h.snapshots.map((s) => ({ ...s, items: [...s.items, ...more] })) };
+    };
+    const ask = async (name: string, args = {}) =>
+      (await runTool(must(TOOLS.find((t) => t.name === name)), bare, args, { history: now })) as Record<
+        string,
+        unknown
+      >;
+    expect(await ask('get_forecast')).toMatchObject({ unit: 'points', left_out_items: 2 });
+    expect(await ask('get_forecast', { item: 1 })).toMatchObject({ left_out_items: 2 });
+    expect((await ask('get_project_summary')).forecast).toMatchObject({ unit: 'pts', left_out_items: 2 });
+    expect((await ask('get_rollup')).groups).toMatchObject([{ forecast: { left_out_items: 2 } }]);
+  });
+
+  it('counts a story with tasks the same in get_forecast, get_rollup and get_project_summary', async () => {
+    const points = (own: number | null, tasks: Array<number | null>): SnapshotDoc => {
+      const kept = items.filter((it) => it.state_category === 'completed' || it.item_type === 'Feature');
+      const extra = [
+        workItem(501, { parent: 1, points: own }),
+        workItem(502, { parent: 1, points: 1 }),
+        ...tasks.map((p, k) => workItem(503 + k, { item_type: 'Task', parent: 501, points: p })),
+      ];
+      const levels = [...profile.levels, { name: 'Tasks', types: ['Task'] }];
+      const snapshot = { ...doc.snapshot, items: [...kept, ...extra], dependencies: [] };
+      return { ...doc, profile: { ...profile, levels }, snapshot };
+    };
+    for (const [own, tasks, remaining, left_out_items] of [
+      [5, [null, null], 6, 0],
+      [null, [2, 1], 1, 1],
+      [5, [2, 1], 6, 0],
+      [null, [null, null], 1, 1],
+    ] as const) {
+      const d = points(own, [...tasks]);
+      const now = (req: HistoryRequest): Promise<HistoryResult> =>
+        Promise.resolve({
+          snapshots: req.instants.map((instant) => ({
+            instant,
+            past: true,
+            items: d.snapshot.items.map((it) => ({ ...it, blocked_flag: false })),
+            predecessors: [],
+            dependencies: [],
+          })),
+          future: [],
+          warnings: [],
+        });
+      const ask = async (name: string) =>
+        (await runTool(must(TOOLS.find((t) => t.name === name)), d, {}, { history: now })) as Record<string, unknown>;
+      expect(await ask('get_forecast')).toMatchObject({ unit: 'points', left: remaining, left_out_items });
+      const estimate = { unit: 'pts', remaining, left_out_items };
+      expect((await ask('get_rollup')).groups).toMatchObject([{ forecast: estimate }]);
+      expect((await ask('get_project_summary')).forecast).toMatchObject(estimate);
+    }
+  });
+
+  it('gives each team a unit without a points field, and when the default team has no cards', async () => {
+    const none = { ...profile, fields: { ...profile.fields, points: null } };
+    const teams = async (o: Partial<SnapshotDoc>, members: number[]) => {
+      const iterations = doc.snapshot.iterations;
+      const snapshot = {
+        ...doc.snapshot,
+        default_team: 'Red',
+        forecast_teams: [
+          { team: 'Red', iterations, members: null },
+          { team: 'Blue', iterations, members },
+        ],
+      };
+      const tool = must(TOOLS.find((t) => t.name === 'get_forecast'));
+      const out = (await runTool(tool, { ...doc, snapshot, ...o }, {}, { history })) as Record<string, unknown>;
+      return out.teams as Array<Record<string, unknown>>;
+    };
+    const stories = items.filter((it) => it.item_type === 'Story').map((it) => it.id);
+    for (const list of [await teams({ profile: none }, []), await teams({}, stories)]) {
+      expect(list.length).toBeGreaterThan(0);
+      for (const t of list) expect(t).toMatchObject({ unit: expect.any(String), unit_reason: expect.any(String) });
+    }
+  });
+
+  it("names the unit of velocities, which is the default team's own", async () => {
+    const own = await forecastOf(2);
+    expect([own.unit, own.velocities_unit]).toEqual(['points', 'points']);
+    expect((own.velocities as Array<{ done: number }>).map((v) => v.done)).toEqual([13, 16, 19, 25]);
+    const mixed = await forecastOf(2, { Blue: 'count' });
+    expect([mixed.unit, mixed.velocities_unit]).toEqual(['items', 'points']);
+    const count = await forecastOf(2, { Red: 'count', Blue: 'count' });
+    expect([count.unit, count.velocities_unit]).toEqual(['items', 'items']);
   });
 });
 

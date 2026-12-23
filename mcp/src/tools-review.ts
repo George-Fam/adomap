@@ -1,3 +1,4 @@
+import { unitWhy } from '../../src/domain/pace/teamUnit';
 import { z } from 'zod';
 import type { MapColumn } from '../../src/domain/mapModel';
 import {
@@ -197,7 +198,7 @@ export const getSprintReview = defineTool({
     if (chosen === null) return { sprint: null, note: NO_ITERATIONS };
     const cur = chosen;
     const col = columns[cur] as MapColumn;
-    const usePoints = profile.fields.points !== null;
+    const usePoints = ctx.units.unit === 'points';
     const amount = (a: { count: number; points: number }): object => (usePoints ? a : { count: a.count });
     const sumOut = (s: SprintSummary): object => ({
       committed: amount(committed(s)),
@@ -219,6 +220,7 @@ export const getSprintReview = defineTool({
     return {
       sprint: { ...sprintOut(col), finished: isFinished(col, ctx.asOf) },
       unit: usePoints ? 'points' : 'items',
+      unit_reason: unitWhy(ctx.units),
       ...sumOut(perSprint.get(cur) ?? sprintSummarize(items, col.finish, profile)),
       by_group: groups
         .map((g, gi) => ({ g, its: cardsIn(ctx, cur, gi) }))

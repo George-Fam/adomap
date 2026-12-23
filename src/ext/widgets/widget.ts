@@ -80,7 +80,7 @@ export function bootWidget(opts: WidgetBootOptions, kind: WidgetKind): IConfigur
       show(message(SETUP_TEXT));
       return;
     }
-    const view = widgetView(data.snapshot, data.profile, data.fetchedAt, team === '');
+    const view = widgetView(data.snapshot, data.profile, data.fetchedAt, team === '', data.teamUnits);
     const history = sharedHistory((request: HistoryRequest): Promise<HistoryResult | AppError> =>
       lock
         .run(HISTORY_LOCK, () => client.history(request))
