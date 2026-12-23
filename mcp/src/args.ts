@@ -6,7 +6,8 @@ import type { WorkItem } from '../../src/api/generated/WorkItem';
 import { visibleLevels, type MapColumn, type MapOptions } from '../../src/domain/mapModel';
 import type { PaceInput } from '../../src/domain/pace/input';
 import type { BurndownUnit } from '../../src/domain/pace/unit';
-import { defaultSprint, sprintIndices } from '../../src/domain/sprintReview';
+import { shownSprint } from '../../src/domain/currentSprint';
+import { sprintIndices } from '../../src/domain/sprintReview';
 import { isDone } from '../../src/domain/workspace';
 import { eventDay } from '../../src/views/shared/format';
 import type { Overlay } from '../../src/views/sprint/pace/overlays';
@@ -219,10 +220,7 @@ export function pickSprint(ctx: Context, sprint?: string): number | null {
   const sprints = sprintIndices(columns);
   const asked = sprint?.trim();
   const want = asked?.toLowerCase();
-  if (!want) {
-    const open = columns.map((_, i) => cardsIn(ctx, i).some((it) => !isDone(it)));
-    return defaultSprint(columns, ctx.asOf, open);
-  }
+  if (!want) return shownSprint(ctx);
   const chosen = sprints.find(
     (i) => columns[i]?.name.toLowerCase() === want || columns[i]?.path?.toLowerCase() === want,
   );

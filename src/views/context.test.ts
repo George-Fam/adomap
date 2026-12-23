@@ -86,6 +86,7 @@ describe.each([
           loaded: [...ctx.byId.values()],
           cards: [],
           columns: ctx.model.columns,
+          sprintsOf: () => ctx.model.columns,
           sprints: ctx.sprints,
           profile: p,
           asOf: ctx.asOf,

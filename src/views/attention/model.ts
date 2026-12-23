@@ -1,5 +1,6 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { teamSprints, type TeamSprints } from '../../domain/currentSprint';
 import { dueCheck } from '../../domain/due';
 import { columnIndex, visibleLevels, type MapColumn } from '../../domain/mapModel';
 import {
@@ -37,6 +38,8 @@ export interface AttentionInput {
   loaded: readonly WorkItem[];
   cards: ReadonlyArray<{ item: WorkItem; column: number; grouped: boolean }>;
   columns: readonly MapColumn[];
+  // The sprints of an item's own team: in a whole project, each team has its own current sprint.
+  sprintsOf: TeamSprints;
   // Sprint dates by path, including other teams' sprints that have no map column.
   sprints: ReadonlyMap<string, MapColumn>;
   profile: Profile;
@@ -45,7 +48,10 @@ export interface AttentionInput {
   staleDays: number;
 }
 
-type Sources = Pick<ViewContext, 'model' | 'profile' | 'byId' | 'ready' | 'isOwn' | 'asOf' | 'sprints'>;
+type Sources = Pick<
+  ViewContext,
+  'model' | 'profile' | 'byId' | 'ready' | 'isOwn' | 'asOf' | 'sprints' | 'forecastTeams'
+>;
 
 export function attentionInput(ctx: Sources, staleDays: number): AttentionInput {
   const loaded = [...ctx.byId.values()];
@@ -59,6 +65,7 @@ export function attentionInput(ctx: Sources, staleDays: number): AttentionInput 
     loaded,
     cards: own.map((r) => ({ item: r.item, column: r.column, grouped: underParent(r) })),
     columns: ctx.model.columns,
+    sprintsOf: teamSprints(ctx),
     sprints: ctx.sprints,
     profile: ctx.profile,
     asOf: ctx.asOf,
@@ -97,10 +104,6 @@ export interface RuleResult {
   off: string | null;
 }
 
-export function currentColumn(columns: readonly MapColumn[], asOf: string): number {
-  return currentIndex(columns, asOf);
-}
-
 export function nextColumn(columns: readonly MapColumn[], asOf: string): number {
   const now = Date.parse(asOf);
   let best = -1;
@@ -122,16 +125,23 @@ export function ruleStale(inp: AttentionInput): Hit[] {
   return out.sort((a, b) => b.amount - a.amount);
 }
 
+// Looks a team's sprints up once: a list can have thousands of items.
+function perTeam<T>(inp: AttentionInput, make: (columns: readonly MapColumn[]) => T): (it: WorkItem) => T {
+  const known = new Map<readonly MapColumn[], T>();
+  return (it) => {
+    const columns = inp.sprintsOf(it.id);
+    if (!known.has(columns)) known.set(columns, make(columns));
+    return known.get(columns) as T;
+  };
+}
+
 export function ruleNotStarted(inp: AttentionInput): Hit[] {
-  const cur = currentColumn(inp.columns, inp.asOf);
-  if (cur < 0) return [];
-  return inp.cards
-    .filter((c) => c.column === cur && c.item.state_category === 'proposed')
-    .map((c) => ({
-      id: c.item.id,
-      detail: `still ${c.item.state} in ${inp.columns[cur]?.name ?? 'sprint'}`,
-      card: true,
-    }));
+  const currentOf = perTeam(inp, (columns) => columns[currentIndex(columns, inp.asOf)]);
+  return inp.cards.flatMap(({ item }) => {
+    const current = currentOf(item);
+    if (!current || item.iteration !== current.path || item.state_category !== 'proposed') return [];
+    return [{ id: item.id, detail: `still ${item.state} in ${current.name}`, card: true }];
+  });
 }
 
 export function ruleCarryOver(inp: AttentionInput): Hit[] {
@@ -147,14 +157,19 @@ export function ruleCarryOver(inp: AttentionInput): Hit[] {
 
 export function ruleDoneLate(inp: AttentionInput): Hit[] {
   const now = Date.parse(inp.asOf);
-  const recent = inp.columns
-    .filter((c) => hasDates(c) && (columnStart(c) as number) <= now)
-    .sort((a, b) => (time(a.finish) as number) - (time(b.finish) as number))
-    .slice(-2);
+  // The current sprint and the one before it; between two sprints, the last two.
+  const recentOf = perTeam(inp, (columns) => {
+    const current = columns[currentIndex(columns, inp.asOf)];
+    const until = current ? (columnStart(current) as number) : now;
+    return columns
+      .filter((c) => hasDates(c) && (columnStart(c) as number) <= until)
+      .sort((a, b) => (time(a.finish) as number) - (time(b.finish) as number))
+      .slice(-2);
+  });
   const out: Hit[] = [];
   for (const it of inp.items) {
     if (it.state_category !== 'completed') continue;
-    const col = recent.find((c) => c.path === it.iteration);
+    const col = recentOf(it).find((c) => c.path === it.iteration);
     const closed = time(it.closed);
     const end = col ? columnEnd(col) : null;
     if (col && closed !== null && end !== null && closed >= end) {
@@ -175,11 +190,14 @@ export function ruleNoEstimate(inp: AttentionInput): Hit[] {
 }
 
 export function ruleNoOwner(inp: AttentionInput): Hit[] {
-  const cur = currentColumn(inp.columns, inp.asOf);
-  const next = nextColumn(inp.columns, inp.asOf);
-  return inp.cards
-    .filter((c) => !isDone(c.item) && !c.item.assignee && (c.column === cur || c.column === next) && c.column >= 0)
-    .map((c) => ({ id: c.item.id, detail: `unassigned in ${inp.columns[c.column]?.name ?? 'sprint'}`, card: true }));
+  const soonOf = perTeam(inp, (columns) =>
+    [currentIndex(columns, inp.asOf), nextColumn(columns, inp.asOf)].flatMap((i) => columns[i] ?? []),
+  );
+  return inp.cards.flatMap(({ item }) => {
+    if (isDone(item) || item.assignee) return [];
+    const sprint = soonOf(item).find((c) => c.path === item.iteration);
+    return sprint ? [{ id: item.id, detail: `unassigned in ${sprint.name}`, card: true }] : [];
+  });
 }
 
 export function ruleOrphan(inp: AttentionInput): Hit[] {

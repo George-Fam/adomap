@@ -17,7 +17,6 @@ import type { ContentViewProps, SprintViewState, ViewActions, ViewContext } from
 import {
   classify,
   committed,
-  defaultSprint,
   recentAverage,
   sprintIndices,
   summarize,
@@ -25,6 +24,7 @@ import {
   type Amount,
   type Summary,
 } from '../../domain/sprintReview';
+import { shownSprint } from '../../domain/currentSprint';
 import { summaryWhy } from './summaryBar';
 import { pointsAmount } from '../../domain/pace/stats';
 import { pointedInput, pointedWork } from '../../domain/pace/points';
@@ -290,12 +290,7 @@ export function SprintView({
   }, [ctx, model, profile, hasField, visible]);
 
   // Keyed by iteration path rather than column index so a refresh that adds or drops columns keeps the selection.
-  const firstSprint = (): number | null => {
-    const openIn = model.columns.map((_, i) =>
-      work.cardsIn(i).some((it) => it.state_category !== 'completed' && it.state_category !== 'removed'),
-    );
-    return defaultSprint(model.columns, ctx.asOf, openIn);
-  };
+  const firstSprint = (): number | null => shownSprint(ctx, visible);
   const [picked, setPicked] = useState<string | null>(() => {
     if (sprints.some((i) => model.columns[i]?.path === state.sprint)) return state.sprint ?? null;
     const i = firstSprint();
