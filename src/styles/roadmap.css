@@ -126,8 +126,8 @@
   --rm-group-h: 2rem;
   scroll-padding-top: calc(var(--rm-top) + var(--rm-group-h));
 }
-/* Keep the band and title in separate sticky boxes so dependency arrows draw
-   above the band and below the title text; one box cannot do both. */
+/* Band and title are separate sticky boxes: the band covers the bars when pinned, and the lines
+   drawn again above it (.rm-dep-above) pass below the title. */
 .rm-groupband,
 .rm-groupin {
   position: sticky;
@@ -190,6 +190,9 @@
 .ln-scroll .rm-groupband {
   z-index: 2;
 }
+.ln-scroll .rm-groupin {
+  z-index: 6;
+}
 .rm-id,
 .rm-groupprogress {
   color: var(--rm-muted);
@@ -221,7 +224,8 @@
 }
 .rm-title:focus-visible,
 .rm-bar:focus-visible,
-.rm-hatch:focus-visible {
+.rm-hatch:focus-visible,
+.rm-edge:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -292,10 +296,11 @@
   white-space: nowrap;
   color: var(--fg);
 }
-/* A mark sits straight on the bar. A contour in the page colour keeps it legible on any fill. */
+/* Text a line or a fill can run behind, the sprint names of the lanes included (lanes.css). */
 .rm-mark,
-.rm-pct {
-  --halo: var(--bg);
+.rm-pct,
+.ln-sprint b,
+.ln-sprint span {
   text-shadow:
     -1px 0 var(--halo),
     1px 0 var(--halo),
@@ -306,6 +311,11 @@
     -1px 1px var(--halo),
     1px 1px var(--halo);
 }
+/* A mark sits straight on the bar. A contour in the page colour keeps it legible on any fill. */
+.rm-mark,
+.rm-pct {
+  --halo: var(--bg);
+}
 .rm-mark {
   display: inline-flex;
   align-items: center;
@@ -313,6 +323,17 @@
   color: var(--fg);
   font-weight: 700;
   line-height: 1;
+}
+/* Marks about links are chips: coloured text on a dark fill is not readable with a contour alone. */
+.rm-mark.rm-conflict,
+.rm-mark.ln-dep {
+  box-sizing: border-box;
+  height: 1rem;
+  padding: 0 3px;
+  border: 1px solid color-mix(in srgb, currentColor 55%, var(--bg));
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  text-shadow: none;
 }
 .rm-blocked-icon {
   flex: none;
@@ -342,16 +363,54 @@
   padding: 0 0.35rem;
   border: 1px dashed var(--rm-muted);
   border-radius: var(--radius);
-  background: repeating-linear-gradient(
-    45deg,
-    transparent 0 4px,
-    color-mix(in srgb, var(--rm-muted) 40%, transparent) 4px 6px
-  );
+  background:
+    repeating-linear-gradient(45deg, transparent 0 4px, color-mix(in srgb, var(--rm-muted) 40%, transparent) 4px 6px),
+    var(--bg);
   color: var(--fg);
   font-size: var(--fs-caption);
   line-height: var(--lh-caption);
   cursor: pointer;
   z-index: 1;
+}
+.rm-edge {
+  grid-row: 1;
+  grid-column: 2 / -1;
+  align-self: center;
+  position: sticky;
+  z-index: 1;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  width: fit-content;
+  /* With its margins it fits in ROOM (edge.tsx). */
+  max-width: 120px;
+  height: 1.4rem;
+  min-height: 0;
+  padding: 0 0.4rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--bg));
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--accent);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rm-edge-right {
+  margin-left: auto;
+}
+.rm-edge > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: var(--lh-caption);
+}
+.rm-edge > svg {
+  flex: none;
+}
+.rm-edge:hover {
+  border-color: var(--accent);
 }
 .rm-target {
   --rm-target: var(--fg);
@@ -417,14 +476,18 @@
   margin-left: 0;
 }
 
-.rm-dep-wrap {
+.rm-dep-under,
+.rm-dep-above {
   position: absolute;
   inset: 0;
-  z-index: 4;
+  z-index: 0;
   pointer-events: none;
   /* Clip the dependency SVG to the grid size so a stale wider width after
      narrowing columns (zoom out, Fit) does not keep the scroll area wide. */
   overflow: hidden;
+}
+.rm-dep-above {
+  z-index: 4;
 }
 .rm-dep-layer {
   position: absolute;

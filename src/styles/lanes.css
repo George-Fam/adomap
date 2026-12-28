@@ -57,7 +57,7 @@
 .ln-labelcell {
   position: sticky;
   left: 0;
-  z-index: 4;
+  z-index: 5;
   flex: none;
   box-sizing: border-box;
   width: var(--ln-label);
@@ -84,7 +84,7 @@
 .ln-stickyhead {
   position: sticky;
   top: 0;
-  z-index: 6;
+  z-index: 7;
   height: 24px;
   background: var(--head);
 }
@@ -103,6 +103,20 @@
   border-left: 1px solid var(--line);
   color: var(--muted);
   font-size: var(--fs-caption);
+  white-space: nowrap;
+}
+.ln-todaylabel {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  box-sizing: border-box;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--bg);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
   white-space: nowrap;
 }
 .ln-today {
@@ -174,6 +188,10 @@
 }
 .ln-sprint b,
 .ln-sprint span {
+  /* Above the lines; the contour of .rm-mark keeps the text apart from them. */
+  --halo: var(--head);
+  position: relative;
+  z-index: 4;
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -224,6 +242,11 @@
   cursor: pointer;
 }
 
+.ln-cardtrack .rm-edge {
+  top: auto;
+  height: 20px;
+  margin-top: 4px;
+}
 .ln-cardtrack {
   z-index: 1;
 }
@@ -260,7 +283,9 @@
   gap: 0.3rem;
   padding: 0 0.25rem;
 }
-.ln-dep {
+.rm-mark.ln-dep {
+  margin-left: -2px;
+  padding: 0 2px;
   font-size: 11px;
 }
 .ln-clash {
@@ -279,8 +304,11 @@
   left: 0;
   top: 0;
   pointer-events: none;
-  z-index: 3;
+  z-index: 0;
   overflow: visible;
+}
+.ln-arrows-over {
+  z-index: 3;
 }
 .ln-arrow {
   fill: none;
