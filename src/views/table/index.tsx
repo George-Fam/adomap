@@ -40,6 +40,7 @@ import { nextSort, sortRows, type ColumnKey, type SortState, type TableRow } fro
 import { cellText, tableColumns, tableRows, type TableColumn } from '../../domain/tableModel';
 import { tableToCsvTable } from '../../domain/export/csv';
 import { exportFileName } from '../../domain/export/files';
+import { plural } from '../shared/format';
 import { ExportButtons, NoCards, NoMatch, StateBadge } from '../shared/ui';
 
 const SIZES: Record<ColumnKey, TableColumnSizingOptions[string]> = {
@@ -178,11 +179,18 @@ function columnsOf(cols: TableColumn[], ctx: ViewContext, actions: ViewActions):
   );
 }
 
+function countLine(shown: TableRow[], total: number): string {
+  const removed = shown.filter((r) => r.item.state_category === 'removed').length;
+  const done = shown.filter((r) => isDone(r.item)).length - removed;
+  const cards = shown.length === total ? plural(total, 'card') : `${shown.length} of ${plural(total, 'card')}`;
+  return `${cards}: ${shown.length - done - removed} left, ${done} done${removed > 0 ? `, ${removed} removed` : ''}`;
+}
+
 export function TableView({ ctx, actions, visible, selected }: ContentViewProps) {
   const { model, profile } = ctx;
   const rows = useMemo(() => tableRows(model), [model]);
   const allColumns = useMemo(() => tableColumns(model, profile), [model, profile]);
-  const [sort, setSort] = useState<SortState | null>(null);
+  const [sort, setSort] = useState<SortState>({ key: 'state', dir: 'asc' });
   const [bodyHeight, setBodyHeight] = useState(0);
   const [scrollbarWidth, setScrollbarWidth] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
@@ -203,7 +211,7 @@ export function TableView({ ctx, actions, visible, selected }: ContentViewProps)
       }) as object,
     [],
   );
-  const sorted = useMemo(() => sortRows(rows, sort), [rows, sort]);
+  const sorted = useMemo(() => sortRows(rows, sort, profile), [rows, sort, profile]);
   const shownRows = useMemo(() => sorted.filter((r) => visible(r.item.id)), [sorted, visible]);
   const columns = useMemo(() => columnsOf(allColumns, ctx, actions), [allColumns, ctx, actions]);
   const sizing = useMemo(() => sizesFor(allColumns, rows), [allColumns, rows]);
@@ -309,7 +317,7 @@ export function TableView({ ctx, actions, visible, selected }: ContentViewProps)
   return (
     <div className="tbl-root">
       <div className="tbl-count">
-        <span role="status">{`${shownRows.length} of ${rows.length} cards`}</span>
+        <span role="status">{countLine(shownRows, rows.length)}</span>
         <ExportButtons
           table={() => tableToCsvTable(allColumns, shownRows)}
           fileName={() => exportFileName(ctx.projectName, 'table', new Date())}
@@ -325,8 +333,8 @@ export function TableView({ ctx, actions, visible, selected }: ContentViewProps)
           getRowId={(r: TableRow) => r.item.id}
           sortable
           sortState={{
-            sortColumn: (sort?.key ?? undefined) as TableColumnId | undefined,
-            sortDirection: sort?.dir === 'desc' ? 'descending' : 'ascending',
+            sortColumn: sort.key,
+            sortDirection: sort.dir === 'desc' ? 'descending' : 'ascending',
           }}
           onSortChange={onSortChange}
           selectionMode="single"

@@ -161,7 +161,7 @@ function onPage(ctx: ViewContext, c: Case) {
     held: figure('held'),
     late: figure('late'),
     done: /(\d+ of \d+) \w+ done/.exec(card('done'))?.[1] ?? '0 of 0',
-    table: /(\d+) of \d+ cards/.exec(draw(TableView))?.[1] ?? '0',
+    table: /role="status">(\d+)(?: of \d+)? cards?:/.exec(draw(TableView))?.[1] ?? '0',
     // With the Done filter the board shows done cards, which a report of open cards never lists.
     roadmap: rows
       .filter((r) => r[2] === undefined && !isDone(ctx.byId.get(Number(r[1])) as WorkItem))

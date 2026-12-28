@@ -377,8 +377,16 @@ button.wv-lane-inner:focus-visible {
   outline: 3px solid var(--wv-hl);
   outline-offset: 1px;
 }
+/* Cards outside the chain step back without opacity, which made their text unreadable. */
 .wv-content.has-chain .wv-card:not(.in-chain) {
-  opacity: 0.35;
+  border-color: var(--line);
+  box-shadow: none;
+  background: transparent;
+  color: var(--muted);
+  filter: grayscale(1);
+}
+.wv-content.has-chain .wv-card:not(.in-chain) .wv-held {
+  color: inherit;
 }
 .wv-content.has-chain .wv-card.in-chain {
   border-color: var(--wv-hl);

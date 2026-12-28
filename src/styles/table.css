@@ -57,6 +57,11 @@
 .tbl .tbl-row {
   cursor: pointer;
 }
+/* The dark theme's link colour is too faint on the hovered row's background. */
+.tbl .tbl-row:hover .fui-Link {
+  color: var(--colorBrandForegroundLinkHover);
+}
+/* Quieter text rather than opacity, which took links and badges below readable contrast. */
 .tbl-row.done .tbl-cell {
-  opacity: 0.6;
+  color: var(--muted);
 }
