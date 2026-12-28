@@ -2,7 +2,7 @@
 
 Read-only map and planning workspace for Azure DevOps Server and Azure DevOps Services, built for custom processes.
 
-![adomap Overview with What changed, Needs a decision and five status cards](docs/images/overview.png)
+![adomap Overview with What changed, Needs attention and five status rows](docs/images/overview.png)
 
 adomap never changes work items. The web extension saves only its own shared settings documents.
 
@@ -36,7 +36,7 @@ See [docs/setup.md](docs/setup.md) for sign-in options, token scopes, internal C
 
 ## Documentation
 
-- [Views](docs/views.md): Progress (Overview, Sprint with Pace charts, Rollup), Plan (Waves, Roadmap with team lanes, wave badges, and dependency lines), Act (Attention, including Held up), Items (Table), forecasts, export, and dashboard widgets.
+- [Views](docs/views.md): Overview, Sprint with Sprint charts, Rollup, Waves, Roadmap (with team lanes, wave badges, and dependency lines), Attention (including Held up), Table, forecasts, export, and dashboard widgets.
 - [Setup](docs/setup.md): desktop and extension install, sign-in (PAT, Entra ID, Windows account, Kerberos), process profiles, internal CAs, and download verification.
 - [adomap-cli](docs/cli.md) and [adomap-mcp](docs/mcp.md): JSON output and MCP tools for scripts and AI assistants.
 - [Diagnose mode](docs/diagnose.md): common server issues (Public URL mismatch, throttling) and metadata-only request traces.

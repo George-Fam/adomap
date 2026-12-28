@@ -93,7 +93,7 @@ adomap-cli history --instants <t1,t2,...> [--iteration <path>] [--project <name 
                    [--extension <publisher>.<id>]
 ```
 
-Prints work items as they were at past UTC instants (used by the Pace charts and `adomap-mcp`). Requires the desktop app's settings (no `--server` form).
+Prints work items as they were at past UTC instants (used by Sprint charts and `adomap-mcp`). Requires the desktop app's settings (no `--server` form).
 
 - `--instants`: comma-separated UTC instants (`YYYY-MM-DDTHH:MM:SSZ`), at most 60. Future instants are returned in `future`.
 - `--iteration`: restrict to items in or below this iteration path. Absent: whole backlog.
