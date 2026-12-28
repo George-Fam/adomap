@@ -35,7 +35,6 @@ export interface DepsHost {
   links: Links;
   conflicts: readonly Conflict[];
   anchor(id: number): { bar: HTMLElement | null; row: HTMLElement } | null;
-  listed(id: number): boolean;
   allArrows: boolean;
   drawn(): void;
 }
@@ -45,7 +44,6 @@ export interface Deps {
   setSelected(id: number | null): void;
   hover(id: number | null): void;
   setAll(on: boolean): void;
-  next(): Conflict | undefined;
   reveal(id: number): void;
   // Where a label stands in the card's row, from the left of the board.
   pillAt(id: number): readonly [number, number] | undefined;
@@ -80,7 +78,6 @@ export function attachDeps(host: DepsHost): Deps {
   let selected: number | null = null;
   let hovered: number | null = null;
   let all = host.allArrows;
-  let cursor = -1;
 
   const paths = svg('g', {});
   // Unique in the page: a marker id another board also used would point at the other's marker.
@@ -100,13 +97,6 @@ export function attachDeps(host: DepsHost): Deps {
   wrap.append(under, above);
 
   const focus = (): number | null => hovered ?? selected;
-
-  function next(): Conflict | undefined {
-    const shown = conflicts.filter((c) => host.listed(c.succ));
-    if (shown.length === 0) return undefined;
-    cursor = (cursor + 1) % shown.length;
-    return shown[cursor];
-  }
 
   function reveal(id: number): void {
     const a = host.anchor(id);
@@ -247,7 +237,6 @@ export function attachDeps(host: DepsHost): Deps {
       all = on;
       redraw();
     },
-    next,
     reveal,
     pillAt: (id) => inRow.get(id),
     destroy() {
