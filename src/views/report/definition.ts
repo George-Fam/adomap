@@ -16,11 +16,6 @@ const ROADMAP_TOP = 52;
 
 export const COLORS = palette('light');
 export const color = (name: string): string => resolve(`var(--${name})`, COLORS);
-export const TONE: Record<NonNullable<Figure['tone']>, string> = {
-  good: 's-completed',
-  warn: 'behind',
-  bad: 'blocked',
-};
 
 export type Content = string | { [key: string]: unknown } | Content[];
 
@@ -42,7 +37,7 @@ const muted = (text: string, more: object = {}, width = PROSE): Content => ({
 });
 const heading = (text: string, note = ''): Content => ({
   text: [{ text, bold: true, fontSize: 12 }, ...(note ? [{ text: `  ${note}`, color: color('muted') }] : [])],
-  margin: [0, 10, 0, 3],
+  margin: [0, 4, 0, 2],
 });
 const list = (lines: readonly string[]): { [key: string]: unknown } => ({
   ul: lines.map((text) => ({ text: breakable(text, 9, PROSE) })),
@@ -62,8 +57,8 @@ const BOXES = {
   vLineWidth: () => 0.5,
   hLineColor: () => color('line'),
   vLineColor: () => color('line'),
-  paddingTop: () => 5,
-  paddingBottom: () => 5,
+  paddingTop: () => 2,
+  paddingBottom: () => 2,
   paddingLeft: () => 6,
   paddingRight: () => 6,
 };
@@ -103,26 +98,30 @@ const TITLE: Column<ReportItem> = { head: 'Title', width: '*', text: (r) => r.ti
 const who = (data: ReportData): Array<Column<ReportItem>> =>
   data.people ? [{ head: 'Assignee', width: 82, text: (r) => r.who ?? '' }] : [];
 
+// The pace has the longest explanation, the forecast dates have none.
+export const figureWidth = ({ label }: Figure, i: number): number | '*' => (i === 0 ? 112 : label ? '*' : 58);
+
 function firstPage(data: ReportData): Content[] {
   const { decisions, changes } = data;
   return [
-    { text: breakable(data.title, 18, PROSE), bold: true, fontSize: 18 },
-    muted(`${data.about} ${data.fetched}.`, { margin: [0, 1, 0, 7] }),
+    { text: breakable(data.title, 14, PROSE), bold: true, fontSize: 14 },
+    muted(`${data.about} ${data.fetched}.`, { margin: [0, 1, 0, 2] }),
     {
       table: {
-        widths: data.figures.map(() => '*'),
+        widths: data.figures.map(figureWidth),
         body: [
-          data.figures.map(({ value, label, tone }) => ({
+          data.figures.map(({ name, value, label }) => ({
             stack: [
-              { text: value, fontSize: 12, bold: true, color: color(tone ? TONE[tone] : 'fg') },
-              muted(label, { fontSize: 7.5 }, 75),
+              muted(name, { fontSize: 7.5 }, 62),
+              { text: value, fontSize: 10, bold: true },
+              muted(label, { fontSize: 7.5 }, 55),
             ],
           })),
         ],
       },
       layout: BOXES,
     },
-    heading('Needs a decision', decisions.note),
+    heading('Needs attention', decisions.note),
     ...(decisions.rows.length > 0
       ? [table([NUMBER, TITLE, { head: 'Why', width: 190, text: (r) => r.why }, ...who(data)], decisions.rows)]
       : []),

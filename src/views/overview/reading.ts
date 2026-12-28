@@ -21,8 +21,7 @@ export type Reading =
   { kind: 'message'; text: string } | { kind: 'changes'; lines: Line[]; notAssessed: string | null; mark: ReadMark };
 
 export const NO_COPY = 'Cannot assess: adomap cannot keep a copy to compare with here.';
-export const FIRST_VISIT =
-  'Nothing to compare with yet. Select Mark as read: from then on, this panel shows what changed.';
+export const FIRST_VISIT = 'Nothing to compare yet. Select Mark as read to track changes from now.';
 const OTHER_RULES =
   'Cannot assess: the profile or the project filter changed since you last read this. Select Mark as read to start again.';
 const OLDER_DATA = 'Cannot assess: this data is older than what you last read. Select Refresh.';

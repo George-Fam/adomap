@@ -4,7 +4,7 @@ import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { dayText, partsOf } from '../../domain/dates';
-import { PACE_WORD, paceMeasure, sprintPace, type SprintPace } from '../../domain/overview/pace';
+import { criticalPathLate, sprintPace, type SprintPace } from '../../domain/overview/pace';
 import { forecastEnd, forecastNow, forecastSentence, lastDay, type Forecast } from '../../domain/pace/forecast';
 import type { HistoryLoad } from '../../domain/pace/share';
 import { formatNumber } from '../../domain/pace/stats';
@@ -16,8 +16,8 @@ import type { ViewContext } from '../contract';
 import { moreItems, type Line } from '../overview/changeLines';
 import { decisions, whyText } from '../overview/decisions';
 import { forecastText, setupOf } from '../overview/forecastLines';
-import { overviewSignals, type Signal } from '../overview/model';
 import { readingOf, sinceText } from '../overview/reading';
+import { CRITICAL_LATE, UNKNOWN, paceRow, statusRows, type StatusRow } from '../overview/status';
 import { plural } from '../shared/format';
 import { loadForecast } from '../sprint/pace/forecast';
 import { paceInput, type PaceContext } from '../sprint/pace/types';
@@ -40,12 +40,10 @@ export interface ReportInput {
   reading?: { overlay: ProjectOverlay; loaded: LoadedMark };
 }
 
-export type Tone = 'good' | 'warn' | 'bad';
-
 export interface Figure {
+  name: string;
   value: string;
   label: string;
-  tone?: Tone;
 }
 
 export interface ReportItem {
@@ -94,9 +92,19 @@ export interface Report {
   counted: PaceContext | null;
 }
 
-const UNKNOWN = 'Not known';
 // Page 1 must stay one page, so its long texts are cut; the item table has the full titles.
-export const LIMITS = { title: 70, why: 105, who: 48, lines: 5, line: 95, notes: 2, alone: 5 };
+export const LIMITS = {
+  title: 70,
+  why: 105,
+  figure: 64,
+  name: 30,
+  short: 20,
+  who: 48,
+  lines: 4,
+  line: 95,
+  notes: 1,
+  alone: 5,
+};
 const LISTED = 5;
 
 function whoOf(it: WorkItem): string {
@@ -115,27 +123,35 @@ export function withoutPeople(data: ReportData): ReportData {
   };
 }
 
-const count = (sig: Signal, label: string, tone: Tone): Figure =>
-  sig.off !== null
-    ? { value: UNKNOWN, label: `${label}: ${sig.off}` }
-    : { value: String(sig.count), label, ...(sig.count > 0 ? { tone } : {}) };
+const figureOf = ({ name, main, line }: StatusRow): Figure => ({
+  name,
+  value: main,
+  label: clip(line, LIMITS.figure),
+});
 
-function paceFigure(pace: SprintPace): Figure {
-  if (pace.kind === 'none') return { value: UNKNOWN, label: pace.sprint ? `${pace.sprint}: ${pace.note}` : pace.note };
-  const { label, pace: word } = pace.status;
-  return {
-    value: PACE_WORD[word],
-    label: `${pace.sprint}: ${label.toLowerCase()}, in ${paceMeasure(pace)}`,
-    tone: word === 'behind' ? 'warn' : 'good',
-  };
+// Only the names are cut, so the statements around them always stay whole.
+function paceFigure(pace: SprintPace, pathLate: boolean): Figure {
+  const short = (text: string): string => clip(text, LIMITS.short);
+  const { name, main, line, more } = paceRow(
+    pace.kind === 'none'
+      ? { ...pace, sprint: pace.sprint && short(pace.sprint) }
+      : { ...pace, sprint: short(pace.sprint), level: pace.level && short(pace.level) },
+  );
+  const label = [line, more ?? '', pathLate ? CRITICAL_LATE : '']
+    .filter(Boolean)
+    .map((t) => t.replace(/\.?$/, '.'))
+    .join(' ');
+  return { name, value: main, label };
 }
 
-function dateFigure(f: { note: string } | { d: Forecast }, at: 'done50' | 'done85', label: string): Figure {
-  if ('note' in f || (!f.d.sim && (forecastNow(f.d).left > 0 || f.d.leftOut > 0))) return { value: UNKNOWN, label };
+function dateFigure(f: { note: string } | { d: Forecast }, at: 'done50' | 'done85', name: string): Figure {
+  if ('note' in f || (!f.d.sim && (forecastNow(f.d).left > 0 || f.d.leftOut > 0)))
+    return { name, value: UNKNOWN, label: '' };
   const { d } = f;
-  if (!d.sim) return { value: 'Done', label };
+  if (!d.sim) return { name, value: 'Done', label: '' };
   const k = d.sim[at];
-  return { value: k === null ? 'Later' : dayText(partsOf(new Date(lastDay(forecastEnd(d, k))))), label };
+  const value = k === null ? 'Later' : dayText(partsOf(new Date(lastDay(forecastEnd(d, k)))));
+  return { name, value, label: '' };
 }
 
 // Without "What changed" there is room for more notes.
@@ -255,7 +271,6 @@ export async function buildReport(input: ReportInput): Promise<Report> {
   const forecast = lost?.forecast
     ? { note: 'No forecast: the history of the project could not be read when this report was made.' }
     : forecastLoaded;
-  const { heldUp, late, done } = overviewSignals(ctx);
   const level = profile.levels[model.cardLevel]?.name ?? 'cards';
   const top = decisions(ctx, input.snoozes, input.now);
   const matches = (it: WorkItem): boolean => matchesFilters(it, filters, ctx.ready.has(it.id));
@@ -271,16 +286,14 @@ export async function buildReport(input: ReportInput): Promise<Report> {
   const data: ReportData = {
     title: `${clip(name, LIMITS.title)}: status report`,
     about: [
-      team === null ? 'Whole project.' : `Team ${team}.`,
-      ...(column ? [`${column.name}${dates ? `, ${dates}` : ''}.`] : []),
+      team === null ? 'Whole project.' : `Team ${clip(team, LIMITS.name)}.`,
+      ...(column ? [`${clip(column.name, LIMITS.name)}${dates ? `, ${dates}` : ''}.`] : []),
     ].join(' '),
     fetched: fetchedText(new Date(input.fetchedAt === null ? ctx.asOf : input.fetchedAt * 1000)),
     people: true,
     figures: [
-      paceFigure(sprintNow),
-      count(heldUp, 'held up', 'bad'),
-      count(late, 'late', 'warn'),
-      { value: `${done.done} of ${done.count}`, label: `${level} done` },
+      paceFigure(sprintNow, pace !== null && criticalPathLate(paceInput(pace))),
+      ...statusRows(ctx).map(figureOf),
       dateFigure(forecast, 'done50', '50% likely done'),
       dateFigure(forecast, 'done85', '85% likely done'),
     ],

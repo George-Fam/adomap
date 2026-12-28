@@ -7,6 +7,7 @@ import { decisions } from '../overview/decisions';
 import { forecastNow } from '../overview/forecastLines';
 import { overviewSignals } from '../overview/model';
 import { newMark } from '../overview/reading';
+import { plural } from '../shared/format';
 import { buildReport, withoutPeople } from './data';
 
 const OVERLAY = { wiql_filter: '', area_path: '', hidden_types: [], hidden_states: [] };
@@ -19,10 +20,11 @@ describe('the numbers of the report', () => {
     const s = overviewSignals(ctx);
     const { outcome } = forecastNow(ctx);
     if (outcome.kind !== 'date') throw new Error(outcome.kind);
-    expect(data.figures.slice(1, 5).map((f) => f.value)).toEqual([
-      String(s.heldUp.count),
-      String(s.late.count),
-      `${s.done.done} of ${s.done.count}`,
+    expect(data.figures.slice(1, 6).map((f) => f.value)).toEqual([
+      ...[s.heldUp, s.late, s.stale].map((x) =>
+        x.off !== null ? 'Unknown' : x.count === 0 ? 'None' : plural(x.count, 'item'),
+      ),
+      `${Math.round((100 * s.done.done) / s.done.count)}%`,
       dayText(partsOf(new Date(localDayStart(outcome.day) ?? 0))),
     ]);
     expect(s.heldUp.count).toBe(2);
@@ -70,8 +72,8 @@ describe('the numbers of the report', () => {
       ...input,
       history: () => Promise.resolve(appError('network', 'Down')),
     });
-    expect(data.figures[0]?.value).toBe('Not known');
-    expect(data.figures[4]?.value).toBe('Not known');
+    expect(data.figures[0]?.value).toBe('Unknown');
+    expect(data.figures[5]?.value).toBe('Unknown');
     expect(data.forecast.lines[0]).toMatch(/^No forecast: the history of the project could not be read/);
     expect(data.reading.join(' ')).toContain('the sprint pace, the sprint burndown, the forecast.');
     // The reason can name a server: it is for the person who exports, and not in the file.

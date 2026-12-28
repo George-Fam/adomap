@@ -2,12 +2,11 @@ import type { HistoryRequest } from '../../api/generated/HistoryRequest';
 import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { burndownDays, burndownPlan, burndownSeries } from '../pace/burndown';
+import { criticalPath } from '../pace/criticalPath';
 import { countsIn, type PaceInput } from '../pace/input';
 import { countedInput, otherLevel } from '../pace/points';
 import { inUnit, unitOf, type BurndownUnit } from '../pace/unit';
-import { sprintStart, usualFrom, usualPlan, type UsualPace, type UsualStatus } from '../pace/usual';
-
-export const PACE_WORD: Record<UsualPace, string> = { behind: 'Behind', on: 'On pace', ahead: 'Ahead' };
+import { sprintStart, usualFrom, usualPlan, type UsualStatus } from '../pace/usual';
 
 export type HistoryLoader = (request: HistoryRequest) => Promise<readonly HistorySnapshot[] | null>;
 
@@ -15,8 +14,11 @@ export type SprintPace =
   | { kind: 'verdict'; sprint: string; status: UsualStatus; unit: BurndownUnit; level: string | null; sprints: number }
   | { kind: 'none'; sprint: string | null; note: string };
 
-type Verdict = Extract<SprintPace, { kind: 'verdict' }>;
-export const paceMeasure = ({ unit, level }: Verdict): string => (level ? `${unit} (${level})` : unit);
+// The verdict of the critical path chart in Sprint. False too when that chart cannot tell.
+export function criticalPathLate(cards: PaceInput): boolean {
+  const path = criticalPath(cards);
+  return 'verdict' in path && path.verdict === 'late';
+}
 
 export async function sprintPace(
   cards: PaceInput,

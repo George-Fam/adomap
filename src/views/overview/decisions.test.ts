@@ -41,7 +41,7 @@ const ctx = viewContext(
   true,
 );
 
-describe('needs a decision', () => {
+describe('needs attention', () => {
   it('is the top of the Attention list without the snoozed items, and names checks that cannot run', () => {
     const list = atThreshold(buildAttention(ctx).rows, DEFAULT_STALE_DAYS).map((r) => r.item.id);
     const [first, ...rest] = list;

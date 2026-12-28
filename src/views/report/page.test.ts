@@ -147,10 +147,8 @@ function onPage(ctx: ViewContext, c: Case) {
     workingOnly: false,
     subject: '',
   });
-  const card = (key: string): string => overview.split(`data-card="${key}"`)[1]?.split('data-card=')[0] ?? '';
   const figure = (key: string): string =>
-    /class="[^"]*ov-figure[^"]*">([^<]*)</.exec(card(key))?.[1] ??
-    (card(key).includes('>Needs the ') ? 'Not known' : '0');
+    new RegExp(`data-row="${key}".*?class="ov-main">([^<]*)<`).exec(overview)?.[1] ?? '';
   const roadmap = draw(RoadmapView, { state: { collapsed: new Set() }, status: c.filters.status });
   const rows = [
     ...roadmap.matchAll(
@@ -160,7 +158,8 @@ function onPage(ctx: ViewContext, c: Case) {
   return {
     held: figure('held'),
     late: figure('late'),
-    done: /(\d+ of \d+) \w+ done/.exec(card('done'))?.[1] ?? '0 of 0',
+    stale: figure('stale'),
+    done: figure('done'),
     table: /role="status">(\d+)(?: of \d+)? cards?:/.exec(draw(TableView))?.[1] ?? '0',
     // With the Done filter the board shows done cards, which a report of open cards never lists.
     roadmap: rows
@@ -202,9 +201,9 @@ describe('the report against the rendered page', () => {
       const { data, pace, counted } = await reportOf(ctx, c);
       const at = `${kind}, seed ${seed}`;
       expect(
-        data.figures.slice(1, 4).map((f) => f.value),
+        data.figures.slice(1, 5).map((f) => f.value),
         at,
-      ).toEqual([page.held, page.late, page.done]);
+      ).toEqual([page.held, page.late, page.stale, page.done]);
 
       const open = [...ctx.byId.values()].filter((it) => !isDone(it)).map((it) => it.id);
       if (c.filters.status === 'open') expect(String(data.items.rows.length), at).toBe(page.table);
@@ -238,13 +237,13 @@ describe('the report against the rendered page', () => {
         ).toBe(false);
 
       const { outcome } = forecastNow(ctx);
-      const date = data.figures[4]?.value;
-      if (pace === null) expect(date, at).toBe('Not known');
+      const date = data.figures[5]?.value;
+      if (pace === null) expect(date, at).toBe('Unknown');
       else if (outcome.kind === 'date') expect(date, at).toBe(dated(localDayStart(outcome.day) ?? 0));
-      else expect(date, at).toBe({ beyond: 'Later', done: 'Done', none: 'Not known' }[outcome.kind]);
+      else expect(date, at).toBe({ beyond: 'Later', done: 'Done', none: 'Unknown' }[outcome.kind]);
       const chart = counted && (await loadForecast(counted));
       if (chart && 'd' in chart && chart.d.sim?.done85)
-        expect(data.figures[5]?.value, at).toBe(dated(lastDay(forecastEnd(chart.d, chart.d.sim.done85))));
+        expect(data.figures[6]?.value, at).toBe(dated(lastDay(forecastEnd(chart.d, chart.d.sim.done85))));
     }
     if (kind !== 'empty') expect(listed).toBeGreaterThan(30);
   });

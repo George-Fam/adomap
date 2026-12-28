@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { ReportData, ReportItem } from './data';
-import { color, MARGIN, PAPER, TONE, type Paper } from './definition';
+import { color, figureWidth, MARGIN, PAPER, type Paper } from './definition';
 import { fontBytes } from './fonts';
 
 const FAMILY = 'adomap report';
@@ -23,7 +23,7 @@ const rule = `0.5px solid ${color('line')}`;
 
 function Heading({ text, note }: { text: string; note?: string }) {
   return (
-    <div style={{ margin: '10px 0 3px', fontSize: 12 }}>
+    <div style={{ margin: '4px 0 2px', fontSize: 12 }}>
       <b>{text}</b>
       {note && <span style={{ ...muted, fontSize: 9 }}>{`  ${note}`}</span>}
     </div>
@@ -67,21 +67,35 @@ function Decisions({ data }: { data: ReportData }) {
   );
 }
 
+// The width in the file is without the padding of the cell.
+const figureColumns = ({ figures }: ReportData): string =>
+  figures
+    .map(figureWidth)
+    .map((w) => (w === '*' ? 'minmax(0, 1fr)' : `${w + 12}px`))
+    .join(' ');
+
 function Page({ data }: { data: ReportData }) {
   const { decisions, changes, forecast } = data;
   return (
     <>
-      <div style={{ fontSize: 18, fontWeight: 700 }}>{data.title}</div>
-      <div style={{ ...muted, margin: '1px 0 7px' }}>{`${data.about} ${data.fetched}.`}</div>
-      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${data.figures.length}, 1fr)`, border: rule }}>
+      <div style={{ fontSize: 14, fontWeight: 700 }}>{data.title}</div>
+      <div style={{ ...muted, margin: '1px 0 2px' }}>{`${data.about} ${data.fetched}.`}</div>
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: figureColumns(data),
+          border: rule,
+        }}
+      >
         {data.figures.map((f, i) => (
-          <div key={i} style={{ padding: '5px 6px', borderLeft: i > 0 ? rule : undefined }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: color(f.tone ? TONE[f.tone] : 'fg') }}>{f.value}</div>
+          <div key={f.name} style={{ padding: '2px 6px', borderLeft: i > 0 ? rule : undefined }}>
+            <div style={{ ...muted, fontSize: 7.5 }}>{f.name}</div>
+            <div style={{ fontSize: 10, fontWeight: 700 }}>{f.value}</div>
             <div style={{ ...muted, fontSize: 7.5 }}>{f.label}</div>
           </div>
         ))}
       </div>
-      <Heading text="Needs a decision" note={decisions.note} />
+      <Heading text="Needs attention" note={decisions.note} />
       {decisions.rows.length > 0 && <Decisions data={data} />}
       {decisions.after.map((t) => (
         <div key={t} style={{ ...muted, marginTop: 3 }}>
