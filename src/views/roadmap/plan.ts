@@ -10,6 +10,7 @@ import {
   boardTime,
   columnTimings,
   computeCard,
+  conflictDays,
   isUndated,
   plannedIn,
   targetPlacer,
@@ -33,6 +34,7 @@ export interface Plan {
   undated: boolean;
   cardCount: number;
   conflicts: Conflict[];
+  daysOf: (c: Conflict) => number | null;
   grouped: boolean;
   groups: Array<{ key: string; item: WorkItem | null; rows: Row[] }>;
 }
@@ -55,6 +57,7 @@ export function plan(ctx: ViewContext): Plan {
     model.groups.flatMap((g) => g.cells.flat()).map((c) => [c.id, plannedIn(c, kids, timeOf)] as const),
   );
   const conflicts = findConflicts(openEdges(model), planned);
+  const daysOf = (c: Conflict): number | null => conflictDays(c, planned, axis ? null : cols);
   const undated = isUndated(cols);
   const placeTarget = targetPlacer(cols);
   const rowOf = (card: WorkItem): Row => {
@@ -77,5 +80,5 @@ export function plan(ctx: ViewContext): Plan {
   });
   const grouped = model.groupLevel !== model.cardLevel;
   const timings = columnTimings(cols, asOf);
-  return { model, axis: axis ?? null, cols, timings, undated, cardCount, conflicts, grouped, groups };
+  return { model, axis: axis ?? null, cols, timings, undated, cardCount, conflicts, daysOf, grouped, groups };
 }

@@ -4,12 +4,18 @@ import type { Profile } from '../../api/generated/Profile';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapModel } from '../../domain/mapModel';
-import { plannedConflict, type ConflictKind, type Planned } from '../../domain/roadmapConflicts';
+import {
+  findConflicts,
+  plannedConflict,
+  type Conflict,
+  type ConflictKind,
+  type Planned,
+} from '../../domain/roadmapConflicts';
 import { DAY, columnEnd, columnStart, time } from '../../domain/sprints';
 import type { TimeOf } from '../../domain/teamAxis';
 import { itemTeams, snapshotTeams } from '../../domain/teams';
 import { byBacklog, childrenIndex, descendantsIn, isDone, openEdges } from '../../domain/workspace';
-import { computeCard, plannedIn, type RoadmapCard } from './model';
+import { computeCard, conflictDays, plannedIn, type RoadmapCard } from './model';
 
 const EXTRA_DAYS = 21;
 
@@ -63,6 +69,9 @@ export interface LanesModel {
   // Null as a whole when rows and cards are the same level.
   groups: Array<WorkItem | null> | null;
   links: LaneLink[];
+  // Between cards of one lane too, which `links` leaves out.
+  conflicts: Conflict[];
+  daysOf: (c: Conflict) => number | null;
   axis: { start: number; end: number };
   undated: boolean;
   extras: LaneExtra[];
@@ -234,6 +243,9 @@ export function buildLanes(
     const conflict = open ? plannedConflict(pred.planned, succ.planned) : null;
     links.push({ pred, succ, open, conflict, clash: conflict !== null });
   }
+  const planned = new Map(cards.map((c) => [c.card.id, c.planned]));
+  const conflicts = findConflicts([...stillOpen], planned);
+  const daysOf = (c: Conflict): number | null => conflictDays(c, planned, null);
   for (const d of outsideLinks(snapshot)) {
     const inPred = byId.has(d.predecessor);
     const card = cardOf(inPred ? d.predecessor : d.successor, byId, byCard);
@@ -254,7 +266,18 @@ export function buildLanes(
   ];
   const axis = { start: Math.min(datedEnd, ...starts), end: ends.length ? Math.max(...ends) : datedEnd };
   const groups = model.groupLevel === model.cardLevel ? null : model.groups.map((g) => g.item);
-  return { lanes, cards, groups, links, axis, undated: noDates, extras, now: time(asOf) ?? Date.now() };
+  return {
+    lanes,
+    cards,
+    groups,
+    links,
+    conflicts,
+    daysOf,
+    axis,
+    undated: noDates,
+    extras,
+    now: time(asOf) ?? Date.now(),
+  };
 }
 
 // Infinity - Infinity is NaN, which is falsy: two cards without a sprint fall through to the backlog order.

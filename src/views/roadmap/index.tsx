@@ -1,17 +1,13 @@
 import {
-  buttonClassNames,
   Caption1,
   Checkbox,
-  makeStyles,
-  shorthands,
-  tokens,
   Toolbar,
   ToolbarButton,
   ToolbarGroup,
   ToolbarToggleButton,
   Tooltip,
 } from '@fluentui/react-components';
-import { FlowRegular, ScaleFitRegular, WarningRegular, ZoomInRegular, ZoomOutRegular } from '@fluentui/react-icons';
+import { FlowRegular, ScaleFitRegular, ZoomInRegular, ZoomOutRegular } from '@fluentui/react-icons';
 import {
   useCallback,
   useId,
@@ -29,6 +25,7 @@ import '../../styles/roadmap.css';
 import { plan, type Plan, type Row } from './plan';
 import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
 import { SATISFIED_NOTE } from '../shared/graph';
+import { ConflictsMenu } from './conflicts';
 import { attachDeps, ConflictMark, type Deps } from './deps';
 import { EdgeButton, showBarText, useEdges, type Edges, type Spot } from './edge';
 import { boardFacts } from './facts';
@@ -54,21 +51,6 @@ const REFRESH_MS = 1500;
 let kept: { left: number; at: number; project: string | undefined } | null = null;
 // Kept at module scope so refreshes do not reset the toggle.
 let allArrowsPref = false;
-
-const crit = {
-  color: 'var(--crit)',
-  ...shorthands.borderColor('var(--crit)'),
-  [`& .${buttonClassNames.icon}`]: { color: 'var(--crit)' },
-};
-const useStyles = makeStyles({
-  conflicts: {
-    ...shorthands.border(tokens.strokeWidthThin, 'solid', 'var(--crit)'),
-    fontWeight: tokens.fontWeightBold,
-    ...crit,
-    ':hover': crit,
-    ':hover:active': crit,
-  },
-});
 
 const place = (first: number, last: number): string => `${first + 2} / ${last + 3}`;
 
@@ -223,7 +205,6 @@ function Bands({ p }: { p: Plan }) {
 function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props & { p: Plan }) {
   const { cols, model, conflicts } = p;
   const n = cols.length;
-  const styles = useStyles();
   const [ownShowDone, setShowDone] = useState(false);
   const showDone = showsDone(ownShowDone, status);
   const [colW, setColW] = useState(BASE_COL);
@@ -305,6 +286,7 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
   const isFolded = (g: Plan['groups'][number]): boolean => p.grouped && state.collapsed.has(groupKey(g.item));
   const shown = groups.reduce((n, x) => n + x.vis, 0);
   const shownRows = groups.flatMap(({ g, flags }) => g.rows.filter((_r, i) => flags[i]));
+  const shownIds = new Set(shownRows.map((r) => r.card.id));
   const unknown = shownRows.filter((r) => r.target?.day.why).length;
   const onlyDone = shown === 0 && !showDone && p.groups.some((g) => g.rows.some((r) => visible(r.card.id)));
 
@@ -358,10 +340,6 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
         const r = rowEls.current.get(id);
         if (!r || r.closest('[hidden]')) return null;
         return { bar: r.querySelector('.rm-bar'), row: r };
-      },
-      listed: (id) => {
-        const r = rowEls.current.get(id);
-        return r !== undefined && !r.hidden && r.querySelector('.rm-bar') !== null;
       },
       allArrows: allArrowsPref,
       drawn: edges.check,
@@ -447,9 +425,7 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
     actions,
   });
   const keys = useRowKeys(scrollRef, sel.id);
-  const nextConflict = (): void => {
-    const c = deps.current?.next();
-    if (!c) return;
+  const goTo = (c: Conflict): void => {
     // Open the predecessor's group too, otherwise the arrow explaining the conflict has no start
     // anchor and is not drawn.
     const waiting = foldedGroupOf(c.pred);
@@ -491,13 +467,13 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
             </ToolbarToggleButton>
           </Tooltip>
         )}
-        {conflicts.length > 0 && (
-          <Tooltip relationship="description" content="Jump to the first planning conflict; select again for the next">
-            <ToolbarButton className={styles.conflicts} icon={<WarningRegular />} onClick={nextConflict}>
-              {plural(conflicts.length, 'planning conflict')}
-            </ToolbarButton>
-          </Tooltip>
-        )}
+        <ConflictsMenu
+          conflicts={conflicts}
+          shown={(id) => shownIds.has(id)}
+          byId={ctx.byId}
+          daysOf={p.daysOf}
+          onPick={goTo}
+        />
         {!p.undated && <TargetLegend after={shownRows.some((r) => r.mark?.after)} />}
         <UnknownTargets n={unknown} />
         {p.grouped && (

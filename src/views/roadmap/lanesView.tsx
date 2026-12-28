@@ -12,11 +12,12 @@ import {
   Toolbar,
 } from '@fluentui/react-components';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import type { ContentViewProps, GroupKey, MapViewState, ViewActions } from '../contract';
+import type { ContentViewProps, GroupKey, MapViewState, ViewActions, ViewContext } from '../contract';
 // The lanes use the Roadmap's bar, mark and hatch classes too.
 import '../../styles/roadmap.css';
 import '../../styles/lanes.css';
 import { DAY } from '../../domain/sprints';
+import type { Conflict } from '../../domain/roadmapConflicts';
 import type { StatusFilter } from '../../domain/workspace';
 import { s as svg } from '../shared/chart/svg';
 import { NoCards } from '../shared/ui';
@@ -25,8 +26,9 @@ import { lastDay } from '../../domain/pace/forecast';
 import { SATISFIED_NOTE, arrowMarker } from '../shared/graph';
 import { cubicPath } from '../shared/helpers';
 import { uid } from '../shared/dom';
+import { ConflictsMenu } from './conflicts';
 import { linesOverHeadings } from './deps';
-import { EdgeButton, showBarText, useEdges, type Edges, type Spot } from './edge';
+import { EdgeButton, showBar, showBarText, useEdges, type Edges, type Spot } from './edge';
 import { FoldButtons, groupKey, useFold } from './fold';
 import { useRowKeys } from './keys';
 import { GroupHead, groupProgress } from './group';
@@ -84,6 +86,7 @@ export function LanesView({
   return (
     <LanesBoard
       data={data}
+      byId={ctx.byId}
       profile={ctx.profile}
       wave={wave}
       targetOf={targetOf}
@@ -98,6 +101,7 @@ export function LanesView({
 
 function LanesBoard({
   data,
+  byId,
   profile,
   wave,
   targetOf,
@@ -108,6 +112,7 @@ function LanesBoard({
   sel,
 }: {
   data: LanesModel;
+  byId: ViewContext['byId'];
   profile: Profile;
   wave: WaveBadges;
   targetOf: Paint['targetOf'];
@@ -190,16 +195,31 @@ function LanesBoard({
   const edges = useEdges(scrollRef, rowsKey, spotOf);
 
   const groups = data.groups;
+  const foldedGroupOf = (id: number): GroupKey | undefined => {
+    const c = cardOf.get(id);
+    if (!c || !groups) return undefined;
+    const key = groupKey(groups[c.group]);
+    return collapsed.has(key) ? key : undefined;
+  };
+  const jump = useRef<number | null>(null);
+  const goTo = (c: Conflict): void => {
+    // The other card's group too, otherwise the line has no start and is not drawn.
+    const waiting = foldedGroupOf(c.pred);
+    if (waiting !== undefined) actions.setGroupsOpen([waiting], true);
+    jump.current = c.succ;
+    actions.select(c.succ);
+  };
   const onFold = useFold({
     selected: sel,
     ready: p !== null,
-    foldedGroupOf: (id) => {
-      const c = p?.cards.find((x) => x.card.id === id);
-      if (!c || !groups) return undefined;
-      const key = groupKey(groups[c.group]);
-      return collapsed.has(key) ? key : undefined;
+    foldedGroupOf,
+    show: (id) => {
+      const scroll = scrollRef.current;
+      const row = scroll?.querySelector<HTMLElement>(`.ln-card[data-id="${id}"]`);
+      row?.scrollIntoView({ block: jump.current === id ? 'center' : 'nearest' });
+      if (scroll && row && jump.current === id) showBar(scroll, row);
+      jump.current = null;
     },
-    show: (id) => scrollRef.current?.querySelector(`.ln-card[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' }),
     actions,
   });
 
@@ -248,6 +268,13 @@ function LanesBoard({
           onChange={(_, d) => setShowDone(d.checked === true)}
         />
         <Caption1 className="rm-count">{p ? `${p.cards.length} of ${data.cards.length}` : null}</Caption1>
+        <ConflictsMenu
+          conflicts={data.conflicts}
+          shown={(id) => cardOf.has(id)}
+          byId={byId}
+          daysOf={data.daysOf}
+          onPick={goTo}
+        />
         <UnknownTargets n={p?.cards.filter((c) => targetOf(c)?.day.why).length ?? 0} />
         {groups && <FoldButtons keys={groups.map(groupKey)} collapsed={collapsed} actions={actions} />}
         {data.undated && <UndatedNote planned={data.extras.some((x) => x.path !== null)} />}

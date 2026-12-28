@@ -22,6 +22,12 @@ export const KIND_LABEL: Record<ConflictKind, string> = {
   before: 'Too early',
 };
 
+// `days`: from the start of the waiting card to the end of the other one; null when a date is missing.
+export function conflictReason({ pred, kind }: Conflict, days: number | null): string {
+  if (kind === 'unplanned') return `${KIND_LABEL[kind]}: #${pred} has no sprint`;
+  return `${KIND_LABEL[kind]}: starts ${days ? `${plural(days, 'day')} ` : ''}before #${pred} ends`;
+}
+
 const note = (kind: ConflictKind): string => KIND_LABEL[kind].toLowerCase();
 
 const conflictFact = (kinds: ReadonlyArray<ConflictKind | null>): Fact => ({

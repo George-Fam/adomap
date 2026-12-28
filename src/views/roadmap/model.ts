@@ -2,8 +2,9 @@ import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { cardSpan, columnPlacer, type Placer } from '../../domain/cardSpan';
 import type { MapColumn } from '../../domain/mapModel';
-import type { Planned, TimeSpan } from '../../domain/roadmapConflicts';
+import type { Conflict, Planned, TimeSpan } from '../../domain/roadmapConflicts';
 import {
+  calendarDays,
   columnEnd,
   columnStart,
   currentIndex,
@@ -139,6 +140,20 @@ export function plannedIn(card: WorkItem, kids: ReadonlyMap<number, WorkItem[]>,
     };
   }
   return { paths, dated };
+}
+
+// `columns` when `planned` counts in columns (boardTime without an axis), null when it holds real times.
+export function conflictDays(
+  { pred, succ }: Conflict,
+  planned: ReadonlyMap<number, Planned>,
+  columns: readonly MapColumn[] | null,
+): number | null {
+  const end = planned.get(pred)?.dated?.to;
+  const start = planned.get(succ)?.dated?.from;
+  if (end === undefined || start === undefined) return null;
+  const from = columns ? columnStart(columns[start] as MapColumn) : start;
+  const to = columns ? columnEnd(columns[end - 1] as MapColumn) : end;
+  return from === null || to === null ? null : calendarDays(from, to - 1);
 }
 
 export function isUndated(columns: readonly MapColumn[]): boolean {
