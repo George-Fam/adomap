@@ -1,17 +1,19 @@
 import { Button, Caption1 } from '@fluentui/react-components';
 import { ChevronRightRegular } from '@fluentui/react-icons';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { formatNumber } from '../../domain/pace/stats';
+import { formatNumber, formatTotal, isShortened } from '../../domain/pace/stats';
 import { plural } from '../shared/format';
 import type { ChainFacts, ChainFocus, HiddenLinks } from './focus';
 
 const STEP = 20;
 
 export function chainFacts(f: ChainFacts): string {
-  return [plural(f.cards, 'card'), f.points > 0 && `${formatNumber(f.points)} pt`, plural(f.waves, 'wave')]
+  return [plural(f.cards, 'card'), f.points > 0 && `${formatTotal(f.points)} pt`, plural(f.waves, 'wave')]
     .filter(Boolean)
     .join(' · ');
 }
+
+export const exactPoints = (f: ChainFacts): string => (isShortened(f.points) ? ` · ${formatNumber(f.points)} pt` : '');
 
 export function hiddenCounts({ cards, links }: { cards: number; links: number }): string {
   return [cards > 0 && plural(cards, 'card'), links > 0 && plural(links, 'link')].filter(Boolean).join(' and ');
@@ -74,7 +76,7 @@ export function Folded({
               appearance="subtle"
               size="small"
               icon={<ChevronRightRegular />}
-              title={`${f.start.title} #${f.start.id}`}
+              title={`${f.start.title} #${f.start.id}${exactPoints(f)}`}
               onClick={() => onFocus(f.start.id)}
             >
               <span className="wv-fold-title">{f.start.title}</span>

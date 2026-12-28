@@ -43,6 +43,7 @@ import {
   descendantsOf,
   estimateAmount,
   estimateWhy,
+  exactPoints,
   leftOutPart,
   countedGroups,
   countedOf,
@@ -146,10 +147,17 @@ function Progress({ s }: { s: Summary }) {
 function Counts({ s }: { s: Summary }) {
   const t = s.tally;
   if (t.count === 0) return <div className="ru-counts" />;
+  const exact = exactPoints(t);
   return (
     <div className="ru-counts">
       <span>{doneText(t)}</span>
-      {t.points > 0 && <span className="ru-pts">{pointsText(t)}</span>}
+      {exact ? (
+        <Tooltip content={exact} relationship="description">
+          <span className="ru-pts">{pointsText(t)}</span>
+        </Tooltip>
+      ) : (
+        t.points > 0 && <span className="ru-pts">{pointsText(t)}</span>
+      )}
     </div>
   );
 }

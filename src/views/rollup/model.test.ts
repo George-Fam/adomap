@@ -12,6 +12,7 @@ import {
   doneText,
   doneWidth,
   estimateWhy,
+  exactPoints,
   forecast,
   groupRow,
   pointsText,
@@ -166,6 +167,15 @@ describe('doneWidth', () => {
     expect(`${doneText(long)} ${pointsText(long)}`).toBe('40/69 536.5/633.5 pts');
     expect(doneWidth([tally(20, 8), long])).toBeGreaterThan(10);
     expect(doneWidth([tally(20, 8)])).toBe(8.5);
+  });
+
+  it('shortens a total from 10,000 points and keeps the exact one', () => {
+    const tally = (points: number, donePoints: number) => ({ count: 214, done: 16, inProgress: 0, points, donePoints });
+    const large = tally(100354.8, 96.8);
+    expect(pointsText(large)).toBe('96.8/100.4K pts');
+    expect(exactPoints(large)).toBe('96.8/100354.8 pts');
+    expect(pointsText(tally(9999, 1760))).toBe('1760/9999 pts');
+    expect(exactPoints(tally(9999, 1760))).toBeNull();
   });
 });
 

@@ -7,6 +7,13 @@ export const pointsWord = (n: number): 'pt' | 'pts' => (formatNumber(Math.abs(n)
 
 export const pointsAmount = (n: number): string => `${formatNumber(n)} ${pointsWord(n)}`;
 
+const THOUSANDS_FROM = 10_000;
+
+export const isShortened = (n: number): boolean => n >= THOUSANDS_FROM;
+
+export const formatTotal = (n: number): string =>
+  isShortened(n) ? `${formatNumber(Math.round(n / 100) / 10)}K` : formatNumber(n);
+
 export function plural(n: number, word: string): string {
   return `${formatNumber(n)} ${word}${n === 1 ? '' : 's'}`;
 }
