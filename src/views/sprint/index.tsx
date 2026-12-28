@@ -11,7 +11,7 @@ import {
 import { ChevronLeftRegular, ChevronRightRegular } from '@fluentui/react-icons';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { isFinished } from '../../domain/sprints';
+import { hasDates, isFinished } from '../../domain/sprints';
 import '../../styles/sprint.css';
 import type { ContentViewProps, SprintViewState, ViewActions, ViewContext } from '../contract';
 import {
@@ -24,9 +24,11 @@ import {
   type Amount,
   type Summary,
 } from '../../domain/sprintReview';
-import { shownSprint } from '../../domain/currentSprint';
+import { nextSprint, shownSprint, sprintSeries } from '../../domain/currentSprint';
+import { waitingNow } from '../../domain/linkItems';
+import { isBlocked } from '../../domain/workspace';
 import { summaryWhy } from './summaryBar';
-import { pointsAmount } from '../../domain/pace/stats';
+import { plural as amountOf, pointsAmount } from '../../domain/pace/stats';
 import type { PaceInput } from '../../domain/pace/input';
 import { countedInput, levelName } from '../../domain/pace/points';
 import { unitOf, type BurndownUnit } from '../../domain/pace/unit';
@@ -40,6 +42,12 @@ import { plural, shortRange } from '../shared/format';
 
 function fmt(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+function whose(teams: readonly string[]): string {
+  if (teams.length === 0) return 'the';
+  if (teams.length > 3) return `the same ${teams.length} teams'`;
+  return `${[teams.slice(0, -1).join(', '), ...teams.slice(-1)].filter(Boolean).join(' and ')}'s`;
 }
 
 function useUnits(ctx: ViewContext) {
@@ -57,31 +65,35 @@ function useUnits(ctx: ViewContext) {
 function ItemRow({
   it,
   finish,
+  waiting,
   selected,
   ctx,
   onItem,
 }: {
   it: WorkItem;
   finish: string | null;
+  waiting: ReadonlySet<number>;
   selected: boolean;
   ctx: ViewContext;
   onItem: (id: number) => void;
 }) {
   const { hasField } = useUnits(ctx);
+  const bucket = classify(it, finish, ctx.profile, waiting);
+  const state = bucket === 'blocked' && !isBlocked(it, ctx.profile) ? `${it.state} · waiting` : it.state;
   return (
     <button
       type="button"
       className={`sprint-item${selected ? ' selected' : ''}`}
       data-id={String(it.id)}
-      data-bucket={classify(it, finish, ctx.profile)}
+      data-bucket={bucket}
       onClick={() => onItem(it.id)}
     >
       <span className="sprint-item-id">{`#${it.id}`}</span>
       <span className="sprint-item-title" title={it.title}>
         {it.title}
       </span>
-      <span className="sprint-item-state" title={it.state}>
-        {it.state}
+      <span className="sprint-item-state" title={state}>
+        {state}
       </span>
       {hasField && it.points !== null && <span className="sprint-item-pts">{pointsAmount(it.points)}</span>}
     </button>
@@ -116,6 +128,7 @@ function GroupRow(p: {
   nTitle?: string;
   items: WorkItem[];
   finish: string | null;
+  waiting: ReadonlySet<number>;
   selected: number | null;
   ctx: ViewContext;
   onItem: (id: number) => void;
@@ -141,6 +154,7 @@ function GroupRow(p: {
             key={it.id}
             it={it}
             finish={p.finish}
+            waiting={p.waiting}
             selected={it.id === p.selected}
             ctx={p.ctx}
             onItem={p.onItem}
@@ -208,7 +222,7 @@ export function SprintView({
   memory: state = {},
 }: ContentViewProps & { memory?: SprintViewState }) {
   const { model, profile } = ctx;
-  const { hasField, usePoints, unit, val } = useUnits(ctx);
+  const { hasField, usePoints, val } = useUnits(ctx);
   const unitName = usePoints ? 'Points' : 'Number';
   const sprints = useMemo(() => sprintIndices(model.columns), [model]);
   const selected = sel.id;
@@ -284,18 +298,18 @@ export function SprintView({
       b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [sel]);
 
+  const waiting = useMemo(() => waitingNow(ctx.openItemLinks, profile), [ctx, profile]);
   const perSprint = useMemo(() => {
     const out = new Map<number, Summary>();
-    for (const i of sprints) out.set(i, summarize(work.countedIn(i), model.columns[i]?.finish ?? null, profile));
+    for (const i of sprints)
+      out.set(i, summarize(work.countedIn(i), model.columns[i]?.finish ?? null, profile, waiting));
     return out;
-  }, [work, sprints, model, profile]);
+  }, [work, sprints, model, profile, waiting]);
   const before = useMemo(
     () =>
       chosen === null
         ? []
-        : velocities(model.columns, perSprint, ctx.asOf, chosen, usePoints)
-            .filter((v) => v.index < chosen)
-            .map((v) => v.value),
+        : velocities(model.columns, perSprint, ctx.asOf, chosen, usePoints).filter((v) => v.index < chosen),
     [perSprint, chosen, usePoints, model, ctx.asOf],
   );
   const groupRows = useMemo(() => (chosen === null ? [] : work.groupsIn(chosen)), [work, chosen]);
@@ -336,30 +350,41 @@ export function SprintView({
 
   const carry = finished
     ? items.filter((it) => {
-        const b = classify(it, finish, profile);
+        const b = classify(it, finish, profile, waiting);
         return b !== 'done' && b !== 'late' && b !== 'removed';
       })
     : [];
   const carryTotal = val(summary.inProgress) + val(summary.blocked) + val(summary.notStarted);
 
-  const avg = recentAverage(before);
+  const amount = (n: number): string => (usePoints ? pointsAmount(n) : amountOf(n, 'item'));
   const planLine = (idx: number, label: string) => {
     const c = model.columns[idx];
     if (!c) return null;
     const plannedHere = val(committed(perSprint.get(idx) ?? summarize([], null, profile)));
-    if (avg === null)
-      return (
-        <p className="sprint-plan">{`${label}${c.name}: planned ${fmt(plannedHere)} ${unit} (no finished sprints to compare)`}</p>
-      );
+    const series = sprintSeries(ctx, idx);
+    const used = before.filter((v) => series.alike(v.index)).slice(-3);
+    const avg = recentAverage(used.map((v) => v.value));
+    const text = `${label}${c.name}: ${amount(plannedHere)} planned`;
+    if (avg === null) return <p className="sprint-plan">{`${text} (no finished sprints to compare)`}</p>;
     const over = plannedHere > avg * 1.1;
+    const n = used.length;
+    const done = n === 1 ? 'done' : 'avg';
+    // Sprints shared with other teams are passed over, so these need not be the team's very last ones.
+    const from = used[0]?.index ?? 0;
+    const passed =
+      series.teams.length === 1 &&
+      before.some((v) => v.index > from && series.follows(v.index) && !series.alike(v.index));
+    const last =
+      (n === 1 ? 'last finished sprint' : `last ${n} finished sprints`) +
+      (passed ? ' not shared with other teams' : '');
     return (
       <p className={`sprint-plan${over ? ' sprint-plan-over' : ''}`}>
-        {`${label}${c.name}: planned ${fmt(plannedHere)} ${unit} vs avg ${fmt(avg)} ${unit} done (last ${Math.min(3, before.length)})`}
-        {over && ' - above recent pace'}
+        {`${text} vs ${amount(avg)} ${done} in ${whose(series.teams)} ${last}`}
+        {over && ' (above recent pace)'}
       </p>
     );
   };
-  const nextIdx = sprints[pos + 1];
+  const nextIdx = nextSprint(model.columns, cur, sprintSeries(ctx, cur));
 
   return (
     <div className="sprint-root" ref={root}>
@@ -426,10 +451,11 @@ export function SprintView({
                 key={String(key)}
                 groupKey={key}
                 name={item ? `#${item.id} ${item.title}` : 'Ungrouped'}
-                summary={summarize(gw, finish, profile)}
+                summary={summarize(gw, finish, profile, waiting)}
                 nTitle={work.level === model.cardLevel ? undefined : `${unitName} of ${levelName(profile, work.level)}`}
                 items={cards.length > 0 ? cards : gw}
                 finish={finish}
+                waiting={waiting}
                 selected={selected}
                 ctx={ctx}
                 onItem={onItem}
@@ -440,11 +466,19 @@ export function SprintView({
       </section>
       {finished && (
         <section className="sprint-section">
-          <h3>{`Carried over (${plural(carry.length, 'item')}, ${fmt(carryTotal)} ${unit})`}</h3>
+          <h3>{`Carried over (${plural(carry.length, 'item')}${usePoints ? `, ${pointsAmount(carryTotal)}` : ''})`}</h3>
           {carry.length === 0 && <p className="sprint-muted">Nothing left open.</p>}
           <div className="sprint-list">
             {carry.map((it) => (
-              <ItemRow key={it.id} it={it} finish={finish} selected={it.id === selected} ctx={ctx} onItem={onItem} />
+              <ItemRow
+                key={it.id}
+                it={it}
+                finish={finish}
+                waiting={waiting}
+                selected={it.id === selected}
+                ctx={ctx}
+                onItem={onItem}
+              />
             ))}
           </div>
         </section>
@@ -452,7 +486,9 @@ export function SprintView({
       <section className="sprint-section">
         <h3>Plan</h3>
         {planLine(cur, '')}
-        {nextIdx !== undefined && planLine(nextIdx, 'Next: ')}
+        {nextIdx !== null
+          ? planLine(nextIdx, 'Next: ')
+          : hasDates(col) && <p className="sprint-plan">No next sprint is planned.</p>}
       </section>
     </div>
   );

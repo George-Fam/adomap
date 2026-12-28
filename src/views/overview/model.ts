@@ -12,7 +12,7 @@ import {
   undatedItems,
   type Hit,
 } from '../attention/model';
-import { heldUp, type HeldUpContext } from '../blockers/model';
+import { heldCount, heldUp, worstHeld, type HeldUpContext } from '../blockers/model';
 
 export interface Worst {
   item: WorkItem;
@@ -26,7 +26,7 @@ export interface Signal {
 }
 
 export interface OverviewSignals {
-  heldUp: Signal & { blocked: number; dependencies: number };
+  heldUp: Signal & { blocked: number; dependencies: number; both: number };
   late: Signal & { undated: number };
   stale: Signal;
   done: Tally & PointTotals;
@@ -47,20 +47,20 @@ export function overviewSignals(ctx: Inputs): OverviewSignals {
   const cards = cardRows(model).map((r) => r.item);
   const input = attentionInput(ctx, DEFAULT_STALE_DAYS);
 
-  const { blocked, open: deps } = heldUp(ctx);
-  // Both lists come oldest first.
-  const held = blocked[0] ?? deps[0];
+  const lists = heldUp(ctx);
+  const held = worstHeld(lists);
   const heldUpSignal = {
-    count: blocked.length + deps.length,
-    blocked: blocked.length,
-    dependencies: deps.length,
+    ...heldCount(lists),
+    blocked: lists.blocked.length,
+    dependencies: lists.open.length,
     worst: held
       ? {
           item: held.item,
           detail:
-            held.age === null
+            (held.age === null
               ? held.item.state
-              : `${plural(held.age, 'day')} ${blocked[0] ? `in ${held.item.state}` : 'open'}`,
+              : `${plural(held.age, 'day')} ${held.kind === 'blocked' ? `in ${held.item.state}` : 'open'}`) +
+            (held.waiting > 0 ? `, holds up ${held.waiting}` : ''),
         }
       : null,
     off: null,

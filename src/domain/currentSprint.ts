@@ -52,3 +52,45 @@ export function shownSprint(
     groups.some((g) => (g.cells[i] ?? []).some((it) => visible(it.id) && !isDone(it)));
   return list.find(open) ?? list[0] ?? null;
 }
+
+export interface SprintSeries {
+  // Whose work the sprint holds; empty when the data does not say.
+  teams: string[];
+  // Held by exactly the same teams, so the totals of the two sprints can be compared.
+  alike: (index: number) => boolean;
+  // In the row of sprints this one belongs to: that of the default team when it has the sprint.
+  follows: (index: number) => boolean;
+}
+
+// A whole project lists the sprints of every team in one row, and teams can share a sprint, so a neighbour in that row
+// can hold the work of other teams.
+export function sprintSeries(
+  { model, forecastTeams: ft, team }: SprintSource & { team?: string },
+  sprint: number,
+): SprintSeries {
+  // A team without any work changes no total.
+  const working = new Set(ft?.owner.values());
+  const teams = (ft?.teams ?? [])
+    .filter((t) => t.team === ft?.fallback || working.has(t.team))
+    .map((t) => ({ team: t.team, paths: new Set(t.iterations.map((it) => it.path)) }));
+  const holders = (i: number): string[] =>
+    teams.filter((t) => t.paths.has(model.columns[i]?.path ?? '')).map((t) => t.team);
+  const own = holders(sprint);
+  const main = own.find((t) => t === ft?.fallback) ?? own[0];
+  return {
+    teams: ft ? own : team ? [team] : [],
+    alike: (i) => holders(i).join('\n') === own.join('\n'),
+    follows: (i) => (main === undefined ? holders(i).length === 0 : holders(i).includes(main)),
+  };
+}
+
+// Only a sprint with dates can be the next one: an iteration without them is a list, not a plan.
+export function nextSprint(columns: readonly MapColumn[], sprint: number, series: SprintSeries): number | null {
+  const startOf = (i: number): number => {
+    const c = columns[i];
+    return c && hasDates(c) ? (columnStart(c) ?? Infinity) : Infinity;
+  };
+  const from = startOf(sprint);
+  const later = sprintIndices(columns).filter((i) => series.follows(i) && startOf(i) > from && startOf(i) < Infinity);
+  return later.length === 0 ? null : later.reduce((a, b) => (startOf(b) < startOf(a) ? b : a));
+}

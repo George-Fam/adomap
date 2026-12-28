@@ -10,7 +10,7 @@ export const BUCKET_LABEL: Record<Bucket, string> = {
   done: 'Done',
   late: 'Done late',
   inProgress: 'In progress',
-  blocked: 'Blocked',
+  blocked: 'Blocked or waiting',
   notStarted: 'Not started',
   removed: 'Removed',
 };

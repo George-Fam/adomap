@@ -14,7 +14,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { teamSprints } from '../../domain/currentSprint';
 import type { Snooze } from '../../state/projectPrefs';
-import type { HeldUp } from '../blockers/model';
+import { heldCount, type HeldUp } from '../blockers/model';
 import type { AttentionViewState, ContentViewProps } from '../contract';
 import '../../styles/attention.css';
 import { EmptyState, NoMatch, TeamNote } from '../shared/ui';
@@ -117,7 +117,7 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
       const awake = here.filter(isAwake);
       return { rows: awake, asleep: here.length - awake.length };
     };
-    const count = (h: HeldUp): number => [...h.blocked, ...h.open].filter(isShown).length;
+    const count = (h: HeldUp): number => heldCount(shownHeld(h, shown)).count;
     const known = new Map(found.map((r) => [r.item.id, r]));
     const asleep = [...snoozed]
       .sort(([, a], [, b]) => bySoonestBack(a, b))

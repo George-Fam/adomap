@@ -46,6 +46,8 @@ export interface ItemLinks extends LinkEnds {
   through: ReadonlySet<number>;
   // The same links with the exact items they point to, for rules that compare those items' own dates.
   exact: readonly ExactLink[];
+  // Every link as the server has it, also between a card and the items inside it, while its predecessor is open.
+  held: readonly { pred: WorkItem; succ: number }[];
 }
 
 export interface ExactLink {
@@ -82,7 +84,24 @@ export function openItemLinks(dependencies: readonly Dependency[], maps: ItemMap
     pairs.set(`${from.id}>${to.id}`, [from.id, to.id]);
     exact.set(`${predecessor}>${successor}`, { pred: predecessor, succ: successor, row: from.row });
   }
-  return { ...linksOf([...pairs.values()]), through, exact: [...exact.values()] };
+  const held = heldLinks(dependencies, (id) => anyItem(maps, id));
+  return { ...linksOf([...pairs.values()]), through, exact: [...exact.values()], held };
+}
+
+// The links that hold an item back: the predecessor is known and open. The burndown reads the history by the same rule.
+export function heldLinks<T extends Pick<WorkItem, 'state_category'>>(
+  links: Iterable<Dependency>,
+  find: (id: number) => T | undefined,
+): { pred: T; succ: number }[] {
+  return [...links].flatMap(({ predecessor, successor }) => {
+    const pred = find(predecessor);
+    return pred && !isDone(pred) ? [{ pred, succ: successor }] : [];
+  });
+}
+
+// As the burndown sees it: the history leaves out the types the profile hides, so a link to one does not count here.
+export function waitingNow({ held }: ItemLinks, profile: Profile): Set<number> {
+  return new Set(held.filter((l) => !profile.hidden_types.includes(l.pred.item_type)).map((l) => l.succ));
 }
 
 export function waitingOnIt(id: number, open: ItemLinks): number[] {

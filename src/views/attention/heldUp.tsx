@@ -3,13 +3,14 @@ import {
   AccordionHeader,
   AccordionItem,
   AccordionPanel,
+  Caption1,
   MessageBar,
   MessageBarBody,
   Subtitle2,
 } from '@fluentui/react-components';
 import { useMemo, type ReactNode } from 'react';
 import type { Profile } from '../../api/generated/Profile';
-import type { BlockedRow, DependencyRow, HeldUp } from '../blockers/model';
+import { heldCount, type BlockedRow, type DependencyRow, type HeldUp } from '../blockers/model';
 import type { ViewActions } from '../contract';
 import { shortDate } from '../shared/format';
 import { EmptyState, NoMatch } from '../shared/ui';
@@ -98,8 +99,14 @@ export function HeldUpTables({ held: all, before, shown, profile, selected, acti
     <Subtitle2 as="h3" className="att-h">{`${text} (${n})`}</Subtitle2>
   );
   if (!all.hasBlocked && !all.hasDeps) return guide(HELD.guideBoth);
+  const { both } = heldCount(held);
   return (
     <>
+      {both > 0 && (
+        <Caption1 as="p" className="att-note">
+          {HELD.both(both)}
+        </Caption1>
+      )}
       {heading(HELD.blocked, held.blocked.length)}
       {!all.hasBlocked ? (
         guide(HELD.guideBlocked)
