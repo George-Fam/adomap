@@ -61,8 +61,6 @@ export function savedLine(info: SavedInfo | null | undefined): string | null {
   return `Last saved by ${name} on ${new Date(info.saved_at * 1000).toLocaleString()}`;
 }
 
-const OPEN_AT_FIRST = ['levels', 'types', 'states'];
-
 function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOptions; close: () => void }) {
   const snap = useAppState((s) => s.snapshot);
   const busy = useAppState((s) => s.busy);
@@ -79,7 +77,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
   const [presets, setPresets] = useState<Profile[] | null>(null);
   const [message, setMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
   const [ioText, setIoText] = useState('');
-  const [open, setOpen] = useState<string[]>(OPEN_AT_FIRST);
+  const [open, setOpen] = useState<string[]>([]);
   const [ui, setUiState] = useState({ perType: false, details: false });
   const [openNotes, setOpenNotes] = useState<ReadonlySet<number>>(() => new Set());
   const [askShared, setAskShared] = useState(false);
@@ -92,6 +90,10 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
     if (askShared || lost) mainBtn.current?.focus();
   }, [askShared]);
   const [fresh, setFresh] = useState(false);
+  // A detected, preset or imported draft under another name than the profile in use. Not compared
+  // while typing: a banner appearing above the name field would move it.
+  const [renamed, setRenamed] = useState(false);
+  const noteName = (name: string): void => setRenamed(name !== store.get().snapshot?.profile?.name);
   const body = useRef<HTMLDivElement>(null);
   const latest = useRef({ draft, overlay });
   useLayoutEffect(() => {
@@ -136,6 +138,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
       setNotes([]);
       setAskShared(false);
       setFresh(false);
+      setRenamed(false);
     }
     return ok;
   }
@@ -155,6 +158,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
     resetNotes();
     apply('profile' in d ? edit.addServerStates(p, d.profile) : p);
     setFresh(true);
+    noteName(p.name);
   }
 
   function presetsForFields(): Promise<Profile[] | AppError> {
@@ -188,6 +192,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
     apply(next);
     setLeft(null);
     setFresh(true);
+    noteName(next.name);
     const all = await presetsForFields();
     if (!alive.current) return;
     setCustom(Array.isArray(all) ? customNames(next, all) : { states: [], types: [] });
@@ -302,8 +307,12 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
     const ids = projectsUsing(snap, snap.profile.id).filter((id) => id !== self);
     return ids.length === 0 ? null : nameList(projectNames(snap.settings, ids), ids.length);
   })();
+  // The name field below already says which profile is in use.
+  const repeatsName = notice?.kind === 'shared' && !!draft && !renamed;
   const noticeText = !others
-    ? (notice?.text ?? null)
+    ? repeatsName
+      ? null
+      : (notice?.text ?? null)
     : notice?.kind === 'shared'
       ? `Uses profile "${snap?.profile?.name ?? ''}", shared with ${others}.`
       : notice
@@ -409,6 +418,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
               onImport={(parsed) => {
                 apply(parsed.profile);
                 setFresh(true);
+                noteName(parsed.profile.name);
                 if (parsed.wiqlFilter !== null) setOverlay({ ...overlay, wiql_filter: parsed.wiqlFilter });
                 resetNotes();
               }}
