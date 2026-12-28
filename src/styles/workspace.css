@@ -19,60 +19,35 @@ body {
 }
 .ws-toolbar {
   display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  padding: 0.4rem 0.75rem 0.45rem;
-  border-bottom: 1px solid var(--line);
-  container: ws-toolbar / inline-size;
-}
-.ws-tabrow {
-  display: flex;
-  /* Wrap totals below the tabs instead of clipping or hiding them when space is tight. */
+  /* The controls move below the tabs when both do not fit on one row. */
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 0.25rem 0.9rem;
-  min-width: 0;
+  align-items: center;
+  gap: 0 0.9rem;
+  padding: 0 0.75rem;
+  border-bottom: 1px solid var(--line);
 }
 .ws-tabs {
   display: flex;
   flex: 0 1 auto;
   flex-wrap: nowrap;
-  align-items: flex-end;
-  gap: 0.9rem;
   min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
   scrollbar-width: thin;
   /* Room for the focus ring inside the scroll box. */
   padding: 2px;
   margin: -2px;
 }
-.ws-tabgroup {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-.ws-tabcap {
-  padding-left: 10px;
-  color: var(--muted);
-  font-size: var(--fs-caption);
-  line-height: 1.2;
-}
-.ws-ctlrow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.9rem;
-  min-height: var(--control-h);
-}
-.ws-purpose {
-  flex: 1 1 16rem;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* Fluent insets the line under a tab by the tab's padding, so both change together. */
+@media (max-width: 560px) {
+  .ws-tabs .fui-Tab {
+    padding-inline: 4px;
+  }
+  .ws-tabs .fui-Tab::before,
+  .ws-tabs .fui-Tab::after {
+    right: 4px;
+    left: 4px;
+  }
 }
 .ws-controls {
   display: flex;
@@ -81,7 +56,11 @@ body {
   justify-content: flex-end;
   align-items: center;
   gap: 0.4rem 0.6rem;
+  margin-block: 6px;
   margin-left: auto;
+}
+.ws-toolbar .ws-controls {
+  padding: 0;
 }
 .ws-controls .fui-Dropdown {
   min-width: 8rem;
@@ -122,27 +101,6 @@ body {
   align-items: center;
   gap: 0.35rem;
 }
-.ws-seg {
-  display: inline-flex;
-}
-
-.ws-totals {
-  display: inline-flex;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  align-items: center;
-  align-self: flex-end;
-  min-height: var(--control-h);
-  gap: 0.5rem;
-  margin-left: auto;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.ws-totals .ws-progress {
-  width: 5rem;
-}
 
 .ws-body {
   display: flex;
@@ -176,12 +134,4 @@ body {
   text-overflow: ellipsis;
   vertical-align: bottom;
   white-space: nowrap;
-}
-
-.ws-totals > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ws-totals > .ws-progress {
-  flex: none;
 }

@@ -8,12 +8,9 @@ import {
   MessageBarActions,
   MessageBarBody,
   Option,
-  ProgressBar,
   SearchBox,
   Spinner,
-  Text,
   Toolbar,
-  ToolbarDivider,
   Tooltip,
 } from '@fluentui/react-components';
 import { DismissRegular } from '@fluentui/react-icons';
@@ -36,11 +33,8 @@ import type { HistoryResult } from '../../api/generated/HistoryResult';
 import type { Profile } from '../../api/generated/Profile';
 import type { Settings } from '../../api/generated/Settings';
 import type { Snapshot } from '../../api/generated/Snapshot';
-import type { WorkItem } from '../../api/generated/WorkItem';
-import { formatNumber, formatTotal, isShortened, pointsAmount, pointsWord } from '../../domain/pace/stats';
 import { anyItem } from '../../domain/linkItems';
 import { highestLevelWithCards, visibleLevels } from '../../domain/mapModel';
-import { pointTotals } from '../../domain/pace/points';
 import { activeProject, EMPTY_OVERLAY } from '../../domain/settings';
 import { hasLanes, listedTeam, primaryOnly } from '../../domain/teams';
 import {
@@ -50,7 +44,6 @@ import {
   noFilters,
   openedView,
   priorities,
-  tally,
   type Filters,
   type StatusFilter,
   type ViewMode,
@@ -68,7 +61,7 @@ import { renamedProjects, type ProjectMemoryStore } from './memory';
 import { FiltersPopover } from './filtersPopover';
 import { ALL_PARTS, PANEL_PART, VIEW_PARTS } from './parts';
 import { useTabIds, ViewTabs, type TabsHandle } from './tabs';
-import { CONTROLS, PURPOSE } from './views';
+import { CONTROLS } from './views';
 
 export interface WorkspaceHost {
   openItem(id: number): unknown;
@@ -110,7 +103,9 @@ function openProject(
   };
 }
 
-const NARROW_PX = 900;
+// Below these widths, Rows and Cards no longer fit beside the tabs and the search, and move into the Filters button.
+const NARROW_PX = 1200;
+const NARROW_WITHOUT_ROWS_PX = 1040;
 
 function useNarrow(ref: RefObject<HTMLElement | null>, px: number): boolean {
   const [narrow, setNarrow] = useState(false);
@@ -133,6 +128,7 @@ export function Workspace({
   dataRound,
   memory: given,
   report,
+  onView,
 }: {
   store: WorkspaceHost;
   settings: Settings | null;
@@ -142,6 +138,8 @@ export function Workspace({
   memory?: ProjectMemoryStore;
   // Opens the report dialog with what is on screen now: its button is outside, in the header.
   report?: Ref<() => void>;
+  // Tells the header which tab is shown: it offers Lanes on Roadmap only.
+  onView?: (view: ViewMode) => void;
 }) {
   const [memory] = useState(() => given ?? createProjectMemory());
   const projects = settings?.projects ?? NO_PROJECTS;
@@ -164,6 +162,7 @@ export function Workspace({
   useEffect(() => {
     if (ready) void loadWhenIdle(ALL_PARTS);
   }, [ready]);
+  useLayoutEffect(() => onView?.(view), [onView, view]);
   const focusOnOpen = useRef(false);
   const content = useRef<HTMLDivElement>(null);
   const clicked = useRef<Element | null>(null);
@@ -178,7 +177,7 @@ export function Workspace({
   const cardsId = useId();
   const ids = useMemo(() => ({ ...tabIds, rows: rowsId, cards: cardsId }), [tabIds, rowsId, cardsId]);
   const toolbar = useRef<HTMLDivElement>(null);
-  const narrow = useNarrow(toolbar, NARROW_PX);
+  const narrow = useNarrow(toolbar, CONTROLS[view].has('rows') ? NARROW_PX : NARROW_WITHOUT_ROWS_PX);
   const projectId = session.id;
 
   const active = activeProject(settings);
@@ -275,7 +274,6 @@ export function Workspace({
       fullCtx,
       team: listedTeam(all, wholeProject),
       prios: profile.fields.priority ? priorities(cards) : [],
-      totals: totalsOf(cards.filter(ctx.isOwn), ctx),
     };
   }, [input, levels, projectName, wholeProject, teamUnits]);
 
@@ -438,7 +436,6 @@ export function Workspace({
   const rowLevels = vis;
   const cardLevels = vis.filter((i) => i >= model.groupLevel);
   const setCount = [f.status !== noFilters.status, f.readyOnly, f.priority !== null].filter(Boolean).length;
-  const totals = built.totals;
 
   const levelLabel = (levels: number[], at: number | undefined): string =>
     at === undefined || !levels.includes(at) ? '' : levelName(at);
@@ -558,62 +555,26 @@ export function Workspace({
     />
   );
 
-  const inPopover = filtering || use.has('rows') || use.has('cards');
-
   return (
     <div className="ws">
       <div className="ws-toolbar" ref={toolbar}>
-        <div className="ws-tabrow">
-          <ViewTabs view={view} ids={ids} onPick={setView} ref={tabs} />
-          {use.has('totals') && totals && (
-            <Tooltip content={totals.title} relationship="description">
-              <div className="ws-totals" tabIndex={0}>
-                <ProgressBar
-                  className="ws-progress"
-                  value={totals.pct / 100}
-                  thickness="large"
-                  aria-label={`${totals.pct}% done`}
-                />
-                <span>{totals.text}</span>
-              </div>
-            </Tooltip>
-          )}
-        </div>
-        <div className="ws-ctlrow">
-          <Text className="ws-purpose" truncate wrap={false} title={PURPOSE[view]}>
-            {PURPOSE[view]}
-          </Text>
-          {use.size > 0 && (
-            <Toolbar className="ws-controls" aria-label="View controls">
-              {narrow ? (
-                <>
-                  {search}
-                  <FiltersPopover
-                    count={setCount}
-                    query={f.query !== ''}
-                    hidden={!inPopover}
-                    narrow
-                    onClear={clearFilters}
-                  >
-                    {levelControls}
-                    {filterControls}
-                  </FiltersPopover>
-                </>
-              ) : (
-                <>
-                  {levelControls}
-                  {(use.has('rows') || use.has('cards')) && filtering && <ToolbarDivider />}
-                  {search}
-                  {filterControls}
-                </>
-              )}
-            </Toolbar>
-          )}
-        </div>
+        <ViewTabs view={view} ids={ids} onPick={setView} ref={tabs} />
+        {use.size > 0 && (
+          <Toolbar className="ws-controls" aria-label="View controls">
+            {!narrow && levelControls}
+            {search}
+            {filtering && (
+              <FiltersPopover count={setCount} query={f.query !== ''} onClear={clearFilters}>
+                {narrow && levelControls}
+                {filterControls}
+              </FiltersPopover>
+            )}
+          </Toolbar>
+        )}
       </div>
       {hint !== null && (
         <MessageBar intent="info" className="ws-hint">
-          <MessageBarBody>{`Opened on ${hint}, your saved view. New: Overview, under Progress, shows where the project stands.`}</MessageBarBody>
+          <MessageBarBody>{`Opened on ${hint}, your saved view. New: Overview shows where the project stands.`}</MessageBarBody>
           <MessageBarActions
             containerAction={
               <Button
@@ -662,19 +623,4 @@ export function Workspace({
       )}
     </div>
   );
-}
-
-function totalsOf(items: WorkItem[], ctx: ViewContext): { pct: number; text: string; title: string } {
-  const t = tally(items);
-  const pct = t.count ? Math.round((100 * t.done) / t.count) : 0;
-  const parts = [`${t.done}/${t.count} done`];
-  let title = 'Cards at the current card level, excluding removed items';
-  if (ctx.profile.fields.points) {
-    const { points, donePoints, level } = pointTotals(ctx, [...ctx.byId.values()].filter(ctx.isOwn));
-    parts.push(`${formatTotal(donePoints)}/${formatTotal(points)} ${pointsWord(points)}${level ? ` (${level})` : ''}`);
-    if (isShortened(points)) title += `; ${formatNumber(donePoints)}/${pointsAmount(points)}`;
-    if (level) title += `; points of all ${level}, the level where most items have points`;
-  }
-  if (t.inProgress) parts.push(`${t.inProgress} in progress`);
-  return { pct, text: parts.join(' · '), title };
 }

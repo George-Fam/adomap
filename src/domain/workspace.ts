@@ -5,40 +5,16 @@ import { DAY, localDayEnd } from './sprints';
 
 export type ViewMode = 'overview' | 'rollup' | 'roadmap' | 'waves' | 'table' | 'attention' | 'sprint';
 
-export interface ViewGroup {
-  id: 'progress' | 'plan' | 'act' | 'items';
-  caption: string;
-  views: ReadonlyArray<readonly [ViewMode, string]>;
-}
-
-// Every ViewMode must appear in exactly one group.
-export const VIEW_GROUPS: readonly ViewGroup[] = [
-  {
-    id: 'progress',
-    caption: 'Progress',
-    views: [
-      ['overview', 'Overview'],
-      ['sprint', 'Sprint'],
-      ['rollup', 'Rollup'],
-    ],
-  },
-  {
-    id: 'plan',
-    caption: 'Plan',
-    views: [
-      ['waves', 'Waves'],
-      ['roadmap', 'Roadmap'],
-    ],
-  },
-  {
-    id: 'act',
-    caption: 'Act',
-    views: [['attention', 'Attention']],
-  },
-  { id: 'items', caption: 'Items', views: [['table', 'Table']] },
+// Every ViewMode, in the order of the tabs.
+export const VIEWS: ReadonlyArray<readonly [ViewMode, string]> = [
+  ['overview', 'Overview'],
+  ['sprint', 'Sprint'],
+  ['rollup', 'Rollup'],
+  ['waves', 'Waves'],
+  ['roadmap', 'Roadmap'],
+  ['attention', 'Attention'],
+  ['table', 'Table'],
 ];
-
-export const VIEWS: ReadonlyArray<readonly [ViewMode, string]> = VIEW_GROUPS.flatMap((g) => g.views);
 
 export const DEFAULT_VIEW: ViewMode = 'overview';
 
