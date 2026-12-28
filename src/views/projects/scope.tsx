@@ -37,7 +37,17 @@ export interface ScopeHandle {
   forgetTeams?: () => void;
 }
 
-export function ScopeSwitch({ store, state, ref }: { store: Store; state: AppState; ref?: Ref<ScopeHandle> }) {
+export function ScopeSwitch({
+  store,
+  state,
+  lanes,
+  ref,
+}: {
+  store: Store;
+  state: AppState;
+  lanes: boolean;
+  ref?: Ref<ScopeHandle>;
+}) {
   const conn = state.snapshot?.settings?.connection;
   const connKey = JSON.stringify([conn?.server_url, conn?.collection, state.signIns]);
   const [lists, setLists] = useState<Lists>(() => ({ conn: connKey, byId: new Map() }));
@@ -104,12 +114,22 @@ export function ScopeSwitch({ store, state, ref }: { store: Store; state: AppSta
         apply={(team) => store.switchTeam(team)}
         search
       />
-      <LanePicker store={store} state={state} teams={options.map(([v]) => v).filter((v) => v !== '')} />
+      <LanePicker store={store} state={state} teams={options.map(([v]) => v).filter((v) => v !== '')} offered={lanes} />
     </span>
   );
 }
 
-function LanePicker({ store, state, teams }: { store: Store; state: AppState; teams: string[] }) {
+function LanePicker({
+  store,
+  state,
+  teams,
+  offered,
+}: {
+  store: Store;
+  state: AppState;
+  teams: string[];
+  offered: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const project = activeProject(state.snapshot?.settings);
   const saved = project?.lane_teams ?? [];
@@ -130,7 +150,8 @@ function LanePicker({ store, state, teams }: { store: Store; state: AppState; te
     if (ok !== false) setOpen(false);
   }
 
-  if (!project || names.length === 0) return null;
+  // An open menu stays while Apply loads, so a failed load keeps the choice.
+  if (!project || names.length === 0 || (!offered && !open)) return null;
   return (
     <Menu
       open={open}

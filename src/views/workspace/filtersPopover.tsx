@@ -5,24 +5,15 @@ import { useState, type ReactNode } from 'react';
 export function FiltersPopover({
   count,
   query,
-  hidden,
-  narrow,
   onClear,
   children,
 }: {
   count: number;
   query: boolean;
-  hidden: boolean;
-  narrow: boolean;
   onClear: () => void;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  // Reset open state so the popover does not reopen when becoming narrow again.
-  if (open && (hidden || !narrow)) setOpen(false);
-
-  if (hidden) return null;
-  if (!narrow) return <>{children}</>;
   return (
     <Popover open={open} onOpenChange={(_, d) => setOpen(d.open)} positioning="below-end" trapFocus>
       <PopoverTrigger disableButtonEnhancement>

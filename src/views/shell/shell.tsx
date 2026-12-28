@@ -25,6 +25,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { Theme } from '../../api/generated/Theme';
 import { redetectFields, redetectText } from '../../domain/profileUpgrade';
 import { activeProject, defaultProfileUse, type DefaultProfileUse } from '../../domain/settings';
+import type { ViewMode } from '../../domain/workspace';
 import { credentialsHint, detectPlatform, keyringText } from '../../domain/signIn';
 import { createRedetectMemory, DEFAULT_PROFILE_DISMISSED_KEY } from '../../state/projectPrefs';
 import type { AppState, Store } from '../../state/store';
@@ -217,6 +218,7 @@ export function Shell() {
   const st = useAppState();
   const scope = useRef<ScopeHandle>(null);
   const report = useRef<() => void>(null);
+  const [view, setView] = useState<ViewMode | null>(null);
 
   async function afterSwitch(): Promise<void> {
     const snap = store.get().snapshot;
@@ -338,53 +340,54 @@ export function Shell() {
           {name}
         </span>
         {desktop && <ProjectSwitcher store={store} state={st} />}
-        <ScopeSwitch store={store} state={st} ref={scope} />
-        <Fetched fetchedAt={snap?.fetched_at ?? null} cached={options.cacheState?.().cached ?? false} />
-        <Toolbar aria-label="Actions" className="bar-actions">
-          <ToolbarButton icon={<DocumentArrowDownRegular />} disabled={!drawable} onClick={() => report.current?.()}>
-            Export report
-          </ToolbarButton>
-          <ToolbarButton
-            className="bar-refresh"
-            appearance="primary"
-            icon={st.busy ? <Spinner size="extra-tiny" /> : <ArrowSyncRegular />}
-            disabled={!snap?.settings}
-            disabledFocusable={st.busy}
-            onClick={() => void doRefresh()}
-          >
-            {st.busy ? 'Working…' : 'Refresh'}
-          </ToolbarButton>
-          {desktop && (
+        <ScopeSwitch store={store} state={st} ref={scope} lanes={view === 'roadmap' || (!drawable && !st.busy)} />
+        <div className="bar-end">
+          <Fetched fetchedAt={snap?.fetched_at ?? null} cached={options.cacheState?.().cached ?? false} />
+          <Toolbar aria-label="Actions" className="bar-actions">
             <ToolbarButton
-              icon={<FolderRegular />}
-              disabled={loading}
-              onClick={() => {
-                if (store.get().snapshot?.settings)
-                  openProjects(store, {
-                    onActiveChanged: () => void afterSwitch(),
-                    onSaved: () => scope.current?.forgetTeams?.(),
-                  });
-                else openSettings(store, { required: false });
-              }}
+              className="bar-refresh"
+              icon={st.busy ? <Spinner size="extra-tiny" /> : <ArrowSyncRegular />}
+              disabled={!snap?.settings}
+              disabledFocusable={st.busy}
+              onClick={() => void doRefresh()}
             >
-              Projects
+              {st.busy ? 'Working…' : 'Refresh'}
             </ToolbarButton>
-          )}
-          <ToolbarButton
-            icon={<DocumentBulletListRegular />}
-            disabled={loading}
-            onClick={() => openProfile(store, profileOptions(options, afterProfileSave))}
-          >
-            Profile
-          </ToolbarButton>
-          <ToolbarButton
-            icon={<SettingsRegular />}
-            disabled={loading}
-            onClick={() => openSettings(store, { required: false, connection: desktop })}
-          >
-            Settings
-          </ToolbarButton>
-        </Toolbar>
+            <ToolbarButton icon={<DocumentArrowDownRegular />} disabled={!drawable} onClick={() => report.current?.()}>
+              Export report
+            </ToolbarButton>
+            {desktop && (
+              <ToolbarButton
+                icon={<FolderRegular />}
+                disabled={loading}
+                onClick={() => {
+                  if (store.get().snapshot?.settings)
+                    openProjects(store, {
+                      onActiveChanged: () => void afterSwitch(),
+                      onSaved: () => scope.current?.forgetTeams?.(),
+                    });
+                  else openSettings(store, { required: false });
+                }}
+              >
+                Projects
+              </ToolbarButton>
+            )}
+            <ToolbarButton
+              icon={<DocumentBulletListRegular />}
+              disabled={loading}
+              onClick={() => openProfile(store, profileOptions(options, afterProfileSave))}
+            >
+              Profile
+            </ToolbarButton>
+            <ToolbarButton
+              icon={<SettingsRegular />}
+              disabled={loading}
+              onClick={() => openSettings(store, { required: false, connection: desktop })}
+            >
+              Settings
+            </ToolbarButton>
+          </Toolbar>
+        </div>
       </header>
       <div className="bar-progress">{st.busy && <ProgressBar thickness="medium" aria-label="Working" />}</div>
       <div className="banners">
@@ -401,6 +404,7 @@ export function Shell() {
             input={shown.input}
             dataRound={shown.round}
             report={report}
+            onView={setView}
           />
         )}
       </section>

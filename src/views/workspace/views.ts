@@ -1,18 +1,8 @@
 import type { ViewMode } from '../../domain/workspace';
 
-export const PURPOSE: Record<ViewMode, string> = {
-  overview: 'Where the project stands, at a glance',
-  sprint: 'How the sprint is going, and what it left open',
-  rollup: 'How far along each part of the work is',
-  roadmap: 'When each piece of work is planned, sprint by sprint',
-  waves: 'What can start now, and what waits on what',
-  attention: 'What needs action this week',
-  table: 'Every item, to sort, search and look up',
-};
+export type ToolbarControl = 'rows' | 'cards' | 'filters';
 
-export type ToolbarControl = 'rows' | 'cards' | 'filters' | 'totals';
-
-const ALL: readonly ToolbarControl[] = ['rows', 'cards', 'filters', 'totals'];
+const ALL: readonly ToolbarControl[] = ['rows', 'cards', 'filters'];
 
 export const CONTROLS: Record<ViewMode, ReadonlySet<ToolbarControl>> = {
   overview: new Set(),
