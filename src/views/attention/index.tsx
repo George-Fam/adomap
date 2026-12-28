@@ -1,16 +1,4 @@
-import {
-  Button,
-  Caption1,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
-  Toolbar,
-  ToolbarRadioButton,
-  ToolbarRadioGroup,
-} from '@fluentui/react-components';
+import { Button, Caption1, Toolbar, ToolbarRadioButton, ToolbarRadioGroup } from '@fluentui/react-components';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { teamSprints } from '../../domain/currentSprint';
 import type { Snooze } from '../../state/projectPrefs';
@@ -20,6 +8,7 @@ import '../../styles/attention.css';
 import { EmptyState, NoMatch, TeamNote } from '../shared/ui';
 import { SCROLL_BOX } from '../shared/virtualRows';
 import { ownColumns, REASONS, snoozedColumns } from './columns';
+import { FilterBar } from './filterBar';
 import { Grid, OrderNote, type ActionColumn, type Column, type Sort } from './grid';
 import { HeldUpTables, shownHeld } from './heldUp';
 import {
@@ -40,12 +29,9 @@ import {
   EMPTY,
   FILTERS,
   HELD,
-  MINOR,
   NEARLY,
   NEXT,
   notChecked,
-  QUIET,
-  quietLabel,
   SNOOZE,
   SNOOZED,
   STALE_AFTER,
@@ -55,7 +41,6 @@ import {
 
 const ALL_KEY = 'all';
 
-const QUIET_KEY = 'quiet';
 const HELD_KEY = 'heldUp';
 const SNOOZED_KEY = 'snoozed';
 const NO_ACTION = new Set([SNOOZED_KEY, 'next', 'nearlyDone']);
@@ -66,27 +51,6 @@ interface FilterList extends FilterText {
   rows: Row[];
   count?: number;
   asleep?: number;
-}
-
-function Quiet({ lists }: { lists: readonly FilterList[] }) {
-  return (
-    <Table size="small" aria-label={QUIET.hint} className="att-quiet">
-      <TableHeader>
-        <TableRow>
-          <TableHeaderCell>{QUIET.check}</TableHeaderCell>
-          <TableHeaderCell>{QUIET.looksFor}</TableHeaderCell>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {lists.map((l) => (
-          <TableRow key={l.key}>
-            <TableCell>{l.label}</TableCell>
-            <TableCell className="att-muted">{l.hint}</TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
-  );
 }
 
 type Props = ContentViewProps & { team: string | null; open?: string; memory?: AttentionViewState };
@@ -111,7 +75,7 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
     (id: number): boolean => !attention.held.cardIds.has(id) || visible(id),
     [attention, visible],
   );
-  const { lists, quiet, hidden } = useMemo(() => {
+  const { lists, hidden } = useMemo(() => {
     const isAwake = (r: Row): boolean => !snoozed.has(r.item.id);
     const isShown = (r: { item: { id: number } }): boolean => shown(r.item.id);
     const found = atThreshold(attention.rows, staleDays);
@@ -137,8 +101,6 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
       rows: filterRows(rows, f.key),
       asleep: filterRows(slept, f.key).length,
     }));
-    const isQuiet = (l: FilterList): boolean => MINOR.has(l.key as ReasonKey) && l.rows.length === 0 && !l.asleep;
-    const quiet = checks.filter(isQuiet);
     const lists: FilterList[] = [
       { key: ALL_KEY, ...ALL, rows, asleep: slept.length },
       {
@@ -151,10 +113,7 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
         asleep: count(attention.held) - count(held),
         rows: [],
       },
-      ...checks.filter((l) => !isQuiet(l)),
-      ...(quiet.length > 0
-        ? [{ key: QUIET_KEY, label: quietLabel(quiet.length), hint: QUIET.hint, order: '', rows: [] }]
-        : []),
+      ...checks,
       { key: 'next', ...NEXT, ...apart(attention.next) },
       {
         key: 'nearlyDone',
@@ -165,7 +124,7 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
       },
       { key: SNOOZED_KEY, ...SNOOZED, rows: asleep.filter(isShown) },
     ];
-    return { lists, quiet, hidden: rows.length < all.length };
+    return { lists, hidden: rows.length < all.length };
   }, [attention, held, snoozed, ctx, staleDays, shown]);
   const list = lists.find((l) => l.key === picked) ?? lists[0];
   const key = list?.key ?? ALL_KEY;
@@ -193,7 +152,7 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
     const { id, grid } = next;
     const root = grid?.isConnected ? grid : body.current;
     const row = id === '' ? null : root?.querySelector<HTMLElement>(`.att-row[data-id="${id}"]`);
-    (row ?? filters.current?.querySelector<HTMLElement>('[aria-checked="true"]'))?.focus();
+    (row ?? filters.current?.querySelector<HTMLElement>('.is-on'))?.focus();
   }, [snoozes]);
 
   const own = useMemo(() => {
@@ -229,22 +188,12 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
   if (!list) return null;
   return (
     <div className="att">
-      <Toolbar
+      <FilterBar
         ref={filters}
-        className="att-filters"
-        size="small"
-        aria-label="Attention filters"
-        checkedValues={{ filter: [list.key] }}
-        onCheckedValueChange={(_, d) => pick(d.checkedItems[0] ?? ALL_KEY)}
-      >
-        <ToolbarRadioGroup className="att-chips">
-          {lists.map((l) => (
-            <ToolbarRadioButton key={l.key} name="filter" value={l.key} appearance="subtle" className="att-chip">
-              {l.key === QUIET_KEY ? l.label : `${l.label} ${l.count ?? l.rows.length}`}
-            </ToolbarRadioButton>
-          ))}
-        </ToolbarRadioGroup>
-      </Toolbar>
+        filters={lists.map((l) => ({ ...l, count: l.count ?? l.rows.length, asleep: l.asleep ?? 0 }))}
+        picked={key}
+        onPick={pick}
+      />
       <TeamNote team={team} />
       <div className="att-order">
         {list.hint && <Caption1>{list.hint}</Caption1>}
@@ -275,9 +224,7 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
       </div>
       <div className="att-body" key={list.key} ref={body} {...SCROLL_BOX}>
         <div>
-          {key === QUIET_KEY ? (
-            <Quiet lists={quiet} />
-          ) : key === HELD_KEY ? (
+          {key === HELD_KEY ? (
             <HeldUpTables
               held={held}
               before={attention.held}

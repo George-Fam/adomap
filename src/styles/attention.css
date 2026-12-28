@@ -13,7 +13,7 @@
   flex-wrap: wrap;
   gap: 0.15rem 0.25rem;
 }
-.att-chips .att-chip {
+.att-filters .att-chip {
   min-width: 0;
   white-space: nowrap;
 }
@@ -141,9 +141,6 @@
 .att-body .att-closed {
   margin: 0.5rem 0;
 }
-.att-body .att-quiet {
-  max-width: 50rem;
-}
 .att-done {
   display: grid;
   gap: 0.25rem;
@@ -160,7 +157,7 @@
 .att .att-foot {
   padding-inline: 0.75rem;
 }
-.att-chips .att-chip[aria-checked='true'] {
+.att-filters .att-chip.is-on {
   color: var(--accent);
   font-weight: 600;
 }
