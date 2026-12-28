@@ -1,0 +1,208 @@
+/*
+ * Windows contrast themes repaint HTML and drop shadows, but leave SVG paint alone. Restate only what that loses.
+ * Imported via fluent.css so MCP images skip it; repeated :root outranks view rules.
+ */
+@media (forced-colors: active) {
+  /* SVG reads these variables directly, and the host theme may be light on a dark contrast theme. */
+  :root:root:root {
+    --fg: CanvasText;
+    --muted: CanvasText;
+    --bg: Canvas;
+    --surface: Canvas;
+    --accent: Highlight;
+    --accent-fg: HighlightText;
+  }
+
+  :root:root .chart-grid {
+    stroke: GrayText;
+  }
+
+  /* Highlight marks selection and the current period; keyboard focus uses CanvasText so the two stay distinct. */
+  :root:root :focus-visible:not(.selected, .is-selected, [class*='fui-']) {
+    outline-color: CanvasText;
+  }
+  :root:root .sprint-item.selected,
+  :root:root .wv-card.is-selected {
+    outline-color: Highlight;
+  }
+  :root:root .ru-selected > .ru-layout,
+  :root:root .rm-selected .rm-label,
+  :root:root .ln-sel .ln-labelcell {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+  :root:root .rm-selected .rm-bar,
+  :root:root .ln-sel .ln-bar {
+    outline: 3px solid Highlight;
+  }
+  :root:root .att-filters .att-chip.is-on {
+    color: ButtonText;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  :root:root .att-filters .att-chip.is-on[aria-checked='true'] {
+    color: HighlightText;
+  }
+  :root:root .chip {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  /* Status bars and keys use patterns instead of colour; not started stays empty. */
+  :root:root .sprint-bar,
+  :root:root .sprint-sum-sq,
+  :root:root .sprint-item::before,
+  :root:root .ru-prog {
+    forced-color-adjust: none;
+    background-color: Canvas;
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+  :root:root .sprint-seg {
+    box-shadow: none;
+    border-right: 1px solid CanvasText;
+  }
+  :root:root .sprint-seg-notStarted {
+    background: Canvas;
+  }
+  :root:root .sprint-seg-done,
+  :root:root [data-bucket='done'] > .sprint-sum-sq,
+  :root:root .sprint-item[data-bucket='done']::before,
+  :root:root .ru-fill-done {
+    background: CanvasText;
+  }
+  :root:root .sprint-seg-inProgress,
+  :root:root [data-bucket='inProgress'] > .sprint-sum-sq,
+  :root:root .sprint-item[data-bucket='inProgress']::before,
+  :root:root .ru-fill-wip {
+    background: repeating-linear-gradient(45deg, CanvasText 0 2px, Canvas 2px 4px);
+  }
+  :root:root .sprint-seg-blocked,
+  :root:root [data-bucket='blocked'] > .sprint-sum-sq,
+  :root:root .sprint-item[data-bucket='blocked']::before {
+    background: repeating-linear-gradient(90deg, CanvasText 0 2px, Canvas 2px 4px);
+  }
+  :root:root .sprint-seg-late,
+  :root:root [data-bucket='late'] > .sprint-sum-sq,
+  :root:root .sprint-item[data-bucket='late']::before {
+    background: repeating-linear-gradient(0deg, CanvasText 0 2px, Canvas 2px 4px);
+  }
+
+  /* Charts keep their SVG series colours, so keys keep theirs too; edges add non-colour separation. */
+  :root:root .chart-swatch,
+  :root:root .chart-tip-swatch,
+  :root:root .ln-swatch,
+  :root:root .ln-dot,
+  :root:root .panel-swatch {
+    forced-color-adjust: none;
+    outline: 1px solid CanvasText;
+  }
+  /* The line keys are a border only: an outline would box them. */
+  :root:root .chart-swatch-line,
+  :root:root .chart-swatch-dashed,
+  :root:root .chart-swatch-dotted {
+    outline: 0;
+  }
+  /* Stacked area boundaries are the 1.5px lines drawn after .chart-area. */
+  :root:root .chart-area ~ .chart-line[stroke-width='1.5'],
+  :root:root .chart-bar.chart-seg {
+    stroke: CanvasText;
+  }
+  :root:root .chart-chain-late {
+    stroke: CanvasText;
+    stroke-width: 3px;
+    stroke-dasharray: 4 2;
+  }
+
+  /* Waves: an inner outline marks ready cards; a double border marks cycles. */
+  :root:root .wv-card.is-ready:not(.is-selected, :focus-visible) {
+    outline: 1px solid CanvasText;
+    outline-offset: -4px;
+  }
+  :root:root .wv-card.is-cycle {
+    border: 3px double CanvasText;
+  }
+  :root:root .wv-content.has-chain .wv-card.in-chain {
+    border-color: Highlight;
+  }
+  :root:root .wv-content.has-chain .wv-card:not(.in-chain) {
+    border-color: GrayText;
+    color: GrayText;
+  }
+  :root:root:root:root .wv-arrow,
+  :root:root:root:root .rm-dep-line,
+  :root:root:root:root .ln-arrow {
+    opacity: 1;
+  }
+  :root:root:root:root .wv-arrow.is-satisfied,
+  :root:root:root:root .rm-dep-line.rm-dep-satisfied,
+  :root:root:root:root .rm-dep-line.rm-dep-dim,
+  :root:root:root:root .ln-arrow.is-satisfied {
+    stroke: GrayText;
+  }
+
+  /* Roadmap: draw progress as a bottom strip so a solid fill does not hide bar text. */
+  :root:root .rm-fill {
+    forced-color-adjust: none;
+    top: auto;
+    height: 4px;
+    background: CanvasText;
+    opacity: 1;
+  }
+  :root:root .rm-bar[data-cat='proposed'],
+  :root:root .ln-bar[data-cat='proposed'] {
+    border-style: dotted;
+  }
+  :root:root .rm-bar[data-cat='completed'],
+  :root:root .ln-bar[data-cat='completed'] {
+    border-width: 3px;
+    border-style: double;
+  }
+  :root:root .rm-blocked-sign {
+    fill: CanvasText;
+  }
+  :root:root .rm-target {
+    forced-color-adjust: none;
+    --rm-target: CanvasText;
+  }
+  :root:root .rm-target.rm-late::after {
+    width: 7px;
+    margin-left: -4px;
+    background: repeating-linear-gradient(CanvasText 0 3px, Canvas 3px 5px);
+  }
+  :root:root .rm-target.rm-byend.rm-late::after {
+    margin-left: -7px;
+    background: Canvas;
+    border-style: dashed;
+    border-width: 2px;
+  }
+  :root:root .rm-headcell.rm-current,
+  :root:root .ln-sprint.ln-cur {
+    border-bottom: 4px solid Highlight;
+  }
+  :root:root .rm-cell.rm-current {
+    border-inline: 2px solid Highlight;
+  }
+  :root:root .ln-today {
+    forced-color-adjust: none;
+    background: Highlight;
+    opacity: 1;
+  }
+  :root:root .ln-todaylabel {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  /* Profile notes: a square warns, a circle is a task. */
+  :root:root .pn-row::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  :root:root .pn-todo::before {
+    border-radius: 50%;
+  }
+  :root:root .ru-root .ru-dim > .ru-layout {
+    color: GrayText;
+  }
+}
