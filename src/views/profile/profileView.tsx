@@ -31,7 +31,8 @@ import {
 } from '../../domain/settings';
 import { projectNames } from '../../domain/projects';
 import type { Store } from '../../state/store';
-import { useAppState } from '../app/hooks';
+import { useAppState, useHost } from '../app/hooks';
+import { Illustration } from '../shared/illustration';
 import { closesOn } from '../settings/dialog';
 import '../../styles/profile.css';
 import { customNames, type CustomNames, type Target } from './detectionNotes';
@@ -63,6 +64,7 @@ export function savedLine(info: SavedInfo | null | undefined): string | null {
 }
 
 function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOptions; close: () => void }) {
+  const host = useHost();
   const snap = useAppState((s) => s.snapshot);
   const busy = useAppState((s) => s.busy);
   const err = useAppState((s) => s.error);
@@ -325,11 +327,16 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
   };
   const keepDefault = unknownProcess && <Button onClick={useDefault}>Use collection default</Button>;
   const n = users();
+  // Show in the extension only; the desktop setup dialog has no room for the drawing.
+  const firstSetup = host.mode === 'extension' && !draft && !snap?.profile;
   const sharedName = snap?.profile?.name ?? '';
 
   return (
     <DialogBody>
-      <DialogTitle>{draft ? 'Profile' : 'Set up the process profile'}</DialogTitle>
+      <DialogTitle>
+        {firstSetup && <Illustration name="map" />}
+        {draft ? 'Profile' : 'Set up the process profile'}
+      </DialogTitle>
       <DialogContent className="settings-form profile-form" ref={body}>
         {saved && (
           <Text size={200} className="settings-hint">

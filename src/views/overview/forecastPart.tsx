@@ -1,5 +1,19 @@
 import { Caption1 } from '@fluentui/react-components';
+import { useRef, type MouseEvent } from 'react';
+import { openNixie } from '../app/openDialogs';
 import type { ForecastText } from './forecastLines';
+
+// Hidden on purpose: nothing on the page says that the date reacts to 5 quick clicks.
+function ForecastDate({ label, day }: { label: string; day: string }) {
+  const clicks = useRef<number[]>([]);
+  const onClick = (e: MouseEvent): void => {
+    clicks.current = [...clicks.current.filter((at) => e.timeStamp - at < 3000), e.timeStamp];
+    if (clicks.current.length < 5 || matchMedia('(forced-colors: active)').matches) return;
+    clicks.current = [];
+    openNixie({ label, digits: day.replaceAll('-', '.'), from: e.currentTarget.getBoundingClientRect() });
+  };
+  return <b onClick={onClick}>{label}</b>;
+}
 
 export function ForecastPart({ text }: { text: ForecastText | null | undefined }) {
   const ready = text !== undefined;
@@ -14,7 +28,7 @@ export function ForecastPart({ text }: { text: ForecastText | null | undefined }
         <>
           {text.now && (
             <p>
-              50% likely done: <b>{text.now}</b>
+              50% likely done: {text.day ? <ForecastDate label={text.now} day={text.day} /> : <b>{text.now}</b>}
               <span className="ov-muted">{text.was}</span>
             </p>
           )}

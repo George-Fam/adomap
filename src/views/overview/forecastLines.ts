@@ -33,6 +33,8 @@ export const forecastNow = (ctx: ViewContext): ReturnType<typeof outcomeOf> =>
 export interface ForecastText {
   level: string | null;
   now: string | null;
+  // YYYY-MM-DD, when `now` is a date.
+  day: string | null;
   was: string;
   split: string | null;
   notes: string[];
@@ -77,6 +79,7 @@ export async function forecastText(
   const text: ForecastText = {
     level: setup.level === ctx.model.cardLevel ? null : (ctx.profile.levels[setup.level]?.name ?? null),
     now: nameOf(now, ctx.asOf),
+    day: now.kind === 'date' ? now.day : null,
     was: wasText(now, was, ctx.asOf),
     split: null,
     notes: leftOut > 0 && now.kind !== 'none' ? [leftOutText(leftOut)] : [],

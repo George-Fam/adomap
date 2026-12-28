@@ -235,6 +235,7 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
     if (token.current) token.current.value = '';
   };
   const [saving, setSaving] = useState(false);
+  const [forgot, setForgot] = useState(false);
   const [added, setAdded] = useState<{ name: string; notice: ProfileNotice } | null>(null);
   const [spnConfirm, setSpnConfirm] = useState<Fields | null>(null);
   const serverEdited = useRef(false);
@@ -539,12 +540,17 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
                   disabled={!state.snapshot?.has_token}
                   onClick={() => {
                     void store.clearToken().then((ok) => {
-                      if (ok) opts.onSaved?.();
+                      if (!ok) return;
+                      setForgot(true);
+                      opts.onSaved?.();
                     });
                   }}
                 >
                   Forget token
                 </Button>
+                <Text role="status" size={200} className="settings-hint">
+                  {forgot && !state.snapshot?.has_token && 'Token removed. See you, space cowboy...'}
+                </Text>
               </div>
               <div className="settings-row">
                 <Checkbox

@@ -32,6 +32,7 @@ import type { AppState, Store } from '../../state/store';
 import type { ProfileOptions } from '../profile/profileView';
 import { ScopeSwitch, type ScopeHandle } from '../projects/scope';
 import { ProjectSwitcher, switcherShown } from '../projects/switcher';
+import { Loading } from '../shared/illustration';
 import { EmptyState } from '../shared/ui';
 import { isDialogOpen } from '../app/dialogs';
 import { openProfile, openProjects, openSettings } from '../app/openDialogs';
@@ -270,7 +271,8 @@ export function Shell() {
   if (!snap) empty = '';
   else if (!snap.settings) empty = 'Not configured yet. Open Settings to connect.';
   else if (!snap.profile) empty = 'No process profile yet. Open Profile to set one up.';
-  else if (!snap.data) empty = 'No data yet. Select Refresh.';
+  else if (!snap.data && !st.busy) empty = 'No data yet. Select Refresh.';
+  const firstFetch = !!(snap?.settings && snap.profile && !snap.data) && st.busy;
 
   // While a dialog is open it shows the error itself.
   const dialogOpen = useAppSlotsOpen();
@@ -394,7 +396,7 @@ export function Shell() {
         <MessageBarGroup>{bars}</MessageBarGroup>
         <ProfileBanner st={st} options={options} />
       </div>
-      {!snap && <Spinner className="empty" size="small" label="Loading…" />}
+      {(!snap || firstFetch) && <Loading busy={st.busy} />}
       <EmptyState className="empty" text={empty} hidden={empty === ''} />
       <section id="map-root" aria-label="Work item map" hidden={!drawable}>
         {shown.input && (

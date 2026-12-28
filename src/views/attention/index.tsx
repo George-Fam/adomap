@@ -5,6 +5,7 @@ import type { Snooze } from '../../state/projectPrefs';
 import { heldCount, type HeldUp } from '../blockers/model';
 import type { AttentionViewState, ContentViewProps } from '../contract';
 import '../../styles/attention.css';
+import { Illustration } from '../shared/illustration';
 import { EmptyState, NoMatch, TeamNote } from '../shared/ui';
 import { SCROLL_BOX } from '../shared/virtualRows';
 import { ownColumns, REASONS, snoozedColumns } from './columns';
@@ -186,6 +187,7 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
   }, [ctx, now, setSnooze]);
 
   if (!list) return null;
+  const calm = list.key === ALL_KEY && !list.asleep;
   return (
     <div className="att">
       <FilterBar
@@ -251,7 +253,10 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
           ) : hidden ? (
             <NoMatch actions={actions} />
           ) : (
-            <EmptyState text={list.asleep ? EMPTY.asleep : (EMPTY[list.key] ?? EMPTY.other)} />
+            <div className={calm ? 'art-stack' : undefined}>
+              {calm && <Illustration name="stoat" />}
+              <EmptyState text={list.asleep ? EMPTY.asleep : (EMPTY[list.key] ?? EMPTY.other)} />
+            </div>
           )}
           {list.key === 'late' && attention.undated > 0 && (
             <Caption1 as="p" className="att-note">

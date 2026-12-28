@@ -1,8 +1,17 @@
-# adomap
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img alt="adomap" src="docs/images/logo-light.svg" height="72">
+  </picture>
+</h1>
 
 Read-only map and planning workspace for Azure DevOps Server and Azure DevOps Services, built for custom processes.
 
-![adomap Overview with What changed, Needs attention and five status rows](docs/images/overview.png)
+<a href="extension/images/waves.png"><img alt="Waves view of story cards linked by dependency arrows across 5 waves and 4 epic rows, with a wave limit of 5 cards" src="extension/images/waves.png" width="100%"></a>
+
+| Roadmap | Overview | Attention | Rollup |
+|:---:|:---:|:---:|:---:|
+| <a href="extension/images/roadmap.png"><img alt="Roadmap view plotting features across sprints with progress bars, dependency arrows, and planning conflicts" src="extension/images/roadmap.png" width="164"></a> | <a href="extension/images/overview.png"><img alt="adomap Overview with What changed, Needs attention and five status rows" src="extension/images/overview.png" width="164"></a> | <a href="extension/images/attention.png"><img alt="Attention view listing each item once with the reasons why it needs action" src="extension/images/attention.png" width="164"></a> | <a href="extension/images/rollup.png"><img alt="Rollup view of initiatives and features with progress bars, counts, alerts, sprints, and finish dates" src="extension/images/rollup.png" width="164"></a> |
 
 adomap never changes work items. The web extension saves only its own shared settings documents.
 

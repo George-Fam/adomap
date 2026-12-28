@@ -1,0 +1,40 @@
+.art {
+  display: block;
+  width: 180px;
+  height: auto;
+  margin: 0 auto;
+}
+.art-dark {
+  display: none;
+}
+/* An explicit theme choice overrides the OS preference, matching index.css. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .art-light {
+    display: none;
+  }
+  :root:not([data-theme='light']) .art-dark {
+    display: block;
+  }
+}
+:root[data-theme='dark'] .art-light {
+  display: none;
+}
+:root[data-theme='dark'] .art-dark {
+  display: block;
+}
+/* Hide drawings in forced-colors mode because their fixed colours do not adapt. Repeat :root to override the dark rules without !important. */
+@media (forced-colors: active) {
+  :root:root .art {
+    display: none;
+  }
+}
+.art-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 4rem;
+  text-align: center;
+}
+.profile-dialog .art {
+  margin-bottom: 1rem;
+}

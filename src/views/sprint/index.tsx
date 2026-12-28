@@ -367,6 +367,10 @@ export function SprintView({
         return b !== 'done' && b !== 'late' && b !== 'removed';
       })
     : [];
+  const allDone =
+    carry.length === 0 &&
+    items.some((it) => classify(it, finish, profile, waiting) === 'done') &&
+    model.groups.every((g) => (g.cells[cur] ?? []).every((it) => visible(it.id)));
   const carryTotal = val(summary.inProgress) + val(summary.blocked) + val(summary.notStarted);
 
   const amount = (n: number): string => (usePoints ? pointsAmount(n) : amountOf(n, 'item'));
@@ -484,7 +488,9 @@ export function SprintView({
       {finished && (
         <section className="sprint-section">
           <h3>{`Carried over (${plural(carry.length, 'item')}${usePoints ? `, ${pointsAmount(carryTotal)}` : ''})`}</h3>
-          {carry.length === 0 && <p className="sprint-muted">Nothing left open.</p>}
+          {carry.length === 0 && (
+            <p className="sprint-muted">Nothing left open.{allDone && " You're not gonna carry that weight."}</p>
+          )}
           <div className="sprint-list">
             {carry.map((it) => (
               <ItemRow
