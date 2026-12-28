@@ -35,9 +35,6 @@ export function riskReason(
   return { text: inside(`${plural(days, 'day')} late for #${succ}`), full };
 }
 
-// Checks grouped under the zero-hit filter when they have no matches.
-export const MINOR = new Set<ReasonKey>(['notStarted', 'doneLate', 'noOwner', 'mismatch', 'blockedNoReason']);
-
 const URGENT_FIRST = 'Most urgent first';
 
 export interface FilterText {
@@ -93,6 +90,15 @@ export const FILTERS: ReadonlyArray<FilterText & { key: ReasonKey }> = [
     order: URGENT_FIRST,
   },
 ];
+
+// Always in the bar; the others are in the menu after it.
+export const IN_BAR: ReadonlySet<string> = new Set(['all', 'heldUp', 'late', 'stale', 'next']);
+
+export const MORE = {
+  button: (n: number): string => (n > 0 ? `More filters (${n})` : 'More filters'),
+  chosen: (label: string, n: number): string => `More: ${label} ${n}`,
+  nothing: 'No items',
+};
 
 export const SORT = {
   by: (heading: string): string => `Sorted by ${heading}`,
@@ -193,9 +199,6 @@ export const HEADS = {
 };
 
 export const under = (parent: string): string => `under ${parent}`;
-
-export const QUIET = { hint: 'These checks found nothing', check: 'Check', looksFor: 'What it looks for' };
-export const quietLabel = (n: number): string => `${plural(n, 'check')} with 0`;
 
 export const STALE_AFTER = 'Stale after';
 
