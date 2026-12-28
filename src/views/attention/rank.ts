@@ -78,7 +78,8 @@ function risksByRow(ctx: AttentionContext): Map<number, Risk> {
   return out;
 }
 
-export function buildAttention(ctx: AttentionContext, staleDays: number = THRESHOLDS[0]): Attention {
+// `shownAt` is for the page: dates in reasons are then written for the screen instead of ISO.
+export function buildAttention(ctx: AttentionContext, staleDays: number = THRESHOLDS[0], shownAt?: string): Attention {
   const input = attentionInput(ctx, staleDays);
   const rowOf = (item: WorkItem): Row => ({
     item,
@@ -118,7 +119,8 @@ export function buildAttention(ctx: AttentionContext, staleDays: number = THRESH
   }
   for (const [id, d] of risksByRow(ctx)) {
     const item = ctx.byId.get(id);
-    if (item && ctx.isOwn(item)) rowFor(item).reasons.push({ key: 'risk', text: riskReason(d, id), amount: d.days });
+    if (item && ctx.isOwn(item))
+      rowFor(item).reasons.push({ key: 'risk', text: riskReason(d, id, shownAt), amount: d.days });
   }
   const held = heldUp(ctx);
   for (const r of held.blocked)

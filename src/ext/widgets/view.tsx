@@ -8,7 +8,7 @@ import { isFinished } from '../../domain/sprints';
 import '../../styles/fluent.css';
 import { createPart, usePart } from '../../views/app/part';
 import { useFluentTheme, useThemeVariables } from '../../views/shared/theme';
-import { isoDay } from '../../views/shared/format';
+import { shortRange } from '../../views/shared/format';
 import type { PaceContext } from '../../views/sprint/pace/types';
 import { summaryWhy } from '../../views/sprint/summaryBar';
 import { SummaryBar } from '../../views/sprint/summaryBarView';
@@ -103,7 +103,7 @@ function WidgetBodyView({ body, cols, rows }: { body: WidgetBody; cols: number; 
 
 function SprintLine({ view, sprint, unit }: { view: WidgetView; sprint: number; unit: BurndownUnit }) {
   const col = view.ctx.model.columns[sprint];
-  const range = col && (col.start || col.finish) ? [col.start, col.finish].map((d) => isoDay(d, '?')).join(' to ') : '';
+  const range = col && (col.start || col.finish) ? shortRange(col.start, col.finish, view.ctx.asOf, '?') : '';
   const { units } = view.ctx;
   const why = unit === view.unit ? units && unitWhy(units) : 'Chosen in widget settings';
   const name = unit === 'points' ? 'Points' : 'Count';

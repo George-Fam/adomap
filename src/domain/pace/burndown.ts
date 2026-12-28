@@ -1,3 +1,4 @@
+import { MONTHS } from '../dates';
 import type { HistoryItem } from '../../api/generated/HistoryItem';
 import type { HistoryRequest } from '../../api/generated/HistoryRequest';
 import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
@@ -43,7 +44,6 @@ export interface BurndownPoint {
   ideal: number;
 }
 
-export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 // History requests and answers expect whole-second UTC timestamps (no fractional seconds).

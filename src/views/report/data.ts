@@ -3,8 +3,9 @@ import type { HistoryRequest } from '../../api/generated/HistoryRequest';
 import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { dayText, partsOf } from '../../domain/dates';
 import { PACE_WORD, paceMeasure, sprintPace, type SprintPace } from '../../domain/overview/pace';
-import { day, forecastEnd, forecastNow, forecastSentence, lastDay, type Forecast } from '../../domain/pace/forecast';
+import { forecastEnd, forecastNow, forecastSentence, lastDay, type Forecast } from '../../domain/pace/forecast';
 import type { HistoryLoad } from '../../domain/pace/share';
 import { formatNumber } from '../../domain/pace/stats';
 import { shownSprint } from '../../domain/currentSprint';
@@ -134,7 +135,7 @@ function dateFigure(f: { note: string } | { d: Forecast }, at: 'done50' | 'done8
   const { d } = f;
   if (!d.sim) return { value: 'Done', label };
   const k = d.sim[at];
-  return { value: k === null ? 'Later' : day(lastDay(forecastEnd(d, k)), forecastNow(d).now), label };
+  return { value: k === null ? 'Later' : dayText(partsOf(new Date(lastDay(forecastEnd(d, k))))), label };
 }
 
 // Without "What changed" there is room for more notes.
@@ -169,7 +170,7 @@ function changeText({ count: n, text, items }: Line, ctx: ViewContext): string {
 // Follows the date directly: " was 2 May", or a sentence of its own that starts with a full stop.
 const forecastWas = (was: string): string => (was.startsWith('.') ? was : `,${was}.`);
 
-async function changesOf({ ctx, reading, now }: ReportInput): Promise<ReportData['changes']> {
+async function changesOf({ ctx, reading }: ReportInput): Promise<ReportData['changes']> {
   const r = reading && readingOf(ctx, reading.overlay, reading.loaded);
   if (r?.kind !== 'changes') return null;
   const lines = r.lines.map((l) => clip(changeText(l, ctx), LIMITS.line));
@@ -177,7 +178,7 @@ async function changesOf({ ctx, reading, now }: ReportInput): Promise<ReportData
   const f = await forecastText(ctx, r.mark, () => Promise.resolve());
   const on = f.level ? `Forecast, counted on ${f.level}` : 'Forecast';
   return {
-    since: sinceText(r.mark.read_at, new Date(now)),
+    since: sinceText(r.mark.read_at),
     lines: [
       ...(lines.length > 0 ? lines.slice(0, LIMITS.lines) : ['No item changed.']),
       ...(more > 0 ? [`${plural(more, 'more kind')} of change`] : []),

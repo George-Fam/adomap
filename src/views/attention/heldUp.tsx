@@ -11,7 +11,7 @@ import { useMemo, type ReactNode } from 'react';
 import type { Profile } from '../../api/generated/Profile';
 import type { BlockedRow, DependencyRow, HeldUp } from '../blockers/model';
 import type { ViewActions } from '../contract';
-import { isoDay } from '../shared/format';
+import { shortDate } from '../shared/format';
 import { EmptyState, NoMatch } from '../shared/ui';
 import { days, late, none } from './cells';
 import { Grid, type ActionColumn, type Column } from './grid';
@@ -27,7 +27,7 @@ const BLOCKED: ReadonlyArray<Column<BlockedRow>> = [
   { id: 'below', label: HEADS.below, share: 1.5, cell: (r) => r.openBelow || none('0') },
 ];
 
-const DEPENDENCIES: ReadonlyArray<Column<DependencyRow>> = [
+const dependencyColumns = (asOf: string): ReadonlyArray<Column<DependencyRow>> => [
   { id: 'owner', label: HEADS.owner, share: 2.6, cell: (r) => r.item.external_owner || none() },
   { id: 'openFor', label: HEADS.openFor, share: 1.6, cell: (r) => days(r.age) },
   {
@@ -37,13 +37,13 @@ const DEPENDENCIES: ReadonlyArray<Column<DependencyRow>> = [
     cell: (r) =>
       r.late ? (
         <span>
-          {late(isoDay(r.late.due))}
+          {late(shortDate(r.late.due, asOf))}
           {r.late.sprint !== null && <span className="att-type">{r.late.sprint}</span>}
         </span>
       ) : r.item.target === null ? (
         none()
       ) : (
-        isoDay(r.item.target)
+        shortDate(r.item.target, asOf)
       ),
   },
   {
@@ -68,6 +68,7 @@ interface Props {
   selected: number | null;
   actions: ViewActions;
   action: ActionColumn;
+  asOf: string;
 }
 
 export function shownHeld(held: HeldUp, shown: (id: number) => boolean): HeldUp {
@@ -80,9 +81,10 @@ export function shownHeld(held: HeldUp, shown: (id: number) => boolean): HeldUp 
   };
 }
 
-export function HeldUpTables({ held: all, before, shown, profile, selected, actions, action }: Props) {
+export function HeldUpTables({ held: all, before, shown, profile, selected, actions, action, asOf }: Props) {
   const held = useMemo(() => shownHeld(all, shown), [all, shown]);
   const common = { profile, selected, actions, action };
+  const dependencies = useMemo(() => dependencyColumns(asOf), [asOf]);
   const guide = (text: string): ReactNode => (
     <MessageBar intent="info" className="att-guide">
       <MessageBarBody>{text}</MessageBarBody>
@@ -110,7 +112,7 @@ export function HeldUpTables({ held: all, before, shown, profile, selected, acti
       {!all.hasDeps ? (
         guide(HELD.guideDeps)
       ) : held.open.length > 0 ? (
-        <Grid label={HELD.dependencies} rows={held.open} own={DEPENDENCIES} {...common} />
+        <Grid label={HELD.dependencies} rows={held.open} own={dependencies} {...common} />
       ) : (
         empty('open', HELD.noDeps)
       )}
@@ -119,7 +121,7 @@ export function HeldUpTables({ held: all, before, shown, profile, selected, acti
           <AccordionItem value="closed">
             <AccordionHeader size="small">{HELD.closed(held.closed.length)}</AccordionHeader>
             <AccordionPanel>
-              <Grid label={HELD.closedLabel} rows={held.closed} own={DEPENDENCIES} {...common} action={undefined} />
+              <Grid label={HELD.closedLabel} rows={held.closed} own={dependencies} {...common} action={undefined} />
             </AccordionPanel>
           </AccordionItem>
         </Accordion>

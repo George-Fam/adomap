@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { appError } from '../../api/client';
 import { localDayStart } from '../../domain/sprints';
-import { day } from '../../domain/pace/forecast';
+import { dayText, partsOf } from '../../domain/dates';
 import { ASSIGNEE, OWNER, reportInput, reportItems } from '../../testing/reportProject';
 import { decisions } from '../overview/decisions';
 import { forecastNow } from '../overview/forecastLines';
@@ -23,7 +23,7 @@ describe('the numbers of the report', () => {
       String(s.heldUp.count),
       String(s.late.count),
       `${s.done.done} of ${s.done.count}`,
-      day(localDayStart(outcome.day) ?? 0, Date.parse(ctx.asOf)),
+      dayText(partsOf(new Date(localDayStart(outcome.day) ?? 0))),
     ]);
     expect(s.heldUp.count).toBe(2);
     const top = decisions(ctx, {}, input.now);

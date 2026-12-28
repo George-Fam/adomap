@@ -353,7 +353,8 @@ function LinksSection({ p, apply }: SectionProps) {
 }
 
 const categoryOpts = edit.STATE_CATEGORIES.map((c): [string, string] => {
-  const label = c.replace('_', ' ');
+  // The page calls work not begun "Not started" everywhere; the stored name stays the server's.
+  const label = c === 'proposed' ? 'not started' : c.replace('_', ' ');
   return [c, label.charAt(0).toUpperCase() + label.slice(1)];
 });
 

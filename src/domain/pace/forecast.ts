@@ -1,3 +1,4 @@
+import { dayText, partsOf } from '../dates';
 import type { HistoryItem } from '../../api/generated/HistoryItem';
 import type { StateCategory } from '../../api/generated/StateCategory';
 import type { HistoryResult } from '../../api/generated/HistoryResult';
@@ -15,7 +16,6 @@ import {
   type Runs,
   type Simulation,
 } from './monteCarlo';
-import { MONTHS } from './burndown';
 import { teamInput } from './teamPace';
 import { assumedText, leftOutText, measured, perItemOf, queueOf, unitOfTeam } from './teamUnit';
 import { unitOf, unitWords, type BurndownUnit } from './unit';
@@ -72,9 +72,7 @@ function canonical(ms: number): string {
 }
 
 export function day(ms: number, ref: number): string {
-  const d = new Date(ms);
-  const y = d.getFullYear() === new Date(ref).getFullYear() ? '' : ` ${d.getFullYear()}`;
-  return `${d.getDate()} ${MONTHS[d.getMonth()] ?? ''}${y}`;
+  return dayText(partsOf(new Date(ms)), ref);
 }
 
 export function lastDay(end: number): number {

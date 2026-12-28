@@ -36,7 +36,7 @@ import { parseOverlays, type Overlay } from './pace/overlays';
 import { BAR_BUCKETS, BUCKET_LABEL as LABEL } from './summaryBar';
 import { SummaryBar } from './summaryBarView';
 import type { PaceContext, PacePrefs } from './pace/types';
-import { isoDay, plural } from '../shared/format';
+import { plural, shortRange } from '../shared/format';
 
 function fmt(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
@@ -327,7 +327,7 @@ export function SprintView({
   const cur = chosen;
   const finish = col.finish;
   const pos = sprints.indexOf(cur);
-  const range = [col.start, col.finish].map((d) => isoDay(d, '?')).join(' to ');
+  const range = shortRange(col.start, col.finish, ctx.asOf, '?');
   const finished = isFinished(col, ctx.asOf);
   const items = work.cardsIn(cur);
   const planned = sprints.some((i) => model.groups.some((g) => (g.cells[i]?.length ?? 0) > 0));

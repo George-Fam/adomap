@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { day, forecastEnd, forecastNow as nowOf, lastDay } from '../../domain/pace/forecast';
+import { dayText, partsOf } from '../../domain/dates';
+import { forecastEnd, lastDay } from '../../domain/pace/forecast';
 import { prng } from '../../domain/pace/monteCarlo';
 import { localDayStart } from '../../domain/sprints';
 import { hasLanes, listedTeam, primaryOnly } from '../../domain/teams';
@@ -189,6 +190,8 @@ async function reportOf(ctx: ViewContext, c: Case): Promise<Report> {
   });
 }
 
+const dated = (ms: number): string => dayText(partsOf(new Date(ms)));
+
 describe('the report against the rendered page', () => {
   it.each(FEATURES)('shows the same numbers: %s', async (kind) => {
     let listed = 0;
@@ -237,13 +240,11 @@ describe('the report against the rendered page', () => {
       const { outcome } = forecastNow(ctx);
       const date = data.figures[4]?.value;
       if (pace === null) expect(date, at).toBe('Not known');
-      else if (outcome.kind === 'date') expect(date, at).toBe(day(localDayStart(outcome.day) ?? 0, Date.parse(c.asOf)));
+      else if (outcome.kind === 'date') expect(date, at).toBe(dated(localDayStart(outcome.day) ?? 0));
       else expect(date, at).toBe({ beyond: 'Later', done: 'Done', none: 'Not known' }[outcome.kind]);
       const chart = counted && (await loadForecast(counted));
       if (chart && 'd' in chart && chart.d.sim?.done85)
-        expect(data.figures[5]?.value, at).toBe(
-          day(lastDay(forecastEnd(chart.d, chart.d.sim.done85)), nowOf(chart.d).now),
-        );
+        expect(data.figures[5]?.value, at).toBe(dated(lastDay(forecastEnd(chart.d, chart.d.sim.done85))));
     }
     if (kind !== 'empty') expect(listed).toBeGreaterThan(30);
   });

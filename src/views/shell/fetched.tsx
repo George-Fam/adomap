@@ -1,5 +1,6 @@
 import { Tooltip } from '@fluentui/react-components';
 import { useEffect, useState } from 'react';
+import { exactText } from '../../domain/dates';
 import { plural } from '../shared/format';
 
 function ago(at: number, now: number): string {
@@ -28,7 +29,7 @@ export function Fetched({ fetchedAt, cached }: { fetchedAt: number | null; cache
   if (at === null) return <span className="muted fetched" />;
   // A tab stop: the full date is in its tooltip, which the keyboard reaches through the focus.
   return (
-    <Tooltip content={`Fetched ${new Date(at).toLocaleString()}`} relationship="description">
+    <Tooltip content={`Fetched ${exactText(new Date(at))}`} relationship="description">
       <span
         className="muted fetched"
         tabIndex={0}
