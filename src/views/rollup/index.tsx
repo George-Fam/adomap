@@ -470,6 +470,17 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
     [model.groups, visible, flat, cardWork, kids, ownSummary, counted, forecastText, ctx.isOwn],
   );
 
+  const { folded, shownCards, allCards } = useMemo(() => {
+    const isCounted = (c: WorkItem): boolean => c.state_category !== 'removed' && ctx.isOwn(c);
+    const cards = groups.flatMap((g) => g.cards);
+    const folded = new Set(hideDone ? cards.filter((c) => isDone(c) && infoOf(c).work.every(isDone)) : []);
+    return {
+      folded,
+      shownCards: cards.filter((c) => isCounted(c) && !folded.has(c)).length,
+      allCards: groups.reduce((n, g) => n + g.all.filter(isCounted).length, 0),
+    };
+  }, [groups, hideDone, infoOf, ctx]);
+
   const nodes = useMemo(() => {
     const leaf = (it: WorkItem, card: WorkItem): Entry => ({
       value: `l:${card.id}:${it.id}`,
@@ -508,9 +519,8 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       };
     };
     const cardsWithFold = (cards: WorkItem[], key: string): Entry[] => {
-      const isFullyDone = (c: WorkItem): boolean => isDone(c) && infoOf(c).work.every(isDone);
-      const doneCards = hideDone ? cards.filter(isFullyDone) : [];
-      const shown = hideDone ? cards.filter((c) => !isFullyDone(c)) : cards;
+      const doneCards = cards.filter((c) => folded.has(c));
+      const shown = cards.filter((c) => !folded.has(c));
       const out = shown.map(card);
       if (doneCards.length > 0)
         out.push({
@@ -523,11 +533,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       return out;
     };
     const top: Entry[] = [];
-    let shownCards = 0;
-    let allCards = 0;
     for (const { g, all, cards, summary, forecast: text } of groups) {
-      allCards += all.length;
-      shownCards += cards.length;
       if (flat || !summary) {
         top.push(...cardsWithFold(cards, 'flat'));
         continue;
@@ -564,10 +570,10 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
     }
     const out: Node[] = [];
     flatten(top, 1, undefined, toggled, out);
-    return { out, shownCards, allCards };
-  }, [groups, flat, hideDone, toggled, infoOf, cardSummary, leafSummary]);
+    return out;
+  }, [groups, flat, folded, toggled, infoOf, cardSummary, leafSummary]);
 
-  const openItems = useMemo(() => nodes.out.filter((n) => n.open).map((n) => n.value), [nodes]);
+  const openItems = useMemo(() => nodes.filter((n) => n.open).map((n) => n.value), [nodes]);
   const onOpenChange: FlatTreeProps['onOpenChange'] = (_, data) => setToggled((s) => flipped(s, String(data.value)));
 
   const doneRem = useMemo(
@@ -577,12 +583,12 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
 
   const [focused, setFocused] = useState<string | null>(null);
   const [tabbable, setTabbable] = useState<string | null>(null);
-  const keys = useMemo(() => nodes.out.map((n) => n.value), [nodes]);
+  const keys = useMemo(() => nodes.map((n) => n.value), [nodes]);
   // Keep both the focused row and the tree's tab stop mounted; Forecast focus can put them on different rows.
   const kept = useMemo(() => {
     const at = (key: string | null): number => Math.max(0, key === null ? 0 : keys.indexOf(key));
     const hasButton = (i: number): boolean => {
-      const n = nodes.out[i];
+      const n = nodes[i];
       return n?.kind === 'group' && n.item !== null && !hints.has(n.item.id) && canForecast(ctx, n.item);
     };
     return keptRows(keys.length, hasButton, at(focused), at(tabbable));
@@ -601,7 +607,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
   const onNavigation: FlatTreeProps['onNavigation'] = (event, data) => {
     if (data.type === 'Click') return;
     event.preventDefault();
-    const to = keys[rowAfterKey(nodes.out, keys.indexOf(String(data.value)), data.type, data.event.key)];
+    const to = keys[rowAfterKey(nodes, keys.indexOf(String(data.value)), data.type, data.event.key)];
     if (to === undefined) return;
     flushSync(() => setFocused(to));
     list.current?.querySelector<HTMLElement>(`[${VALUE}="${CSS.escape(to)}"]`)?.focus();
@@ -609,7 +615,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
 
   // On `selected`, not its id: selecting the same item again scrolls to it again.
   const reveal = useEffectEvent((id: number) => {
-    const row = nodes.out.find((n) => n.item?.id === id);
+    const row = nodes.find((n) => n.item?.id === id);
     if (row) show(row.value);
   });
   useEffect(() => {
@@ -620,7 +626,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
     <div className="ru-root" style={{ '--ru-done': `${doneRem}rem` } as CSSProperties}>
       <div className="ru-bar">
         <Checkbox label="Hide done" checked={hideDone} onChange={(_, d) => setHideDone(d.checked === true)} />
-        <span className="ru-count-all">{`${nodes.shownCards} of ${nodes.allCards} cards`}</span>
+        <span className="ru-count-all">{`${shownCards} of ${allCards} cards`}</span>
       </div>
       <div className="ru-head" aria-hidden="true">
         <div>Item</div>
@@ -632,7 +638,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
         </div>
       </div>
       <div className="ru-list" ref={list}>
-        {nodes.out.length === 0 ? (
+        {nodes.length === 0 ? (
           <EmptyState text="No items to show." />
         ) : (
           <FlatTree
@@ -644,7 +650,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
             style={{ paddingBottom: after }}
           >
             {rows.map(({ index, gap }) => {
-              const n = nodes.out[index];
+              const n = nodes[index];
               return (
                 n && (
                   <Row
