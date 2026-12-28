@@ -15,6 +15,8 @@ export type ReasonKey = Exclude<RuleKey, 'carryOver' | 'lateTarget'> | 'leftIn' 
 export interface Reason {
   key: ReasonKey;
   text: string;
+  // The sentence with the dates, when `text` leaves them out.
+  full?: string;
   amount: number;
 }
 
@@ -58,6 +60,16 @@ const REASON_ORDER: readonly ReasonKey[] = [
   'nearlyDone',
 ];
 
+// The main reason on the page is the first of these the row has: what stops the work, what holds up others, then the two
+// numbers the list is ranked by. The other reasons follow in the order above, which MCP answers keep.
+export const URGENT: readonly ReasonKey[] = ['blocked', 'risk', 'late', 'stale'];
+const PAGE_ORDER = [...URGENT, ...REASON_ORDER.filter((k) => !URGENT.includes(k))];
+
+// Sorts rows by main reason, the most urgent first, and the largest number first within one.
+export function urgency({ reasons: [main] }: Row): number | null {
+  return main ? PAGE_ORDER.indexOf(main.key) * 1e6 - main.amount : null;
+}
+
 function byImportance(a: Row, b: Row): number {
   return (
     b.waiting.length - a.waiting.length ||
@@ -78,7 +90,7 @@ function risksByRow(ctx: AttentionContext): Map<number, Risk> {
   return out;
 }
 
-// `shownAt` is for the page: dates in reasons are then written for the screen instead of ISO.
+// `shownAt` is for the page and the report: the main reason comes first and a dependency risk is written short.
 export function buildAttention(ctx: AttentionContext, staleDays: number = THRESHOLDS[0], shownAt?: string): Attention {
   const input = attentionInput(ctx, staleDays);
   const rowOf = (item: WorkItem): Row => ({
@@ -120,14 +132,15 @@ export function buildAttention(ctx: AttentionContext, staleDays: number = THRESH
   for (const [id, d] of risksByRow(ctx)) {
     const item = ctx.byId.get(id);
     if (item && ctx.isOwn(item))
-      rowFor(item).reasons.push({ key: 'risk', text: riskReason(d, id, shownAt), amount: d.days });
+      rowFor(item).reasons.push({ key: 'risk', ...riskReason(d, id, shownAt), amount: d.days });
   }
   const held = heldUp(ctx);
   for (const r of held.blocked)
     rowFor(r.item).reasons.push({ key: 'blocked', text: heldReason('blocked', r), amount: r.age ?? 0 });
   for (const r of held.open)
     rowFor(r.item).reasons.push({ key: 'dependency', text: heldReason('dependency', r), amount: r.age ?? 0 });
-  const at = (r: Reason): number => REASON_ORDER.indexOf(r.key);
+  const order = shownAt === undefined ? REASON_ORDER : PAGE_ORDER;
+  const at = (r: Reason): number => order.indexOf(r.key);
   for (const row of rows.values()) row.reasons.sort((a, b) => at(a) - at(b));
   return {
     rows: [...rows.values()].sort(byImportance),

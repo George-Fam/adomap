@@ -3,7 +3,7 @@ import type { SnoozeKind } from '../../state/projectPrefs';
 import type { BlockedRow } from '../blockers/model';
 import type { Risk } from '../../domain/due';
 import { isoDay, plural, shortDate } from '../shared/format';
-import type { ReasonKey } from './rank';
+import type { Reason, ReasonKey } from './rank';
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -21,47 +21,101 @@ export function heldReason(kind: 'blocked' | 'dependency', r: Pick<BlockedRow, '
 }
 
 // A row can stand for a task inside it that is not listed itself: that task is then named.
-export function riskReason({ pred, succ, neededBy, target, days }: Risk, row: number, shownAt?: string): string {
+export function riskReason(
+  { pred, succ, neededBy, target, days }: Risk,
+  row: number,
+  shownAt?: string,
+): Pick<Reason, 'text' | 'full'> {
+  const inside = (text: string): string =>
+    pred === row ? text : `#${pred} inside: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
   const by = shownAt === undefined ? isoDay(neededBy.date) : shortDate(neededBy.date, shownAt);
   const ends = target.sprint === null ? 'target is' : 'sprint ends';
-  const text = `Needed by ${by} for #${succ}, ${ends} ${plural(days, 'day')} later`;
-  return pred === row ? text : `#${pred} inside: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+  const full = inside(`Needed by ${by} for #${succ}, ${ends} ${plural(days, 'day')} later`);
+  if (shownAt === undefined) return { text: full };
+  return { text: inside(`${plural(days, 'day')} late for #${succ}`), full };
 }
 
 // Checks grouped under the zero-hit filter when they have no matches.
 export const MINOR = new Set<ReasonKey>(['notStarted', 'doneLate', 'noOwner', 'mismatch', 'blockedNoReason']);
 
-export const FILTERS: ReadonlyArray<{ key: ReasonKey; label: string; hint: string }> = [
-  { key: 'late', label: 'Late', hint: 'Past target date, or no target date and sprint ended' },
-  { key: 'stale', label: 'Stale', hint: 'In progress with no change for' },
-  { key: 'noEstimate', label: 'Missing estimate', hint: 'Open cards without points on the card or below' },
-  { key: 'orphan', label: 'Orphans', hint: 'Cards not under a parent group' },
-  { key: 'notStarted', label: 'Not started', hint: 'Cards in the current sprint not started yet' },
-  { key: 'doneLate', label: 'Done late', hint: 'Closed after sprint end (last 2 sprints)' },
-  { key: 'noOwner', label: 'Missing assignee', hint: 'Open cards in this or the next sprint with no assignee' },
+const URGENT_FIRST = 'Most urgent first';
+
+export interface FilterText {
+  label: string;
+  // What is in the list, then the order it opens in.
+  hint?: string;
+  order: string;
+}
+
+export const FILTERS: ReadonlyArray<FilterText & { key: ReasonKey }> = [
+  {
+    key: 'late',
+    label: 'Late',
+    hint: 'Past target date, or no target date and sprint ended',
+    order: 'Most days late first',
+  },
+  { key: 'stale', label: 'Stale', hint: 'In progress with no change for', order: 'Longest without a change first' },
+  {
+    key: 'noEstimate',
+    label: 'Missing estimate',
+    hint: 'Open cards without points on the card or below',
+    order: URGENT_FIRST,
+  },
+  { key: 'orphan', label: 'Orphans', hint: 'Cards not under a parent group', order: URGENT_FIRST },
+  {
+    key: 'notStarted',
+    label: 'Not started',
+    hint: 'Cards in the current sprint not started yet',
+    order: URGENT_FIRST,
+  },
+  {
+    key: 'doneLate',
+    label: 'Done late',
+    hint: 'Closed after sprint end (last 2 sprints)',
+    order: 'Most days late first',
+  },
+  {
+    key: 'noOwner',
+    label: 'Missing assignee',
+    hint: 'Open cards in this or the next sprint with no assignee',
+    order: URGENT_FIRST,
+  },
   {
     key: 'mismatch',
     label: 'Parent and child disagree',
     hint: 'Done with open work below, or not started while all work below is done',
+    order: 'Done with the most open work below first',
   },
-  { key: 'blockedNoReason', label: 'Blocked without a reason', hint: 'Blocked with no reason given' },
+  {
+    key: 'blockedNoReason',
+    label: 'Blocked without a reason',
+    hint: 'Blocked with no reason given',
+    order: URGENT_FIRST,
+  },
 ];
+
+export const SORT = {
+  by: (heading: string): string => `Sorted by ${heading}`,
+  back: 'Default order',
+};
 
 export const NEXT = {
   label: "What's next",
-  hint: 'Ready cards not in a sprint, in backlog order (not in All)',
+  hint: 'Ready cards not in a sprint (not in All)',
+  order: 'In backlog order',
 };
 
 export const NEARLY = {
   label: 'Nearly done',
-  hint: 'Open parent items at least 80% done, fewest items left first (not in All)',
+  hint: 'Open parent items at least 80% done (not in All)',
+  order: 'Fewest items left first',
   nothingLeft: 'Nothing left below',
-  more: (n: number): string => `and ${n} more`,
 };
 
 export const SNOOZED = {
   label: 'Snoozed',
-  hint: 'Hidden from other filters, soonest back first',
+  hint: 'Hidden from other filters',
+  order: 'Soonest back first',
 };
 
 export const SNOOZE = {
@@ -90,12 +144,13 @@ export const SNOOZE = {
 
 export const ALL = {
   label: 'All',
-  hint: 'Sorted by open items waiting on it, then days late, then days without a change (in progress only)',
+  order: 'Sorted by open items waiting on it, then days late, then days without a change (in progress only)',
 };
 
 export const HELD = {
   label: 'Held up',
-  hint: 'Blocked or waiting on someone outside the team, longest first',
+  hint: 'Blocked or waiting on someone outside the team',
+  order: 'Longest first',
   blocked: 'Blocked items',
   dependencies: 'External dependencies',
   closedLabel: 'Closed external dependencies',
@@ -110,13 +165,13 @@ export const HELD = {
     'Open Profile. Under States, select Blocked for each state that means blocked. Under Types, select External for each type that represents work outside the team.',
 };
 
-export const COLUMNS = { item: 'Item', state: 'State', waiting: 'Waiting on it' };
+export const COLUMNS = { item: 'Item', assignee: 'Assignee', state: 'State', waiting: 'Waiting on it' };
 export const WHY = 'Why it is here';
 export const NONE = 'None';
+export const UNASSIGNED = 'Unassigned';
 export const NO_POINTS = 'No points';
 export const TARGET_DATE = 'Target date';
 export const HEADS = {
-  assignee: 'Assignee',
   sprint: 'Sprint',
   priority: 'Priority',
   left: 'Left to do',
@@ -152,10 +207,6 @@ export const EMPTY = {
 
 export function undatedNote(n: number): string {
   return `${plural(n, 'open item has', 'open items have')} no target date and no sprint with dates; lateness is unknown.`;
-}
-
-export function moreRows(n: number, left: number): string {
-  return `Show ${n} more of ${left}`;
 }
 
 export function notChecked(off: ReadonlyArray<{ title: string; needs: string }>): string {

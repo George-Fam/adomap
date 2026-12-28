@@ -27,8 +27,9 @@ export function decisions(ctx: AttentionContext, snoozes: Snoozes, now: string):
   };
 }
 
-export function whyText(row: Row): string {
+// `full` writes out the dates that the page shows only on hover, for paper.
+export function whyText(row: Row, full = false): string {
   const n = row.waiting.length;
   const waiting = n > 0 ? [n === 1 ? '1 item waits on it' : `${n} items wait on it`] : [];
-  return [...waiting, ...row.reasons.slice(0, REASONS).map((r) => r.text)].join(' · ');
+  return [...waiting, ...row.reasons.slice(0, REASONS).map((r) => (full && r.full) || r.text)].join(' · ');
 }

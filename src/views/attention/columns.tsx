@@ -5,49 +5,43 @@ import { formatNumber } from '../../domain/pace/stats';
 import { daysSince, descendantsIn, isDone } from '../../domain/workspace';
 import type { Snooze } from '../../state/projectPrefs';
 import { shortEventDay, plural, shortDate } from '../shared/format';
-import { days, late, none } from './cells';
+import { days, late, none, wrapped } from './cells';
 import type { Column } from './grid';
 import { percent, progress, type Progress } from './model';
-import type { Attention, ReasonKey, Row } from './rank';
+import { URGENT, urgency, type Attention, type ReasonKey, type Row } from './rank';
 import { HEADS, NEARLY, NO_POINTS, SNOOZE, TARGET_DATE, under, WHY } from './text';
 
 type Facts = Pick<Attention, 'kids' | 'sprints'> & { byId: ReadonlyMap<number, WorkItem>; asOf: string };
 
-export const REASONS: Column<Row> = {
+export const REASONS = {
   id: 'why',
   label: WHY,
   share: 9,
-  cell: (r) => (
-    <span className="att-reasons">
-      {r.reasons.map((x) => (
-        <span key={x.key} className={`att-reason is-${x.key}`}>
-          {x.text}
-        </span>
-      ))}
-    </span>
-  ),
-};
+  value: urgency,
+  parts: ({ reasons }: Row) => ({ list: reasons, warn: reasons[0] !== undefined && URGENT.includes(reasons[0].key) }),
+} satisfies Column<Row>;
 
 export function snoozedColumns(snoozes: ReadonlyMap<number, Snooze>, now: string): Column<Row>[] {
   return [
     {
-      id: 'whyBefore',
+      ...REASONS,
       label: SNOOZE.whyBefore,
       share: 4.4,
-      cell: (r) => (r.reasons.length > 0 ? REASONS.cell(r) : none(SNOOZE.noReason)),
+      parts: (r) => (r.reasons.length > 0 ? REASONS.parts(r) : { list: [{ text: SNOOZE.noReason }], warn: false }),
     },
     {
       id: 'back',
       label: SNOOZE.back,
       share: 2.4,
+      value: (r) => snoozes.get(r.item.id)?.until ?? null,
       cell: (r) => {
         const s = snoozes.get(r.item.id);
         if (!s) return none();
         if (s.kind === 'change') return SNOOZE.onChange;
         return (
-          <span>
-            {shortEventDay(s.until, now)}
-            <span className="att-type">{SNOOZE.kinds[s.kind]}</span>
+          <span className="att-two">
+            <span className="att-line">{shortEventDay(s.until, now)}</span>
+            <span className="att-type att-line">{SNOOZE.kinds[s.kind]}</span>
           </span>
         );
       },
@@ -65,34 +59,19 @@ function Done({ progress: p }: { progress: Progress | null }) {
   );
 }
 
-const LEFT = 3;
+const leftText = (it: WorkItem): string =>
+  `#${it.id} ${it.title} (${it.state}, ${it.points === null ? NO_POINTS.toLowerCase() : `${formatNumber(it.points)} pt`})`;
 
-function Left({ items }: { items: readonly WorkItem[] }) {
-  if (items.length === 0) return none(NEARLY.nothingLeft);
-  // Show a 4th item directly instead of replacing it with "and 1 more".
-  const shown = items.length > LEFT + 1 ? items.slice(0, LEFT) : items;
-  return (
-    <span>
-      {shown.map((it) => (
-        <span key={it.id} className="att-left">
-          {`#${it.id} ${it.title}`}
-          <span className="att-type">{`${it.state}, ${it.points === null ? NO_POINTS.toLowerCase() : `${formatNumber(it.points)} pt`}`}</span>
-        </span>
-      ))}
-      {items.length > shown.length && <span className="att-type">{NEARLY.more(items.length - shown.length)}</span>}
-    </span>
-  );
-}
-
-// Each filter's column shares must sum to 9 (matching REASONS) so the first four columns stay aligned across filters.
 export function ownColumns(key: ReasonKey, facts: Facts): Column<Row>[] {
   const { kids, sprints, byId, asOf } = facts;
-  const col = (id: keyof typeof HEADS, share: number, cell: (r: Row) => ReactNode): Column<Row> => ({
-    id,
-    label: HEADS[id],
-    share,
-    cell,
-  });
+  type Extra = Pick<Column<Row>, 'desc' | 'minor'>;
+  const col = (
+    id: keyof typeof HEADS,
+    share: number,
+    value: NonNullable<Column<Row>['value']>,
+    cell: (r: Row) => ReactNode,
+    extra?: Extra,
+  ): Column<Row> => ({ id, label: HEADS[id], share, value, cell, ...extra });
   const openBelow = (it: WorkItem): WorkItem[] => descendantsIn(it.id, kids).filter((k) => !isDone(k));
   const left = (it: WorkItem): number | null => {
     if (it.points !== null) return it.points;
@@ -102,64 +81,123 @@ export function ownColumns(key: ReasonKey, facts: Facts): Column<Row>[] {
   const amount = (r: Row): number => r.reasons.find((x) => x.key === key)?.amount ?? 0;
   const reason = (r: Row): string => r.reasons.find((x) => x.key === key)?.text ?? '';
 
-  const assignee = (share: number) => col('assignee', share, (r) => r.item.assignee || none());
-  const sprint = (share: number) => col('sprint', share, (r) => sprints.get(r.item.iteration)?.name ?? none());
-  const priority = (share: number) => col('priority', share, (r) => r.item.priority ?? none());
+  const inSprint = (r: Row): string | null => sprints.get(r.item.iteration)?.name ?? null;
+  const sprint = (share: number) => col('sprint', share, inSprint, (r) => inSprint(r) ?? none(), { minor: inSprint });
+  const priority = (share: number) =>
+    col(
+      'priority',
+      share,
+      (r) => r.item.priority,
+      (r) => r.item.priority ?? none(),
+    );
   const pointsLeft = (share: number) =>
-    col('left', share, (r) => {
-      const n = left(r.item);
-      return n === null ? none(NO_POINTS) : `${formatNumber(n)} pt`;
-    });
-  const below = (share: number) => col('below', share, (r) => openBelow(r.item).length || none('0'));
-  const inState = (share: number) => col('inState', share, (r) => days(daysSince(r.item.state_changed, asOf)));
-  const parent = (share: number) =>
-    col('parent', share, (r) => {
-      const p = r.item.parent === null ? undefined : byId.get(r.item.parent);
-      return p ? under(p.title) : none();
-    });
+    col(
+      'left',
+      share,
+      (r) => left(r.item),
+      (r) => {
+        const n = left(r.item);
+        return n === null ? none(NO_POINTS) : `${formatNumber(n)} pt`;
+      },
+      { desc: true },
+    );
+  const below = (share: number) => {
+    const count = (r: Row): number => openBelow(r.item).length;
+    return col('below', share, count, (r) => count(r) || none('0'), { desc: true });
+  };
+  const since = (id: 'inState' | 'unchanged', share: number, at: (it: WorkItem) => string | null) => {
+    const age = (r: Row): number | null => daysSince(at(r.item), asOf);
+    return col(id, share, age, (r) => days(age(r)), { desc: true });
+  };
+  const inState = (share: number) => since('inState', share, (it) => it.state_changed);
+  const dayCount = (id: 'lateBy' | 'unchanged', share: number) =>
+    col(id, share, amount, (r) => late(plural(amount(r), 'day')), { desc: true });
+  const parent = (share: number) => {
+    const title = (r: Row): string | null => (r.item.parent === null ? null : (byId.get(r.item.parent)?.title ?? null));
+    return col(
+      'parent',
+      share,
+      title,
+      (r) => {
+        const t = title(r);
+        return t === null ? none() : wrapped(under(t));
+      },
+      { minor: title },
+    );
+  };
 
   switch (key) {
     case 'late':
       return [
-        col('due', 3, (r) => (
-          <span>
-            {shortDate(r.late?.due, asOf)}
-            <span className="att-type">{r.late?.sprint ?? TARGET_DATE}</span>
-          </span>
-        )),
-        col('lateBy', 1.8, (r) => late(plural(amount(r), 'day'))),
-        pointsLeft(1.8),
-        assignee(2.4),
+        col(
+          'due',
+          3,
+          (r) => r.late?.due ?? null,
+          (r) => (
+            <span className="att-two">
+              <span>{shortDate(r.late?.due, asOf)}</span>
+              <span className="att-line att-type">{r.late?.sprint ?? TARGET_DATE}</span>
+            </span>
+          ),
+        ),
+        dayCount('lateBy', 2),
+        pointsLeft(2),
       ];
     case 'stale':
-      return [col('unchanged', 2, (r) => late(plural(amount(r), 'day'))), inState(2.2), assignee(2.8), sprint(2)];
+      return [dayCount('unchanged', 2), inState(2.2), sprint(2)];
     case 'noEstimate':
-      return [below(2), sprint(2.2), priority(1.6), assignee(3.2)];
+      return [below(2), sprint(2.2), priority(1.6)];
     case 'orphan':
-      return [parent(2.6), sprint(2), priority(1.6), assignee(2.8)];
+      return [parent(2.6), sprint(2), priority(1.6)];
     case 'doneLate':
       return [
         sprint(2),
-        col('closed', 2.2, (r) => shortEventDay(r.item.closed, asOf)),
-        col('lateBy', 1.8, (r) => late(plural(amount(r), 'day'))),
-        assignee(3),
+        col(
+          'closed',
+          2.2,
+          (r) => r.item.closed,
+          (r) => shortEventDay(r.item.closed, asOf),
+        ),
+        dayCount('lateBy', 1.8),
       ];
     case 'mismatch':
-      return [col('disagree', 4.4, reason), below(1.8), assignee(2.8)];
+      return [col('disagree', 5, reason, reason), below(2)];
     case 'blockedNoReason':
-      return [inState(2.4), parent(3.8), assignee(2.8)];
+      return [inState(2.4), parent(3.8)];
     case 'notStarted':
     case 'noOwner':
       return [sprint(2.4), priority(1.6), pointsLeft(2), parent(3)];
-    case 'nearlyDone':
+    case 'nearlyDone': {
+      const share = (r: Row): Progress | null => progress(r.item, kids);
       return [
-        col('done', 1.5, (r) => <Done progress={progress(r.item, kids)} />),
-        col('whatIsLeft', 3.5, (r) => <Left items={progress(r.item, kids)?.left ?? []} />),
-        col('unchanged', 1.5, (r) => days(daysSince(r.item.changed, asOf))),
-        assignee(2.5),
+        col(
+          'done',
+          1.6,
+          (r) => {
+            const p = share(r);
+            return p && percent(p);
+          },
+          (r) => <Done progress={share(r)} />,
+          { desc: true },
+        ),
+        {
+          id: 'whatIsLeft',
+          label: HEADS.whatIsLeft,
+          share: 5,
+          value: (r) => share(r)?.left.length ?? 0,
+          parts: (r) => {
+            const items = share(r)?.left ?? [];
+            return {
+              list: items.length > 0 ? items.map((it) => ({ text: leftText(it) })) : [{ text: NEARLY.nothingLeft }],
+              warn: false,
+            };
+          },
+        },
+        since('unchanged', 1.9, (it) => it.changed),
       ];
+    }
     case 'next':
-      return [priority(1.8), pointsLeft(2.2), assignee(2.8), parent(2.2)];
+      return [priority(1.8), pointsLeft(2.2), parent(2.2)];
     default:
       return [REASONS];
   }
