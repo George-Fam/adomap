@@ -1,15 +1,17 @@
 import type { Profile } from '../../api/generated/Profile';
 import { Button, Tooltip } from '@fluentui/react-components';
 import '../../styles/app.css';
+import { bothText } from '../../views/blockers/model';
 import { StateBadge } from '../../views/shared/ui';
 import type { HeldUp } from './model';
 import type { RenderDeps } from './render';
 
 export function HeldUpBody({ held, profile, deps }: { held: HeldUp; profile: Profile; deps: RenderDeps }) {
-  const total = held.blocked + held.deps;
+  const total = held.count;
   const parts = [
     held.hasBlocked && `${held.blocked} blocked`,
     held.hasDeps && `${held.deps} open external dependenc${held.deps === 1 ? 'y' : 'ies'}`,
+    held.both > 0 && bothText(held.both),
   ].filter((p): p is string => typeof p === 'string');
   const w = held.worst;
   const lead = w?.kind === 'blocked' ? 'Worst blocked' : 'Worst dependency';
@@ -33,7 +35,7 @@ export function HeldUpBody({ held, profile, deps }: { held: HeldUp; profile: Pro
             <span className="aw-worst-meta">
               <StateBadge item={w.item} profile={profile} />
               {w.age !== null ? ` ${w.age} d` : ''}
-              {w.holds > 0 ? ` · holds up ${w.holds}` : ''}
+              {w.waiting > 0 ? ` · holds up ${w.waiting}` : ''}
             </span>
           </Button>
         </Tooltip>

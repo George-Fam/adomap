@@ -33,6 +33,7 @@ describe('blockers model', () => {
       ]),
       through: new Set<number>(),
       exact: [],
+      held: [],
     },
     asOf: '2026-01-21T00:00:00Z',
     cardIds: new Set([2, 3, 4]),
@@ -41,7 +42,9 @@ describe('blockers model', () => {
   it('ages blocked items and counts what they hold up', () => {
     const rows = blockedRows(inp);
     expect(rows.map((r) => [r.item.id, r.age, r.holdsUp])).toEqual([[2, 20, 1]]);
-    expect(summary(rows, 1)).toBe('1 blocked · 1 open external dependency · oldest 20 days');
+    expect(summary(rows, dependencyRows(inp).open.slice(0, 1))).toBe(
+      '1 blocked · 1 open external dependency · oldest 20 days',
+    );
   });
   it('tells open items waiting by links from open items below', () => {
     const rows = blockedRows({ ...inp, profile: { ...profile, blocked_states: ['Blocked', 'Active'] } });

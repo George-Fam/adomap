@@ -2,7 +2,7 @@ import type { Profile } from '../api/generated/Profile';
 import type { WorkItem } from '../api/generated/WorkItem';
 import type { MapColumn } from './mapModel';
 import { columnEnd, hasDates, isFinished, time } from './sprints';
-import { isBlocked, isInProgress } from './workspace';
+import { isHeldBack, isInProgress } from './workspace';
 
 export type Bucket = 'done' | 'late' | 'blocked' | 'inProgress' | 'notStarted' | 'removed';
 export const BUCKETS: readonly Bucket[] = ['done', 'late', 'inProgress', 'blocked', 'notStarted', 'removed'];
@@ -19,22 +19,35 @@ export function emptySummary(): Summary {
   return s;
 }
 
-export function classify(it: WorkItem, finish: string | null, profile: Profile): Bucket {
+const NONE: ReadonlySet<number> = new Set();
+
+// `waiting` holds the items behind an open link (waitingNow). Only callers that read done work may leave it out.
+export function classify(
+  it: WorkItem,
+  finish: string | null,
+  profile: Profile,
+  waiting: ReadonlySet<number> = NONE,
+): Bucket {
   if (it.state_category === 'removed') return 'removed';
   if (it.state_category === 'completed') {
     const closed = time(it.closed);
     const end = columnEnd({ finish });
     return closed !== null && end !== null && closed >= end ? 'late' : 'done';
   }
-  if (isBlocked(it, profile)) return 'blocked';
+  if (isHeldBack(it, waiting, profile)) return 'blocked';
   if (isInProgress(it)) return 'inProgress';
   return 'notStarted';
 }
 
-export function summarize(items: readonly WorkItem[], finish: string | null, profile: Profile): Summary {
+export function summarize(
+  items: readonly WorkItem[],
+  finish: string | null,
+  profile: Profile,
+  waiting: ReadonlySet<number> = NONE,
+): Summary {
   const s = emptySummary();
   for (const it of items) {
-    const a = s[classify(it, finish, profile)];
+    const a = s[classify(it, finish, profile, waiting)];
     a.count += 1;
     a.points += it.points ?? 0;
   }

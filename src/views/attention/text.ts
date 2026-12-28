@@ -101,6 +101,7 @@ export const HELD = {
   closedLabel: 'Closed external dependencies',
   closed: (n: number): string => `${n} closed`,
   others: (n: number): string => `${plural(n, 'other open item')} there`,
+  both: (n: number): string => `${plural(n, 'item is', 'items are')} in both lists and counted once.`,
   noBlocked: 'Nothing is blocked.',
   noDeps: 'No open external dependencies.',
   guideBlocked: 'Open Profile → States and select Blocked for each state that means blocked.',

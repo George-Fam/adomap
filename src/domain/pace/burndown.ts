@@ -6,7 +6,8 @@ import type { Profile } from '../../api/generated/Profile';
 import type { TeamCalendar } from '../../api/generated/TeamCalendar';
 import { idealShares, workingAxis, workingFlags } from '../calendar';
 import { calendarDays, columnEnd, columnStart, time } from '../sprints';
-import { isBlocked, isDone, isInProgress } from '../workspace';
+import { heldLinks } from '../linkItems';
+import { isHeldBack, isInProgress } from '../workspace';
 import type { PaceInput } from './input';
 import { plural } from './stats';
 import type { BurndownUnit } from './unit';
@@ -69,11 +70,7 @@ function classify(
 ): { sum: Record<BurndownStatus, number>; status: Map<number, BurndownStatus | 'done'> } {
   const all = new Map<number, HistoryItem>();
   for (const it of [...snap.predecessors, ...snap.items]) all.set(it.id, it);
-  const waiting = new Set<number>();
-  for (const d of snap.dependencies) {
-    const p = all.get(d.predecessor);
-    if (p && !isDone(p)) waiting.add(d.successor);
-  }
+  const waiting = new Set(heldLinks(snap.dependencies, (id) => all.get(id)).map((l) => l.succ));
   const sum: Record<BurndownStatus, number> = { ready: 0, progress: 0, blocked: 0 };
   const status = new Map<number, BurndownStatus | 'done'>();
   for (const it of snap.items) {
@@ -82,8 +79,7 @@ function classify(
       status.set(it.id, 'done');
       continue;
     }
-    const k: BurndownStatus =
-      isBlocked(it, profile) || waiting.has(it.id) ? 'blocked' : isInProgress(it) ? 'progress' : 'ready';
+    const k: BurndownStatus = isHeldBack(it, waiting, profile) ? 'blocked' : isInProgress(it) ? 'progress' : 'ready';
     status.set(it.id, k);
     sum[k] += it.points ?? 0;
   }

@@ -93,9 +93,10 @@ describe('widget model', () => {
       mk(7, { item_type: 'Goal' }),
       mk(8, { parent: 7, state: 'Stuck', state_changed: '2026-02-01T00:00:00Z' }),
     ];
-    const m = heldUp(widgetView(snapshot(items), profile, FETCHED, true).ctx);
+    const linked = { ...snapshot(items), dependencies: [{ predecessor: 3, successor: 4 }] };
+    const m = heldUp(widgetView(linked, profile, FETCHED, true).ctx);
     expect([m.hasBlocked, m.hasDeps, m.blocked, m.deps]).toEqual([true, true, 2, 1]);
-    expect([m.worst?.item.id, m.worst?.kind, m.worst?.holds]).toEqual([3, 'dependency', 3]);
+    expect([m.worst?.item.id, m.worst?.kind, m.worst?.waiting]).toEqual([3, 'dependency', 1]);
   });
 
   it('counts the held up items of every team for the whole project, and only its own with a team chosen', () => {

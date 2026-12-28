@@ -138,10 +138,42 @@ export function heldUp(ctx: HeldUpContext): HeldUp {
   };
 }
 
-export function summary(blocked: BlockedRow[], openDeps: number): string {
+type HeldLists = Pick<HeldUp, 'blocked' | 'open'>;
+
+// An external dependency can itself be blocked: it is in both lists and counts once.
+export function heldCount({ blocked, open }: HeldLists): { count: number; both: number } {
+  const count = new Set([...blocked, ...open].map((r) => r.item.id)).size;
+  return { count, both: blocked.length + open.length - count };
+}
+
+export const bothText = (both: number): string => (both === 1 ? '1 is both' : `${both} are both`);
+
+export interface WorstHeld {
+  item: WorkItem;
+  kind: 'blocked' | 'dependency';
+  age: number | null;
+  waiting: number;
+}
+
+// The first one by the order Attention ranks by: most open items waiting on it, then held the longest.
+export function worstHeld({ blocked, open }: HeldLists): WorstHeld | null {
+  const row = (kind: WorstHeld['kind']) => (r: BlockedRow | DependencyRow) => ({
+    item: r.item,
+    kind,
+    age: r.age,
+    waiting: r.waiting.length,
+  });
+  const all: WorstHeld[] = [...blocked.map(row('blocked')), ...open.map(row('dependency'))];
+  all.sort((a, b) => b.waiting - a.waiting || ageKey(b.age) - ageKey(a.age) || a.item.id - b.item.id);
+  return all[0] ?? null;
+}
+
+export function summary(blocked: BlockedRow[], open: DependencyRow[]): string {
+  const { both } = heldCount({ blocked, open });
   const parts = [
     `${blocked.length} blocked`,
-    plural(openDeps, 'open external dependency', 'open external dependencies'),
+    plural(open.length, 'open external dependency', 'open external dependencies'),
+    ...(both > 0 ? [bothText(both)] : []),
   ];
   const oldest = blocked.reduce((m, r) => Math.max(m, r.age ?? -1), -1);
   if (oldest >= 0) parts.push(`oldest ${plural(oldest, 'day')}`);

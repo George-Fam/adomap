@@ -13,6 +13,8 @@ import {
   velocities,
   type Summary as SprintSummary,
 } from '../../src/domain/sprintReview';
+import { nextSprint, sprintSeries } from '../../src/domain/currentSprint';
+import { waitingNow } from '../../src/domain/linkItems';
 import { isFinished } from '../../src/domain/sprints';
 import { isDone, tellsBlocked } from '../../src/domain/workspace';
 import { attentionInput, runRules, type RuleKey } from '../../src/views/attention/model';
@@ -70,7 +72,7 @@ export const getBlockers = defineTool({
     const d = capped(deps.open, limit);
     const w = capped(waiting, limit);
     return {
-      summary: blockerSummary(blocked, deps.open.length),
+      summary: blockerSummary(blocked, deps.open),
       blocked: haveBlocked
         ? {
             items: b.items.map((r) => ({
@@ -191,9 +193,10 @@ export const getAttention = defineTool({
 export const getSprintReview = defineTool({
   name: 'get_sprint_review',
   description:
-    'Sprint review as in the Sprint view: committed vs done, done late, in progress, blocked, not started and ' +
-    'removed (counts and points of the items at counted_level, where most items have points), per group, the cards, and velocity of finished sprints against the plan. ' +
-    `Default sprint: the current one, else the last started. ${REFRESH_NOTE}`,
+    'Sprint review as in the Sprint view: committed vs done, done late, in progress, blocked or waiting on an open ' +
+    'predecessor, not started, and removed (counts and points at counted_level, where most items have points), by ' +
+    "group, the cards, and finished-sprint velocity against the plan. recent_average covers recent_average_team's " +
+    `sprints. Default sprint: the current one, or the last started. ${REFRESH_NOTE}`,
   inputSchema: schema({
     sprint: optStr('Sprint name or iteration path (any case). Default: the current sprint.'),
     limit: limitProp('items', 100),
@@ -217,43 +220,44 @@ export const getSprintReview = defineTool({
     // The amounts are those of the counted level, as in the Sprint view; the list holds the cards.
     const counted = countedInput({ ...shownOf(ctx), visible: () => true }, ctx.byId.values()).model.groups;
     const countedIn = (i: number): WorkItem[] => counted.flatMap((g) => g.cells[i] ?? []);
+    const waiting = waitingNow(ctx.openItemLinks, profile);
     const perSprint = new Map(
-      sprints.map((i) => [i, sprintSummarize(countedIn(i), columns[i]?.finish ?? null, profile)]),
+      sprints.map((i) => [i, sprintSummarize(countedIn(i), columns[i]?.finish ?? null, profile, waiting)]),
     );
     const vel = velocities(columns, perSprint, ctx.asOf, cur, usePoints);
-    const before = vel.filter((v) => v.index < cur).map((v) => v.value);
+    const series = sprintSeries({ ...ctx, team: ctx.doc.project.team || undefined }, cur);
+    const before = vel.filter((v) => v.index < cur && series.alike(v.index)).map((v) => v.value);
     const avg = recentAverage(before);
     const planned = (i: number): number => {
       const c = committed(perSprint.get(i) ?? sprintSummarize([], null, profile));
       return usePoints ? c.points : c.count;
     };
-    const next = sprints[sprints.indexOf(cur) + 1];
+    const next = nextSprint(columns, cur, series);
     const list = capped(items, limit);
     return {
       sprint: { ...sprintOut(col), finished: isFinished(col, ctx.asOf) },
       unit: usePoints ? 'points' : 'items',
       unit_reason: unitWhy(ctx.units),
       counted_level: levelName(profile, countedLevel(ctx)),
-      ...sumOut(perSprint.get(cur) ?? sprintSummarize(countedIn(cur), col.finish, profile)),
+      ...sumOut(perSprint.get(cur) ?? sprintSummarize(countedIn(cur), col.finish, profile, waiting)),
       by_group: counted
         .map((g) => ({ g, its: g.cells[cur] ?? [] }))
         .filter(({ its }) => its.length > 0)
         .map(({ g, its }) => ({
           group: g.item ? brief(g.item) : 'Ungrouped',
-          ...sumOut(sprintSummarize(its, col.finish, profile)),
+          ...sumOut(sprintSummarize(its, col.finish, profile, waiting)),
         })),
       items: list.items.map((it) => ({
         ...brief(it),
-        bucket: classify(it, col.finish, profile),
+        bucket: classify(it, col.finish, profile, waiting),
         ...(usePoints && it.points !== null ? { points: it.points } : {}),
       })),
       more_items: list.more,
       velocity: vel.map((v) => ({ sprint: v.name, done: round1(v.value) })),
       recent_average: avg === null ? null : round1(avg),
+      ...(series.teams.length > 0 ? { recent_average_team: series.teams.join(', ') } : {}),
       planned: round1(planned(cur)),
-      ...(next !== undefined
-        ? { next_sprint: { name: columns[next]?.name ?? '', planned: round1(planned(next)) } }
-        : {}),
+      ...(next !== null ? { next_sprint: { name: columns[next]?.name ?? '', planned: round1(planned(next)) } } : {}),
     };
   },
 });

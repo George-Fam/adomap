@@ -230,6 +230,15 @@ export function isBlocked(it: Pick<WorkItem, 'state' | 'blocked_flag'>, profile:
   return profile.blocked_states.includes(it.state) || (it.blocked_flag === true && profile.fields.blocked_flag != null);
 }
 
+// The one rule for open work held back, shared by the sprint bars and the burndown.
+export function isHeldBack(
+  it: Pick<WorkItem, 'id' | 'state' | 'blocked_flag'>,
+  waiting: ReadonlySet<number>,
+  profile: Profile,
+): boolean {
+  return isBlocked(it, profile) || waiting.has(it.id);
+}
+
 export function tellsBlocked(profile: Profile): boolean {
   return profile.blocked_states.length > 0 || profile.fields.blocked_flag != null;
 }

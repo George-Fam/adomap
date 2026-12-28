@@ -24,6 +24,7 @@ import type { Snoozes } from '../attention/snooze';
 import { ChangesPanel } from './changesPanel';
 import { DecisionsPanel } from './decisionsPanel';
 import type { MarkPlace } from './reading';
+import { bothText } from '../blockers/model';
 import { overviewSignals, type Signal, type Worst } from './model';
 
 export interface OverviewOptions {
@@ -216,10 +217,11 @@ export function OverviewView({
   const options: OverviewOptions = { open: openView, workingOnly };
   const { heldUp, late, stale, done } = useMemo(() => overviewSignals(ctx), [ctx]);
   const deps = heldUp.dependencies;
-  const heldExtra =
-    deps > 0
-      ? `${heldUp.blocked} blocked · ${plural(deps, 'external dependency', 'external dependencies')}`
-      : `${heldUp.blocked} blocked`;
+  const heldExtra = [
+    `${heldUp.blocked} blocked`,
+    ...(deps > 0 ? [plural(deps, 'external dependency', 'external dependencies')] : []),
+    ...(heldUp.both > 0 ? [bothText(heldUp.both)] : []),
+  ].join(' · ');
   const level = ctx.profile.levels[ctx.model.cardLevel]?.name ?? 'cards';
   const pct = done.count ? Math.round((100 * done.done) / done.count) : 0;
   const doneParts = [`${done.done} of ${done.count} ${level} done`];

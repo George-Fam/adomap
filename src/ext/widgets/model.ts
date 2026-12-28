@@ -1,12 +1,13 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { waitingNow } from '../../domain/linkItems';
 import { countedLevel } from '../../domain/pace/points';
 import type { TeamUnits } from '../../domain/pace/teamUnit';
 import { unitOf, type BurndownUnit } from '../../domain/pace/unit';
 import { shownSprint } from '../../domain/currentSprint';
 import { summarize, type Summary } from '../../domain/sprintReview';
-import { heldUp as heldRows } from '../../views/blockers/model';
+import { heldCount, heldUp as heldRows, worstHeld, type WorstHeld } from '../../views/blockers/model';
 import type { ViewContext } from '../../views/contract';
 import { mapOptionsFor, viewContext } from '../../views/context';
 
@@ -44,32 +45,33 @@ export function cardsIn(ctx: ViewContext, col: number): WorkItem[] {
 export function sprintSummary(view: WidgetView): { sprint: number; summary: Summary } | null {
   const sprint = shownSprint(view.ctx);
   if (sprint === null) return null;
-  const col = view.ctx.model.columns[sprint];
-  return { sprint, summary: summarize(cardsIn(view.ctx, sprint), col?.finish ?? null, view.ctx.profile) };
-}
-
-export interface Worst {
-  item: WorkItem;
-  kind: 'blocked' | 'dependency';
-  age: number | null;
-  holds: number;
+  const { ctx } = view;
+  const finish = ctx.model.columns[sprint]?.finish ?? null;
+  return {
+    sprint,
+    summary: summarize(cardsIn(ctx, sprint), finish, ctx.profile, waitingNow(ctx.openItemLinks, ctx.profile)),
+  };
 }
 
 export interface HeldUp {
   hasBlocked: boolean;
   hasDeps: boolean;
+  count: number;
+  both: number;
   blocked: number;
   deps: number;
-  worst: Worst | null;
+  worst: WorstHeld | null;
 }
 
 export function heldUp(ctx: ViewContext): HeldUp {
-  const { hasBlocked, hasDeps, blocked, open: deps } = heldRows(ctx);
-  const all: Worst[] = [
-    ...blocked.map((r) => ({ item: r.item, kind: 'blocked' as const, age: r.age, holds: r.holdsUp })),
-    ...deps.map((r) => ({ item: r.item, kind: 'dependency' as const, age: r.age, holds: r.affects })),
-  ];
-  const worst =
-    all.sort((a, b) => b.holds - a.holds || (b.age ?? -1) - (a.age ?? -1) || a.item.id - b.item.id)[0] ?? null;
-  return { hasBlocked, hasDeps, blocked: blocked.length, deps: deps.length, worst };
+  const held = heldRows(ctx);
+  const { hasBlocked, hasDeps, blocked, open } = held;
+  return {
+    hasBlocked,
+    hasDeps,
+    ...heldCount(held),
+    blocked: blocked.length,
+    deps: open.length,
+    worst: worstHeld(held),
+  };
 }
