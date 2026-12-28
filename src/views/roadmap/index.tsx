@@ -30,6 +30,7 @@ import { plan, type Plan, type Row } from './plan';
 import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
 import { SATISFIED_NOTE } from '../shared/graph';
 import { attachDeps, ConflictMark, type Deps } from './deps';
+import { EdgeButton, showBarText, useEdges, type Edges, type Spot } from './edge';
 import { boardFacts } from './facts';
 import { FoldButtons, groupKey, useFold } from './fold';
 import { useRowKeys } from './keys';
@@ -90,6 +91,7 @@ function RowBody({
   conflictsOf,
   factsOf,
   wave,
+  edges,
 }: {
   row: Row;
   p: Plan;
@@ -97,6 +99,7 @@ function RowBody({
   conflictsOf: ReadonlyMap<number, Conflict[]>;
   factsOf: (row: Row) => CardFacts;
   wave: WaveBadges;
+  edges: Edges;
 }) {
   const { card, data: d, target, mark } = row;
   const { cols } = p;
@@ -114,6 +117,7 @@ function RowBody({
         </button>
         {wave(card.id)}
       </div>
+      <EdgeButton id={card.id} edges={edges} />
       {d.span && (
         <button
           type="button"
@@ -231,7 +235,7 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
   const deps = useRef<Deps | null>(null);
   const rowEls = useRef(new Map<number, HTMLElement>());
 
-  const { conflictsOf, factsOf, tipOf } = useMemo(() => {
+  const { conflictsOf, factsOf, tipOf, rowOf } = useMemo(() => {
     const byCard = new Map<number, Conflict[]>();
     for (const c of conflicts) for (const id of [c.pred, c.succ]) byCard.set(id, [...(byCard.get(id) ?? []), c]);
     const facts = ({ card, data, target }: Row): CardFacts =>
@@ -241,8 +245,30 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
       const row = rows.get(Number(el.closest<HTMLElement>('.rm-card')?.dataset['id']));
       return row ? facts(row) : null;
     };
-    return { conflictsOf: byCard, factsOf: facts, tipOf: tip };
+    return { conflictsOf: byCard, factsOf: facts, tipOf: tip, rowOf: rows };
   }, [p, conflicts, ctx]);
+
+  const spotOf = (id: number): Spot | null => {
+    const row = rowOf.get(id);
+    if (!row) return null;
+    const { span, openUnplanned } = row.data;
+    const at = span ?? (openUnplanned > 0 ? { first: n - 1, last: n - 1 } : null);
+    if (!at) return null;
+    const [first, last] = [cols[at.first]?.name ?? '', cols[at.last]?.name ?? ''];
+    const pill = deps.current?.pillAt(id);
+    const mark = row.mark && (row.mark.column + row.mark.frac) * colW;
+    return {
+      bar: [at.first * colW + 4, (at.last + 1) * colW - 4],
+      name: first,
+      title: showBarText(first, last),
+      marks: [
+        ...(mark === null ? [] : [[mark - 8, mark + (row.mark?.after ? 16 : 2)] as const]),
+        ...(span && openUnplanned > 0 ? [[(n - 1) * colW, n * colW] as const] : []),
+        ...(pill ? [[pill[0] - LABEL_W, pill[1] - LABEL_W] as const] : []),
+      ],
+    };
+  };
+  const edges = useEdges(scrollRef, p, spotOf);
 
   const bodies = useMemo(() => {
     const wave = waveBadges(model);
@@ -251,10 +277,18 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
       for (const row of g.rows)
         out.set(
           row.card.id,
-          <RowBody row={row} p={p} actions={actions} conflictsOf={conflictsOf} factsOf={factsOf} wave={wave} />,
+          <RowBody
+            row={row}
+            p={p}
+            actions={actions}
+            conflictsOf={conflictsOf}
+            factsOf={factsOf}
+            wave={wave}
+            edges={edges}
+          />,
         );
     return { out, head: <HeadRow p={p} ctx={ctx} />, bands: <Bands p={p} /> };
-  }, [p, model, conflictsOf, factsOf, ctx, actions]);
+  }, [p, model, conflictsOf, factsOf, ctx, actions, edges]);
 
   const groups = useMemo(() => {
     const asCard = (r: Row): GroupCard => ({ card: r.card, d: r.data });
@@ -330,6 +364,7 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
         return r !== undefined && !r.hidden && r.querySelector('.rm-bar') !== null;
       },
       allArrows: allArrowsPref,
+      drawn: edges.check,
     });
     deps.current = d;
     // Made again (new data): the selected chain is drawn again.
@@ -338,7 +373,7 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
       d.destroy();
       deps.current = null;
     };
-  }, [model, ctx.links, conflicts, actions]);
+  }, [model, ctx.links, conflicts, actions, edges]);
 
   useLayoutEffect(() => {
     const scroll = scrollRef.current;

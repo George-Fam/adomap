@@ -5,6 +5,7 @@ import { h, uid } from '../shared/dom';
 import { plural } from '../shared/format';
 import { arrowMarker } from '../shared/graph';
 import { cubicPath } from '../shared/helpers';
+import { showBar } from './edge';
 import { KIND_LABEL } from './facts';
 
 const NS = 'rm-dep';
@@ -36,6 +37,7 @@ export interface DepsHost {
   anchor(id: number): { bar: HTMLElement | null; row: HTMLElement } | null;
   listed(id: number): boolean;
   allArrows: boolean;
+  drawn(): void;
 }
 
 export interface Deps {
@@ -45,7 +47,28 @@ export interface Deps {
   setAll(on: boolean): void;
   next(): Conflict | undefined;
   reveal(id: number): void;
+  // Where a label stands in the card's row, from the left of the board.
+  pillAt(id: number): readonly [number, number] | undefined;
   destroy(): void;
+}
+
+// Lines run behind the bars, but over the group headings: a heading that covers the bars below it when it is pinned
+// would also hide the lines. So they are drawn a second time, above the headings, and only there.
+export function linesOverHeadings(board: HTMLElement, lines: SVGElement, over: SVGSVGElement): void {
+  const top = board.getBoundingClientRect().top;
+  const [w, h] = [board.scrollWidth, board.scrollHeight];
+  over.setAttribute('width', String(w));
+  over.setAttribute('height', String(h));
+  // The place of a heading in its group, not where it is pinned now.
+  const holes = [...board.querySelectorAll<HTMLElement>('.rm-groupband')].flatMap((band) => {
+    const y = (band.parentElement?.getBoundingClientRect().top ?? 0) - top;
+    return band.offsetHeight > 0 ? [`M0,${y}h${w}v${band.offsetHeight}h${-w}z`] : [];
+  });
+  const id = uid(`${NS}-heads`);
+  over.replaceChildren(
+    svg('clipPath', { id }, svg('path', { d: holes.join('') })),
+    svg('g', { 'clip-path': `url(#${id})` }, lines.cloneNode(true)),
+  );
 }
 
 type Pt = { x: number; y: number };
@@ -69,8 +92,12 @@ export function attachDeps(host: DepsHost): Deps {
     paths,
   );
   const pills = h('div', { class: `${NS}-pills`, 'aria-hidden': 'true' });
+  const over = svg('svg', { class: `${NS}-layer`, 'aria-hidden': 'true' });
+  const under = h('div', { class: `${NS}-under` }, layer);
+  const above = h('div', { class: `${NS}-above` }, over, pills);
+  const inRow = new Map<number, readonly [number, number]>();
   const { wrap } = host;
-  wrap.append(layer, pills);
+  wrap.append(under, above);
 
   const focus = (): number | null => hovered ?? selected;
 
@@ -81,26 +108,21 @@ export function attachDeps(host: DepsHost): Deps {
     return shown[cursor];
   }
 
-  // Scroll past the pinned label column so the bar is not hidden under it.
   function reveal(id: number): void {
     const a = host.anchor(id);
     if (!a) return;
     a.row.scrollIntoView({ block: 'center', inline: 'nearest' });
-    if (!a.bar) return;
-    const s = scroll.getBoundingClientRect();
-    const b = a.bar.getBoundingClientRect();
-    const left = s.left + host.labelW;
-    if (b.left < left || b.right > s.right) scroll.scrollLeft += b.left - left - 24;
+    showBar(scroll, a.row);
   }
 
-  const point = (id: number, side: 'out' | 'in' | 'left'): (Pt & { open: boolean }) | null => {
+  const point = (id: number, side: 'left' | 'right'): (Pt & { open: boolean }) | null => {
     const a = host.anchor(id);
     if (!a) return null;
     const g = grid.getBoundingClientRect();
     if (a.bar) {
       const r = a.bar.getBoundingClientRect();
       return {
-        x: (side === 'out' ? r.right - 3 : r.left + (side === 'in' ? 3 : 0)) - g.left,
+        x: (side === 'right' ? r.right : r.left) - g.left,
         y: r.top + r.height / 2 - g.top,
         open: false,
       };
@@ -125,12 +147,16 @@ export function attachDeps(host: DepsHost): Deps {
   }
 
   const clip = (): void => {
-    wrap.style.clipPath = `inset(0 0 0 ${Math.round(scroll.scrollLeft + host.labelW)}px)`;
+    const inset = `inset(0 0 0 ${Math.round(scroll.scrollLeft + host.labelW)}px)`;
+    under.style.clipPath = inset;
+    above.style.clipPath = inset;
   };
 
-  function redraw(): void {
+  function draw(): void {
     paths.replaceChildren();
+    over.replaceChildren();
     pills.replaceChildren();
+    inRow.clear();
     clip();
     const f = focus();
     if (f === null && !all) return;
@@ -152,13 +178,14 @@ export function attachDeps(host: DepsHost): Deps {
       const inChain = !!near && near.has(p) && near.has(s);
       if (!all && !inChain) return [];
       const back = !!c && c.kind !== 'unplanned';
-      const a = point(p, back ? 'left' : 'out');
-      const z = point(s, 'in');
+      const a = point(p, back ? 'left' : 'right');
+      const z = point(s, 'left');
       if (!a || !z || host.anchor(s)?.bar == null) return [];
-      // Right of both bars, on the predecessor's row: clear of the bracket and the row borders.
-      const ends = c && back ? [point(p, 'out'), point(s, 'out')].map((e) => e?.x ?? 0) : [];
+      // Right of both bars: clear of the bracket and of the bars in the rows between.
+      const ends = c ? [point(p, 'right'), point(s, 'right')].map((e) => e?.x ?? 0) : [];
       return [{ p, s, c, satisfied: !open.has(edge), inChain, back, a, z, ends }];
     });
+    const placed: Array<[number, HTMLElement]> = [];
     for (const { p, s, c, satisfied, inChain, back, a, z, ends } of drawn) {
       const direct = f !== null && (p === f || s === f);
       const faint = all && f !== null && !inChain && !c;
@@ -182,16 +209,20 @@ export function attachDeps(host: DepsHost): Deps {
       }
       if (c) {
         const pill = h('span', { class: `${NS}-pill ${NS}-${c.kind}` }, `⚠ ${KIND_LABEL[c.kind]}`);
-        if (back) {
-          pill.style.left = `${Math.max(...ends) + 8}px`;
-          pill.style.top = `${a.y - 9}px`;
-        } else {
-          pill.style.left = `${Math.max(a.x, z.x) + 8}px`;
-          pill.style.top = `${(a.y + z.y) / 2 - 9}px`;
-        }
+        // On the waiting card's row when the other one has no bar to stand next to.
+        pill.style.left = `${Math.max(...ends) + 8}px`;
+        pill.style.top = `${(back ? a : z).y - 9}px`;
         pills.append(pill);
+        placed.push([back ? p : s, pill]);
       }
     }
+    for (const [id, pill] of placed) inRow.set(id, [pill.offsetLeft, pill.offsetLeft + pill.offsetWidth]);
+    linesOverHeadings(grid, paths, over);
+  }
+
+  function redraw(): void {
+    draw();
+    host.drawn();
   }
 
   const onScroll = (): void => clip();
@@ -218,6 +249,7 @@ export function attachDeps(host: DepsHost): Deps {
     },
     next,
     reveal,
+    pillAt: (id) => inRow.get(id),
     destroy() {
       scroll.removeEventListener('scroll', onScroll);
       ro?.disconnect();
