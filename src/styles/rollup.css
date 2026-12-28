@@ -3,21 +3,132 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  --ru-cols: 7rem var(--ru-done, 8.5rem) minmax(8rem, 14rem) minmax(8rem, 12rem);
+  container-type: inline-size;
 }
-/* The columns always take their maximum, which pushed the badges under the Progress bar. */
-@media (max-width: 1000px) {
-  .ru-root {
-    --ru-cols: 7rem var(--ru-done, 8.5rem) 8rem 10rem;
+/* Every row is its own grid, so the columns line up only while all their widths are fixed. */
+.ru-head,
+.ru-list {
+  --ru-finish: 10.5rem;
+  --ru-cols: 8.5rem 8rem var(--ru-items) var(--ru-points) 14.5rem 12rem var(--ru-finish);
+}
+.ru-flat .ru-head,
+.ru-flat .ru-list {
+  --ru-finish: ;
+}
+@container (max-width: 92rem) {
+  .ru-head,
+  .ru-list {
+    --ru-finish: 8rem;
+    --ru-cols: 7.5rem 6rem var(--ru-items) var(--ru-points) 8.5rem 8rem var(--ru-finish);
+  }
+  .ru-root .ru-name {
+    flex-wrap: wrap;
+    column-gap: 0.4rem;
+    row-gap: 0;
+  }
+}
+@container (max-width: 70rem) {
+  .ru-head,
+  .ru-list {
+    --ru-finish: 7rem;
+    --ru-cols: 7.5rem 5rem max(var(--ru-items), var(--ru-points)) 7rem var(--ru-finish);
+  }
+  .ru-root .ru-span {
+    display: none;
+  }
+  .ru-root .ru-no-sprints {
+    display: inline;
+  }
+  .ru-flags .ru-flag:has(~ .ru-no-sprints)::after {
+    content: ',';
+  }
+  /* Points go below Items, which leaves the titles their width. */
+  .ru-root .ru-head .ru-cells,
+  .ru-root .ru-layout .ru-cells {
+    row-gap: 0;
+  }
+  .ru-root .ru-cells > * {
+    grid-row: 1 / span 2;
+  }
+  .ru-root .ru-cells > .ru-num {
+    grid-row: 1;
+    align-self: end;
+  }
+  .ru-root .ru-cells > .ru-points {
+    grid-row: 2;
+    grid-column: var(--ru-points-at, 3);
+    align-self: start;
+  }
+  .ru-root .ru-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+}
+@container (max-width: 48rem) {
+  .ru-head,
+  .ru-list {
+    --ru-points-at: 2;
+    --ru-cols: 5rem max(var(--ru-items), var(--ru-points)) 6rem var(--ru-finish);
+  }
+  .ru-root .ru-state {
+    display: none;
+  }
+}
+/* The figures go below the title, over the indentation, so they fit and line up at any depth. */
+@container (max-width: 40rem) {
+  .ru-head,
+  .ru-list {
+    --ru-finish: minmax(0, 6fr);
+    --ru-cols: minmax(0, 4fr) max(var(--ru-items), var(--ru-points)) minmax(0, 6fr) var(--ru-finish);
+  }
+  .ru-root .ru-head,
+  .ru-root .ru-layout {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 0;
+  }
+  .ru-root .ru-head > :first-child,
+  .ru-root .ru-layout .ru-main {
+    flex-basis: calc(100% - 2rem);
+  }
+  .ru-root .ru-head .ru-cells,
+  .ru-root .ru-layout .ru-cells {
+    width: min(32rem, calc(100cqw - 2rem));
+    margin-left: -8rem;
   }
 }
 
 .ru-bar {
   display: flex;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 0 1rem;
   align-items: center;
   padding: 0.2rem 0.75rem;
   color: var(--muted);
+}
+.ru-method {
+  margin-left: auto;
+}
+/* The button stays in the bar and its text takes a line of its own below. */
+.ru-how,
+.ru-how > .fui-AccordionItem {
+  display: contents;
+}
+.ru-bar > .ru-count-all + .ru-how .fui-AccordionHeader {
+  margin-left: auto;
+}
+.ru-how .ru-how-body {
+  flex: 0 0 100%;
+  max-height: 40vh;
+  margin: 0;
+  overflow: auto;
+}
+.ru-how-body ul {
+  max-width: 80rem;
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
 }
 .ru-list {
   flex: 1;
@@ -43,7 +154,7 @@
 }
 .ru-head > :first-child {
   flex: 1;
-  min-width: 16rem;
+  min-width: 0;
 }
 .ru-head .ru-cells,
 .ru-layout .ru-cells {
@@ -98,7 +209,7 @@ html[data-fluent='ado'][data-theme='dark'] .ru-root .ru-group > .ru-layout:hover
   display: flex;
   gap: 0.4rem;
   align-items: center;
-  min-width: 16rem;
+  min-width: 0;
 }
 .ru-title {
   overflow: hidden;
@@ -113,20 +224,21 @@ html[data-fluent='ado'][data-theme='dark'] .ru-root .ru-group > .ru-layout:hover
 }
 .ru-id,
 .ru-note,
-.ru-pts,
-.ru-span,
-.ru-counts {
+.ru-num,
+.ru-span {
   color: var(--muted);
   font-weight: 400;
 }
 .ru-id,
 .ru-note {
   flex: none;
+  max-width: 100%;
 }
-/* The badge keeps its width up to the cap; the title gives way. */
-.ru-name .state-badge {
-  flex: none;
-  max-width: 9rem;
+.ru-state {
+  min-width: 0;
+}
+.ru-state .state-badge {
+  max-width: 100%;
 }
 .ru-prog {
   position: relative;
@@ -144,40 +256,45 @@ html[data-fluent='ado'][data-theme='dark'] .ru-root .ru-group > .ru-layout:hover
   width: var(--wip, 0%);
   background: var(--s-in_progress);
 }
-.ru-counts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.5rem;
+.ru-num {
+  text-align: right;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ru-head .ru-num {
+  font-weight: inherit;
+}
+.ru-head .ru-span {
+  font-weight: inherit;
 }
 .ru-flags,
-.ru-span {
+.ru-span,
+.ru-finish {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
-  align-items: center;
+  gap: 0 0.35rem;
+  align-items: baseline;
 }
-.ru-root .ru-badge {
-  --chip: var(--muted);
-  border-color: color-mix(in srgb, var(--chip) 30%, transparent);
-  background: color-mix(in srgb, var(--chip) 16%, transparent);
-  color: color-mix(in srgb, var(--chip) 72%, var(--fg));
+.ru-sprint {
+  display: inline-block;
 }
-.ru-badge.ru-blocked {
-  --chip: var(--blocked);
+.ru-flag,
+.ru-caution {
+  color: var(--behind);
+  font-weight: 400;
 }
-.ru-badge.ru-late,
-.ru-badge.ru-dep,
-.ru-badge.ru-unplanned {
-  --chip: var(--behind);
+.ru-no-sprints {
+  display: none;
+}
+.ru-flags .ru-flag:has(~ .ru-flag:not(.ru-no-sprints))::after {
+  content: ',';
+}
+.ru-caution {
+  font-size: var(--fontSizeBase200);
 }
 .ru-fold .ru-title-plain,
-.ru-done .ru-title-plain {
+.ru-line .ru-title-plain {
   color: var(--muted);
-}
-.ru-forecast .ru-title-plain {
-  color: var(--muted);
-  font-style: italic;
 }
 .ru-hint {
   color: var(--muted);

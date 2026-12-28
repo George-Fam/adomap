@@ -1,5 +1,8 @@
 import {
-  Badge,
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
   Button,
   Checkbox,
   FlatTree,
@@ -11,7 +14,6 @@ import {
 } from '@fluentui/react-components';
 import {
   memo,
-  useCallback,
   useEffect,
   useEffectEvent,
   useMemo,
@@ -24,11 +26,11 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { pointsAmount } from '../../domain/pace/stats';
+import { formatNumber } from '../../domain/pace/stats';
 import { lateCheck } from '../../domain/due';
 import { childrenIndex, isDone } from '../../domain/workspace';
 import '../../styles/rollup.css';
-import { otherLevelText } from '../../domain/pace/points';
+import { countedLevelText } from '../../domain/pace/points';
 import type { ContentViewProps, ViewContext } from '../contract';
 import { forecastHint } from '../../domain/pace/itemForecast';
 import { AVERAGE_METHOD_LABEL, SIMULATION_METHOD_LABEL } from '../../domain/pace/forecast';
@@ -41,21 +43,17 @@ import {
   columnLookup,
   columnRanks,
   descendantsOf,
-  estimateAmount,
-  estimateWhy,
   exactPoints,
-  leftOutPart,
   countedGroups,
   countedOf,
   doneText,
-  doneWidth,
-  forecast,
+  estimateOf,
   groupRow,
+  numberWidth,
   pointsText,
   rowAfterKey,
   summarize,
-  teamsForecast,
-  teamsForecastText,
+  type Estimate,
   type Summary,
 } from './model';
 
@@ -83,8 +81,7 @@ interface Entry {
   note?: string;
   summary?: () => Summary;
   kids?: () => Entry[];
-  line?: 'forecast' | 'done';
-  why?: string;
+  estimate?: Estimate | null;
 }
 
 interface Node extends Entry {
@@ -107,29 +104,29 @@ function flatten(entries: Entry[], level: number, parent: string | undefined, to
   });
 }
 
-const NO_ESTIMATE = `No estimate (${AVERAGE_METHOD_LABEL})`;
 const NO_HINTS: ReadonlyMap<number, HintState> = new Map();
 
 interface Env {
   ctx: ViewContext;
   select: (id: number) => void;
   startHint: (it: WorkItem) => void;
-  sprintName: (it: WorkItem) => string;
 }
 
-function Flag({ text, kind, title }: { text: string; kind: string; title: string }) {
+function Flag({ text, title, className = '' }: { text: string; title: string; className?: string }) {
   return (
     <Tooltip content={title} relationship="description">
-      <Badge appearance="tint" shape="rounded" size="small" className={`ru-badge ru-${kind}`}>
-        {text}
-      </Badge>
+      <span className={`ru-flag ${className}`}>{text}</span>
     </Tooltip>
   );
 }
 
+const Unplanned = ({ className }: { className?: string }) => (
+  <Flag text="unplanned" title="Open work with no sprint" className={className} />
+);
+
 function Progress({ s }: { s: Summary }) {
   const t = s.tally;
-  if (t.count === 0) return <div className="ru-prog" />;
+  if (t.count === 0) return <div />;
   const pct = (n: number): string => `${(n / t.count) * 100}%`;
   return (
     <div
@@ -144,54 +141,56 @@ function Progress({ s }: { s: Summary }) {
   );
 }
 
-function Counts({ s }: { s: Summary }) {
-  const t = s.tally;
-  if (t.count === 0) return <div className="ru-counts" />;
-  const exact = exactPoints(t);
+function Points({ s }: { s: Summary }) {
+  const text = pointsText(s.tally);
+  const exact = exactPoints(s.tally);
+  if (!text) return <div className="ru-points" />;
   return (
-    <div className="ru-counts">
-      <span>{doneText(t)}</span>
+    <div className="ru-num ru-points">
       {exact ? (
         <Tooltip content={exact} relationship="description">
-          <span className="ru-pts">{pointsText(t)}</span>
+          <span>{text}</span>
         </Tooltip>
       ) : (
-        t.points > 0 && <span className="ru-pts">{pointsText(t)}</span>
+        text
       )}
+      <span className="sr-only"> points</span>
     </div>
   );
 }
 
 function Flags({ s, group = false }: { s: Summary; group?: boolean }) {
   const apart = !s.selfCounted;
+  // After a word about the row itself, a bare number would read as being about the row too.
+  const below = (own: boolean): string => (own ? ' below' : '');
+  const lateBelow = group || !s.ownLate ? s.lateBelow : 0;
   return (
     <div className="ru-flags">
-      {apart && s.ownBlocked && <Flag text="blocked" kind="blocked" title="This item is blocked" />}
+      {apart && s.ownBlocked && <Flag text="blocked" title="This item is blocked" />}
       {s.blocked > 0 && (
         <Flag
-          text={`${s.blocked} blocked`}
-          kind="blocked"
+          text={`${s.blocked} blocked${below(apart && s.ownBlocked)}`}
           title={apart ? 'Blocked items below' : 'Blocked items here or below'}
         />
       )}
-      {apart && s.ownDep && <Flag text="ext dep" kind="dep" title="This item is an open external dependency" />}
+      {apart && s.ownDep && <Flag text="external" title="This item is an open external dependency" />}
       {s.deps > 0 && (
         <Flag
-          text={`${s.deps} ext dep`}
-          kind="dep"
+          text={`${s.deps} external${below(apart && s.ownDep)}`}
           title={apart ? 'Open external dependencies below' : 'Open external dependencies here or below'}
         />
       )}
       {s.ownLate && (
-        <Flag text="late" kind="late" title="This item is late: past target date, or no target date and sprint ended" />
+        <Flag text="late" title="This item is late: past target date, or no target date and sprint ended" />
       )}
-      {s.lateBelow > 0 && (group || !s.ownLate) && (
+      {lateBelow > 0 && (
         <Flag
-          text={`${s.lateBelow} late`}
-          kind="late"
+          text={`${lateBelow} late${below(s.ownLate)}`}
           title="Late items below: past target date, or no target date and sprint ended"
         />
       )}
+      {/* A warning, so it moves here when a narrow window drops the Sprints column. */}
+      {s.unplanned && <Unplanned className="ru-no-sprints" />}
     </div>
   );
 }
@@ -236,37 +235,117 @@ function Hint({ it, state, onStart }: { it: WorkItem; state: HintState | undefin
   );
 }
 
+function Finish({ n, env, hint }: { n: Node; env: Env; hint: HintState | undefined }) {
+  const { item, estimate } = n;
+  return (
+    <div className="ru-finish">
+      {estimate && (
+        <Tooltip content={estimate.detail} relationship="description">
+          <span>
+            <span className="sr-only">Finish </span>
+            {estimate.short}
+          </span>
+        </Tooltip>
+      )}
+      {item && canForecast(env.ctx, item) && <Hint it={item} state={hint} onStart={() => env.startHint(item)} />}
+      {estimate?.cautions.map((text) => (
+        <span key={text} className="ru-caution">
+          {text}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function Cells({ n, env, hint }: { n: Node; env: Env; hint: HintState | undefined }) {
-  const { model } = env.ctx;
+  const { model, profile } = env.ctx;
   const it = n.item;
-  if (n.kind === 'leaf' && it) {
-    return (
-      <>
-        <div />
-        <div className="ru-counts">{it.points !== null ? pointsAmount(it.points) : ''}</div>
-        {n.summary && <Flags s={n.summary()} />}
-        <div className="ru-span">{env.sprintName(it)}</div>
-      </>
-    );
-  }
   if (!n.summary) return null;
   const s = n.summary();
+  const leaf = n.kind === 'leaf';
   const a = s.first !== null ? (model.columns[s.first]?.name ?? '') : '';
   const b = s.last !== null ? (model.columns[s.last]?.name ?? '') : '';
-  const forecastOf = n.kind === 'group' ? it : null;
   return (
     <>
-      <Progress s={s} />
-      <Counts s={s} />
+      <div className="ru-state">{it && <StateBadge item={it} profile={profile} />}</div>
+      {leaf ? <div /> : <Progress s={s} />}
+      <div className="ru-num">{!leaf && s.tally.count > 0 && doneText(s.tally)}</div>
+      {!leaf ? (
+        <Points s={s} />
+      ) : (
+        <div className="ru-num ru-points">
+          {s.tally.points > 0 && (
+            <>
+              {formatNumber(s.tally.points)}
+              <span className="sr-only"> points</span>
+            </>
+          )}
+        </div>
+      )}
       <Flags s={s} group={n.kind === 'group'} />
       <div className="ru-span">
-        {s.first !== null && s.last !== null && (a === b ? a : `${a} → ${b}`)}
-        {s.unplanned && <Flag text="unplanned" kind="unplanned" title="Open work with no sprint" />}
-        {forecastOf && canForecast(env.ctx, forecastOf) && (
-          <Hint it={forecastOf} state={hint} onStart={() => env.startHint(forecastOf)} />
+        {s.first !== null && s.last !== null && (
+          <span>
+            <span className="ru-sprint">{a}</span>
+            {a !== b && (
+              <>
+                {' to '}
+                <span className="ru-sprint">{b}</span>
+              </>
+            )}
+          </span>
         )}
+        {s.unplanned && <Unplanned />}
       </div>
+      {n.kind === 'group' && <Finish n={n} env={env} hint={hint} />}
     </>
+  );
+}
+
+function HowCounted({ ctx, estimates }: { ctx: ViewContext; estimates: { title: string; detail: string }[] | null }) {
+  const level = ctx.units?.level ?? null;
+  return (
+    <Accordion className="ru-how" collapsible>
+      <AccordionItem value="how">
+        <AccordionHeader size="small" button={{ 'aria-label': 'How this is counted: Rollup' }}>
+          How this is counted
+        </AccordionHeader>
+        <AccordionPanel className="ru-how-body">
+          <ul>
+            <li>
+              <b>Items</b>: Done and total items under a card, or the card itself if it has none. A group totals its
+              matching cards. The bar shows done, then in progress. Removed items are excluded.
+            </li>
+            <li>
+              <b>Points</b>:{' '}
+              {level === null
+                ? 'No counted item has points.'
+                : `Done and total points. ${countedLevelText(ctx.profile, level)}. Points on other levels are excluded. A group totals its matching cards and any counted items directly under it.`}
+            </li>
+            <li>
+              <b>Needs a look</b>: Open items that are blocked, external dependencies, or late (past target date, or no
+              target date after the sprint ended).
+            </li>
+            <li>
+              <b>Sprints</b>: First to last sprint of open work. Unplanned means open work with no sprint.
+            </li>
+            {estimates && (
+              <li>
+                <b>Finish</b>: Simple average divides open work by the average finished per past sprint. Forecast runs a{' '}
+                {SIMULATION_METHOD_LABEL} instead and loads backlog history once for all rows.
+                <ul>
+                  {estimates.map((e, i) => (
+                    <li key={i}>
+                      <b>{e.title}</b>: {e.detail}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            )}
+          </ul>
+        </AccordionPanel>
+      </AccordionItem>
+    </Accordion>
   );
 }
 
@@ -285,9 +364,7 @@ const Row = memo(function Row({
 }) {
   const it = n.item;
   const branch = n.kids !== undefined;
-  const cls =
-    `ru-row ru-${n.kind}${n.dim ? ' ru-dim' : ''}${selected ? ' ru-selected' : ''}` +
-    `${n.line ? ` ru-${n.line}` : ''}`;
+  const cls = `ru-row ru-${n.kind}${n.dim ? ' ru-dim' : ''}${selected ? ' ru-selected' : ''}`;
   const onClick = (e: MouseEvent<HTMLDivElement>): void => {
     if (!it) return;
     if (branch && !(e.target instanceof Element && e.target.closest('.ru-title'))) return;
@@ -326,12 +403,9 @@ const Row = memo(function Row({
                 {it.title}
               </span>
               <span className="ru-id">{`#${it.id}`}</span>
-              <StateBadge item={it} profile={env.ctx.profile} />
             </>
           ) : (
-            <span className="ru-title-plain" title={n.why}>
-              {n.title}
-            </span>
+            <span className="ru-title-plain">{n.title}</span>
           )}
           {n.note && <span className="ru-note">{n.note}</span>}
         </span>
@@ -353,7 +427,6 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
     const kids = childrenIndex(ctx.byId.values());
     const isLate = lateCheck(ctx.sprints, asOf);
     const columnOf = columnLookup(model.columns);
-    const unplannedIdx = model.columns.length - 1;
     const ranks = columnRanks(model.columns);
     const cardWork = cardWorkFinder(model, ctx.byId.values());
     const infos = new Map<number, CardInfo>();
@@ -400,10 +473,6 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
           });
         });
       },
-      sprintName: (it) => {
-        const c = columnOf(it.iteration);
-        return c === unplannedIdx ? 'unplanned' : (model.columns[c]?.name ?? '');
-      },
     };
     return {
       kids,
@@ -413,7 +482,8 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       flat: model.groupLevel === model.cardLevel,
       cardSummary: (card: WorkItem): Summary =>
         cached(cards, card, () => ownSummary(infoOf(card).work, infoOf(card).subtree, card)),
-      leafSummary: (it: WorkItem): Summary => cached(leaves, it, () => summaryOf([it], [it], it)),
+      leafSummary: (it: WorkItem): Summary =>
+        cached(leaves, it, () => summaryOf([it], [it], it, countedOf(profile, ctx.units, [it]).filter(ctx.isOwn))),
       env,
     };
   }, [ctx, model, profile, asOf, actions]);
@@ -423,33 +493,12 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
     () => countedGroups({ model, profile, visible, units }, ctx.byId.values()),
     [model, profile, visible, units, ctx.byId],
   );
-  const forecastText = useCallback(
-    (work: WorkItem[]): { text: string; why?: string } | null => {
-      const level = otherLevelText({ units, model, profile });
-      if (ctx.forecastTeams) {
-        const t = teamsForecast(work, ctx.forecastTeams, asOf, units);
-        if (t && 'none' in t) return { text: NO_ESTIMATE, why: t.none };
-        return t && { text: teamsForecastText(t, asOf), why: units && estimateWhy(units, t, level) };
-      }
-      const f = forecast(work, model.columns, asOf, units);
-      if (!f) return null;
-      if ('none' in f) return { text: NO_ESTIMATE, why: f.none };
-      return {
-        text:
-          `≈ ${plural(f.sprints, 'sprint')} left ` +
-          `(${AVERAGE_METHOD_LABEL}: ${estimateAmount(f.remaining, f.unit)} remaining, avg ${estimateAmount(f.perSprint, f.unit)}/sprint${leftOutPart(f.leftOut)})`,
-        why: units && estimateWhy(units, f, level),
-      };
-    },
-    [ctx.forecastTeams, units, model, profile, asOf],
-  );
-
   const groups = useMemo(
     () =>
       model.groups.map((g, i) => {
         const all = g.cells.flat();
         const cards = all.filter((c) => visible(c.id));
-        if (flat) return { g, all, cards, summary: null, forecast: null };
+        if (flat) return { g, all, cards, summary: null, estimate: null };
         const own = cards.map(cardWork);
         const works = own.flatMap((w) => w.work);
         const subtree = own.flatMap((w) => w.subtree);
@@ -465,9 +514,10 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
           counted?.[i],
         );
         const items = (counted?.[i] ?? works).filter(ctx.isOwn);
-        return { g, all, cards, summary, forecast: cards.length > 0 ? forecastText(items) : null };
+        const estimate = cards.length > 0 ? estimateOf(items, model.columns, asOf, ctx.forecastTeams, units) : null;
+        return { g, all, cards, summary, estimate };
       }),
-    [model.groups, visible, flat, cardWork, kids, ownSummary, counted, forecastText, ctx.isOwn],
+    [model, visible, flat, cardWork, kids, ownSummary, counted, asOf, units, ctx.forecastTeams, ctx.isOwn],
   );
 
   const { folded, shownCards, allCards } = useMemo(() => {
@@ -508,7 +558,6 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
                       {
                         value: `d:${c.id}`,
                         kind: 'line' as const,
-                        line: 'done' as const,
                         item: null,
                         title: `${done} done`,
                       },
@@ -533,7 +582,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       return out;
     };
     const top: Entry[] = [];
-    for (const { g, all, cards, summary, forecast: text } of groups) {
+    for (const { g, all, cards, summary, estimate } of groups) {
       if (flat || !summary) {
         top.push(...cardsWithFold(cards, 'flat'));
         continue;
@@ -549,23 +598,8 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
         openByDefault: true,
         dim: empty,
         note: empty ? (all.length === 0 ? '(no cards)' : '(no matching cards)') : undefined,
-        kids: empty
-          ? undefined
-          : () => [
-              ...(text
-                ? [
-                    {
-                      value: `fc:${key}`,
-                      kind: 'line' as const,
-                      line: 'forecast' as const,
-                      item: null,
-                      title: text.text,
-                      why: text.why,
-                    },
-                  ]
-                : []),
-              ...cardsWithFold(cards, key),
-            ],
+        estimate,
+        kids: empty ? undefined : () => cardsWithFold(cards, key),
       });
     }
     const out: Node[] = [];
@@ -576,9 +610,22 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
   const openItems = useMemo(() => nodes.filter((n) => n.open).map((n) => n.value), [nodes]);
   const onOpenChange: FlatTreeProps['onOpenChange'] = (_, data) => setToggled((s) => flipped(s, String(data.value)));
 
-  const doneRem = useMemo(
-    () => doneWidth(groups.flatMap((g) => (g.summary ? [g.summary.tally] : g.cards.map((c) => cardSummary(c).tally)))),
-    [groups, cardSummary],
+  const widths = useMemo(() => {
+    const tallies = groups.flatMap((g) => [
+      ...(g.summary ? [g.summary.tally] : []),
+      ...g.cards.map((c) => cardSummary(c).tally),
+    ]);
+    return {
+      '--ru-items': `${numberWidth(tallies.map(doneText))}rem`,
+      '--ru-points': `${numberWidth(tallies.map(pointsText))}rem`,
+    } as CSSProperties;
+  }, [groups, cardSummary]);
+  const estimates = useMemo(
+    () =>
+      groups.flatMap(({ g, estimate }) =>
+        estimate ? [{ title: groupRow(g.item).title, detail: estimate.detail }] : [],
+      ),
+    [groups],
   );
 
   const [focused, setFocused] = useState<string | null>(null);
@@ -623,18 +670,23 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
   }, [selected]);
 
   return (
-    <div className="ru-root" style={{ '--ru-done': `${doneRem}rem` } as CSSProperties}>
+    <div className={`ru-root${flat ? ' ru-flat' : ''}`} style={widths}>
       <div className="ru-bar">
         <Checkbox label="Show done" checked={!hideDone} onChange={(_, d) => setHideDone(d.checked !== true)} />
         <span className="ru-count-all">{`${shownCards} of ${allCards} cards`}</span>
+        {estimates.length > 0 && <span className="ru-method">{`Finish: ${AVERAGE_METHOD_LABEL}`}</span>}
+        <HowCounted ctx={ctx} estimates={flat ? null : estimates} />
       </div>
       <div className="ru-head" aria-hidden="true">
         <div>Item</div>
         <div className="ru-cells">
+          <div className="ru-state">State</div>
           <div>Progress</div>
-          <div>Done</div>
-          <div>Flags</div>
-          <div>Sprints</div>
+          <div className="ru-num">Items</div>
+          <div className="ru-num ru-points">Points</div>
+          <div>Needs a look</div>
+          <div className="ru-span">Sprints</div>
+          {!flat && <div>Finish</div>}
         </div>
       </div>
       <div className="ru-list" ref={list}>

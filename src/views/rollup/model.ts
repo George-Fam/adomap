@@ -2,7 +2,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, mapColumns, type MapColumn, type MapModel } from '../../domain/mapModel';
 import { AVERAGE_METHOD_LABEL, day, lastDay, MIN_SPRINTS } from '../../domain/pace/forecast';
-import { formatNumber, formatTotal, isShortened, pointsAmount, pointsWord } from '../../domain/pace/stats';
+import { formatNumber, formatTotal, isShortened, pointsAmount } from '../../domain/pace/stats';
 import { countedInput, levelItems } from '../../domain/pace/points';
 import { futureSprints } from '../../domain/pace/monteCarlo';
 import type { ForecastTeams } from '../../domain/pace/teamPace';
@@ -182,16 +182,16 @@ export function rowAfterKey(
 
 export const doneText = (t: Tally): string => `${t.done}/${t.count}`;
 export const pointsText = (t: Tally): string =>
-  t.points > 0 ? `${formatTotal(t.donePoints)}/${formatTotal(t.points)} ${pointsWord(t.points)}` : '';
+  t.points > 0 ? `${formatTotal(t.donePoints)}/${formatTotal(t.points)}` : '';
 export const exactPoints = (t: Tally): string | null =>
   isShortened(t.points) ? `${formatNumber(t.donePoints)}/${pointsAmount(t.points)}` : null;
 
-const DONE_REM = { min: 8.5, max: 14, perChar: 0.5, gap: 0.5 };
+const NUMBER_REM = { min: 4, max: 9, perChar: 0.55 };
 
-// Cap the shared count column so large totals wrap instead of squeezing the other columns.
-export function doneWidth(tallies: readonly Tally[]): number {
-  const chars = Math.max(0, ...tallies.map((t) => doneText(t).length + pointsText(t).length));
-  return Math.min(DONE_REM.max, Math.max(DONE_REM.min, chars * DONE_REM.perChar + DONE_REM.gap));
+// Every row is a grid of its own, so the widest number sets the column for all of them.
+export function numberWidth(texts: readonly string[]): number {
+  const chars = Math.max(0, ...texts.map((t) => t.length));
+  return Math.min(NUMBER_REM.max, Math.max(NUMBER_REM.min, chars * NUMBER_REM.perChar));
 }
 
 export interface Forecast {
@@ -506,4 +506,42 @@ export function teamsForecastText(f: TeamsForecast, asOf: string): string {
     `≈ done by ${by}, each team at its own pace ` +
     `(${AVERAGE_METHOD_LABEL}: ${estimateAmount(f.remaining, f.unit)} remaining; ${parts}${moved})`
   );
+}
+
+export interface Estimate {
+  short: string;
+  // What makes the date less certain, in a few words.
+  cautions: string[];
+  detail: string;
+}
+
+export function estimateOf(
+  items: readonly WorkItem[],
+  columns: readonly MapColumn[],
+  asOf: string,
+  teams?: ForecastTeams,
+  units?: PaceUnits,
+): Estimate | null {
+  const leftOut = (n: number): string[] => (n > 0 ? [`${plural(n, 'item')} left out`] : []);
+  const none = (f: NoEstimate): Estimate => ({ short: 'No estimate', cautions: [], detail: f.none });
+  const withWhy = (text: string, f: Parameters<typeof estimateWhy>[1]): string =>
+    units ? `${text}. ${estimateWhy(units, f)}` : text;
+  if (teams) {
+    const f = teamsForecast(items, teams, asOf, units);
+    if (!f) return null;
+    if ('none' in f) return none(f);
+    return {
+      short: day(lastDay(f.end), time(asOf) ?? f.end),
+      cautions: [...(f.moved.length > 0 ? ['borrowed pace'] : []), ...leftOut(f.leftOut)],
+      detail: withWhy(teamsForecastText(f, asOf), f),
+    };
+  }
+  const f = forecast(items, columns, asOf, units);
+  if (!f) return null;
+  if ('none' in f) return none(f);
+  const short = `≈ ${plural(f.sprints, 'sprint')}`;
+  const detail =
+    `${short} left (${AVERAGE_METHOD_LABEL}: ${estimateAmount(f.remaining, f.unit)} remaining, ` +
+    `avg ${estimateAmount(f.perSprint, f.unit)}/sprint${leftOutPart(f.leftOut)})`;
+  return { short, cautions: leftOut(f.leftOut), detail: withWhy(detail, f) };
 }
