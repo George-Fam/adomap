@@ -12,7 +12,16 @@ import {
   Tooltip,
 } from '@fluentui/react-components';
 import { FlowRegular, ScaleFitRegular, WarningRegular, ZoomInRegular, ZoomOutRegular } from '@fluentui/react-icons';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import type { Conflict } from '../../domain/roadmapConflicts';
 import { isDone, openEdges, type StatusFilter } from '../../domain/workspace';
 import type { ContentViewProps, GroupKey, MapViewState, ViewActions, ViewContext } from '../contract';
@@ -23,9 +32,11 @@ import { SATISFIED_NOTE } from '../shared/graph';
 import { attachDeps, ConflictMark, type Deps } from './deps';
 import { boardFacts } from './facts';
 import { FoldButtons, groupKey, useFold } from './fold';
+import { useRowKeys } from './keys';
 import { type GroupCard, GroupHead, groupProgress } from './group';
 import { plural, shortRange } from '../shared/format';
 import { BoardTip, type TipOf } from '../shared/boardTip';
+import { KEYS_HINT } from '../shared/boardKeys';
 import { plainFacts, type CardFacts } from '../shared/cardFacts';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch } from '../shared/ui';
@@ -216,6 +227,7 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const hintId = useId();
   const deps = useRef<Deps | null>(null);
   const rowEls = useRef(new Map<number, HTMLElement>());
 
@@ -399,6 +411,7 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
     },
     actions,
   });
+  const keys = useRowKeys(scrollRef, sel.id);
   const nextConflict = (): void => {
     const c = deps.current?.next();
     if (!c) return;
@@ -482,10 +495,13 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
       />
       <div
         className={`rm-scroll${p.grouped ? ' rm-grouped' : ''}`}
-        tabIndex={0}
+        // Only a place for the focus when no card is left: the Tab stop is one of the cards.
+        tabIndex={-1}
         role="region"
         aria-label="Roadmap"
+        aria-describedby={hintId}
         ref={scrollRef}
+        {...keys}
       >
         <div
           className="rm-grid"
@@ -527,6 +543,9 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
           <div className="rm-dep-wrap" ref={wrapRef} />
         </div>
       </div>
+      <span id={hintId} hidden>
+        {KEYS_HINT}
+      </span>
       <BoardTip board={scrollRef} profile={ctx.profile} tipOf={tipOf} />
     </div>
   );

@@ -11,7 +11,7 @@ import {
   MenuTrigger,
   Toolbar,
 } from '@fluentui/react-components';
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { ContentViewProps, GroupKey, MapViewState, ViewActions } from '../contract';
 // The lanes use the Roadmap's bar, mark and hatch classes too.
 import '../../styles/roadmap.css';
@@ -26,6 +26,7 @@ import { SATISFIED_NOTE, arrowMarker } from '../shared/graph';
 import { cubicPath } from '../shared/helpers';
 import { uid } from '../shared/dom';
 import { FoldButtons, groupKey, useFold } from './fold';
+import { useRowKeys } from './keys';
 import { GroupHead, groupProgress } from './group';
 import { targetText, type TargetText } from '../shared/dueText';
 import { BlockedMark, UndatedNote, UnknownTargets, waveBadges, type WaveBadges } from './marks';
@@ -43,6 +44,7 @@ import {
 } from './lanes';
 import { CONFLICT_NOTE, laneFacts, laneName, linkFacts, NOT_IN_TEAM } from './facts';
 import { BoardTip, type TipOf } from '../shared/boardTip';
+import { KEYS_HINT } from '../shared/boardKeys';
 import { plainFacts, type CardFacts } from '../shared/cardFacts';
 import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
 
@@ -119,6 +121,7 @@ function LanesBoard({
   const [off, setOff] = useState<ReadonlySet<string>>(() => new Set());
   const [width, setWidth] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const hintId = useId();
 
   const p = useMemo((): Paint | null => {
     if (width === 0) return null;
@@ -189,6 +192,7 @@ function LanesBoard({
     actions,
   });
 
+  const keys = useRowKeys(scrollRef, sel.id);
   const shownLanes = data.lanes.filter((l) => !off.has(laneName(l)));
 
   return (
@@ -240,14 +244,20 @@ function LanesBoard({
       </Toolbar>
       <div
         className={`rm-scroll ln-scroll${data.groups ? ' rm-grouped' : ''}`}
-        tabIndex={0}
+        // Only a place for the focus when no card is left: the Tab stop is one of the cards.
+        tabIndex={-1}
         role="region"
         aria-label="Roadmap, team lanes"
+        aria-describedby={hintId}
         ref={scrollRef}
+        {...keys}
         style={p ? ({ '--ln-label': `${p.label}px`, '--ln-w': `${p.w}px` } as CSSProperties) : undefined}
       >
         {p && <Body p={p} collapsed={collapsed} onFold={onFold} selected={sel.id} />}
       </div>
+      <span id={hintId} hidden>
+        {KEYS_HINT}
+      </span>
       <BoardTip board={scrollRef} profile={profile} tipOf={tipOf} />
     </div>
   );

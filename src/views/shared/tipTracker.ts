@@ -1,3 +1,5 @@
+import { isMoveKey } from './boardKeys';
+
 const DELAY_MS = 250;
 const QUIET_KEYS = new Set(['Tab', 'Shift', 'Control', 'Alt', 'Meta']);
 
@@ -22,7 +24,7 @@ export function trackTips(
   let pointerX: number | null = null;
   let shown = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let tabbed = false;
+  let moved = false;
   const close = (): void => {
     clearTimeout(timer);
     if (shown) on.hide();
@@ -74,9 +76,9 @@ export function trackTips(
     if (shown || pointerX !== null) forget();
   });
   listen('focusin', (e) => {
-    // Only the Tab key shows the tooltip on focus. Focus returning to a card when the side
-    // panel closes must not open it.
-    if (tabbed) focus(on.tipTarget(e.target));
+    // Only Tab and the keys that move between cards show the tooltip on focus. Focus returning
+    // to a card when the side panel closes must not open it.
+    if (moved) focus(on.tipTarget(e.target));
   });
   listen('focusout', () => {
     forget();
@@ -88,7 +90,7 @@ export function trackTips(
   doc.addEventListener(
     'keydown',
     (e) => {
-      tabbed = e.key === 'Tab';
+      moved = e.key === 'Tab' || isMoveKey(e.key);
       // Focus can sit outside the board while a hover waits for its delay, so the board
       // misses Escape. Once open, Fluent closes the tooltip and marks the key as used, so
       // the same Escape does not also close the side panel.
@@ -97,7 +99,7 @@ export function trackTips(
     { signal, capture: true },
   );
   // Fluent keyboard handling (tabster) can move focus while Tab keydown is still in flight,
-  // so focusin beats tabbed and the tooltip would not show; on keyup focus is final.
+  // so focusin beats `moved` and the tooltip would not show; on keyup focus is final.
   doc.addEventListener(
     'keyup',
     (e) => {
@@ -106,7 +108,7 @@ export function trackTips(
     },
     { signal },
   );
-  doc.addEventListener('pointerdown', () => (tabbed = false), { signal, capture: true });
+  doc.addEventListener('pointerdown', () => (moved = false), { signal, capture: true });
   win.addEventListener('resize', forget, { signal });
   return {
     close,
