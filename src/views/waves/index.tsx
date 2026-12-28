@@ -51,12 +51,14 @@ import { plural } from '../shared/format';
 import { DONE_BY_FILTER, showsDone } from '../shared/doneFilter';
 import { SATISFIED_NOTE, SVG_NS, arrowMarker, highlightChain, type Arrow } from '../shared/graph';
 import { BoardTip, type TipOf } from '../shared/boardTip';
+import { KEYS_HINT } from '../shared/boardKeys';
 import { factLines, plainFacts, sentence, type CardFacts, type Fact } from '../shared/cardFacts';
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch, StateBadge } from '../shared/ui';
 import { focusChain, focusWanted, leave, lookAt, startAt, type FocusState } from './focus';
 import { chainFacts, exactPoints, Folded, hiddenCounts, hiddenText } from './folded';
 import { CARD_H, CARD_W, COL_GAP, layoutWaves, linkedIds, PAD, ROW_GAP, SUB_GAP } from './layout';
+import { useWaveKeys } from './keys';
 import { scheduleWaves } from './schedule';
 import { clampScale, fitLane, fitScale, keepsPlace, scrollAfterZoom } from './viewport';
 
@@ -160,6 +162,7 @@ function Waves({
   const start = focusState.look?.start ?? focusState.start;
   const { remember } = actions;
   const capUnitId = useId();
+  const hintId = useId();
   const [boardW, setBoardW] = useState(0);
 
   const viewRef = useRef<HTMLDivElement>(null);
@@ -665,6 +668,7 @@ function Waves({
     const there = el instanceof HTMLElement && el.isConnected && el.offsetParent !== null;
     (there ? el : viewRef.current)?.focus({ preventScroll: true });
   });
+  const keys = useWaveKeys(viewRef, boardRef, l, sel.id);
   // A render may rewrite the classes of the board and the cards: put the chain back.
   useLayoutEffect(() => setChain());
   useLayoutEffect(() => {
@@ -881,11 +885,22 @@ function Waves({
             ? { flex: `0 1 ${Math.ceil(VIEW_EXTRA + Math.max(l.height * Math.max(s, 1), CARD_H))}px` }
             : undefined
         }
-        tabIndex={0}
+        // Only a place for the focus when no card is left: the Tab stop is one of the cards.
+        tabIndex={-1}
         role="region"
         aria-label="Dependency waves board"
+        aria-describedby={hintId}
         ref={viewRef}
+        {...keys}
+        // The strips follow the board one frame later, and a late scroll event of theirs would put the board back where
+        // it was. Before too: Tab scrolls a strip on its own.
+        onFocus={(e) => {
+          syncStrips();
+          keys.onFocus(e);
+          syncStrips();
+        }}
         onKeyDown={(e) => {
+          keys.onKeyDown(e);
           if (e.ctrlKey || e.metaKey || e.altKey) return;
           if (e.key === '+' || e.key === '=') zoomCentre(1.25);
           else if (e.key === '-') zoomCentre(1 / 1.25);
@@ -969,6 +984,7 @@ function Waves({
                     <button
                       type="button"
                       className="wv-lane-inner"
+                      data-lane={i}
                       title={`${title} #${it.id}${focus ? exactPoints(focus) : ''}`}
                       onClick={() => actions.select(it.id)}
                     >
@@ -984,6 +1000,8 @@ function Waves({
         </div>
         <div
           className="wv-board"
+          // Firefox makes every scrolling box a Tab stop of its own.
+          tabIndex={-1}
           ref={boardRef}
           // A message button disappears with its message, so the board takes the keyboard focus.
           onClick={(e) => {
@@ -1071,6 +1089,9 @@ function Waves({
           toChain={chainBefore}
         />
       )}
+      <span id={hintId} hidden>
+        {KEYS_HINT}
+      </span>
       <BoardTip board={boardRef} profile={profile} tipOf={tipOf} />
     </div>
   );
