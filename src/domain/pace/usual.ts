@@ -116,6 +116,9 @@ export interface UsualStatus {
   day: number;
   usual: number;
   now: number;
+  // The sprint is over; `working` when the days counted are working days only.
+  end: boolean;
+  working: boolean;
   label: string;
   rest: string;
 }
@@ -147,7 +150,22 @@ export function usualStatus(
   const when = end ? 'at the end' : `on ${only ? 'working ' : ''}day ${at.x}${at.sofar ? ' so far' : ''}`;
   const label = `${pace === 'behind' ? 'Behind' : pace === 'ahead' ? 'Ahead of' : 'On'} our usual pace`;
   const rest = `${when} (usual: ${pct(b.median)} left, ${end ? 'this sprint' : 'now'}: ${pct(now)})`;
-  return { pace, day: at.x, usual: b.median, now, label, rest };
+  return { pace, day: at.x, usual: b.median, now, end, working: only, label, rest };
+}
+
+// The words of the pages. The images, the dashboard widget and the MCP tools keep `label` and `rest`.
+export const USUAL_LABEL: Record<UsualPace, string> = {
+  behind: 'Behind usual pace',
+  on: 'Usual pace',
+  ahead: 'Ahead of usual pace',
+};
+
+// What stands after USUAL_LABEL on a page. `sprints` is the number of sprints compared.
+export function usualDetail(s: UsualStatus, unit: BurndownUnit, sprints: number): string {
+  const when = s.end ? 'At sprint end' : `${s.working ? 'Working day' : 'Day'} ${s.day}`;
+  const last = sprints === 1 ? 'the last sprint' : `the last ${sprints} sprints`;
+  const left = `${pct(s.now)} of ${unit === 'points' ? 'points' : 'items'} left`;
+  return `${when}: ${left} (usually ${pct(s.usual)} at this point in ${last})`;
 }
 
 export function usualSentence(s: UsualStatus): string {

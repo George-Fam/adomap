@@ -1,13 +1,4 @@
-import {
-  Badge,
-  Body1Strong,
-  Button,
-  Menu,
-  MenuItemRadio,
-  MenuList,
-  MenuPopover,
-  MenuTrigger,
-} from '@fluentui/react-components';
+import { Badge, Button, Menu, MenuItemRadio, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
 import { otherLevelText } from '../../../domain/pace/points';
 import { unitWhy, whyText, type TeamUnit } from '../../../domain/pace/teamUnit';
 import { parseUnit, type BurndownUnit } from '../../../domain/pace/unit';
@@ -76,42 +67,40 @@ function Row(props: { ctx: PaceContext; team: string; unit: BurndownUnit; why: s
   );
 }
 
-// At panel widths of at least 1000px, sprint.css shows one list above the two side-by-side charts.
-// Below that width, it hides this list and each chart shows its own.
-export function SharedUnits({ ctx }: { ctx: PaceContext }) {
-  if (!ctx.view.units || ctx.view.units.teams.length < 2) return null;
-  return (
-    <section className="pace-wide pace-units-shared" aria-label="Units for velocity and full burndown and forecast">
-      <Body1Strong as="h4" className="chart-title">
-        Units for velocity and full burndown and forecast
-      </Body1Strong>
-      <UnitLine ctx={ctx} teams />
-    </section>
-  );
-}
-
+// The unit of one chart. Why it is this one, and the choice for each team, are in one place at the top of the tab.
 // `cards`: the chart is about the cards shown, not about the counted level.
-export function UnitLine(props: {
+// `teams`: the unit of each team where the chart shows them apart; named when one is not that of the whole chart.
+export function UnitNote(props: {
   ctx: PaceContext;
-  teams?: boolean;
-  unit?: BurndownUnit;
+  unit?: BurndownUnit | null;
   why?: string | null;
   cards?: boolean;
+  teams?: readonly { team: string; unit: BurndownUnit }[];
 }) {
-  const { ctx } = props;
+  const { ctx, why, teams = [] } = props;
+  const unit = props.unit === undefined ? paceUnit(ctx) : props.unit;
+  const apart = teams.some((t) => t.unit !== unit);
+  const level = props.cards ? null : otherLevelText(ctx.view);
+  const parts = [
+    ...(unit ? [`Unit: ${NAME[unit]}`] : []),
+    ...(apart ? [`By team: ${teams.map((t) => `${t.team} ${NAME[t.unit]}`).join(', ')}`] : []),
+    ...(why ? [why] : []),
+    ...(level ? [level] : []),
+  ];
+  return <p className="sprint-muted pace-note">{`${parts.join('. ')}.`}</p>;
+}
+
+export function UnitLine({ ctx }: { ctx: PaceContext }) {
   const { units } = ctx.view;
   if (ctx.headless || !units) return null;
-  const unit = props.unit ?? paceUnit(ctx);
   const only = units.teams.length === 1 ? units.teams[0] : undefined;
-  const level = props.cards ? null : otherLevelText(ctx.view);
-  const why = [(props.why ?? unitWhy(units)).replace(/\.$/, ''), ...(level ? [level] : [])].join('. ');
-  const each = props.teams && !only ? units.teams : [];
+  const level = otherLevelText(ctx.view);
+  const why = [unitWhy(units).replace(/\.$/, ''), ...(level ? [level] : [])].join('. ');
   return (
-    <ul className={each.length > 0 ? 'pace-units pace-units-teams' : 'pace-units'} aria-label="Unit">
-      {each.map((t) => (
-        <Row key={t.team} ctx={ctx} of={t} team={t.team} unit={t.unit} why={whyText(t)} />
-      ))}
-      <Row ctx={ctx} of={only} team={only ? only.team : 'All teams'} unit={unit} why={why} />
+    <ul className="pace-units" aria-label="Unit">
+      {!only &&
+        units.teams.map((t) => <Row key={t.team} ctx={ctx} of={t} team={t.team} unit={t.unit} why={whyText(t)} />)}
+      <Row ctx={ctx} of={only} team={only ? only.team : 'All teams'} unit={paceUnit(ctx)} why={why} />
     </ul>
   );
 }

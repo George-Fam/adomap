@@ -12,7 +12,7 @@ export const PACE_WORD: Record<UsualPace, string> = { behind: 'Behind', on: 'On 
 export type HistoryLoader = (request: HistoryRequest) => Promise<readonly HistorySnapshot[] | null>;
 
 export type SprintPace =
-  | { kind: 'verdict'; sprint: string; status: UsualStatus; unit: BurndownUnit; level: string | null }
+  | { kind: 'verdict'; sprint: string; status: UsualStatus; unit: BurndownUnit; level: string | null; sprints: number }
   | { kind: 'none'; sprint: string | null; note: string };
 
 type Verdict = Extract<SprintPace, { kind: 'verdict' }>;
@@ -23,10 +23,11 @@ export async function sprintPace(
   all: Iterable<WorkItem>,
   history: HistoryLoader,
   workingOnly: boolean,
+  chosen?: BurndownUnit,
 ): Promise<SprintPace> {
   const items = [...all];
   const input = countedInput(cards, items);
-  const unit = unitOf(input);
+  const unit = chosen ?? unitOf(input);
   const sprint = input.model.columns[input.sprint]?.name ?? null;
   const none = (note: string): SprintPace => ({ kind: 'none', sprint, note });
   const plan = burndownPlan(input, unit);
@@ -49,5 +50,12 @@ export async function sprintPace(
         ? 'Too early in the sprint to compare.'
         : `Nothing to compare: the sprint started without ${unit === 'points' ? 'any points' : 'any items'}.`,
     );
-  return { kind: 'verdict', sprint: sprint ?? '', status: usual.status, unit, level: otherLevel(cards) };
+  return {
+    kind: 'verdict',
+    sprint: sprint ?? '',
+    status: usual.status,
+    unit,
+    level: otherLevel(cards),
+    sprints: usual.curves.length,
+  };
 }

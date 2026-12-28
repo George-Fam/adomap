@@ -19,7 +19,8 @@ import { Line, StackedArea, type Point as XY } from '../../shared/chart/marks';
 import { tipProps } from '../../shared/chart/tooltip';
 import { DayAxis, DaysControls, useWorkingOnly } from './day-axis';
 import { HistoryLine, Loading, loadSprintHistory, type SprintHistory } from './sprint-history';
-import { UnitLine } from './unit-line';
+import { AboutChart } from './how';
+import { UnitNote } from './unit-line';
 import { paceUnit, countedPace, withWidth, type PaceChart, type PaceContext } from './types';
 
 const LAYERS: Record<FlowCategory, { label: string; color: string }> = {
@@ -57,12 +58,7 @@ export const cumulativeFlow: PaceChart = {
 
 function CumulativeFlowView({ ctx }: { ctx: PaceContext }) {
   const pre = useMemo(() => precheck(ctx), [ctx]);
-  return (
-    <>
-      <UnitLine ctx={ctx} />
-      {'note' in pre ? <Note text={pre.note} /> : <Live ctx={ctx} plan={pre.plan} />}
-    </>
-  );
+  return 'note' in pre ? <Note text={pre.note} /> : <Live ctx={ctx} plan={pre.plan} />;
 }
 
 function Live({ ctx, plan }: { ctx: PaceContext; plan: Plan }) {
@@ -109,7 +105,8 @@ function Flow({ ctx, plan, snaps }: { ctx: PaceContext; plan: Plan; snaps: reado
   const summary = view.only
     ? `${Long} in the sprint by state category (${split}), stacked, at the start of the sprint's first working day and at the end of each of its ${last} working days.`
     : `${Long} in the sprint by state category (${split}), stacked, at its start and at the end of each of its ${last} days${shaded ? '; non-working days are shaded' : ''}.`;
-  return (
+  const workingDays = <DaysControls ctx={ctx} calendar={calendar} switchable={view.switchable} only={view.only} />;
+  const chart = (
     <Chart
       width={ctx.headless?.width}
       exportProject={ctx.view.projectName}
@@ -121,7 +118,7 @@ function Flow({ ctx, plan, snaps }: { ctx: PaceContext; plan: Plan; snaps: reado
         ...(shaded ? [{ label: 'Non-working day', color: OFF }] : []),
         ...(running ? [{ label: 'So far (dashed edge)', color: 'var(--muted)', kind: 'dashed' as const }] : []),
       ]}
-      controls={<DaysControls ctx={ctx} calendar={calendar} switchable={view.switchable} only={view.only} />}
+      controls={ctx.headless && workingDays}
       table={{
         caption: `${Long} per state category and ${view.only ? 'working day' : 'day'}`,
         columns: ['Day', ...top.map((c) => LAYERS[c].label), 'Total'],
@@ -134,6 +131,24 @@ function Flow({ ctx, plan, snaps }: { ctx: PaceContext; plan: Plan; snaps: reado
     >
       {draw}
     </Chart>
+  );
+  if (ctx.headless) return chart;
+  const latest = m.reached.at(-1);
+  const when = latest?.sofar ? 'Now' : latest?.x === last ? 'At the end' : latest?.label;
+  return (
+    <>
+      {latest?.flow && layers.length > 0 && (
+        <p className="pace-line">
+          {`${when}: ${layers.map((c) => `${fmt(latest.flow?.[c] ?? 0)} ${LAYERS[c].label.toLowerCase()}`).join(', ')} (${m.words.amount(flowTotal(latest.flow))} total).`}
+        </p>
+      )}
+      {chart}
+      <AboutChart chart={cumulativeFlow.title}>
+        <p className="pace-note">{summary}</p>
+        <UnitNote ctx={ctx} />
+        <div className="pace-settings">{workingDays}</div>
+      </AboutChart>
+    </>
   );
 }
 

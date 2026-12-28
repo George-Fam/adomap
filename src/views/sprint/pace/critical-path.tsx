@@ -7,7 +7,8 @@ import { formatNumber, linearScale, truncate } from '../../shared/chart/layout';
 import { AxisBottom } from '../../shared/chart/axes';
 import { Chart } from '../../shared/chart/frame';
 import { tipProps, type Tip } from '../../shared/chart/tooltip';
-import { UnitLine } from './unit-line';
+import { AboutChart } from './how';
+import { UnitNote } from './unit-line';
 import { paceInput, withWidth, type PaceChart, type PaceContext } from './types';
 
 const OPEN = 'var(--accent)';
@@ -25,15 +26,6 @@ export const criticalPath: PaceChart = {
 };
 
 function Critical({ ctx }: { ctx: PaceContext }) {
-  return (
-    <>
-      <UnitLine ctx={ctx} cards />
-      <Path ctx={ctx} />
-    </>
-  );
-}
-
-function Path({ ctx }: { ctx: PaceContext }) {
   const cp = useMemo(() => computeCriticalPath(paceInput(ctx)), [ctx]);
   if ('note' in cp) return <p className="sprint-muted pace-note">{cp.note}</p>;
   return (
@@ -43,12 +35,28 @@ function Path({ ctx }: { ctx: PaceContext }) {
         {` ${cp.reason}.`}
       </p>
       <Drawing ctx={ctx} cp={cp} />
+      {!ctx.headless && (
+        <AboutChart chart={criticalPath.title}>
+          <p className="pace-note">{chainText(cp)}</p>
+          <UnitNote ctx={ctx} cards />
+        </AboutChart>
+      )}
     </>
   );
 }
 
+function chainText({ chain, inDays, total, day, left, measure, points, capacity }: CriticalPath): string {
+  const { spoken } = unitWords(measure);
+  return (
+    `The longest open dependency chain of the sprint: ${plural(chain.length, 'item')}, ` +
+    (inDays
+      ? `about ${plural(total, day)} in sequence, against ${plural(left, day)} left.`
+      : `${spoken(points)}, against ${spoken(capacity)} of pace in the ${plural(left, day)} left.`)
+  );
+}
+
 function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
-  const { chain, points, inDays, day, unit, estimate, sizes, total, left, capacity, perDay } = cp;
+  const { chain, inDays, day, unit, estimate, sizes, total, left, capacity, perDay } = cp;
   const { label, late } = cp;
   const words = unitWords(cp.measure);
   const { calendar } = ctx.view;
@@ -72,13 +80,7 @@ function Drawing({ ctx, cp }: { ctx: PaceContext; cp: CriticalPath }) {
     <Chart
       width={ctx.headless?.width}
       exportProject={ctx.view.projectName}
-      summary={
-        `The longest open dependency chain of the sprint: ${plural(chain.length, 'item')}, ` +
-        (inDays
-          ? `about ${plural(total, day)} in sequence, against ${plural(left, day)} left.`
-          : `${words.spoken(points)}, against ${words.spoken(capacity)} of pace in the ${plural(left, day)} left.`) +
-        ` ${label}. Select an item to open it.`
-      }
+      summary={`${chainText(cp)} ${label}. Select an item to open it.`}
       height={150}
       margin={{ left: 56 }}
       legend={[

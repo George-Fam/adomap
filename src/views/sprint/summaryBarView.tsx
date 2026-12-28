@@ -1,5 +1,5 @@
-import type { CSSProperties } from 'react';
-import type { Summary } from '../../domain/sprintReview';
+import type { CSSProperties, ReactNode } from 'react';
+import type { Amount, Summary } from '../../domain/sprintReview';
 import { pointsAmount, pointsWord } from '../../domain/pace/stats';
 import { unitWords } from '../../domain/pace/unit';
 import { summaryBarModel, type BucketEntry } from './summaryBar';
@@ -8,18 +8,28 @@ function fmt(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
-export function SummaryBar({ summary, usePoints, why }: { summary: Summary; usePoints: boolean; why?: string }) {
+// `answer`: on the Sprint tab the head says how much is done, and more lines follow the legend.
+export function SummaryBar(props: { summary: Summary; usePoints: boolean; why?: string; answer?: ReactNode }) {
+  const { summary, usePoints, why, answer } = props;
   const m = summaryBarModel(summary, usePoints);
   const count = unitWords('count').amount;
   const unit = usePoints ? pointsWord(m.total) : m.total === 1 ? 'item' : 'items';
+  const done = { count: summary.done.count + summary.late.count, points: summary.done.points + summary.late.points };
+  const of = (a: Amount): number => (usePoints ? a.points : a.count);
   const amount = (e: BucketEntry): string =>
     usePoints ? `${pointsAmount(e.value)}, ${count(e.count)}` : count(e.count);
   return (
     <section className="sprint-sum" aria-label="Sprint summary">
       <div className="sprint-sum-head">
-        <span className="sprint-sum-total">{fmt(m.total)}</span>
-        <span className="sprint-sum-unit" title={why}>{`${unit} committed`}</span>
-        {usePoints && <span className="sprint-sum-sub">{`· ${count(m.items)}`}</span>}
+        <span className="sprint-sum-total">{fmt(answer ? of(done) : m.total)}</span>
+        <span className="sprint-sum-unit" title={why}>
+          {answer ? `of ${fmt(m.total)} ${unit} done` : `${unit} committed`}
+        </span>
+        {usePoints && (
+          <span className="sprint-sum-sub">
+            {answer ? `(${done.count} of ${count(m.items)})` : `· ${count(m.items)}`}
+          </span>
+        )}
         {m.chips.length > 0 && (
           <span className="sprint-sum-chips">
             {m.chips.map((c) => (
@@ -66,6 +76,7 @@ export function SummaryBar({ summary, usePoints, why }: { summary: Summary; useP
           </li>
         ))}
       </ul>
+      {answer}
     </section>
   );
 }

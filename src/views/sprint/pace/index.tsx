@@ -1,5 +1,4 @@
 import { Accordion, AccordionHeader, AccordionItem, AccordionPanel } from '@fluentui/react-components';
-import { Fragment, useState } from 'react';
 import { shareHistory } from '../../../domain/pace/share';
 import { ChartRegion } from '../../shared/chart/region';
 import type { PaceChart, PaceContext } from './types';
@@ -7,7 +6,6 @@ import { burndown } from './burndown';
 import { criticalPath } from './critical-path';
 import { cumulativeFlow } from './cumulative-flow';
 import { forecast } from './forecast';
-import { SharedUnits } from './unit-line';
 import { velocity } from './velocity';
 
 export const CHARTS: readonly PaceChart[] = [burndown, cumulativeFlow, velocity, forecast, criticalPath];
@@ -19,38 +17,39 @@ function PaceCharts({ ctx, charts }: { ctx: PaceContext; charts: readonly PaceCh
   return (
     <>
       {charts.map((chart) => (
-        <Fragment key={chart.id}>
-          {chart.id === 'velocity' && <SharedUnits ctx={ctx} />}
-          <ChartRegion
-            id={`pace-${chart.id}`}
-            title={chart.title}
-            className={chart.wide ? 'pace-wide' : undefined}
-            hostClass={chart.hostClass}
-          >
-            <chart.View ctx={ctx} />
-          </ChartRegion>
-        </Fragment>
+        <ChartRegion
+          key={chart.id}
+          id={`pace-${chart.id}`}
+          title={chart.title}
+          className={chart.wide ? 'pace-wide' : undefined}
+          hostClass={chart.hostClass}
+        >
+          <chart.View ctx={ctx} />
+        </ChartRegion>
       ))}
     </>
   );
 }
 
-export function PacePanel({ ctx, charts = CHARTS }: { ctx: PaceContext; charts?: readonly PaceChart[] }) {
-  const [open, setOpen] = useState(ctx.prefs?.open ?? false);
+export function PacePanel(props: {
+  ctx: PaceContext;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  charts?: readonly PaceChart[];
+}) {
+  const { ctx, open, charts = CHARTS } = props;
   return (
     <Accordion
       className="pace"
       collapsible
       openItems={open ? ['pace'] : []}
       onToggle={(_, data) => {
-        const now = data.openItems.includes('pace');
-        setOpen(now);
-        ctx.prefs?.onOpenChange(now);
+        props.onOpenChange(data.openItems.includes('pace'));
       }}
     >
       <AccordionItem value="pace">
         <AccordionHeader as="h3" className="pace-summary">
-          Pace
+          Sprint charts
         </AccordionHeader>
         <AccordionPanel className="pace-body">
           <PaceCharts ctx={ctx} charts={charts} />
