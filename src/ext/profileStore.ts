@@ -1,3 +1,4 @@
+import { exactText } from '../domain/dates';
 import { withTeamUnit, type TeamUnits } from '../domain/pace/teamUnit';
 import { parseUnit, type BurndownUnit } from '../domain/pace/unit';
 import { appError, isAppError } from '../api/client';
@@ -204,7 +205,7 @@ function conflictError(meta: ProfileMeta | null): AppError {
   const name = meta ? redact(meta.saved_by) : '';
   const shown = name.length > MAX_SAVED_BY ? `${name.slice(0, MAX_SAVED_BY)}…` : name;
   const who = meta
-    ? `${shown} saved the shared profile on ${new Date(meta.saved_at * 1000).toLocaleString()}`
+    ? `${shown} saved the shared profile on ${exactText(new Date(meta.saved_at * 1000))}`
     : 'Someone else saved the shared profile';
   return storageError(
     `${who} after you opened it, so your changes were not saved. ` +

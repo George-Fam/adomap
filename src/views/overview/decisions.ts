@@ -15,7 +15,7 @@ export interface Decisions {
 
 // The Attention list itself, so both views always agree on what is first and on the total.
 export function decisions(ctx: AttentionContext, snoozes: Snoozes, now: string): Decisions {
-  const attention = buildAttention(ctx);
+  const attention = buildAttention(ctx, undefined, ctx.asOf);
   const asleep = activeSnoozes(snoozes, ctx.byId, now);
   const found = atThreshold(attention.rows, DEFAULT_STALE_DAYS);
   const awake = found.filter((r) => !asleep.has(r.item.id));

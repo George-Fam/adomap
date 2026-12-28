@@ -4,7 +4,7 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { formatNumber } from '../../domain/pace/stats';
 import { daysSince, descendantsIn, isDone } from '../../domain/workspace';
 import type { Snooze } from '../../state/projectPrefs';
-import { eventDay, isoDay, plural } from '../shared/format';
+import { shortEventDay, plural, shortDate } from '../shared/format';
 import { days, late, none } from './cells';
 import type { Column } from './grid';
 import { percent, progress, type Progress } from './model';
@@ -28,7 +28,7 @@ export const REASONS: Column<Row> = {
   ),
 };
 
-export function snoozedColumns(snoozes: ReadonlyMap<number, Snooze>): Column<Row>[] {
+export function snoozedColumns(snoozes: ReadonlyMap<number, Snooze>, now: string): Column<Row>[] {
   return [
     {
       id: 'whyBefore',
@@ -46,7 +46,7 @@ export function snoozedColumns(snoozes: ReadonlyMap<number, Snooze>): Column<Row
         if (s.kind === 'change') return SNOOZE.onChange;
         return (
           <span>
-            {eventDay(s.until)}
+            {shortEventDay(s.until, now)}
             <span className="att-type">{SNOOZE.kinds[s.kind]}</span>
           </span>
         );
@@ -123,7 +123,7 @@ export function ownColumns(key: ReasonKey, facts: Facts): Column<Row>[] {
       return [
         col('due', 3, (r) => (
           <span>
-            {isoDay(r.late?.due)}
+            {shortDate(r.late?.due, asOf)}
             <span className="att-type">{r.late?.sprint ?? TARGET_DATE}</span>
           </span>
         )),
@@ -140,7 +140,7 @@ export function ownColumns(key: ReasonKey, facts: Facts): Column<Row>[] {
     case 'doneLate':
       return [
         sprint(2),
-        col('closed', 2.2, (r) => eventDay(r.item.closed)),
+        col('closed', 2.2, (r) => shortEventDay(r.item.closed, asOf)),
         col('lateBy', 1.8, (r) => late(plural(amount(r), 'day'))),
         assignee(3),
       ];

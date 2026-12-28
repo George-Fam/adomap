@@ -625,7 +625,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
   return (
     <div className="ru-root" style={{ '--ru-done': `${doneRem}rem` } as CSSProperties}>
       <div className="ru-bar">
-        <Checkbox label="Hide done" checked={hideDone} onChange={(_, d) => setHideDone(d.checked === true)} />
+        <Checkbox label="Show done" checked={!hideDone} onChange={(_, d) => setHideDone(d.checked !== true)} />
         <span className="ru-count-all">{`${shownCards} of ${allCards} cards`}</span>
       </div>
       <div className="ru-head" aria-hidden="true">

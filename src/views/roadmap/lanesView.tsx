@@ -20,7 +20,8 @@ import { DAY } from '../../domain/sprints';
 import type { StatusFilter } from '../../domain/workspace';
 import { s as svg } from '../shared/chart/svg';
 import { NoCards } from '../shared/ui';
-import { shortDate, shortRange } from '../shared/format';
+import { MONTHS, dayText, partsOf, rangeText } from '../../domain/dates';
+import { lastDay } from '../../domain/pace/forecast';
 import { SATISFIED_NOTE, arrowMarker } from '../shared/graph';
 import { cubicPath } from '../shared/helpers';
 import { uid } from '../shared/dom';
@@ -50,8 +51,10 @@ export interface LanesInput {
   wholeProject: boolean;
 }
 
-const fmtRange = (a: number, b: number): string =>
-  shortRange(new Date(a).toISOString(), new Date(b - DAY).toISOString());
+const fmtDay = (t: number, now: number): string => dayText(partsOf(new Date(t)), now);
+// `b` is where the last day ends.
+const fmtRange = (a: number, b: number, now: number): string =>
+  rangeText(partsOf(new Date(a)), partsOf(new Date(lastDay(b))), now);
 
 export function LanesView({
   ctx,
@@ -294,7 +297,7 @@ function TopAxis({ p }: { p: Paint }) {
   for (; d.getTime() < p.data.axis.end; d.setMonth(d.getMonth() + 1)) {
     ticks.push({
       t: d.getTime(),
-      text: d.toLocaleDateString(undefined, { month: 'short', year: d.getMonth() === 0 ? 'numeric' : undefined }),
+      text: `${MONTHS[d.getMonth()] ?? ''}${d.getMonth() === 0 ? ` ${d.getFullYear()}` : ''}`,
     });
   }
   return (
@@ -342,7 +345,7 @@ function SprintCells({
                 ? { ...box(p, s.start, s.end), top: `calc(${rows.get(s.path) ?? 0} * var(--ln-line))` }
                 : box(p, s.start, s.end)
             }
-            title={`${l.team}: ${s.name}, ${fmtRange(s.start, s.end)}`}
+            title={`${l.team}: ${s.name}, ${fmtRange(s.start, s.end, p.data.now)}`}
           >
             <b>{s.name}</b>
             {!stacked && (
@@ -351,11 +354,11 @@ function SprintCells({
                   if (e) spans.current.set(key, e);
                   else spans.current.delete(key);
                 }}
-                data-from={shortDate(new Date(s.start).toISOString())}
+                data-from={fmtDay(s.start, p.data.now)}
               >
                 {narrow.p === p && narrow.keys.has(key)
-                  ? shortDate(new Date(s.start).toISOString())
-                  : fmtRange(s.start, s.end)}
+                  ? fmtDay(s.start, p.data.now)
+                  : fmtRange(s.start, s.end, p.data.now)}
               </span>
             )}
           </div>
@@ -715,7 +718,7 @@ function Body({
       {p.data.now >= p.data.axis.start && p.data.now <= p.data.axis.end && (
         <div
           className="ln-today"
-          title={`As of ${shortDate(new Date(p.data.now).toISOString())}`}
+          title={`As of ${fmtDay(p.data.now, p.data.now)}`}
           style={{ left: `${p.label + X(p, p.data.now)}px` }}
         />
       )}

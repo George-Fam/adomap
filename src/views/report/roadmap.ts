@@ -69,7 +69,7 @@ export function roadmapData(ctx: ViewContext, matches: (it: WorkItem) => boolean
   return {
     columns: p.cols.map((c, i) => ({
       name: c.name,
-      dates: shortDates(c.start, c.finish),
+      dates: shortDates(c.start, c.finish, ctx.asOf),
       current: p.timings[i] === 'current',
     })),
     rows,

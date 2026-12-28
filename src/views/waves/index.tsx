@@ -727,7 +727,7 @@ function Waves({
         checkedValues={{ show: checked }}
         onCheckedValueChange={(_, d) => {
           const on = new Set(d.checkedItems);
-          // The toolbar reports all pressed buttons at once. While the Status filter forces done cards on, Done cards counts as pressed,
+          // The toolbar reports all pressed buttons at once. While the Status filter forces done cards on, Show done counts as pressed,
           // so another button (such as Unlinked cards) would overwrite the saved choice.
           if (!doneByFilter) {
             showDonePref = on.has('done');
@@ -779,7 +779,7 @@ function Waves({
               icon={<CheckmarkCircleRegular />}
               disabledFocusable={doneByFilter}
             >
-              {`Done cards: ${showDone ? 'shown' : 'hidden'} (${doneIds.size})`}
+              {`Show done (${doneIds.size})`}
             </ToolbarToggleButton>
           </Tooltip>
         )}
@@ -1044,7 +1044,7 @@ function Waves({
             className="wv-none"
           />
           <EmptyState
-            text="Search, filters or Done cards hide every card in this chain."
+            text="Every card in this chain is hidden by search, filters or because Show done is off."
             action={
               actions.clearFilters && focus && loaded(focus.start.id)
                 ? { label: 'Clear filters', run: actions.clearFilters }

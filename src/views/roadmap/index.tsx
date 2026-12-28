@@ -182,7 +182,7 @@ function HeadRow({ p, ctx }: { p: Plan; ctx: ViewContext }) {
         )}
       </div>
       {cols.map((c, i) => {
-        const dates = shortRange(c.start, c.finish);
+        const dates = shortRange(c.start, c.finish, ctx.asOf);
         return (
           <div key={i} className={`rm-headcell rm-${timings[i]}`} title={c.name + (dates ? ` (${dates})` : '')}>
             <div className="rm-colname">{c.name}</div>

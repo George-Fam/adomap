@@ -1,5 +1,5 @@
-import { localDayStart } from '../../domain/sprints';
-import { dayMonth } from '../shared/format';
+import { exactText, rangeText, type DateRef } from '../../domain/dates';
+import { localDate } from '../../domain/sprints';
 
 // By whole characters: half an emoji is no character any font can draw.
 export function clip(text: string, max: number): string {
@@ -12,21 +12,16 @@ export function clip(text: string, max: number): string {
         .trimEnd()}…`;
 }
 
+// Under the title of the report, so it keeps the year.
 export function dateRange(start: string | null, finish: string | null): string {
-  const [a, b] = [localDayStart(start), localDayStart(finish)];
-  if (a === null || b === null) return '';
-  const [from, to] = [new Date(a), new Date(b)];
-  const year = from.getFullYear() === to.getFullYear() ? '' : ` ${from.getFullYear()}`;
-  return `${dayMonth(from)}${year} to ${dayMonth(to)} ${to.getFullYear()}`;
+  const [a, b] = [localDate(start), localDate(finish)];
+  return a === null || b === null ? '' : rangeText(a, b);
 }
 
 // Short enough for the head of a Roadmap column.
-export function shortDates(start: string | null, finish: string | null): string {
-  const [a, b] = [localDayStart(start), localDayStart(finish)];
-  if (a === null || b === null) return '';
-  const [from, to] = [new Date(a), new Date(b)];
-  const same = from.getMonth() === to.getMonth() && from.getFullYear() === to.getFullYear();
-  return `${same ? from.getDate() : dayMonth(from)}–${dayMonth(to)}`;
+export function shortDates(start: string | null, finish: string | null, ref: DateRef): string {
+  const [a, b] = [localDate(start), localDate(finish)];
+  return a === null || b === null ? '' : rangeText(a, b, ref);
 }
 
 const two = (n: number): string => String(n).padStart(2, '0');
@@ -35,5 +30,5 @@ const two = (n: number): string => String(n).padStart(2, '0');
 export function fetchedText(at: Date): string {
   const off = -at.getTimezoneOffset();
   const zone = `UTC${off < 0 ? '-' : '+'}${two(Math.floor(Math.abs(off) / 60))}:${two(Math.abs(off) % 60)}`;
-  return `Data fetched ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())} (${zone})`;
+  return `Data fetched ${exactText(at)} (${zone})`;
 }

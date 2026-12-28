@@ -1,25 +1,22 @@
+import { dateText, MONTHS, rangeText, type DateRef } from '../../domain/dates';
 import { localDate } from '../../domain/sprints';
 
 export { waveLabel } from '../../domain/tableModel';
 
-export function shortDate(iso: string | null | undefined): string {
-  const c = localDate(iso);
-  if (c === null) return '';
-  return new Date(Date.UTC(c.y, c.m - 1, c.d)).toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'UTC',
-  });
-}
+export const shortDate = dateText;
 
-export function shortRange(start: string | null | undefined, finish: string | null | undefined): string {
+// `missing` stands for an end without a date. Without it, the other end is written alone.
+export function shortRange(
+  start: string | null | undefined,
+  finish: string | null | undefined,
+  ref: DateRef,
+  missing?: string,
+): string {
   const a = localDate(start);
   const b = localDate(finish);
-  if (a === null || b === null) return shortDate(start) || shortDate(finish);
-  // Across years, formatRange would add both years: the axis shows them.
-  if (a.y !== b.y) return `${shortDate(start)} – ${shortDate(finish)}`;
-  const fmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
-  return fmt.formatRange(new Date(Date.UTC(a.y, a.m - 1, a.d)), new Date(Date.UTC(b.y, b.m - 1, b.d)));
+  if (a !== null && b !== null) return rangeText(a, b, ref);
+  const [from, to] = [dateText(start, ref), dateText(finish, ref)];
+  return missing === undefined ? from || to : `${from || missing}–${to || missing}`;
 }
 
 const ymd = (y: number, m: number, d: number): string =>
@@ -31,6 +28,7 @@ export function isoDay(iso: string | null | undefined, fallback = ''): string {
   return ymd(c.y, c.m, c.d);
 }
 
+// The local day of an instant, with no midnight rule: ISO for MCP, written out for the screen.
 export function eventDay(iso: string | null | undefined): string {
   const t = iso ? Date.parse(iso) : NaN;
   if (Number.isNaN(t)) return iso ? iso.slice(0, 10) : '';
@@ -38,10 +36,12 @@ export function eventDay(iso: string | null | undefined): string {
   return ymd(d.getFullYear(), d.getMonth() + 1, d.getDate());
 }
 
-const shortMonthFmt = new Intl.DateTimeFormat('en-US', { month: 'short' });
+export function shortEventDay(iso: string | null | undefined, ref: DateRef): string {
+  return dateText(eventDay(iso), ref);
+}
 
 export function dayMonth(d: Date): string {
-  return `${d.getDate()} ${shortMonthFmt.format(d)}`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()] ?? ''}`;
 }
 
 export function plural(n: number, word: string, many = `${word}s`): string {

@@ -2,7 +2,7 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import type { SnoozeKind } from '../../state/projectPrefs';
 import type { BlockedRow } from '../blockers/model';
 import type { Risk } from '../../domain/due';
-import { isoDay, plural } from '../shared/format';
+import { isoDay, plural, shortDate } from '../shared/format';
 import type { ReasonKey } from './rank';
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -21,9 +21,10 @@ export function heldReason(kind: 'blocked' | 'dependency', r: Pick<BlockedRow, '
 }
 
 // A row can stand for a task inside it that is not listed itself: that task is then named.
-export function riskReason({ pred, succ, neededBy, target, days }: Risk, row: number): string {
+export function riskReason({ pred, succ, neededBy, target, days }: Risk, row: number, shownAt?: string): string {
+  const by = shownAt === undefined ? isoDay(neededBy.date) : shortDate(neededBy.date, shownAt);
   const ends = target.sprint === null ? 'target is' : 'sprint ends';
-  const text = `Needed by ${isoDay(neededBy.date)} for #${succ}, ${ends} ${plural(days, 'day')} later`;
+  const text = `Needed by ${by} for #${succ}, ${ends} ${plural(days, 'day')} later`;
   return pred === row ? text : `#${pred} inside: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
 }
 

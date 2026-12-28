@@ -1,9 +1,10 @@
 import type { LoadedMark, MarkStore } from '../../api/client';
 import type { ReadMark } from '../../api/generated/ReadMark';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
+import { clockText, dayText, partsOf } from '../../domain/dates';
 import { changesBetween, comparable } from '../../domain/overview/changes';
 import type { ViewContext } from '../contract';
-import { dayMonth, plural } from '../shared/format';
+import { plural } from '../shared/format';
 import { forecastNow, itemsNow, setupOf } from './forecastLines';
 import { cannotAssess, changeLines, type Line } from './changeLines';
 
@@ -65,10 +66,8 @@ export function spokenText(r: Reading, now: Date): string {
   return `${n === 0 ? 'No item changed' : plural(n, 'change')} ${sinceText(r.mark.read_at, now)}.`;
 }
 
-const two = (n: number): string => String(n).padStart(2, '0');
-
-export function sinceText(iso: string, now: Date): string {
+// The report passes no `now`: it is read later, so its date always has the year.
+export function sinceText(iso: string, now?: Date): string {
   const d = new Date(iso);
-  const year = d.getFullYear() === now.getFullYear() ? '' : ` ${d.getFullYear()}`;
-  return `since ${dayMonth(d)}${year}, ${two(d.getHours())}:${two(d.getMinutes())}`;
+  return `since ${dayText(partsOf(d), now?.getTime())}, ${clockText(d)}`;
 }

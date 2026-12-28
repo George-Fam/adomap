@@ -3,7 +3,7 @@ import { ClockRegular } from '@fluentui/react-icons';
 import type { KeyboardEvent, SyntheticEvent } from 'react';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { Snooze } from '../../state/projectPrefs';
-import { eventDay } from '../shared/format';
+import { shortEventDay } from '../shared/format';
 import type { SnoozeOption } from './snooze';
 import { SNOOZE } from './text';
 
@@ -29,10 +29,12 @@ export function SnoozeMenu({
   item,
   options,
   onPick,
+  now,
 }: {
   item: WorkItem;
   options: readonly SnoozeOption[];
   onPick: (id: number, snooze: Snooze) => void;
+  now: string;
 }) {
   return (
     <span {...ownEvents}>
@@ -52,7 +54,7 @@ export function SnoozeMenu({
               <MenuItem
                 key={kind}
                 disabled={snooze === null}
-                secondaryContent={snooze === null ? SNOOZE.cannot[kind] : eventDay(snooze.until)}
+                secondaryContent={snooze === null ? SNOOZE.cannot[kind] : shortEventDay(snooze.until, now)}
                 onClick={() => snooze && onPick(item.id, snooze)}
               >
                 {SNOOZE.kinds[kind]}

@@ -97,7 +97,7 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
   const [snoozes, setSnoozes] = useState<Snoozes>(memory?.snoozes ?? NO_SNOOZES);
   const body = useRef<HTMLDivElement>(null);
   const filters = useRef<HTMLDivElement>(null);
-  const attention = useMemo(() => buildAttention(ctx), [ctx]);
+  const attention = useMemo(() => buildAttention(ctx, undefined, ctx.asOf), [ctx]);
   const now = useToday();
   const snoozed = useMemo(() => activeSnoozes(snoozes, ctx.byId, now), [snoozes, ctx, now]);
   const held = useMemo(() => shownHeld(attention.held, (id) => !snoozed.has(id)), [attention, snoozed]);
@@ -185,10 +185,10 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
         share: 2.2,
         cell: (r) => <BringBack item={r.item} onPick={setSnooze} />,
       };
-      return [...snoozedColumns(snoozed), back];
+      return [...snoozedColumns(snoozed, now), back];
     }
     return ownColumns(key as ReasonKey, { ...attention, byId: ctx.byId, asOf: ctx.asOf });
-  }, [key, attention, ctx, snoozed, setSnooze]);
+  }, [key, attention, ctx, snoozed, setSnooze, now]);
   const action = useMemo<ActionColumn>(() => {
     const sprintsOf = teamSprints(ctx);
     const weeks = weeksOption(now);
@@ -200,6 +200,7 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
           item={r.item}
           options={[sprintOption(sprintsOf(r.item.id), now), changeOption(r.item), weeks]}
           onPick={setSnooze}
+          now={now}
         />
       ),
     };
@@ -269,6 +270,7 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
             profile={ctx.profile}
             selected={selected.id}
             actions={actions}
+            asOf={ctx.asOf}
           />
         ) : list.rows.length > 0 ? (
           <Grid

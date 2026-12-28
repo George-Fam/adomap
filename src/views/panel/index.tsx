@@ -20,7 +20,7 @@ import { anyItem } from '../../domain/linkItems';
 import { chain, heldText, isBlocked, isDone, isReady, waitsOn, type Links, type Wait } from '../../domain/workspace';
 import type { ViewActions, ViewContext } from '../contract';
 import { hexColor } from '../shared/helpers';
-import { eventDay, plural, waveLabel } from '../shared/format';
+import { shortEventDay, plural, waveLabel } from '../shared/format';
 import { canForecast, paceContextOf } from '../shared/itemForecast';
 import { ForecastView } from '../sprint/pace/forecast';
 import { AVERAGE_METHOD_LABEL, SIMULATION_METHOD_LABEL } from '../../domain/pace/forecast';
@@ -95,7 +95,7 @@ function DetailLines({
       )}
       {dates.map((d) => (
         <Caption1 as="p" key={`${d.pred}>${d.succ}`} className="panel-through">
-          {linkText(d, whose(d))}
+          {linkText(d, whose(d), ctx.asOf)}
         </Caption1>
       ))}
       {moreRisks > 0 && (
@@ -284,9 +284,9 @@ function fieldsOf({
         </Caption1>
       </>,
     );
-  if (item.changed) row('Changed', eventDay(item.changed));
-  if (item.state_changed) row('State changed', eventDay(item.state_changed));
-  if (item.closed) row('Closed', eventDay(item.closed));
+  if (item.changed) row('Changed', shortEventDay(item.changed, ctx.asOf));
+  if (item.state_changed) row('State changed', shortEventDay(item.state_changed, ctx.asOf));
+  if (item.closed) row('Closed', shortEventDay(item.closed, ctx.asOf));
 
   const waves = ctx.model.waves;
   // A group header is no card: it has no wave and no card-level links, so Wave and Ready are left out.
@@ -298,7 +298,7 @@ function fieldsOf({
   if (item.tags.length > 0) row('Tags', item.tags.join(', '));
 
   const open = waits.filter((w) => w.inDone === null).length;
-  const why = [open > 0 ? `${open} open predecessor(s)` : null, heldText(waits)].filter((w) => w !== null);
+  const why = [open > 0 ? plural(open, 'open item') : null, heldText(waits)].filter((w) => w !== null);
   if (isCard || linkOnly) row('Ready', isReady(id, links) ? 'Yes' : `No: waiting on ${why.join(' and on ')}`);
   return fields;
 }
@@ -350,7 +350,7 @@ function PanelBody({
         actions={actions}
       />
       <Body1 as="p" className="panel-muted">
-        {`Full chain: ${c.upstream.size} upstream, ${c.downstream.size} downstream.`}
+        {`Whole chain: ${plural(c.upstream.size, 'item')} before this one, ${c.downstream.size} after it.`}
       </Body1>
       {canForecast(ctx, item) && <ForecastSection item={item} ctx={ctx} actions={actions} />}
     </>

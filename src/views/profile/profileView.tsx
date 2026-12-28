@@ -15,6 +15,7 @@ import {
 } from '@fluentui/react-components';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { exactText } from '../../domain/dates';
 import type { AppError } from '../../api/generated/AppError';
 import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { Profile } from '../../api/generated/Profile';
@@ -58,7 +59,7 @@ export function savedLine(info: SavedInfo | null | undefined): string | null {
   if (!info || !info.saved_by || !Number.isFinite(info.saved_at)) return null;
   // The name comes from shared extension data, which any Reader can write: keep it short.
   const name = info.saved_by.length > MAX_SAVED_BY ? `${info.saved_by.slice(0, MAX_SAVED_BY)}…` : info.saved_by;
-  return `Last saved by ${name} on ${new Date(info.saved_at * 1000).toLocaleString()}`;
+  return `Last saved by ${name} on ${exactText(new Date(info.saved_at * 1000))}`;
 }
 
 function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOptions; close: () => void }) {
