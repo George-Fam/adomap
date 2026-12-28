@@ -31,10 +31,10 @@ export function DecisionsPanel(props: {
   return (
     <Panel
       id="decisions"
-      title="Needs a decision"
+      title="Needs attention"
       note={some ? (d.total > d.rows.length ? `top ${d.rows.length} of ${d.total}` : String(d.total)) : undefined}
       busy={!d}
-      action={{ label: 'Attention', ariaLabel: 'Open Attention (Needs a decision)', run: props.openAttention }}
+      action={{ label: 'See all', ariaLabel: 'See all in Attention', run: props.openAttention }}
     >
       {!d && <p className="ov-muted">Checking the items…</p>}
       {some && (
@@ -48,6 +48,7 @@ export function DecisionsPanel(props: {
                 </Link>
                 <Caption1 className="ov-why">{whyText(r)}</Caption1>
               </span>
+              <span className="ov-muted">{r.item.assignee}</span>
             </li>
           ))}
         </ol>

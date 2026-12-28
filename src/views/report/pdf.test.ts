@@ -82,6 +82,10 @@ describe('the finished file', () => {
   it('keeps page 1 to one page with the longest texts', async () => {
     const long = 'Wide wording that never seems to end '.repeat(8);
     const { data } = await buildReport(reportInput(reportItems(3, 8, 8)));
+    const [name, short] = [clip(long, LIMITS.name), clip(long, LIMITS.short)];
+    const pace =
+      'Working day 10: 100% of points left (usually 100% at this point in the last 6 sprints). ' +
+      `${short}, counting ${short}. Critical path is late.`;
     const row = {
       id: 123456,
       title: clip(long, LIMITS.title),
@@ -90,6 +94,13 @@ describe('the finished file', () => {
     };
     const worst: ReportData = {
       ...data,
+      title: `${clip(long, LIMITS.title)}: status report`,
+      about: `Team ${name}. ${name}, 28 Dec 2026\u20138 Jan 2027.`,
+      figures: data.figures.map((f, i) => ({
+        ...f,
+        value: i === 0 ? 'Ahead of usual pace' : f.label ? '1234 items' : f.value,
+        label: i === 0 ? pace : f.label && clip(long, LIMITS.figure),
+      })),
       decisions: { note: 'top 5 of 999', rows: Array.from({ length: 5 }, () => row), after: [clip(long, 120)] },
       changes: {
         since: 'since 1 Dec, 10:00',

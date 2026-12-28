@@ -4,62 +4,111 @@
   overflow: auto;
   container-type: inline-size;
 }
-.ov-grid {
+.ov p {
+  margin: 0;
+}
+.ov .ov-muted,
+.ov .ov-why {
+  color: var(--muted);
+}
+.ov-columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.75rem;
-  padding: 0.9rem 0.75rem;
+  gap: 1.5rem 2.75rem;
+  padding: 1.25rem 1.5rem;
 }
-@container (min-width: 46rem) {
-  .ov-panels:has(> :nth-child(2)) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .ov-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@container (min-width: 82rem) {
-  .ov-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+@container (min-width: 60rem) {
+  .ov-columns {
+    grid-template-columns: minmax(0, 33rem) minmax(0, 1fr);
   }
 }
 /* WebKitGTK keeps the height of an automatic row when the window gets narrower, and the panel cuts off its last item. */
-.ov-panels {
+.ov-side {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: max-content;
-  gap: 0.75rem;
-  padding: 0.9rem 0.75rem 0;
-}
-/* Room for five items, so the cards below stay in place when the list arrives. */
-.ov-panels .ov-panel {
-  min-height: 18.5rem;
+  gap: 1.5rem;
+  align-content: start;
 }
 .ov-panel-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 0.15rem 0.6rem;
+  min-height: 2rem;
+  border-bottom: 1px solid var(--line);
 }
 .ov-panel-head > h2 {
   margin: 0;
 }
-.ov-panel .ov-panel-head .ov-panel-note,
-.ov-panel .ov-panel-body .ov-muted,
-.ov-panel .ov-panel-body .ov-why {
-  color: var(--muted);
-}
-.ov-panel .ov-panel-action {
+.ov-panel-head .ov-panel-action {
   min-width: 0;
+  margin-inline-start: auto;
+  padding-inline: 0;
   color: var(--accent);
+}
+.ov-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* The containing block of the link that covers the row. */
+.ov-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+  gap: 0 0.75rem;
+  align-items: center;
+  padding-block: 0.6rem;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+/* Room for the usual three lines, so the rows below stay in place when the pace arrives. */
+.ov-row[data-row='pace'] {
+  min-height: 5.75rem;
+}
+.ov-row:hover {
+  background: var(--track);
+}
+.ov-row:has(.ov-go:focus-visible) {
+  outline: 2px solid var(--accent);
+}
+.ov-row .ov-name {
+  margin: 0;
+  color: var(--muted);
+  font-size: inherit;
+  font-weight: 400;
+}
+.ov-row .ov-main {
+  font-size: var(--fontSizeBase400);
+  font-weight: 600;
+}
+.ov-row .ov-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: var(--fontSizeBase200);
+}
+.ov-row .ov-go::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+/* Above the link that covers the row. */
+.ov-what [tabindex],
+.ov-what .ov-path {
+  position: relative;
+  z-index: 1;
+}
+/* Room for five items, so What changed stays in place when the list arrives. */
+.ov-panel[data-panel='decisions'][aria-busy] {
+  min-height: 17rem;
 }
 .ov-panel-body {
   display: grid;
   gap: 0.5rem;
   align-content: start;
-}
-.ov-panel-body p {
-  margin: 0;
+  padding-top: 0.6rem;
 }
 .ov-panel-body .ov-panel-sub {
   margin: 0;
@@ -89,7 +138,8 @@
 }
 .ov-decisions > li {
   display: grid;
-  grid-template-columns: 4rem minmax(0, 1fr);
+  grid-template-columns: 3rem minmax(0, 1fr) fit-content(9rem);
+  gap: 0 0.75rem;
   overflow-wrap: anywhere;
 }
 .ov-decisions .fui-Link {
@@ -97,57 +147,4 @@
 }
 .ov-decisions .ov-why {
   display: block;
-}
-.ov-grid .ov-card {
-  min-height: 8.5rem;
-  cursor: pointer;
-}
-.ov-grid .ov-card:hover {
-  outline: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line));
-}
-.ov-body {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-  flex: 1;
-}
-/* Three classes: the card header sets its own colour on its text. */
-.ov-grid .ov-card .ov-title {
-  color: var(--muted);
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-}
-.ov-body .ov-figure,
-.ov-body .ov-line {
-  margin: 0;
-}
-/* Three classes: the card's own `.fui-Text` rule sets their colour to the card's. */
-.ov-card .ov-body .ov-pending {
-  color: var(--muted);
-}
-.ov-card .ov-body .ov-pace-behind {
-  color: var(--behind);
-}
-.ov-card .ov-body .ov-pace-on,
-.ov-card .ov-body .ov-pace-ahead {
-  color: var(--s-completed);
-}
-.ov-line {
-  max-width: 100%;
-}
-.ov-card .ov-body .ov-sub,
-.ov-card .ov-body .ov-worst,
-.ov-card .ov-body .ov-empty {
-  color: var(--muted);
-}
-.ov-body .ov-worst {
-  overflow-wrap: anywhere;
-}
-.ov-card .ov-link {
-  min-width: 0;
-  padding-inline: 0;
-  color: var(--muted);
-}
-.ov-card:hover .ov-link {
-  color: var(--accent);
 }

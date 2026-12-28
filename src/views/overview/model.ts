@@ -32,7 +32,7 @@ export interface OverviewSignals {
   done: Tally & PointTotals;
 }
 
-type Inputs = HeldUpContext & Pick<ViewContext, 'ready' | 'units'>;
+export type Inputs = HeldUpContext & Pick<ViewContext, 'ready' | 'units'>;
 
 // Both rules list the worst first.
 function listed(hits: readonly Hit[], byId: ReadonlyMap<number, WorkItem>): Signal {
@@ -60,7 +60,7 @@ export function overviewSignals(ctx: Inputs): OverviewSignals {
             (held.age === null
               ? held.item.state
               : `${plural(held.age, 'day')} ${held.kind === 'blocked' ? `in ${held.item.state}` : 'open'}`) +
-            (held.waiting > 0 ? `, holds up ${held.waiting}` : ''),
+            (held.waiting > 0 ? `, holds up ${plural(held.waiting, 'item')}` : ''),
         }
       : null,
     off: null,

@@ -124,7 +124,11 @@ export function ChangesPanel({
       <Panel
         id="changes"
         title="What changed"
-        note={reading?.kind === 'changes' ? sinceText(reading.mark.read_at, new Date()) : undefined}
+        note={
+          reading?.kind === 'changes'
+            ? sinceText(reading.mark.read_at, new Date())
+            : (reading?.text ?? 'Comparing with your last reading…')
+        }
         busy={!reading}
         action={
           reading?.kind === 'message' && reading.text === NO_COPY
@@ -132,8 +136,6 @@ export function ChangesPanel({
             : { label: 'Mark as read', disabled: saving || !reading, run: () => void markAsRead() }
         }
       >
-        {!reading && <p className="ov-muted">Comparing with your last reading…</p>}
-        {reading?.kind === 'message' && <p className="ov-muted">{reading.text}</p>}
         {shown && reading?.kind === 'changes' && (
           <>
             <Caption1 as="h3" className="ov-panel-sub">

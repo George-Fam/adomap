@@ -4,7 +4,8 @@ import type { HistorySnapshot } from '../../api/generated/HistorySnapshot';
 import type { Profile } from '../../api/generated/Profile';
 import type { MapColumn, MapModel } from '../mapModel';
 import type { PaceInput } from '../pace/input';
-import { PACE_WORD, sprintPace } from './pace';
+import { USUAL_LABEL } from '../pace/usual';
+import { sprintPace } from './pace';
 
 // Fixtures are UTC instants; the zone rules are tested in src/domain/sprints.test.ts.
 vi.stubEnv('TZ', 'UTC');
@@ -84,7 +85,7 @@ describe('sprintPace', () => {
     expect(on).toMatchObject({ kind: 'verdict', sprint: 'Sprint 9', status: { pace: 'on' } });
     const ahead = await sprintPace(input, [], loader(0), false);
     expect(ahead).toMatchObject({ kind: 'verdict', status: { pace: 'ahead' } });
-    expect(PACE_WORD.ahead).toBe('Ahead');
+    expect(USUAL_LABEL.ahead).toBe('Ahead of usual pace');
   });
 
   it('counts items without a points field', async () => {
