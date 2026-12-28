@@ -18,21 +18,7 @@ import {
   DataGridRow,
   type RowRenderer,
 } from '@fluentui-contrib/react-data-grid-react-window';
-import {
-  memo,
-  type FocusEvent,
-  type KeyboardEvent,
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-  type Ref,
-} from 'react';
+import { memo, useCallback, useMemo, useState, type CSSProperties } from 'react';
 import '../../styles/table.css';
 import { isDone } from '../../domain/workspace';
 import type { ContentViewProps, ViewActions, ViewContext } from '../contract';
@@ -42,6 +28,7 @@ import { tableToCsvTable } from '../../domain/export/csv';
 import { exportFileName } from '../../domain/export/files';
 import { plural } from '../shared/format';
 import { ExportButtons, NoCards, NoMatch, StateBadge } from '../shared/ui';
+import { SCROLL_BOX, useShowSelected, useVirtualRows } from '../shared/virtualRows';
 
 const SIZES: Record<ColumnKey, TableColumnSizingOptions[string]> = {
   id: { minWidth: 48, idealWidth: 64, defaultWidth: 64 },
@@ -92,38 +79,6 @@ function sizesFor(cols: TableColumn[], rows: TableRow[]): TableColumnSizingOptio
       ];
     }),
   ) as TableColumnSizingOptions;
-}
-
-interface ScrollList {
-  scrollTo(offset: number): void;
-  scrollToItem(index: number, align: 'smart'): void;
-}
-
-interface ListOuterProps {
-  children?: ReactNode;
-  onScroll: (e: { currentTarget: EventTarget & HTMLElement }) => void;
-  ref?: Ref<HTMLElement | null>;
-}
-
-// react-window normally scrolls its own outer div; here .tbl-scroll scrolls instead, and the ref
-// and scroll events react-window gets come from it. closest() finds .tbl-scroll because an ancestor
-// ref is not set yet on mount. The sticky header stays in the flow, so scrollTop N matches row offset N.
-function ListOuter({ children, onScroll, ref }: ListOuterProps) {
-  const rows = useRef<HTMLDivElement>(null);
-  const box = () => rows.current?.closest<HTMLElement>('.tbl-scroll') ?? null;
-  useImperativeHandle<HTMLElement | null, HTMLElement | null>(ref, box, []);
-  useLayoutEffect(() => {
-    const el = box();
-    if (!el) return;
-    const report = () => onScroll({ currentTarget: el });
-    el.addEventListener('scroll', report, { passive: true });
-    return () => el.removeEventListener('scroll', report);
-  }, [onScroll]);
-  return (
-    <div className="tbl-rows" ref={rows}>
-      {children}
-    </div>
-  );
 }
 
 // Must match the rendered small-size row height plus its bottom border for react-window positioning.
@@ -191,24 +146,9 @@ export function TableView({ ctx, actions, visible, selected }: ContentViewProps)
   const rows = useMemo(() => tableRows(model), [model]);
   const allColumns = useMemo(() => tableColumns(model, profile), [model, profile]);
   const [sort, setSort] = useState<SortState>({ key: 'state', dir: 'asc' });
-  const [bodyHeight, setBodyHeight] = useState(0);
-  const [scrollbarWidth, setScrollbarWidth] = useState(0);
-  const scroller = useRef<HTMLDivElement>(null);
-  const list = useRef<ScrollList>(null);
   // Stable: the list draws each row with this function as its component; a new one would mount every row again.
   const renderRow = useCallback<RowRenderer<TableRow>>(
     ({ item }, style) => <Row key={item.item.id} r={item} style={style} />,
-    [],
-  );
-  // Stable: the list (a `PureComponent`) draws its rows again on new props.
-  const listProps = useMemo(
-    () =>
-      ({
-        ref: list,
-        itemKey: (index: number, data: { rowId: TableRowId }[]) => String(data[index]?.rowId ?? index),
-        outerElementType: ListOuter,
-        overscanCount: 6,
-      }) as object,
     [],
   );
   const sorted = useMemo(() => sortRows(rows, sort, profile), [rows, sort, profile]);
@@ -216,88 +156,9 @@ export function TableView({ ctx, actions, visible, selected }: ContentViewProps)
   const columns = useMemo(() => columnsOf(allColumns, ctx, actions), [allColumns, ctx, actions]);
   const sizing = useMemo(() => sizesFor(allColumns, rows), [allColumns, rows]);
   const selectedItems = useMemo(() => new Set<TableRowId>(selected.id === null ? [] : [selected.id]), [selected]);
-  // Used as an effect dependency so ResizeObserver attaches once the grid renders.
   const empty = rows.length === 0;
-
-  useLayoutEffect(() => {
-    const box = scroller.current;
-    if (!box) return;
-    const ro = new ResizeObserver(([entry]) => {
-      if (!entry) return;
-      setScrollbarWidth(box.getBoundingClientRect().width - entry.contentRect.width);
-      const head = box.querySelector<HTMLElement>('.tbl-head')?.offsetHeight ?? 0;
-      setBodyHeight(Math.max(ROW_PX, box.clientHeight - head));
-      // Firefox resets a hidden box's scroll position without a scroll event; resync so the list does not draw the wrong rows.
-      if (box.clientHeight > 0) list.current?.scrollTo(box.scrollTop);
-    });
-    ro.observe(box);
-    return () => ro.disconnect();
-  }, [empty]);
-
-  // The grid counts the body rows only; the header row counts too (`aria-rowindex` starts at 2).
-  useLayoutEffect(() => {
-    scroller.current?.querySelector('[role="grid"]')?.setAttribute('aria-rowcount', String(shownRows.length + 1));
-  }, [empty, shownRows.length]);
-
-  // Scroll virtualized rows into view before focusing; otherwise moving past rendered rows drops the focused element.
-  const onGridKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
-    const target = e.target as HTMLElement;
-    const row = target.closest<HTMLElement>('.tbl-row[aria-rowindex]');
-    if (!row) return;
-    const cell = target === row ? null : target.closest<HTMLElement>('[role="gridcell"]');
-    const col = cell ? [...row.querySelectorAll('[role="gridcell"]')].indexOf(cell) : -1;
-    const at = Number(row.getAttribute('aria-rowindex')) - 2;
-    const page = Math.max(1, Math.floor(bodyHeight / ROW_PX) - 1);
-    const last = shownRows.length - 1;
-    const edge = !cell || e.ctrlKey;
-    const to =
-      e.key === 'ArrowDown'
-        ? at + 1
-        : e.key === 'ArrowUp'
-          ? at - 1
-          : e.key === 'Home' && edge
-            ? 0
-            : e.key === 'End' && edge
-              ? last
-              : e.key === 'PageDown'
-                ? at + page
-                : e.key === 'PageUp'
-                  ? at - page
-                  : null;
-    if (to === null || Number.isNaN(at)) return;
-    e.preventDefault();
-    const index = Math.min(last, Math.max(0, to));
-    list.current?.scrollToItem(index, 'smart');
-    requestAnimationFrame(() => {
-      const next = scroller.current?.querySelector<HTMLElement>(`.tbl-row[aria-rowindex="${index + 2}"]`);
-      const into = col >= 0 ? next?.querySelectorAll<HTMLElement>('[role="gridcell"]')[col] : null;
-      (into ?? next)?.focus();
-    });
-  };
-
-  // The browser counts a row under the sticky header as visible, so keyboard focus can land on a
-  // covered row. scroll-padding-top is not used because Chromium then centres the focused row and
-  // Page Down moves half a page. :active leaves mouse presses alone, so the row does not move under the pointer.
-  const onGridFocus = (e: FocusEvent<HTMLDivElement>): void => {
-    const box = scroller.current;
-    const head = box?.querySelector('.tbl-head');
-    const row = e.target.closest('.tbl-row');
-    if (!box || !head || !row || row.matches(':active')) return;
-    const covered = head.getBoundingClientRect().bottom - row.getBoundingClientRect().top;
-    if (covered > 0) box.scrollTop -= covered;
-  };
-
-  // Ref avoids scrolling to the selection when only the filter changes.
-  const shownNow = useRef(shownRows);
-  useLayoutEffect(() => {
-    shownNow.current = shownRows;
-  });
-  // On `selected`, not its id: selecting the same item again scrolls to it again.
-  useEffect(() => {
-    if (selected.id === null) return;
-    const at = shownNow.current.findIndex((r) => r.item.id === selected.id);
-    if (at >= 0) list.current?.scrollToItem(at, 'smart');
-  }, [selected]);
+  const { grid, size, show, listProps, onKeyDownCapture, onFocus } = useVirtualRows(shownRows.length, ROW_PX);
+  useShowSelected(selected, shownRows, { grid, show });
 
   const onSortChange: DataGridProps['onSortChange'] = (_, data) => {
     if (data.sortColumn !== undefined) setSort((s) => nextSort(s, data.sortColumn as ColumnKey));
@@ -324,8 +185,9 @@ export function TableView({ ctx, actions, visible, selected }: ContentViewProps)
         />
       </div>
       {shownRows.length === 0 && <NoMatch actions={actions} />}
-      <div className="tbl-scroll" ref={scroller} hidden={shownRows.length === 0}>
+      <div className="tbl-scroll" {...SCROLL_BOX} hidden={shownRows.length === 0}>
         <DataGrid
+          ref={grid}
           className="tbl"
           size="small"
           items={shownRows}
@@ -345,11 +207,11 @@ export function TableView({ ctx, actions, visible, selected }: ContentViewProps)
           // The rows render no selection cell: no width is kept for one. Fluent measures the grid's
           // parent with its scrollbar included; subtracting it stops columns being one scrollbar too
           // wide. Fractional on purpose (page zoom); zero with overlay scrollbars or when rows do not overflow.
-          containerWidthOffset={-scrollbarWidth}
+          containerWidthOffset={size.width - size.outer}
           columnSizingOptions={sizing}
           aria-label="Cards"
-          onKeyDown={onGridKeyDown}
-          onFocus={onGridFocus}
+          onKeyDownCapture={onKeyDownCapture}
+          onFocus={onFocus}
         >
           <DataGridHeader className="tbl-head">
             <DataGridRow selectionCell={null}>
@@ -360,7 +222,7 @@ export function TableView({ ctx, actions, visible, selected }: ContentViewProps)
               )}
             </DataGridRow>
           </DataGridHeader>
-          <DataGridBody<TableRow> itemSize={ROW_PX} height={bodyHeight} listProps={listProps}>
+          <DataGridBody<TableRow> itemSize={ROW_PX} height={size.height} listProps={listProps}>
             {renderRow}
           </DataGridBody>
         </DataGrid>
