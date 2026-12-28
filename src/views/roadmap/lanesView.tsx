@@ -25,6 +25,8 @@ import { lastDay } from '../../domain/pace/forecast';
 import { SATISFIED_NOTE, arrowMarker } from '../shared/graph';
 import { cubicPath } from '../shared/helpers';
 import { uid } from '../shared/dom';
+import { linesOverHeadings } from './deps';
+import { EdgeButton, showBarText, useEdges, type Edges, type Spot } from './edge';
 import { FoldButtons, groupKey, useFold } from './fold';
 import { useRowKeys } from './keys';
 import { GroupHead, groupProgress } from './group';
@@ -178,6 +180,15 @@ function LanesBoard({
     };
   }, [p]);
 
+  const cardOf = useMemo(() => new Map(p?.cards.map((c) => [c.card.id, c])), [p]);
+  const spotOf = (id: number): Spot | null => {
+    const c = cardOf.get(id);
+    return p && c ? spotIn(p, c) : null;
+  };
+  // Folding a group takes its rows off the board.
+  const rowsKey = useMemo(() => ({ p, collapsed }), [p, collapsed]);
+  const edges = useEdges(scrollRef, rowsKey, spotOf);
+
   const groups = data.groups;
   const onFold = useFold({
     selected: sel,
@@ -253,7 +264,7 @@ function LanesBoard({
         {...keys}
         style={p ? ({ '--ln-label': `${p.label}px`, '--ln-w': `${p.w}px` } as CSSProperties) : undefined}
       >
-        {p && <Body p={p} collapsed={collapsed} onFold={onFold} selected={sel.id} />}
+        {p && <Body p={p} edges={edges} collapsed={collapsed} onFold={onFold} selected={sel.id} />}
       </div>
       <span id={hintId} hidden>
         {KEYS_HINT}
@@ -289,7 +300,43 @@ interface Paint {
   links: Map<LaneCard, { waits: LaneLink[]; holds: LaneLink[] }>;
 }
 
+// Only on the dated part of the axis: past it, it would only widen the board.
+const showsToday = ({ data }: Paint): boolean => data.now >= data.axis.start && data.now <= data.axis.end;
+
 const X = (p: Paint, t: number): number => Math.round(((t - p.axis.start) / DAY) * p.ppd);
+
+function spotIn(p: Paint, c: LaneCard): Spot | null {
+  const { from, to } = c;
+  if (from === null || to === null) {
+    const x = p.data.extras.find((e) => e.path === null);
+    return x
+      ? { bar: [X(p, x.start), X(p, x.end)], name: x.name, title: showBarText(x.name, x.name), marks: [] }
+      : null;
+  }
+  const spans = [...c.lane.sprints, ...p.data.extras];
+  // A card can sit in the sprint of a team that is no lane: then the dates name the place.
+  const first = spans.find((s) => s.start === from)?.name ?? fmtDay(from, p.data.now);
+  const last = spans.find((s) => s.end === to)?.name ?? fmtDay(lastDay(to), p.data.now);
+  return { bar: [X(p, from), X(p, to)], name: first, title: showBarText(first, last), marks: [] };
+}
+
+const TODAY_W = 104;
+const MONTH_W = 36;
+const YEAR_W = 64;
+
+// The label stands on the middle of the line, or else on the side where it covers no month name. Only the name of its
+// own month may go, because the label says it.
+function todayLabel(at: number, width: number, months: ReadonlyArray<readonly [number, number]>): number {
+  const own = months.filter(([a]) => a <= at).length - 1;
+  const places = [at - TODAY_W / 2, at - TODAY_W, at].filter((x) => x >= 0 && x + TODAY_W <= width);
+  const free = (x: number, but: number): boolean =>
+    months.every(([a, b], i) => i === but || b <= x || a >= x + TODAY_W);
+  return (
+    places.find((x) => free(x, -1)) ??
+    places.find((x) => free(x, own)) ??
+    Math.max(0, Math.min(at - TODAY_W / 2, width - TODAY_W))
+  );
+}
 
 function TopAxis({ p }: { p: Paint }) {
   if (p.data.undated)
@@ -310,13 +357,30 @@ function TopAxis({ p }: { p: Paint }) {
       text: `${MONTHS[d.getMonth()] ?? ''}${d.getMonth() === 0 ? ` ${d.getFullYear()}` : ''}`,
     });
   }
+  const months = ticks.map(({ t, text }) => {
+    const x = Math.max(0, X(p, t));
+    return { t, text, x, end: x + (text.length > 3 ? YEAR_W : MONTH_W) };
+  });
+  const label = showsToday(p)
+    ? todayLabel(
+        X(p, p.data.now),
+        p.w,
+        months.map(({ x, end }) => [x, end]),
+      )
+    : null;
   return (
     <div className="ln-track">
-      {ticks.map(({ t, text }) => (
-        <span key={t} className="ln-month" style={{ left: `${Math.max(0, X(p, t))}px` }}>
-          {text}
+      {months.map(({ t, text, x, end }) => (
+        <span key={t} className="ln-month" style={{ left: `${x}px` }}>
+          {/* Not half a name next to the label. */}
+          {label !== null && x < label + TODAY_W && end > label ? null : text}
         </span>
       ))}
+      {label !== null && (
+        <span className="ln-todaylabel" style={{ left: `${label}px`, width: `${TODAY_W}px` }}>
+          {`Today, ${fmtDay(p.data.now, p.data.now)}`}
+        </span>
+      )}
     </div>
   );
 }
@@ -435,7 +499,7 @@ function factsOf(p: Paint, c: LaneCard): CardFacts {
   return laneFacts(c, waits, holds, p.targetOf(c));
 }
 
-function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
+function CardBar({ c, p, edges }: { c: LaneCard; p: Paint; edges: Edges }) {
   const select = (): void => p.actions.select(c.card.id);
   const open = (): void => p.actions.openItem(c.card.id);
   const text = plainFacts(factsOf(p, c));
@@ -443,6 +507,7 @@ function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
     const col = p.data.extras.find((x) => x.path === null);
     return (
       <div className="ln-track ln-cardtrack">
+        <EdgeButton id={c.card.id} edges={edges} />
         <button
           className="rm-hatch ln-hatch"
           type="button"
@@ -471,6 +536,7 @@ function CardBar({ c, p }: { c: LaneCard; p: Paint }) {
   };
   return (
     <div className="ln-track ln-cardtrack">
+      <EdgeButton id={c.card.id} edges={edges} />
       <button
         className="ln-bar"
         type="button"
@@ -551,10 +617,18 @@ function LabelCell({ c, p }: { c: LaneCard; p: Paint }) {
 }
 
 // Populates sv imperatively; React must keep the <svg> empty so reconciliation does not clash.
-function arrows(sv: SVGSVGElement, host: HTMLElement, p: Paint, rows: Map<number, HTMLElement>): void {
+function arrows(
+  sv: SVGSVGElement,
+  over: SVGSVGElement,
+  host: HTMLElement,
+  p: Paint,
+  rows: Map<number, HTMLElement>,
+): void {
   sv.replaceChildren();
-  sv.setAttribute('width', '0');
-  sv.setAttribute('height', '0');
+  for (const e of [sv, over]) {
+    e.setAttribute('width', '0');
+    e.setAttribute('height', '0');
+  }
   const base = host.getBoundingClientRect();
   sv.setAttribute('width', String(host.scrollWidth));
   sv.setAttribute('height', String(host.scrollHeight));
@@ -567,6 +641,8 @@ function arrows(sv: SVGSVGElement, host: HTMLElement, p: Paint, rows: Map<number
     const b = rows.get(l.succ.card.id)?.querySelector('.ln-bar');
     return a && b ? [{ l, ra: a.getBoundingClientRect(), rb: b.getBoundingClientRect() }] : [];
   });
+  const lines = svg('g');
+  sv.append(lines);
   for (const { l, ra, rb } of measured) {
     const x1 = ra.right - base.left;
     const y1 = ra.top + ra.height / 2 - base.top;
@@ -585,8 +661,9 @@ function arrows(sv: SVGSVGElement, host: HTMLElement, p: Paint, rows: Map<number
         `${laneName(l.pred.lane)}: ${l.pred.card.title} -> ${laneName(l.succ.lane)}: ${l.succ.card.title}${l.conflict ? ` (${CONFLICT_NOTE[l.conflict]})` : ''}`,
       ),
     );
-    sv.append(path);
+    lines.append(path);
   }
+  linesOverHeadings(host, lines, over);
 }
 
 function laneRows(p: Paint) {
@@ -615,17 +692,20 @@ function laneRows(p: Paint) {
 
 function Body({
   p,
+  edges,
   collapsed,
   onFold,
   selected,
 }: {
   p: Paint;
+  edges: Edges;
   collapsed: ReadonlySet<GroupKey>;
   onFold: (key: GroupKey, head: HTMLElement) => void;
   selected: number | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  const overRef = useRef<SVGSVGElement>(null);
   const spans = useRef(new Map<string, HTMLElement>());
   const [narrow, setNarrow] = useState<Narrow>({ p: null, keys: new Set() });
   useLayoutEffect(() => {
@@ -638,13 +718,15 @@ function Body({
   useLayoutEffect(() => {
     const body = ref.current;
     const sv = svgRef.current;
-    if (!body || !sv) return;
+    const over = overRef.current;
+    if (!body || !sv || !over) return;
     const rows = new Map<number, HTMLElement>();
     for (const r of body.querySelectorAll<HTMLElement>('.ln-card[data-id]')) rows.set(Number(r.dataset['id']), r);
-    const frame = requestAnimationFrame(() => arrows(sv, body, p, rows));
+    const frame = requestAnimationFrame(() => arrows(sv, over, body, p, rows));
     return () => {
       cancelAnimationFrame(frame);
       sv.replaceChildren();
+      over.replaceChildren();
     };
   }, [p, collapsed]);
   // The selected card's bar is pressed; the bodies are kept across selections, so set here.
@@ -664,11 +746,11 @@ function Body({
           c.card.id,
           <>
             <LabelCell c={c} p={p} />
-            <CardBar c={c} p={p} />
+            <CardBar c={c} p={p} edges={edges} />
           </>,
         ]),
       ),
-    [p],
+    [p, edges],
   );
   const rows = useMemo(() => laneRows(p), [p]);
   return (
@@ -724,8 +806,7 @@ function Body({
           </section>
         );
       })}
-      {/* Only on the dated part of the axis: past it, it would only widen the board. */}
-      {p.data.now >= p.data.axis.start && p.data.now <= p.data.axis.end && (
+      {showsToday(p) && (
         <div
           className="ln-today"
           title={`As of ${fmtDay(p.data.now, p.data.now)}`}
@@ -733,6 +814,7 @@ function Body({
         />
       )}
       <svg className="ln-arrows" aria-hidden="true" ref={svgRef} />
+      <svg className="ln-arrows ln-arrows-over" aria-hidden="true" ref={overRef} />
     </div>
   );
 }
