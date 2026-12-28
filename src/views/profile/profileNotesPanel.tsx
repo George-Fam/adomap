@@ -91,14 +91,16 @@ export function jumpToTarget(body: HTMLElement, t: Target, open: (section: Targe
   const box = (el: HTMLElement): HTMLElement =>
     el.closest<HTMLElement>('.fui-Input, .fui-Combobox, .fui-Checkbox') ?? el;
   const mark = input ? box(input) : section;
+  const column = t.column && section ? [...section.querySelectorAll<HTMLElement>(`input[data-col="${t.column}"]`)] : [];
   if (!mark) return false;
-  mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  flash(mark);
-  const focus =
-    input ?? (t.column ? section?.querySelector<HTMLElement>(`input[data-col="${t.column}"]`) : null) ?? null;
-  if (t.column && section)
-    for (const c of section.querySelectorAll<HTMLElement>(`input[data-col="${t.column}"]`)) flash(box(c));
-  focus?.focus({ preventScroll: true });
+  // A panel that was closed is still growing: there is nothing to scroll to until it has opened.
+  const opening = mark.closest('.fui-AccordionPanel')?.getAnimations() ?? [];
+  void Promise.allSettled(opening.map((a) => a.finished)).then(() => {
+    mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    flash(mark);
+    for (const c of column) flash(box(c));
+  });
+  (input ?? column[0])?.focus({ preventScroll: true });
   return true;
 }
 

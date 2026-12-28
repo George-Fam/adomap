@@ -2,7 +2,6 @@ import {
   AccordionHeader,
   AccordionItem,
   AccordionPanel,
-  Badge,
   Button,
   Checkbox,
   Combobox,
@@ -11,6 +10,9 @@ import {
   Input,
   Link,
   Option,
+  Popover,
+  PopoverSurface,
+  PopoverTrigger,
   Table,
   TableBody,
   TableCell,
@@ -23,12 +25,13 @@ import {
   Textarea,
   Tooltip,
 } from '@fluentui/react-components';
-import { AddRegular, ArrowDownRegular, ArrowUpRegular } from '@fluentui/react-icons';
+import { AddRegular, ArrowDownRegular, ArrowUpRegular, DeleteRegular } from '@fluentui/react-icons';
 import { Fragment, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import type { Profile } from '../../api/generated/Profile';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
 import type { StateCategory } from '../../api/generated/StateCategory';
 import { saveText } from '../shared/exportActions';
+import { plural } from '../shared/format';
 import { reasonSuggestions, type Target } from './detectionNotes';
 import * as edit from './profileEdit';
 
@@ -65,24 +68,53 @@ function Pick(props: { options: Array<[string, string]>; value: string; label: s
   );
 }
 
-function IconButton(props: { label: string; icon: ReactElement; disabled?: boolean; onClick: () => void }) {
+// With `blocked` (why it cannot be used) the button stays focusable, so the keyboard reaches the reason.
+function IconButton(props: {
+  label: string;
+  icon: ReactElement;
+  disabled?: boolean;
+  blocked?: string;
+  onClick: () => void;
+}) {
   return (
-    <Tooltip content={props.label} relationship="label">
-      <Button icon={props.icon} appearance="subtle" disabled={props.disabled} onClick={props.onClick} />
+    <Tooltip content={props.blocked ?? props.label} relationship={props.blocked ? 'description' : 'label'}>
+      <Button
+        aria-label={props.label}
+        icon={props.icon}
+        appearance="subtle"
+        disabled={props.disabled}
+        disabledFocusable={!!props.blocked}
+        onClick={props.onClick}
+      />
     </Tooltip>
   );
 }
 
 // Review and Set scroll to sections by querying data-section.
-function Section(props: { value: string; title: string; section?: string; children: ReactNode }) {
+function Section(props: { value: string; title: string; summary?: string; section?: string; children: ReactNode }) {
   return (
     <AccordionItem value={props.value}>
-      <AccordionHeader>{props.title}</AccordionHeader>
+      <AccordionHeader>
+        <span>
+          {props.title}
+          {props.summary && (
+            <>
+              {' '}
+              <span className="profile-summary">{props.summary}</span>
+            </>
+          )}
+        </span>
+      </AccordionHeader>
       <AccordionPanel className="profile-panel" data-section={props.section}>
         {props.children}
       </AccordionPanel>
     </AccordionItem>
   );
+}
+
+// "8 states, 2 hidden, 1 blocked": counts of zero are left out.
+function summary(total: string, extra: Array<[number, string]>): string {
+  return [total, ...extra.filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}`)].join(', ');
 }
 
 const Hint = ({ children }: { children: ReactNode }) => (
@@ -107,7 +139,7 @@ function LevelsSection({ p, apply, onCommit }: SectionProps & { onCommit: () => 
     apply(edit.moveLevel(p, i, delta));
   };
   return (
-    <Section value="levels" section="levels" title="Levels (top-down)">
+    <Section value="levels" section="levels" title="Levels (top-down)" summary={plural(p.levels.length, 'level')}>
       <div className="profile-levels">
         {p.levels.map((lv, i) => (
           <div className="profile-level" key={keys[i]}>
@@ -131,17 +163,15 @@ function LevelsSection({ p, apply, onCommit }: SectionProps & { onCommit: () => 
                 disabled={i === p.levels.length - 1}
                 onClick={() => move(i, 1)}
               />
-              <Button
-                aria-label={`Remove level ${lv.name}`}
-                disabled={lv.types.length > 0}
-                title={lv.types.length > 0 ? 'Move its types to another level first.' : ''}
+              <IconButton
+                label={`Remove level ${lv.name}`}
+                icon={<DeleteRegular />}
+                blocked={lv.types.length > 0 ? 'Move its types to another level first.' : undefined}
                 onClick={() => {
                   setIds(keys.filter((_, k) => k !== i));
                   apply(edit.removeLevel(p, i));
                 }}
-              >
-                Remove
-              </Button>
+              />
             </div>
             {lv.types.length > 0 && (
               <TagGroup
@@ -204,8 +234,14 @@ function TypesSection({ p, apply }: SectionProps) {
     ...p.levels.map((l, i): [string, string] => [String(i), l.name]),
     ['none', 'No level'],
   ];
+  const hidden = p.types.filter((t) => p.hidden_types.includes(t.name)).length;
   return (
-    <Section value="types" section="types" title="Types">
+    <Section
+      value="types"
+      section="types"
+      title="Types"
+      summary={summary(plural(p.types.length, 'type'), [[hidden, 'hidden']])}
+    >
       <Hint>
         Detection hides the same types as the closest preset, since most maps do not need them. Clear Hidden to show a
         type. Mark a type as External if it represents work outside the team.
@@ -321,6 +357,27 @@ const categoryOpts = edit.STATE_CATEGORIES.map((c): [string, string] => {
   return [c, label.charAt(0).toUpperCase() + label.slice(1)];
 });
 
+function StateTypes({ state, types }: { state: string; types: string[] }) {
+  const [open, setOpen] = useState(false);
+  const count = plural(types.length, 'type');
+  return (
+    <Popover inline withArrow open={open} onOpenChange={(_, d) => setOpen(d.open)}>
+      <PopoverTrigger disableButtonEnhancement>
+        <Button size="small" aria-label={`${count} using ${state}`} onBlur={() => setOpen(false)}>
+          {count}
+        </Button>
+      </PopoverTrigger>
+      <PopoverSurface aria-label={`Types using ${state}`}>
+        <ul className="profile-types">
+          {types.map((t) => (
+            <li key={t}>{t}</li>
+          ))}
+        </ul>
+      </PopoverSurface>
+    </Popover>
+  );
+}
+
 function StatesSection({
   p,
   apply,
@@ -329,8 +386,17 @@ function StatesSection({
 }: SectionProps & { perType: boolean; onPerType: (on: boolean) => void }) {
   const allTypes = p.types.length;
   const rows = edit.stateRows(p);
+  const count = (names: readonly string[]): number => rows.filter((r) => names.includes(r.name)).length;
   return (
-    <Section value="states" section="states" title="States">
+    <Section
+      value="states"
+      section="states"
+      title="States"
+      summary={summary(plural(rows.length, 'state'), [
+        [count(p.hidden_states), 'hidden'],
+        [count(p.blocked_states), 'blocked'],
+      ])}
+    >
       <Hint>
         Names come from the server. The category decides what counts as not started, in progress, done or removed.
       </Hint>
@@ -347,14 +413,7 @@ function StatesSection({
                     <div className="profile-state">
                       {row.name}
                       {row.uses.length < allTypes && (
-                        // Read-only labels: badges, not tags (which are interactive).
-                        <span className="profile-types" role="group" aria-label={`Types with ${row.name}`}>
-                          {row.uses.map((u) => (
-                            <Badge key={u.type} appearance="outline" color="informative" shape="rounded">
-                              {u.type}
-                            </Badge>
-                          ))}
-                        </span>
+                        <StateTypes state={row.name} types={row.uses.map((u) => u.type)} />
                       )}
                     </div>
                   </TableCell>

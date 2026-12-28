@@ -153,9 +153,14 @@
   font-family: var(--fontFamilyMonospace);
 }
 .profile-types {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--spacingHorizontalXXS);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.profile-summary {
+  margin-left: var(--spacingHorizontalS);
+  color: var(--colorNeutralForeground3);
+  font-size: var(--fontSizeBase200);
 }
 .profile-level .fui-TagGroup {
   flex-wrap: wrap;
