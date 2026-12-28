@@ -25,7 +25,15 @@ import {
   type ScopeCard,
   type ScopePoint,
 } from '../../../domain/pace/scope';
-import { sprintStart, usualFrom, usualPlan, usualSentence, type Usual } from '../../../domain/pace/usual';
+import {
+  sprintStart,
+  USUAL_LABEL,
+  usualDetail,
+  usualFrom,
+  usualPlan,
+  type Usual,
+  type UsualStatus,
+} from '../../../domain/pace/usual';
 import type { PaceInput } from '../../../domain/pace/input';
 import { countsIn } from '../../../domain/pace/input';
 import {
@@ -43,11 +51,12 @@ import { Chart, type Plot } from '../../shared/chart/frame';
 import type { LegendItem } from '../../shared/chart/legend';
 import { Line, StackedArea, type Point as XY } from '../../shared/chart/marks';
 import { tipProps, type Tip } from '../../shared/chart/tooltip';
-import { DayAxis, DaysControls, useRedraw, useWorkingOnly } from './day-axis';
+import { DayAxis, DaysControls, useBurndownUnit, useWorkingOnly } from './day-axis';
 import type { Overlay } from './overlays';
 import { HistoryLine, Loading, loadSprintHistory, type SprintHistory } from './sprint-history';
 import { UnitControl } from './unit-control';
-import { UnitLine } from './unit-line';
+import { AboutChart } from './how';
+import { UnitNote } from './unit-line';
 import { paceUnit, countedPace, withWidth, type PaceChart, type PaceContext } from './types';
 
 const READY = 'var(--s-proposed)';
@@ -143,22 +152,9 @@ function Live({ ctx, pre }: { ctx: PaceContext; pre: Ready }) {
   return <Body ctx={ctx} pre={pre} loaded={loaded?.for === key ? loaded.l : NONE} />;
 }
 
-function useUnit(ctx: PaceContext, pre: Ready): [BurndownUnit, (unit: BurndownUnit) => void] {
-  const redraw = useRedraw();
-  const own = paceUnit(ctx);
-  const unit = !pre.hasPoints ? 'count' : ((ctx.headless ? ctx.headless.unit : ctx.prefs?.unit) ?? own);
-  return [
-    unit,
-    (next) => {
-      ctx.prefs?.setUnit(next === own ? null : next);
-      redraw();
-    },
-  ];
-}
-
 function Body({ ctx, pre, loaded }: { ctx: PaceContext; pre: Ready; loaded: Loaded }) {
   const { history } = loaded;
-  const [unit, setUnit] = useUnit(ctx, pre);
+  const unit = useBurndownUnit(ctx);
   const { input } = pre;
   const mine = useMemo(() => {
     const all = history?.snapshots;
@@ -170,13 +166,9 @@ function Body({ ctx, pre, loaded }: { ctx: PaceContext; pre: Ready; loaded: Load
   const { snaps, past } = mine;
   if (!history) return <Loading />;
   const own = paceUnit(ctx);
+  const setUnit = (next: BurndownUnit): void => ctx.prefs?.setUnit(next === own ? null : next);
   const why = unit === own ? null : `Your choice for this chart on this computer; team or project uses ${own}`;
-  const line = (
-    <>
-      <UnitLine ctx={ctx} unit={unit} why={why} />
-      <HistoryLine history={history} />
-    </>
-  );
+  const line = <HistoryLine history={history} />;
   if (!snaps) return line;
   if (snaps.every((x) => x.items.length === 0)) {
     // Skip the chart when every snapshot is empty to avoid an empty 0 to 1 plot.
@@ -206,7 +198,16 @@ function Body({ ctx, pre, loaded }: { ctx: PaceContext; pre: Ready; loaded: Load
   return (
     <>
       {line}
-      <BurndownChart ctx={ctx} plan={pre.plan} input={input} unit={unit} onUnit={onUnit} snaps={snaps} past={past} />
+      <BurndownChart
+        ctx={ctx}
+        plan={pre.plan}
+        input={input}
+        unit={unit}
+        why={why}
+        onUnit={onUnit}
+        snaps={snaps}
+        past={past}
+      />
     </>
   );
 }
@@ -228,6 +229,7 @@ function BurndownChart(props: {
   plan: Plan;
   input: PaceInput;
   unit: BurndownUnit;
+  why: string | null;
   onUnit: ((unit: BurndownUnit) => void) | null;
   snaps: readonly HistorySnapshot[];
   past: Loaded['past'];
@@ -362,6 +364,9 @@ function BurndownChart(props: {
       'a non-working day count at the end of the previous working day.'
     : `${Long} remaining in the sprint at its start and at the end of each of its ${last} days, ${split}, ` +
       `against the ideal line down to zero${shaded ? ', which goes down on working days only; non-working days are shaded' : ''}.`;
+  const n = found?.curves.length ?? 0;
+  const verdict = (s: UsualStatus): [string, string] =>
+    ctx.headless ? [s.label, s.rest] : [USUAL_LABEL[s.pace], usualDetail(s, unit, n)];
   const line =
     usual === null ? (
       <p className="sprint-muted pace-note burndown-usual-line">Loading recent sprints for usual pace…</p>
@@ -369,14 +374,15 @@ function BurndownChart(props: {
       <p className="sprint-muted pace-note burndown-usual-line">{usual.note}</p>
     ) : usual.status ? (
       <p className={`pace-verdict burndown-usual-line burndown-usual-${usual.status.pace}`}>
-        <strong className="chip pace-verdict-label">{usual.status.label}</strong>
-        {` ${usual.status.rest}.`}
+        <strong className="chip pace-verdict-label">{verdict(usual.status)[0]}</strong>
+        {` ${verdict(usual.status)[1]}.`}
       </p>
     ) : null;
-  const n = found?.curves.length ?? 0;
+  const usualBasis =
+    `the median of the last ${n} finished sprints, each scaled to ` +
+    `this sprint's ${only ? 'working days' : 'days'} and to the ${long} at its start.`;
   const usualSummary = band
-    ? ` A grey line shows usual pace: the median of the last ${n} finished sprints, each scaled to ` +
-      `this sprint's ${only ? 'working days' : 'days'} and to the ${long} at its start.${band.status ? ` ${usualSentence(band.status)}` : ''}`
+    ? ` A grey line shows usual pace: ${usualBasis}${band.status ? ` ${verdict(band.status).join(ctx.headless ? ' ' : '. ')}.` : ''}`
     : '';
   const scopeLine = scopeSentence(scope, unit);
   const scopeSummary = !showScope
@@ -659,6 +665,7 @@ function BurndownChart(props: {
     );
   };
 
+  const workingDays = <DaysControls ctx={ctx} calendar={calendar} switchable={view.switchable} only={only} />;
   const pickedPoint = picked === null ? undefined : points.find((p) => p.x === picked);
   return (
     <>
@@ -683,12 +690,7 @@ function BurndownChart(props: {
               ]
             : []),
         ]}
-        controls={
-          <>
-            {onUnit && <UnitControl unit={unit} onChange={onUnit} />}
-            <DaysControls ctx={ctx} calendar={calendar} switchable={view.switchable} only={only} />
-          </>
-        }
+        controls={ctx.headless && workingDays}
         table={{
           caption: only ? `${Long} remaining per working day` : `${Long} remaining per day`,
           columns: [
@@ -730,6 +732,16 @@ function BurndownChart(props: {
       </Chart>
       {pickedPoint && (
         <DayList ctx={ctx} unit={unit} p={pickedPoint} scope={scopeOf(pickedPoint)} onClose={() => setPicked(null)} />
+      )}
+      {!ctx.headless && (
+        <AboutChart chart="Sprint burndown">
+          <p className="pace-note">{`${summary}${found ? ` Usual pace: ${usualBasis}` : ''}`}</p>
+          <UnitNote ctx={ctx} unit={unit} why={props.why} />
+          <div className="pace-settings">
+            {onUnit && <UnitControl unit={unit} onChange={onUnit} />}
+            {workingDays}
+          </div>
+        </AboutChart>
       )}
     </>
   );

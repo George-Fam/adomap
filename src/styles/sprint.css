@@ -87,6 +87,23 @@
 .sprint-sum-key.zero b {
   color: var(--muted);
 }
+.sprint-answer {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.25rem 0 0;
+}
+.sprint-answer-row {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: baseline;
+}
+.sprint-answer dt {
+  color: var(--muted);
+}
+.sprint-answer dd {
+  margin: 0;
+}
 /* Status uses a square, not a left stripe (left stripe is reserved for work item types). */
 .sprint-root [data-bucket='done'],
 .sprint-sum [data-bucket='done'] {
@@ -256,17 +273,6 @@
     grid-column: 1 / -1;
   }
 }
-.pace-units-shared {
-  display: none;
-}
-@container (min-width: 1000px) {
-  .pace-body > .pace-units-shared {
-    display: block;
-  }
-  .pace-body > .chart-region .pace-units-teams {
-    display: none;
-  }
-}
 .pace-empty {
   margin: 0;
 }
@@ -276,6 +282,23 @@
 }
 .pace-note {
   margin: 0;
+}
+.pace-line {
+  margin: 0 0 0.6rem;
+}
+.pace-how .pace-how-body {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.25rem 0 0.5rem;
+}
+.pace-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+}
+.pace-caution {
+  white-space: normal;
 }
 .pace-units {
   list-style: none;

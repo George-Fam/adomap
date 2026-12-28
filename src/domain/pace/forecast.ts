@@ -177,6 +177,8 @@ export interface Forecast {
   byDate?: boolean;
   teams?: TeamForecast[];
   sprintsOf?: string;
+  // Teams without a pace of their own that have open work here; `notes` says why for each.
+  borrowers?: string[];
 }
 
 export interface TeamForecast {
@@ -478,10 +480,12 @@ function teamsSimulated(
   // Skip per-team notes when only one team remains; the main sentence already covers it.
   const notes = breakdown.length > 1 ? breakdown.map((t) => teamNote(t, now)) : [];
   const pace = all[0]?.unit ?? chart;
+  const borrowers: string[] = [];
   for (const m of teams.moved) {
     const own = input.units ? unitOfTeam(input.units, m.team) : pace;
     const left = unitWords(pace).amount(before[pace].get(m.team) ?? 0);
     if (!before[pace].get(m.team)) continue;
+    borrowers.push(m.team);
     notes.push(
       own === pace
         ? `${m.team} cannot be forecast (${m.why}), so its ${left} use ${fallback}'s pace.`
@@ -516,6 +520,7 @@ function teamsSimulated(
     byDate: true,
     teams: breakdown,
     sprintsOf: fallback,
+    borrowers,
   };
 }
 

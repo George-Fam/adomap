@@ -15,7 +15,8 @@ import { Chart, type ChartProps, type Plot } from '../../shared/chart/frame';
 import { BarRect, RefLine } from '../../shared/chart/marks';
 import { tipProps, type Tip } from '../../shared/chart/tooltip';
 import { NO_POINTS_VELOCITY, unitOf, unitWords, type BurndownUnit } from '../../../domain/pace/unit';
-import { UnitLine } from './unit-line';
+import { AboutChart } from './how';
+import { UnitNote } from './unit-line';
 import { paceUnit, countedPace, withWidth, type PaceChart, type PaceContext } from './types';
 
 const DONE = 'var(--s-completed)';
@@ -31,12 +32,12 @@ export const velocity: PaceChart = {
   image: (ctx) => Promise.resolve((width) => <Velocity ctx={withWidth(ctx, width)} />),
 };
 
-function velocityOf(
-  ctx: PaceContext,
-):
+type Shown =
   | { note: string }
   | { teams: TeamVelocity[]; all: AllTeamsVelocity | null }
-  | { data: ReturnType<typeof velocityData> } {
+  | { data: ReturnType<typeof velocityData> };
+
+function velocityOf(ctx: PaceContext): Shown {
   const input = countedPace(ctx);
   if (unitOf(input) === 'points' && noPointedItems(input)) return { note: NO_POINTS_VELOCITY };
   const teams = teamVelocities(input);
@@ -44,17 +45,59 @@ function velocityOf(
   return { data: velocityData(input) };
 }
 
+function averageText(average: { value: number; n: number } | null, unit: BurndownUnit): string | null {
+  if (!average) return null;
+  const last = average.n === 1 ? 'last finished sprint' : `average of last ${average.n} finished sprints`;
+  return `${unitWords(unit).amount(average.value)}/sprint (${last})`;
+}
+
+// What the chart says now, and what its bars count.
+function velocityText(v: Exclude<Shown, { note: string }>, unit: BurndownUnit): { now: string; how: string } | null {
+  const { Long } = unitWords(unit);
+  if ('data' in v) {
+    if (v.data.entries.length === 0) return null;
+    return { now: averageText(v.data.average, unit) ?? '', how: `${Long} done in each finished sprint` };
+  }
+  const { all } = v;
+  const shown = v.teams.filter((t) => t.data.entries.length > 0);
+  if (shown.length === 0) return null;
+  if (all) {
+    const text = averageText(all.average, unit);
+    return {
+      now: text ? `All teams: ${text}` : '',
+      how: `${Long} done per sprint by all teams together, on ${all.team}'s sprints`,
+    };
+  }
+  const each = shown.flatMap((t) => {
+    const text = averageText(t.data.average, t.unit);
+    return text ? [`${t.team}: ${text}`] : [];
+  });
+  return { now: each.join('; '), how: 'Work done per sprint by each team, on its own sprints' };
+}
+
+const sameUnit = (teams: readonly TeamVelocity[]): BurndownUnit | null =>
+  new Set(teams.map((t) => t.unit)).size === 1 ? (teams[0]?.unit ?? null) : null;
+
 function Velocity({ ctx }: { ctx: PaceContext }) {
+  const v = useMemo(() => velocityOf(ctx), [ctx]);
+  const text = ctx.headless || 'note' in v ? null : velocityText(v, paceUnit(ctx));
+  const teams = 'teams' in v ? v.teams.filter((t) => t.data.entries.length > 0) : [];
+  const oneUnit = 'teams' in v && !v.all ? sameUnit(teams) : paceUnit(ctx);
   return (
     <>
-      <UnitLine ctx={ctx} teams />
-      <VelocityChart ctx={ctx} />
+      {text?.now && <p className="pace-line">{`${text.now}.`}</p>}
+      <VelocityChart ctx={ctx} v={v} />
+      {text && (
+        <AboutChart chart={velocity.title}>
+          <p className="pace-note">{`${text.how}.`}</p>
+          <UnitNote ctx={ctx} unit={oneUnit} teams={teams} />
+        </AboutChart>
+      )}
     </>
   );
 }
 
-function VelocityChart({ ctx }: { ctx: PaceContext }) {
-  const v = useMemo(() => velocityOf(ctx), [ctx]);
+function VelocityChart({ ctx, v }: { ctx: PaceContext; v: Shown }) {
   if ('note' in v) return <Note text={v.note} />;
   if ('teams' in v) return <Teams ctx={ctx} teams={v.teams} all={v.all} />;
   const { entries: data, average: avg } = v.data;

@@ -3,9 +3,10 @@ import type { ScaleLinear } from 'd3-scale';
 import { useCallback, useEffect, useReducer } from 'react';
 import type { TeamCalendar } from '../../../api/generated/TeamCalendar';
 import type { BurndownPoint } from '../../../domain/pace/burndown';
+import type { BurndownUnit } from '../../../domain/pace/unit';
 import { AxisBottom } from '../../shared/chart/axes';
 import { dayMonth } from '../../shared/format';
-import type { PaceContext } from './types';
+import { paceUnit, type PaceContext } from './types';
 
 export function DayAxis(props: {
   x: ScaleLinear<number, number>;
@@ -29,7 +30,7 @@ export function DayAxis(props: {
   );
 }
 
-export function useRedraw(): () => void {
+function useRedraw(): () => void {
   const [, bump] = useReducer((n: number) => n + 1, 0);
   return useCallback(() => bump(), []);
 }
@@ -39,6 +40,15 @@ export function useWorkingOnly(ctx: PaceContext): boolean {
   const prefs = ctx.prefs;
   useEffect(() => prefs?.onWorkingOnlyChange(redraw), [prefs, redraw]);
   return ctx.headless?.workingOnly ?? prefs?.workingOnly ?? false;
+}
+
+// The unit of the burndown, and of the pace in the answer above it: the reader's own choice, else the team's.
+export function useBurndownUnit(ctx: PaceContext): BurndownUnit {
+  const redraw = useRedraw();
+  const { prefs, headless } = ctx;
+  useEffect(() => prefs?.onUnitChange(redraw), [prefs, redraw]);
+  if (!ctx.usePoints) return 'count';
+  return (headless ? headless.unit : prefs?.unit) ?? paceUnit(ctx);
 }
 
 export function DaysControls(props: {

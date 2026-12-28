@@ -27,6 +27,7 @@ import {
 import { nextSprint, shownSprint, sprintSeries } from '../../domain/currentSprint';
 import { waitingNow } from '../../domain/linkItems';
 import { isBlocked } from '../../domain/workspace';
+import { Answer } from './answer';
 import { summaryWhy } from './summaryBar';
 import { plural as amountOf, pointsAmount } from '../../domain/pace/stats';
 import type { PaceInput } from '../../domain/pace/input';
@@ -172,6 +173,7 @@ function pacePrefs(state: SprintViewState, actions: ViewActions): PacePrefs {
   let workingOnly = state.pace?.workingOnly ?? false;
   const overlays = parseOverlays(state.pace?.overlays);
   let unit: BurndownUnit | null = state.pace?.unit ?? null;
+  const unitListeners = new Set<() => void>();
   const workingOnlyListeners = new Set<(source: Element | null) => void>();
   return {
     get open() {
@@ -211,6 +213,11 @@ function pacePrefs(state: SprintViewState, actions: ViewActions): PacePrefs {
     setUnit(next) {
       unit = next;
       actions.remember?.({ pace: { unit: unit ?? undefined } });
+      for (const l of [...unitListeners]) l();
+    },
+    onUnitChange(listener) {
+      unitListeners.add(listener);
+      return () => unitListeners.delete(listener);
     },
   };
 }
@@ -229,7 +236,12 @@ export function SprintView({
   const selected = sel.id;
   const root = useRef<HTMLDivElement>(null);
   const [paced, setPaced] = useState(() => ({ remember: actions.remember, prefs: pacePrefs(state, actions) }));
-  if (paced.remember !== actions.remember) setPaced({ remember: actions.remember, prefs: pacePrefs(state, actions) });
+  const [paceOpen, setPaceOpen] = useState(paced.prefs.open);
+  if (paced.remember !== actions.remember) {
+    const next = pacePrefs(state, actions);
+    setPaced({ remember: actions.remember, prefs: next });
+    setPaceOpen(next.open);
+  }
   const prefs = paced.prefs;
   const [shared, setShared] = useState(() => ({
     ctx,
@@ -434,8 +446,12 @@ export function SprintView({
           }
         />
       )}
-      <SummaryBar summary={summary} usePoints={usePoints} why={summaryWhy(ctx, work.level)} />
-      <PacePanel ctx={pace} />
+      <SummaryBar
+        summary={summary}
+        usePoints={usePoints}
+        why={summaryWhy(ctx, work.level)}
+        answer={<Answer ctx={pace} charts={paceOpen} />}
+      />
       <section className="sprint-section">
         <h3>By group</h3>
         <Accordion
@@ -491,6 +507,14 @@ export function SprintView({
           ? planLine(nextIdx, 'Next: ')
           : hasDates(col) && <p className="sprint-plan">No next sprint is planned.</p>}
       </section>
+      <PacePanel
+        ctx={pace}
+        open={paceOpen}
+        onOpenChange={(open) => {
+          setPaceOpen(open);
+          prefs.onOpenChange(open);
+        }}
+      />
     </div>
   );
 }

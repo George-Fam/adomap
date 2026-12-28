@@ -40,6 +40,7 @@ export interface PacePrefs {
   // Null follows the team's unit.
   readonly unit: BurndownUnit | null;
   setUnit(unit: BurndownUnit | null): void;
+  onUnitChange(listener: () => void): () => void;
 }
 
 export function paceInput(ctx: PaceContext): PaceInput {
@@ -69,7 +70,7 @@ export function withWidth(ctx: PaceContext, width: number): PaceContext {
   return { ...ctx, headless: { workingOnly: false, ...ctx.headless, width } };
 }
 
-// Registered in CHARTS (pace/index.tsx); View mounts only while the Pace panel is open.
+// Registered in CHARTS (pace/index.tsx); View mounts only while the Sprint charts panel is open.
 export interface PaceChart {
   // Used as the region's DOM id and test hook.
   id: string;
