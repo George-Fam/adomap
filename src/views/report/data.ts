@@ -95,7 +95,7 @@ export interface Report {
 // Page 1 must stay one page, so its long texts are cut; the item table has the full titles.
 export const LIMITS = {
   title: 70,
-  why: 105,
+  why: 130,
   figure: 64,
   name: 30,
   short: 20,
@@ -302,7 +302,7 @@ export async function buildReport(input: ReportInput): Promise<Report> {
       rows: top.rows.map((r) => ({
         id: r.item.id,
         title: clip(r.item.title, LIMITS.title),
-        why: clip(whyText(r), LIMITS.why),
+        why: clip(whyText(r, true), LIMITS.why),
         who: clip(whoOf(r.item), LIMITS.who),
       })),
       after: [

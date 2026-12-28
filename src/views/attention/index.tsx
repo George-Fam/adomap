@@ -18,8 +18,9 @@ import { heldCount, type HeldUp } from '../blockers/model';
 import type { AttentionViewState, ContentViewProps } from '../contract';
 import '../../styles/attention.css';
 import { EmptyState, NoMatch, TeamNote } from '../shared/ui';
+import { SCROLL_BOX } from '../shared/virtualRows';
 import { ownColumns, REASONS, snoozedColumns } from './columns';
-import { Grid, type ActionColumn, type Column } from './grid';
+import { Grid, OrderNote, type ActionColumn, type Column, type Sort } from './grid';
 import { HeldUpTables, shownHeld } from './heldUp';
 import {
   activeSnoozes,
@@ -49,6 +50,7 @@ import {
   SNOOZED,
   STALE_AFTER,
   undatedNote,
+  type FilterText,
 } from './text';
 
 const ALL_KEY = 'all';
@@ -59,10 +61,8 @@ const SNOOZED_KEY = 'snoozed';
 const NO_ACTION = new Set([SNOOZED_KEY, 'next', 'nearlyDone']);
 const NO_SNOOZES: Snoozes = {};
 
-interface FilterList {
+interface FilterList extends FilterText {
   key: string;
-  label: string;
-  hint: string;
   rows: Row[];
   count?: number;
   asleep?: number;
@@ -94,6 +94,12 @@ type Props = ContentViewProps & { team: string | null; open?: string; memory?: A
 export function AttentionView({ ctx, actions, visible, selected, team, open, memory }: Props) {
   const [staleDays, setStaleDays] = useState<number>(DEFAULT_STALE_DAYS);
   const [picked, setPicked] = useState<string>(open ?? ALL_KEY);
+  const [sort, setSort] = useState<Sort | null>(null);
+  // The columns differ between filters, so each opens in its own order.
+  const pick = (key: string): void => {
+    setPicked(key);
+    setSort(null);
+  };
   const [snoozes, setSnoozes] = useState<Snoozes>(memory?.snoozes ?? NO_SNOOZES);
   const body = useRef<HTMLDivElement>(null);
   const filters = useRef<HTMLDivElement>(null);
@@ -139,14 +145,24 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
         key: HELD_KEY,
         label: HELD.label,
         hint: HELD.hint,
+        // Each of its tables names its own order.
+        order: '',
         count: count(held),
         asleep: count(attention.held) - count(held),
         rows: [],
       },
       ...checks.filter((l) => !isQuiet(l)),
-      ...(quiet.length > 0 ? [{ key: QUIET_KEY, label: quietLabel(quiet.length), hint: QUIET.hint, rows: [] }] : []),
+      ...(quiet.length > 0
+        ? [{ key: QUIET_KEY, label: quietLabel(quiet.length), hint: QUIET.hint, order: '', rows: [] }]
+        : []),
       { key: 'next', ...NEXT, ...apart(attention.next) },
-      { key: 'nearlyDone', label: NEARLY.label, hint: NEARLY.hint, ...apart(attention.nearlyDone) },
+      {
+        key: 'nearlyDone',
+        label: NEARLY.label,
+        hint: NEARLY.hint,
+        order: NEARLY.order,
+        ...apart(attention.nearlyDone),
+      },
       { key: SNOOZED_KEY, ...SNOOZED, rows: asleep.filter(isShown) },
     ];
     return { lists, quiet, hidden: rows.length < all.length };
@@ -154,13 +170,15 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
   const list = lists.find((l) => l.key === picked) ?? lists[0];
   const key = list?.key ?? ALL_KEY;
 
-  const focusNext = useRef<string | null>(null);
+  const focusNext = useRef<{ id: string; grid: Element | null } | null>(null);
   const { remember } = actions;
   const setSnooze = useCallback(
     (id: number, snooze: Snooze | null): void => {
-      const row = body.current?.querySelector(`.att-row[data-id="${id}"]`);
+      const own = `.att-row[data-id="${id}"]`;
+      // An item can be in both Held up tables: the open menu tells which row was used.
+      const row = body.current?.querySelector(`${own}:has([aria-expanded="true"])`) ?? body.current?.querySelector(own);
       const near = row?.nextElementSibling ?? row?.previousElementSibling;
-      focusNext.current = near?.getAttribute('data-id') ?? '';
+      focusNext.current = { id: near?.getAttribute('data-id') ?? '', grid: row?.closest('[role="grid"]') ?? null };
       const next = withSnooze(snoozes, id, snooze, ctx.byId, now);
       setSnoozes(next);
       remember?.({ snoozes: next });
@@ -169,10 +187,12 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
   );
   // Snoozing or bringing back removes the focused row, so move focus to an adjacent row or the active filter.
   useEffect(() => {
-    const id = focusNext.current;
-    if (id === null) return;
+    const next = focusNext.current;
+    if (next === null) return;
     focusNext.current = null;
-    const row = id === '' ? null : body.current?.querySelector<HTMLElement>(`.att-row[data-id="${id}"]`);
+    const { id, grid } = next;
+    const root = grid?.isConnected ? grid : body.current;
+    const row = id === '' ? null : root?.querySelector<HTMLElement>(`.att-row[data-id="${id}"]`);
     (row ?? filters.current?.querySelector<HTMLElement>('[aria-checked="true"]'))?.focus();
   }, [snoozes]);
 
@@ -206,14 +226,6 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
     };
   }, [ctx, now, setSnooze]);
 
-  // On `selected`, not its id: selecting the same item again scrolls to it again.
-  useEffect(() => {
-    if (selected.id === null) return;
-    body.current
-      ?.querySelector<HTMLElement>(`.att-row[data-id="${selected.id}"]`)
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [selected]);
-
   if (!list) return null;
   return (
     <div className="att">
@@ -223,7 +235,7 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
         size="small"
         aria-label="Attention filters"
         checkedValues={{ filter: [list.key] }}
-        onCheckedValueChange={(_, d) => setPicked(d.checkedItems[0] ?? ALL_KEY)}
+        onCheckedValueChange={(_, d) => pick(d.checkedItems[0] ?? ALL_KEY)}
       >
         <ToolbarRadioGroup className="att-chips">
           {lists.map((l) => (
@@ -235,12 +247,7 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
       </Toolbar>
       <TeamNote team={team} />
       <div className="att-order">
-        <Caption1>{list.hint}</Caption1>
-        {!!list.asleep && (
-          <Button size="small" appearance="transparent" onClick={() => setPicked(SNOOZED_KEY)}>
-            {SNOOZE.here(list.asleep)}
-          </Button>
-        )}
+        {list.hint && <Caption1>{list.hint}</Caption1>}
         {list.key === 'stale' && (
           <Toolbar
             size="small"
@@ -257,42 +264,54 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
             </ToolbarRadioGroup>
           </Toolbar>
         )}
+        {list.order !== '' && list.rows.length > 0 && (
+          <OrderNote order={list.order} sort={sort} onReset={() => setSort(null)} />
+        )}
+        {!!list.asleep && (
+          <Button size="small" appearance="transparent" onClick={() => pick(SNOOZED_KEY)}>
+            {SNOOZE.here(list.asleep)}
+          </Button>
+        )}
       </div>
-      <div className="att-body" key={list.key} ref={body}>
-        {key === QUIET_KEY ? (
-          <Quiet lists={quiet} />
-        ) : key === HELD_KEY ? (
-          <HeldUpTables
-            held={held}
-            before={attention.held}
-            action={action}
-            shown={shown}
-            profile={ctx.profile}
-            selected={selected.id}
-            actions={actions}
-            asOf={ctx.asOf}
-          />
-        ) : list.rows.length > 0 ? (
-          <Grid
-            key={list.key}
-            label={list.label}
-            rows={list.rows}
-            own={own}
-            action={NO_ACTION.has(key) ? undefined : action}
-            profile={ctx.profile}
-            selected={selected.id}
-            actions={actions}
-          />
-        ) : hidden ? (
-          <NoMatch actions={actions} />
-        ) : (
-          <EmptyState text={list.asleep ? EMPTY.asleep : (EMPTY[list.key] ?? EMPTY.other)} />
-        )}
-        {list.key === 'late' && attention.undated > 0 && (
-          <Caption1 as="p" className="att-note">
-            {undatedNote(attention.undated)}
-          </Caption1>
-        )}
+      <div className="att-body" key={list.key} ref={body} {...SCROLL_BOX}>
+        <div>
+          {key === QUIET_KEY ? (
+            <Quiet lists={quiet} />
+          ) : key === HELD_KEY ? (
+            <HeldUpTables
+              held={held}
+              before={attention.held}
+              action={action}
+              shown={shown}
+              profile={ctx.profile}
+              selected={selected}
+              actions={actions}
+              asOf={ctx.asOf}
+            />
+          ) : list.rows.length > 0 ? (
+            <Grid
+              key={list.key}
+              label={list.label}
+              rows={list.rows}
+              own={own}
+              action={NO_ACTION.has(key) ? undefined : action}
+              profile={ctx.profile}
+              selected={selected}
+              actions={actions}
+              sort={sort}
+              onSort={setSort}
+            />
+          ) : hidden ? (
+            <NoMatch actions={actions} />
+          ) : (
+            <EmptyState text={list.asleep ? EMPTY.asleep : (EMPTY[list.key] ?? EMPTY.other)} />
+          )}
+          {list.key === 'late' && attention.undated > 0 && (
+            <Caption1 as="p" className="att-note">
+              {undatedNote(attention.undated)}
+            </Caption1>
+          )}
+        </div>
       </div>
       {attention.off.length > 0 && (
         <Caption1 as="p" className="att-foot">
