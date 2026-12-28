@@ -37,7 +37,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { Settings } from '../../api/generated/Settings';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { formatNumber, pointsAmount } from '../../domain/pace/stats';
+import { formatNumber, formatTotal, isShortened, pointsAmount, pointsWord } from '../../domain/pace/stats';
 import { anyItem } from '../../domain/linkItems';
 import { highestLevelWithCards, visibleLevels } from '../../domain/mapModel';
 import { pointTotals } from '../../domain/pace/points';
@@ -671,7 +671,8 @@ function totalsOf(items: WorkItem[], ctx: ViewContext): { pct: number; text: str
   let title = 'Cards at the current card level, excluding removed items';
   if (ctx.profile.fields.points) {
     const { points, donePoints, level } = pointTotals(ctx, [...ctx.byId.values()].filter(ctx.isOwn));
-    parts.push(`${formatNumber(donePoints)}/${pointsAmount(points)}${level ? ` (${level})` : ''}`);
+    parts.push(`${formatTotal(donePoints)}/${formatTotal(points)} ${pointsWord(points)}${level ? ` (${level})` : ''}`);
+    if (isShortened(points)) title += `; ${formatNumber(donePoints)}/${pointsAmount(points)}`;
     if (level) title += `; points of all ${level}, the level where most items have points`;
   }
   if (t.inProgress) parts.push(`${t.inProgress} in progress`);

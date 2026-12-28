@@ -55,7 +55,7 @@ import { factLines, plainFacts, sentence, type CardFacts, type Fact } from '../s
 import { dragToPan } from '../shared/pan';
 import { EmptyState, NoCards, NoMatch, StateBadge } from '../shared/ui';
 import { focusChain, focusWanted, leave, lookAt, startAt, type FocusState } from './focus';
-import { chainFacts, Folded, hiddenCounts, hiddenText } from './folded';
+import { chainFacts, exactPoints, Folded, hiddenCounts, hiddenText } from './folded';
 import { CARD_H, CARD_W, COL_GAP, layoutWaves, linkedIds, PAD, ROW_GAP, SUB_GAP } from './layout';
 import { scheduleWaves } from './schedule';
 import { clampScale, fitLane, fitScale, keepsPlace, scrollAfterZoom } from './viewport';
@@ -969,7 +969,7 @@ function Waves({
                     <button
                       type="button"
                       className="wv-lane-inner"
-                      title={`${title} #${it.id}`}
+                      title={`${title} #${it.id}${focus ? exactPoints(focus) : ''}`}
                       onClick={() => actions.select(it.id)}
                     >
                       {parts}

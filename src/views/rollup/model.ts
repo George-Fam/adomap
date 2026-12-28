@@ -2,7 +2,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, mapColumns, type MapColumn, type MapModel } from '../../domain/mapModel';
 import { AVERAGE_METHOD_LABEL, day, lastDay, MIN_SPRINTS } from '../../domain/pace/forecast';
-import { formatNumber, pointsAmount } from '../../domain/pace/stats';
+import { formatNumber, formatTotal, isShortened, pointsAmount, pointsWord } from '../../domain/pace/stats';
 import { countedInput, levelItems } from '../../domain/pace/points';
 import { futureSprints } from '../../domain/pace/monteCarlo';
 import type { ForecastTeams } from '../../domain/pace/teamPace';
@@ -182,7 +182,9 @@ export function rowAfterKey(
 
 export const doneText = (t: Tally): string => `${t.done}/${t.count}`;
 export const pointsText = (t: Tally): string =>
-  t.points > 0 ? `${formatNumber(t.donePoints)}/${pointsAmount(t.points)}` : '';
+  t.points > 0 ? `${formatTotal(t.donePoints)}/${formatTotal(t.points)} ${pointsWord(t.points)}` : '';
+export const exactPoints = (t: Tally): string | null =>
+  isShortened(t.points) ? `${formatNumber(t.donePoints)}/${pointsAmount(t.points)}` : null;
 
 const DONE_REM = { min: 8.5, max: 14, perChar: 0.5, gap: 0.5 };
 

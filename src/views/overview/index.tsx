@@ -6,11 +6,12 @@ import {
   CardFooter,
   CardHeader,
   Title3,
+  Tooltip,
 } from '@fluentui/react-components';
 import { ChevronRightRegular } from '@fluentui/react-icons';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { isAppError } from '../../api/client';
-import { formatNumber } from '../../domain/pace/stats';
+import { formatNumber, formatTotal, isShortened } from '../../domain/pace/stats';
 import { PACE_WORD, paceMeasure, sprintPace, type SprintPace } from '../../domain/overview/pace';
 import { shownSprint } from '../../domain/currentSprint';
 import { type ViewMode } from '../../domain/workspace';
@@ -50,11 +51,19 @@ const Figure = ({ text, cls = '' }: { text: string; cls?: string }) => (
     {text}
   </Title3>
 );
-const Line = ({ text, cls = '' }: { text: string; cls?: string }) => (
-  <Body1 as="p" className={`ov-line ${cls}`.trim()}>
-    {text}
-  </Body1>
-);
+function Line({ text, cls = '', exact }: { text: string; cls?: string; exact?: string | undefined }) {
+  const line = (
+    <Body1 as="p" className={`ov-line ${cls}`.trim()} tabIndex={exact ? 0 : undefined}>
+      {text}
+    </Body1>
+  );
+  if (!exact) return line;
+  return (
+    <Tooltip content={exact} relationship="description">
+      {line}
+    </Tooltip>
+  );
+}
 
 // The card is not a tab stop; the footer button provides keyboard access without nested interactive elements.
 function Card(props: {
@@ -216,8 +225,12 @@ export function OverviewView({
   const doneParts = [`${done.done} of ${done.count} ${level} done`];
   if (ctx.profile.fields.points && done.points > 0)
     doneParts.push(
-      `${formatNumber(done.donePoints)} of ${formatNumber(done.points)} points${done.level ? ` (${done.level})` : ''}`,
+      `${formatTotal(done.donePoints)} of ${formatTotal(done.points)} points${done.level ? ` (${done.level})` : ''}`,
     );
+  const exact =
+    ctx.profile.fields.points && isShortened(done.points)
+      ? `${formatNumber(done.donePoints)} of ${formatNumber(done.points)} points`
+      : undefined;
   const open = options.open;
   return (
     <div className="ov">
@@ -267,7 +280,7 @@ export function OverviewView({
           ) : (
             <>
               <Figure text={`${pct}%`} />
-              <Line text={doneParts.join(' · ')} />
+              <Line text={doneParts.join(' · ')} exact={exact} />
             </>
           )}
         </Card>
