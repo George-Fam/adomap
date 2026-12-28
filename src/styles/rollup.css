@@ -84,7 +84,11 @@ html[data-fluent='ado'][data-theme='dark'] .ru-root .ru-group > .ru-layout {
 html[data-fluent='ado'][data-theme='dark'] .ru-root .ru-group > .ru-layout:hover {
   background: #0a0a0a;
 }
-.ru-dim {
+/* A row kept only as context: quieter text, not opacity, so it stays readable. */
+.ru-root .ru-dim > .ru-layout {
+  color: var(--muted);
+}
+.ru-dim .ru-prog {
   opacity: 0.55;
 }
 .ru-root .ru-selected > .ru-layout {

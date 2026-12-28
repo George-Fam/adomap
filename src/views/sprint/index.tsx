@@ -95,6 +95,7 @@ function ItemRow({
       <span className="sprint-item-state" title={state}>
         {state}
       </span>
+      {bucket === 'late' && <span className="sprint-item-late">{LABEL.late}</span>}
       {hasField && it.points !== null && <span className="sprint-item-pts">{pointsAmount(it.points)}</span>}
     </button>
   );

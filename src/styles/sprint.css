@@ -84,9 +84,6 @@
   color: var(--fg);
   font-weight: 600;
 }
-.sprint-sum-key.zero {
-  opacity: 0.55;
-}
 .sprint-sum-key.zero b {
   color: var(--muted);
 }
@@ -214,6 +211,10 @@
 .sprint-item[data-bucket='blocked'] .sprint-item-state {
   color: var(--blocked);
   font-weight: 600;
+}
+.sprint-item-late {
+  font-weight: 600;
+  white-space: nowrap;
 }
 .sprint-item-title {
   flex: 1;

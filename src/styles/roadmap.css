@@ -293,14 +293,9 @@
   color: var(--fg);
 }
 /* A mark sits straight on the bar. A contour in the page colour keeps it legible on any fill. */
-.rm-mark {
+.rm-mark,
+.rm-pct {
   --halo: var(--bg);
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  color: var(--fg);
-  font-weight: 700;
-  line-height: 1;
   text-shadow:
     -1px 0 var(--halo),
     1px 0 var(--halo),
@@ -310,6 +305,14 @@
     1px -1px var(--halo),
     -1px 1px var(--halo),
     1px 1px var(--halo);
+}
+.rm-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--fg);
+  font-weight: 700;
+  line-height: 1;
 }
 .rm-blocked-icon {
   flex: none;
