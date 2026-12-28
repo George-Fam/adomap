@@ -34,5 +34,10 @@
     "@types/node": "24.19.5",
     "linkedom": "0.18.15",
     "zod": "4.6.7"
+  },
+  "overrides": {
+    "htmlparser2": {
+      "domutils": "^4.1.0"
+    }
   }
 }
