@@ -1,3 +1,4 @@
+@import './forced.css';
 /*
  * Maps app tokens to Fluent tokens written on <html> by theme.ts.
  * html:root outranks :root[data-...] in index.css; MCP images read index.css only.
