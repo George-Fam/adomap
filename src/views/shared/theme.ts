@@ -78,11 +78,13 @@ export function adoTheme(dark: boolean): Theme {
   };
 }
 
+export function pageIsDark(): boolean {
+  const forced = document.documentElement.dataset.theme;
+  return forced === 'dark' || (forced !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+}
+
 function readPage(): { dark: boolean; host: boolean } {
-  const root = document.documentElement;
-  const forced = root.dataset.theme;
-  const dark = forced === 'dark' || (forced !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-  return { dark, host: root.dataset.host === 'ado' };
+  return { dark: pageIsDark(), host: document.documentElement.dataset.host === 'ado' };
 }
 
 export function useFluentTheme(mode: HostMode): { theme: Theme; variant: FluentVariant } {

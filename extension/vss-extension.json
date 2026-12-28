@@ -10,10 +10,13 @@
   "targets": [{ "id": "Microsoft.VisualStudio.Services" }],
   "scopes": ["vso.work"],
   "icons": { "default": "images/icon.png" },
+  "galleryBanner": { "color": "#1d3a75", "theme": "dark" },
   "screenshots": [
+    { "path": "images/waves.png" },
+    { "path": "images/roadmap.png" },
     { "path": "images/overview.png" },
     { "path": "images/attention.png" },
-    { "path": "images/roadmap-lanes.png" },
+    { "path": "images/rollup.png" },
     { "path": "images/forecast.png" },
     { "path": "images/widgets.png" }
   ],
@@ -145,9 +148,12 @@
       "addressable": true
     },
     { "path": "images/preview-heldup.png", "packagePath": "images/preview-heldup.png", "addressable": true },
+    { "path": "images/banner.png", "packagePath": "images/banner.png", "addressable": true },
+    { "path": "images/waves.png", "packagePath": "images/waves.png", "addressable": true },
     { "path": "images/overview.png", "packagePath": "images/overview.png", "addressable": true },
     { "path": "images/attention.png", "packagePath": "images/attention.png", "addressable": true },
-    { "path": "images/roadmap-lanes.png", "packagePath": "images/roadmap-lanes.png", "addressable": true },
+    { "path": "images/roadmap.png", "packagePath": "images/roadmap.png", "addressable": true },
+    { "path": "images/rollup.png", "packagePath": "images/rollup.png", "addressable": true },
     { "path": "images/forecast.png", "packagePath": "images/forecast.png", "addressable": true },
     { "path": "images/widgets.png", "packagePath": "images/widgets.png", "addressable": true }
   ]

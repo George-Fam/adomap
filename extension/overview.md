@@ -1,14 +1,16 @@
-# adomap
+![adomap banner: folded map with linked plan bars, a flying bird, and stepped blocks with a flag.](images/banner.png)
 
 Read-only map and planning workspace for Azure DevOps Server and Azure DevOps Services, inside Azure Boards.
-
-adomap adds an **adomap** hub under **Boards** for your project. It reads your work items and links using your current browser session and works with custom processes. When you open it, it shows the last loaded data at once and refreshes in the background if that data is older than 15 minutes. While open, it refreshes every 5 minutes.
-
-![adomap Overview with What changed, Needs attention and five status rows](images/overview.png)
 
 - **Read-only for work items**: adomap never changes work items. It saves only its own shared process profile documents in Azure DevOps extension data. Your theme, team scope, lane choices, and the copy used for **What changed** stay in your browser.
 - **Minimal permission**: requests only the `vso.work` scope (read work items).
 - **Stays on your server or organization**: on Azure DevOps Server, all requests go to your server origin. On Azure DevOps Services, all requests go to your organization (`dev.azure.com` or `<org>.visualstudio.com`). No token is stored and no data leaves your server or organization.
+
+![Waves view of story cards linked by dependency arrows across 5 waves and 4 epic rows, with a wave limit of 5 cards](images/waves.png)
+
+![Roadmap view plotting features across sprints with progress bars, dependency arrows, and planning conflicts](images/roadmap.png)
+
+adomap adds an **adomap** hub under **Boards** for your project. It reads your work items and links using your current browser session and works with custom processes. When you open it, it shows the last loaded data at once and refreshes in the background if that data is older than 15 minutes. While open, it refreshes every 5 minutes.
 
 ## Views
 
@@ -23,9 +25,9 @@ Use the toolbar to switch between **Whole project** and a single team (**Scope**
 - **Table**: sortable list of all matching cards with status, iteration, assignee, points, priority, wave, dependencies, and **Export CSV** / **Copy**.
 - **Report**: **Export report** saves a PDF with the figures, charts, roadmap and open cards, with or without the names of people.
 
-![Attention view listing each item once with the reasons why it needs action](images/attention.png)
+![adomap Overview with What changed, Needs attention and five status rows](images/overview.png)
 
-![Roadmap view showing stacked team lanes and cross-team dependencies](images/roadmap-lanes.png)
+![Attention view listing each item once with the reasons why it needs action](images/attention.png)
 
 ### Forecasts
 

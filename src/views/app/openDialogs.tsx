@@ -10,6 +10,7 @@ import {
 import type { ReactNode } from 'react';
 import type { Store } from '../../state/store';
 import '../../styles/profile.css';
+import type { NixieDate } from '../overview/nixie';
 import type { ProfileOptions } from '../profile/profileView';
 import type { ProjectsOptions } from '../projects/projectsDialog';
 import type { ReportRequest } from '../report/reportDialog';
@@ -24,6 +25,9 @@ const settings = createPart(() => import('../settings/settingsDialog').then((m) 
 
 // Not in DIALOG_PARTS: its fonts and the PDF library load only when somebody exports a report.
 const report = createPart(() => import('../report/reportDialog').then((m) => m.ReportDialog));
+
+// Not in DIALOG_PARTS: loaded only on the hidden 5-click trigger.
+const nixie = createPart(() => import('../overview/nixie').then((m) => m.NixieDialog));
 
 export const DIALOG_PARTS: ReadonlyArray<Part<unknown>> = [profile, settings, projects];
 
@@ -62,6 +66,14 @@ export function openReport(request: ReportRequest): void {
   openDialog('report', (close) => (
     <LoadedDialog part={report} title="Export report" onClose={close}>
       {(ReportDialog) => <ReportDialog request={request} onClose={close} />}
+    </LoadedDialog>
+  ));
+}
+
+export function openNixie(date: NixieDate): void {
+  openDialog('nixie', (close) => (
+    <LoadedDialog part={nixie} title="Forecast date" onClose={close}>
+      {(NixieDialog) => <NixieDialog date={date} onClose={close} />}
     </LoadedDialog>
   ));
 }
