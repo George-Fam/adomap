@@ -37,8 +37,10 @@ import {
 import { createRedetectMemory, DEFAULT_PROFILE_DISMISSED_KEY } from '../../state/projectPrefs';
 import type { AppState, Store } from '../../state/store';
 import { processCheck } from '../profile/processCheck';
+import { askedScope } from '../profile/processQuestions';
 import type { ProfileOptions } from '../profile/profileView';
 import { setUpQuestion } from '../profile/setUp';
+import { useQuestions } from '../profile/useQuestions';
 import { ScopeSwitch, type ScopeHandle } from '../projects/scope';
 import { ProjectSwitcher, switcherShown } from '../projects/switcher';
 import { Loading } from '../shared/illustration';
@@ -50,6 +52,8 @@ import { useAppSlotsOpen } from '../app/outlet';
 import { useAppState, useHost } from '../app/hooks';
 import type { AppHost as ShellOptions, HostMode } from '../app/host';
 import { Fetched } from './fetched';
+import { focusBelow } from './focus';
+import { ProcessBar } from './processBar';
 import { ShellToaster } from './toaster';
 import { Workspace } from '../workspace';
 import { loadRememberedView } from '../workspace/parts';
@@ -103,13 +107,6 @@ function hint(e: AppError, mode: HostMode, auth: AuthKind | undefined): string {
     default:
       return '';
   }
-}
-
-// Closing a notice removes the button that has the keyboard focus: move on to what stands below it, the tab in use, or
-// without data to Refresh.
-function focusBelow(): void {
-  const tab = document.querySelector<HTMLElement>('#map-root:not([hidden]) [role="tab"][aria-selected="true"]');
-  (tab ?? document.querySelector<HTMLElement>('.bar-refresh'))?.focus();
 }
 
 function RedetectBanner({ st, options }: { st: AppState; options: ShellOptions }) {
@@ -208,10 +205,24 @@ function DefaultProfileBanner({
   );
 }
 
-// One notice about the profile at a time: both offer the same detection.
+// One bar about the profile at a time. The questions of the daily check come first. The two others are left for what it
+// cannot ask about: a project on the collection default, and a profile that is not compared with a process. A notice of the
+// last refresh is about the profile too, and it goes with the next refresh.
 function ProfileBanner({ st, options }: { st: AppState; options: ShellOptions }) {
+  const { store } = options;
   const closed = useMemo(() => createRedetectMemory(undefined, DEFAULT_PROFILE_DISMISSED_KEY), []);
   const [, setClosed] = useState(0);
+  const asked = useQuestions(store);
+  if (st.notice) return null;
+  if (asked) {
+    const read = (): void => {
+      const after = store.get().snapshot;
+      if (after?.profile && canRefreshByItself(after)) void store.refresh();
+    };
+    const review = (): void => openProfile(store, { ...profileOptions(options, read), detect: true });
+    return <ProcessBar store={store} asked={asked} busy={st.busy} onReview={review} />;
+  }
+  if (askedScope(st.snapshot)) return null;
   const use = options.mode === 'extension' ? defaultProfileUse(st.snapshot) : null;
   if (!use || closed.isDismissed(use.projectId, use.profileId)) return <RedetectBanner st={st} options={options} />;
   const close = (): void => {
