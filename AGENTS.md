@@ -33,12 +33,12 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 - Test with synthetic fixtures only. Say in the report what was not run or not verified, especially anything needing a real server.
 - Traces, logs and exports record facts that are safe by construction. They do not classify, interpret or diagnose. The reader of the file does the diagnosis.
 - Front end: controls are Fluent components chosen for the job; charts and boards are our own SVG, coloured only through theme variables. Override Fluent with props first, then a two-class selector or `makeStyles`; never `!important`, never a `className` on a `FluentProvider` (Fluent copies it onto every portal). The personal access token never enters React state, props, context or a Fluent `Input` (it is a native password input read through a ref). The `react-hooks` lint rules are enforced and lint warnings fail. Chart changes keep the MCP PNGs byte-identical unless intended.
+- Settle performance, caching, "is it worth it" and "can the server do this" by measuring: state first which result decides it, then use past CI runs, a benchmark or the test server. Differences a person will not notice (a few seconds in CI) do not justify code.
 
 ## Writing
 
 - Write code, comments, docs and commit messages in English. No em dashes in UI text, docs, comments or commit messages. `AGENTS.md` stays at or under 90 lines. Comments explain why, only when it adds value: business rules, workarounds and quirks, warnings and constraints, intent of dense regex or maths. No narration, no API docs without a doc generator, no commented-out code.
-- Antigravity writes all documentation, code comments and on-screen (UI) text. Claude does not write them: Claude gives Antigravity the decisions and facts, the wording is Antigravity's, and Claude reviews the result against the code.
-- Antigravity reviews Claude's code changes. Claude reviews Antigravity's text.
+- Antigravity writes all documentation, code comments and on-screen (UI) text. Claude does not write them: Claude gives Antigravity the decisions and facts, the wording is Antigravity's, and Claude reviews the result against the code. Antigravity reviews Claude's code changes; Claude reviews Antigravity's text.
 
 ## Ask first
 
@@ -46,23 +46,23 @@ Tauri 2 desktop app. Rust in a Cargo workspace: `crates/adomap-core` (OS-free, s
 - A change to `build.rs` `COMMANDS`, `capabilities/`, the CSP in `tauri.conf.json` (allows inline styles for Fluent; scripts stay strict), or `.github/workflows/`.
 - A change to the `Settings` or `Profile` shape, or to a ts-rs exported type.
 - Anything on authentication, token storage, TLS or certificates.
+- A change needing more than about three PRs, or changing what is saved: start with a written plan covering the model, what happens to existing data, the PRs in order, and open decisions with options, pros, cons and a recommendation. Get maintainer approval before building.
 
 ## Never
 
 - Log or print a token, a password, an `Authorization` header, or a URL with credentials.
 - Write the token to a file, the cache or the page. In the desktop app it is saved only in the keyring; on macOS the app holds it in memory while it runs. The web extension never stores its token.
-- Commit real data: exports, `*.csv`, hostnames, user names or text from a real server, `.env`.
-- Mention a real company, server or person in code, docs, fixtures or commits.
+- Commit real data: exports, `*.csv`, hostnames, user names or text from a real server, `.env`; or mention a real company, server or person in code, docs, fixtures or commits.
 - Add a request that changes server data, other than the extension's own settings writes above.
 - Add tests nobody asked for.
 
 ## Git
 
 - Commit and push only when the maintainer asks. One English Conventional Commits line. No attribution trailer.
-- One commit per PR. PRs are stacked: each PR's base is the previous PR's branch. The maintainer merges bottom-up with merge commits; no rebases.
+- One commit per PR. PRs are stacked: each PR's base is the previous PR's branch. The maintainer merges stacks bottom-up by rebase. An agent never merges.
 - A logic PR aims for about 400 changed lines and one concept. Go up to about 800 only with a reason in the description (a piece that cannot land half-done). Tests that belong to the code stay in the same PR.
 - Mechanical changes (codemods, renames, deletions, generated files, lockfiles) go in their own PRs, labeled with the command or script that made them. They may be larger. Pure deletions barely count toward size.
-- Security-sensitive changes (tokens, CSP, auth) get small PRs of their own.
+- Security-sensitive changes (tokens, CSP, auth) get small PRs of their own. Any change to how tokens or credentials are handled, stored or removed from output gets a `security-reviewer` review before its PR is marked ready.
 - `docs/PLAN.md` is local only (git-excluded). Do not commit it or copy it into tracked files.
 
 ## Done means

@@ -27,6 +27,17 @@ Do not dictate a solution without reading the code in depth. State what the user
 
 How much to settle in advance depends on the task and the worker. A small routine change for a lighter model needs more given up front. A change whose hard part is unknown needs a stronger model and more room. Either way, always give the checks it must run.
 
+## Check briefs
+
+Ask for a before-and-after comparison with the same inputs. Also ask what the check could not see.
+
+## Acting on a brief
+
+Stop before building and report options when:
+- The work needs a new or changed saved or shared data shape.
+- The work needs a new permission.
+- The code shows the brief is wrong about the cause.
+
 ## Antigravity as writer
 
 Give the facts, the audience, and what differs from the writer's understanding when fixing a draft. Leave wording, structure and placement to it. Limits are fine: target files, length, no em dashes, run no command.
@@ -43,6 +54,10 @@ Antigravity is useful because it is a different model and sees other things. Do 
 ## Corrections
 
 State what is wrong and why it matters to the reader or user. Leave the fix to the worker.
+
+## Receiving a review
+
+Treat review findings as claims, not facts. Check each finding against the code, reproduce it where possible, fix only what is real, and report for each finding whether it was real and why.
 
 ## Reports
 
