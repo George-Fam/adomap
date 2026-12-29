@@ -16,8 +16,10 @@ function returnTarget(d: Opened | undefined): HTMLElement | null {
   return null;
 }
 
+export const isOpen = (kind: string): boolean => opened.some((d) => d.kind === kind && !d.closed);
+
 export function openDialog(kind: string, render: (close: () => void) => ReactNode): void {
-  if (opened.some((d) => d.kind === kind && !d.closed)) return;
+  if (isOpen(kind)) return;
   const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   // Opened from a dialog that is closing (Settings, then Profile): its trigger is where the focus goes back.
   let from: Opened | undefined;

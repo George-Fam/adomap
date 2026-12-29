@@ -37,12 +37,14 @@ import {
 import { createRedetectMemory, DEFAULT_PROFILE_DISMISSED_KEY } from '../../state/projectPrefs';
 import type { AppState, Store } from '../../state/store';
 import type { ProfileOptions } from '../profile/profileView';
+import { setUpQuestion } from '../profile/setUp';
 import { ScopeSwitch, type ScopeHandle } from '../projects/scope';
 import { ProjectSwitcher, switcherShown } from '../projects/switcher';
 import { Loading } from '../shared/illustration';
 import { EmptyState } from '../shared/ui';
 import { isDialogOpen } from '../app/dialogs';
-import { openProfile, openProjects, openSettings } from '../app/openDialogs';
+import { isOpen } from '../settings/dialog';
+import { openProfile, openProjects, openSettings, openSetUp, SET_UP } from '../app/openDialogs';
 import { useAppSlotsOpen } from '../app/outlet';
 import { useAppState, useHost } from '../app/hooks';
 import type { AppHost as ShellOptions, HostMode } from '../app/host';
@@ -219,6 +221,45 @@ function ProfileBanner({ st, options }: { st: AppState; options: ShellOptions })
   return <DefaultProfileBanner use={use} st={st} options={options} onClose={close} />;
 }
 
+const SET_UP_CLOSED_KEY = 'adomap.setUpClosed';
+
+// Projects whose question could not be loaded: they are asked again after the page is opened again.
+const notShown = new Set<string>();
+
+// True: the question for a new project is open. The data waits for the answer, which can bring another profile.
+function askSetUp(options: ShellOptions): boolean {
+  const { store } = options;
+  const { snapshot: snap, keyring } = store.get();
+  const q = setUpQuestion(snap);
+  if (!q) return false;
+  if (isOpen(SET_UP)) return true;
+  // The question comes when that one is closed.
+  if (isDialogOpen()) return false;
+  const closed = createRedetectMemory(undefined, SET_UP_CLOSED_KEY);
+  if (notShown.has(q.projectId) || keyring || needsEntraSignIn(snap) || closed.isDismissed(q.projectId, q.processId))
+    return false;
+  const read = (): void => {
+    const { snapshot: now, busy } = store.get();
+    const same = activeProject(now?.settings)?.id === q.projectId;
+    const old = !now?.data || options.cacheState?.().stale || (same && now.profile?.id !== q.processProfile.id);
+    // Busy: a switch to another project reads its data.
+    if (now?.profile && old && !busy && canRefreshByItself(now)) void store.refresh();
+  };
+  openSetUp(store, {
+    question: q,
+    onDone: read,
+    onNotShown: () => {
+      notShown.add(q.projectId);
+      read();
+    },
+    onLater: () => {
+      closed.dismiss(q.projectId, q.processId);
+      read();
+    },
+  });
+  return true;
+}
+
 export function Shell() {
   const options = useHost();
   const { store } = options;
@@ -285,6 +326,10 @@ export function Shell() {
   // While a dialog is open it shows the error itself.
   const dialogOpen = useAppSlotsOpen();
   const error = st.error && !dialogOpen ? st.error : null;
+  // Also after another project was chosen or added.
+  useEffect(() => {
+    if (snap && !st.busy && !dialogOpen) askSetUp(options);
+  }, [snap, st.busy, dialogOpen, options]);
   const entra = signsInWithEntra(snap);
   const extra = error ? hint(error, desktop ? 'desktop' : 'extension', snap?.settings?.connection.auth) : '';
 
@@ -449,7 +494,8 @@ export async function start(options: ShellOptions, ask = false): Promise<void> {
       store,
       profileOptions(options, () => void store.refresh()),
     );
-  else if ((!snap.data || options.cacheState?.().stale) && canRefreshByItself(snap)) await store.refresh();
+  else if (!askSetUp(options) && (!snap.data || options.cacheState?.().stale) && canRefreshByItself(snap))
+    await store.refresh();
 }
 
 export function settingsDialog(options: ShellOptions, how: { required: boolean; connection?: boolean }): void {
