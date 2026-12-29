@@ -10,5 +10,6 @@ mod shape;
 mod shared_read;
 pub mod throttle;
 pub mod transport;
+mod unknown;
 pub mod wiql;
 pub mod wire;

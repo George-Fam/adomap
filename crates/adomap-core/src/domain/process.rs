@@ -24,6 +24,11 @@ pub struct ProcessShape {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub dependencies: Option<Vec<DependencyLink>>,
+    /// All dependency link types that the server offers, used or not. Items do not tell which of
+    /// their links are dependencies. Not compared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub link_types: Option<Vec<DependencyLink>>,
     /// Reference names by `FieldMap` key. No entry: the process has no such field, or the version
     /// that read it did not know the key. `unlisted:<key>`: a field of the profile that the server
     /// did not list at the last review.

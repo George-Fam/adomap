@@ -397,10 +397,12 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     };
     const [all, burndown, cards] = [await read('all'), await read('burndown'), await read('cards')];
     const linked = await read('linked_cards');
-    // The whole snapshot has the sprints of all teams for their dates; no widget reads them.
+    // The whole snapshot has the sprints of all teams for their dates, and what the profile does not know; no widget
+    // reads them.
     expect([all.count, burndown.count, cards.count, linked.count]).toEqual([15, 6, 4, 5]);
     expect(all.snap.project_iterations?.length).toBeGreaterThan(0);
-    const drawn = { ...all.snap, project_iterations: [] };
+    expect(all.snap.unknown).toEqual({ links: [], states: [] });
+    const drawn = { ...all.snap, project_iterations: [], unknown: undefined };
     expect(burndown.snap).toEqual(drawn);
     expect(cards.snap).toEqual({ ...drawn, calendar: null });
     expect(linked.snap).toEqual(cards.snap);

@@ -321,6 +321,7 @@ export function reviewedStart(
     levels: now.levels?.length ? levels : start?.levels,
     // Links out of use stay, so one a person removed is not offered again when it is used again.
     dependencies: now.dependencies ? [...links, ...added] : start?.dependencies,
+    link_types: now.link_types ?? start?.link_types,
     fields: now.fields ? Object.fromEntries(fields) : start?.fields,
   };
 }

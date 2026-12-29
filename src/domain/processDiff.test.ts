@@ -92,6 +92,14 @@ describe('process differences', () => {
     expect(asked(compareProcess({ ...now, levels: moved }, reviewed))).toEqual(['["type","story","to","tasks"]']);
   });
 
+  it('keeps the link types of the server when a reader of the process does not know them', () => {
+    const { now, profile } = sides({ name: '' });
+    const known = { ...now, link_types: [{ forward: 'Ex.Ahead', reverse: 'Ex.Back' }] };
+    const first: Profile = { ...profile, starting_point: reviewedStart(known, profile) };
+    expect(asked(compareProcess(known, first))).toEqual([]);
+    expect(reviewedStart(now, first)?.link_types).toEqual(known.link_types);
+  });
+
   it('settles one of two gone levels with the same name', () => {
     const { now, profile } = sides(shared.cases.find((x) => x.name.startsWith('two gone levels')) as Case);
     for (const key of asked(compareProcess(now, profile))) {

@@ -15,6 +15,7 @@ use crate::presets;
 use super::discovery;
 use super::linked::{keep_open_links, linked_items, unread_warning};
 use super::transport::{Scope, Transport};
+use super::unknown::unknown_use;
 use super::wiql::{self, decode, field as wiql_field, quote as wiql_quote};
 use super::wire::WorkItem as WireItem;
 use super::wire::{
@@ -149,6 +150,8 @@ pub async fn fetch_parts<T: Transport>(
     }
     let (mut items, mut dependencies, mut outside_dependencies) =
         map_items(target, profile, overlay, &wire_items);
+    let unknown =
+        (parts == SnapshotParts::All).then(|| unknown_use(profile, overlay, &items, &wire_items));
     keep_open_links(
         &linked,
         &items,
@@ -225,6 +228,7 @@ pub async fn fetch_parts<T: Transport>(
         default_team,
         forecast_teams,
         project_iterations,
+        unknown,
     })
 }
 

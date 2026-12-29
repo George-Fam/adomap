@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::profile::DependencyLink;
+
 /// Coarse state, taken from the process definition's state categories rather than state names,
 /// so custom states ("Ready for Work", "Completed"...) still land in the right bucket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
@@ -92,6 +94,37 @@ pub struct Snapshot {
     #[serde(default)]
     #[ts(as = "Option<Vec<Iteration>>", optional)]
     pub project_iterations: Vec<Iteration>,
+    /// Absent when nobody looked: in a widget, and in a snapshot cached by an older version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unknown: Option<UnknownUse>,
+}
+
+/// What the shown items use and the profile does not know, most used first.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+pub struct UnknownUse {
+    pub links: Vec<UnknownLink>,
+    pub states: Vec<UnknownState>,
+}
+
+/// A dependency link type. Its links are not in `Snapshot::dependencies`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct UnknownLink {
+    pub link: DependencyLink,
+    /// Shown items with such a link to another shown item.
+    pub items: u32,
+    /// In the starting point, so somebody was asked about it or took it out.
+    pub reviewed: bool,
+}
+
+/// Items in this state count as not started.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct UnknownState {
+    pub item_type: String,
+    pub state: String,
+    pub items: u32,
+    /// In the starting point, so somebody was asked about it or took it out.
+    pub reviewed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]

@@ -4,6 +4,7 @@ import type { ForecastTeam } from "./ForecastTeam";
 import type { Iteration } from "./Iteration";
 import type { TeamCalendar } from "./TeamCalendar";
 import type { TeamLane } from "./TeamLane";
+import type { UnknownUse } from "./UnknownUse";
 import type { WorkItem } from "./WorkItem";
 
 export type Snapshot = { items: Array<WorkItem>, dependencies: Array<Dependency>, iterations: Array<Iteration>, warnings: Array<string>, 
@@ -23,4 +24,8 @@ forecast_teams: Array<ForecastTeam>,
  * Every sprint of the project when one team is chosen, for the dates of items in other teams'
  * sprints; never drawn as columns. Absent from a snapshot cached by an older version.
  */
-project_iterations?: Array<Iteration>, };
+project_iterations?: Array<Iteration>, 
+/**
+ * Absent when nobody looked: in a widget, and in a snapshot cached by an older version.
+ */
+unknown?: UnknownUse, };

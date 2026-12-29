@@ -24,6 +24,11 @@ levels?: Array<Level>,
  */
 dependencies?: Array<DependencyLink>, 
 /**
+ * All dependency link types that the server offers, used or not. Items do not tell which of
+ * their links are dependencies. Not compared.
+ */
+link_types?: Array<DependencyLink>, 
+/**
  * Reference names by `FieldMap` key. No entry: the process has no such field, or the version
  * that read it did not know the key. `unlisted:<key>`: a field of the profile that the server
  * did not list at the last review.
