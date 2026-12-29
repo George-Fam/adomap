@@ -2,9 +2,10 @@ import { expect, it } from 'vitest';
 import shared from '../../../crates/adomap-core/testdata/process-diff.json';
 import type { AppSnapshot } from '../../api/generated/AppSnapshot';
 import type { Profile } from '../../api/generated/Profile';
+import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
 import type { SaveScope } from '../../api/generated/SaveScope';
 import { planSave, processReach, profileRole, resolveProfile, withProcessProfile } from '../../domain/profileRules';
-import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry } from '../../domain/settings';
+import { DEFAULT_SETTINGS, projectEntry } from '../../domain/settings';
 import {
   canMove,
   firstSetupTargets,
@@ -14,11 +15,15 @@ import {
   shownDraft,
   targetsWithDrafts,
   withDetected,
+  withoutTeamHidden,
+  withTeamHidden,
   type Editing,
 } from './profileTarget';
 import { afterWait, isEmpty, placeOf, saveAll } from './saving';
 
 const base = shared.base.profile as unknown as Profile;
+
+const TEAM = base.levels[0]!.types;
 
 const FOREIGN = 'not for this process';
 
@@ -98,9 +103,10 @@ function createHost(pins: Array<string | null>, process: string | null, foreign:
         warnings: [],
       };
     },
-    setFilter(wiql_filter: string) {
+    overlay: () => settings.projects[0]!.overlay,
+    setOverlay(overlay: ProjectOverlay) {
       const [a, ...others] = settings.projects;
-      settings = { ...settings, projects: [{ ...a!, overlay: { ...EMPTY_OVERLAY, wiql_filter } }, ...others] };
+      settings = { ...settings, projects: [{ ...a!, overlay }, ...others] };
     },
     // False: refused.
     save(profile: Profile, scope: SaveScope) {
@@ -193,14 +199,15 @@ async function play(seed: number, count: Record<string, number>): Promise<void> 
     } else if (action === 5) {
       // Somebody else: a new version of a profile refuses the next save, another pin does not.
       if (random(4) === 0) {
-        host.setFilter(`other-${step}`);
+        host.setOverlay({ ...host.overlay(), wiql_filter: `other-${step}` });
         filtered = true;
       } else if (random(2)) {
         host.write(['p', 'g', 'own'][random(3)]!, `other-${step}`);
         conflict = true;
       } else host.pin(1 + random(2), anyPin());
     } else if (action === 6 && snap.profile) {
-      editing = { ...editing, overlay: { ...EMPTY_OVERLAY, wiql_filter: `filter-${step}` } };
+      const overlay = editing.overlay ?? snap.settings!.projects[0]!.overlay;
+      editing = { ...editing, overlay: { ...overlay, wiql_filter: `filter-${step}` } };
     } else if (action === 7 && target?.previous) {
       const before = { draft: editing.drafts[scope], made, loaded };
       loaded = new Set([...loaded, scope]);
@@ -221,7 +228,11 @@ async function play(seed: number, count: Record<string, number>): Promise<void> 
       const mark = `detected-${step}`;
       made = made.filter((m) => m.scope !== 'process' && !!snap.profile);
       made.push({ mark, scope: 'process' });
-      editing = withDetected(editing, { ...base, hidden_types: [mark] }, !snap.profile);
+      const saved = snap.settings!.projects[0]!.overlay;
+      editing = withDetected(withoutTeamHidden(editing, saved), { ...base, hidden_types: [mark] }, !snap.profile);
+      // The team hides a level.
+      const uses = !snap.profile || snap.profile_role === 'fallback';
+      if (uses) editing = withTeamHidden(editing, saved, TEAM);
       count.detected = (count.detected ?? 0) + 1;
       const [mine] = targets;
       const taken = !!mine && !!process && (!snap.profile || canMove(targets, editing, process, mine));
@@ -268,7 +279,7 @@ async function play(seed: number, count: Record<string, number>): Promise<void> 
           snapshot: () => snap,
           saveOverlay: (o) =>
             write(() => {
-              if (!filtered) host.setFilter(o.wiql_filter);
+              if (!filtered) host.setOverlay(o);
               return !filtered;
             }),
           saveProfile: (p, to, o) =>
@@ -276,7 +287,7 @@ async function play(seed: number, count: Record<string, number>): Promise<void> 
               // The second of the two saves can fail alone.
               if (conflict || (request.first && p !== request.first && random(4) === 0)) return false;
               const done = host.save(p, to);
-              if (done && o) host.setFilter(o.wiql_filter);
+              if (done && o) host.setOverlay(o);
               return done;
             }),
         },
@@ -296,6 +307,12 @@ async function play(seed: number, count: Record<string, number>): Promise<void> 
       expect(host.processMarks(template), at).not.toContain(FOREIGN);
       if (kept && request.profile) {
         const now = scope === 'process' || (shared && r.change) ? host.processMarks(template) : host.marksOf(0);
+        // What the team hides goes with the detection, into the settings of the project only.
+        if (scope === found?.scope && found.hidden && !process?.saved) {
+          expect(host.overlay().hidden_types, at).toEqual(TEAM);
+          count.team = (count.team ?? 0) + 1;
+        }
+        expect([host.processMarks(template), host.marksOf(0)].flat(), at).not.toContain(TEAM[0]);
         if (scope === 'process' && !process?.saved) count.first = (count.first ?? 0) + 1;
         expect(now, at).toEqual(expect.arrayContaining(mine));
         // Another project changes only when its process gets its first profile, and only to that one.
@@ -308,11 +325,14 @@ async function play(seed: number, count: Record<string, number>): Promise<void> 
         made = made.filter((m) => m.scope !== scope);
       }
       editing = r.left;
-      expect(r.left.overlay, at).toBe(filterLeft);
+      // After a move, what the detection hid goes, and the rest of the settings stays.
+      const filterOf = (o: ProjectOverlay | null) => (o ?? host.overlay()).wiql_filter;
+      if (r.change) expect(filterOf(r.left.overlay), at).toBe(filterOf(filterLeft));
+      else expect(r.left.overlay, at).toBe(filterLeft);
       if (r.change) dropMade(found);
       if (kept) {
         if (isEmpty(r.left)) {
-          expect([made, filterLeft], at).toEqual([[], null]);
+          expect(made, at).toEqual([]);
           return;
         }
         count.saved = (count.saved ?? 0) + 1;
@@ -360,6 +380,7 @@ it('saves an edit for the target it was made for, or keeps it in sight, in any o
     'follows',
     'movedInDetection',
     'movedInSave',
+    'team',
   ])
     expect(count[what], what).toBeGreaterThan(50);
 }, 30_000);

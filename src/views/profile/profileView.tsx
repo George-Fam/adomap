@@ -38,10 +38,12 @@ import { profileDifferences } from './profileDiff';
 import * as edit from './profileEdit';
 import { ProfilesList } from './profileList';
 import { Guide, jumpToTarget, NotesPanel } from './profileNotesPanel';
+import { hidesEverything, levelView } from './projectLevels';
 import { EditorSections, sectionItem } from './profileSections';
 import {
   afterSave,
   canMove,
+  changedSettings,
   firstSetupTargets,
   moveDraft,
   profileTargets,
@@ -50,6 +52,9 @@ import {
   targetsWithDrafts,
   unsavedElsewhere,
   withDetected,
+  withoutFound,
+  withoutTeamHidden,
+  withTeamHidden,
   type EarlierVersion,
   type Editing,
 } from './profileTarget';
@@ -83,6 +88,8 @@ export function savedLine(info: Partial<SavedInfo> | null | undefined): string |
 interface Detected {
   scope: SaveScope;
   notes: DetectionNote[];
+  // Types of the levels that the team hides.
+  teamHidden: string[];
   closestPreset: string | null;
   // The draft without the letters that are being typed: a note must not move the field.
   base: Profile;
@@ -130,8 +137,7 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
   const savedOverlay = project?.overlay ?? EMPTY_OVERLAY;
   const overlay = editing.overlay ?? savedOverlay;
   const setOverlay = (next: ProjectOverlay): void => {
-    const changed = JSON.stringify(next) !== JSON.stringify(savedOverlay);
-    setEditing((e) => ({ ...e, overlay: changed ? next : null }));
+    setEditing((e) => ({ ...e, overlay: changedSettings(next, savedOverlay) }));
   };
   const [detected, setDetected] = useState<Detected | null>(null);
   const [customText, setCustomText] = useState<string[]>([]);
@@ -214,11 +220,10 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
     setDetected(null);
     setGuide(false);
     // It replaces the project's draft, and without any saved profile the only one.
-    setEditing(({ found, ...e }) => ({
-      ...e,
-      scope: 'project',
-      ...(found && found.scope !== 'project' && snap?.profile && { found }),
-    }));
+    setEditing((e) => {
+      const kept = e.found?.scope !== 'project' && !!snap?.profile;
+      return { ...(kept ? withoutTeamHidden : withoutFound)(e, savedOverlay), scope: 'project' };
+    });
     setProjectOnly(true);
     put('project', next);
     setMessage({ kind: 'info', text: `${what} for ${project?.name ?? 'this project'} only. Nothing is saved yet.` });
@@ -270,6 +275,7 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
     setDetected({
       scope: at,
       notes: d.notes,
+      teamHidden: d.team_hidden_types ?? [],
       closestPreset: (d.closest_preset as string | null | undefined) ?? null,
       base: next,
     });
@@ -278,8 +284,16 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
     setGuide(false);
     // As it came, without a comparison: a new profile.
     const first = at === 'process' && next === d.profile;
-    if (first) setEditing((e) => withDetected(e, next, !store.get().snapshot?.profile));
-    else choose(at);
+    if (first) {
+      const now = store.get().snapshot;
+      const saved = activeProject(now?.settings)?.overlay ?? EMPTY_OVERLAY;
+      // A project with a profile of its own does not use this one, unless the person takes it for the project.
+      const uses = !now?.profile || now.profile_role === 'fallback';
+      setEditing((e) => {
+        const found = withDetected(withoutTeamHidden(e, saved), next, !now?.profile);
+        return uses ? withTeamHidden(found, saved, d.team_hidden_types ?? []) : found;
+      });
+    } else choose(at);
     if (at === 'project' || !snap?.profile) setProjectOnly(false);
     put(at, next);
     void still(presetsForFields).then((got) => {
@@ -294,7 +308,7 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
     const lines = draft ? profileDifferences(draft, v.profile) : [];
     const n = plural(lines.length, 'setting changes', 'settings change');
     setDetected(null);
-    if (editing.found?.scope === scope) setEditing(({ found: _, ...e }) => e);
+    if (editing.found?.scope === scope) setEditing((e) => withoutFound(e, savedOverlay));
     put(scope, v.profile);
     focusNext.current = undoBtn;
     setMessage({
@@ -303,7 +317,12 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
       changes: lines.map((d) => `${d.what}: ${d.b} (now ${d.a})`),
       undo: () => {
         focusNext.current = previousLink;
-        setEditing((e) => ({ ...e, drafts: { ...e.drafts, [scope]: before.drafts[scope] }, found: before.found }));
+        setEditing((e) => ({
+          ...e,
+          drafts: { ...e.drafts, [scope]: before.drafts[scope] },
+          overlay: before.overlay,
+          found: before.found,
+        }));
         setDetected(notes);
         setMessage(null);
       },
@@ -353,11 +372,20 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
   }
 
   function move(from: SaveScope, to: SaveScope): void {
-    setEditing((e) => moveDraft(e, from, to));
+    const types = detected?.scope === from ? detected.teamHidden : [];
+    setEditing((e) => {
+      const next = moveDraft(e, from, to);
+      // Already done, unless the project has a profile of its own.
+      return to === 'project' && !next.found?.hidden ? withTeamHidden(next, savedOverlay, types) : next;
+    });
     setDetected((d) => (d?.scope === from ? { ...d, scope: to } : d));
   }
 
   const request = guide ? null : saveRequest(snap, targets, editing);
+  // Without a new profile, the project keeps the one it uses.
+  const settingsOnly = !!request && !request.profile;
+  const settingsHint = `Only the project settings of ${project?.name ?? 'this project'} change. Its profile stays the same.`;
+  const choices = targets.map((t) => (settingsOnly && t.scope === 'project' ? { ...t, hint: settingsHint } : t));
 
   // Closes the dialog, unless it still holds changes.
   function done(saved: SaveScope, { left, text }: Waited): void {
@@ -376,6 +404,15 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
 
   async function save(): Promise<void> {
     if (!request || !draft || saving || store.get().busy) return;
+    if (hidesEverything(snap, request)) {
+      const name = project?.name ?? 'This project';
+      setMessage({
+        kind: 'error',
+        text: `Not saved: ${name} must show at least one level. Under Levels, clear Hide in ${name} for a level with types. Under Types, clear Hidden for these types.`,
+      });
+      body.current?.scrollTo({ top: 0 });
+      return;
+    }
     // Fill the missing area path field and pause so the user sees the notice before saving.
     const area = (request.overlay ?? savedOverlay).area_path;
     if (edit.needsAreaPathField(request.profile ?? draft, area)) return fillAreaPathField();
@@ -393,12 +430,12 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
     setEditing(r.left);
     const name = project?.name ?? 'this project';
     if (r.change && isEmpty(r.left)) {
-      const saved = `${r.settings ? ' The area path and the filter are saved.' : ''}${r.first ? ' The detected profile was saved before that.' : ''}`;
+      const saved = `${r.settings ? ' The project settings are saved.' : ''}${r.first ? ' The detected profile was saved before that.' : ''}`;
       setMessage({ kind: 'info', text: `${r.text}${saved}` });
     } else if (r.settings || r.first) {
       const kept = r.first
-        ? `${r.settings ? 'The area path, the filter and the process profile are saved' : 'The process profile is saved'}, but your changes for ${name} are not.`
-        : 'The area path and the filter are saved, but the profile is not.';
+        ? `${r.settings ? 'The project settings and the process profile are saved' : 'The process profile is saved'}, but your changes for ${name} are not.`
+        : 'The project settings are saved, but the profile is not.';
       setMessage({ kind: 'error', text: `${r.text} ${kept} ${store.get().error?.message ?? ''}`.trim() });
     } else return;
     store.clearError();
@@ -502,7 +539,7 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
           </MessageBar>
         )}
         {chosen && (
-          <ScopeChoice targets={targets} scope={scope} projectOnly={projectOnly && !snap?.profile} onPick={pick} />
+          <ScopeChoice targets={choices} scope={scope} projectOnly={projectOnly && !snap?.profile} onPick={pick} />
         )}
         {(saved || previous) && (
           <div className="settings-row">
@@ -589,6 +626,11 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
             custom={custom}
             apply={apply}
             jump={jump}
+            project={project?.name ?? ''}
+            hiddenLevels={draft.levels
+              .filter((l) => l.types.some((t) => editing.found?.hidden?.includes(t)))
+              .filter((l) => levelView(l, draft, overlay) === 'hidden')
+              .map((l) => l.name)}
             openNotes={openNotes}
             onOpenNote={(i, on) =>
               setOpenNotes((cur) => {
@@ -633,7 +675,9 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
               setUi={setUi}
               customText={customText}
               onCommit={() => latest.current.draft && setNotesBase(scope, latest.current.draft)}
+              project={project?.name ?? 'this project'}
               overlay={overlay}
+              used={scope !== 'process' || (snap?.profile_role !== 'own' && snap?.profile_role !== 'shared')}
               setOverlay={(next) => {
                 setOverlay(next);
                 setMessage(null);

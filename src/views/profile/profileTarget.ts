@@ -5,8 +5,10 @@ import type { ProfileSummary } from '../../api/generated/ProfileSummary';
 import type { ProfileVersion } from '../../api/generated/ProfileVersion';
 import type { SaveScope } from '../../api/generated/SaveScope';
 import { processProfile } from '../../domain/profileRules';
+import { hideInProject } from '../../domain/projectView';
 import { activeProject, projectsUsing } from '../../domain/settings';
 import { plural } from '../shared/format';
+import { newlyHidden } from './projectLevels';
 
 export interface EarlierVersion extends ProfileVersion {
   // The project's own profile from before it went back to the one of its process.
@@ -37,12 +39,13 @@ export type Drafts = Partial<Record<SaveScope, Profile>>;
 export interface Editing {
   scope: SaveScope;
   drafts: Drafts;
-  // The area path and the filter of the project. Null: not changed.
+  // The project's own settings: area path, filter and hidden levels. Null: not changed.
   overlay: ProjectOverlay | null;
   // A save was tried since the dialog opened, so a draft can be older than the profile it is for.
   tried?: true;
   // A detection for a process without a profile, as it came, and the target whose draft it became.
-  found?: { profile: Profile; scope: SaveScope };
+  // `hidden`: the types that it hid in the project's settings, because the team hides their levels.
+  found?: { profile: Profile; scope: SaveScope; hidden?: string[] };
 }
 
 const MAX_NAMES = 8;
@@ -194,6 +197,42 @@ export const withDetected = (editing: Editing, profile: Profile, alone: boolean)
   found: { profile, scope: 'process' },
 });
 
+/** Null: the same settings, whatever the order of the hidden types. */
+export function changedSettings(next: ProjectOverlay, saved: ProjectOverlay): ProjectOverlay | null {
+  const plain = (o: ProjectOverlay) => JSON.stringify([o.area_path, o.wiql_filter, [...o.hidden_types].sort(), o.hidden_states]); // prettier-ignore
+  return plain(next) === plain(saved) ? null : next;
+}
+
+/** What the team hides is a setting of the project: the detected profile can be for the whole process. */
+export function withTeamHidden(editing: Editing, saved: ProjectOverlay, types: readonly string[]): Editing {
+  const { found } = editing;
+  const overlay = editing.overlay ?? saved;
+  const hidden = found ? newlyHidden(found.profile, overlay, types) : [];
+  if (!found || hidden.length === 0) return editing;
+  return { ...editing, overlay: hideInProject(overlay, hidden, true), found: { ...found, hidden } };
+}
+
+/** Before another profile takes the place of the detected one. */
+export function withoutTeamHidden(editing: Editing, saved: ProjectOverlay): Editing {
+  const { found, overlay } = editing;
+  if (!found?.hidden || !overlay) return editing;
+  const { hidden, ...rest } = found;
+  return { ...editing, overlay: changedSettings(hideInProject(overlay, hidden, false), saved), found: rest };
+}
+
+const dropFound = ({ found: _, ...editing }: Editing): Editing => editing;
+
+/** The draft of the detection is replaced: with it goes what it hid in the project. */
+export const withoutFound = (editing: Editing, saved: ProjectOverlay): Editing =>
+  dropFound(withoutTeamHidden(editing, saved));
+
+// The first save of all takes the project's settings along. So does the save of a detection for the process, when the
+// settings hide the levels that the team hides.
+function takesSettings(targets: Target[], { scope, found }: Editing): boolean {
+  const saved = (at: SaveScope) => targets.find((t) => t.scope === at);
+  return scope === 'project' || !saved('project')?.start || (found?.scope === scope && !!found.hidden && !saved(scope)?.saved); // prettier-ignore
+}
+
 // The project's draft is a version of what was detected for its process, and that has no profile yet.
 function detectedFirst(snap: AppSnapshot | null, targets: Target[], { found }: Editing): Profile | null {
   const process = targets.find((t) => t.scope === 'process');
@@ -239,9 +278,9 @@ const isEdited = (t: Target, drafts: Drafts): boolean => {
 };
 
 /** The other targets with edits that a save for the chosen one leaves out. */
-export function unsavedElsewhere(targets: Target[], { scope, drafts, overlay }: Editing): Target[] {
-  // Without any saved profile, one save takes everything.
-  const settings = (t: Target) => t.scope === 'project' && !!t.start && !!overlay;
+export function unsavedElsewhere(targets: Target[], editing: Editing): Target[] {
+  const { scope, drafts, overlay } = editing;
+  const settings = (t: Target) => t.scope === 'project' && !!overlay && !takesSettings(targets, editing);
   return targets.filter((t) => t.scope !== scope && (isEdited(t, drafts) || settings(t)));
 }
 
@@ -269,7 +308,7 @@ export const editedOnly = (targets: Target[], drafts: Drafts): Drafts =>
   Object.fromEntries(targets.filter((t) => isEdited(t, drafts)).map((t) => [t.scope, drafts[t.scope]]));
 
 /**
- * After a save. Takes the targets from before it, and the area path and filter if they are not
+ * After a save. Takes the targets from before it, and the project's settings if they are not
  * saved yet. Null: nothing is left to save.
  */
 export function afterSave(targets: Target[], editing: Editing, overlay: ProjectOverlay | null): Editing | null {
@@ -303,9 +342,9 @@ export interface SaveRequest {
   // Saved for the process before the profile: what was detected for it, without the changes for the project.
   first: Profile | null;
   scope: SaveScope;
-  // Null: only the area path or the filter changed, so no profile is written.
+  // Null: only the project's settings changed, so no profile is written.
   profile: Profile | null;
-  // Null: the project keeps its area path and filter.
+  // Null: the project keeps its settings.
   overlay: ProjectOverlay | null;
 }
 
@@ -315,8 +354,7 @@ export function saveRequest(snap: AppSnapshot | null, targets: Target[], editing
   const target = targets.find((t) => t.scope === scope);
   const profile = shownDraft(target, drafts);
   if (!target || target.gone || !profile) return null;
-  // The area path and the filter belong to the project. The first save of all takes them along.
-  const overlay = scope === 'project' || !snap?.profile ? editing.overlay : null;
+  const overlay = takesSettings(targets, editing) ? editing.overlay : null;
   const first = scope === 'project' ? detectedFirst(snap, targets, editing) : null;
   if (first && followsProcess(snap, target, profile, first))
     return { first: null, scope: 'process', profile: first, overlay };
