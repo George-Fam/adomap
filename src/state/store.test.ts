@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Client, StateOptions } from '../api/client';
+import type { Profile } from '../api/generated/Profile';
 import type { SettingsForm } from '../api/generated/SettingsForm';
 import type { Snapshot } from '../api/generated/Snapshot';
 import { DEFAULT_SETTINGS, EMPTY_OVERLAY } from '../domain/settings';
@@ -388,5 +389,23 @@ describe('store', () => {
     expect(s.get().snapshot?.fetched_at).toBe(7);
     expect(vi.mocked(api.saveSettings).mock.calls.at(-1)?.[0].settings.projects).toEqual([{ ...entry, overlay }]);
     expect(api.saveProfile).not.toHaveBeenCalled();
+  });
+
+  it('saveProfile names the project and the process that the page shows', async () => {
+    const entry = { ...EMPTY_ENTRY, id: 'guid-a', name: 'Atlas', process_template_id: 't1' };
+    const at = (id: string) =>
+      snap({ settings: { ...DEFAULT_SETTINGS, projects: [{ ...entry, id }], active_project: id } });
+    const profile = { name: 'Agile' } as Profile;
+    for (const [id, sent] of [
+      ['guid-a', 'guid-a'],
+      ['local-a', null],
+    ] as const) {
+      vi.mocked(api.getState).mockResolvedValue(at(id));
+      vi.mocked(api.saveProfile).mockResolvedValue(at(id));
+      const s = createStore(api);
+      await s.load();
+      expect(await s.saveProfile(profile, 'project')).toBe(true);
+      expect(api.saveProfile).toHaveBeenLastCalledWith(profile, 'project', undefined, sent, 't1');
+    }
   });
 });

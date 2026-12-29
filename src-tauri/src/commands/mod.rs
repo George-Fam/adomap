@@ -12,6 +12,7 @@ use crate::domain::mark::ReadMark;
 use crate::domain::profile::{Detection, Profile};
 use crate::domain::profile_rules::SaveScope;
 use crate::domain::settings::ProjectOverlay;
+use crate::services::app_service::SaveFor;
 use crate::{pdf_file, text_file, App, Keyring, TraceFile};
 
 const SLOW_KEYRING: Duration = Duration::from_secs(1);
@@ -94,9 +95,14 @@ pub fn save_profile(
     scope: SaveScope,
     overlay: Option<ProjectOverlay>,
     project_id: Option<String>,
+    process_id: Option<String>,
     app: State<'_, App>,
 ) -> Result<AppSnapshot, AppError> {
-    app.save_profile(profile, scope, overlay, project_id)
+    let target = SaveFor {
+        id: project_id,
+        process: process_id,
+    };
+    app.save_profile(profile, scope, overlay, Some(target))
 }
 
 #[tauri::command(async)]

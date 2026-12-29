@@ -28,6 +28,10 @@ pub enum ErrorCode {
 pub struct AppError {
     pub code: ErrorCode,
     pub message: String,
+    /// The project moved to another process, in one sentence. `message` has it too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub moved: Option<String>,
 }
 
 impl AppError {
@@ -35,6 +39,7 @@ impl AppError {
         AppError {
             code,
             message: message.into(),
+            moved: None,
         }
     }
 }

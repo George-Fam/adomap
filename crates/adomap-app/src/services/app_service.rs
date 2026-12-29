@@ -59,6 +59,24 @@ pub struct AppService<S, A, K, F> {
 
 const PARKED_SCOPES: usize = 4;
 
+/// The project that a profile is saved for, as the page knows it.
+#[derive(Default)]
+pub struct SaveFor {
+    /// `None`: the active one.
+    pub id: Option<String>,
+    /// The save is refused if the project has another process by now. `None`: not checked.
+    pub process: Option<String>,
+}
+
+impl From<&str> for SaveFor {
+    fn from(id: &str) -> Self {
+        SaveFor {
+            id: Some(id.into()),
+            process: None,
+        }
+    }
+}
+
 pub fn sign_in_marker<F: CacheStore>(files: &F) -> u64 {
     CacheStore::load(files, SIGN_IN_ID).map_or(0, |c| c.sign_in)
 }
@@ -720,6 +738,7 @@ where
         let with_move = |mut e: AppError| {
             if let Some(told) = &untold {
                 e.message = format!("{told} {}", e.message);
+                e.moved = Some(told.clone());
             }
             e
         };
@@ -929,14 +948,15 @@ where
         mut profile: Profile,
         scope: SaveScope,
         overlay: Option<ProjectOverlay>,
-        project_id: Option<String>,
+        target: Option<SaveFor>,
     ) -> Result<AppSnapshot, AppError> {
         profile.validate()?;
         tidy_declined(&mut profile);
         let _guard = self.lock_writes();
         let mut settings = SettingsStore::load(&self.files)
             .ok_or_else(|| invalid("Settings are not configured yet."))?;
-        let project = match project_id {
+        let target = target.unwrap_or_default();
+        let project = match target.id {
             Some(id) => settings
                 .projects
                 .iter()
@@ -945,6 +965,15 @@ where
             None => active(&settings)?,
         }
         .clone();
+        let process = &project.process_template_id;
+        let meant = target.process.filter(|p| !p.is_empty());
+        if meant.is_some_and(|p| !process.is_empty() && p != *process) {
+            let moved = format!("{} moved to another process in Azure DevOps.", project.name);
+            return Err(AppError {
+                moved: Some(moved.clone()),
+                ..invalid(format!("{moved} Your changes were not saved."))
+            });
+        }
         let mut profiles = ProfileStore::list(&self.files);
         let plan = plan_save(&settings, &project, scope, saved(&profiles))?;
         let old = profiles
@@ -952,7 +981,13 @@ where
             .find(|p| Some(&p.id) == plan.target.as_ref());
         // A draft (detected, preset or imported) can name another process, or none.
         // Pinned: for this project from now on, also when it takes its former own profile back.
-        let kept = old.filter(|_| !plan.pin).map(|p| &p.process_template_id);
+        // A project keeps its own profile when it moves: a review for the new process names that one.
+        let reviewed = matches!(scope, SaveScope::Project)
+            && !process.is_empty()
+            && profile.process_template_id == *process;
+        let kept = old
+            .filter(|_| !plan.pin && !reviewed)
+            .map(|p| &p.process_template_id);
         let templates = [kept, Some(&project.process_template_id)];
         if let Some(known) = templates.into_iter().flatten().find(|t| !t.is_empty()) {
             profile.process_template_id = known.clone();
@@ -2489,7 +2524,44 @@ mod tests {
         // It still names the process it was made for.
         assert_eq!(snap.profile.unwrap(), own);
         assert_eq!(own.process_template_id, "t1");
-        assert_eq!(*app.source.fetched_with.lock().unwrap(), [own.id]);
+        assert_eq!(
+            *app.source.fetched_with.lock().unwrap(),
+            *std::slice::from_ref(&own.id)
+        );
+
+        // A change of it does not change that, a review for the new process does.
+        for (process, saved) in [("", "t1"), ("t2", "t2")] {
+            let mut draft = own.clone();
+            draft.process_template_id = process.into();
+            let snap = app.save_profile(draft, SaveScope::Project, None, None);
+            let now = snap.unwrap().profile.unwrap();
+            assert_eq!((now.id, &*now.process_template_id), (own.id.clone(), saved));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_save_for_the_process_before_a_move_is_refused() {
+        let mem = Mem::default();
+        let (app, _) = two_processes(&mem);
+        move_to(&app, "t2", "Second");
+        app.refresh().await.unwrap();
+        let before = mem.profiles.borrow().clone();
+        let save = |process: &str, scope| {
+            let target = SaveFor {
+                id: None,
+                process: Some(process.into()),
+            };
+            app.save_profile(profile(), scope, None, Some(target))
+        };
+        for scope in [SaveScope::Process, SaveScope::Project] {
+            let refused = save("t1", scope).unwrap_err();
+            let moved = "a moved to another process in Azure DevOps.";
+            assert_eq!(refused.moved.as_deref(), Some(moved));
+            assert_eq!(*mem.profiles.borrow(), before);
+        }
+        // The page did not know the process yet.
+        save("", SaveScope::Process).unwrap();
+        save("t2", SaveScope::Process).unwrap();
     }
 
     #[tokio::test]

@@ -35,8 +35,13 @@ export const tauriClient: Client = {
   checkSettings: (form: SettingsForm) => call<null>('save_settings', { form, checkOnly: true }),
   learnProject: () => call<AppSnapshot>('learn_project'),
   detectProfile: () => call<Detection>('detect_profile'),
-  saveProfile: (profile: Profile, scope: SaveScope, overlay?: ProjectOverlay | null, projectId?: string | null) =>
-    call<AppSnapshot>('save_profile', { profile, scope, overlay: overlay ?? null, projectId: projectId ?? null }),
+  saveProfile: (
+    profile: Profile,
+    scope: SaveScope,
+    overlay: ProjectOverlay | null = null,
+    projectId: string | null = null,
+    processId: string | null = null,
+  ) => call<AppSnapshot>('save_profile', { profile, scope, overlay, projectId, processId }),
   deleteProfile: (id: string) => call<AppSnapshot>('delete_profile', { id }),
   listPresets: () => call<Profile[]>('list_presets'),
   listProjects: () => call<ProjectInfo[]>('list_projects'),

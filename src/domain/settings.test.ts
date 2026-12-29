@@ -53,13 +53,11 @@ describe('profileNotice', () => {
   });
 
   it('takes the message about a move from the error of a process without a profile', () => {
-    const none = 'No process profile yet: detect it or load a preset.';
-    const told = 'Atlas moved to the Scrum process in Azure DevOps.';
-    expect(moveText({ code: 'no_profile', message: `${told} ${none}` })).toBe(told);
-    // An ordinary first set-up, in both apps.
-    for (const message of [none, 'No process profile yet.'])
-      expect(moveText({ code: 'no_profile', message })).toBeNull();
-    expect(moveText({ code: 'server', message: `${told} ${none}` })).toBeNull();
+    const moved = 'Atlas moved to the Scrum process in Azure DevOps.';
+    expect(moveText({ code: 'no_profile', message: 'Any text', moved })).toBe(moved);
+    // An ordinary first set-up.
+    expect(moveText({ code: 'no_profile', message: 'No process profile yet.' })).toBeNull();
+    expect(moveText({ code: 'server', message: 'Any text', moved })).toBeNull();
     expect(moveText(null)).toBeNull();
   });
 

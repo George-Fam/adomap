@@ -13,7 +13,7 @@ import type { Settings } from '../api/generated/Settings';
 import type { SaveScope } from '../api/generated/SaveScope';
 import type { SettingsForm } from '../api/generated/SettingsForm';
 import type { TeamInfo } from '../api/generated/TeamInfo';
-import { activeProject, needsLearning, withLearntProject } from '../domain/settings';
+import { activeProject, isProvisional, needsLearning, withLearntProject } from '../domain/settings';
 import { canRefreshByItself } from '../domain/signIn';
 
 export interface AppState {
@@ -270,7 +270,12 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     },
     // Reload when it is refused, because somebody else can have saved another version.
     async saveProfile(profile: Profile, scope: SaveScope, overlay?: ProjectOverlay | null): Promise<boolean> {
-      const ok = await snapshotAction(() => client.saveProfile(profile, scope, overlay));
+      // Another window can have opened another project. A provisional id can be out of date in the host.
+      const project = activeProject(state.snapshot?.settings);
+      const id = project && !isProvisional(project.id) ? project.id : null;
+      const ok = await snapshotAction(() =>
+        client.saveProfile(profile, scope, overlay, id, project?.process_template_id),
+      );
       if (!ok) await reload();
       return ok;
     },

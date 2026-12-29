@@ -261,6 +261,11 @@ function conflictError(meta: ProfileMeta | null, did: string, again: string): Ap
   return storageError(`${who} after you opened it, so your changes were not saved. ${again}`);
 }
 
+function movedError(project: string): AppError {
+  const moved = `${project} moved to another process in Azure DevOps.`;
+  return { ...storageError(`${moved} Your changes were not saved.`), moved };
+}
+
 interface Entry<T> {
   value: T;
   etag: ExtDocument['__etag'];
@@ -706,7 +711,8 @@ export function createProfileStore(
 
   // Extension data has no transaction over documents. So a save first reads what others changed, and
   // after it replaced a profile, it reads again who uses it: a change made before the write shows then.
-  async function save(profile: Profile, scope: SaveScope, overlay: ProjectOverlay | null): Promise<void> {
+  // `process`: the one that the page knows.
+  async function save(profile: Profile, scope: SaveScope, overlay: ProjectOverlay | null, process = ''): Promise<void> {
     if (!loaded) await load();
     const meta = stamp();
     const legacyOverlay = fallback?.overlay;
@@ -714,6 +720,10 @@ export function createProfileStore(
     const pointer = processProfile(effective(), hostState());
     const now = await fetchAll();
     const has = (id: string) => now.profiles.has(id);
+    const template = (projs: typeof projects) => projs.get(host.id)?.value.process_template_id;
+    // Another page can have found the move and saved it.
+    const found = template(now.projects) === template(projects) ? hostProcess : template(now.projects);
+    if (process && found && found !== process) throw movedError(host.name);
     const project = hostState(now.projects);
     const seen = withAdopted(now.defaults.value, has);
     const all = allProjects(now.projects);
@@ -729,12 +739,15 @@ export function createProfileStore(
       plan.target = unfinished;
     if (plan.target !== null && !exists(plan.target)) throw await overtaken(scope === 'process' ? scope : 'project');
     const known = plan.target === null ? undefined : profiles.get(plan.target);
+    // A project keeps its own profile when it moves: a review for the new process names that one.
+    const current = project.process_template_id;
+    const reviewed = scope === 'project' && current !== '' && profile.process_template_id === current;
     let p: Profile = {
       ...profile,
       id: plan.target ?? '',
       // A draft (detected, preset or imported) can name another process, or none.
       process_template_id:
-        (!plan.pin && known?.value.profile.process_template_id) ||
+        (!plan.pin && !reviewed && known?.value.profile.process_template_id) ||
         project.process_template_id ||
         profile.process_template_id,
       declined_fields: tidyDeclined(profile.declined_fields, profile.fields),
