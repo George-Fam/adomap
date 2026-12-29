@@ -2,7 +2,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adomap_core::lock_unpoisoned;
 use keyring::Entry;
@@ -63,7 +63,7 @@ pub struct AskOnce<K>(Arc<Gate<K>>);
 struct Gate<K> {
     keyring: K,
     turn: Mutex<()>,
-    reading: AtomicBool,
+    reading: Mutex<Option<Instant>>,
     refused: AtomicBool,
 }
 
@@ -78,7 +78,7 @@ impl<K> AskOnce<K> {
         AskOnce(Arc::new(Gate {
             keyring,
             turn: Mutex::new(()),
-            reading: AtomicBool::new(false),
+            reading: Mutex::new(None),
             refused: AtomicBool::new(false),
         }))
     }
@@ -91,8 +91,8 @@ impl<K> AskOnce<K> {
         self.0.refused.store(false, Ordering::SeqCst);
     }
 
-    // Runs work and calls waiting once if a keyring read is still going on after slow.
-    // Slow work without a keyring read is not reported, so the page never blames the keyring wrongly.
+    // Runs work and calls waiting once if one keyring read has itself been going on for slow.
+    // Slow work without a slow keyring read is not reported, so the page never blames the keyring wrongly.
     pub fn watch<T>(
         &self,
         slow: Duration,
@@ -105,10 +105,11 @@ impl<K> AskOnce<K> {
             s.spawn(move || {
                 let mut wait = slow;
                 while ended.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
-                    if reading.load(Ordering::SeqCst) {
+                    let started = *lock_unpoisoned(reading);
+                    wait = started.map_or(RECHECK, |at| slow.saturating_sub(at.elapsed()));
+                    if wait.is_zero() {
                         return waiting();
                     }
-                    wait = RECHECK;
                 }
             });
             let out = work();
@@ -125,9 +126,9 @@ impl<K: SecretStore> SecretStore for AskOnce<K> {
         if self.refused() {
             return Err(unreadable());
         }
-        gate.reading.store(true, Ordering::SeqCst);
+        *lock_unpoisoned(&gate.reading) = Some(Instant::now());
         let found = gate.keyring.get(key);
-        gate.reading.store(false, Ordering::SeqCst);
+        *lock_unpoisoned(&gate.reading) = None;
         if found.is_err() {
             gate.refused.store(true, Ordering::SeqCst);
         }
@@ -211,6 +212,48 @@ mod tests {
         let fast = keyring(Duration::ZERO, false);
         assert_eq!(read(&fast, || ()), (true, false));
         assert_eq!(read(&fast, || sleep(SLOW * 4)), (true, false));
+    }
+
+    #[test]
+    fn a_short_read_in_progress_at_a_check_is_not_announced() {
+        let k = keyring(Duration::ZERO, false);
+        // A start in the future is a read that has only just begun at every check.
+        let just_begun = Instant::now() + Duration::from_secs(3600);
+        let work = || {
+            *lock_unpoisoned(&k.0.reading) = Some(just_begun);
+            sleep(SLOW * 4);
+        };
+        assert_eq!(read(&k, work), (true, false));
+    }
+
+    #[test]
+    fn many_short_reads_in_a_row_are_not_announced() {
+        let k = keyring(Duration::from_millis(1), false);
+        let slow = Duration::from_secs(1);
+        let waited = AtomicBool::new(false);
+        let work = || {
+            let start = Instant::now();
+            while start.elapsed() < slow + RECHECK * 3 {
+                assert!(k.get("a").is_ok());
+            }
+        };
+        k.watch(slow, || waited.store(true, Ordering::SeqCst), work);
+        assert!(!waited.into_inner());
+    }
+
+    #[test]
+    fn a_slow_read_that_starts_late_is_announced() {
+        let k = keyring(Duration::ZERO, false);
+        let (announce, announced) = channel();
+        let work = || {
+            sleep(SLOW * 4);
+            let start = Instant::now();
+            *lock_unpoisoned(&k.0.reading) = Some(start);
+            // The read lasts until it is announced, however slow the machine is.
+            announced.recv_timeout(Duration::from_secs(30)).unwrap();
+            assert!(start.elapsed() >= SLOW);
+        };
+        k.watch(SLOW, move || announce.send(()).unwrap(), work);
     }
 
     #[test]
