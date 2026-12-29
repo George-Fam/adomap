@@ -10,4 +10,8 @@ export type AppSnapshot = { settings: Settings | null, has_token: boolean, profi
 /**
  * What `profile` is to the active project.
  */
-profile_role?: ProfileRole, profiles: Array<ProfileSummary>, data: Snapshot | null, fetched_at: number | null, warnings: Array<string>, };
+profile_role?: ProfileRole, 
+/**
+ * Ids of the projects that a save for the active project's process changes.
+ */
+process_projects?: Array<string>, profiles: Array<ProfileSummary>, data: Snapshot | null, fetched_at: number | null, warnings: Array<string>, };

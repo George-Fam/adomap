@@ -14,6 +14,7 @@ export interface RuleProject {
   id: string;
   profile_id: string | null;
   process_template_id: string;
+  previous_profile_id?: string | null;
 }
 
 export interface RuleProfile {
@@ -46,10 +47,8 @@ export function resolveProfile(
   return null;
 }
 
-type Project = Pick<RuleProject, 'id' | 'profile_id' | 'process_template_id'>;
-
 // While a project's process is not known, the collection default stands in for its profile.
-export function processProfile(d: ProfileDefaults, project: Project): string | null {
+export function processProfile(d: ProfileDefaults, project: RuleProject): string | null {
   const template = project.process_template_id;
   return (template ? d.process_defaults[template] : d.default_profile_id) ?? null;
 }
@@ -57,10 +56,14 @@ export function processProfile(d: ProfileDefaults, project: Project): string | n
 const isDefault = (d: ProfileDefaults, id: string): boolean =>
   d.default_profile_id === id || Object.values(d.process_defaults).includes(id);
 
+// Whether a default names the profile, or another project is pinned to it.
+export const usedElsewhere = (d: ProfileDefaults, projects: RuleProject[], project: RuleProject, id: string): boolean =>
+  isDefault(d, id) || projects.some((p) => p.id !== project.id && p.profile_id === id);
+
 export function profileRole(
   d: ProfileDefaults,
   projects: RuleProject[],
-  project: Project,
+  project: RuleProject,
   exists: Exists,
 ): ProfileRole | null {
   const used = resolveProfile(d, project, exists);
@@ -68,7 +71,7 @@ export function profileRole(
   const id = used.profileId;
   if (processProfile(d, project) === id) return 'process';
   if (used.source === 'collection_default') return 'fallback';
-  return isDefault(d, id) || projects.some((p) => p.id !== project.id && p.profile_id === id) ? 'shared' : 'own';
+  return usedElsewhere(d, projects, project, id) ? 'shared' : 'own';
 }
 
 export interface SavePlan {
@@ -83,7 +86,7 @@ export interface SavePlan {
 export function planSave(
   d: ProfileDefaults,
   projects: RuleProject[],
-  project: Project,
+  project: RuleProject,
   scope: SaveScope,
   exists: Exists,
 ): SavePlan {
@@ -97,13 +100,45 @@ export function planSave(
   if (role === (scope === 'project' ? 'own' : 'shared'))
     return inPlace(resolveProfile(d, project, exists)?.profileId ?? null);
   if (scope === 'shared') throw appError('invalid_input', NOT_SHARED);
-  return { target: null, point: false, pin: true };
+  // Its former own profile, unless something else uses that by now.
+  const former = project.previous_profile_id;
+  const free = former && exists(former) && !usedElsewhere(d, projects, project, former);
+  return { target: free ? former : null, point: false, pin: true };
 }
 
-export function withProcessProfile(d: ProfileDefaults, project: Project, id: string): ProfileDefaults {
+// The former own profile that a project remembers after its pin changed to `next`.
+export function previousPin(
+  d: ProfileDefaults,
+  projects: RuleProject[],
+  project: RuleProject,
+  next: string | null,
+  exists: Exists,
+): string | null {
+  if (next !== null) return null;
+  const role = profileRole(d, projects, project, exists);
+  return (role === 'own' || role === 'shared' ? project.profile_id : project.previous_profile_id) ?? null;
+}
+
+export function withProcessProfile(d: ProfileDefaults, project: RuleProject, id: string): ProfileDefaults {
   const template = project.process_template_id;
   if (!template) return { ...d, default_profile_id: id };
   return { ...d, process_defaults: { ...d.process_defaults, [template]: id } };
+}
+
+// The projects that a save for the process changes, by id.
+export function processReach(
+  d: ProfileDefaults,
+  projects: RuleProject[],
+  project: RuleProject,
+  exists: Exists,
+): string[] {
+  const { target, point, pin } = planSave(d, projects, project, 'process', exists);
+  const id = target ?? '';
+  const after = point ? withProcessProfile(d, project, id) : d;
+  return projects
+    .map((p) => (pin && p.id === project.id ? { ...p, profile_id: id } : p))
+    .filter((p) => resolveProfile(after, p, (x) => x === id || exists(x))?.profileId === id)
+    .map((p) => p.id);
 }
 
 export function adoptProfiles<P extends RuleProfile>(

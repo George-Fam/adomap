@@ -149,6 +149,7 @@ export function settingsFromHost(
         team,
         lane_teams: [...lanes],
         profile_id: view?.project.profile_id ?? null,
+        ...(view?.project.previous_profile_id && { previous_profile_id: view.project.previous_profile_id }),
         process_template_id: view?.project.process_template_id ?? '',
         overlay: view?.project.overlay ?? EMPTY_OVERLAY,
         team_units: { ...view?.project.team_units },
@@ -229,6 +230,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   // Tracked separately from the store so saveSettings only writes defaults the user
   // actually changed, rather than reverting concurrent changes from stale snapshots.
   let shownDefaults: CollectionDefaults = { default_profile_id: null, process_defaults: {} };
+  let shownPin: string | null = null;
   // Caches the last HISTORY_SCOPES scopes so switching teams back reuses past snapshots; never stores tokens or headers.
   const pastHistory = new Map<string, Map<string, HistorySnapshot>>();
   const lookup: FieldLookup = deps.fieldLookup ?? { names: null, failed: false };
@@ -321,6 +323,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
 
   function snapshot(): AppSnapshot {
     const view = profiles.view();
+    shownPin = view.project.profile_id;
     shownDefaults = { ...view.defaults, process_defaults: { ...view.defaults.process_defaults } };
     return {
       settings: settingsFromHost(host, theme, pageProtocol, view, team, lanes),
@@ -329,6 +332,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       profile: view.stored?.profile ?? null,
       profile_source: view.source,
       ...(view.role && { profile_role: view.role }),
+      process_projects: view.processProjects,
       profiles: view.summaries,
       data,
       fetched_at: fetchedAt,
@@ -517,6 +521,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       const { default_profile_id, process_defaults } = form.settings;
       await profiles.saveDefaults({ default_profile_id, process_defaults: { ...process_defaults } }, shownDefaults);
       if (entry) await profiles.saveTeamUnits(entry.team_units ?? {});
+      if (entry && entry.profile_id !== shownPin) await profiles.pin(entry.profile_id);
       await fillProfile();
       // Only once the shared save went through, so a failed save changes nothing of the scope.
       if (picked !== team || JSON.stringify(pickedLanes) !== JSON.stringify(lanes)) {

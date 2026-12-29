@@ -14,7 +14,9 @@ import {
   checkDelete,
   isInUse,
   planSave,
+  previousPin,
   processProfile,
+  processReach,
   profileRole,
   resolveProfile,
   withProcessProfile,
@@ -45,6 +47,18 @@ export interface ProfileMeta {
   saved_at: number;
 }
 
+interface Version extends Partial<ProfileMeta> {
+  profile: Profile;
+}
+
+interface SavedProfile {
+  // As the page uses it: it can hold a process or new fields that are not saved yet.
+  profile: Profile;
+  meta: ProfileMeta | null;
+  stored: Profile;
+  previous: Version | null;
+}
+
 export interface StoredProfile {
   profile: Profile;
   overlay: ProjectOverlay;
@@ -60,6 +74,7 @@ interface ProjectState {
   id: string;
   name: string;
   profile_id: string | null;
+  previous_profile_id: string | null;
   process_template_id: string;
   overlay: ProjectOverlay;
   team_units: Record<string, BurndownUnit>;
@@ -69,6 +84,7 @@ export interface ProfileView {
   stored: StoredProfile | null;
   source: ProfileSource | null;
   role: ProfileRole | null;
+  processProjects: string[];
   project: ProjectState;
   defaults: CollectionDefaults;
   summaries: ProfileSummary[];
@@ -183,7 +199,7 @@ function teamUnitsOf(v: unknown): Record<string, BurndownUnit> {
   return Object.fromEntries(units);
 }
 
-function metaOf(doc: ExtDocument | null): ProfileMeta | null {
+function metaOf(doc: Record<string, unknown> | null): ProfileMeta | null {
   return doc && typeof doc.saved_by === 'string' && typeof doc.saved_at === 'number'
     ? { saved_by: doc.saved_by, saved_at: doc.saved_at }
     : null;
@@ -204,6 +220,7 @@ function projectOf(doc: ExtDocument): ProjectState {
     id: doc.id,
     name: str(doc.name),
     profile_id: typeof pin === 'string' && pin ? pin : null,
+    previous_profile_id: str(doc.previous_profile_id) || null,
     process_template_id: str(doc.process_template_id).trim().toLowerCase(),
     overlay: overlayOf(doc.overlay),
     team_units: teamUnitsOf(doc.team_units),
@@ -250,7 +267,7 @@ export function createProfileStore(
   if (host.id.length > MAX_DOC_ID)
     throw storageError('The project ID cannot be used in Azure DevOps extension storage.');
 
-  let profiles = new Map<string, Entry<{ profile: Profile; meta: ProfileMeta | null }>>();
+  let profiles = new Map<string, Entry<SavedProfile>>();
   let defaults: Entry<CollectionDefaults> = { value: defaultsOf(null), etag: undefined };
   let projects = new Map<string, Entry<ProjectState>>();
   let hostProcess = '';
@@ -379,6 +396,7 @@ export function createProfileStore(
       id: host.id,
       name: host.name,
       profile_id: p?.profile_id ?? null,
+      previous_profile_id: p?.previous_profile_id ?? null,
       process_template_id: hostProcess || (p?.process_template_id ?? ''),
       overlay: p?.overlay ?? fallback?.overlay ?? EMPTY_OVERLAY,
       team_units: p?.team_units ?? {},
@@ -406,10 +424,25 @@ export function createProfileStore(
     projects.set(host.id, entry);
   }
 
-  function profileEntry(d: ExtDocument, id: string): Entry<{ profile: Profile; meta: ProfileMeta | null }> | null {
-    const stored = readProfile(d.profile);
-    return stored ? { value: { profile: { ...stored.profile, id }, meta: metaOf(d) }, etag: d.__etag } : null;
+  function profileEntry(d: ExtDocument, id: string): Entry<SavedProfile> | null {
+    const read = readProfile(d.profile);
+    if (!read) return null;
+    const profile = { ...read.profile, id };
+    const before = obj(d.previous);
+    const old = before.profile ? readProfile(before.profile) : null;
+    const previous = old && { profile: { ...old.profile, id }, ...metaOf(before) };
+    return { value: { profile, meta: metaOf(d), stored: profile, previous }, etag: d.__etag };
   }
+
+  // The previous version is stored in the same document, so one write updates both. Version 0.8.0 reads only
+  // `profile`, and drops `previous` when it saves.
+  const profileDoc = ({ profile, meta, previous }: Omit<SavedProfile, 'stored'>): ExtDocument => ({
+    id: profile.id,
+    format: 2,
+    profile,
+    ...meta,
+    ...(previous && { previous }),
+  });
 
   async function createProfile(profile: Profile, meta: ProfileMeta): Promise<Profile> {
     let p = profile;
@@ -419,10 +452,10 @@ export function createProfileStore(
         const saved = await write(
           'The shared profile',
           PROFILES_COLLECTION,
-          { id: p.id, format: 2, profile: p, ...meta },
+          profileDoc({ profile: p, meta, previous: null }),
           undefined,
         );
-        profiles.set(p.id, { value: { profile: p, meta }, etag: saved?.__etag });
+        profiles.set(p.id, { value: { profile: p, meta, stored: p, previous: null }, etag: saved?.__etag });
         return p;
       } catch (e) {
         if (attempt >= MERGE_ATTEMPTS || !isConflict(e)) throw e;
@@ -447,7 +480,7 @@ export function createProfileStore(
       list(what, PROJECTS_COLLECTION),
     ]);
     const unreadable: string[] = [];
-    const found = new Map<string, Entry<{ profile: Profile; meta: ProfileMeta | null }>>();
+    const found = new Map<string, Entry<SavedProfile>>();
     for (const d of profileDocs) {
       const entry = isValidProfileId(d.id) ? profileEntry(d, d.id) : null;
       if (entry) found.set(d.id, entry);
@@ -571,7 +604,7 @@ export function createProfileStore(
     return isInUse(defaultsOf(settings), users, id, (x) => x !== id && exists(x));
   }
 
-  async function restoreIfUsed(id: string, value: { profile: Profile; meta: ProfileMeta | null }): Promise<void> {
+  async function restoreIfUsed(id: string, value: SavedProfile): Promise<void> {
     let used: boolean;
     try {
       used = await usedNow(id);
@@ -582,8 +615,7 @@ export function createProfileStore(
     if (!used) return;
     const lead = 'Someone started using this profile while it was being deleted';
     try {
-      const doc = { id, format: 2, profile: value.profile, ...(value.meta ?? {}) };
-      const saved = await write('The shared profile', PROFILES_COLLECTION, doc, undefined);
+      const saved = await write('The shared profile', PROFILES_COLLECTION, profileDoc(value), undefined);
       profiles.set(id, { value, etag: saved?.__etag });
     } catch (e) {
       throw storageError(`${lead}, and it could not be restored. ${failure('It', 'saved', e).message}`);
@@ -595,8 +627,9 @@ export function createProfileStore(
     const doc = await read('The shared profile', PROFILES_COLLECTION, p.id);
     const meta = metaOf(doc);
     if (doc) {
-      const profile = profiles.get(p.id)?.value.profile ?? profileEntry(doc, p.id)?.value.profile ?? p;
-      profiles.set(p.id, { value: { profile, meta }, etag: doc.__etag });
+      const shown = profiles.get(p.id)?.value;
+      const theirs = profileEntry(doc, p.id)?.value ?? shown ?? { stored: p, previous: null };
+      profiles.set(p.id, { value: { ...theirs, profile: shown?.profile ?? theirs.stored, meta }, etag: doc.__etag });
     }
     return conflictError(
       meta,
@@ -633,7 +666,9 @@ export function createProfileStore(
       id: plan.target ?? newProfileId(profile.name, profiles.keys()),
       // A draft (detected, preset or imported) can name another process, or none.
       process_template_id:
-        known?.value.profile.process_template_id || project.process_template_id || profile.process_template_id,
+        (!plan.pin && known?.value.profile.process_template_id) ||
+        project.process_template_id ||
+        profile.process_template_id,
       declined_fields: tidyDeclined(profile.declined_fields, profile.fields),
     };
     // As the other pages read it back (`readProfile`): the same JSON, so the same cache keys.
@@ -647,7 +682,9 @@ export function createProfileStore(
       if (twin) p = twin.value.profile;
       else if (!known) p = await createProfile(p, meta);
       else {
-        const doc = { id: p.id, format: 2, profile: p, ...meta };
+        const { stored, meta: by, previous: before } = known.value;
+        const previous = sameProfile(stored, p) ? before : { profile: stored, ...by };
+        const doc = profileDoc({ profile: p, meta, previous });
         let saved: ExtDocument;
         try {
           saved = await write('The shared profile', PROFILES_COLLECTION, doc, known.etag);
@@ -660,7 +697,7 @@ export function createProfileStore(
           saved?.__etag !== undefined
             ? saved.__etag
             : (await read('The shared profile', PROFILES_COLLECTION, p.id))?.__etag;
-        profiles.set(p.id, { value: { profile: p, meta }, etag });
+        profiles.set(p.id, { value: { profile: p, meta, stored: p, previous }, etag });
       }
     } catch (e) {
       if (isConflict(e)) throw await refused(p);
@@ -682,12 +719,26 @@ export function createProfileStore(
           ...base,
           name: host.name,
           process_template_id: hostProcess || base.process_template_id,
-          profile_id: plan.pin ? id : base.profile_id,
+          ...(plan.pin && { profile_id: id, previous_profile_id: null }),
           overlay: overlay ?? base.overlay,
         };
       }, meta);
       if (plan.pin && hostState().profile_id !== id) throw await overtaken('project');
     }
+  }
+
+  // Null: back to the profile of the process. The project's own one stays saved, and the project names it.
+  async function pin(next: string | null): Promise<void> {
+    if (!loaded) await load();
+    if (next !== null && !exists(next)) throw appError('invalid_input', 'That profile does not exist.');
+    const project = hostState();
+    const previous_profile_id = previousPin(effective(), allProjects(), project, next, exists);
+    await writeProject((cur) => {
+      const base = cur ?? project;
+      return base.profile_id === project.profile_id ? { ...base, profile_id: next, previous_profile_id } : null;
+    }, stamp());
+    if (hostState().profile_id !== next) throw await overtaken('project');
+    fallback = null;
   }
 
   async function saveDefaults(next: CollectionDefaults, seen: CollectionDefaults = effective()): Promise<void> {
@@ -739,17 +790,20 @@ export function createProfileStore(
         : null;
     const all = allProjects();
     const summaries: ProfileSummary[] = [...profiles.values()]
-      .map(({ value: { profile } }) => ({
+      .map(({ value: { profile, meta, stored, previous } }) => ({
         id: profile.id,
         name: profile.name,
         process_template_id: profile.process_template_id,
         projects: all.filter((p) => resolveProfile(shown, p, exists)?.profileId === profile.id).map((p) => p.id),
+        current: { profile: stored, ...meta },
+        ...(previous && { previous }),
       }))
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     return {
       stored,
       source: fallback ? 'pinned' : (resolved?.source ?? null),
       role: fallback ? 'own' : profileRole(shown, all, project, exists),
+      processProjects: processReach(shown, fallback ? [...all, project] : all, project, exists),
       project,
       defaults: shown,
       summaries,
@@ -762,6 +816,7 @@ export function createProfileStore(
     save,
     saveDefaults,
     saveTeamUnits,
+    pin,
     remove,
     showFilled,
     view,
