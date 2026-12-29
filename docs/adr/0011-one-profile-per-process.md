@@ -18,7 +18,7 @@ A profile also did not record what the process looked like when it was made. Whe
 - An XML process is known by the id of the template that created the project, and states without a category in the backlog configuration are left out.
 - It holds the dependency link types that detection found in use between items on the profile's levels, not all that the server offers. They depend on the project and on the levels its team shows. A link type found later is new, because nobody was asked about it. One that is missing now is not gone from the process.
 - A level is matched by its server id (`Level.id`), then by name. Between the starting point and the current process, shared types come third. A profile's levels are matched by shared types only when there is no starting point, because a person can move types. A project and a process may name the same level with different ids, so a different id alone does not make a level new.
-- Only a review moves the starting point. Editing, copying, exporting and importing a profile keep it, and so does **Detect again** until it lists every difference.
+- Only a review moves the starting point. Editing, copying, exporting and importing a profile keep it. **Detect again** is a review: it lists every difference, and the starting point moves when the profile is saved.
 - All new fields are optional and the profile format stays 2. A starting point that a version cannot read counts as none.
 
 ## Alternatives considered

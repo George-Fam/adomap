@@ -2,9 +2,6 @@
   display: grid;
   gap: 0.75rem;
 }
-.pn-merge {
-  padding: 0 0.75rem;
-}
 .pn-block h3 {
   margin: 0 0 0.3rem;
 }
@@ -165,4 +162,30 @@
 .profile-level .fui-TagGroup {
   flex-wrap: wrap;
   min-width: 0;
+}
+
+.detect-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.detect-group legend {
+  padding: 0;
+  font-weight: var(--fontWeightSemibold);
+}
+.detect-line {
+  padding-block: var(--spacingVerticalXS);
+}
+.detect-line + .detect-line {
+  border-top: 1px solid var(--colorNeutralStroke2);
+}
+/* The label of a line starts where the label of a Fluent checkbox does. */
+.detect-line > p {
+  margin: 0;
+  padding-left: calc(16px + 2 * var(--spacingHorizontalS) + var(--spacingHorizontalXS));
+  overflow-wrap: anywhere;
+}
+.detect-line > p:first-child {
+  padding-block: var(--spacingVerticalS);
 }

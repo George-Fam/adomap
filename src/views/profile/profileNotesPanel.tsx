@@ -109,7 +109,6 @@ export interface NotesProps {
   draft: Profile;
   notes: readonly DetectionNote[];
   closestPreset: string | null;
-  merged: { line: string | null; notes: string[] } | null;
   customText: readonly string[];
   custom: CustomNames;
   apply: Apply;
@@ -210,7 +209,7 @@ function TodoRow({ r, draft, apply, jump }: { r: UnsetRow } & Pick<NotesProps, '
 }
 
 export function NotesPanel(props: NotesProps) {
-  const { p, merged } = props;
+  const { p } = props;
   const sorted = sortNotes(props.notes);
   const rows = unsetRows(p, props.customText, props.custom);
   return (
@@ -218,16 +217,6 @@ export function NotesPanel(props: NotesProps) {
       <MessageBar intent="success" layout="multiline">
         <MessageBarBody>{summaryLine(p, props.closestPreset)}</MessageBarBody>
       </MessageBar>
-      {merged?.line && <Text className="pn-merge">{merged.line}</Text>}
-      {merged && merged.notes.length > 0 && (
-        <ul className="pn-list">
-          {merged.notes.map((t, i) => (
-            <li key={i} className="pn-row pn-warn">
-              {t}
-            </li>
-          ))}
-        </ul>
-      )}
       {sorted.warnings.length > 0 && (
         <div className="pn-block">
           <Text as="h3" weight="semibold">

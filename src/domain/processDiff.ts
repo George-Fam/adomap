@@ -260,6 +260,17 @@ export function compareProcess(now: ProcessShape, profile: Profile): ProcessComp
   return result(lines, !!start);
 }
 
+/** The profile's levels, with the server's id where one has none, so a later rename is recognised. */
+export function levelsWithIds(now: ProcessShape, profile: Profile): Level[] {
+  const rows = lineUp(profile.starting_point?.levels, now.levels ?? [], profile.levels);
+  const taken = new Set(profile.levels.map((l) => l.id));
+  return profile.levels.map((l) => {
+    const row = rows.find((r) => r.profile === l);
+    const id = row?.start?.id ?? row?.process?.id;
+    return l.id || !id || taken.has(id) ? l : { ...l, id };
+  });
+}
+
 /**
  * The starting point after a review: all that was offered counts as reviewed, picked or not. What
  * `compareProcess` could not offer keeps its old value, so it is still offered later. Keys in
