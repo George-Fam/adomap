@@ -61,9 +61,11 @@ export function profile(name = 'Synthetic'): Profile {
 
 type Thrown = { status: number; message: string; serverError?: { typeKey: string } };
 
-// Mirrors Azure DevOps etag rules: create fails if the id exists and update requires the current __etag.
+// Answers as recorded from Azure DevOps Server 25H2.
 export function fakeExtensionData() {
   const docs = new Map<string, ExtDocument & { __etag: number }>();
+  // A collection is there from its first document on, also when that is deleted.
+  const created = new Set<string>();
   const tokens: string[] = [];
   const failing = new Set<'get' | 'list' | 'create' | 'update' | 'delete'>();
   const maybeFail = (op: 'get' | 'list' | 'create' | 'update' | 'delete') => {
@@ -71,56 +73,50 @@ export function fakeExtensionData() {
       throw { status: 500, message: `Server error. Authorization: Bearer ${TOKEN}` } satisfies Thrown;
   };
   const key = (c: string, id: string) => `${c}/${id}`;
+  const refuse = (status: number, typeKey: string): never => {
+    throw { status, message: `Synthetic ${typeKey}`, serverError: { typeKey } } satisfies Thrown;
+  };
+  const inCollection = (c: string) => [...docs].filter(([k]) => k.startsWith(`${c}/`)).map(([, d]) => d);
+  const find = (c: string, id: string) =>
+    docs.get(key(c, id)) ??
+    refuse(
+      404,
+      created.has(c) || inCollection(c).length
+        ? 'DocumentDoesNotExistException'
+        : 'DocumentCollectionDoesNotExistException',
+    );
   const manager: IExtensionDataManager = {
     async getDocument(c, id) {
       maybeFail('get');
-      const d = docs.get(key(c, id));
-      if (!d) throw { status: 404, message: 'Document does not exist' } satisfies Thrown;
-      return structuredClone(d);
+      return structuredClone(find(c, id));
     },
     async getDocuments(c) {
       maybeFail('list');
-      return [...docs].filter(([k]) => k.startsWith(`${c}/`)).map(([, d]) => structuredClone(d));
+      const found = inCollection(c);
+      if (!found.length && !created.has(c)) refuse(404, 'DocumentCollectionDoesNotExistException');
+      return structuredClone(found);
     },
     async createDocument(c, doc) {
       maybeFail('create');
-      if (docs.has(key(c, doc.id))) {
-        throw { status: 409, message: 'exists', serverError: { typeKey: 'DocumentExistsException' } } satisfies Thrown;
-      }
+      if (docs.has(key(c, doc.id))) refuse(400, 'DocumentExistsException');
+      created.add(c);
       const stored = { ...structuredClone(doc), __etag: 1 };
       docs.set(key(c, doc.id), stored);
       return structuredClone(stored);
     },
     async updateDocument(c, doc) {
       maybeFail('update');
-      const cur = docs.get(key(c, doc.id));
-      if (!cur) {
-        throw {
-          status: 404,
-          message: 'Document does not exist',
-          serverError: { typeKey: 'DocumentDoesNotExistException' },
-        } satisfies Thrown;
-      }
-      if (cur.__etag !== doc.__etag) {
-        throw {
-          status: 400,
-          message: 'version mismatch',
-          serverError: { typeKey: 'InvalidDocumentVersionException' },
-        } satisfies Thrown;
-      }
+      const cur = find(c, doc.id);
+      if (cur.__etag !== doc.__etag) refuse(400, 'InvalidDocumentVersionException');
       const stored = { ...structuredClone(doc), __etag: cur.__etag + 1 };
       docs.set(key(c, doc.id), stored);
       return structuredClone(stored);
     },
     async deleteDocument(c, id) {
       maybeFail('delete');
-      if (!docs.delete(key(c, id))) {
-        throw {
-          status: 404,
-          message: 'Document does not exist',
-          serverError: { typeKey: 'DocumentDoesNotExistException' },
-        } satisfies Thrown;
-      }
+      find(c, id);
+      created.add(c);
+      docs.delete(key(c, id));
     },
   };
   return {

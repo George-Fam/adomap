@@ -19,6 +19,8 @@ import {
   processReach,
   profileRole,
   resolveProfile,
+  type SavePlan,
+  usedElsewhere,
   withProcessProfile,
 } from '../domain/profileRules';
 import { str, strings, tidyDeclined } from '../domain/profileUpgrade';
@@ -252,6 +254,8 @@ function conflictError(meta: ProfileMeta | null, did: string, again: string): Ap
 interface Entry<T> {
   value: T;
   etag: ExtDocument['__etag'];
+  // Who wrote the document last.
+  by?: ProfileMeta | null;
 }
 
 export function createProfileStore(
@@ -273,6 +277,8 @@ export function createProfileStore(
   let hostProcess = '';
   let fallback: StoredProfile | null = null;
   let adoptedDefault: { template: string; id: string } | null = null;
+  // Created by a save that did not finish: the next save takes it instead of adding one more.
+  let unfinished: string | null = null;
   let warnings: string[] = [];
   // Guards against saving over remote documents after a failed load.
   let loaded = false;
@@ -338,22 +344,16 @@ export function createProfileStore(
         const saved = await write(what, collection, doc, cur?.etag);
         // The server returns the new etag. If it ever does not, read it back rather than guess.
         const etag = saved?.__etag !== undefined ? saved.__etag : (await read(what, collection, id))?.__etag;
-        return { value: parse(doc), etag };
+        return { value: parse(doc), etag, by: metaOf(doc) };
       } catch (e) {
         if (attempt >= MERGE_ATTEMPTS || !(isConflict(e) || isNotFound(e))) throw failure(what, 'saved', e);
         const fresh = await read(what, collection, id);
-        cur = fresh ? { value: parse(fresh), etag: fresh.__etag } : null;
+        cur = fresh ? { value: parse(fresh), etag: fresh.__etag, by: metaOf(fresh) } : null;
       }
     }
   }
 
   const exists = (id: string): boolean => profiles.has(id);
-
-  // After a conflict re-read, treat unseen profile ids as existing so concurrent creations are not overwritten.
-  const saved =
-    (reread = false) =>
-    (id: string): boolean =>
-      reread || exists(id);
 
   function settingsDoc(d: CollectionDefaults, by: ProfileMeta): ExtDocument {
     return { id: SETTINGS_DOC_ID, format: 1, ...d, ...by };
@@ -364,10 +364,10 @@ export function createProfileStore(
   }
 
   // Only while its profile is still the collection default: otherwise other projects of the process would move to it.
-  function withAdopted(d: CollectionDefaults, reread = false): CollectionDefaults {
+  function withAdopted(d: CollectionDefaults, has = exists): CollectionDefaults {
     const a = adoptedDefault;
     const cur = a ? d.process_defaults[a.template] : undefined;
-    if (!a || d.default_profile_id !== a.id || (cur && saved(reread)(cur))) return d;
+    if (!a || d.default_profile_id !== a.id || (cur && has(cur))) return d;
     return { ...d, process_defaults: { ...d.process_defaults, [a.template]: a.id } };
   }
 
@@ -382,7 +382,8 @@ export function createProfileStore(
       defaultsOf,
       (cur, reread) => {
         const base = cur ?? defaultsOf(null);
-        const adopted = withAdopted(base, reread);
+        // After a conflict, a profile this page has not read counts as saved, so a default naming it stays.
+        const adopted = withAdopted(base, reread ? () => true : exists);
         const next = build(adopted) ?? (adopted === base ? null : adopted);
         return next ? settingsDoc(next, by) : null;
       },
@@ -444,18 +445,31 @@ export function createProfileStore(
     ...(previous && { previous }),
   });
 
-  async function createProfile(profile: Profile, meta: ProfileMeta): Promise<Profile> {
-    let p = profile;
-    const taken = new Set(profiles.keys());
+  async function replaceProfile(id: string, value: SavedProfile, etag: ExtDocument['__etag']): Promise<void> {
+    const saved = await write('The shared profile', PROFILES_COLLECTION, profileDoc(value), etag);
+    const next =
+      saved?.__etag !== undefined ? saved.__etag : (await read('The shared profile', PROFILES_COLLECTION, id))?.__etag;
+    profiles.set(id, { value, etag: next });
+  }
+
+  async function createProfile(
+    profile: Profile,
+    meta: ProfileMeta,
+    taken: Set<string>,
+    before: Version | null = null,
+  ): Promise<Profile> {
+    let p = { ...profile, id: newProfileId(profile.name, taken) };
     for (let attempt = 1; ; attempt++) {
+      const previous = before && { ...before, profile: { ...before.profile, id: p.id } };
       try {
         const saved = await write(
           'The shared profile',
           PROFILES_COLLECTION,
-          profileDoc({ profile: p, meta, previous: null }),
+          profileDoc({ profile: p, meta, previous }),
           undefined,
         );
-        profiles.set(p.id, { value: { profile: p, meta, stored: p, previous: null }, etag: saved?.__etag });
+        profiles.set(p.id, { value: { profile: p, meta, stored: p, previous }, etag: saved?.__etag });
+        unfinished = p.id;
         return p;
       } catch (e) {
         if (attempt >= MERGE_ATTEMPTS || !isConflict(e)) throw e;
@@ -469,7 +483,7 @@ export function createProfileStore(
     new Map(
       docs
         .filter((d) => typeof d.id === 'string' && d.id)
-        .map((d) => [d.id, { value: projectOf(d), etag: d.__etag }] as const),
+        .map((d) => [d.id, { value: projectOf(d), etag: d.__etag, by: metaOf(d) }] as const),
     );
 
   async function fetchAll() {
@@ -491,7 +505,7 @@ export function createProfileStore(
     }
     return {
       profiles: found,
-      defaults: { value: defaultsOf(settings), etag: settings?.__etag },
+      defaults: { value: defaultsOf(settings), etag: settings?.__etag, by: metaOf(settings) },
       projects: projectsOf(projectDocs),
       unreadable,
     };
@@ -594,14 +608,13 @@ export function createProfileStore(
     await restoreIfUsed(id, entry.value);
   }
 
-  async function usedNow(id: string, except?: string): Promise<boolean> {
+  async function usedNow(id: string): Promise<boolean> {
     const what = 'The shared profiles';
     const [settings, projectDocs] = await Promise.all([
       read(what, SETTINGS_COLLECTION, SETTINGS_DOC_ID),
       list(what, PROJECTS_COLLECTION),
     ]);
-    const users = allProjects(projectsOf(projectDocs)).filter((p) => p.id !== except);
-    return isInUse(defaultsOf(settings), users, id, (x) => x !== id && exists(x));
+    return isInUse(defaultsOf(settings), allProjects(projectsOf(projectDocs)), id, (x) => x !== id && exists(x));
   }
 
   async function restoreIfUsed(id: string, value: SavedProfile): Promise<void> {
@@ -634,7 +647,7 @@ export function createProfileStore(
     return conflictError(
       meta,
       'saved the shared profile',
-      'Save again to overwrite their version, or reload the hub to load their version.',
+      'Save again to overwrite their version, or close and open Profile to see their version.',
     );
   }
 
@@ -642,28 +655,41 @@ export function createProfileStore(
   // The new profile of this page stays in the list: deleting it could hit someone who uses it by now.
   async function overtaken(what: 'process' | 'project'): Promise<AppError> {
     await load().catch(() => undefined);
-    const theirs = what === 'process' ? processProfile(effective(), hostState()) : hostState().profile_id;
+    const by = what === 'process' ? defaults.by : projects.get(host.id)?.by;
     return conflictError(
-      profiles.get(theirs ?? '')?.value.meta ?? null,
+      // This page can have written the document last, with another part of the same save.
+      by && by.saved_by !== stamp().saved_by ? by : null,
       `changed the profile of this ${what}`,
-      'Save again to use your version, or reload the hub to load theirs.',
+      'Save again to use your version, or close and open Profile to see theirs.',
     );
   }
 
+  // Extension data has no transaction over documents. So a save first reads what others changed, and
+  // after it replaced a profile, it reads again who uses it: a change made before the write shows then.
   async function save(profile: Profile, scope: SaveScope, overlay: ProjectOverlay | null): Promise<void> {
     if (!loaded) await load();
     const meta = stamp();
     const legacyOverlay = fallback?.overlay;
-    const project = hostState();
-    const seen = effective();
-    let plan = planSave(seen, allProjects(), project, scope, exists);
-    // Another project or a default can name this project's own profile since the page loaded.
-    if (scope === 'project' && plan.target !== null && (await usedNow(plan.target, host.id)))
-      plan = { target: null, point: false, pin: true };
+    const pin = hostState().profile_id;
+    const pointer = processProfile(effective(), hostState());
+    const now = await fetchAll();
+    const has = (id: string) => now.profiles.has(id);
+    const project = hostState(now.projects);
+    const seen = withAdopted(now.defaults.value, has);
+    const all = allProjects(now.projects);
+    // An answer that got lost: what a former try of this page wrote is no change by someone else.
+    const moved = (id: string | null, from: string | null) => id !== from && (id === null || id !== unfinished);
+    if (moved(project.profile_id, pin)) throw await overtaken('project');
+    if (scope === 'process' && moved(processProfile(seen, project), pointer)) throw await overtaken('process');
+
+    const plan = planSave(seen, all, project, scope, has);
+    if (plan.target === null && unfinished && has(unfinished) && !isInUse(seen, all, unfinished, has))
+      plan.target = unfinished;
+    if (plan.target !== null && !exists(plan.target)) throw await overtaken(scope === 'process' ? scope : 'project');
     const known = plan.target === null ? undefined : profiles.get(plan.target);
     let p: Profile = {
       ...profile,
-      id: plan.target ?? newProfileId(profile.name, profiles.keys()),
+      id: plan.target ?? '',
       // A draft (detected, preset or imported) can name another process, or none.
       process_template_id:
         (!plan.pin && known?.value.profile.process_template_id) ||
@@ -673,48 +699,41 @@ export function createProfileStore(
     };
     // As the other pages read it back (`readProfile`): the same JSON, so the same cache keys.
     p = { ...(readProfile(p)?.profile ?? p), id: p.id };
-    const free = (id: string) => id === processProfile(seen, project) || !isInUse(seen, allProjects(), id, exists);
+    // A pin or a default can name a deleted profile: a new one with that id would move its projects.
+    const named = [now.defaults.value.default_profile_id, ...Object.values(now.defaults.value.process_defaults)];
+    const pins = all.flatMap((x) => [x.profile_id, x.previous_profile_id]);
+    const taken = new Set([
+      ...profiles.keys(),
+      ...now.profiles.keys(),
+      ...[...named, ...pins].filter((id) => id !== null),
+    ]);
+    const free = (id: string) => id === processProfile(seen, project) || !isInUse(seen, all, id, has);
     const twin =
       fallback && !known
         ? [...profiles.values()].find((e) => sameProfile(e.value.profile, p) && free(e.value.profile.id))
         : undefined;
     try {
       if (twin) p = twin.value.profile;
-      else if (!known) p = await createProfile(p, meta);
-      else {
-        const { stored, meta: by, previous: before } = known.value;
-        const previous = sameProfile(stored, p) ? before : { profile: stored, ...by };
-        const doc = profileDoc({ profile: p, meta, previous });
-        let saved: ExtDocument;
-        try {
-          saved = await write('The shared profile', PROFILES_COLLECTION, doc, known.etag);
-        } catch (e) {
-          // Deleted since it was read: there is no newer version to keep, so create it again.
-          if (!isNotFound(e)) throw e;
-          saved = await write('The shared profile', PROFILES_COLLECTION, doc, undefined);
-        }
-        const etag =
-          saved?.__etag !== undefined
-            ? saved.__etag
-            : (await read('The shared profile', PROFILES_COLLECTION, p.id))?.__etag;
-        profiles.set(p.id, { value: { profile: p, meta, stored: p, previous }, etag });
+      else if (!known) p = await createProfile(p, meta, taken);
+      else if (await replaceForAll(known, p, meta, scope, plan, project)) {
+        const { stored, meta: by } = known.value;
+        p = await createProfile(p, meta, taken, p.id === unfinished ? null : { profile: stored, ...by });
+        plan.pin ||= !plan.point;
       }
     } catch (e) {
       if (isConflict(e)) throw await refused(p);
-      throw failure('The shared profile', 'saved', e);
+      throw isAppError(e) ? e : failure('The shared profile', 'saved', e);
     }
-    fallback = null;
     const id = p.id;
-    const pointer = processProfile(seen, project);
-    await writeDefaults(
-      (d) => (plan.point && processProfile(d, project) === pointer ? withProcessProfile(d, project, id) : null),
-      meta,
-    );
+    await writeDefaults((d) => {
+      const mine = plan.point && !moved(processProfile(d, project), processProfile(seen, project));
+      return mine ? withProcessProfile(d, project, id) : null;
+    }, meta);
     if (scope === 'process' && processProfile(defaults.value, project) !== id) throw await overtaken('process');
     if (plan.pin || overlay || !projects.get(host.id)?.etag) {
       await writeProject((cur) => {
         const base = cur ?? { ...hostState(), overlay: legacyOverlay ?? hostState().overlay };
-        if (plan.pin && base.profile_id !== project.profile_id) return null;
+        if (plan.pin && moved(base.profile_id, project.profile_id)) return null;
         return {
           ...base,
           name: host.name,
@@ -725,13 +744,91 @@ export function createProfileStore(
       }, meta);
       if (plan.pin && hostState().profile_id !== id) throw await overtaken('project');
     }
+    fallback = null;
+    unfinished = null;
+  }
+
+  // True: others use the profile by now, or it is gone. It has its content back, and the save needs another one.
+  async function replaceForAll(
+    { value: old }: Entry<SavedProfile>,
+    p: Profile,
+    meta: ProfileMeta,
+    scope: SaveScope,
+    plan: SavePlan,
+    project: ProjectState,
+  ): Promise<boolean> {
+    const { id } = p;
+    const kept = sameProfile(old.stored, p) || id === unfinished;
+    const previous = kept ? old.previous : { profile: old.stored, ...old.meta };
+    const mine = scope === 'project' || plan.point;
+    const value = { profile: p, meta, stored: p, previous };
+    try {
+      await replaceProfile(id, value, profiles.get(id)?.etag);
+    } catch (e) {
+      if (isConflict(e)) throw e;
+      if (!isNotFound(e)) {
+        // The answer can be lost although the server has the new content: then the check below is still due.
+        const there = await fetchAll().then(
+          (all) => all.profiles.get(id),
+          () => undefined,
+        );
+        if (!there || there.etag === profiles.get(id)?.etag || !sameProfile(there.value.stored, p)) throw e;
+        profiles.set(id, { value, etag: there.etag });
+      } else {
+        if (mine) return true;
+        // Deleted since it was read: there is no newer version to keep, so create it again.
+        await replaceProfile(id, value, undefined);
+      }
+    }
+    const undo = async () => {
+      const etag = profiles.get(id)?.etag;
+      await replaceProfile(id, { ...old, profile: old.stored }, etag).catch((e: unknown) => {
+        // Someone saved or deleted it since: that stays.
+        if (!isConflict(e) && !isNotFound(e))
+          throw storageError(
+            'Another project uses this profile by now, and its previous version could not be restored: it has your changes. Save again.',
+          );
+      });
+    };
+    let now;
+    try {
+      now = await fetchAll();
+    } catch (e) {
+      await undo();
+      throw e;
+    }
+    const has = (x: string) => now.profiles.has(x);
+    const after = hostState(now.projects);
+    const others = allProjects(now.projects).filter((x) => x.id !== host.id);
+    if (mine) {
+      if (usedElsewhere(now.defaults.value, others, project, id)) {
+        await undo();
+        return true;
+      }
+    } else if (scope === 'process' && processProfile(withAdopted(now.defaults.value, has), project) !== id) {
+      await undo();
+      throw await overtaken('process');
+    }
+    if (!plan.pin && scope !== 'process' && after.profile_id !== project.profile_id) {
+      await undo();
+      throw await overtaken('project');
+    }
+    return false;
+  }
+
+  // The page can still list a profile that is deleted by now, and a pin to its id would take the next profile with that id.
+  async function mustExist(id: string): Promise<void> {
+    if (!exists(id) || !(await read('The shared profile', PROFILES_COLLECTION, id)))
+      throw appError('invalid_input', 'That profile does not exist.');
   }
 
   // Null: back to the profile of the process. The project's own one stays saved, and the project names it.
-  async function pin(next: string | null): Promise<void> {
+  // `seen`: the pin that the page showed when the person changed it.
+  async function pin(next: string | null, seen: string | null): Promise<void> {
     if (!loaded) await load();
-    if (next !== null && !exists(next)) throw appError('invalid_input', 'That profile does not exist.');
+    if (next !== null) await mustExist(next);
     const project = hostState();
+    if (project.profile_id !== seen) throw await overtaken('project');
     const previous_profile_id = previousPin(effective(), allProjects(), project, next, exists);
     await writeProject((cur) => {
       const base = cur ?? project;
@@ -748,7 +845,7 @@ export function createProfileStore(
     if (!changedDefault && changed.length === 0) return;
     if (!loaded) await load();
     const named = [changedDefault ? next.default_profile_id : null, ...changed.map((k) => next.process_defaults[k])];
-    if (named.some((id) => id && !exists(id))) throw appError('invalid_input', 'That profile does not exist.');
+    for (const id of named) if (id) await mustExist(id);
     await writeDefaults((d) => {
       const pd = Object.entries(d.process_defaults).filter(([k]) => !changed.includes(k));
       for (const k of changed) {
