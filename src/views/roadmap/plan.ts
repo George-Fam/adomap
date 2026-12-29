@@ -3,6 +3,7 @@ import { byDate, columnPlacer, withSpanColumns } from '../../domain/cardSpan';
 import type { MapColumn, MapModel } from '../../domain/mapModel';
 import { findConflicts, type Conflict } from '../../domain/roadmapConflicts';
 import { defaultTeamAxis, type TeamAxis } from '../../domain/teamAxis';
+import { groupWorkFinder, type GroupWorkOf } from '../../domain/pace/progress';
 import { byBacklog, childrenIndex, isDone, openEdges } from '../../domain/workspace';
 import type { ViewContext } from '../contract';
 import { targetText, type TargetText } from '../shared/dueText';
@@ -36,11 +37,13 @@ export interface Plan {
   conflicts: Conflict[];
   daysOf: (c: Conflict) => number | null;
   grouped: boolean;
+  // In the order of `groups`.
+  workOf: GroupWorkOf;
   groups: Array<{ key: string; item: WorkItem | null; rows: Row[] }>;
 }
 
 export function plan(ctx: ViewContext): Plan {
-  const { profile, asOf } = ctx;
+  const { asOf } = ctx;
   const axis = defaultTeamAxis(ctx.model, ctx.forecastTeams);
   const kids = childrenIndex(ctx.byId.values());
   const full = byDate(axis?.model ?? ctx.model);
@@ -51,7 +54,7 @@ export function plan(ctx: ViewContext): Plan {
   const cardCount = model.groups.reduce((k, g) => k + g.cells.reduce((m, c) => m + c.length, 0), 0);
   const dataById = new Map<number, RoadmapCard>();
   for (const g of model.groups)
-    for (const c of g.cells.flat()) dataById.set(c.id, computeCard(c, kids, cols, profile, placeOf));
+    for (const c of g.cells.flat()) dataById.set(c.id, computeCard(c, kids, cols, ctx, placeOf));
   const timeOf = boardTime(axis, cols);
   const planned = new Map(
     model.groups.flatMap((g) => g.cells.flat()).map((c) => [c.id, plannedIn(c, kids, timeOf)] as const),
@@ -80,5 +83,6 @@ export function plan(ctx: ViewContext): Plan {
   });
   const grouped = model.groupLevel !== model.cardLevel;
   const timings = columnTimings(cols, asOf);
-  return { model, axis: axis ?? null, cols, timings, undated, cardCount, conflicts, daysOf, grouped, groups };
+  const workOf = groupWorkFinder({ ...ctx, model }, ctx.byId.values());
+  return { model, axis: axis ?? null, cols, timings, undated, cardCount, conflicts, daysOf, grouped, workOf, groups };
 }

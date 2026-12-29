@@ -18,6 +18,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
+import type { WorkItem } from '../../api/generated/WorkItem';
 import type { Conflict } from '../../domain/roadmapConflicts';
 import { isDone, openEdges, type StatusFilter } from '../../domain/workspace';
 import type { ContentViewProps, GroupKey, MapViewState, ViewActions, ViewContext } from '../contract';
@@ -31,7 +32,8 @@ import { EdgeButton, showBarText, useEdges, type Edges, type Spot } from './edge
 import { boardFacts } from './facts';
 import { FoldButtons, groupKey, useFold } from './fold';
 import { useRowKeys } from './keys';
-import { type GroupCard, GroupHead, groupProgress } from './group';
+import { groupShare } from '../../domain/pace/progress';
+import { GroupHead, groupProgress } from './group';
 import { plural, shortRange } from '../shared/format';
 import { BoardTip, type TipOf } from '../shared/boardTip';
 import { KEYS_HINT } from '../shared/boardKeys';
@@ -271,16 +273,18 @@ function Board({ ctx, state, status, actions, visible, selected: sel, p }: Props
     return { out, head: <HeadRow p={p} ctx={ctx} />, bands: <Bands p={p} /> };
   }, [p, model, conflictsOf, factsOf, ctx, actions, edges]);
 
+  const work = useMemo(() => p.workOf(visible), [p, visible]);
   const groups = useMemo(() => {
-    const asCard = (r: Row): GroupCard => ({ card: r.card, d: r.data });
-    return p.groups.map((g) => {
+    const cardsOf = (rows: readonly Row[]): WorkItem[] => rows.map((r) => r.card);
+    return p.groups.map((g, i) => {
       const matching = g.rows.filter((r) => visible(r.card.id));
       const flags = g.rows.map((r) => visible(r.card.id) && (showDone || !isDone(r.card)));
-      const vis = g.rows.filter((_r, i) => flags[i]);
+      const vis = g.rows.filter((_r, k) => flags[k]);
       // Progress covers every filtered card, so "Show done" does not change it.
-      return { g, flags, vis: vis.length, progress: groupProgress(matching.map(asCard), vis.map(asCard)) };
+      const progress = groupProgress(cardsOf(matching), cardsOf(vis), groupShare(work[i]));
+      return { g, flags, vis: vis.length, progress };
     });
-  }, [p.groups, visible, showDone]);
+  }, [p.groups, work, visible, showDone]);
   // When Rows and Cards are the same level there are no group headers, and all cards share key
   // null (the same key as Ungrouped); a remembered fold of Ungrouped must not hide them.
   const isFolded = (g: Plan['groups'][number]): boolean => p.grouped && state.collapsed.has(groupKey(g.item));

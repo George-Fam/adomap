@@ -40,7 +40,7 @@ export interface Attention {
   off: Array<{ key: RuleKey; title: string; needs: string }>;
 }
 
-export type AttentionContext = HeldUpContext & Pick<ViewContext, 'ready' | 'linkItems'>;
+export type AttentionContext = HeldUpContext & Pick<ViewContext, 'ready' | 'linkItems' | 'units'>;
 
 const REASON_ORDER: readonly ReasonKey[] = [
   'blocked',

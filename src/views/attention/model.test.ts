@@ -4,6 +4,7 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { workItem } from '../../testing/workItem';
 import { dueCheck, sprintsByPath } from '../../domain/due';
 import type { MapColumn } from '../../domain/mapModel';
+import type { PaceUnits } from '../../domain/pace/teamUnit';
 import { currentIndex } from '../../domain/sprints';
 import {
   runRules,
@@ -31,6 +32,14 @@ const columns: MapColumn[] = [
   { path: null, name: 'Unplanned', start: null, finish: null },
 ];
 
+const countedAt = (level: number): PaceUnits => ({
+  teams: [],
+  unit: 'points',
+  mixed: false,
+  level,
+  external: new Set(),
+});
+
 function input(items: WorkItem[], over: Partial<AttentionInput> = {}): AttentionInput {
   const profile = {
     fields: { changed_date: 'c', closed_date: 'x', points: 'p', target_date: 't', blocked_reason: null },
@@ -56,6 +65,7 @@ function input(items: WorkItem[], over: Partial<AttentionInput> = {}): Attention
     ready: new Set(items.map((i) => i.id)),
     sprintsOf: () => columns,
     staleDays: 14,
+    isOwn: () => true,
     sprints: sprintsByPath(over.columns ?? columns),
     ...over,
   };
@@ -100,6 +110,7 @@ describe('attention rules', () => {
     const profile = {
       levels: [{ types: ['Epic'] }, { types: ['Feature'] }, { types: ['Story'] }],
       hidden_types: [],
+      hidden_states: [],
       fields: {},
     } as unknown as Profile;
     const done = (points: number | null): Partial<WorkItem> => ({ points, state_category: 'completed' });
@@ -118,7 +129,7 @@ describe('attention rules', () => {
       item(7, { item_type: 'Epic', points: null }),
       ...feature(8, []),
     ];
-    expect(ruleNearlyDone(input(items, { profile })).map((h) => [h.id, h.detail])).toEqual([
+    expect(ruleNearlyDone(input(items, { profile, units: countedAt(2) })).map((h) => [h.id, h.detail])).toEqual([
       [6, '100% done, 0 open items left'],
       [4, '80% done, 1 open item left'],
       [7, '99% done, 1 open item left'],
@@ -126,13 +137,14 @@ describe('attention rules', () => {
       [1, '80% done, 2 open items left'],
     ]);
     const onFeatures = feature(4, [done(null), done(null), done(null), done(null), open(null)], { points: 8 });
-    expect(ruleNearlyDone(input(onFeatures, { profile })).map((h) => h.id)).toEqual([4]);
+    expect(ruleNearlyDone(input(onFeatures, { profile, units: countedAt(1) })).map((h) => h.id)).toEqual([4]);
   });
 
   it('nearly done compares the percentage it shows', () => {
     const profile = {
       levels: [{ types: ['Feature'] }, { types: ['Story'] }],
       hidden_types: [],
+      hidden_states: [],
       fields: {},
     } as unknown as Profile;
     const nearly = (done: number[], open: number): string[] => {
@@ -141,7 +153,7 @@ describe('attention rules', () => {
         item(1, { item_type: 'Feature', points: null }),
         ...below.map((k, i) => item(i + 2, { parent: 1, ...k })),
       ];
-      return ruleNearlyDone(input(items, { profile })).map((h) => h.detail);
+      return ruleNearlyDone(input(items, { profile, units: countedAt(1) })).map((h) => h.detail);
     };
     expect(nearly([0.7, 0.1], 0.2)).toEqual(['80% done, 1 open item left']);
     expect(nearly([79], 21)).toEqual([]);

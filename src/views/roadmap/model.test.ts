@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { MapColumn } from '../../domain/mapModel';
+import type { PaceUnits } from '../../domain/pace/teamUnit';
 import { childrenIndex } from '../../domain/workspace';
 import { columnTimings, computeCard, isUndated, plannedIn, targetPlacer } from './model';
 
@@ -27,7 +28,14 @@ const item = (id: number, p: Partial<WorkItem>): WorkItem =>
     target: null,
     ...p,
   }) as WorkItem;
-const profile = { blocked_states: ['Blocked'], dependency_types: ['Dep'] } as unknown as Profile;
+const profile = {
+  blocked_states: ['Blocked'],
+  dependency_types: ['Dep'],
+  hidden_types: [],
+  hidden_states: [],
+  levels: [{ types: ['Feature'] }, { types: ['Story'] }],
+} as unknown as Profile;
+const units: PaceUnits = { teams: [], unit: 'points', mixed: false, level: 1, external: new Set() };
 
 describe('roadmap model', () => {
   it('spans descendants and counts hatch, blocked and dependencies', () => {
@@ -38,7 +46,7 @@ describe('roadmap model', () => {
       item(3, { parent: 1, iteration: 'P\\S2', state: 'Blocked', points: 1 }),
       item(4, { parent: 1, item_type: 'Dep' }),
     ];
-    const r = computeCard(card, childrenIndex(items), cols, profile);
+    const r = computeCard(card, childrenIndex(items), cols, { profile, units, isOwn: () => true });
     expect(r.span).toEqual({ first: 0, last: 1 });
     expect(r.openUnplanned).toBe(1);
     expect(r.blocked).toBe(1);

@@ -180,10 +180,11 @@ export interface Tally {
   inProgress: number;
   points: number;
   donePoints: number;
+  inProgressPoints: number;
 }
 
 export function tally(items: readonly WorkItem[]): Tally {
-  const t: Tally = { count: 0, done: 0, inProgress: 0, points: 0, donePoints: 0 };
+  const t: Tally = { count: 0, done: 0, inProgress: 0, points: 0, donePoints: 0, inProgressPoints: 0 };
   for (const it of items) {
     if (it.state_category === 'removed') continue;
     const pts = it.points ?? 0;
@@ -192,7 +193,10 @@ export function tally(items: readonly WorkItem[]): Tally {
     if (it.state_category === 'completed') {
       t.done += 1;
       t.donePoints += pts;
-    } else if (isInProgress(it)) t.inProgress += 1;
+    } else if (isInProgress(it)) {
+      t.inProgress += 1;
+      t.inProgressPoints += pts;
+    }
   }
   return t;
 }

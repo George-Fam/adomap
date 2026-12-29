@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { historyOf, inputOf, profile, randomProject } from '../../testing/paceProject';
-import { cardWorkFinder, countedGroups, forecast, teamsForecast } from '../../views/rollup/model';
+import { forecast, teamsForecast } from '../../views/rollup/model';
+import { cardWorkFinder, countedGroups } from './progress';
 import { buildMap } from '../mapModel';
 import { columnEnd, columnStart, isFinished } from '../sprints';
 import { forecastFrom, forecastItem, forecastNow, forecastPlan, subtree, type Forecast } from './forecast';

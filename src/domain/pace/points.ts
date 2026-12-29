@@ -50,12 +50,17 @@ export function pointTotals(shown: Shown, items: Iterable<WorkItem>): PointTotal
 
 type Countable = Pick<PaceInput, 'model' | 'profile' | 'visible' | 'units'>;
 
-// The same input with the items of the counted level as its cards. A filter goes by the cards shown: an item stays
-// when the card above it does, or one of the cards below it.
-export function countedInput<T extends Countable>(input: T, items: Iterable<WorkItem>): T {
+type Visible = PaceInput['visible'];
+
+// The items of the counted level in their groups, once for any filter. A filter goes by the cards shown: an item stays
+// when the card above it does, or one of the cards below it. Null when the cards themselves are counted.
+export function countedPlaces(
+  input: Omit<Countable, 'visible'>,
+  items: Iterable<WorkItem>,
+): { model: MapModel; visibleBy: (visible: Visible) => Visible } | null {
   const level = countedLevel(input);
-  const { profile, model, visible } = input;
-  if (level === model.cardLevel) return input;
+  const { profile, model } = input;
+  if (level === model.cardLevel) return null;
   const all = [...items];
   const byId = new Map(all.map((it) => [it.id, it]));
   const typesOf = (i: number): Set<string> => new Set(profile.levels[i]?.types ?? []);
@@ -73,12 +78,22 @@ export function countedInput<T extends Countable>(input: T, items: Iterable<Work
       if (above) link(above.id, card.id);
     }
   }
-  return { ...at, visible: (id) => cardsOf.get(id)?.some(visible) ?? visible(id) };
+  return { model: at.model, visibleBy: (visible) => (id) => cardsOf.get(id)?.some(visible) ?? visible(id) };
+}
+
+// The same input with the items of the counted level as its cards.
+export function countedInput<T extends Countable>(input: T, items: Iterable<WorkItem>): T {
+  const places = countedPlaces(input, items);
+  return places ? { ...input, model: places.model, visible: places.visibleBy(input.visible) } : input;
 }
 
 // The same input with the items of one level as its cards, whatever level is shown. The groups keep their places;
 // items above or outside all of them come last, under no group.
-export function levelInput<T extends Countable>(input: T, items: Iterable<WorkItem>, level: number): T {
+export function levelInput<T extends Omit<Countable, 'visible'>>(
+  input: T,
+  items: Iterable<WorkItem>,
+  level: number,
+): T {
   const { profile, model } = input;
   const all = [...items];
   const byId = new Map(all.map((it) => [it.id, it]));

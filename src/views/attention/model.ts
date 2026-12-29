@@ -3,6 +3,8 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { teamSprints, type TeamSprints } from '../../domain/currentSprint';
 import { dueCheck } from '../../domain/due';
 import { visibleLevels, type MapColumn } from '../../domain/mapModel';
+import { itemShare, sharePart, type ShareScope } from '../../domain/pace/progress';
+import type { PaceUnits } from '../../domain/pace/teamUnit';
 import {
   calendarDays,
   columnEnd,
@@ -23,7 +25,6 @@ import {
   isDone,
   isInProgress,
   isLate,
-  tally,
   tellsBlocked,
   type CardRow,
 } from '../../domain/workspace';
@@ -47,11 +48,13 @@ export interface AttentionInput {
   asOf: string;
   ready: ReadonlySet<number>;
   staleDays: number;
+  units?: PaceUnits;
+  isOwn: (it: WorkItem) => boolean;
 }
 
 type Sources = Pick<
   ViewContext,
-  'model' | 'profile' | 'byId' | 'ready' | 'isOwn' | 'asOf' | 'sprints' | 'forecastTeams'
+  'model' | 'profile' | 'byId' | 'ready' | 'isOwn' | 'asOf' | 'sprints' | 'forecastTeams' | 'units'
 >;
 
 export function attentionInput(ctx: Sources, staleDays: number): AttentionInput {
@@ -72,6 +75,8 @@ export function attentionInput(ctx: Sources, staleDays: number): AttentionInput 
     asOf: ctx.asOf,
     ready: ctx.ready,
     staleDays,
+    units: ctx.units,
+    isOwn: ctx.isOwn,
   };
 }
 
@@ -294,15 +299,15 @@ export interface Progress {
   left: WorkItem[];
 }
 
-// Matches the Roadmap progress share (points if any, else count). Keeps only leaf open descendants so open intermediate parents are not listed with their children.
-export function progress(it: WorkItem, kids: ReadonlyMap<number, WorkItem[]>): Progress | null {
+// The same share as in Rollup and Roadmap. Keeps only leaf open descendants so open intermediate parents are not listed with their children.
+export function progress(it: WorkItem, kids: ReadonlyMap<number, WorkItem[]>, scope: ShareScope): Progress | null {
   const below = descendantsIn(it.id, kids);
-  const { count, done, points, donePoints } = tally(below);
-  if (count === 0) return null;
+  const share = itemShare(it, below, scope);
+  if (below.length === 0 || share.total === 0) return null;
   const open = below.filter((k) => !isDone(k));
   const around = new Set(open.map((k) => k.parent));
   const left = open.filter((k) => !around.has(k.id)).sort((a, b) => a.id - b.id);
-  return { pct: points > 0 ? donePoints / points : done / count, left };
+  return { pct: sharePart(share), left };
 }
 
 // Nearly done checks every visible level above the lowest one, regardless of which level carries points
@@ -328,7 +333,7 @@ export function ruleNearlyDone(inp: AttentionInput): Hit[] {
   return inp.items
     .flatMap((it) => {
       if (isDone(it) || !types.has(it.item_type)) return [];
-      const p = progress(it, kids);
+      const p = progress(it, kids, inp);
       return p && percent(p) >= NEARLY_DONE ? [{ it, p }] : [];
     })
     .sort((a, b) => a.p.left.length - b.p.left.length || points(a.p) - points(b.p) || a.it.id - b.it.id)

@@ -1,31 +1,22 @@
 import { ChevronDownRegular, ChevronRightRegular } from '@fluentui/react-icons';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import { sharePart, type Share } from '../../domain/pace/progress';
 import type { GroupKey, ViewActions } from '../contract';
 import { plural } from '../shared/format';
 import { groupKey } from './fold';
-import type { RoadmapCard } from './model';
-
-export interface GroupCard {
-  card: WorkItem;
-  d: RoadmapCard;
-}
 
 export interface Progress {
   text: string;
   title: string | undefined;
 }
 
-// Removed cards are excluded: computeCard still tallies live items beneath them,
-// but a removed card is neither work nor progress.
-export function groupProgress(all: readonly GroupCard[], listed: readonly GroupCard[]): Progress {
-  const cards = all.filter((c) => c.card.state_category !== 'removed');
-  const sum = (of: (c: RoadmapCard) => number): number => cards.reduce((n, c) => n + of(c.d), 0);
-  const points = sum((c) => c.points);
-  const count = sum((c) => c.count);
-  const pct = points > 0 ? sum((c) => c.donePoints) / points : count > 0 ? sum((c) => c.done) / count : 0;
-  const shown = listed.filter((c) => c.card.state_category !== 'removed').length;
+const isWork = (c: WorkItem): boolean => c.state_category !== 'removed';
+
+export function groupProgress(all: readonly WorkItem[], listed: readonly WorkItem[], share: Share): Progress {
+  const cards = all.filter(isWork);
+  const shown = listed.filter(isWork).length;
   const hidden = cards.length - shown;
-  const percent = `${Math.round(pct * 100)}%`;
+  const percent = `${Math.round(sharePart(share) * 100)}%`;
   if (hidden <= 0) return { text: `${plural(cards.length, 'card')} · ${percent}`, title: undefined };
   return {
     text: `${shown} of ${plural(cards.length, 'card')} · ${percent}`,

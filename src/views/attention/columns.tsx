@@ -1,6 +1,7 @@
 import { ProgressBar } from '@fluentui/react-components';
 import type { ReactNode } from 'react';
 import type { WorkItem } from '../../api/generated/WorkItem';
+import type { ShareScope } from '../../domain/pace/progress';
 import { formatNumber } from '../../domain/pace/stats';
 import { daysSince, descendantsIn, isDone } from '../../domain/workspace';
 import type { Snooze } from '../../state/projectPrefs';
@@ -11,7 +12,7 @@ import { percent, progress, type Progress } from './model';
 import { URGENT, urgency, type Attention, type ReasonKey, type Row } from './rank';
 import { HEADS, NEARLY, NO_POINTS, SNOOZE, TARGET_DATE, under, WHY } from './text';
 
-type Facts = Pick<Attention, 'kids' | 'sprints'> & { byId: ReadonlyMap<number, WorkItem>; asOf: string };
+type Facts = Pick<Attention, 'kids' | 'sprints'> & { byId: ReadonlyMap<number, WorkItem>; asOf: string } & ShareScope;
 
 export const REASONS = {
   id: 'why',
@@ -168,7 +169,7 @@ export function ownColumns(key: ReasonKey, facts: Facts): Column<Row>[] {
     case 'noOwner':
       return [sprint(2.4), priority(1.6), pointsLeft(2), parent(3)];
     case 'nearlyDone': {
-      const share = (r: Row): Progress | null => progress(r.item, kids);
+      const share = (r: Row): Progress | null => progress(r.item, kids, facts);
       return [
         col(
           'done',

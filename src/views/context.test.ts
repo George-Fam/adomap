@@ -92,6 +92,8 @@ describe.each([
           asOf: ctx.asOf,
           ready: new Set(),
           staleDays: 14,
+          units: ctx.units,
+          isOwn: ctx.isOwn,
         }),
       };
     };

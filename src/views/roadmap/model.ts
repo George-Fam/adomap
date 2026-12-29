@@ -1,4 +1,3 @@
-import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { cardSpan, columnPlacer, type Placer } from '../../domain/cardSpan';
 import type { MapColumn } from '../../domain/mapModel';
@@ -13,17 +12,14 @@ import {
   localDayEnd,
   localDayStart,
 } from '../../domain/sprints';
+import { itemShare, sharePart, type ShareScope } from '../../domain/pace/progress';
 import type { TeamAxis, TimeOf } from '../../domain/teamAxis';
-import { descendantsIn, isBlocked, isDependencyItem, isDone, tally } from '../../domain/workspace';
+import { descendantsIn, isBlocked, isDependencyItem, isDone } from '../../domain/workspace';
 
 export interface RoadmapCard {
   span: { first: number; last: number } | null;
   openUnplanned: number;
   pct: number;
-  count: number;
-  done: number;
-  points: number;
-  donePoints: number;
   blocked: number;
   openDeps: number;
 }
@@ -71,9 +67,10 @@ export function computeCard(
   card: WorkItem,
   kids: Map<number, WorkItem[]>,
   columns: readonly MapColumn[],
-  profile: Profile,
+  scope: ShareScope,
   place: Placer = columnPlacer(columns),
 ): RoadmapCard {
+  const { profile } = scope;
   const below = descendantsIn(card.id, kids);
   const work = below.length > 0 ? below : [card];
 
@@ -90,16 +87,10 @@ export function computeCard(
     if (place(it.iteration) === undefined && !isDone(it)) openUnplanned += 1;
   }
 
-  const { count, done, points, donePoints } = tally(work);
-  const pct = points > 0 ? donePoints / points : count > 0 ? done / count : 0;
   return {
     span: cardSpan(card, below, place),
     openUnplanned,
-    pct,
-    count,
-    done,
-    points,
-    donePoints,
+    pct: sharePart(itemShare(card, below, scope)),
     blocked,
     openDeps,
   };

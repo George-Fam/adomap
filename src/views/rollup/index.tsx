@@ -31,6 +31,7 @@ import { lateCheck } from '../../domain/due';
 import { childrenIndex, isDone } from '../../domain/workspace';
 import '../../styles/rollup.css';
 import { countedLevelText } from '../../domain/pace/points';
+import { cardWorkFinder, countedGroups, countedOf, itemShare } from '../../domain/pace/progress';
 import type { ContentViewProps, ViewContext } from '../contract';
 import { forecastHint } from '../../domain/pace/itemForecast';
 import { AVERAGE_METHOD_LABEL, SIMULATION_METHOD_LABEL } from '../../domain/pace/forecast';
@@ -39,19 +40,17 @@ import { canForecast, itemForecast } from '../shared/itemForecast';
 import { keptRows, useRowWindow } from '../shared/rowWindow';
 import { EmptyState, StateBadge } from '../shared/ui';
 import {
-  cardWorkFinder,
   columnLookup,
   columnRanks,
   descendantsOf,
   exactPoints,
-  countedGroups,
-  countedOf,
   doneText,
   estimateOf,
   groupRow,
   numberWidth,
   pointsText,
   rowAfterKey,
+  shareText,
   summarize,
   type Estimate,
   type Summary,
@@ -125,15 +124,15 @@ const Unplanned = ({ className }: { className?: string }) => (
 );
 
 function Progress({ s }: { s: Summary }) {
-  const t = s.tally;
-  if (t.count === 0) return <div />;
-  const pct = (n: number): string => `${(n / t.count) * 100}%`;
+  const { total, done, inProgress } = s.share;
+  if (total === 0) return <div />;
+  const pct = (n: number): string => `${(n / total) * 100}%`;
   return (
     <div
       className="ru-prog"
-      style={{ '--done': pct(t.done), '--wip': pct(t.inProgress) } as CSSProperties}
+      style={{ '--done': pct(done), '--wip': pct(inProgress) } as CSSProperties}
       role="img"
-      aria-label={`${t.done} of ${t.count} done, ${t.inProgress} in progress`}
+      aria-label={shareText(s.share)}
     >
       <span className="ru-fill-done" />
       <span className="ru-fill-wip" />
@@ -314,7 +313,11 @@ function HowCounted({ ctx, estimates }: { ctx: ViewContext; estimates: { title: 
           <ul>
             <li>
               <b>Items</b>: Done and total items under a card, or the card itself if it has none. A group totals its
-              matching cards. The bar shows done, then in progress. Removed items are excluded.
+              matching cards. Removed items are excluded.
+            </li>
+            <li>
+              <b>Progress</b>: Done, then in progress, by points of the one counted level below the row. Uses items
+              instead when none of them has points. The item's own points do not count.
             </li>
             <li>
               <b>Points</b>:{' '}
@@ -481,7 +484,10 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       ownSummary,
       flat: model.groupLevel === model.cardLevel,
       cardSummary: (card: WorkItem): Summary =>
-        cached(cards, card, () => ownSummary(infoOf(card).work, infoOf(card).subtree, card)),
+        cached(cards, card, () => {
+          const { work, subtree, desc } = infoOf(card);
+          return { ...ownSummary(work, subtree, card), share: itemShare(card, desc, ctx) };
+        }),
       leafSummary: (it: WorkItem): Summary =>
         cached(leaves, it, () => summaryOf([it], [it], it, countedOf(profile, ctx.units, [it]).filter(ctx.isOwn))),
       env,
@@ -674,7 +680,9 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       <div className="ru-bar">
         <Checkbox label="Show done" checked={!hideDone} onChange={(_, d) => setHideDone(d.checked !== true)} />
         <span className="ru-count-all">{`${shownCards} of ${allCards} cards`}</span>
-        {estimates.length > 0 && <span className="ru-method">{`Finish: ${AVERAGE_METHOD_LABEL}`}</span>}
+        {estimates.length > 0 && (
+          <span className="ru-method">{`Finish: ${AVERAGE_METHOD_LABEL}, if groups keep their share of time`}</span>
+        )}
         <HowCounted ctx={ctx} estimates={flat ? null : estimates} />
       </div>
       <div className="ru-head" aria-hidden="true">

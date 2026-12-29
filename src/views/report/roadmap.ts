@@ -2,7 +2,8 @@ import type { StateCategory } from '../../api/generated/StateCategory';
 import { isDone } from '../../domain/workspace';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import type { ViewContext } from '../contract';
-import { groupProgress, type GroupCard } from '../roadmap/group';
+import { groupShare } from '../../domain/pace/progress';
+import { groupProgress } from '../roadmap/group';
 import { plan, type Row } from '../roadmap/plan';
 import { shortDates } from './text';
 
@@ -50,16 +51,19 @@ function barOf({ card, data, target, mark }: Row): RoadmapBar {
   };
 }
 
-const asCard = (r: Row): GroupCard => ({ card: r.card, d: r.data });
-
 // The board of the Roadmap view with every group open and "Show done" off. Null when no open card is in a sprint.
 export function roadmapData(ctx: ViewContext, matches: (it: WorkItem) => boolean): RoadmapData | null {
   const p = plan(ctx);
-  const rows = p.groups.flatMap((g): RoadmapRow[] => {
+  const work = p.workOf((id) => {
+    const it = ctx.byId.get(id);
+    return it !== undefined && matches(it);
+  });
+  const cardsOf = (list: readonly Row[]): WorkItem[] => list.map((r) => r.card);
+  const rows = p.groups.flatMap((g, i): RoadmapRow[] => {
     const matching = g.rows.filter((r) => matches(r.card));
     const shown = matching.filter((r) => !isDone(r.card));
     if (shown.length === 0) return [];
-    const meta = groupProgress(matching.map(asCard), shown.map(asCard)).text;
+    const meta = groupProgress(cardsOf(matching), cardsOf(shown), groupShare(work[i])).text;
     return [
       ...(p.grouped ? [{ kind: 'group' as const, title: g.item?.title ?? 'Ungrouped', meta }] : []),
       ...shown.map(barOf),
