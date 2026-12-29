@@ -1446,10 +1446,12 @@ mod tests {
             Level {
                 name: "Top".into(),
                 types: vec!["Big".into(), "Secret".into()],
+                id: None,
             },
             Level {
                 name: "Mid".into(),
                 types: vec!["O'Neil".into()],
+                id: None,
             },
         ];
         p.types = vec![

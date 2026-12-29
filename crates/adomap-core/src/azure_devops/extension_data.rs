@@ -453,8 +453,13 @@ mod tests {
             shared.warnings
         );
         assert_eq!(t.asked.lock().unwrap().len(), 3);
-        let (profiles, _) = parse_profiles(&json!([profile_doc("p1")]));
+        let mut doc = profile_doc("p1");
+        let start = json!({ "types": [], "levels": [{ "name": "L", "types": [], "id": "Ex.L" }] });
+        doc["profile"]["starting_point"] = start.clone();
+        let (profiles, _) = parse_profiles(&json!([doc]));
         assert_eq!(profiles[0].id, "p1");
+        let kept = serde_json::to_value(&profiles[0].starting_point).unwrap();
+        assert_eq!(kept, start);
     }
 
     #[tokio::test]

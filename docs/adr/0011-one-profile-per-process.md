@@ -1,0 +1,36 @@
+# 0011: One profile per process, with its starting point
+
+Status: Accepted
+Date: 2026-12-29
+
+## Context
+
+A profile says which types, states, levels, links and fields adomap uses. The first saved profile became the profile of its project, the default of its process and the default of the collection at once. A change for one project could reach others, and a project could get the profile of another process.
+
+A profile also did not record what the process looked like when it was made. When a type is on the server and not in the profile, adomap could not tell whether a person removed it or the process gained it later.
+
+## Decision
+
+- Each process has one profile. A project uses it, or has its own full copy when it differs. Processes never share a profile. The collection default stays only as the last fallback for old data. This part is built in steps.
+- A profile holds its **starting point** (`Profile.starting_point`, type `ProcessShape` in `domain/process.rs`): the process as it was when the profile was made or last reviewed. Like a merge's common ancestor, it lets adomap compare the starting point, the current process and the profile.
+- Every reader of a process returns a `ProcessShape`. A part that could not be read is left out, which is not the same as empty, and is not compared.
+- Its types and levels hold nothing that a team or a person sets. Levels that a team hides are in it. Bugs are on a level in it only if the process itself puts them on one, because otherwise each team chooses their level. So its levels are read from the backlog configuration without a team. A state that an inherited process hides counts as not there.
+- It holds the dependency link types that detection found in use between items on the profile's levels, not all that the server offers. They depend on the project and on the levels its team shows. A link type found later is new, because nobody was asked about it. One that is missing now is not gone from the process.
+- A level is matched by its server id (`Level.id`), then by name, then by shared types. A project and a process may name the same level with different ids, so a different id alone does not make a level new.
+- Only a review moves the starting point. Editing, copying, exporting and importing a profile keep it, and so does **Detect again** until it lists every difference.
+- All new fields are optional and the profile format stays 2. A starting point that a version cannot read counts as none.
+
+## Alternatives considered
+
+- One profile for the collection: processes have different types and states.
+- A list of what a person removed: it misses changes of a state category or a level, and every editor has to keep it up to date.
+- Only the changes of a project on top of the process profile: smaller, but process profile changes would affect the project without asking.
+- Profile format 3: version 0.8.0 refuses other formats, so people on it would lose the shared profile.
+
+## Consequences
+
+- Good: adomap can offer what is new and stay quiet about what a person removed.
+- Good: old profiles load unchanged, and loading does not rewrite them.
+- Bad: a profile takes up to about twice the space.
+- Bad: when version 0.8.0 saves a profile, its starting point and level ids are lost. Profiles from presets and from older versions have none.
+- Bad: detection sends one more request, for the backlog configuration without a team.

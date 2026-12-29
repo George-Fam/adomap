@@ -5,6 +5,7 @@ pub mod history;
 pub mod infer;
 pub mod mark;
 pub mod migrate;
+pub mod process;
 pub mod profile;
 pub mod profile_rules;
 pub mod secret;

@@ -6,8 +6,10 @@ import {
   needsAreaPathField,
   parseProfile,
   presetAreaPathField,
+  renameLevel,
   setField,
 } from './profileEdit';
+import { mergeDetected } from './profileMerge';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type P = Record<string, any>;
@@ -30,6 +32,16 @@ describe('parseProfile validation', () => {
     expect([profile.origin.kind, profile.format, wiqlFilter]).toEqual(['edited', 2, '[x] = 1']);
     expect(profile).not.toHaveProperty('wiql_filter');
   });
+  it('keeps the starting point and the level ids of an exported profile', () => {
+    const levels = [{ name: 'L', types: ['A'], id: 'Ex.L' }];
+    const starting_point = { types: [{ name: 'A', states: [] }], levels };
+    const { profile } = parseProfile(JSON.stringify({ ...valid(), format: 2, levels, starting_point }));
+    expect(profile).toMatchObject({ levels, starting_point });
+    expect(setField(renameLevel(profile, 0, 'Mine'), 'points', 'P')).toMatchObject({
+      levels: [{ ...levels[0], name: 'Mine' }],
+      starting_point,
+    });
+  });
   it.each([
     ['format', (o: P) => (o.format = 3)],
     ['links.parent', (o: P) => delete o.links.parent],
@@ -41,6 +53,39 @@ describe('parseProfile validation', () => {
     const o = valid();
     mut(o);
     expect(() => parseProfile(JSON.stringify(o))).toThrow(path);
+  });
+});
+
+describe('detecting again', () => {
+  const old = parseProfile(JSON.stringify(valid())).profile;
+  const levels = [{ name: 'L', types: ['A'], id: 'Ex.L' }];
+  const detected: Profile = { ...old, levels, starting_point: { types: [], levels } };
+
+  it('takes the level ids without calling the levels changed', () => {
+    const { profile, kept } = mergeDetected(old, detected, []);
+    expect(profile.levels).toEqual(levels);
+    expect(kept).not.toContain('levels');
+  });
+  it('does not call levels changed for another id or key order', () => {
+    const same = { ...old, levels: [{ id: 'Other', types: ['A'], name: 'L' }] };
+    expect(mergeDetected(same, detected, []).kept).not.toContain('levels');
+  });
+  it('finds a renamed level by its id and never gives an id twice', () => {
+    const mine = [
+      { name: 'Mine', types: ['A'], id: 'Ex.L' },
+      { name: 'L', types: [] },
+    ];
+    const B = { name: 'B', color: '', states: [] };
+    const now = { ...detected, types: [...detected.types, B], levels: [{ name: 'L', types: ['A', 'B'], id: 'Ex.L' }] };
+    expect(mergeDetected({ ...old, levels: mine }, now, []).profile.levels).toEqual([
+      { ...mine[0], types: ['A', 'B'] },
+      mine[1],
+    ]);
+  });
+  it('keeps the starting point the profile was made from', () => {
+    const starting_point = { types: [{ name: 'A', states: [] }] };
+    expect(mergeDetected({ ...old, starting_point }, detected, []).profile.starting_point).toEqual(starting_point);
+    expect(mergeDetected(old, detected, []).profile.starting_point).toBeUndefined();
   });
 });
 

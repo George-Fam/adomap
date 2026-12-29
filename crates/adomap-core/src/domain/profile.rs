@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::error::{AppError, ErrorCode};
+use super::process::{readable, ProcessShape};
 use super::settings::is_valid_id;
 use super::work_item::StateCategory;
 
@@ -61,6 +62,11 @@ pub struct Profile {
     /// Optional `FieldMap` keys the user left empty on purpose; hosts never auto-fill them.
     #[serde(default)]
     pub declined_fields: Vec<String>,
+    /// What the process looked like when this profile was made or last reviewed. `None` for a
+    /// preset and a profile saved by 0.8.0 or older: nothing to compare with.
+    #[serde(default, with = "readable", skip_serializing_if = "Option::is_none")]
+    #[ts(as = "Option<ProcessShape>", optional)]
+    pub starting_point: Option<ProcessShape>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -80,6 +86,10 @@ pub enum ProfileOrigin {
 pub struct Level {
     pub name: String,
     pub types: Vec<String>,
+    /// The server's id of the backlog level. Both the process and a person can rename a level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

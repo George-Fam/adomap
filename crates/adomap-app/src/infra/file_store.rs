@@ -491,6 +491,26 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_keeps_its_starting_point() {
+        use crate::domain::{process::ProcessShape, profile::Level};
+        let d = tempfile::tempdir().unwrap();
+        let store = FileStore::new(d.path().into());
+        let mut p = adomap_core::presets::builtin().remove(0);
+        p.id = "p".into();
+        let level = Level {
+            name: "L".into(),
+            types: Vec::new(),
+            id: Some("Ex.L".into()),
+        };
+        p.starting_point = Some(ProcessShape {
+            levels: Some(vec![level]),
+            ..ProcessShape::default()
+        });
+        ProfileStore::save(&store, &p).unwrap();
+        assert_eq!(ProfileStore::load(&store, "p"), Some(p));
+    }
+
+    #[test]
     fn a_new_marker_deletes_every_cache_and_hides_data_of_an_earlier_sign_in() {
         let d = tempfile::tempdir().unwrap();
         let store = FileStore::new(d.path().to_path_buf());
