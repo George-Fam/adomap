@@ -1,3 +1,4 @@
+import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { AuthKind } from '../api/generated/AuthKind';
 
 // The desktop app can sign in without a token on Windows (SSPI) and Linux (GSSAPI) only; every other system answers
@@ -18,6 +19,15 @@ export function detectPlatform(nav: NavigatorLike | undefined = globalThis.navig
   if (/mac|iphone|ipad/.test(raw)) return 'other';
   if (/linux|x11/.test(raw)) return 'linux';
   return 'other';
+}
+
+export function signsInWithComputerAccount(snap: AppSnapshot | null | undefined, platform = detectPlatform()): boolean {
+  return snap?.settings?.connection.auth === 'windows' && platform !== 'other';
+}
+
+// has_token is about a stored token only, and the computer account needs none.
+export function canRefreshByItself(snap: AppSnapshot | null | undefined, platform = detectPlatform()): boolean {
+  return !!snap?.has_token || signsInWithComputerAccount(snap, platform);
 }
 
 const LABELS: Record<AuthKind, string> = {

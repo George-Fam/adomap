@@ -13,6 +13,7 @@ import type { Settings } from '../api/generated/Settings';
 import type { SettingsForm } from '../api/generated/SettingsForm';
 import type { TeamInfo } from '../api/generated/TeamInfo';
 import { activeProject, needsLearning, withLearntProject } from '../domain/settings';
+import { canRefreshByItself } from '../domain/signIn';
 
 export interface AppState {
   snapshot: AppSnapshot | null;
@@ -178,7 +179,7 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     const ok = await snapshotAction(() => client.saveSettings({ settings, token: '' }));
     if (!ok) return false;
     const snap = state.snapshot;
-    if (snap?.profile && snap.has_token) await refresh();
+    if (snap?.profile && canRefreshByItself(snap)) await refresh();
     return true;
   }
 

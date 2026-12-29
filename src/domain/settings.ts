@@ -48,6 +48,27 @@ export function activeProject(settings: Settings | null | undefined): ProjectEnt
   return settings.projects.find((p) => p.id === settings.active_project) ?? null;
 }
 
+// The project goes by name: a refresh that learns its GUID changes the id, and the data stays the same.
+function dataSource(settings: Settings | null | undefined): string {
+  const c = settings?.connection;
+  const project = activeProject(settings);
+  return JSON.stringify([
+    c?.server_url,
+    c?.collection,
+    c?.auth,
+    c?.api_version,
+    c?.allow_http,
+    c?.ca_cert_path,
+    c?.kerberos_spn || undefined,
+    project?.name,
+    project?.team,
+  ]);
+}
+
+export function readsOtherData(before: Settings | null | undefined, after: Settings | null | undefined): boolean {
+  return dataSource(before) !== dataSource(after);
+}
+
 export function withProjectName(settings: Settings, name: string): Settings {
   const current = activeProject(settings);
   if (current?.name === name) return settings;
