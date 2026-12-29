@@ -9,6 +9,7 @@ import type { ProjectOverlay } from './generated/ProjectOverlay';
 import type { TeamInfo } from './generated/TeamInfo';
 import type { ReadMark } from './generated/ReadMark';
 import type { Refreshed } from './generated/Refreshed';
+import type { SaveScope } from './generated/SaveScope';
 import type { SettingsForm } from './generated/SettingsForm';
 
 export type LoadedMark = { canKeep: false } | { canKeep: true; mark: ReadMark | null };
@@ -50,7 +51,13 @@ export interface Client {
   checkSettings?(form: SettingsForm): Promise<null>;
   learnProject?(): Promise<AppSnapshot>;
   detectProfile(): Promise<Detection>;
-  saveProfile(profile: Profile, overlay?: ProjectOverlay | null, projectId?: string | null): Promise<AppSnapshot>;
+  // The host decides which profile the scope means; the draft's own id is ignored.
+  saveProfile(
+    profile: Profile,
+    scope: SaveScope,
+    overlay?: ProjectOverlay | null,
+    projectId?: string | null,
+  ): Promise<AppSnapshot>;
   // Only a saved profile that no project uses and that is not a default can be deleted; the host enforces this.
   deleteProfile(id: string): Promise<AppSnapshot>;
   listPresets(): Promise<Profile[]>;

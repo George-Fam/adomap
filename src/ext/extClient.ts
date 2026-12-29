@@ -11,6 +11,7 @@ import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
 import type { Refreshed } from '../api/generated/Refreshed';
 import type { Settings } from '../api/generated/Settings';
+import type { SaveScope } from '../api/generated/SaveScope';
 import type { TeamInfo } from '../api/generated/TeamInfo';
 import type { SettingsForm } from '../api/generated/SettingsForm';
 import type { Snapshot } from '../api/generated/Snapshot';
@@ -327,6 +328,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       has_token: true,
       profile: view.stored?.profile ?? null,
       profile_source: view.source,
+      ...(view.role && { profile_role: view.role }),
       profiles: view.summaries,
       data,
       fetched_at: fetchedAt,
@@ -532,14 +534,14 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       return bridgeCall<Detection>(() => bridge.detect_profile(s, getToken), 'detection');
     },
 
-    async saveProfile(profile: Profile, overlay?: ProjectOverlay | null, projectId?: string | null) {
+    async saveProfile(profile: Profile, scope: SaveScope, overlay?: ProjectOverlay | null, projectId?: string | null) {
       if (projectId && projectId !== host.projectId) throw appError('invalid_input', 'This project is not tracked.');
       try {
         bridge.validate_profile(JSON.stringify(profile));
       } catch (e) {
         throw bridgeError(e);
       }
-      await profiles.save(profile, overlay ?? null);
+      await profiles.save(profile, scope, overlay ?? null);
       unshownFill = null;
       loadError = null;
       await fillProfile();

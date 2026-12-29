@@ -10,6 +10,7 @@ import type { ProjectOverlay } from './generated/ProjectOverlay';
 import type { TeamInfo } from './generated/TeamInfo';
 import type { ReadMark } from './generated/ReadMark';
 import type { Refreshed } from './generated/Refreshed';
+import type { SaveScope } from './generated/SaveScope';
 import type { SettingsForm } from './generated/SettingsForm';
 
 // Tauri rejects with a serialised AppError; any other rejection is wrapped as unexpected.
@@ -34,8 +35,8 @@ export const tauriClient: Client = {
   checkSettings: (form: SettingsForm) => call<null>('save_settings', { form, checkOnly: true }),
   learnProject: () => call<AppSnapshot>('learn_project'),
   detectProfile: () => call<Detection>('detect_profile'),
-  saveProfile: (profile: Profile, overlay?: ProjectOverlay | null, projectId?: string | null) =>
-    call<AppSnapshot>('save_profile', { profile, overlay: overlay ?? null, projectId: projectId ?? null }),
+  saveProfile: (profile: Profile, scope: SaveScope, overlay?: ProjectOverlay | null, projectId?: string | null) =>
+    call<AppSnapshot>('save_profile', { profile, scope, overlay: overlay ?? null, projectId: projectId ?? null }),
   deleteProfile: (id: string) => call<AppSnapshot>('delete_profile', { id }),
   listPresets: () => call<Profile[]>('list_presets'),
   listProjects: () => call<ProjectInfo[]>('list_projects'),

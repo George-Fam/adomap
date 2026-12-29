@@ -41,7 +41,7 @@ describe('extension snapshot cache', () => {
     const sdk = fakeSdk();
     const cache = memoryCacheStorage();
     const first = load(sdk, cache, T0);
-    await first.client.saveProfile(profile('Mine'));
+    await first.client.saveProfile(profile('Mine'), 'process');
     await first.client.refresh();
     expect(cache.entries.size).toBe(1);
 
@@ -63,7 +63,7 @@ describe('extension snapshot cache', () => {
     const sdk = fakeSdk();
     const cache = memoryCacheStorage();
     const first = load(sdk, cache, T0);
-    await first.client.saveProfile(profile('Mine'));
+    await first.client.saveProfile(profile('Mine'), 'process');
     await first.client.refresh();
 
     const second = load(sdk, cache, T0 + (CACHE_FRESH_SECS - 1) * 1000);
@@ -75,11 +75,11 @@ describe('extension snapshot cache', () => {
     const sdk = fakeSdk();
     const cache = memoryCacheStorage();
     const first = load(sdk, cache, T0);
-    const saved = await first.client.saveProfile(profile('Mine'));
+    const saved = await first.client.saveProfile(profile('Mine'), 'process');
     await first.client.refresh();
     expect(cache.entries.size).toBe(1);
 
-    await first.client.saveProfile({ ...saved.profile!, name: 'Mine, renamed' });
+    await first.client.saveProfile({ ...saved.profile!, name: 'Mine, renamed' }, 'process');
     expect(cache.entries.size).toBe(0);
     await first.client.refresh();
     expect(cache.entries.size).toBe(1);
@@ -94,7 +94,7 @@ describe('extension snapshot cache', () => {
     const sdk = fakeSdk();
     const cache = memoryCacheStorage();
     const first = load(sdk, cache, T0);
-    await first.client.saveProfile(profile('Mine'));
+    await first.client.saveProfile(profile('Mine'), 'process');
     await first.client.refresh();
     expect((await load(sdk, cache, T0, OTHER_USER).client.getState()).data).toBeNull();
     expect((await load(sdk, cache, T0).client.getState()).data).toEqual(SNAPSHOT);
@@ -105,7 +105,7 @@ describe('extension snapshot cache', () => {
     const sdk = fakeSdk();
     const cache = memoryCacheStorage();
     const old = load(sdk, cache, T0, '');
-    await old.client.saveProfile(profile('Mine'));
+    await old.client.saveProfile(profile('Mine'), 'process');
     await old.client.refresh();
     const [key] = [...cache.entries.keys()];
     expect(key).toMatch(/^\["https:/);
@@ -137,7 +137,7 @@ describe('extension snapshot cache', () => {
     const sdk = fakeSdk();
     const cache = memoryCacheStorage();
     const first = load(sdk, cache, T0);
-    await first.client.saveProfile(profile('Mine'));
+    await first.client.saveProfile(profile('Mine'), 'process');
     await first.client.refresh();
     expect(first.seen.tokens.length).toBeGreaterThan(0);
     const stored = [...cache.entries.values()];
@@ -152,7 +152,7 @@ describe('extension snapshot cache', () => {
     const sdk = fakeSdk();
     const cache = memoryCacheStorage();
     const first = load(sdk, cache, T0);
-    await first.client.saveProfile(profile('Mine'));
+    await first.client.saveProfile(profile('Mine'), 'process');
     await first.client.refresh();
     const [entry] = [...cache.entries.values()];
     cache.entries.set(entry!.key, { ...entry!, snapshot: { nope: 1 } as never });
@@ -216,7 +216,7 @@ describe('extension past history cache', () => {
       iteration: 'Atlas\\Sprint 8',
     };
     const a = historyLoad(sdk, cache);
-    await a.client.saveProfile(profile('Mine'));
+    await a.client.saveProfile(profile('Mine'), 'process');
     await a.client.history(request);
     expect(a.asked).toEqual([request.instants]);
     expect(cache.history.size).toBe(1);
@@ -238,7 +238,7 @@ describe('extension past history cache', () => {
 
     const c = historyLoad(sdk, cache);
     await c.client.getState();
-    await c.client.saveProfile({ ...profile('Mine'), blocked_states: ['Stuck'] });
+    await c.client.saveProfile({ ...profile('Mine'), blocked_states: ['Stuck'] }, 'process');
     await c.client.history(request);
     expect(c.asked[0]).toEqual(request.instants);
   });

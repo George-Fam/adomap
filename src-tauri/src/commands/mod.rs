@@ -10,6 +10,7 @@ use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::history::{HistoryRequest, HistoryResult};
 use crate::domain::mark::ReadMark;
 use crate::domain::profile::{Detection, Profile};
+use crate::domain::profile_rules::SaveScope;
 use crate::domain::settings::ProjectOverlay;
 use crate::{pdf_file, text_file, App, Keyring, TraceFile};
 
@@ -90,11 +91,12 @@ pub async fn detect_profile(app: State<'_, App>) -> Result<Detection, AppError> 
 #[tauri::command(async)]
 pub fn save_profile(
     profile: Profile,
+    scope: SaveScope,
     overlay: Option<ProjectOverlay>,
     project_id: Option<String>,
     app: State<'_, App>,
 ) -> Result<AppSnapshot, AppError> {
-    app.save_profile(profile, overlay, project_id)
+    app.save_profile(profile, scope, overlay, project_id)
 }
 
 #[tauri::command(async)]

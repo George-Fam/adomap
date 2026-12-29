@@ -9,6 +9,7 @@ use adomap_core::domain::error::AppError;
 use adomap_core::domain::history::{HistoryRequest, HistoryResult};
 use adomap_core::domain::mark::ReadMark;
 use adomap_core::domain::profile::{Detection, Profile};
+use adomap_core::domain::profile_rules::SaveScope;
 use ts_rs::{Config, TS};
 
 fn generate_into(dir: &Path) {
@@ -22,6 +23,7 @@ fn generate_into(dir: &Path) {
     TeamInfo::export_all(&cfg).unwrap();
     AppError::export_all(&cfg).unwrap();
     Profile::export_all(&cfg).unwrap();
+    SaveScope::export_all(&cfg).unwrap();
     Detection::export_all(&cfg).unwrap();
     HistoryRequest::export_all(&cfg).unwrap();
     HistoryResult::export_all(&cfg).unwrap();

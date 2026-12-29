@@ -21,12 +21,14 @@ import type { Detection } from '../../api/generated/Detection';
 import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { Profile } from '../../api/generated/Profile';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
+import type { SaveScope } from '../../api/generated/SaveScope';
 import type { Settings } from '../../api/generated/Settings';
 import {
   activeProject,
   EMPTY_OVERLAY,
   profileNotice,
   projectsUsing,
+  scopeWithoutAsking,
   withCollectionDefault,
   withProcessDefault,
 } from '../../domain/settings';
@@ -95,6 +97,8 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
     if (askShared || lost) mainBtn.current?.focus();
   }, [askShared]);
   const [fresh, setFresh] = useState(false);
+  // Presets and imports do not come from this process, so they are saved for this project only.
+  const [oneProject, setOneProject] = useState(false);
   // A detected, preset or imported draft under another name than the profile in use. Not compared
   // while typing: a banner appearing above the name field would move it.
   const [renamed, setRenamed] = useState(false);
@@ -142,6 +146,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
       setNotes([]);
       setAskShared(false);
       setFresh(false);
+      setOneProject(false);
       setRenamed(false);
     }
     return ok;
@@ -162,6 +167,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
     resetNotes();
     apply('profile' in d ? edit.addServerStates(p, d.profile) : p);
     setFresh(true);
+    setOneProject(true);
     noteName(p.name);
   }
 
@@ -189,7 +195,10 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
       }
       take(d, applyReview(found, new Set()));
       setMessage({ kind: 'info', text: NO_CHANGES });
-    } else take(d, d.profile);
+    } else {
+      setOneProject(false);
+      take(d, d.profile);
+    }
   }
 
   function restore(p: Profile): void {
@@ -265,7 +274,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
   const jump = (t: Target): boolean =>
     !!body.current && jumpToTarget(body.current, t, (section) => flushSync(() => openItem(sectionItem(section), true)));
 
-  function saveDraft(fork: boolean): void {
+  function saveDraft(scope: SaveScope): void {
     if (!draft || store.get().busy) return;
     // Fill the missing area path field and pause so the user sees the notice before saving.
     if (edit.needsAreaPathField(draft, overlay.area_path)) {
@@ -276,18 +285,9 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
     const s = store.get().snapshot;
     const current = s?.profile ?? null;
     const project = activeProject(s?.settings);
-    let next: Profile;
-    if (fork) {
-      const name = current && project && draft.name === current.name ? `${draft.name} (${project.name})` : draft.name;
-      const template = project?.process_template_id || draft.process_template_id;
-      next = { ...draft, id: '', name, process_template_id: template };
-    } else {
-      // The replaced profile keeps its own process: a draft (detected, preset or imported from
-      // a file) names one only for a profile that has none yet.
-      const template = current?.process_template_id || draft.process_template_id;
-      next = { ...draft, id: current?.id ?? '', process_template_id: template };
-    }
-    void store.saveProfile(next, overlay).then((ok) => {
+    const copies = scope === 'project' && current && s?.profile_role !== 'own';
+    const name = copies && project && draft.name === current.name ? `${draft.name} (${project.name})` : draft.name;
+    void store.saveProfile({ ...draft, name }, scope, overlay).then((ok) => {
       if (!ok || !alive.current) return;
       close();
       opts.onSaved?.();
@@ -296,10 +296,9 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
 
   function save(): void {
     if (!draft) return;
-    // A fresh draft for a project on the collection default is saved as a new pinned profile, never overwriting the default.
-    if (fresh && store.get().snapshot?.profile_source === 'collection_default') saveDraft(true);
-    else if (users() > 1) setAskShared(true);
-    else saveDraft(false);
+    const scope = scopeWithoutAsking(store.get().snapshot, oneProject);
+    if (scope) saveDraft(scope);
+    else setAskShared(true);
   }
 
   const note = (kind: 'error' | 'info', text: string): void => setMessage({ kind, text });
@@ -455,6 +454,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
               onImport={(parsed) => {
                 apply(parsed.profile);
                 setFresh(true);
+                setOneProject(true);
                 noteName(parsed.profile.name);
                 if (parsed.wiqlFilter !== null) setOverlay({ ...overlay, wiql_filter: parsed.wiqlFilter });
                 resetNotes();
@@ -476,10 +476,15 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
         {draft && askShared && n > 1 ? (
           <>
             <Button onClick={() => setAskShared(false)}>Back</Button>
-            <Button disabled={busy} onClick={() => saveDraft(true)}>
+            <Button disabled={busy} onClick={() => saveDraft('project')}>
               Save a copy for this project
             </Button>
-            <Button appearance="primary" ref={mainBtn} disabled={busy} onClick={() => saveDraft(false)}>
+            <Button
+              appearance="primary"
+              ref={mainBtn}
+              disabled={busy}
+              onClick={() => saveDraft(snap?.profile_role === 'shared' ? 'shared' : 'process')}
+            >
               {`Update for all ${n} projects`}
             </Button>
           </>

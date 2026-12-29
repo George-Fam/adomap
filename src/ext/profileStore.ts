@@ -4,10 +4,21 @@ import { parseUnit, type BurndownUnit } from '../domain/pace/unit';
 import { appError, isAppError } from '../api/client';
 import type { AppError } from '../api/generated/AppError';
 import type { Profile } from '../api/generated/Profile';
+import type { ProfileRole } from '../api/generated/ProfileRole';
 import type { ProfileSource } from '../api/generated/ProfileSource';
 import type { ProfileSummary } from '../api/generated/ProfileSummary';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
-import { adoptProfiles, checkDelete, fillDefaults, isInUse, prepareSave, resolveProfile } from '../domain/profileRules';
+import type { SaveScope } from '../api/generated/SaveScope';
+import {
+  adoptProfiles,
+  checkDelete,
+  isInUse,
+  planSave,
+  processProfile,
+  profileRole,
+  resolveProfile,
+  withProcessProfile,
+} from '../domain/profileRules';
 import { str, strings, tidyDeclined } from '../domain/profileUpgrade';
 import { EMPTY_OVERLAY } from '../domain/settings';
 import type { StoredProfileRead } from './bridge';
@@ -28,7 +39,6 @@ export const DATA_TIMEOUT_MS = 15_000;
 const MERGE_ATTEMPTS = 3;
 // Keep in sync with savedLine in the profile view.
 const MAX_SAVED_BY = 100;
-const NO_DEFAULTS: CollectionDefaults = { default_profile_id: null, process_defaults: {} };
 
 export interface ProfileMeta {
   saved_by: string;
@@ -58,6 +68,7 @@ interface ProjectState {
 export interface ProfileView {
   stored: StoredProfile | null;
   source: ProfileSource | null;
+  role: ProfileRole | null;
   project: ProjectState;
   defaults: CollectionDefaults;
   summaries: ProfileSummary[];
@@ -214,16 +225,11 @@ function canonical(v: unknown): string {
 
 const sameProfile = (a: Profile, b: Profile): boolean => canonical({ ...a, id: '' }) === canonical({ ...b, id: '' });
 
-function conflictError(meta: ProfileMeta | null): AppError {
+function conflictError(meta: ProfileMeta | null, did: string, again: string): AppError {
   const name = meta ? redact(meta.saved_by) : '';
   const shown = name.length > MAX_SAVED_BY ? `${name.slice(0, MAX_SAVED_BY)}…` : name;
-  const who = meta
-    ? `${shown} saved the shared profile on ${exactText(new Date(meta.saved_at * 1000))}`
-    : 'Someone else saved the shared profile';
-  return storageError(
-    `${who} after you opened it, so your changes were not saved. ` +
-      'Save again to overwrite their version, or reload the hub to load their version.',
-  );
+  const who = meta ? `${shown} ${did} on ${exactText(new Date(meta.saved_at * 1000))}` : `Someone else ${did}`;
+  return storageError(`${who} after you opened it, so your changes were not saved. ${again}`);
 }
 
 interface Entry<T> {
@@ -332,9 +338,6 @@ export function createProfileStore(
     (id: string): boolean =>
       reread || exists(id);
 
-  const fill = (d: CollectionDefaults, profileId: string, template: string, reread: boolean) =>
-    fillDefaults(d, profileId, template, saved(reread));
-
   function settingsDoc(d: CollectionDefaults, by: ProfileMeta): ExtDocument {
     return { id: SETTINGS_DOC_ID, format: 1, ...d, ...by };
   }
@@ -343,19 +346,17 @@ export function createProfileStore(
     return { format: 1, ...p, ...by, ...extra, id: p.id };
   }
 
+  // Only while its profile is still the collection default: otherwise other projects of the process would move to it.
   function withAdopted(d: CollectionDefaults, reread = false): CollectionDefaults {
     const a = adoptedDefault;
     const cur = a ? d.process_defaults[a.template] : undefined;
-    if (!a || (cur && saved(reread)(cur))) return d;
+    if (!a || d.default_profile_id !== a.id || (cur && saved(reread)(cur))) return d;
     return { ...d, process_defaults: { ...d.process_defaults, [a.template]: a.id } };
   }
 
   const effective = (): CollectionDefaults => withAdopted(defaults.value);
 
-  async function writeDefaults(
-    build: (d: CollectionDefaults, reread: boolean) => CollectionDefaults | null,
-    by: ProfileMeta,
-  ) {
+  async function writeDefaults(build: (d: CollectionDefaults) => CollectionDefaults | null, by: ProfileMeta) {
     defaults = await merge(
       'The collection profile settings',
       SETTINGS_COLLECTION,
@@ -365,7 +366,7 @@ export function createProfileStore(
       (cur, reread) => {
         const base = cur ?? defaultsOf(null);
         const adopted = withAdopted(base, reread);
-        const next = build(adopted, reread) ?? (adopted === base ? null : adopted);
+        const next = build(adopted) ?? (adopted === base ? null : adopted);
         return next ? settingsDoc(next, by) : null;
       },
     );
@@ -410,7 +411,7 @@ export function createProfileStore(
     return stored ? { value: { profile: { ...stored.profile, id }, meta: metaOf(d) }, etag: d.__etag } : null;
   }
 
-  async function createProfile(profile: Profile, meta: ProfileMeta, fresh: boolean): Promise<Profile> {
+  async function createProfile(profile: Profile, meta: ProfileMeta): Promise<Profile> {
     let p = profile;
     const taken = new Set(profiles.keys());
     for (let attempt = 1; ; attempt++) {
@@ -424,7 +425,7 @@ export function createProfileStore(
         profiles.set(p.id, { value: { profile: p, meta }, etag: saved?.__etag });
         return p;
       } catch (e) {
-        if (!fresh || attempt >= MERGE_ATTEMPTS || !isConflict(e)) throw e;
+        if (attempt >= MERGE_ATTEMPTS || !isConflict(e)) throw e;
         taken.add(p.id);
         p = { ...p, id: newProfileId(p.name, taken) };
       }
@@ -560,15 +561,20 @@ export function createProfileStore(
     await restoreIfUsed(id, entry.value);
   }
 
-  async function restoreIfUsed(id: string, value: { profile: Profile; meta: ProfileMeta | null }): Promise<void> {
+  async function usedNow(id: string, except?: string): Promise<boolean> {
     const what = 'The shared profiles';
+    const [settings, projectDocs] = await Promise.all([
+      read(what, SETTINGS_COLLECTION, SETTINGS_DOC_ID),
+      list(what, PROJECTS_COLLECTION),
+    ]);
+    const users = allProjects(projectsOf(projectDocs)).filter((p) => p.id !== except);
+    return isInUse(defaultsOf(settings), users, id, (x) => x !== id && exists(x));
+  }
+
+  async function restoreIfUsed(id: string, value: { profile: Profile; meta: ProfileMeta | null }): Promise<void> {
     let used: boolean;
     try {
-      const [settings, projectDocs] = await Promise.all([
-        read(what, SETTINGS_COLLECTION, SETTINGS_DOC_ID),
-        list(what, PROJECTS_COLLECTION),
-      ]);
-      used = isInUse(defaultsOf(settings), allProjects(projectsOf(projectDocs)), id, (x) => x !== id && exists(x));
+      used = await usedNow(id);
     } catch {
       // Best effort: the delete was checked just before.
       return;
@@ -592,36 +598,54 @@ export function createProfileStore(
       const profile = profiles.get(p.id)?.value.profile ?? profileEntry(doc, p.id)?.value.profile ?? p;
       profiles.set(p.id, { value: { profile, meta }, etag: doc.__etag });
     }
-    return conflictError(meta);
+    return conflictError(
+      meta,
+      'saved the shared profile',
+      'Save again to overwrite their version, or reload the hub to load their version.',
+    );
   }
 
-  async function save(profile: Profile, overlay: ProjectOverlay | null): Promise<void> {
+  // Someone else saved a profile for this process or project in the meantime. Theirs stays; saving again replaces it.
+  // The new profile of this page stays in the list: deleting it could hit someone who uses it by now.
+  async function overtaken(what: 'process' | 'project'): Promise<AppError> {
+    await load().catch(() => undefined);
+    const theirs = what === 'process' ? processProfile(effective(), hostState()) : hostState().profile_id;
+    return conflictError(
+      profiles.get(theirs ?? '')?.value.meta ?? null,
+      `changed the profile of this ${what}`,
+      'Save again to use your version, or reload the hub to load theirs.',
+    );
+  }
+
+  async function save(profile: Profile, scope: SaveScope, overlay: ProjectOverlay | null): Promise<void> {
     if (!loaded) await load();
     const meta = stamp();
     const legacyOverlay = fallback?.overlay;
-    const isNew = profile.id === '';
-    if (!isNew && !isValidProfileId(profile.id)) throw appError('invalid_input', 'The profile ID is not valid.');
-    // While the legacy profile is used, the project resolves to no shared profile.
-    const decided = fallback
-      ? prepareSave(NO_DEFAULTS, { ...hostState(), profile_id: null }, profile, exists)
-      : prepareSave(effective(), hostState(), profile, exists);
-    let p = isNew
-      ? {
-          ...profile,
-          id: newProfileId(profile.name, profiles.keys()),
-          process_template_id: decided.processTemplateId,
-        }
-      : profile;
-    const known = profiles.get(p.id);
-    const stored = known?.value.profile.process_template_id;
-    if (!p.process_template_id && stored) p = { ...p, process_template_id: stored };
-    p = { ...p, declined_fields: tidyDeclined(p.declined_fields, p.fields) };
+    const project = hostState();
+    const seen = effective();
+    let plan = planSave(seen, allProjects(), project, scope, exists);
+    // Another project or a default can name this project's own profile since the page loaded.
+    if (scope === 'project' && plan.target !== null && (await usedNow(plan.target, host.id)))
+      plan = { target: null, point: false, pin: true };
+    const known = plan.target === null ? undefined : profiles.get(plan.target);
+    let p: Profile = {
+      ...profile,
+      id: plan.target ?? newProfileId(profile.name, profiles.keys()),
+      // A draft (detected, preset or imported) can name another process, or none.
+      process_template_id:
+        known?.value.profile.process_template_id || project.process_template_id || profile.process_template_id,
+      declined_fields: tidyDeclined(profile.declined_fields, profile.fields),
+    };
     // As the other pages read it back (`readProfile`): the same JSON, so the same cache keys.
     p = { ...(readProfile(p)?.profile ?? p), id: p.id };
-    const twin = fallback && isNew ? [...profiles.values()].find((e) => sameProfile(e.value.profile, p)) : undefined;
+    const free = (id: string) => id === processProfile(seen, project) || !isInUse(seen, allProjects(), id, exists);
+    const twin =
+      fallback && !known
+        ? [...profiles.values()].find((e) => sameProfile(e.value.profile, p) && free(e.value.profile.id))
+        : undefined;
     try {
       if (twin) p = twin.value.profile;
-      else if (!known) p = await createProfile(p, meta, isNew);
+      else if (!known) p = await createProfile(p, meta);
       else {
         const doc = { id: p.id, format: 2, profile: p, ...meta };
         let saved: ExtDocument;
@@ -644,19 +668,25 @@ export function createProfileStore(
     }
     fallback = null;
     const id = p.id;
-    const pin = decided.pin;
-    await writeDefaults((d, reread) => fill(d, id, p.process_template_id.trim().toLowerCase(), reread), meta);
-    if (pin || overlay || !projects.get(host.id)?.etag) {
+    const pointer = processProfile(seen, project);
+    await writeDefaults(
+      (d) => (plan.point && processProfile(d, project) === pointer ? withProcessProfile(d, project, id) : null),
+      meta,
+    );
+    if (scope === 'process' && processProfile(defaults.value, project) !== id) throw await overtaken('process');
+    if (plan.pin || overlay || !projects.get(host.id)?.etag) {
       await writeProject((cur) => {
         const base = cur ?? { ...hostState(), overlay: legacyOverlay ?? hostState().overlay };
+        if (plan.pin && base.profile_id !== project.profile_id) return null;
         return {
           ...base,
           name: host.name,
           process_template_id: hostProcess || base.process_template_id,
-          profile_id: pin ? id : base.profile_id,
+          profile_id: plan.pin ? id : base.profile_id,
           overlay: overlay ?? base.overlay,
         };
       }, meta);
+      if (plan.pin && hostState().profile_id !== id) throw await overtaken('project');
     }
   }
 
@@ -719,6 +749,7 @@ export function createProfileStore(
     return {
       stored,
       source: fallback ? 'pinned' : (resolved?.source ?? null),
+      role: fallback ? 'own' : profileRole(shown, all, project, exists),
       project,
       defaults: shown,
       summaries,

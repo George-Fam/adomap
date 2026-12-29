@@ -142,7 +142,7 @@ describe('widget data', () => {
       readOnly: true,
     });
     await client.getState();
-    await expect(client.saveProfile(profile('New'))).rejects.toMatchObject({ code: 'storage' });
+    await expect(client.saveProfile(profile('New'), 'process')).rejects.toMatchObject({ code: 'storage' });
     expect(f.data.docs.size).toBe(0);
   });
 });

@@ -2,58 +2,134 @@
 //! others may have changed), so a default naming it is not overwritten.
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
 use super::error::{AppError, ErrorCode};
 use super::profile::{FieldMap, Profile};
-use super::settings::{resolve_profile, ProjectEntry, Settings};
+use super::settings::{resolve_profile, ProfileSource, ProjectEntry, Settings};
 
 pub const IN_USE: &str = "This profile is in use or is a default profile: it cannot be deleted.";
+pub const NOT_SHARED: &str =
+    "No other project shares this profile. Save it for this project or for the process.";
 
-/// Pins a new profile or one saved for a project with no resolved profile; an edited profile
-/// the project already follows stays unpinned.
-pub fn prepare_save(
-    settings: &Settings,
-    project: &ProjectEntry,
-    profile: &mut Profile,
-    exists: impl Fn(&str) -> bool,
-) -> bool {
-    let is_new = profile.id.is_empty();
-    if is_new && profile.process_template_id.is_empty() {
-        profile.process_template_id = project.process_template_id.clone();
-    }
-    is_new || resolve_profile(settings, project, exists).is_none()
+/// What the person saves a profile for. `Shared` is a group of projects that share one on purpose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveScope {
+    Project,
+    Process,
+    Shared,
 }
 
-pub fn fill_defaults(
-    settings: &mut Settings,
-    profile_id: &str,
-    template: &str,
+/// What the profile in use is to a project. `Fallback`: the collection default, because the
+/// project's process has no profile yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileRole {
+    Own,
+    Process,
+    Shared,
+    Fallback,
+}
+
+/// While a project's process is not known, the collection default stands in for its profile.
+pub fn process_profile<'a>(settings: &'a Settings, project: &ProjectEntry) -> Option<&'a String> {
+    match project.process_template_id.as_str() {
+        "" => settings.default_profile_id.as_ref(),
+        template => settings.process_defaults.get(template),
+    }
+}
+
+fn is_default(settings: &Settings, id: &str) -> bool {
+    settings.default_profile_id.as_deref() == Some(id)
+        || settings.process_defaults.values().any(|d| d == id)
+}
+
+pub fn profile_role(
+    settings: &Settings,
+    project: &ProjectEntry,
     exists: impl Fn(&str) -> bool,
-) -> bool {
-    let mut changed = false;
-    // Process template ids are compared trimmed and in lower case, as projects store them.
-    let template = template.trim().to_lowercase();
-    if !template.is_empty()
-        && !settings
-            .process_defaults
-            .get(&template)
-            .is_some_and(|id| exists(id))
-    {
-        settings
-            .process_defaults
-            .insert(template, profile_id.to_string());
-        changed = true;
+) -> Option<ProfileRole> {
+    let used = resolve_profile(settings, project, exists)?;
+    let id = &used.profile_id;
+    let pinned_by_others = || {
+        let mut others = settings.projects.iter().filter(|p| p.id != project.id);
+        others.any(|p| p.profile_id.as_ref() == Some(id))
+    };
+    Some(if process_profile(settings, project) == Some(id) {
+        ProfileRole::Process
+    } else if used.source == ProfileSource::CollectionDefault {
+        ProfileRole::Fallback
+    } else if is_default(settings, id) || pinned_by_others() {
+        ProfileRole::Shared
+    } else {
+        ProfileRole::Own
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SavePlan {
+    /// The profile to replace. `None`: save under a new id.
+    pub target: Option<String>,
+    /// The saved profile becomes the one of the project's process.
+    pub point: bool,
+    pub pin: bool,
+}
+
+/// Only a save for the process sets a default, so a save for one project moves no other project.
+pub fn plan_save(
+    settings: &Settings,
+    project: &ProjectEntry,
+    scope: SaveScope,
+    exists: impl Fn(&str) -> bool,
+) -> Result<SavePlan, AppError> {
+    let role = profile_role(settings, project, &exists);
+    let used = resolve_profile(settings, project, &exists).map(|r| r.profile_id);
+    let process = process_profile(settings, project).filter(|id| exists(id));
+    let in_place = |id: Option<String>| SavePlan {
+        target: id,
+        ..SavePlan::default()
+    };
+    Ok(match scope {
+        SaveScope::Project if role == Some(ProfileRole::Own) => in_place(used),
+        SaveScope::Project => SavePlan {
+            pin: true,
+            ..SavePlan::default()
+        },
+        SaveScope::Process if process.is_some() => in_place(process.cloned()),
+        SaveScope::Process => SavePlan {
+            target: None,
+            point: true,
+            // `adopt_profiles` gives a pinned profile its process once that is known.
+            pin: project.process_template_id.is_empty(),
+        },
+        SaveScope::Shared if role == Some(ProfileRole::Shared) => in_place(used),
+        SaveScope::Shared => return Err(AppError::new(ErrorCode::InvalidInput, NOT_SHARED)),
+    })
+}
+
+pub fn apply_save(settings: &mut Settings, project: &ProjectEntry, plan: &SavePlan, id: &str) {
+    if plan.point {
+        match project.process_template_id.as_str() {
+            "" => settings.default_profile_id = Some(id.to_string()),
+            template => {
+                let defaults = &mut settings.process_defaults;
+                defaults.insert(template.to_string(), id.to_string());
+            }
+        }
     }
-    if !settings.default_profile_id.as_deref().is_some_and(&exists) {
-        settings.default_profile_id = Some(profile_id.to_string());
-        changed = true;
+    if plan.pin {
+        for p in settings.projects.iter_mut().filter(|p| p.id == project.id) {
+            p.profile_id = Some(id.to_string());
+        }
     }
-    changed
 }
 
 /// Adopts a profile's process template once known; only migrated 0.3 projects without a pin
 /// adopt the collection default, because other projects may use a different process.
-/// An adopted profile does not become the process default while another profile is the collection
-/// default: the unpinned projects of that process use that one and would lose it.
+/// Only the collection default also becomes the process default: another pinned profile belongs to
+/// its project, and the unpinned projects of that process would move to it.
 pub fn adopt_profiles(
     settings: &mut Settings,
     profiles: &[Profile],
@@ -89,11 +165,8 @@ pub fn adopt_profiles(
         profile.process_template_id = template.clone();
         adopted.push(profile);
     }
-    let other_default = |id: &str| {
-        let default = settings.default_profile_id.as_deref();
-        default.is_some_and(|d| d != id && exists(d))
-    };
-    for profile in adopted.iter().filter(|p| !other_default(&p.id)) {
+    let default = settings.default_profile_id.clone();
+    for profile in adopted.iter().filter(|p| Some(&p.id) == default.as_ref()) {
         let template = &profile.process_template_id;
         if !settings
             .process_defaults
@@ -119,9 +192,7 @@ pub fn check_delete(
         p.profile_id.as_deref() == Some(id)
             || resolve_profile(settings, p, &exists).is_some_and(|r| r.profile_id == id)
     });
-    let is_default = settings.default_profile_id.as_deref() == Some(id)
-        || settings.process_defaults.values().any(|d| d == id);
-    if in_use || is_default {
+    if in_use || is_default(settings, id) {
         return Err(AppError::new(ErrorCode::InvalidInput, IN_USE));
     }
     Ok(())
@@ -242,9 +313,8 @@ mod tests {
         saved: Vec<String>,
         #[serde(default)]
         any: bool,
-        profile: Option<RuleProfile>,
+        scope: Option<SaveScope>,
         profile_id: Option<String>,
-        template: Option<String>,
         #[serde(default)]
         profiles: Vec<RuleProfile>,
         #[serde(default)]
@@ -294,21 +364,23 @@ mod tests {
                     None => Value::Null,
                 })
                 .collect(),
-            "prepare_save" => {
-                let mut p = profile(case.profile.as_ref().unwrap());
-                let pin = prepare_save(&s, &s.projects[0], &mut p, exists);
-                json!({ "pin": pin, "process_template_id": p.process_template_id })
-            }
-            "fill_defaults" => {
-                let id = case.profile_id.as_deref().unwrap();
-                if fill_defaults(&mut s, id, case.template.as_deref().unwrap(), exists) {
-                    json!({
-                        "default_profile_id": s.default_profile_id,
-                        "process_defaults": s.process_defaults,
-                    })
-                } else {
-                    Value::Null
-                }
+            "save" => {
+                let (project, scope) = (s.projects[0].clone(), case.scope.unwrap());
+                let role = profile_role(&s, &project, exists);
+                let used = |s: &Settings| -> Vec<Option<String>> {
+                    let id = |p| resolve_profile(s, p, |x| x == "new" || exists(x));
+                    let ids = s.projects.iter().map(|p| id(p).map(|r| r.profile_id));
+                    ids.collect()
+                };
+                let before = used(&s);
+                let plan = match plan_save(&s, &project, scope, exists) {
+                    Ok(plan) => plan,
+                    Err(e) => return json!({ "role": role, "refused": e.message }),
+                };
+                let id = plan.target.clone().unwrap_or("new".into());
+                apply_save(&mut s, &project, &plan, &id);
+                let after = used(&s);
+                json!({ "role": role, "saved": id, "pin": plan.pin, "before": before, "after": after })
             }
             "adopt" => {
                 let profiles: Vec<Profile> = case.profiles.iter().map(profile).collect();

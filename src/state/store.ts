@@ -10,6 +10,7 @@ import type { Profile } from '../api/generated/Profile';
 import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
 import type { Settings } from '../api/generated/Settings';
+import type { SaveScope } from '../api/generated/SaveScope';
 import type { SettingsForm } from '../api/generated/SettingsForm';
 import type { TeamInfo } from '../api/generated/TeamInfo';
 import { activeProject, needsLearning, withLearntProject } from '../domain/settings';
@@ -258,8 +259,8 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       const signIn = client.entraSignIn?.bind(client);
       return signIn ? signInAction(signIn) : Promise.resolve(false);
     },
-    saveProfile: (profile: Profile, overlay?: ProjectOverlay | null) =>
-      snapshotAction(() => client.saveProfile(profile, overlay)),
+    saveProfile: (profile: Profile, scope: SaveScope, overlay?: ProjectOverlay | null) =>
+      snapshotAction(() => client.saveProfile(profile, scope, overlay)),
     detectQuiet: (): Promise<Detection | AppError> => quiet(() => client.detectProfile()),
     async detectProfile(): Promise<Detection | undefined> {
       const learn = mayLearn();

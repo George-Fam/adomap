@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::profile::Profile;
+use super::profile_rules::ProfileRole;
 use super::settings::{ProfileSource, Settings};
 use super::work_item::Snapshot;
 
@@ -13,6 +14,10 @@ pub struct AppSnapshot {
     pub has_token: bool,
     pub profile: Option<Profile>,
     pub profile_source: Option<ProfileSource>,
+    /// What `profile` is to the active project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub profile_role: Option<ProfileRole>,
     pub profiles: Vec<ProfileSummary>,
     pub data: Option<Snapshot>,
     #[ts(type = "number | null")]
