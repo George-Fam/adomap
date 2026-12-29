@@ -259,8 +259,12 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       const signIn = client.entraSignIn?.bind(client);
       return signIn ? signInAction(signIn) : Promise.resolve(false);
     },
-    saveProfile: (profile: Profile, scope: SaveScope, overlay?: ProjectOverlay | null) =>
-      snapshotAction(() => client.saveProfile(profile, scope, overlay)),
+    // Reload when it is refused, because somebody else can have saved another version.
+    async saveProfile(profile: Profile, scope: SaveScope, overlay?: ProjectOverlay | null): Promise<boolean> {
+      const ok = await snapshotAction(() => client.saveProfile(profile, scope, overlay));
+      if (!ok) await reload();
+      return ok;
+    },
     detectQuiet: (): Promise<Detection | AppError> => quiet(() => client.detectProfile()),
     async detectProfile(): Promise<Detection | undefined> {
       const learn = mayLearn();

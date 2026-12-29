@@ -11,7 +11,7 @@ import {
   Option,
   Text,
 } from '@fluentui/react-components';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState } from 'react';
 import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { Profile } from '../../api/generated/Profile';
 import {
@@ -31,13 +31,12 @@ const MAX_ROW_SUGGESTIONS = 4;
 
 export interface GuideProps {
   presets: Profile[] | null;
-  keepDefault: ReactNode;
   onDetect(): void;
   onLoadPresets(): void;
   onUsePreset(p: Profile | undefined): void;
 }
 
-export function Guide({ presets, keepDefault, onDetect, onLoadPresets, onUsePreset }: GuideProps) {
+export function Guide({ presets, onDetect, onLoadPresets, onUsePreset }: GuideProps) {
   const [pick, setPick] = useState('0');
   return (
     <div className="settings-form">
@@ -49,7 +48,6 @@ export function Guide({ presets, keepDefault, onDetect, onLoadPresets, onUsePres
           Detect process
         </Button>
         <Button onClick={onLoadPresets}>Load preset</Button>
-        {keepDefault}
       </div>
       {presets && presets.length === 0 && <Text className="settings-hint">No presets available.</Text>}
       {presets && presets.length > 0 && (

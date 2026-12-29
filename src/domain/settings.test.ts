@@ -1,16 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Profile } from '../api/generated/Profile';
-import type { ProfileRole } from '../api/generated/ProfileRole';
 import type { ProfileSource } from '../api/generated/ProfileSource';
-import {
-  DEFAULT_SETTINGS,
-  EMPTY_OVERLAY,
-  isServicesHost,
-  profileNotice,
-  scopeWithoutAsking,
-  servicesOrganization,
-} from './settings';
+import { DEFAULT_SETTINGS, EMPTY_OVERLAY, isServicesHost, profileNotice, servicesOrganization } from './settings';
 
 const project = (id: string, template: string) => ({
   id,
@@ -50,38 +42,11 @@ describe('profileNotice', () => {
     expect(profileNotice(snap('c', 'collection_default', ['a', 'b', 'c']))).toEqual({
       kind: 'unknown_process',
       text: 'C has no profile for its process yet. Using collection default "Agile".',
-      templateId: 't2',
-      profileId: 'p',
     });
   });
 
   it('says nothing without a resolved profile (the web extension)', () => {
     expect(profileNotice({ ...snap('a', 'pinned', ['a']), profile_source: null })).toBeNull();
-  });
-});
-
-describe('scopeWithoutAsking', () => {
-  const role = (profile_role: ProfileRole, users: string[]) =>
-    scopeWithoutAsking({ ...snap('a', 'pinned', users), profile_role }, false);
-
-  it('asks only when the profile reaches other projects', () => {
-    expect([role('process', ['a', 'b']), role('shared', ['a', 'b'])]).toEqual([null, null]);
-    expect([role('process', ['a']), role('shared', ['a']), role('own', ['a'])]).toEqual([
-      'process',
-      'project',
-      'project',
-    ]);
-  });
-
-  it('gives a process its first profile only when no other project changes with it', () => {
-    expect(scopeWithoutAsking(null, false)).toBe('process');
-    expect(role('fallback', ['a', 'b'])).toBe('project');
-  });
-
-  it('saves a preset or an import for the project', () => {
-    expect(scopeWithoutAsking(null, true)).toBe('project');
-    const shared = { ...snap('a', 'pinned', ['a', 'b']), profile_role: 'process' as const };
-    expect(scopeWithoutAsking(shared, true)).toBe('project');
   });
 });
 

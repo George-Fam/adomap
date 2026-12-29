@@ -97,10 +97,6 @@ export function needsAreaPathField(p: Profile, areaPath: string): boolean {
   return areaPath.trim() !== '' && !p.fields.area_path;
 }
 
-export function setName(p: Profile, name: string): Profile {
-  return edited({ ...p, name });
-}
-
 export const STATE_CATEGORIES: readonly StateCategory[] = [
   'proposed',
   'in_progress',
