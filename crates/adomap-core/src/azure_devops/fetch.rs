@@ -877,7 +877,7 @@ pub(crate) fn hidden_type(profile: &Profile, overlay: &ProjectOverlay, t: &str) 
     has(&profile.hidden_types) || has(&overlay.hidden_types)
 }
 
-fn visible_types<'a>(profile: &'a Profile, overlay: &ProjectOverlay) -> Vec<&'a str> {
+pub(super) fn visible_types<'a>(profile: &'a Profile, overlay: &ProjectOverlay) -> Vec<&'a str> {
     let mut types: Vec<&str> = Vec::new();
     // Dependency types may sit outside every level; Held up in Attention,
     // the Held up widget and get_blockers still list them.
@@ -1303,6 +1303,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::azure_devops::linked::link_only_types;
     use crate::azure_devops::transport::PostEndpoint;
     use crate::azure_devops::wire::{FieldRef, TeamFieldValue};
     use crate::domain::profile::{DependencyLink, Level, LinkMap, StateDef, TypeDef};
@@ -2462,11 +2463,38 @@ mod tests {
         let mut no_links = p.clone();
         no_links.links.dependencies.clear();
         assert!(queries(&no_links, &none, all).is_empty());
-        let off = ProjectOverlay {
+        let mut on_level = p.clone();
+        on_level.levels[1].types.push("Leaf".into());
+        let project = ProjectOverlay {
             hidden_types: vec!["Leaf".into()],
             ..none
         };
-        assert!(queries(&p, &off, all).is_empty());
+        assert_eq!(queries(&on_level, &project, all), sent);
+    }
+
+    #[test]
+    fn a_project_hides_a_level_as_the_page_does() {
+        let all: Value =
+            serde_json::from_str(include_str!("../../testdata/hidden-levels.json")).unwrap();
+        for case in all["cases"].as_array().unwrap() {
+            let mut p = presets::builtin().remove(0);
+            p.levels = serde_json::from_value(all["levels"].clone()).unwrap();
+            p.types = serde_json::from_value(all["types"].clone()).unwrap();
+            p.dependency_types = strings(&all["dependency_types"]);
+            p.hidden_types = strings(&case["profile"]);
+            let overlay = ProjectOverlay {
+                hidden_types: strings(&case["project"]),
+                ..ProjectOverlay::default()
+            };
+            let shown = visible_types(&p, &overlay);
+            assert_eq!(json!(shown), case["shown"], "{}", case["name"]);
+            let for_links = link_only_types(&p, &overlay);
+            assert_eq!(json!(for_links), case["links_only"], "{}", case["name"]);
+        }
+    }
+
+    fn strings(v: &Value) -> Vec<String> {
+        serde_json::from_value(v.clone()).unwrap()
     }
 
     #[test]

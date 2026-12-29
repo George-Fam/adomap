@@ -56,10 +56,7 @@ describe('process differences', () => {
   it.each(bothWays.cases)('asks nothing when a process is read directly after a detection: $name', (c) => {
     const now = c.read as ProcessShape;
     const profile = c.detected as unknown as Profile;
-    // A level that the team hides is not in its profile.
-    expect(asked(compareProcess(now, profile))).toEqual([]);
-    const levels = profile.starting_point?.levels ?? [];
-    expect(compareProcess(now, { ...profile, levels })).toEqual({ differences: [], leftOut: null });
+    expect(compareProcess(now, profile)).toEqual({ differences: [], leftOut: null });
   });
 
   it('finds what an administrator changed in one project with the XML process model', () => {

@@ -2,6 +2,7 @@ import { appError, isAppError, toAppError } from '../../api/client';
 import type { Profile } from '../../api/generated/Profile';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { TeamUnits } from '../../domain/pace/teamUnit';
+import { shownProfile } from '../../domain/projectView';
 import { activeProject, defaultProfileUse } from '../../domain/settings';
 import { bridgeError, type WasmBridge } from '../bridge';
 import type { ExtClient, ExtClientDeps } from '../extClient';
@@ -51,14 +52,15 @@ export type WidgetData =
 export function loadWidgetData(client: ExtClient, lock: SharedLock, now: () => number): Promise<WidgetData> {
   return lock.run(SNAPSHOT_LOCK, async () => {
     const st = await client.getState();
-    const teamUnits = activeProject(st.settings)?.team_units ?? {};
+    const project = activeProject(st.settings);
+    const teamUnits = project?.team_units ?? {};
     const defaultProfile = defaultProfileUse(st)?.name ?? null;
     const fresh = st.fetched_at !== null && Math.floor(now() / 1000) - st.fetched_at < CACHE_FRESH_SECS;
     if (st.profile && st.data && st.fetched_at !== null && fresh) {
       return {
         kind: 'ready',
         snapshot: st.data,
-        profile: st.profile,
+        profile: shownProfile(st.profile, project?.overlay),
         fetchedAt: st.fetched_at,
         warnings: [],
         teamUnits,
@@ -72,7 +74,7 @@ export function loadWidgetData(client: ExtClient, lock: SharedLock, now: () => n
       return {
         kind: 'ready',
         snapshot: r.data,
-        profile,
+        profile: shownProfile(profile, project?.overlay),
         fetchedAt: r.fetched_at,
         warnings: r.data.warnings,
         teamUnits,

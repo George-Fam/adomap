@@ -156,7 +156,7 @@ On **Roadmap**, open **Lanes** next to **Scope** in the header to pick up to 5 e
 
 ### Links to hidden items
 
-adomap also tracks dependency links that end on items it does not show, such as types hidden in the profile or not on any level (most often tasks, since the built-in presets hide Task). On refresh, it runs one link query for the project's open dependency links, using only link types listed as dependencies in the profile. Only links involving those hidden items lead to more loading.
+adomap also tracks dependency links that end on items it does not show, such as types hidden in the profile or in the project, or not on any level (most often tasks, since the built-in presets hide Task). On refresh, it runs one link query for the project's open dependency links, using only link types listed as dependencies in the profile. Only links involving those hidden items lead to more loading.
 
 - **How they affect cards**: a card waiting on an open task inside another card is no longer shown as ready, and two linked tasks in two cards link those two cards. As before, a link stops blocking once either linked item is done.
 - **Where this applies**: **Waves**, **Roadmap**, **Attention** (including **Held up**), **Table**, critical path, the side panel, **Ready only**, planning conflicts, and the **Held up** widget, across the desktop app, the web extension, and `adomap-mcp`.

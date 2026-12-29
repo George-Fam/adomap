@@ -19,8 +19,8 @@ types: Array<ProcessType>,
 levels?: Array<Level>, 
 /**
  * The link types detection found in use between items on the profile's levels, not all that
- * the server offers: one that is used later still counts as new. They depend on the project
- * and on the levels its team shows, so one that is missing now is not gone from the process.
+ * the server offers: one that is used later still counts as new. They depend on the project,
+ * so one that is missing now is not gone from the process.
  */
 dependencies?: Array<DependencyLink>, 
 /**

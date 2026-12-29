@@ -1,0 +1,54 @@
+{
+  "about": "What a project shows when its profile and its own settings hide types. Read by the Rust and the TypeScript tests.",
+  "levels": [
+    { "name": "Epics", "types": ["Epic"] },
+    { "name": "Stories", "types": ["Story", "Bug"] },
+    { "name": "Tasks", "types": ["Task"] }
+  ],
+  "types": [
+    { "name": "Epic", "states": [] },
+    { "name": "Story", "states": [] },
+    { "name": "Bug", "states": [] },
+    { "name": "Task", "states": [] },
+    { "name": "Note", "states": [] },
+    { "name": "Approval", "states": [] }
+  ],
+  "dependency_types": ["Approval"],
+  "cases": [
+    {
+      "name": "nothing is hidden",
+      "profile": [], "project": [],
+      "levels": ["Epics", "Stories", "Tasks"],
+      "shown": ["Epic", "Story", "Bug", "Task", "Approval"],
+      "links_only": ["Note"]
+    },
+    {
+      "name": "the profile hides a level",
+      "profile": ["Task"], "project": [],
+      "levels": ["Epics", "Stories"],
+      "shown": ["Epic", "Story", "Bug", "Approval"],
+      "links_only": ["Task", "Note"]
+    },
+    {
+      "name": "the project hides another one too",
+      "profile": ["Task"], "project": ["Epic"],
+      "levels": ["Stories"],
+      "shown": ["Story", "Bug", "Approval"],
+      "links_only": ["Epic", "Task", "Note"]
+    },
+    {
+      "name": "a level stays while it has a shown type",
+      "profile": [], "project": ["Bug"],
+      "levels": ["Epics", "Stories", "Tasks"],
+      "shown": ["Epic", "Story", "Task", "Approval"],
+      "links_only": ["Bug", "Note"]
+    },
+    {
+      "name": "hidden in both, another case, a type that is gone, and a type on no level",
+      "profile": ["Task"], "project": ["Task", "epic", "Gone", "Approval"],
+      "levels": ["Epics", "Stories"],
+      "shown": ["Epic", "Story", "Bug"],
+      "links_only": ["Task", "Note", "Approval"]
+    }
+  ]
+}
