@@ -1,5 +1,5 @@
 {
-  "about": "Profile rule cases shared by the Rust rules (crates/adomap-core/src/domain/profile_rules.rs and settings::resolve_profile) and the extension's (src/domain/profileRules.ts). Both must give exactly the expected output. `saved`: the ids of the saved profiles; `any`: every id counts as saved. `resolve`: one result per project. `prepare_save`: for the first project. `delete`: `refused` is the in-use refusal. Synthetic ids only.",
+  "about": "Profile rule cases shared by the Rust rules (crates/adomap-core/src/domain/profile_rules.rs and settings::resolve_profile) and the extension's (src/domain/profileRules.ts). Both must give exactly the expected output. `saved`: the ids of the saved profiles; `any`: every id counts as saved. `resolve`: one result per project. `save`: by the first project; `before` and `after` give the profile of each project, `new` is a new one. `delete`: `refused` is the in-use refusal. Synthetic ids only.",
   "cases": [
     {
       "name": "a pin wins over the process default and the collection default",
@@ -79,113 +79,231 @@
       "expected": [{ "profile_id": "coll", "source": "collection_default" }]
     },
     {
-      "name": "a new profile naming no process takes the project's and is pinned",
-      "rule": "prepare_save",
+      "name": "project: one that follows the process gets a copy, the others stay",
+      "rule": "save",
+      "scope": "project",
       "defaults": { "default_profile_id": "coll", "process_defaults": { "t1": "proc1" } },
-      "projects": [{ "id": "p1", "profile_id": null, "process_template_id": "t1" }],
-      "profile": { "id": "", "process_template_id": "" },
+      "projects": [
+        { "id": "p1", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p3", "profile_id": null, "process_template_id": "t2" }
+      ],
       "saved": ["proc1", "coll"],
-      "expected": { "pin": true, "process_template_id": "t1" }
+      "expected": { "role": "process", "saved": "new", "pin": true, "before": ["proc1", "proc1", "coll"], "after": ["new", "proc1", "coll"] }
     },
     {
-      "name": "a new profile keeps its own process",
-      "rule": "prepare_save",
-      "defaults": { "default_profile_id": null, "process_defaults": {} },
-      "projects": [{ "id": "p1", "profile_id": null, "process_template_id": "t1" }],
-      "profile": { "id": "", "process_template_id": "t2" },
-      "saved": [],
-      "expected": { "pin": true, "process_template_id": "t2" }
+      "name": "project: a pin on the profile of the process follows the process",
+      "rule": "save",
+      "scope": "project",
+      "defaults": { "default_profile_id": "proc1", "process_defaults": { "t1": "proc1" } },
+      "projects": [
+        { "id": "p1", "profile_id": "proc1", "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p3", "profile_id": null, "process_template_id": "t2" }
+      ],
+      "saved": ["proc1"],
+      "expected": { "role": "process", "saved": "new", "pin": true, "before": ["proc1", "proc1", "proc1"], "after": ["new", "proc1", "proc1"] }
     },
     {
-      "name": "a new profile for a project of unknown process names none",
-      "rule": "prepare_save",
-      "defaults": { "default_profile_id": "coll", "process_defaults": {} },
-      "projects": [{ "id": "local-demo-0000", "profile_id": null, "process_template_id": "" }],
-      "profile": { "id": "", "process_template_id": "" },
-      "saved": ["coll"],
-      "expected": { "pin": true, "process_template_id": "" }
-    },
-    {
-      "name": "an edited profile the project already follows is not pinned and keeps its process",
-      "rule": "prepare_save",
+      "name": "project: its own profile is replaced",
+      "rule": "save",
+      "scope": "project",
       "defaults": { "default_profile_id": "coll", "process_defaults": { "t1": "proc1" } },
-      "projects": [{ "id": "p1", "profile_id": null, "process_template_id": "t1" }],
-      "profile": { "id": "proc1", "process_template_id": "" },
-      "saved": ["proc1", "coll"],
-      "expected": { "pin": false, "process_template_id": "" }
+      "projects": [
+        { "id": "p1", "profile_id": "own", "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t1" }
+      ],
+      "saved": ["own", "proc1", "coll"],
+      "expected": { "role": "own", "saved": "own", "pin": false, "before": ["own", "proc1"], "after": ["own", "proc1"] }
     },
     {
-      "name": "a saved profile for a project that resolved to none is pinned",
-      "rule": "prepare_save",
-      "defaults": { "default_profile_id": null, "process_defaults": {} },
-      "projects": [{ "id": "p1", "profile_id": "ghost-pin", "process_template_id": "t1" }],
-      "profile": { "id": "mine", "process_template_id": "t1" },
-      "saved": ["mine"],
-      "expected": { "pin": true, "process_template_id": "t1" }
-    },
-    {
-      "name": "the first profile becomes its process default and the collection default",
-      "rule": "fill_defaults",
-      "defaults": { "default_profile_id": null, "process_defaults": {} },
-      "profile_id": "mine",
-      "template": "t1",
-      "saved": ["mine"],
-      "expected": { "default_profile_id": "mine", "process_defaults": { "t1": "mine" } }
-    },
-    {
-      "name": "a profile of unknown process becomes the collection default only",
-      "rule": "fill_defaults",
+      "name": "project: a profile that others are pinned to is shared, so it gets a copy",
+      "rule": "save",
+      "scope": "project",
       "defaults": { "default_profile_id": null, "process_defaults": { "t1": "proc1" } },
-      "profile_id": "mine",
-      "template": "",
-      "saved": ["mine", "proc1"],
-      "expected": { "default_profile_id": "mine", "process_defaults": { "t1": "proc1" } }
+      "projects": [
+        { "id": "p1", "profile_id": "group", "process_template_id": "t1" },
+        { "id": "p2", "profile_id": "group", "process_template_id": "t2" }
+      ],
+      "saved": ["group", "proc1"],
+      "expected": { "role": "shared", "saved": "new", "pin": true, "before": ["group", "group"], "after": ["new", "group"] }
     },
     {
-      "name": "saved defaults are kept",
-      "rule": "fill_defaults",
+      "name": "project: a pinned profile that is a default elsewhere is shared too",
+      "rule": "save",
+      "scope": "project",
       "defaults": { "default_profile_id": "coll", "process_defaults": { "t1": "proc1" } },
-      "profile_id": "mine",
-      "template": "t1",
-      "saved": ["mine", "proc1", "coll"],
-      "expected": null
+      "projects": [
+        { "id": "p1", "profile_id": "coll", "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t2" }
+      ],
+      "saved": ["proc1", "coll"],
+      "expected": { "role": "shared", "saved": "new", "pin": true, "before": ["coll", "coll"], "after": ["new", "coll"] }
     },
     {
-      "name": "another process gets its default, the collection default stays",
-      "rule": "fill_defaults",
+      "name": "project: on the collection default, the others of the process stay on it",
+      "rule": "save",
+      "scope": "project",
+      "defaults": { "default_profile_id": "coll", "process_defaults": {} },
+      "projects": [
+        { "id": "p1", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p3", "profile_id": null, "process_template_id": "t2" }
+      ],
+      "saved": ["coll"],
+      "expected": { "role": "fallback", "saved": "new", "pin": true, "before": ["coll", "coll", "coll"], "after": ["new", "coll", "coll"] }
+    },
+    {
+      "name": "project: its own profile does not become the one of a process that has none",
+      "rule": "save",
+      "scope": "project",
+      "defaults": { "default_profile_id": "coll", "process_defaults": {} },
+      "projects": [
+        { "id": "p1", "profile_id": "own", "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t1" }
+      ],
+      "saved": ["own", "coll"],
+      "expected": { "role": "own", "saved": "own", "pin": false, "before": ["own", "coll"], "after": ["own", "coll"] }
+    },
+    {
+      "name": "project: the first profile of all sets no default",
+      "rule": "save",
+      "scope": "project",
+      "defaults": { "default_profile_id": null, "process_defaults": {} },
+      "projects": [
+        { "id": "p1", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p3", "profile_id": null, "process_template_id": "" }
+      ],
+      "saved": [],
+      "expected": { "role": null, "saved": "new", "pin": true, "before": [null, null, null], "after": ["new", null, null] }
+    },
+    {
+      "name": "project: of unknown process, on the collection default, gets a copy",
+      "rule": "save",
+      "scope": "project",
+      "defaults": { "default_profile_id": "coll", "process_defaults": {} },
+      "projects": [
+        { "id": "p1", "profile_id": null, "process_template_id": "" },
+        { "id": "p2", "profile_id": null, "process_template_id": "" }
+      ],
+      "saved": ["coll"],
+      "expected": { "role": "process", "saved": "new", "pin": true, "before": ["coll", "coll"], "after": ["new", "coll"] }
+    },
+    {
+      "name": "process: its profile is replaced, a project with its own stays on that",
+      "rule": "save",
+      "scope": "process",
       "defaults": { "default_profile_id": "coll", "process_defaults": { "t1": "proc1" } },
-      "profile_id": "mine",
-      "template": "t2",
-      "saved": ["mine", "proc1", "coll"],
-      "expected": { "default_profile_id": "coll", "process_defaults": { "t1": "proc1", "t2": "mine" } }
+      "projects": [
+        { "id": "p1", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p3", "profile_id": "own", "process_template_id": "t1" },
+        { "id": "p4", "profile_id": null, "process_template_id": "t2" }
+      ],
+      "saved": ["own", "proc1", "coll"],
+      "expected": { "role": "process", "saved": "proc1", "pin": false, "before": ["proc1", "proc1", "own", "coll"], "after": ["proc1", "proc1", "own", "coll"] }
     },
     {
-      "name": "defaults that name no saved profile are replaced",
-      "rule": "fill_defaults",
+      "name": "process: saved from a project that has its own profile",
+      "rule": "save",
+      "scope": "process",
+      "defaults": { "default_profile_id": "coll", "process_defaults": { "t1": "proc1" } },
+      "projects": [
+        { "id": "p1", "profile_id": "own", "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t1" }
+      ],
+      "saved": ["own", "proc1", "coll"],
+      "expected": { "role": "own", "saved": "proc1", "pin": false, "before": ["own", "proc1"], "after": ["own", "proc1"] }
+    },
+    {
+      "name": "process: without a profile it gets one, for its projects on the collection default only",
+      "rule": "save",
+      "scope": "process",
+      "defaults": { "default_profile_id": "coll", "process_defaults": {} },
+      "projects": [
+        { "id": "p1", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p3", "profile_id": "own", "process_template_id": "t1" },
+        { "id": "p4", "profile_id": null, "process_template_id": "t2" }
+      ],
+      "saved": ["own", "coll"],
+      "expected": { "role": "fallback", "saved": "new", "pin": false, "before": ["coll", "coll", "own", "coll"], "after": ["new", "new", "own", "coll"] }
+    },
+    {
+      "name": "process: the first profile leaves the collection default empty",
+      "rule": "save",
+      "scope": "process",
+      "defaults": { "default_profile_id": null, "process_defaults": {} },
+      "projects": [
+        { "id": "p1", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p3", "profile_id": null, "process_template_id": "t2" }
+      ],
+      "saved": [],
+      "expected": { "role": null, "saved": "new", "pin": false, "before": [null, null, null], "after": ["new", "new", null] }
+    },
+    {
+      "name": "process: a default that names no saved profile is replaced",
+      "rule": "save",
+      "scope": "process",
       "defaults": { "default_profile_id": "ghost-coll", "process_defaults": { "t1": "ghost-proc" } },
-      "profile_id": "mine",
-      "template": "t1",
-      "saved": ["mine"],
-      "expected": { "default_profile_id": "mine", "process_defaults": { "t1": "mine" } }
+      "projects": [
+        { "id": "p1", "profile_id": "ghost-pin", "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t2" }
+      ],
+      "saved": [],
+      "expected": { "role": null, "saved": "new", "pin": false, "before": [null, null], "after": ["new", null] }
     },
     {
-      "name": "after a re-read, defaults naming unknown profiles are kept",
-      "rule": "fill_defaults",
-      "defaults": { "default_profile_id": "newer-coll", "process_defaults": { "t1": "newer-proc" } },
-      "profile_id": "mine",
-      "template": "t1",
-      "saved": ["mine"],
-      "any": true,
-      "expected": null
+      "name": "process: not known yet, the first profile is pinned and becomes the collection default",
+      "rule": "save",
+      "scope": "process",
+      "defaults": { "default_profile_id": null, "process_defaults": {} },
+      "projects": [
+        { "id": "p1", "profile_id": null, "process_template_id": "" },
+        { "id": "p2", "profile_id": null, "process_template_id": "" }
+      ],
+      "saved": [],
+      "expected": { "role": null, "saved": "new", "pin": true, "before": [null, null], "after": ["new", "new"] }
     },
     {
-      "name": "a process template id is used trimmed and in lower case",
-      "rule": "fill_defaults",
-      "defaults": { "default_profile_id": "other", "process_defaults": {} },
-      "profile_id": "mine",
-      "template": "  T1-ABC ",
-      "saved": ["mine", "other"],
-      "expected": { "default_profile_id": "other", "process_defaults": { "t1-abc": "mine" } }
+      "name": "process: from a project in a group, the group stays",
+      "rule": "save",
+      "scope": "process",
+      "defaults": { "default_profile_id": null, "process_defaults": {} },
+      "projects": [
+        { "id": "p1", "profile_id": "group", "process_template_id": "t1" },
+        { "id": "p2", "profile_id": "group", "process_template_id": "t2" },
+        { "id": "p3", "profile_id": null, "process_template_id": "t1" }
+      ],
+      "saved": ["group"],
+      "expected": { "role": "shared", "saved": "new", "pin": false, "before": ["group", "group", null], "after": ["group", "group", "new"] }
+    },
+    {
+      "name": "shared: replaced for the whole group",
+      "rule": "save",
+      "scope": "shared",
+      "defaults": { "default_profile_id": null, "process_defaults": { "t1": "proc1" } },
+      "projects": [
+        { "id": "p1", "profile_id": "group", "process_template_id": "t1" },
+        { "id": "p2", "profile_id": "group", "process_template_id": "t2" },
+        { "id": "p3", "profile_id": null, "process_template_id": "t1" }
+      ],
+      "saved": ["group", "proc1"],
+      "expected": { "role": "shared", "saved": "group", "pin": false, "before": ["group", "group", "proc1"], "after": ["group", "group", "proc1"] }
+    },
+    {
+      "name": "shared: refused for the profile of the process",
+      "rule": "save",
+      "scope": "shared",
+      "defaults": { "default_profile_id": "coll", "process_defaults": { "t1": "proc1" } },
+      "projects": [
+        { "id": "p1", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t1" }
+      ],
+      "saved": ["proc1", "coll"],
+      "expected": { "role": "process", "refused": "No other project shares this profile. Save it for this project or for the process." }
     },
     {
       "name": "a pinned profile of no process takes its project's and becomes its default",
@@ -208,6 +326,16 @@
       ],
       "migrated": [],
       "saved": ["a", "coll"],
+      "expected": { "process_defaults": {}, "adopted": [{ "id": "a", "process_template_id": "t1" }] }
+    },
+    {
+      "name": "a pinned profile that is no default stays the project's own",
+      "rule": "adopt",
+      "defaults": { "default_profile_id": null, "process_defaults": {} },
+      "projects": [{ "id": "p1", "profile_id": "a", "process_template_id": "t1" }],
+      "profiles": [{ "id": "a", "process_template_id": "" }],
+      "migrated": [],
+      "saved": ["a"],
       "expected": { "process_defaults": {}, "adopted": [{ "id": "a", "process_template_id": "t1" }] }
     },
     {
@@ -236,7 +364,7 @@
     {
       "name": "a saved process default is kept; one that names no saved profile is replaced",
       "rule": "adopt",
-      "defaults": { "default_profile_id": null, "process_defaults": { "t1": "proc1", "t2": "ghost-proc" } },
+      "defaults": { "default_profile_id": "b", "process_defaults": { "t1": "proc1", "t2": "ghost-proc" } },
       "projects": [
         { "id": "p1", "profile_id": "a", "process_template_id": "t1" },
         { "id": "p2", "profile_id": "b", "process_template_id": "t2" }
@@ -288,7 +416,7 @@
     {
       "name": "a profile pinned on two projects adopts the first one's process only",
       "rule": "adopt",
-      "defaults": { "default_profile_id": null, "process_defaults": {} },
+      "defaults": { "default_profile_id": "a", "process_defaults": {} },
       "projects": [
         { "id": "p1", "profile_id": "a", "process_template_id": "t1" },
         { "id": "p2", "profile_id": "a", "process_template_id": "t2" }

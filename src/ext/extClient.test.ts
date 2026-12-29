@@ -47,7 +47,7 @@ describe('extClient profile storage', () => {
     const { client, data } = setup();
     expect((await client.getState()).profile).toBeNull();
 
-    const snap = await client.saveProfile(profile('Mine'));
+    const snap = await client.saveProfile(profile('Mine'), 'process');
     expect(snap.profile?.name).toBe('Mine');
     expect([...data.docs.keys()].sort()).toEqual(
       [DOC_KEY, PROJECT_KEY, `${SETTINGS_COLLECTION}/${SETTINGS_DOC_ID}`].sort(),
@@ -69,7 +69,7 @@ describe('extClient profile storage', () => {
     expect(snap.settings?.projects.map((p) => [p.id, p.name])).toEqual([[PROJECT_ID, 'Demo Project']]);
     expect(doc.format).toBe(2);
 
-    await client.saveProfile({ ...snap.profile!, name: 'Mine again' });
+    await client.saveProfile({ ...snap.profile!, name: 'Mine again' }, 'process');
     expect(data.docs.get(DOC_KEY)!.__etag).toBe(2);
   });
 
@@ -84,19 +84,19 @@ describe('extClient profile storage', () => {
       },
     );
     await client.getState();
-    await expect(client.saveProfile(profile('Empty'))).rejects.toEqual(JSON.parse(refused));
+    await expect(client.saveProfile(profile('Empty'), 'process')).rejects.toEqual(JSON.parse(refused));
     expect([...data.docs.keys()].filter((k) => k.startsWith(PROFILES_COLLECTION))).toEqual([]);
     expect(seen.validated).toEqual([]);
 
     const ok = setup();
-    await ok.client.saveProfile(profile('Mine'));
+    await ok.client.saveProfile(profile('Mine'), 'process');
     expect(ok.seen.validated.map(nameOf)).toEqual(['Mine']);
   });
 
   it('on a newer save by someone else, tells the user, keeps the shown profile, and lets them overwrite', async () => {
     const { client, data, seen } = setup();
     await client.getState();
-    await client.saveProfile(profile('Mine'));
+    await client.saveProfile(profile('Mine'), 'process');
     const theirs = data.docs.get(DOC_KEY)!;
     data.docs.set(DOC_KEY, { ...theirs, profile: profile('Theirs'), saved_by: 'Other User', __etag: 7 });
 
@@ -110,7 +110,7 @@ describe('extClient profile storage', () => {
     });
 
     const stale = { ...profile('Stale edit'), id: 'mine' };
-    expect(await store.saveProfile(stale)).toBe(false);
+    expect(await store.saveProfile(stale, 'process')).toBe(false);
     expect(store.get().error).toMatchObject({ code: 'storage' });
     expect(store.get().error!.message).toContain('Third User');
     expect(store.get().error!.message).toContain('Save again to overwrite their version');
@@ -121,14 +121,14 @@ describe('extClient profile storage', () => {
     await store.refresh();
     expect(nameOf(seen.profiles.at(-1))).toBe('Theirs');
 
-    expect(await store.saveProfile(stale)).toBe(true);
+    expect(await store.saveProfile(stale, 'process')).toBe(true);
     expect(nameOf(JSON.stringify(data.docs.get(DOC_KEY)!.profile))).toBe('Stale edit');
   });
 
   it('still refuses a stale save after deleting another profile', async () => {
     const { client, data } = setup();
     await client.getState();
-    await client.saveProfile(profile('Mine'));
+    await client.saveProfile(profile('Mine'), 'process');
     const spare = { ...profile('Spare'), id: 'spare' };
     data.docs.set(`${PROFILES_COLLECTION}/spare`, { id: 'spare', format: 2, profile: spare, __etag: 1 });
     const store = createStore(client);
@@ -138,7 +138,7 @@ describe('extClient profile storage', () => {
 
     await client.deleteProfile('spare');
     expect(data.docs.has(`${PROFILES_COLLECTION}/spare`)).toBe(false);
-    await expect(client.saveProfile({ ...profile('Stale edit'), id: 'mine' })).rejects.toMatchObject({
+    await expect(client.saveProfile({ ...profile('Stale edit'), id: 'mine' }, 'process')).rejects.toMatchObject({
       code: 'storage',
     });
     expect(nameOf(JSON.stringify(data.docs.get(DOC_KEY)!.profile))).toBe('Theirs');
@@ -147,28 +147,28 @@ describe('extClient profile storage', () => {
   it('creates the document again when it was deleted after the page read it', async () => {
     const { client, data } = setup();
     await client.getState();
-    await client.saveProfile(profile('Mine'));
+    await client.saveProfile(profile('Mine'), 'process');
     data.docs.delete(DOC_KEY);
 
-    const snap = await client.saveProfile({ ...profile('Mine again'), id: 'mine' });
+    const snap = await client.saveProfile({ ...profile('Mine again'), id: 'mine' }, 'process');
     expect(snap.profile?.name).toBe('Mine again');
     expect(data.docs.get(DOC_KEY)!.__etag).toBe(1);
 
-    await client.saveProfile({ ...profile('Third'), id: 'mine' });
+    await client.saveProfile({ ...profile('Third'), id: 'mine' }, 'process');
     expect(data.docs.get(DOC_KEY)!.__etag).toBe(2);
   });
 
   it('gives a profile pinned before the process was known that process, and makes it its default', async () => {
     const { client, data, sdk, bridge } = setup();
     await client.getState();
-    await client.saveProfile(profile('Mine'));
+    await client.saveProfile(profile('Mine'), 'process');
     const later = createExtClient({ sdk, bridge, host: HOST, themeStorage: null, projectProcess: async () => 't9' });
     const before = structuredClone([...data.docs]);
     const snap = await later.getState();
     expect([snap.profile?.id, snap.profile?.process_template_id]).toEqual(['mine', 't9']);
     expect(snap.settings?.process_defaults).toEqual({ t9: 'mine' });
     expect([...data.docs].filter(([k]) => k !== PROJECT_KEY)).toEqual(before.filter(([k]) => k !== PROJECT_KEY));
-    await later.saveProfile(snap.profile!);
+    await later.saveProfile(snap.profile!, 'process');
     expect(data.docs.get(`${SETTINGS_COLLECTION}/${SETTINGS_DOC_ID}`)).toMatchObject({
       process_defaults: { t9: 'mine' },
     });
@@ -212,7 +212,7 @@ describe('extClient shared defaults and profiles', () => {
     const { client, data } = setup();
     seedShared(data);
     await client.getState();
-    await client.saveProfile({ ...profile('Detected'), id: 'shared' });
+    await client.saveProfile({ ...profile('Detected'), id: 'shared' }, 'process');
     const doc = data.docs.get(`${PROFILES_COLLECTION}/shared`)!;
     expect((doc.profile as { name: string; process_template_id: string }).process_template_id).toBe('t1');
     expect(nameOf(JSON.stringify(doc.profile))).toBe('Detected');
@@ -221,7 +221,7 @@ describe('extClient shared defaults and profiles', () => {
   it("saves a team's unit with the project, beside one saved meanwhile, without asking for data again", async () => {
     const { client, data, seen } = setup();
     await client.getState();
-    await client.saveProfile(profile('Mine'));
+    await client.saveProfile(profile('Mine'), 'process');
     const store = createStore(client);
     await store.load();
     await store.refresh();
@@ -256,13 +256,109 @@ describe('extClient shared defaults and profiles', () => {
     expect(loaded.settings?.projects[0]?.overlay).toEqual(overlay);
     expect([...data.docs]).toEqual(before);
 
-    const saved = await client.saveProfile(loaded.profile!);
+    const saved = await client.saveProfile(loaded.profile!, 'project');
     expect(saved.profile?.id).toBe('legacy');
     expect([...data.docs.keys()].filter((k) => k.startsWith(`${PROFILES_COLLECTION}/`))).toEqual([
       `${PROFILES_COLLECTION}/legacy`,
     ]);
     expect(data.docs.get(PROJECT_KEY)).toMatchObject({ profile_id: 'legacy', overlay });
     expect(data.docs.get(legacyKey)).toEqual(before.find(([k]) => k === legacyKey)?.[1]);
+  });
+});
+
+describe('extClient save scopes', () => {
+  const SETTINGS_KEY = `${SETTINGS_COLLECTION}/${SETTINGS_DOC_ID}`;
+  const OTHER = '00000000-0000-4000-8000-000000000002';
+
+  function two() {
+    const { sdk, data } = fakeSdk();
+    const open = (projectId: string, userName: string) =>
+      createExtClient({
+        sdk,
+        bridge: fakeBridge().bridge,
+        host: { ...HOST, projectId, projectName: projectId.slice(-1), userName },
+        themeStorage: null,
+        projectProcess: async () => 't1',
+      });
+    const names = () =>
+      Object.fromEntries(
+        [...data.docs]
+          .filter(([k]) => k.startsWith(`${PROFILES_COLLECTION}/`))
+          .map(([, d]) => [d.id, (d.profile as Profile).name]),
+      );
+    return { data, open, names };
+  }
+
+  it('gives one project a copy and leaves the profile, the defaults and the other project as they are', async () => {
+    const { data, open, names } = two();
+    const a = open(PROJECT_ID, 'Test User');
+    await a.saveProfile(profile('Agile'), 'process');
+    expect(data.docs.get(SETTINGS_KEY)).toMatchObject({ default_profile_id: null, process_defaults: { t1: 'agile' } });
+    const b = open(OTHER, 'Other User');
+    expect(await b.getState()).toMatchObject({
+      profile_source: 'process_default',
+      profile_role: 'process',
+    });
+    const before = structuredClone([data.docs.get(`${PROFILES_COLLECTION}/agile`), data.docs.get(SETTINGS_KEY)]);
+    expect(await b.saveProfile(profile('Mine'), 'project')).toMatchObject({
+      profile: { id: 'mine', process_template_id: 't1' },
+      profile_role: 'own',
+    });
+    await b.saveProfile(profile('Mine again'), 'project');
+    expect(names()).toEqual({ agile: 'Agile', mine: 'Mine again' });
+    expect([data.docs.get(`${PROFILES_COLLECTION}/agile`), data.docs.get(SETTINGS_KEY)]).toEqual(before);
+    expect((await a.getState()).profile?.id).toBe('agile');
+  });
+
+  it('refuses the second of two first profiles for a process, and saving again replaces the first', async () => {
+    const { data, open, names } = two();
+    const [a, b] = [open(PROJECT_ID, 'Test User'), open(OTHER, 'Other User')];
+    await a.getState();
+    await b.getState();
+    await a.saveProfile(profile('First'), 'process');
+    await expect(b.saveProfile(profile('Second'), 'process')).rejects.toMatchObject({
+      code: 'storage',
+      message: expect.stringContaining('Test User changed the profile of this process') as string,
+    });
+    expect(names()).toEqual({ first: 'First', second: 'Second' });
+    expect(data.docs.get(SETTINGS_KEY)).toMatchObject({ process_defaults: { t1: 'first' } });
+    await b.saveProfile(profile('Second'), 'process');
+    expect(names()).toEqual({ first: 'Second', second: 'Second' });
+  });
+
+  it('refuses the second of two copies for the same project', async () => {
+    const { data, open, names } = two();
+    const [a, b] = [open(PROJECT_ID, 'Test User'), open(PROJECT_ID, 'Other User')];
+    await a.saveProfile(profile('Agile'), 'process');
+    await b.getState();
+    await a.saveProfile(profile('Copy A'), 'project');
+    await expect(b.saveProfile(profile('Copy B'), 'project')).rejects.toMatchObject({ code: 'storage' });
+    expect(names()).toMatchObject({ agile: 'Agile', 'copy-a': 'Copy A' });
+    expect(data.docs.get(PROJECT_KEY)).toMatchObject({ profile_id: 'copy-a' });
+  });
+
+  it('adopts a default for the process only while it is still the collection default', async () => {
+    const { data, open } = two();
+    for (const id of ['old', 'new'])
+      data.docs.set(`${PROFILES_COLLECTION}/${id}`, { id, format: 2, profile: { ...profile(id), id }, __etag: 1 });
+    const defaults = (id: string, __etag: number) =>
+      data.docs.set(SETTINGS_KEY, { id: SETTINGS_DOC_ID, default_profile_id: id, process_defaults: {}, __etag });
+    defaults('old', 1);
+    data.docs.set(PROJECT_KEY, { id: PROJECT_ID, profile_id: 'old', process_template_id: '', __etag: 1 });
+    const a = open(PROJECT_ID, 'Test User');
+    expect((await a.getState()).settings?.process_defaults).toEqual({ t1: 'old' });
+    defaults('new', 2);
+    await a.saveProfile(profile('Mine'), 'project');
+    expect(data.docs.get(SETTINGS_KEY)).toMatchObject({ default_profile_id: 'new', process_defaults: {} });
+  });
+
+  it('copies its own profile when another project started using it after the page loaded', async () => {
+    const { data, open, names } = two();
+    const a = open(PROJECT_ID, 'Test User');
+    await a.saveProfile(profile('Own'), 'project');
+    data.docs.set(`${PROJECTS_COLLECTION}/${OTHER}`, { id: OTHER, profile_id: 'own', __etag: 1 });
+    await a.saveProfile(profile('Changed'), 'project');
+    expect(names()).toEqual({ own: 'Own', changed: 'Changed' });
   });
 });
 
@@ -327,7 +423,7 @@ describe('extClient new profile fields', () => {
     expect(data.docs.get(SHARED_KEY)!.__etag).toBe(1);
     expect(calls.reads).toBe(1);
 
-    expect(await store.saveProfile(store.get().snapshot!.profile!)).toBe(true);
+    expect(await store.saveProfile(store.get().snapshot!.profile!, 'process')).toBe(true);
     expect(activatedOf(data.docs.get(SHARED_KEY))).toBe(ACTIVATED);
     expect(data.docs.get(SHARED_KEY)!.__etag).toBe(2);
   });
@@ -476,7 +572,7 @@ describe('extClient new profile fields', () => {
     data.docs.set(SHARED_KEY, { id: 'shared', format: 2, profile: theirs, saved_by: 'Other User', __etag: 5 });
 
     expect(await store.refresh()).toBe(true);
-    expect(await store.saveProfile(store.get().snapshot!.profile!)).toBe(false);
+    expect(await store.saveProfile(store.get().snapshot!.profile!, 'process')).toBe(false);
     expect(activatedOf(data.docs.get(SHARED_KEY))).toBe('Custom.Started');
     expect(data.docs.get(SHARED_KEY)!.__etag).toBe(5);
   });
@@ -504,7 +600,7 @@ describe('extClient token handling', () => {
     store.subscribe((s) => states.push(s));
 
     await store.load();
-    await store.saveProfile(profile());
+    await store.saveProfile(profile(), 'process');
     await store.detectProfile();
     await store.listPresets();
     await store.refresh();
@@ -533,7 +629,7 @@ describe('extClient token handling', () => {
     const { client } = setup({
       [SERVICE.extensionData]: { getExtensionDataManager: async () => ({ getDocument: refuse, getDocuments: refuse }) },
     });
-    const error = (await client.saveProfile(profile(), null).catch((e: unknown) => e)) as AppError;
+    const error = (await client.saveProfile(profile(), 'process', null).catch((e: unknown) => e)) as AppError;
     expect(error).toMatchObject({ code: 'storage' });
     expect(error.message).toContain(`(HTTP 500): <redacted> ${'x'.repeat(280)} <redact`);
     expect(error.message).not.toContain(TOKEN.slice(0, 5));
@@ -546,7 +642,7 @@ describe('extClient token handling', () => {
     const { client } = setup({
       [SERVICE.extensionData]: { getExtensionDataManager: async () => ({ getDocument: refuse, getDocuments: refuse }) },
     });
-    const error = (await client.saveProfile(profile(), null).catch((e: unknown) => e)) as AppError;
+    const error = (await client.saveProfile(profile(), 'process', null).catch((e: unknown) => e)) as AppError;
     expect(error.message).toContain('at https://<redacted>@tfs.example.com');
   });
 
@@ -579,16 +675,16 @@ describe('extClient token handling', () => {
     expect(store.get().snapshot!.profile).toBeNull();
     expect(await store.refresh()).toBe(false);
     expect(store.get().error).toMatchObject({ code: 'storage' });
-    expect(await store.saveProfile(profile())).toBe(false);
+    expect(await store.saveProfile(profile(), 'process')).toBe(false);
 
     data.failing.clear();
     data.failing.add('create');
-    expect(await store.saveProfile(profile())).toBe(false);
+    expect(await store.saveProfile(profile(), 'process')).toBe(false);
 
     data.failing.clear();
-    expect(await store.saveProfile(profile())).toBe(true);
+    expect(await store.saveProfile(profile(), 'process')).toBe(true);
     data.failing.add('update');
-    expect(await store.saveProfile(store.get().snapshot!.profile!)).toBe(false);
+    expect(await store.saveProfile(store.get().snapshot!.profile!, 'process')).toBe(false);
 
     data.failing.clear();
     expect(await store.refresh()).toBe(false);
@@ -626,7 +722,7 @@ describe('extClient history', () => {
       },
     );
     await client.getState();
-    await client.saveProfile(profile('Mine'));
+    await client.saveProfile(profile('Mine'), 'process');
     const request: HistoryRequest = {
       instants: ['2031-01-01T00:00:00Z', '2026-04-14T00:00:00.000Z', '2026-04-14T00:00:00Z'],
       iteration: 'Atlas\\Sprint 8',
@@ -637,7 +733,7 @@ describe('extClient history', () => {
     expect(asked).toEqual([request.instants, ['2031-01-01T00:00:00Z']]);
     await client.history({ ...request, iteration: null });
     expect(asked[2]).toEqual(request.instants);
-    await client.saveProfile(profile('Mine'), { ...EMPTY_OVERLAY, wiql_filter: '[x] = 1' });
+    await client.saveProfile(profile('Mine'), 'process', { ...EMPTY_OVERLAY, wiql_filter: '[x] = 1' });
     await client.history(request);
     expect(asked[3]).toEqual(request.instants);
   });
@@ -663,7 +759,7 @@ describe('extClient history', () => {
       },
     );
     await client.getState();
-    await client.saveProfile(profile('Mine'));
+    await client.saveProfile(profile('Mine'), 'process');
     const request: HistoryRequest = { instants: ['2026-04-14T00:00:00Z', '2031-01-01T00:00:00Z'], iteration: null };
     const pick = async (team: string) => {
       const snap = await client.getState();
@@ -710,7 +806,7 @@ describe('extClient history', () => {
       },
     );
     await client.getState();
-    await client.saveProfile(profile('Mine'));
+    await client.saveProfile(profile('Mine'), 'process');
     const request: HistoryRequest = { instants: ['2026-04-14T00:00:00Z'], iteration: null };
     await client.history(request);
     fail = true;

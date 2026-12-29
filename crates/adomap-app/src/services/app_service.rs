@@ -14,8 +14,8 @@ use crate::domain::history::{plan, HistoryCache, HistoryRequest, HistoryResult};
 use crate::domain::mark::{Marks, ReadMark};
 use crate::domain::profile::{new_profile_id, Detection, Profile};
 use crate::domain::profile_rules::{
-    adopt_profiles, check_delete, fill_defaults, fill_new_fields, filled_notice, needs_new_fields,
-    prepare_save, tidy_declined,
+    adopt_profiles, apply_save, check_delete, fill_new_fields, filled_notice, needs_new_fields,
+    plan_save, profile_role, tidy_declined, SaveScope,
 };
 use crate::domain::secret::Secret;
 use crate::domain::settings::{
@@ -510,11 +510,13 @@ where
             })
             .collect();
         let (profile, profile_source) = resolved.unzip();
+        let profile_role = active.and_then(|(s, p)| profile_role(s, p, saved(&profiles)));
         AppSnapshot {
             settings,
             has_token,
             profile,
             profile_source,
+            profile_role,
             profiles: summaries,
             fetched_at: cache.as_ref().map(|c| c.fetched_at),
             data: cache.map(|c| c.data),
@@ -642,7 +644,10 @@ where
         let auth = self
             .authenticator_with(&settings, sign_in, code_sign_in)
             .await?;
-        resolve(&settings, active(&settings)?, &profiles).ok_or_else(no_profile)?;
+        // The profile of a process can only be found once the project's process is known.
+        if !needs_learning(active(&settings)?) {
+            resolve(&settings, active(&settings)?, &profiles).ok_or_else(no_profile)?;
+        }
         let made_for = settings.connection.clone();
         let settings = self.learn_active(settings, &auth, false).await;
         same_connection(&made_for, &settings)?;
@@ -760,72 +765,55 @@ where
     pub fn save_profile(
         &self,
         mut profile: Profile,
+        scope: SaveScope,
         overlay: Option<ProjectOverlay>,
         project_id: Option<String>,
     ) -> Result<AppSnapshot, AppError> {
         profile.validate()?;
         tidy_declined(&mut profile);
         let _guard = self.lock_writes();
-        let mut settings = SettingsStore::load(&self.files);
-        let target = match (settings.as_ref(), project_id) {
-            (None, _) => None,
-            (Some(s), Some(id)) => Some(
-                s.projects
-                    .iter()
-                    .find(|p| p.id == id)
-                    .ok_or_else(|| invalid("This project is not tracked."))?,
-            ),
-            (Some(s), None) => s.active(),
-        };
-        if overlay.is_some() {
-            let s = settings
-                .as_ref()
-                .ok_or_else(|| invalid("Settings are not configured yet."))?;
-            if target.is_none() {
-                active(s)?;
-            }
+        let mut settings = SettingsStore::load(&self.files)
+            .ok_or_else(|| invalid("Settings are not configured yet."))?;
+        let project = match project_id {
+            Some(id) => settings
+                .projects
+                .iter()
+                .find(|p| p.id == id)
+                .ok_or_else(|| invalid("This project is not tracked."))?,
+            None => active(&settings)?,
         }
+        .clone();
         let mut profiles = ProfileStore::list(&self.files);
-        let is_new = profile.id.is_empty();
-        // Decided before the save: whether the project had a profile at all.
-        let pin = match (settings.as_ref(), target) {
-            (Some(s), Some(p)) => {
-                prepare_save(s, p, &mut profile, saved(&profiles)).then(|| p.id.clone())
-            }
-            _ => None,
-        };
-        let target_id = target.map(|p| p.id.clone());
-        if is_new {
-            let taken: Vec<&str> = profiles.iter().map(|p| p.id.as_str()).collect();
-            profile.id = new_profile_id(&profile.name, &taken);
+        let plan = plan_save(&settings, &project, scope, saved(&profiles))?;
+        let old = profiles
+            .iter()
+            .find(|p| Some(&p.id) == plan.target.as_ref());
+        // A draft (detected, preset or imported) can name another process, or none.
+        let templates = [
+            old.map(|p| &p.process_template_id),
+            Some(&project.process_template_id),
+        ];
+        if let Some(known) = templates.into_iter().flatten().find(|t| !t.is_empty()) {
+            profile.process_template_id = known.clone();
         }
+        profile.id = plan.target.clone().unwrap_or_else(|| {
+            let taken: Vec<&str> = profiles.iter().map(|p| p.id.as_str()).collect();
+            new_profile_id(&profile.name, &taken)
+        });
         ProfileStore::save(&self.files, &profile)?;
         profiles.retain(|p| p.id != profile.id);
         profiles.push(profile.clone());
-        let changed_overlay = overlay.is_some().then(|| target_id.clone()).flatten();
-        if let Some(s) = settings.as_mut() {
-            for p in s.projects.iter_mut() {
-                if changed_overlay.as_ref() == Some(&p.id) {
-                    if let Some(o) = &overlay {
-                        p.overlay = o.clone();
-                    }
-                }
-                if pin.as_ref() == Some(&p.id) {
-                    p.profile_id = Some(profile.id.clone());
-                }
-            }
-            fill_defaults(
-                s,
-                &profile.id,
-                &profile.process_template_id,
-                saved(&profiles),
-            );
-            SettingsStore::save(&self.files, s)?;
-            for p in &s.projects {
-                let uses = resolve(s, p, &profiles).is_some_and(|(r, _)| r.id == profile.id);
-                if uses || changed_overlay.as_ref() == Some(&p.id) {
-                    CacheStore::clear(&self.files, &p.id);
-                }
+        apply_save(&mut settings, &project, &plan, &profile.id);
+        let changed_overlay = overlay.is_some();
+        let mut entries = settings.projects.iter_mut();
+        if let (Some(o), Some(p)) = (overlay, entries.find(|p| p.id == project.id)) {
+            p.overlay = o;
+        }
+        SettingsStore::save(&self.files, &settings)?;
+        for p in &settings.projects {
+            let uses = resolve(&settings, p, &profiles).is_some_and(|(r, _)| r.id == profile.id);
+            if uses || (changed_overlay && p.id == project.id) {
+                CacheStore::clear(&self.files, &p.id);
             }
         }
         Ok(self.load_state())
@@ -1351,6 +1339,7 @@ mod tests {
 
     use super::*;
     use crate::domain::profile::{ProfileOrigin, PROFILE_FORMAT};
+    use crate::domain::profile_rules::ProfileRole;
     use crate::domain::settings::Connection;
     use crate::domain::settings::{Target, Theme};
     use crate::domain::work_item::Snapshot;
@@ -1701,7 +1690,9 @@ mod tests {
         );
         assert_eq!(settings.active().unwrap().name, "Demo");
         let detected = app.detect_profile().await.unwrap();
-        let snap = app.save_profile(detected.profile, None, None).unwrap();
+        let snap = app
+            .save_profile(detected.profile, SaveScope::Process, None, None)
+            .unwrap();
         assert_eq!(snap.profile_source, Some(ProfileSource::Pinned));
         assert_eq!(snap.profiles.len(), 1);
         let saved = snap.settings.unwrap();
@@ -1733,7 +1724,8 @@ mod tests {
             let mem = Mem::default();
             let app = app(&mem);
             app.save_settings(form("secret")).unwrap();
-            app.save_profile(profile(), None, None).unwrap();
+            app.save_profile(profile(), SaveScope::Process, None, None)
+                .unwrap();
             let mut edited = mem.settings.borrow().clone().unwrap();
             edited.connection.server_url = "http://dev.azure.com:8080".into();
             edited.connection.allow_http = true;
@@ -1770,7 +1762,9 @@ mod tests {
         let mem = Mem::default();
         let first = app(&mem);
         first.save_settings(form("secret")).unwrap();
-        first.save_profile(profile(), None, None).unwrap();
+        first
+            .save_profile(profile(), SaveScope::Process, None, None)
+            .unwrap();
         first.refresh().await.unwrap();
         assert!(first.load_state().data.is_some());
         let mut other = mem.settings.borrow().clone().unwrap();
@@ -1787,12 +1781,14 @@ mod tests {
         let mem = Mem::default();
         let app = app(&mem);
         app.save_settings(form("")).unwrap();
-        app.save_profile(profile(), None, None).unwrap();
+        app.save_profile(profile(), SaveScope::Process, None, None)
+            .unwrap();
         assert_eq!(app.refresh().await.unwrap_err().code, ErrorCode::NoToken);
         app.save_settings(form("secret")).unwrap();
         mem.profiles.borrow_mut().clear();
         assert_eq!(app.refresh().await.unwrap_err().code, ErrorCode::NoProfile);
-        app.save_profile(profile(), None, None).unwrap();
+        app.save_profile(profile(), SaveScope::Process, None, None)
+            .unwrap();
         app.refresh().await.unwrap();
         assert!(app.load_state().data.is_some());
         assert!(app
@@ -1808,7 +1804,7 @@ mod tests {
         let app = app(&mem);
         app.save_settings(form("secret")).unwrap();
         let saved = app
-            .save_profile(profile(), None, None)
+            .save_profile(profile(), SaveScope::Process, None, None)
             .unwrap()
             .profile
             .unwrap();
@@ -1821,7 +1817,12 @@ mod tests {
             ..ProjectOverlay::default()
         };
         let snap = app
-            .save_profile(saved.clone(), Some(overlay.clone()), None)
+            .save_profile(
+                saved.clone(),
+                SaveScope::Process,
+                Some(overlay.clone()),
+                None,
+            )
             .unwrap();
         assert_eq!(snap.profiles.len(), 1);
         assert_eq!(snap.profile.unwrap().id, saved.id);
@@ -1835,7 +1836,11 @@ mod tests {
         app.save_settings(form("secret")).unwrap();
         let mut p = profile();
         p.fields.activated_date = None;
-        app.save_profile(p, None, None).unwrap().profile.unwrap().id
+        app.save_profile(p, SaveScope::Process, None, None)
+            .unwrap()
+            .profile
+            .unwrap()
+            .id
     }
 
     #[tokio::test]
@@ -1881,7 +1886,12 @@ mod tests {
         app.save_settings(form("secret")).unwrap();
         let mut p = profile();
         p.fields.activated_date = Some("Custom.Started".into());
-        let id = app.save_profile(p, None, None).unwrap().profile.unwrap().id;
+        let id = app
+            .save_profile(p, SaveScope::Process, None, None)
+            .unwrap()
+            .profile
+            .unwrap()
+            .id;
         let r = app.refresh().await.unwrap();
         assert!(r.notice.is_none() && r.profile.is_none());
         assert_eq!(
@@ -1909,40 +1919,44 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_is_shared_by_process_and_a_fork_is_pinned() {
+    fn a_change_for_one_project_reaches_no_other() {
         let mem = Mem::default();
         let app = app(&mem);
         app.save_settings(three_projects()).unwrap();
-        let snap = app.save_profile(profile(), None, None).unwrap();
-        let shared = snap.profile.unwrap();
-        assert_eq!(shared.process_template_id, "t1");
-        let s = snap.settings.unwrap();
-        assert_eq!(s.process_defaults.get("t1"), Some(&shared.id));
-        assert_eq!(snap.profiles[0].projects, vec!["a", "b", "c"]);
-        let source = |s: &Settings, id: &str| {
-            let p = s.projects.iter().find(|p| p.id == id).unwrap();
-            resolve(s, p, &ProfileStore::list(&Fake(&mem))).map(|(r, src)| (r.id, src))
+        let used = |snap: &AppSnapshot, id: &str| {
+            let of = |p: &&ProfileSummary| p.projects.iter().any(|p| p == id);
+            snap.profiles.iter().find(of).map(|p| p.id.clone())
         };
-        assert_eq!(
-            source(&s, "b"),
-            Some((shared.id.clone(), ProfileSource::ProcessDefault))
-        );
-        assert_eq!(
-            source(&s, "c"),
-            Some((shared.id.clone(), ProfileSource::CollectionDefault))
-        );
-        let fork = Profile {
-            id: String::new(),
-            name: "Fork".into(),
-            ..shared.clone()
+        let save = |name: &str, scope: SaveScope, id: &str| {
+            let draft = Profile {
+                name: name.into(),
+                ..profile()
+            };
+            app.save_profile(draft, scope, None, Some(id.into()))
+                .unwrap()
         };
-        let snap = app.save_profile(fork, None, Some("b".into())).unwrap();
-        let s = snap.settings.unwrap();
-        let (fork_id, src) = source(&s, "b").unwrap();
-        assert_ne!(fork_id, shared.id);
-        assert_eq!(src, ProfileSource::Pinned);
-        assert_eq!(s.process_defaults.get("t1"), Some(&shared.id));
-        assert_eq!(source(&s, "a").unwrap().0, shared.id);
+        let snap = save("Process", SaveScope::Process, "a");
+        let process = snap.profile.clone().unwrap();
+        assert_eq!(process.process_template_id, "t1");
+        assert_eq!(snap.profile_role, Some(ProfileRole::Process));
+        assert_eq!(used(&snap, "b"), Some(process.id.clone()));
+        assert_eq!(used(&snap, "c"), None);
+        assert_eq!(snap.settings.unwrap().default_profile_id, None);
+
+        let snap = save("Copy", SaveScope::Project, "a");
+        let copy = snap.profile.clone().unwrap();
+        assert_ne!(copy.id, process.id);
+        assert_eq!(snap.profile_role, Some(ProfileRole::Own));
+        assert_eq!(used(&snap, "b"), Some(process.id.clone()));
+        assert_eq!(mem.profiles.borrow()[&process.id], process);
+
+        let snap = save("Copy again", SaveScope::Project, "a");
+        assert_eq!(snap.profile.unwrap().id, copy.id);
+        save("Process again", SaveScope::Process, "a");
+        let profiles = mem.profiles.borrow();
+        assert_eq!(profiles.len(), 2);
+        assert_eq!(profiles[&copy.id].name, "Copy again");
+        assert_eq!(profiles[&process.id].name, "Process again");
     }
 
     #[tokio::test]
@@ -1951,7 +1965,9 @@ mod tests {
         let app = app(&mem);
         app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
             .unwrap();
-        let saved = app.save_profile(profile(), None, None).unwrap();
+        let saved = app
+            .save_profile(profile(), SaveScope::Process, None, None)
+            .unwrap();
         let id = saved.profile.unwrap().id;
         assert!(saved.settings.unwrap().process_defaults.is_empty());
         app.refresh().await.unwrap();
@@ -1962,7 +1978,7 @@ mod tests {
         let app = super::tests::app(&mem);
         app.save_settings(form("secret")).unwrap();
         let id = app
-            .save_profile(profile(), None, None)
+            .save_profile(profile(), SaveScope::Process, None, None)
             .unwrap()
             .profile
             .unwrap()
@@ -1980,7 +1996,8 @@ mod tests {
         let mem = Mem::default();
         let app = app(&mem);
         app.save_settings(form("secret")).unwrap();
-        app.save_profile(profile(), None, None).unwrap();
+        app.save_profile(profile(), SaveScope::Process, None, None)
+            .unwrap();
         let lookups = || app.source.lookups.load(std::sync::atomic::Ordering::SeqCst);
         app.refresh().await.unwrap();
         app.refresh().await.unwrap();
@@ -1998,7 +2015,8 @@ mod tests {
         let app = app(&mem);
         app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
             .unwrap();
-        app.save_profile(profile(), None, None).unwrap();
+        app.save_profile(profile(), SaveScope::Process, None, None)
+            .unwrap();
         let lookups = || app.source.lookups.load(std::sync::atomic::Ordering::SeqCst);
         app.source
             .down
@@ -2022,7 +2040,8 @@ mod tests {
         let app = app(&mem);
         app.save_settings(form_for("DefaultCollection", "ÉTOILE", "secret"))
             .unwrap();
-        app.save_profile(profile(), None, None).unwrap();
+        app.save_profile(profile(), SaveScope::Process, None, None)
+            .unwrap();
         app.refresh().await.unwrap();
         let s = app.load_state().settings.unwrap();
         assert_eq!(
@@ -2037,7 +2056,8 @@ mod tests {
         let app = app(&mem);
         app.save_settings(form_for("DefaultCollection", "Partial", "secret"))
             .unwrap();
-        app.save_profile(profile(), None, None).unwrap();
+        app.save_profile(profile(), SaveScope::Process, None, None)
+            .unwrap();
         let lookups = || app.source.lookups.load(std::sync::atomic::Ordering::SeqCst);
         app.refresh().await.unwrap();
         let s = app.load_state().settings.unwrap();
@@ -2058,7 +2078,7 @@ mod tests {
         app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
             .unwrap();
         let legacy = app
-            .save_profile(profile(), None, None)
+            .save_profile(profile(), SaveScope::Process, None, None)
             .unwrap()
             .profile
             .unwrap();
@@ -2087,7 +2107,7 @@ mod tests {
         app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
             .unwrap();
         let id = app
-            .save_profile(profile(), None, None)
+            .save_profile(profile(), SaveScope::Process, None, None)
             .unwrap()
             .profile
             .unwrap()
@@ -2123,7 +2143,7 @@ mod tests {
         let app = app(&mem);
         app.save_settings(form("secret")).unwrap();
         let legacy = app
-            .save_profile(profile(), None, None)
+            .save_profile(profile(), SaveScope::Process, None, None)
             .unwrap()
             .profile
             .unwrap();
@@ -2153,12 +2173,12 @@ mod tests {
         let app = app(&mem);
         app.save_settings(three_projects()).unwrap();
         let shared = app
-            .save_profile(profile(), None, None)
+            .save_profile(profile(), SaveScope::Process, None, None)
             .unwrap()
             .profile
             .unwrap();
         let fork = app
-            .save_profile(profile(), None, Some("b".into()))
+            .save_profile(profile(), SaveScope::Project, None, Some("b".into()))
             .unwrap()
             .settings
             .unwrap()
@@ -2197,12 +2217,12 @@ mod tests {
         let app = app(&mem);
         app.save_settings(three_projects()).unwrap();
         let first = app
-            .save_profile(profile(), None, None)
+            .save_profile(profile(), SaveScope::Process, None, None)
             .unwrap()
             .profile
             .unwrap();
         let s = app
-            .save_profile(profile(), None, Some("c".into()))
+            .save_profile(profile(), SaveScope::Project, None, Some("c".into()))
             .unwrap()
             .settings
             .unwrap();
@@ -2212,6 +2232,8 @@ mod tests {
         form.token = String::new();
         form.settings.projects[2].profile_id = None;
         form.settings.process_defaults.clear();
+        form.settings.projects[0].profile_id = Some(first.id.clone());
+        form.settings.default_profile_id = Some(first.id.clone());
         app.save_settings(form.clone()).unwrap();
         app.refresh().await.unwrap();
         assert!(mem.cache.borrow().contains_key("a"));
@@ -2231,7 +2253,8 @@ mod tests {
         let mem = Mem::default();
         let app = app(&mem);
         app.save_settings(form("")).unwrap();
-        app.save_profile(profile(), None, None).unwrap();
+        app.save_profile(profile(), SaveScope::Process, None, None)
+            .unwrap();
         let legacy = "https://tfs.example.com/tfs";
         mem.settings
             .borrow_mut()
@@ -2304,7 +2327,9 @@ mod tests {
         let mut old = profile();
         old.format = PROFILE_FORMAT + 1;
         assert_eq!(
-            app.save_profile(old, None, None).unwrap_err().code,
+            app.save_profile(old, SaveScope::Process, None, None)
+                .unwrap_err()
+                .code,
             ErrorCode::InvalidInput
         );
     }
@@ -2328,7 +2353,8 @@ mod tests {
     async fn with_data(mem: &Mem) -> TestApp<'_> {
         let app = app(mem);
         app.save_settings(three_projects()).unwrap();
-        app.save_profile(profile(), None, None).unwrap();
+        app.save_profile(profile(), SaveScope::Process, None, None)
+            .unwrap();
         app.refresh().await.unwrap();
         app.history(one_day()).await.unwrap();
         let mut cache = mem.cache.borrow_mut();
@@ -2623,7 +2649,8 @@ mod tests {
         let key = connection.entra_token_key();
         let snap = app.save_settings(entra).unwrap();
         assert!(!snap.has_token);
-        app.save_profile(profile(), None, None).unwrap();
+        app.save_profile(profile(), SaveScope::Process, None, None)
+            .unwrap();
         let err = app.refresh().await.unwrap_err();
         assert_eq!(err.code, ErrorCode::NoToken);
         assert!(err.message.contains("Sign in with Microsoft"));

@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import type { SaveScope } from '../api/generated/SaveScope';
+import { isAppError } from '../api/client';
 import shared from '../../crates/adomap-core/testdata/profile-rules.json';
 import {
   adoptProfiles,
   checkDelete,
-  fillDefaults,
   IN_USE,
-  prepareSave,
+  planSave,
+  profileRole,
   resolveProfile,
+  withProcessProfile,
   type ProfileDefaults,
   type RuleProfile,
   type RuleProject,
@@ -19,9 +22,8 @@ interface Case {
   projects?: RuleProject[];
   saved: string[];
   any?: boolean;
-  profile?: RuleProfile;
+  scope?: SaveScope;
   profile_id?: string;
-  template?: string;
   profiles?: RuleProfile[];
   migrated?: string[];
   expected: unknown;
@@ -36,14 +38,26 @@ function run(c: Case): unknown {
         const r = resolveProfile(c.defaults, p, exists);
         return r ? { profile_id: r.profileId, source: r.source } : null;
       });
-    case 'prepare_save': {
+    case 'save': {
       const project = projects[0];
-      if (!project || !c.profile) throw new Error('needs a project and a profile');
-      const { pin, processTemplateId } = prepareSave(c.defaults, project, c.profile, exists);
-      return { pin, process_template_id: processTemplateId };
+      if (!project || !c.scope) throw new Error('needs a project and a scope');
+      const role = profileRole(c.defaults, projects, project, exists);
+      const used = (d: ProfileDefaults, list: RuleProject[]) =>
+        list.map((p) => resolveProfile(d, p, (id) => id === 'new' || exists(id))?.profileId ?? null);
+      let plan;
+      try {
+        plan = planSave(c.defaults, projects, project, c.scope, exists);
+      } catch (e) {
+        return { role, refused: isAppError(e) && e.message };
+      }
+      const saved = plan.target ?? 'new';
+      const defaults = plan.point ? withProcessProfile(c.defaults, project, saved) : c.defaults;
+      const after = used(
+        defaults,
+        projects.map((p) => (plan.pin && p === project ? { ...p, profile_id: saved } : p)),
+      );
+      return { role, saved, pin: plan.pin, before: used(c.defaults, projects), after };
     }
-    case 'fill_defaults':
-      return fillDefaults(c.defaults, c.profile_id ?? '', c.template ?? '', exists);
     case 'adopt': {
       const r = adoptProfiles(c.defaults, projects, c.profiles ?? [], c.migrated ?? [], exists);
       return { process_defaults: r.processDefaults, adopted: r.adopted };

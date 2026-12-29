@@ -4,6 +4,7 @@ use adomap_app::domain::dto::SettingsForm;
 use adomap_app::domain::error::{AppError, ErrorCode};
 use adomap_app::domain::history::{HistoryItem, HistoryRequest, HistorySnapshot};
 use adomap_app::domain::profile::{DependencyLink, Detection, NoteSeverity, Profile};
+use adomap_app::domain::profile_rules::SaveScope;
 use adomap_app::domain::secret::Secret;
 use adomap_app::domain::settings::{
     is_provisional_id, Connection, ProfileSource, ProjectEntry, ProjectOverlay, Settings, Target,
@@ -1031,7 +1032,9 @@ async fn projects_on_one_process_share_its_profile() {
     ));
 
     let detected = app.detect_profile().await.unwrap();
-    let snap = app.save_profile(detected.profile, None, None).unwrap();
+    let snap = app
+        .save_profile(detected.profile, SaveScope::Process, None, None)
+        .unwrap();
     let settings_now = snap.settings.unwrap();
     let atlas = settings_now.active().unwrap().clone();
     assert!(!is_provisional_id(&atlas.id));
@@ -1045,7 +1048,7 @@ async fn projects_on_one_process_share_its_profile() {
     let snap = app
         .save_settings(with_project(settings_now.clone(), borealis))
         .unwrap();
-    assert_eq!(snap.profile_source, Some(ProfileSource::CollectionDefault));
+    assert_eq!(snap.profile_source, None);
     // The mock serves work items of its first project only: the fetch fails, the lookup stays.
     let _ = app.refresh().await;
     let snap = app.load_state();
@@ -1068,7 +1071,7 @@ async fn projects_on_one_process_share_its_profile() {
     assert!(!is_provisional_id(&entry.id));
     assert!(!entry.process_template_id.is_empty());
     assert_ne!(entry.process_template_id, agile);
-    assert_eq!(snap.profile_source, Some(ProfileSource::CollectionDefault));
+    assert_eq!(snap.profile_source, None);
     assert!(mock
         .requests()
         .iter()
@@ -1207,7 +1210,8 @@ async fn history_is_kept_with_the_project_cache() {
     let dir = tempfile::tempdir().unwrap();
     let app = desktop_app(&mock, dir.path());
     let detected = app.detect_profile().await.unwrap();
-    app.save_profile(detected.profile, None, None).unwrap();
+    app.save_profile(detected.profile, SaveScope::Process, None, None)
+        .unwrap();
     app.refresh().await.unwrap();
     let posts = || {
         mock.requests()
@@ -1286,7 +1290,8 @@ async fn history_is_kept_with_the_project_cache() {
         ..ProjectOverlay::default()
     };
     let profile = app.load_state().profile.unwrap();
-    app.save_profile(profile, Some(overlay), None).unwrap();
+    app.save_profile(profile, SaveScope::Process, Some(overlay), None)
+        .unwrap();
     app.refresh().await.unwrap();
     let before = posts();
     app.history(request).await.unwrap();
@@ -1337,7 +1342,8 @@ async fn held_app(mock: &MockServer, dir: &std::path::Path) -> (HeldApp, OtherPr
     form.token = PAT.into();
     cli.save_settings(form).unwrap();
     let detected = cli.detect_profile().await.unwrap();
-    cli.save_profile(detected.profile, None, None).unwrap();
+    cli.save_profile(detected.profile, SaveScope::Process, None, None)
+        .unwrap();
     keyring.reads();
     let secrets = AskOnce::new(keyring.clone());
     let app = AppService::new(AzureDevOpsSource, DefaultAuthFactory, secrets, files())

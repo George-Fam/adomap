@@ -2,6 +2,7 @@ import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { ProjectEntry } from '../api/generated/ProjectEntry';
 import type { ProjectInfo } from '../api/generated/ProjectInfo';
 import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
+import type { SaveScope } from '../api/generated/SaveScope';
 import type { Settings } from '../api/generated/Settings';
 
 // Must stay in sync with Settings::default() in crates/adomap-core/src/domain/settings.rs.
@@ -117,6 +118,17 @@ export function withProcessDefault(settings: Settings, templateId: string, profi
 
 export function projectsUsing(snapshot: AppSnapshot | null | undefined, profileId: string): string[] {
   return snapshot?.profiles.find((p) => p.id === profileId)?.projects ?? [];
+}
+
+// Null: the profile reaches other projects, so the person is asked.
+export function scopeWithoutAsking(snapshot: AppSnapshot | null | undefined, oneProject: boolean): SaveScope | null {
+  const role = snapshot?.profile_role;
+  if (oneProject || role === 'own') return 'project';
+  if (!role) return 'process';
+  // The others of this process keep the collection default.
+  if (role === 'fallback') return 'project';
+  if (projectsUsing(snapshot, snapshot.profile?.id ?? '').length > 1) return null;
+  return role === 'process' ? 'process' : 'project';
 }
 
 const otherProjects = (n: number): string => (n === 1 ? '1 other project' : `${n} other projects`);

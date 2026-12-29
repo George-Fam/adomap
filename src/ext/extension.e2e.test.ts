@@ -249,12 +249,12 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     expect(detection.profile.levels.map((l) => l.types)).toEqual(expectedLevels());
 
     const refused = (await client
-      .saveProfile({ ...detection.profile, levels: [] })
+      .saveProfile({ ...detection.profile, levels: [] }, 'process')
       .catch((e: unknown) => e)) as AppError;
     expect(refused.code).toBe('invalid_input');
     expect(docsIn(fake.data.docs, PROFILES_COLLECTION)).toEqual([]);
 
-    const first = await client.saveProfile(detection.profile);
+    const first = await client.saveProfile(detection.profile, 'process');
     expect(docsIn(fake.data.docs, PROFILES_COLLECTION)).toHaveLength(1);
     expect(client.profileMeta()?.saved_by).toBe('Test User');
     const shared = first.profile!;
@@ -294,12 +294,12 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     );
 
     const hidden = sc.items[0]!.state;
-    await b.saveProfile({ ...shared, hidden_states: [hidden] });
+    await b.saveProfile({ ...shared, hidden_states: [hidden] }, 'process');
     const aAfter = await createExtClient(deps).getState();
     expect(aAfter.profile?.hidden_states).toEqual([hidden]);
     expect(docsIn(fake.data.docs, PROFILES_COLLECTION)).toHaveLength(1);
 
-    const forked = await b.saveProfile({ ...aAfter.profile!, id: '', name: 'Fork', hidden_states: [] });
+    const forked = await b.saveProfile({ ...aAfter.profile!, id: '', name: 'Fork', hidden_states: [] }, 'project');
     expect([forked.profile?.name, forked.profile_source]).toEqual(['Fork', 'pinned']);
     expect(forked.settings?.process_defaults).toEqual({ [T1]: shared.id });
     expect((await createExtClient(deps).getState()).profile?.id).toBe(shared.id);
@@ -336,7 +336,7 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     expect(old.settings?.projects[0]?.overlay.wiql_filter).toBe(FILTER_V1);
     checkSnapshot((await oldClient.refresh()).data, detection.profile);
     expect([...fake.data.docs]).toEqual(before);
-    const moved = await oldClient.saveProfile(old.profile!);
+    const moved = await oldClient.saveProfile(old.profile!, 'process');
     const movedId = moved.profile!.id;
     expect(moved.profile).toEqual({ ...detection.profile, id: movedId, process_template_id: T2 });
     expect(moved.settings?.projects[0]?.overlay.wiql_filter).toBe(FILTER_V1);
