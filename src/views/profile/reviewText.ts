@@ -111,15 +111,22 @@ export function questionText(q: Question, asked: Questions, snap: AppSnapshot): 
   };
 }
 
-/** For whom the answers count: a heading, and the names below it. */
-export function reachText(snap: AppSnapshot, { scope }: Questions): Asked {
-  const project = activeProject(snap.settings);
-  if (scope === 'project') return { question: `Applies to ${project?.name ?? ''} only`, hint: '' };
-  const active = project?.id ?? '';
+/** The projects that the answers count for: how many, their names, and those of the others. */
+export function reachOf(snap: AppSnapshot, { scope }: Questions): { count: number; names: string; others: string } {
+  const active = activeProject(snap.settings)?.id ?? '';
   const ids = scope === 'process' ? (snap.process_projects ?? []) : projectsUsing(snap, snap.profile?.id ?? '');
   const all = ids.includes(active) ? ids : [active, ...ids];
-  const on = scope === 'process' ? `on ${snap.process_name ?? 'this process'}` : 'that share this profile';
-  return { question: `Applies to ${plural(all.length, 'project')} ${on}`, hint: namesOf(all, snap) };
+  const others = all.filter((id) => id !== active);
+  return { count: all.length, names: namesOf(all, snap), others: others.length > 0 ? namesOf(others, snap) : '' };
+}
+
+/** For whom the answers count: a heading, and the names below it. */
+export function reachText(snap: AppSnapshot, asked: Questions): Asked {
+  if (asked.scope === 'project')
+    return { question: `Applies to ${activeProject(snap.settings)?.name ?? ''} only`, hint: '' };
+  const { count, names } = reachOf(snap, asked);
+  const on = asked.scope === 'process' ? `on ${snap.process_name ?? 'this process'}` : 'that share this profile';
+  return { question: `Applies to ${plural(count, 'project')} ${on}`, hint: names };
 }
 
 export interface Refusal {
@@ -128,15 +135,17 @@ export interface Refusal {
   error: AppError | null;
   // Whether questions are left. Null: not known, because the data could not be loaded.
   open: boolean | null;
+  // For this project only, after the answers for all projects were saved.
+  project?: string | undefined;
 }
 
-const NOT_SAVED = 'Your answers were not saved.';
+const notSaved = (project?: string): string => `answers${project ? ` for ${project}` : ''} were not saved`;
 
-export const noLevelText = (name: string): string =>
-  `${NOT_SAVED} ${name} must show at least one level. Change your answers.`;
+export const noLevelText = (name: string, project?: string): string =>
+  `Your ${notSaved(project)}. ${name} must show at least one level. Change your answers.`;
 
 /** Why the answers were not saved. The host tells to overwrite the other version, but answers are added to it. */
-export function refusedText({ before, after, error, open }: Refusal): string {
+export function refusedText({ before, after, error, open, project }: Refusal): string {
   const versionOf = (snap: AppSnapshot | null) => snap?.profiles.find((p) => p.id === snap.profile?.id)?.current;
   const theirs = versionOf(after);
   const changed = !!theirs && JSON.stringify(theirs) !== JSON.stringify(versionOf(before));
@@ -144,7 +153,16 @@ export function refusedText({ before, after, error, open }: Refusal): string {
   if (!error?.moved && changed) {
     const who = theirs.saved_by ? shortName(theirs.saved_by) : 'Someone else';
     const again = open ? ' Save again to add yours without overwriting theirs.' : none;
-    return `${who} saved changes while you were reviewing, so your answers were not saved.${again}`;
+    return `${who} saved changes while you were reviewing, so your ${notSaved(project)}.${again}`;
   }
-  return `${error?.message ?? NOT_SAVED}${none}`;
+  const reason = error?.message ?? '';
+  return `${project || !reason ? `Your ${notSaved(project)}.` : ''} ${reason}`.trim() + none;
+}
+
+/** The answers that were given in the review before the list for one project was opened. */
+export function reviewAnswersText(count: number, shared: boolean, done: boolean): string {
+  const one = count === 1;
+  const which = one ? 'Your answer' : done ? 'Your answers' : `Your ${count} answers`;
+  const verb = done ? (one ? 'was' : 'were') : 'will be';
+  return `${which} from the review ${verb} saved${done ? '' : ' first'}${shared ? ' for all projects' : ''}.`;
 }

@@ -26,7 +26,16 @@ import { processCheck } from './processCheck';
 import type { Answers, Question, Questions } from './processQuestions';
 import { profileTargets } from './profileTarget';
 import { heard, say, shownQuestions, type Said } from './review';
-import { noLevelText, questionText, reachText, refusedText, type Asked } from './reviewText';
+import { OnlyProject } from './onlyProject';
+import {
+  noLevelText,
+  questionText,
+  reachOf,
+  reachText,
+  refusedText,
+  reviewAnswersText,
+  type Asked,
+} from './reviewText';
 
 type Answer = boolean | StateCategory;
 
@@ -87,15 +96,22 @@ export function ReviewDialog({ store, onClose }: ReviewProps) {
   const [said, setSaid] = useState<readonly Said[]>([]);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
+  // The list for this project only, and what is chosen there. A refused save keeps both.
+  const [only, setOnly] = useState(false);
+  const [picks, setPicks] = useState<readonly Said[]>([]);
   const title = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const onlyButton = useRef<HTMLButtonElement>(null);
+  const wentBack = useRef(false);
   // After a refusal it was not known what is still asked.
   const unknown = useRef(false);
   const sharedId = useId();
   const mineId = useId();
   // The row that had the focus can be gone after its own answer.
   useLayoutEffect(() => {
-    if (document.activeElement === null || document.activeElement === document.body) title.current?.focus();
+    if (document.activeElement === null || document.activeElement === document.body)
+      ((wentBack.current && onlyButton.current) || title.current)?.focus();
+    wentBack.current = false;
   });
 
   useEffect(() => void store.learnProcessName(), [store]);
@@ -109,7 +125,7 @@ export function ReviewDialog({ store, onClose }: ReviewProps) {
   const mine = list.filter((q) => !shared.includes(q));
   const givenShared = shared.filter((q) => given.has(q.key)).length;
   const target = profileTargets(snap).find((t) => t.scope === asked?.scope);
-  const onlyMine = given.size > 0 && givenShared === 0;
+  const onlyMine = givenShared === 0 && (given.size > 0 || shared.length === 0);
   const button = asked?.scope !== 'project' && !onlyMine && target ? target.button : `Save for ${project}`;
   const first = asked?.more || list.some((q) => q.kind === 'process');
 
@@ -125,19 +141,24 @@ export function ReviewDialog({ store, onClose }: ReviewProps) {
 
   const showTop = (): void => body.current?.scrollTo({ top: 0 });
 
-  async function refused(outcome: 'refused' | 'no_level', before: typeof snap): Promise<void> {
+  // `saved`: the answers from the review, if they were saved before the ones for this project only.
+  async function refused(outcome: 'refused' | 'no_level', before: typeof snap, saved?: Answers): Promise<void> {
     const { error, snapshot: after } = store.get();
     store.clearError();
     // Somebody else can have answered. Without the loaded items or a new check, nobody can tell what is left to ask.
     const known = await check.renew();
     unknown.current = !known;
-    const next = known ? shownQuestions(store.get().snapshot, check.questions()) : asked;
+    const left = asked && { ...asked, list: asked.list.filter((q) => !saved?.has(q.key)) };
+    const next = known ? shownQuestions(store.get().snapshot, check.questions()) : left;
     setAsked(next);
+    if (saved) setSaid([]);
+    if (!next || next.scope === 'project' || !next.list.some((q) => !isOwn(q))) setOnly(false);
     const text =
       outcome === 'no_level'
-        ? noLevelText(project)
-        : refusedText({ before, after, error, open: known ? !!next : null });
-    setMessage({ kind: 'error', text });
+        ? noLevelText(project, saved && project)
+        : refusedText({ before, after, error, open: known ? !!next : null, project: saved && project });
+    const lead = saved ? `${reviewAnswersText(givenShared || saved.size, givenShared > 0, true)} ` : '';
+    setMessage({ kind: 'error', text: `${lead}${text}` });
     showTop();
   }
 
@@ -148,7 +169,23 @@ export function ReviewDialog({ store, onClose }: ReviewProps) {
     if (!(await check.renew())) return false;
     // What a person has not seen is not saved.
     const now = shownQuestions(store.get().snapshot, check.questions());
-    return !!now && heard(now, said).size === given.size;
+    const same = (some: readonly Said[]) => !!now && !!asked && heard(now, some).size === heard(asked, some).size;
+    return same(said) && same(picks);
+  }
+
+  // The answers for all projects first: once the project has its own copy, this page is not asked about the others.
+  async function saveOnly(picked: Answers): Promise<void> {
+    const start = store.get().snapshot;
+    if (given.size > 0) {
+      const outcome = (await isReady()) ? await check.save(given) : 'refused';
+      if (outcome !== 'saved') return refused(outcome, start);
+    }
+    const saved = given.size > 0 ? given : undefined;
+    const between = store.get().snapshot;
+    const outcome = (await isReady()) ? await check.save(picked, 'project') : 'refused';
+    if (outcome !== 'saved') return refused(outcome, between, saved);
+    onClose();
+    if (canRefreshByItself(store.get().snapshot)) void store.refresh();
   }
 
   async function saveReview(): Promise<void> {
@@ -211,7 +248,36 @@ export function ReviewDialog({ store, onClose }: ReviewProps) {
       </ul>
     );
   const reach = asked && snap && reachText(snap, asked);
+  const offersOnly = !!asked && !!snap && asked.scope !== 'project' && reachOf(snap, asked).others !== '';
 
+  if (only && asked && snap)
+    return (
+      <Dialog open modalType="modal" onOpenChange={(_, d) => closesOn(d, saving) && onClose()}>
+        <DialogSurface className="profile-dialog">
+          <OnlyProject
+            asked={asked}
+            snap={snap}
+            given={{ count: givenShared || given.size, shared: givenShared > 0, keys: given }}
+            picks={picks}
+            message={message?.text ?? null}
+            onPick={(next) => {
+              setPicks(next);
+              setMessage(null);
+            }}
+            saving={saving}
+            busy={busy}
+            titleRef={title}
+            bodyRef={body}
+            onBack={() => {
+              wentBack.current = true;
+              setMessage(null);
+              setOnly(false);
+            }}
+            onSave={(picked) => void run(() => saveOnly(picked))}
+          />
+        </DialogSurface>
+      </Dialog>
+    );
   return (
     <Dialog open modalType="modal" onOpenChange={(_, d) => closesOn(d, saving) && onClose()}>
       <DialogSurface className="profile-dialog">
@@ -227,10 +293,27 @@ export function ReviewDialog({ store, onClose }: ReviewProps) {
             )}
             {reach && shared.length > 0 && (
               <section className="review-group" role="group" aria-labelledby={sharedId}>
-                <Text as="h3" id={sharedId} weight="semibold">
-                  {reach.question}
-                </Text>
-                {reach.hint && <small>{reach.hint}</small>}
+                <div className="review-head">
+                  <div className="review-text">
+                    <Text as="h3" id={sharedId} weight="semibold">
+                      {reach.question}
+                    </Text>
+                    {reach.hint && <small>{reach.hint}</small>}
+                  </div>
+                  {offersOnly && (
+                    <Button
+                      ref={onlyButton}
+                      size="small"
+                      disabledFocusable={saving || shared.every((q) => given.has(q.key))}
+                      onClick={() => {
+                        setMessage(null);
+                        setOnly(true);
+                      }}
+                    >
+                      {`For ${project} only…`}
+                    </Button>
+                  )}
+                </div>
                 {rows(shared)}
               </section>
             )}

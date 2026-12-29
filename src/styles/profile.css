@@ -224,6 +224,14 @@
   font-size: var(--fontSizeBase200);
   line-height: var(--lineHeightBase200);
 }
+.review-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacingHorizontalM);
+}
+.review-head > .fui-Button {
+  flex: none;
+}
 .review-list {
   margin: 0;
   padding: 0;

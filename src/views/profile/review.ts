@@ -74,6 +74,12 @@ export function say(asked: Questions, said: readonly Said[], key: string, value:
   return q ? [...others, { key, value, says: says(q, asked.scope) }] : others;
 }
 
+/** Without this line, and without what needs it. */
+export function unsay(asked: Questions, said: readonly Said[], key: string): Said[] {
+  const left = tick(asked.review.lines, new Set(heard(asked, said).keys()), key, false);
+  return said.filter((s) => left.has(s.key));
+}
+
 /**
  * The answers that count. After the profile was read again, a question can say something else under the same key, and the
  * answer to the old one is gone, together with what followed from it.

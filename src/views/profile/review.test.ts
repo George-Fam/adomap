@@ -9,8 +9,8 @@ import type { UnknownUse } from '../../api/generated/UnknownUse';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { DEFAULT_SETTINGS, projectEntry } from '../../domain/settings';
 import { processQuestions, type CheckedProcess, type Questions } from './processQuestions';
-import { affected, barText, heard, say, shownQuestions, type Said } from './review';
-import { questionText, reachText, refusedText } from './reviewText';
+import { affected, barText, heard, say, shownQuestions, unsay, type Said } from './review';
+import { questionText, reachText, refusedText, reviewAnswersText } from './reviewText';
 
 const { base } = shared;
 const shape = base.shape as unknown as ProcessShape;
@@ -168,6 +168,8 @@ describe('the review', () => {
     // The no to the type only followed from the no to its level.
     expect(answers(askedLines([line('type'), line('other')]), say(asked, [], 'level', false))).toEqual({});
     expect(answers(asked, say(asked, no, 'level', true))).toEqual({ type: true, level: true });
+    expect(answers(asked, unsay(asked, yes, 'level'))).toEqual({});
+    expect(answers(asked, unsay(asked, say(asked, yes, 'other', true), 'type'))).toEqual({ other: true });
   });
 
   it('drops an answer when the question says something else', () => {
@@ -240,8 +242,12 @@ describe('the review', () => {
       'Casey Placeholder saved changes while you were reviewing, so your answers were not saved. Save again to add yours without overwriting theirs.',
     );
     expect(refusedText({ ...told, after: before })).toBe('No answer.');
+    // The first of two saves worked.
+    expect(refusedText({ ...told, after: before, project: 'Atlas' })).toBe('Your answers for Atlas were not saved. No answer.'); // prettier-ignore
     // Without the data, nobody knows whether questions are left.
     expect(refusedText({ ...told, after: before, open: null })).toBe('No answer.');
     expect(refusedText({ ...told, open: false })).toContain('were not saved. There is nothing left to answer.');
+    expect(reviewAnswersText(1, true, false)).toBe('Your answer from the review will be saved first for all projects.');
+    expect(reviewAnswersText(2, false, true)).toBe('Your answers from the review were saved.');
   });
 });
