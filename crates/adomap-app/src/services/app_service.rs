@@ -15,7 +15,8 @@ use crate::domain::mark::{Marks, ReadMark};
 use crate::domain::profile::{new_profile_id, Detection, Profile};
 use crate::domain::profile_rules::{
     adopt_profiles, apply_save, check_delete, fill_new_fields, filled_notice, needs_new_fields,
-    plan_save, previous_pin, process_reach, profile_role, tidy_declined, SaveScope,
+    plan_save, previous_pin, process_exceptions, process_reach, profile_role, tidy_declined,
+    SaveScope,
 };
 use crate::domain::secret::Secret;
 use crate::domain::settings::{
@@ -43,6 +44,8 @@ pub struct AppService<S, A, K, F> {
     // Projects migrated from 0.3 whose process is still unknown; only these may adopt a processless collection default.
     migrated: Mutex<HashSet<String>>,
     field_lists: Mutex<HashMap<String, BTreeSet<String>>>,
+    // By project; in memory only, because a process can be renamed.
+    process_names: Mutex<HashMap<String, String>>,
     // Retains dropped history caches by scope so switching a project's team and back avoids refetching (#159).
     parked_history: Mutex<Vec<(String, HistoryCache)>>,
     warnings: Vec<String>,
@@ -161,6 +164,7 @@ where
             failed_lookups: Mutex::new(HashSet::new()),
             migrated: Mutex::new(HashSet::new()),
             field_lists: Mutex::new(HashMap::new()),
+            process_names: Mutex::new(HashMap::new()),
             parked_history: Mutex::new(Vec::new()),
             warnings: Vec::new(),
             held: Arc::default(),
@@ -252,6 +256,23 @@ where
         lock_unpoisoned(&self.field_lists)
     }
 
+    fn process_names(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        lock_unpoisoned(&self.process_names)
+    }
+
+    fn process_name(&self, settings: &Settings, project: &ProjectEntry) -> Option<String> {
+        let key = lookup_key(settings, &project.id);
+        self.process_names().get(&key).cloned()
+    }
+
+    // The caller holds the write lock for the sign-in that asked.
+    fn keep_process_name(&self, settings: &Settings, info: &ProjectInfo) {
+        if !info.process_name.is_empty() {
+            let key = lookup_key(settings, &info.id.to_ascii_lowercase());
+            self.process_names().insert(key, info.process_name.clone());
+        }
+    }
+
     fn settings(&self) -> Result<Settings, AppError> {
         SettingsStore::load(&self.files).ok_or_else(|| invalid("Settings are not configured yet."))
     }
@@ -293,6 +314,7 @@ where
         self.parked_history().clear();
         self.failed_lookups().clear();
         self.field_lists().clear();
+        self.process_names().clear();
     }
 
     fn current_sign_in(&self) -> u64 {
@@ -515,7 +537,13 @@ where
         let process_projects = active
             .map(|(s, p)| process_reach(s, p, saved(&profiles)))
             .unwrap_or_default();
+        let process_exceptions = active
+            .map(|(s, p)| process_exceptions(s, p, saved(&profiles)))
+            .unwrap_or_default();
         let profile_role = active.and_then(|(s, p)| profile_role(s, p, saved(&profiles)));
+        let process_name = active.and_then(|(s, p)| self.process_name(s, p));
+        let projects = settings.iter().flat_map(|s| &s.projects);
+        let project_names = projects.map(|p| (p.id.clone(), p.name.clone())).collect();
         AppSnapshot {
             settings,
             has_token,
@@ -523,6 +551,9 @@ where
             profile_source,
             profile_role,
             process_projects,
+            process_exceptions,
+            project_names,
+            process_name,
             profiles: summaries,
             fetched_at: cache.as_ref().map(|c| c.fetched_at),
             data: cache.map(|c| c.data),
@@ -565,6 +596,9 @@ where
         let Ok(_guard) = self.same_sign_in(auth.sign_in) else {
             return settings;
         };
+        if let Some(info) = &found {
+            self.keep_process_name(&settings, info);
+        }
         let Some(mut fresh) = SettingsStore::load(&self.files) else {
             return settings;
         };
@@ -747,9 +781,21 @@ where
 
     pub async fn learn_project(&self) -> Result<AppSnapshot, AppError> {
         let (settings, sign_in) = self.start()?;
-        if active(&settings).is_ok_and(needs_learning) {
+        let Ok(project) = active(&settings) else {
+            return Ok(self.load_state());
+        };
+        if needs_learning(project) {
             let auth = self.authenticator(&settings, sign_in).await?;
             self.learn_active(settings, &auth, true).await;
+        } else if self.process_name(&settings, project).is_none() {
+            let auth = self.authenticator(&settings, sign_in).await?;
+            let reply = self
+                .source
+                .project_info(&settings.connection, &project.id, auth.as_ref())
+                .await;
+            if let (Ok(info), Ok(_guard)) = (reply, self.same_sign_in(auth.sign_in)) {
+                self.keep_process_name(&settings, &info);
+            }
         }
         Ok(self.load_state())
     }
@@ -1990,6 +2036,7 @@ mod tests {
         assert_ne!(copy.id, process.id);
         assert_eq!(snap.profile_role, Some(ProfileRole::Own));
         assert_eq!(snap.process_projects, ["b"]);
+        assert_eq!(snap.process_exceptions, ["a"]);
         assert_eq!(used(&snap, "b"), Some(process.id.clone()));
         assert_eq!(mem.profiles.borrow()[&process.id], process);
 
@@ -2049,6 +2096,60 @@ mod tests {
         let snap = app.save_settings(learnt).unwrap();
         assert_eq!(snap.profile.unwrap().process_template_id, "t1");
         assert_eq!(snap.settings.unwrap().process_defaults.get("t1"), Some(&id));
+    }
+
+    #[tokio::test]
+    async fn the_process_name_takes_one_request_and_only_when_asked_for() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(form_for("DefaultCollection", "Learnt", "secret"))
+            .unwrap();
+        let snap = app.learn_project().await.unwrap();
+        assert_eq!(snap.process_name.as_deref(), Some("Synthetic"));
+        let id = snap.settings.unwrap().active_project.unwrap();
+        assert_eq!(
+            snap.project_names,
+            BTreeMap::from([(id, "Learnt".to_string())])
+        );
+        let app = super::tests::app(&mem);
+        let lookups = || app.source.lookups.load(std::sync::atomic::Ordering::SeqCst);
+        app.save_profile(profile(), SaveScope::Process, None, None)
+            .unwrap();
+        app.refresh().await.unwrap();
+        assert_eq!((app.load_state().process_name, lookups()), (None, 0));
+        app.source
+            .down
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(app.learn_project().await.unwrap().process_name, None);
+        app.source
+            .down
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        for _ in 0..2 {
+            let snap = app.learn_project().await.unwrap();
+            assert_eq!(snap.process_name.as_deref(), Some("Synthetic"));
+        }
+        assert_eq!(lookups(), 2);
+    }
+
+    #[test]
+    fn project_settings_are_saved_without_the_profile() {
+        let mem = Mem::default();
+        let app = app(&mem);
+        app.save_settings(three_projects()).unwrap();
+        let snap = app
+            .save_profile(profile(), SaveScope::Process, None, None)
+            .unwrap();
+        let before = mem.profiles.borrow().clone();
+        let mut settings = snap.settings.unwrap();
+        settings.projects[0].overlay.area_path = "Atlas\\Team".into();
+        let token = String::new();
+        let snap = app.save_settings(SettingsForm { settings, token }).unwrap();
+        let project = snap.settings.unwrap().active().unwrap().clone();
+        assert_eq!(project.overlay.area_path, "Atlas\\Team");
+        assert_eq!(project.profile_id, None);
+        assert_eq!(snap.profile_role, Some(ProfileRole::Process));
+        assert_eq!(*mem.profiles.borrow(), before);
+        assert!(mem.previous.borrow().is_empty());
     }
 
     #[tokio::test]

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,20 @@ pub struct AppSnapshot {
     #[serde(default)]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub process_projects: Vec<String>,
+    /// Ids of the projects on the active project's process that such a save does not change: they
+    /// have a profile of their own or share one. Projects of unknown process are not among them.
+    #[serde(default)]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub process_exceptions: Vec<String>,
+    /// Names of the projects that adomap knows, by id. The web extension has only the active one in
+    /// `settings`.
+    #[serde(default)]
+    #[ts(as = "Option<BTreeMap<String, String>>", optional)]
+    pub project_names: BTreeMap<String, String>,
+    /// Name of the active project's process. Missing while no answer of the server gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub process_name: Option<String>,
     pub profiles: Vec<ProfileSummary>,
     pub data: Option<Snapshot>,
     #[ts(type = "number | null")]

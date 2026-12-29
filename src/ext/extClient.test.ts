@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppError } from '../api/generated/AppError';
+import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { HistoryRequest } from '../api/generated/HistoryRequest';
 import type { Profile } from '../api/generated/Profile';
 import type { Settings } from '../api/generated/Settings';
@@ -431,6 +432,85 @@ describe('extClient save scopes', () => {
     await a.saveProfile(profile('Four'), 'project');
     expect(names()).toEqual({ agile: 'Agile', one: 'Four' });
     expect(await own()).toMatchObject({ projects: [PROJECT_ID], previous: { profile: { name: 'Three' } } });
+  });
+
+  it('gives the names of the projects it knows, and of its process, without a request of its own', async () => {
+    const { data, open } = two();
+    await open(OTHER, 'Other User').getState();
+    data.docs.set(`${PROJECTS_COLLECTION}/unnamed`, { id: 'unnamed', __etag: 1 });
+    expect((await open(PROJECT_ID, 'Test User').getState()).project_names).toEqual({ [PROJECT_ID]: '1', [OTHER]: '2' });
+
+    const project_info = vi.fn(async (_s: string, id: string) =>
+      JSON.stringify({ id, name: 'Demo Project', process_template_id: 't1', process_name: 'Agile' }),
+    );
+    const { client } = setup({}, { project_info });
+    await client.getState();
+    expect((await client.getState()).process_name).toBe('Agile');
+    expect(project_info).toHaveBeenCalledTimes(1);
+  });
+
+  it('names as exceptions only projects that it knows to be on the same process', async () => {
+    const { data, open } = two();
+    await open(OTHER, 'Other User').saveProfile(profile('Own'), 'project');
+    const put = (id: string, process_template_id: string) =>
+      data.docs.set(`${PROJECTS_COLLECTION}/${id}`, { id, profile_id: 'own', process_template_id, __etag: 1 });
+    put('elsewhere', 't2');
+    put('unknown', '');
+    expect(await open(PROJECT_ID, 'Test User').getState()).toMatchObject({
+      process_projects: [PROJECT_ID],
+      process_exceptions: [OTHER],
+    });
+  });
+
+  it('saves project settings in the document of the project only, and refuses to replace newer ones', async () => {
+    const { data, open } = two();
+    await open(OTHER, 'Other User').saveProfile(profile('Agile'), 'process');
+    const [a, b] = [open(PROJECT_ID, 'Test User'), open(PROJECT_ID, 'Test User')];
+    const filter = async (client: typeof a, wiql_filter: string, snap: AppSnapshot) =>
+      client.saveSettings({
+        settings: {
+          ...snap.settings!,
+          projects: snap.settings!.projects.map((p) => ({ ...p, overlay: { ...EMPTY_OVERLAY, wiql_filter } })),
+        },
+        token: '',
+      });
+    const [shownA, shownB] = [await a.getState(), await b.getState()];
+    const rest = () => structuredClone([...data.docs].filter(([k]) => k !== PROJECT_KEY));
+    const before = rest();
+    const saved = await filter(a, '[a] = 1', shownA);
+    expect(saved).toMatchObject({ profile_role: 'process', profile: { id: 'agile' }, data: null });
+    expect(data.docs.get(PROJECT_KEY)).toMatchObject({ profile_id: null, overlay: { wiql_filter: '[a] = 1' } });
+
+    await expect(filter(b, '[b] = 1', shownB)).rejects.toMatchObject({
+      code: 'storage',
+      message: expect.stringContaining('changed the settings of this project') as string,
+    });
+    expect(data.docs.get(PROJECT_KEY)).toMatchObject({ overlay: { wiql_filter: '[a] = 1' } });
+    await filter(b, '[b] = 1', shownB);
+    expect(data.docs.get(PROJECT_KEY)).toMatchObject({ overlay: { wiql_filter: '[b] = 1' } });
+    expect(rest()).toEqual(before);
+  });
+
+  it('keeps the project settings of someone else when a team unit is saved with them', async () => {
+    const { data, open } = two();
+    const a = open(PROJECT_ID, 'Test User');
+    const settings = (await a.getState()).settings!;
+    const save = (wiql_filter: string) => {
+      const doc = data.docs.get(PROJECT_KEY)!;
+      const overlay = { ...EMPTY_OVERLAY, wiql_filter: 'theirs' };
+      data.docs.set(PROJECT_KEY, { ...doc, overlay, saved_by: 'Other User', __etag: doc.__etag + 1 });
+      const projects = settings.projects.map((p) => ({
+        ...p,
+        team_units: { Alpha: 'count' as const },
+        overlay: { ...EMPTY_OVERLAY, wiql_filter },
+      }));
+      return a.saveSettings({ settings: { ...settings, projects }, token: '' });
+    };
+    await expect(save('mine')).rejects.toMatchObject({
+      message: expect.stringContaining('Someone else changed the settings of this project') as string,
+    });
+    const kept = { overlay: { wiql_filter: 'theirs' }, team_units: { Alpha: 'count' } };
+    expect(data.docs.get(PROJECT_KEY)).toMatchObject(kept);
   });
 
   it('copies its own profile when another project started using it after the page loaded', async () => {

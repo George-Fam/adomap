@@ -294,4 +294,36 @@ describe('store', () => {
     await s.learnProject();
     expect(api.listProjects).toHaveBeenCalledTimes(1);
   });
+
+  it('learnProcessName adds only the name, asks once, and is quiet on failure', async () => {
+    const entry = { ...EMPTY_ENTRY, id: 'guid-a', name: 'Atlas', process_template_id: 't1' };
+    const settings = { ...DEFAULT_SETTINGS, projects: [entry], active_project: entry.id };
+    vi.mocked(api.getState).mockResolvedValue(snap({ settings, fetched_at: 5 }));
+    const learnProject = vi.fn(() => Promise.reject<AppSnapshot>(new Error('offline')));
+    const s = createStore({ ...api, learnProject });
+    await s.load();
+    await s.learnProcessName();
+    expect(s.get().error).toBeNull();
+    learnProject.mockResolvedValue(snap({ settings, process_name: 'Agile' }));
+    await s.learnProcessName();
+    await s.learnProcessName();
+    expect(s.get().snapshot).toMatchObject({ process_name: 'Agile', fetched_at: 5 });
+    expect(learnProject).toHaveBeenCalledTimes(2);
+  });
+
+  it('saveOverlay sends only the settings, and reads the state again when it is refused', async () => {
+    const entry = { ...EMPTY_ENTRY, id: 'guid-a', name: 'Atlas' };
+    const settings = { ...DEFAULT_SETTINGS, projects: [entry], active_project: entry.id };
+    vi.mocked(api.getState).mockResolvedValue(snap({ settings }));
+    const s = createStore(api);
+    await s.load();
+    const overlay = { ...EMPTY_OVERLAY, area_path: 'Atlas\\Team' };
+    vi.mocked(api.saveSettings).mockRejectedValueOnce({ code: 'storage', message: 'changed' });
+    vi.mocked(api.getState).mockResolvedValue(snap({ settings, fetched_at: 7 }));
+    expect(await s.saveOverlay(overlay)).toBe(false);
+    expect(s.get().error?.message).toBe('changed');
+    expect(s.get().snapshot?.fetched_at).toBe(7);
+    expect(vi.mocked(api.saveSettings).mock.calls.at(-1)?.[0].settings.projects).toEqual([{ ...entry, overlay }]);
+    expect(api.saveProfile).not.toHaveBeenCalled();
+  });
 });

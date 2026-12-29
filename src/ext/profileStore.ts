@@ -15,6 +15,7 @@ import {
   isInUse,
   planSave,
   previousPin,
+  processExceptions,
   processProfile,
   processReach,
   profileRole,
@@ -87,6 +88,8 @@ export interface ProfileView {
   source: ProfileSource | null;
   role: ProfileRole | null;
   processProjects: string[];
+  processExceptions: string[];
+  projectNames: Record<string, string>;
   project: ProjectState;
   defaults: CollectionDefaults;
   summaries: ProfileSummary[];
@@ -653,13 +656,16 @@ export function createProfileStore(
 
   // Someone else saved a profile for this process or project in the meantime. Theirs stays; saving again replaces it.
   // The new profile of this page stays in the list: deleting it could hit someone who uses it by now.
-  async function overtaken(what: 'process' | 'project'): Promise<AppError> {
+  async function overtaken(
+    what: 'process' | 'project',
+    did = `changed the profile of this ${what}`,
+  ): Promise<AppError> {
     await load().catch(() => undefined);
     const by = what === 'process' ? defaults.by : projects.get(host.id)?.by;
     return conflictError(
       // This page can have written the document last, with another part of the same save.
       by && by.saved_by !== stamp().saved_by ? by : null,
-      `changed the profile of this ${what}`,
+      did,
       'Save again to use your version, or close and open Profile to see theirs.',
     );
   }
@@ -859,15 +865,32 @@ export function createProfileStore(
     }, stamp());
   }
 
+  // Writes only the document of this project. `before`: the settings this page had read when the save began.
+  async function saveOverlay(next: ProjectOverlay, before: ProjectOverlay): Promise<void> {
+    if (!loaded) await load();
+    if (fallback) throw onOldProfile('Project settings', 'the project settings');
+    const seen = canonical(before);
+    if (canonical(hostState().overlay) === canonical(next)) return;
+    let changed = false;
+    await writeProject((cur) => {
+      const base = cur ?? hostState();
+      changed = canonical(base.overlay) !== seen;
+      return changed ? null : { ...base, overlay: next };
+    }, stamp());
+    if (changed) throw await overtaken('project', 'changed the settings of this project');
+  }
+
+  const onOldProfile = (what: string, again: string) =>
+    storageError(
+      `${what} not saved: this project still uses a profile from before shared profiles. Open Profile and save once to move it to shared profiles, then save ${again} again.`,
+    );
+
   async function saveTeamUnits(next: TeamUnits): Promise<void> {
     const seen = hostState().team_units;
     const teams = [...new Set([...Object.keys(seen), ...Object.keys(next)])].filter((t) => seen[t] !== next[t]);
     if (teams.length === 0) return;
     if (!loaded) await load();
-    if (fallback)
-      throw storageError(
-        'Unit not saved: this project still uses a profile from before shared profiles. Open Profile and save once to move it to shared profiles, then save the unit again.',
-      );
+    if (fallback) throw onOldProfile('Unit', 'the unit');
     await writeProject((cur) => {
       const base = cur ?? hostState();
       const team_units = teams.reduce((all, t) => withTeamUnit(all, t, next[t] ?? null), base.team_units);
@@ -886,6 +909,7 @@ export function createProfileStore(
         ? { profile: entry.value.profile, overlay: project.overlay, meta: entry.value.meta }
         : null;
     const all = allProjects();
+    const known = fallback ? [...all, project] : all;
     const summaries: ProfileSummary[] = [...profiles.values()]
       .map(({ value: { profile, meta, stored, previous } }) => ({
         id: profile.id,
@@ -900,7 +924,9 @@ export function createProfileStore(
       stored,
       source: fallback ? 'pinned' : (resolved?.source ?? null),
       role: fallback ? 'own' : profileRole(shown, all, project, exists),
-      processProjects: processReach(shown, fallback ? [...all, project] : all, project, exists),
+      processProjects: processReach(shown, known, project, exists),
+      processExceptions: processExceptions(shown, known, project, exists),
+      projectNames: Object.fromEntries(known.filter((p) => p.name).map((p) => [p.id, p.name])),
       project,
       defaults: shown,
       summaries,
@@ -912,6 +938,7 @@ export function createProfileStore(
     load,
     save,
     saveDefaults,
+    saveOverlay,
     saveTeamUnits,
     pin,
     remove,

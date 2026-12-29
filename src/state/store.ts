@@ -268,6 +268,27 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       if (learn) await reload();
       return d;
     },
+    // Only the area path and the filters of the project: no profile is written.
+    async saveOverlay(overlay: ProjectOverlay): Promise<boolean> {
+      const settings = state.snapshot?.settings;
+      const project = activeProject(settings);
+      if (!settings || !project || state.busy) return false;
+      const projects = settings.projects.map((p) => (p === project ? { ...p, overlay } : p));
+      const ok = await snapshotAction(() => client.saveSettings({ settings: { ...settings, projects }, token: '' }));
+      // Refused: someone else can have changed them.
+      if (!ok) await reload();
+      return ok;
+    },
+    // Quiet, and beside other actions: only the name of the process goes into the snapshot.
+    async learnProcessName(): Promise<void> {
+      const before = state.snapshot;
+      const id = activeProject(before?.settings)?.id;
+      if (!id || before?.process_name || !client.learnProject || needsLearning(before?.settings)) return;
+      const learnt = await client.learnProject().catch(() => null);
+      const now = state.snapshot;
+      if (learnt?.process_name && now?.settings?.active_project === id && learnt.settings?.active_project === id)
+        set({ snapshot: { ...now, process_name: learnt.process_name } });
+    },
     async learnProject(): Promise<void> {
       const settings = state.snapshot?.settings;
       if (!settings || !needsLearning(settings)) return;

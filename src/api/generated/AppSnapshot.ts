@@ -14,4 +14,18 @@ profile_role?: ProfileRole,
 /**
  * Ids of the projects that a save for the active project's process changes.
  */
-process_projects?: Array<string>, profiles: Array<ProfileSummary>, data: Snapshot | null, fetched_at: number | null, warnings: Array<string>, };
+process_projects?: Array<string>, 
+/**
+ * Ids of the projects on the active project's process that such a save does not change: they
+ * have a profile of their own or share one. Projects of unknown process are not among them.
+ */
+process_exceptions?: Array<string>, 
+/**
+ * Names of the projects that adomap knows, by id. The web extension has only the active one in
+ * `settings`.
+ */
+project_names?: { [key in string]: string }, 
+/**
+ * Name of the active project's process. Missing while no answer of the server gave it.
+ */
+process_name?: string, profiles: Array<ProfileSummary>, data: Snapshot | null, fetched_at: number | null, warnings: Array<string>, };

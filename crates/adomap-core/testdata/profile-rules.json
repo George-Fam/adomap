@@ -1,5 +1,5 @@
 {
-  "about": "Profile rule cases shared by the Rust rules (crates/adomap-core/src/domain/profile_rules.rs and settings::resolve_profile) and the extension's (src/domain/profileRules.ts). Both must give exactly the expected output. `saved`: the ids of the saved profiles; `any`: every id counts as saved. `resolve`: one result per project. `save`: by the first project; `before` and `after` give the profile of each project, `new` is a new one. `pin`: the first project's pin changes to `profile_id`. `delete`: `refused` is the in-use refusal. Synthetic ids only.",
+  "about": "Profile rule cases shared by the Rust rules (crates/adomap-core/src/domain/profile_rules.rs and settings::resolve_profile) and the extension's (src/domain/profileRules.ts). Both must give exactly the expected output. `saved`: the ids of the saved profiles; `any`: every id counts as saved. `resolve`: one result per project. `save`: by the first project; `before` and `after` give the profile of each project, `new` is a new one. `pin`: the first project's pin changes to `profile_id`. `exceptions`: seen from the first project. `delete`: `refused` is the in-use refusal. Synthetic ids only.",
   "cases": [
     {
       "name": "a pin wins over the process default and the collection default",
@@ -212,6 +212,44 @@
       ],
       "saved": ["own", "proc1"],
       "expected": { "role": "process", "saved": "new", "pin": true, "before": ["proc1", "own"], "after": ["new", "own"] }
+    },
+    {
+      "name": "exceptions: projects of the process with another profile, not those of another or unknown process",
+      "rule": "exceptions",
+      "defaults": { "default_profile_id": "coll", "process_defaults": { "t1": "proc1" } },
+      "projects": [
+        { "id": "p1", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p2", "profile_id": "own", "process_template_id": "t1" },
+        { "id": "p3", "profile_id": "group", "process_template_id": "t1" },
+        { "id": "p4", "profile_id": "group", "process_template_id": "t2" },
+        { "id": "p5", "profile_id": "coll", "process_template_id": "" },
+        { "id": "p6", "profile_id": "proc1", "process_template_id": "t1" }
+      ],
+      "saved": ["proc1", "own", "group", "coll"],
+      "expected": ["p2", "p3"]
+    },
+    {
+      "name": "exceptions: of a process without a profile, only projects pinned to another one",
+      "rule": "exceptions",
+      "defaults": { "default_profile_id": "coll", "process_defaults": {} },
+      "projects": [
+        { "id": "p1", "profile_id": "own", "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p3", "profile_id": "ghost-pin", "process_template_id": "t1" }
+      ],
+      "saved": ["proc1", "own", "group", "coll"],
+      "expected": ["p1"]
+    },
+    {
+      "name": "exceptions: none while the process is not known",
+      "rule": "exceptions",
+      "defaults": { "default_profile_id": "coll", "process_defaults": { "t1": "proc1" } },
+      "projects": [
+        { "id": "p1", "profile_id": "own", "process_template_id": "" },
+        { "id": "p2", "profile_id": "group", "process_template_id": "" }
+      ],
+      "saved": ["proc1", "own", "group", "coll"],
+      "expected": []
     },
     {
       "name": "pin: going back to the process remembers the own profile",
