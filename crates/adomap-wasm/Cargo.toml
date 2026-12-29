@@ -1,7 +1,7 @@
 [package]
 name = "adomap-wasm"
 version = "0.8.0"
-description = "WebAssembly bridge of adomap for the Azure DevOps Server web extension: adomap-core over the browser fetch API"
+description = "WebAssembly bridge of adomap for the web extension: adomap-core over the browser fetch API"
 license = "GPL-3.0-or-later"
 edition = "2021"
 rust-version = "1.88"

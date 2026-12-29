@@ -26,8 +26,8 @@
     "copyright": "Copyright (c) 2026 adomap contributors",
     "license": "GPL-3.0-or-later",
     "category": "DeveloperTool",
-    "shortDescription": "Read-only map of Azure DevOps Server work items",
-    "longDescription": "Shows the work items of a self-hosted Azure DevOps Server project as an interactive map by epic, feature and iteration. Read-only.",
+    "shortDescription": "Read-only map and planning workspace for Azure DevOps Server and Azure DevOps Services",
+    "longDescription": "Read-only map and planning workspace for Azure DevOps Server and Azure DevOps Services, built for custom processes. adomap never changes work items.",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "macOS": {
       "signingIdentity": "-"
