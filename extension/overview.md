@@ -1,73 +1,91 @@
 ![adomap banner: folded map with linked plan bars, a flying bird, and stepped blocks with a flag.](images/banner.png)
 
-Read-only map and planning workspace for Azure DevOps Server and Azure DevOps Services, inside Azure Boards.
+See where your Azure DevOps project stands, what is stuck and what has to come first.
 
-- **Read-only for work items**: adomap never changes work items. It saves only its own shared process profile documents in Azure DevOps extension data. Your theme, team scope, lane choices, and the copy used for **What changed** stay in your browser.
-- **Minimal permission**: requests only the `vso.work` scope (read work items).
-- **Stays on your server or organization**: on Azure DevOps Server, all requests go to your server origin. On Azure DevOps Services, all requests go to your organization (`dev.azure.com` or `<org>.visualstudio.com`). No token is stored and no data leaves your server or organization.
+adomap adds a page under **Boards** that turns your work items, links and sprints into a roadmap, a work order and a forecast.
+
+- **Read-only for work items.** It asks only for permission to read them (`vso.work`).
+- **Private.** No telemetry. Your data goes only to your own server or organization.
+- **No extra sign-in.** It uses your browser session and stores no token.
+
+The only thing it writes to Azure DevOps is its own settings.
 
 ![Waves view of story cards linked by dependency arrows across 5 waves and 4 epic rows, with a wave limit of 5 cards](images/waves.png)
 
 ![Roadmap view plotting features across sprints with progress bars, dependency arrows, and planning conflicts](images/roadmap.png)
 
-adomap adds an **adomap** hub under **Boards** for your project. It reads your work items and links using your current browser session and works with custom processes. When you open it, it shows the last loaded data at once and refreshes in the background if that data is older than 15 minutes. While open, it refreshes every 5 minutes.
+## Plan in the right order
 
-## Views
+**Waves** puts open work in the order its links allow. You see what can start now and what waits on what. **Roadmap** shows the same work by sprint.
 
-Use the toolbar to switch between **Whole project** and a single team (**Scope**), add extra teams as Roadmap lanes (**Lanes**, on Roadmap only), pick your hierarchy levels (**Rows** and **Cards**), search, and filter (collapsed under **Filters** in narrow windows). Click any work item to open its details panel, with a link to open it in Azure DevOps and an on-demand **Forecast** for epics and features.
+- Follow one chain of linked items with **Focus**
+- Compare up to 6 teams on one time axis
+- Find links that do not fit the plan
 
-- **Overview**: what changed since you last selected **Mark as read**, the five items that most need attention, and five status rows (**Sprint pace**, **Held up**, **Late**, **Stale**, **Done so far**); each opens its view.
-- **Sprint**: committed versus done work, carry-over, and velocity, plus the **Sprint charts** panel with five charts (burndown, cumulative flow, stacked **All teams** and **By team** velocity in whole-project scope, Monte Carlo forecast, and critical path).
-- **Rollup**: table with completion bars, counts, points, blocked and late flags, sprint spans, a **Finish** column, and on-demand forecasts per group.
-- **Waves**: open cards ordered into dependency waves, with optional per-wave limits in cards or points.
-- **Roadmap**: cards grouped by parent and plotted as bars across sprints, with completion fill, target dates, wave badges, on-demand dependency arrows with **All arrows** and planning conflict flags and list, and stacked team lanes (up to 5 extra teams, 6 teams total) on a shared date axis.
-- **Attention**: one sortable table (one row per item with all its reasons) with filters for **Held up** (blocked items with age and downstream impact, plus open external dependencies), **Late**, **Stale**, **Missing estimate**, **Orphans** and more, **What's next**, **Nearly done**, and **Snoozed**. You can snooze items locally in your browser.
-- **Table**: sortable list of all matching cards with status, iteration, assignee, points, priority, wave, dependencies, and **Export CSV** / **Copy**.
-- **Report**: **Export report** saves a PDF with the figures, charts, roadmap and open cards, with or without the names of people.
+## Know where you stand
+
+**Overview** answers the main questions on one page: is the sprint on pace, what is held up, what is late, and how much is done?
+
+- The five items to look at first
+- What changed since you last selected **Mark as read**
+- Progress of each epic and feature in **Rollup**
 
 ![adomap Overview with What changed, Needs attention and five status rows](images/overview.png)
 
+## Find what is stuck
+
+**Attention** puts everything that needs action in one table. Each item is there once, with its main reason first.
+
+- Held up, late or stale items
+- Items without an estimate or a parent
+- Ready items that are not in a sprint yet
+
 ![Attention view listing each item once with the reasons why it needs action](images/attention.png)
 
-### Forecasts
+## Check progress and likely finish dates
 
-Open any epic or feature in the detail panel and choose **Forecast -> Show forecast** (or click **Forecast** on a Rollup row) to see likely completion dates from past sprints' pace. In **Whole project** scope, each team runs at its own pace and outcomes are calendar dates.
+**Sprint** has burndown, cumulative flow, velocity and critical path charts.
+
+A Monte Carlo simulation plays through the remaining work many times with the pace of your past sprints. You get one date that is 50% likely and one that is 85% likely. It needs at least 3 finished sprints with dates.
 
 ![Forecast chart showing remaining story points and likely finish dates](images/forecast.png)
 
-## Dashboard widgets
+## Put it on your dashboard
 
-Add widgets from a project dashboard's widget catalog. Each shows the dashboard's team (or the team picked in its settings) and its current sprint. They read the profile saved in the hub and write nothing. Until a profile is saved, they ask you to set adomap up first. The footer says **default profile** when the project has no profile of its own. Data under 15 minutes old is reused, and the widgets on a dashboard share one fetch. When a sprint has no history yet, the burndown shows "No history for this sprint yet."
+Three widgets keep the sprint in view: **Sprint burndown**, **Sprint summary** and **Held up**.
 
 ![Dashboard widgets showing Sprint burndown, Sprint summary, and Held up](images/widgets.png)
 
-- **Sprint burndown** (3×2, 4×2, 4×3): the hub's burndown, with pace against the usual sprint. **Unit** offers **Automatic** (default), **Points**, and **Count**. Automatic follows the team unit in adomap. Saved widgets keep **Points** or **Count** when you explicitly chose it in the widget settings. A widget saved without changing **Unit** follows the team. The unit and its reason appear beside the sprint name.
-- **Sprint summary** (2×1, 3×1, 4×1): committed work by status in one bar.
-- **Held up** (1×1, 2×1): blocked items and open external dependencies, and the one holding up the most work.
+## Also included
 
-## Install on Azure DevOps Services
+- PDF report with figures, charts, roadmap and open items (**Export report**)
+- All items in one table, with **Export CSV**
+- Whole project or one team, with search and filters
+- Points or number of items, chosen for each team
+- Light, dark and Windows contrast themes
 
-Install the extension from the Visual Studio Marketplace if it is shared with your organization:
+## Get started
 
-1. Open **Organization settings -> Extensions -> Shared**.
-2. Select **adomap** and choose **Install**.
-3. Open any project's **Boards** menu and choose **adomap**.
-4. On first run, choose **Detect process** (or **Load preset**), review the levels, types, and states, and choose **Save profile**. The saved profile is shared with your team through extension data.
+An administrator installs the extension once for the whole organization or collection. After that, one person sets up each project once:
 
-## Install on Azure DevOps Server
+1. Open **Boards**, then **adomap**.
+2. Choose **Detect process**. adomap reads your types, states, fields and links, also from a custom process.
+3. Check the result and select **Save profile**.
 
-A collection administrator installs the extension once for each collection:
+The page and the widgets are then ready for the team.
 
-1. Download `adomap-extension.vsix` from the Releases page of the adomap repository, or get it from the Visual Studio Marketplace if it is shared with your organization.
-2. In your Azure DevOps Server web portal, open **Collection Settings -> Extensions** (or **Manage extensions -> Browse local extensions**).
-<!-- TODO(check): confirm exact Azure DevOps Server 25H2 navigation labels for uploading and installing a local .vsix -->
-3. Upload `adomap-extension.vsix` to the local gallery, then install it into the collections that need it.
-4. Open any project's **Boards** menu and choose **adomap**.
-5. On first run, choose **Detect process** (or **Load preset**), review the levels, types, and states, and choose **Save profile**. The saved profile is shared with your team through extension data.
+## Works with
 
-## Desktop app and source code
+- Azure DevOps Services
+- Azure DevOps Server, tested with 25H2. Older servers may work, but are not tested. The [setup guide](https://github.com/George-Fam/adomap/blob/main/docs/setup.md) covers servers without internet access.
 
-adomap is also available as a standalone desktop app for Windows, Linux, and macOS (with local caching, multi-project switching, `adomap-cli`, and `adomap-mcp`).
+If you follow several projects, or cannot install extensions, use the [desktop app](https://github.com/George-Fam/adomap#download) for Windows, macOS and Linux.
 
-- Source code, documentation, and desktop installers: see the adomap repository (licence: GPL-3.0-or-later).
-<!-- TODO(check): replace with the public GitHub repository and Releases URLs before making the Marketplace listing public -->
+## Help and source code
+
+- [Guide to the tabs](https://github.com/George-Fam/adomap/blob/main/docs/views.md)
+- [Questions and ideas](https://github.com/George-Fam/adomap/discussions)
+- [Report a bug](https://github.com/George-Fam/adomap/issues) (please leave out names and texts from your project)
+- [Source code](https://github.com/George-Fam/adomap)
+
+adomap is free and open source under GPL-3.0-or-later. It is not made or supported by Microsoft. Azure DevOps is a trademark of Microsoft.
