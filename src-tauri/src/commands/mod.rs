@@ -85,7 +85,13 @@ pub async fn learn_project(app: State<'_, App>) -> Result<AppSnapshot, AppError>
 }
 
 #[tauri::command]
-pub async fn detect_profile(app: State<'_, App>) -> Result<Detection, AppError> {
+pub async fn detect_profile(
+    check: Option<bool>,
+    app: State<'_, App>,
+) -> Result<Detection, AppError> {
+    if check.unwrap_or(false) {
+        return app.check_process().await;
+    }
     app.detect_profile().await
 }
 

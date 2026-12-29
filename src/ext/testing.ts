@@ -226,6 +226,7 @@ export function fakeBridge() {
       seen.tokens.push(await get_token());
       return JSON.stringify({ profile: profile('Detected'), notes: [] });
     },
+    check_process: () => Promise.resolve(JSON.stringify({ profile: profile('Checked'), notes: [] })),
     async fetch_snapshot(settings_json: string, profile_json: string, parts: string, get_token: GetToken) {
       seen.parts.push(parts);
       seen.settings.push(settings_json);

@@ -14,6 +14,7 @@ const api = {
   checkSettings: vi.fn(),
   clearToken: vi.fn(),
   detectProfile: vi.fn(),
+  checkProcess: vi.fn(),
   saveProfile: vi.fn(),
   deleteProfile: vi.fn(),
   listPresets: vi.fn(),

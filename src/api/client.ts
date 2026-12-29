@@ -51,6 +51,8 @@ export interface Client {
   checkSettings?(form: SettingsForm): Promise<null>;
   learnProject?(): Promise<AppSnapshot>;
   detectProfile(): Promise<Detection>;
+  // The same for a comparison with the saved profile: a few small requests, no query. Without notes and links in use.
+  checkProcess(): Promise<Detection>;
   // The host decides which profile the scope means; the draft's own id is ignored. `processId`: the process that the page
   // knows; the host refuses the save if the project moved to another one.
   saveProfile(

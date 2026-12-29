@@ -35,6 +35,7 @@ export const tauriClient: Client = {
   checkSettings: (form: SettingsForm) => call<null>('save_settings', { form, checkOnly: true }),
   learnProject: () => call<AppSnapshot>('learn_project'),
   detectProfile: () => call<Detection>('detect_profile'),
+  checkProcess: () => call<Detection>('detect_profile', { check: true }),
   saveProfile: (
     profile: Profile,
     scope: SaveScope,

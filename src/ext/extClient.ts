@@ -553,6 +553,11 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       return bridgeCall<Detection>(() => bridge.detect_profile(s, getToken), 'detection');
     },
 
+    async checkProcess(): Promise<Detection> {
+      const s = JSON.stringify(settings());
+      return bridgeCall<Detection>(() => bridge.check_process(s, getToken), 'process check');
+    },
+
     async saveProfile(profile, scope, overlay, projectId, processId) {
       if (projectId && projectId !== host.projectId) throw appError('invalid_input', 'This project is not tracked.');
       try {

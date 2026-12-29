@@ -1679,6 +1679,65 @@ async fn a_process_that_cannot_be_read_leaves_the_api_version_alone() {
 }
 
 #[tokio::test]
+async fn a_check_takes_six_small_requests_and_sees_what_a_new_team_hides() {
+    for process_model in [ProcessModel::Inherited, ProcessModel::Xml] {
+        for new_team in [false, true] {
+            let mock = mock(Options {
+                process_model,
+                new_team,
+                ..Options::default()
+            })
+            .await;
+            let settings = settings(&mock);
+            let auth = pat_auth(&settings, PAT);
+            let detected = detect(&settings, auth.as_ref()).await;
+            let before = mock.requests().len();
+            let presets = adomap_core::presets::builtin();
+            let checked = AzureDevOpsSource.check(&settings, auth.as_ref(), &presets);
+            let checked = checked.await.unwrap();
+            let sent = mock.requests().split_off(before);
+            assert_eq!(sent.len(), 6, "{sent:?}");
+            assert!(sent.iter().all(|r| r.method == "GET"));
+            let start = |d: &Detection| d.profile.starting_point.clone().unwrap();
+            let mut all = start(&detected);
+            all.dependencies = None;
+            assert_eq!(start(&checked), all);
+            let hidden: &[&str] = if new_team {
+                &["Initiative", "Epic"]
+            } else {
+                &[]
+            };
+            assert_eq!(checked.team_hidden_types, hidden);
+            let is_xml = process_model == ProcessModel::Xml;
+            assert_eq!(checked.process_per_project, is_xml);
+            assert_eq!(detected.team_hidden_types, hidden);
+            assert_eq!(checked.server_fields, detected.server_fields);
+            for l in scenario()["process"]["linkTypes"].as_array().unwrap() {
+                let name = checked.link_names.get(s(&l["referenceName"]));
+                assert_eq!(name.map(String::as_str), l["name"].as_str());
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn detection_asks_for_the_default_team_only_when_another_one_is_chosen() {
+    let mock = mock(Options::default()).await;
+    let auth = pat_auth(&settings(&mock), PAT);
+    for (team, requests) in [("", 2), ("Atlas Team", 2), ("Atlas Data", 3)] {
+        let mut settings = settings(&mock);
+        settings.team = team.into();
+        let before = mock.requests().len();
+        detect(&settings, auth.as_ref()).await;
+        let sent = mock.requests().split_off(before);
+        let sent = sent
+            .iter()
+            .filter(|r| r.path_and_query.contains("backlogconfiguration"));
+        assert_eq!(sent.count(), requests, "{team}");
+    }
+}
+
+#[tokio::test]
 async fn a_project_with_the_xml_model_gives_the_same_process_as_an_inherited_one() {
     // A state whose own category is wrong in the XML model.
     let mut process = scenario()["process"].clone();

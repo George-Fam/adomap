@@ -5,6 +5,7 @@ declare module 'adomap-wasm-pkg/adomap_wasm.js' {
   export function read_stored_profile(profile_json: string): string;
   export function check_history_request(request_json: string): void;
   export function detect_profile(settings_json: string, get_token: () => Promise<string>): Promise<string>;
+  export function check_process(settings_json: string, get_token: () => Promise<string>): Promise<string>;
   export function fetch_snapshot(
     settings_json: string,
     profile_json: string,

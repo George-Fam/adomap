@@ -5,7 +5,7 @@ fn usage() -> ! {
     eprintln!(
         "usage: adomap-mock [--tls] [--pat TOKEN] [--bearer TOKEN] [--cors-origin ORIGIN] \
          [--print-requests] [--fixed-dates] [--throttle-first N] [--port N] [--scenario FILE] \
-         [--allow-link-loops] [--xml-process]"
+         [--allow-link-loops] [--xml-process] [--new-team]"
     );
     std::process::exit(2);
 }
@@ -49,6 +49,7 @@ async fn main() {
             "--fixed-dates" => options.fixed_dates = true,
             "--allow-link-loops" => options.allow_link_loops = true,
             "--xml-process" => options.process_model = ProcessModel::Xml,
+            "--new-team" => options.new_team = true,
             "--throttle-first" => {
                 options.throttle_first = args
                     .next()

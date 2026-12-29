@@ -4,7 +4,18 @@ import type { Profile } from "./Profile";
 
 export type Detection = { profile: Profile, notes: Array<DetectionNote>, closest_preset: string | null, custom_text_fields: Array<string>, server_fields: Array<string>, 
 /**
- * Types of the levels that the project's team hides, for `ProjectOverlay::hidden_types`. The
+ * Types of the levels that the project's default team hides, for `ProjectOverlay::hidden_types`. The
  * profile has these levels, because it can be for all projects of the process.
  */
-team_hidden_types?: Array<string>, };
+team_hidden_types?: Array<string>, 
+/**
+ * What Azure DevOps calls the link types between work items, by reference name. For texts only,
+ * never saved in a profile.
+ */
+link_names?: { [key in string]: string }, 
+/**
+ * Projects with the same process id can have different types, states and levels: with the XML
+ * process model an administrator updates each project by itself. Also set when the server does
+ * not tell the model.
+ */
+process_per_project?: boolean, };

@@ -249,6 +249,17 @@ pub async fn detect_profile(
 }
 
 #[wasm_bindgen(unchecked_return_type = "string")]
+pub async fn check_process(
+    settings_json: String,
+    #[wasm_bindgen(unchecked_param_type = "() => Promise<string>")] get_token: Function,
+) -> Result<JsValue, JsValue> {
+    run_api(get_token, async |backend, page| {
+        api::check_process(&settings_json, backend, page, now).await
+    })
+    .await
+}
+
+#[wasm_bindgen(unchecked_return_type = "string")]
 pub async fn fetch_snapshot(
     settings_json: String,
     profile_json: String,

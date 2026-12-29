@@ -15,6 +15,7 @@ export interface WasmBridge {
   read_stored_profile(profile_json: string): string;
   check_history_request(request_json: string): void;
   detect_profile(settings_json: string, get_token: GetToken): Promise<string>;
+  check_process(settings_json: string, get_token: GetToken): Promise<string>;
   fetch_snapshot(
     settings_json: string,
     profile_json: string,

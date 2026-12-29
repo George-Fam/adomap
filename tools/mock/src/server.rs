@@ -105,6 +105,8 @@ struct Backlog {
     category: String,
     #[serde(default)]
     default: Option<String>,
+    #[serde(default, rename = "hiddenForNewTeam")]
+    hidden_for_new_team: bool,
 }
 
 impl Backlogs {
@@ -902,7 +904,8 @@ fn route(
             list(levels.chain(bugs).collect())
         }
         (["work", "backlogconfiguration"], false) if prefix.len() >= 2 => {
-            respond(StatusCode::OK, backlog_config(process, prefix.len() == 3))
+            let config = backlog_config(process, prefix.len() == 3, sh.options.new_team);
+            respond(StatusCode::OK, config)
         }
         // UNVERIFIED: the routes without a team segment answering for the default team, and
         // the response shapes (from Microsoft's REST reference; `timeFrame` and `url` left out).
@@ -1405,15 +1408,16 @@ fn states_json(t: &TypeDef, model: ProcessModel) -> Vec<Value> {
         .collect()
 }
 
-/// As on 25H2: only the answer for a team has bugs on the level that the team chose.
-fn backlog_config(process: &Process, team: bool) -> Value {
+/// As on 25H2: only the answer for a team has bugs on the level that the team chose. A new default
+/// team hides levels also in the answer without a team.
+fn backlog_config(process: &Process, team: bool, new_team: bool) -> Value {
     let level = |l: &Backlog| {
         let types = l.types.iter().filter(|t| team || *t != BUG);
         json!({
             "id": l.category, "name": l.name, "rank": l.rank,
             "workItemTypes": types.map(|t| json!({ "name": t })).collect::<Vec<_>>(),
             "defaultWorkItemType": { "name": l.default_type() },
-            "isHidden": false,
+            "isHidden": new_team && l.hidden_for_new_team,
         })
     };
     let b = &process.backlogs;
