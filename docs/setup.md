@@ -95,37 +95,73 @@ A collection administrator installs the extension once per collection:
 
 ## Process profile
 
-The profile tells adomap which work item types, states, fields, and links your project uses.
+In Azure DevOps, a process defines the work item types, states, fields, and levels of a project. A profile tells adomap how to read them.
 
-- Choose **Detect process** to read them from the server.
-- Or choose **Load preset**, pick a bundled preset, and choose **Use preset**.
-- Review the levels, types, and states, make any edits, and save. The button names whom you save for. Saving refreshes project data automatically.
+### Set up a project
 
-After **Detect process**, the dialog shows a one-line summary (closest preset and counts of levels and types). It lists items to inspect under **Needs review** (with **Review** buttons), missing settings under **Not detected: set manually** (with **Set** buttons), and collapsed **Detection details**.
+Open **Profile** and choose how to start:
 
-Under **Edit profile for**, choose what your changes are for:
+- Choose **Detect process** to read settings from the server.
+- Choose **Load preset**, pick a bundled preset, and choose **Use preset**. A preset is always for this project only.
 
-- **This project**: only this project changes. If it used the profile of its process, it gets its own copy.
-- **The process**: every project that uses the process profile changes.
-- **All … projects sharing this profile**: shown only when projects share a profile that is not the one of their process.
+After **Detect process**, adomap shows a one-line summary with the closest preset and level and type counts, **Needs review** with **Review** buttons, **Not detected: set manually** with **Set** buttons, and collapsed **Detection details**.
 
-When you open adomap in a project for the first time, its process can already have a profile, and other projects on that process can use a different one. adomap then asks once: use the process profile, or copy the profile of another project.
+Under **Not detected: set manually**, quick-pick chips list custom items not in any built-in preset:
 
-A project with its own profile can go back: choose **Use process profile…**. adomap first lists what the project loses.
+- **Custom states:** for **Which states mean blocked**.
+- **Custom types:** for **Which types represent work outside the team**.
+- **Custom text fields:** for **Blocked reason field** and **External owner field**.
 
-**Load previous version** loads the version before the last change into the dialog. For a project that went back to the process profile, it loads the project's own profile from before. Nothing is saved until you save.
+Detection also finds the **Blocked flag (Yes/No)** field (`Microsoft.VSTS.CMMI.Blocked`, used by CMMI and Scrum tasks).
 
-When you choose **Detect again…**, adomap lists what changed in the process. Select the lines you want and choose **Apply**. Your other settings stay, and nothing is saved until you save the profile. If nothing changed, a message says so. A preset or an imported profile is always for this project only.
+Under **Levels**, **Hide in \<project\>** hides a level in this project only and changes no profile. The first detection ticks this checkbox for the levels that the default team of the project hides in Azure DevOps. If all levels are hidden, every view says so and offers **Open Profile**.
 
-Under **Not detected: set manually**, adomap offers quick-pick chips for custom items (names not in any built-in preset): **Custom states:** for **Which states mean blocked**, **Custom types:** for **Which types represent work outside the team**, and **Custom text fields:** for **Blocked reason field** and **External owner field**.
+Review the settings, make any edits, and save. The save button names whom you save for, and saving refreshes project data. If a process has no profile yet, the first save after detection gives it the detected profile. If you chose **This project** and made edits, this project gets its own copy too, and the button says so.
 
-Detection also finds the **Blocked flag (Yes/No)** field (`Microsoft.VSTS.CMMI.Blocked`, used by CMMI and Scrum tasks). If a saved profile looks like it is from an older version (a field every built-in preset names is unset), adomap shows a banner: "No field is set for `<fields>` (this profile may be from an older version of adomap). Select Detect process to look for them on the server." Choose **Detect process** to review the detected fields, or dismiss the banner for that project.
+When you first open a project whose process has a profile while other projects on it use another, adomap asks once: use the process profile, or copy another project's.
 
-When a new version of adomap adds an optional profile field (such as **Activated date**), adomap fills it in from the server if the server has it, but only for that visit: the desktop app on refresh, the web extension when the hub opens. The filled fields are saved to the profile only when someone saves in **Profile**. The desktop app shows a notice once after each start, the web extension once per browser. In both, a field you set is never overwritten, and a field you empty is not filled again.
+### Who your changes affect
 
-In the web extension, a project without a profile of its own uses the default profile of the collection. A notice in the main view says so and names the profile. The default can be the right one: close the notice, and it stays closed for this project in this browser unless the default changes. To use a profile made for this project, choose **Detect a profile**, review it, and save it for the process or for this project. Nothing is saved before that. Projects with a profile of their own, or one saved for their process, never show the notice. Dashboard widgets add **default profile** to the footer, or to the tooltip of the title where there is no footer.
+Under **Edit profile for**, choose who receives your changes:
 
-If adomap does not know the process of a project, you can also set a collection default in **Profile**. You can export or download profile JSON (**Export JSON**, **Download**), or paste JSON to import (**Import pasted JSON**).
+- **This project**: only this project changes. If it used the process profile, it gets its own copy.
+- **The process**: every project using the process profile changes.
+- **All … projects sharing this profile**: shown when projects share a profile on purpose, and it is not the profile of their process.
+
+A project with its own profile can switch back with **Use process profile…**. adomap lists what the project will lose first.
+
+**Load previous version** loads the prior version, or the project's own profile after switching back. Nothing is saved until you save.
+
+### Daily checks and process changes
+
+Once a day per project, after a refresh, adomap checks the process against the profile in use. It only reads, changes nothing, and stays quiet on failure.
+
+If something changed, a top bar shows how many changes need review and which parts of adomap a **Yes** would affect. Choose **Review**, or click the cross to dismiss it. The cross hides it only for you in this browser or app, and only for the changes shown then. A later change brings the bar back. Others are still asked, and **Detect again…** in **Profile** still lists those changes.
+
+Choosing **Review** opens **Changes to review**, with a **Yes** or **No** question per change:
+
+- A new, renamed, moved, or removed state, type, level, link type, or field.
+- A state still used by items though not in the process. Answering **Yes** asks what it counts as.
+- A level that the default team of the project hides in Azure DevOps. This question is for this project only.
+- A project that moved to another process while using its own profile.
+
+Answering **Yes** or **No** closes a question for everyone on the profile; unanswered ones stay open. **Later** closes the dialog without saving, and the bar stays. The heading and save button name whom the answers count for: all projects on the process, all sharing the profile, or this project only.
+
+**For \<project\> only…** opens **Changes for \<project\> only**, a second list of unanswered questions. Tick the ones for this project and save. Answers already chosen in **Changes to review** save first, for all projects. This project then gets its own copy, while other projects and their questions stay unchanged. If someone else saved meanwhile, nothing is overwritten. adomap says so, and you can save again.
+
+In **Profile**, **Detect again…** lists process changes. Select the lines you want and choose **Apply**. Your other settings stay, nothing is saved until you save, and a message says if nothing changed.
+
+When a new version of adomap adds an optional field, such as **Activated date**, adomap fills it in from the server for that visit: on refresh in the desktop app, or when the hub opens in the web extension. A notice appears once per start in the desktop app, or once per browser in the web extension. Saving the field is also a question in **Changes to review**, and you can save in **Profile**. Set fields are not overwritten, and emptied fields are not filled again.
+
+If a project moves to another process, the desktop app notices at the next refresh and says so, while the web extension follows automatically. Projects on a process profile switch to the new one. Projects with their own keep it, and adomap asks whether to switch if the new process has one.
+
+### Defaults, older profiles, and JSON
+
+In the web extension, a project without its own or a process profile uses the collection default. A main-view notice names it. Close it to hide it in this browser unless the default changes, or choose **Detect a profile**, review, and save. Nothing is saved before that. Dashboard widgets show **default profile** in the footer, or in the title tooltip when there is no footer.
+
+While the daily check can run, the older "No field is set for `<fields>`..." banner no longer appears. It remains only when a project's process is unknown, or for profiles saved before adomap had shared profiles. Choose **Detect process** or dismiss it.
+
+When a project's process is unknown, you can also set a collection default in **Profile**. Use **Export JSON** or **Download** to export a profile, or **Import pasted JSON** to import one for this project only.
 
 ## Internal CA certificate
 
