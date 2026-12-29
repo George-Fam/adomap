@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use crate::{link_loop, MockServer, Options, SCENARIO};
+use crate::{link_loop, MockServer, Options, ProcessModel, SCENARIO};
 
 async fn http(
     base: &str,
@@ -399,4 +399,42 @@ async fn loops_are_served_when_allowed() {
         ..Options::default()
     };
     MockServer::start(&linked(&[("S1", "S2"), ("S2", "S1")]), options).await;
+}
+
+#[tokio::test]
+async fn serves_the_process_as_the_server_does() {
+    let id = "5a1c0000-0000-4000-8000-0000000000a1";
+    let route = format!("/DefaultCollection/_apis/work/processes/{id}");
+    let project = "/DefaultCollection/_apis/projects/Atlas?includeCapabilities=true";
+    let m = MockServer::start(SCENARIO, Options::default()).await;
+    let list = get_json(&m.base_url, "/DefaultCollection/_apis/work/processes").await;
+    assert_eq!(list["value"][0]["typeId"], id);
+    let types = format!("{route}/workitemtypes?$expand=states,behaviors");
+    let types = get_json(&m.base_url, &types).await;
+    let of = |name: &str| {
+        let mut all = types["value"].as_array().unwrap().iter();
+        all.find(|t| t["name"] == name).unwrap()
+    };
+    let states = of("User Story")["states"].as_array().unwrap();
+    let closed: Vec<&Value> = states.iter().filter(|s| s["name"] == "Closed").collect();
+    assert_eq!(closed.len(), 2);
+    assert!(closed[0].get("hidden").is_none() && closed[1]["hidden"] == true);
+    assert_eq!(of("Bug")["behaviors"], json!([]));
+    let bare = get_json(&m.base_url, &format!("{route}/workitemtypes")).await;
+    assert!(bare["value"][0].get("states").is_none());
+    let fields = format!("{route}/behaviors?$expand=combinedFields");
+    let fields = get_json(&m.base_url, &fields).await.to_string();
+    assert!(fields.contains("StoryPoints") && fields.contains("StackRank"));
+
+    let xml = Options {
+        process_model: ProcessModel::Xml,
+        ..Options::default()
+    };
+    let m = MockServer::start(SCENARIO, xml).await;
+    let list = get_json(&m.base_url, "/DefaultCollection/_apis/work/processes").await;
+    assert_eq!(list["value"][0]["customizationType"], "system");
+    let refused = http(&m.base_url, "GET", &format!("{route}/behaviors"), &[], None).await;
+    assert_eq!(refused.0, 404);
+    let template = &get_json(&m.base_url, project).await["capabilities"]["processTemplate"];
+    assert!(template["templateTypeId"].is_null() && template["templateName"].is_string());
 }

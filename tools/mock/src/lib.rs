@@ -28,6 +28,21 @@ pub struct Options {
     pub allow_link_loops: bool,
     /// Answers 401 to every path that contains this, as for a token without that scope.
     pub refuse_path: Arc<Mutex<Option<String>>>,
+    pub process_model: ProcessModel,
+    /// Served instead of the scenario's `process` (same shape) by every route that describes the
+    /// process, from the next request on: a change of the process while the app runs.
+    pub changed_process: Arc<Mutex<Option<serde_json::Value>>>,
+}
+
+/// How the server answers for the process itself (`work/processes`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ProcessModel {
+    #[default]
+    Inherited,
+    /// Lists the processes, but answers 404 for each; projects do not name the id of theirs.
+    Xml,
+    /// Refuses the routes without `-preview`, as Microsoft documents for older servers. UNVERIFIED.
+    PreviewOnly,
 }
 
 impl Default for Options {
@@ -44,6 +59,8 @@ impl Default for Options {
             throttle_first: 0,
             allow_link_loops: false,
             refuse_path: Arc::default(),
+            process_model: ProcessModel::default(),
+            changed_process: Arc::default(),
         }
     }
 }

@@ -9,6 +9,7 @@ Read `scenario.json` directly for the exact items, teams, iterations, and fields
 - Project `Atlas` on inherited process `Synthetic Agile` (parent `Agile`), with custom level `Initiative`, custom types `Spike` and `External Dependency`, and custom states `Ready for Work`, `Blocked`, and `Completed`.
 - Extra projects `Borealis` (`Synthetic Agile`, with a second team `Borealis Platform`) and `Cygnus` (`Synthetic Basic`) for project-list and multi-team testing.
 - Three teams in `Atlas`: `Atlas Team` (default, 2-week sprints `Sprint 1`–`Sprint 8` + `Atlas\Later`, Mon–Fri, 1 day off in Sprint 8), `Atlas Data` (`Sprint 3`–`Sprint 4`, subset of areas, no `workingDays`), and `Atlas Platform` (3-week sprints `Platform 1`–`Platform 6`, Mon–Fri, cross-team dependencies).
+- Optional `hiddenStates` on a type: inherited states that the process hides. Only the mock reads them (projects leave them out, the process lists them twice).
 - `revisions[]` for `ASOF`/`asOf` history across Sprints 1–8 (`Sprint 8` holds the newest change).
 
 ## Date anchoring

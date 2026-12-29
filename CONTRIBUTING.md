@@ -68,6 +68,7 @@ Dev and test options (off by default):
 
 - `--bearer TOKEN`: accept `Authorization: Bearer TOKEN`, as the web extension sends.
 - `--cors-origin ORIGIN`: allow one exact origin (for example `http://localhost:5173`), never `*`. The extension dev page uses the Vite proxy instead.
+- `--xml-process`: answer like a collection with the XML process model, where a process can only be read through a project.
 - `--print-requests`: print the method and path of each request, nothing else.
 
 ## Web extension
