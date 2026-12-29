@@ -4,6 +4,7 @@ import { isAppError } from '../api/client';
 import shared from '../../crates/adomap-core/testdata/profile-rules.json';
 import {
   adoptProfiles,
+  asksProfile,
   checkDelete,
   IN_USE,
   planSave,
@@ -69,6 +70,11 @@ function run(c: Case): unknown {
       const project = projects[0];
       if (!project) throw new Error('needs a project');
       return processExceptions(c.defaults, projects, project, exists);
+    }
+    case 'ask': {
+      const project = projects[0];
+      if (!project) throw new Error('needs a project');
+      return asksProfile(c.defaults, projects, project, exists);
     }
     case 'pin': {
       const project = projects[0];

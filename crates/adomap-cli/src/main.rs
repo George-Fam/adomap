@@ -461,6 +461,7 @@ fn detached_snapshot(
             overlay: ProjectOverlay::default(),
             team_units: Default::default(),
             previous_profile_id: None,
+            ask_profile: false,
         };
         let mut settings = Settings {
             connection,

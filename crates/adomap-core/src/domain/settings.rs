@@ -190,6 +190,11 @@ pub struct ProjectEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub previous_profile_id: Option<String>,
+    /// New on a process that had a profile and projects with other ones, and nobody has chosen yet
+    /// between the process profile and a copy. Only the host sets it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub ask_profile: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -893,6 +898,7 @@ mod tests {
             overlay: ProjectOverlay::default(),
             team_units: Default::default(),
             previous_profile_id: None,
+            ask_profile: false,
         }
     }
 

@@ -130,6 +130,7 @@ pub fn apply_save(settings: &mut Settings, project: &ProjectEntry, plan: &SavePl
         for p in settings.projects.iter_mut().filter(|p| p.id == project.id) {
             p.profile_id = Some(id.to_string());
             p.previous_profile_id = None;
+            p.ask_profile = false;
         }
     }
 }
@@ -183,6 +184,17 @@ pub fn process_exceptions(
     let projects = settings.projects.iter().filter(on_process);
     let ids = projects.map(|p| p.id.clone());
     ids.filter(|id| !reached.contains(id)).collect()
+}
+
+/// Whether a person is asked about a project that is new: it gets the profile of its process, and
+/// there is another one to copy.
+pub fn asks_profile(
+    settings: &Settings,
+    project: &ProjectEntry,
+    exists: impl Fn(&str) -> bool,
+) -> bool {
+    profile_role(settings, project, &exists) == Some(ProfileRole::Process)
+        && !process_exceptions(settings, project, exists).is_empty()
 }
 
 /// Adopts a profile's process template once known; only migrated 0.3 projects without a pin
@@ -398,6 +410,7 @@ mod tests {
                     overlay: ProjectOverlay::default(),
                     team_units: Default::default(),
                     previous_profile_id: p.previous_profile_id.clone(),
+                    ask_profile: false,
                 })
                 .collect(),
             process_defaults: case.defaults.process_defaults.clone(),
@@ -452,6 +465,7 @@ mod tests {
                 json!({ "role": role, "saved": id, "pin": plan.pin, "before": before, "after": after })
             }
             "exceptions" => json!(process_exceptions(&s, &s.projects[0], exists)),
+            "ask" => json!(asks_profile(&s, &s.projects[0], exists)),
             "pin" => {
                 let next = case.profile_id.as_deref();
                 json!({ "previous": previous_pin(&s, &s.projects[0], next, exists) })

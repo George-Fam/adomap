@@ -151,6 +151,7 @@ export function settingsFromHost(
         profile_id: view?.project.profile_id ?? null,
         ...(view?.project.previous_profile_id && { previous_profile_id: view.project.previous_profile_id }),
         process_template_id: view?.project.process_template_id ?? '',
+        ...(view?.project.ask_profile && { ask_profile: true }),
         overlay: view?.project.overlay ?? EMPTY_OVERLAY,
         team_units: { ...view?.project.team_units },
       }),
@@ -231,6 +232,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   // actually changed, rather than reverting concurrent changes from stale snapshots.
   let shownDefaults: CollectionDefaults = { default_profile_id: null, process_defaults: {} };
   let shownPin: string | null = null;
+  let shownAsk = false;
   let shownOverlay: ProjectOverlay = EMPTY_OVERLAY;
   let processName = '';
   // Caches the last HISTORY_SCOPES scopes so switching teams back reuses past snapshots; never stores tokens or headers.
@@ -327,6 +329,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   function snapshot(): AppSnapshot {
     const view = profiles.view();
     shownPin = view.project.profile_id;
+    shownAsk = !!view.project.ask_profile;
     shownOverlay = view.project.overlay;
     shownDefaults = { ...view.defaults, process_defaults: { ...view.defaults.process_defaults } };
     return {
@@ -530,7 +533,8 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       const { default_profile_id, process_defaults } = form.settings;
       await profiles.saveDefaults({ default_profile_id, process_defaults: { ...process_defaults } }, shownDefaults);
       if (entry) await profiles.saveTeamUnits(entry.team_units ?? {});
-      if (entry && entry.profile_id !== shownPin) await profiles.pin(entry.profile_id, before.profile_id);
+      if (entry && entry.profile_id !== shownPin) await profiles.pin(entry.profile_id, before);
+      else if (entry && shownAsk && !entry.ask_profile) await profiles.answer(before.profile_id);
       const filtered = !!entry && JSON.stringify(entry.overlay) !== JSON.stringify(shownOverlay);
       if (filtered) await profiles.saveOverlay(entry.overlay, before.overlay);
       await fillProfile();

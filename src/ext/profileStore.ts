@@ -11,6 +11,7 @@ import type { ProjectOverlay } from '../api/generated/ProjectOverlay';
 import type { SaveScope } from '../api/generated/SaveScope';
 import {
   adoptProfiles,
+  asksProfile,
   checkDelete,
   isInUse,
   planSave,
@@ -81,7 +82,12 @@ interface ProjectState {
   process_template_id: string;
   overlay: ProjectOverlay;
   team_units: Record<string, BurndownUnit>;
+  ask_profile?: true;
 }
+
+type ShownChoice = { profile_id: string | null; ask_profile?: boolean | undefined };
+
+const answered = ({ ask_profile: _, ...p }: ProjectState): ProjectState => p;
 
 export interface ProfileView {
   stored: StoredProfile | null;
@@ -229,6 +235,7 @@ function projectOf(doc: ExtDocument): ProjectState {
     process_template_id: str(doc.process_template_id).trim().toLowerCase(),
     overlay: overlayOf(doc.overlay),
     team_units: teamUnitsOf(doc.team_units),
+    ...(doc.ask_profile === true && { ask_profile: true }),
   };
 }
 
@@ -404,6 +411,7 @@ export function createProfileStore(
       process_template_id: hostProcess || (p?.process_template_id ?? ''),
       overlay: p?.overlay ?? fallback?.overlay ?? EMPTY_OVERLAY,
       team_units: p?.team_units ?? {},
+      ...(p?.ask_profile && { ask_profile: true }),
     };
   }
 
@@ -545,18 +553,44 @@ export function createProfileStore(
           );
         }
         // So that other projects count this one. Best effort: the page works without it.
-        if (!readOnly) await writeProject((cur) => (cur ? null : hostState()), stamp()).catch(() => undefined);
+        if (!readOnly)
+          await writeProject((cur) => (cur ? null : legacy ? hostState() : newProject()), stamp()).catch(
+            () => undefined,
+          );
       }
     } else if (!readOnly && hostProcess && mine.value.process_template_id !== hostProcess) {
-      await writeProject((cur) => (cur ? { ...cur, process_template_id: hostProcess } : null), stamp()).catch(
-        () => undefined,
-      );
+      await writeProject((cur) => (cur ? onNewProcess(cur) : null), stamp()).catch(() => undefined);
     }
     fallback = legacyInUse;
     warnings = notes;
     adoptedDefault = null;
     if (!fallback) adoptPinned();
     loaded = true;
+  }
+
+  // Asked only when there is a choice now: a project that gets one later is not new.
+  function asks(project: ProjectState): boolean {
+    const others = [...projects.values()].map((e) => e.value).filter((p) => p.id !== host.id);
+    return asksProfile(defaults.value, [...others, project], project, exists);
+  }
+
+  function newProject(): ProjectState {
+    const project = hostState();
+    return asks(project) ? { ...project, ask_profile: true } : project;
+  }
+
+  function onNewProcess(cur: ProjectState): ProjectState {
+    const project = { ...cur, process_template_id: hostProcess };
+    return asks(project) ? project : answered(project);
+  }
+
+  // The answer "the process profile". If somebody else gave the same one, there is nothing left to do.
+  // `seen`: the pin that the page showed. Another part of the same save can have read a newer one.
+  async function answer(seen: string | null): Promise<void> {
+    if (!loaded) await load();
+    const taken = () => hostState().profile_id !== seen;
+    await writeProject((cur) => (cur?.ask_profile && cur.profile_id === seen ? answered(cur) : null), stamp());
+    if (taken()) throw await overtaken('project');
   }
 
   // Adopt the learnt process in memory only; written on the next save, never during load.
@@ -685,7 +719,9 @@ export function createProfileStore(
     const all = allProjects(now.projects);
     // An answer that got lost: what a former try of this page wrote is no change by someone else.
     const moved = (id: string | null, from: string | null) => id !== from && (id === null || id !== unfinished);
-    if (moved(project.profile_id, pin)) throw await overtaken('project');
+    // A save for the process is no answer for this project.
+    const shown = { profile_id: pin, ask_profile: scope === 'project' && hostState().ask_profile };
+    if (chosenElsewhere(project, shown)) throw await overtaken('project');
     if (scope === 'process' && moved(processProfile(seen, project), pointer)) throw await overtaken('process');
 
     const plan = planSave(seen, all, project, scope, has);
@@ -739,9 +775,9 @@ export function createProfileStore(
     if (plan.pin || overlay || !projects.get(host.id)?.etag) {
       await writeProject((cur) => {
         const base = cur ?? { ...hostState(), overlay: legacyOverlay ?? hostState().overlay };
-        if (plan.pin && moved(base.profile_id, project.profile_id)) return null;
+        if (plan.pin && chosenElsewhere(base, shown)) return null;
         return {
-          ...base,
+          ...(plan.pin ? answered(base) : base),
           name: host.name,
           process_template_id: hostProcess || base.process_template_id,
           ...(plan.pin && { profile_id: id, previous_profile_id: null }),
@@ -828,17 +864,24 @@ export function createProfileStore(
       throw appError('invalid_input', 'That profile does not exist.');
   }
 
+  // Somebody else changed the pin, or answered the question that the page showed. A pin to `unfinished` is what a
+  // former try of this page wrote.
+  function chosenElsewhere(now: ProjectState, shown: ShownChoice): boolean {
+    if (now.profile_id && now.profile_id === unfinished) return false;
+    return now.profile_id !== shown.profile_id || (!!shown.ask_profile && !now.ask_profile);
+  }
+
   // Null: back to the profile of the process. The project's own one stays saved, and the project names it.
-  // `seen`: the pin that the page showed when the person changed it.
-  async function pin(next: string | null, seen: string | null): Promise<void> {
+  // `shown`: the choice that the page showed when the person changed it.
+  async function pin(next: string | null, shown: ShownChoice): Promise<void> {
     if (!loaded) await load();
     if (next !== null) await mustExist(next);
     const project = hostState();
-    if (project.profile_id !== seen) throw await overtaken('project');
+    if (chosenElsewhere(project, shown)) throw await overtaken('project');
     const previous_profile_id = previousPin(effective(), allProjects(), project, next, exists);
     await writeProject((cur) => {
       const base = cur ?? project;
-      return base.profile_id === project.profile_id ? { ...base, profile_id: next, previous_profile_id } : null;
+      return chosenElsewhere(base, shown) ? null : { ...answered(base), profile_id: next, previous_profile_id };
     }, stamp());
     if (hostState().profile_id !== next) throw await overtaken('project');
     fallback = null;
@@ -941,6 +984,7 @@ export function createProfileStore(
     saveOverlay,
     saveTeamUnits,
     pin,
+    answer,
     remove,
     showFilled,
     view,

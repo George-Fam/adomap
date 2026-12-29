@@ -155,6 +155,16 @@ export function processExceptions(
   return projects.filter((p) => p.process_template_id === template && !reached.includes(p.id)).map((p) => p.id);
 }
 
+// Whether a person is asked about a project that is new: it gets the profile of its process, and there is another one
+// to copy.
+export const asksProfile = (
+  d: ProfileDefaults,
+  projects: RuleProject[],
+  project: RuleProject,
+  exists: Exists,
+): boolean =>
+  profileRole(d, projects, project, exists) === 'process' && processExceptions(d, projects, project, exists).length > 0;
+
 export function adoptProfiles<P extends RuleProfile>(
   d: ProfileDefaults,
   projects: RuleProject[],

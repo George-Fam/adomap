@@ -109,6 +109,8 @@ Under **Edit profile for**, choose what your changes are for:
 - **The process**: every project that uses the process profile changes.
 - **All … projects sharing this profile**: shown only when projects share a profile that is not the one of their process.
 
+When you open adomap in a project for the first time, its process can already have a profile, and other projects on that process can use a different one. adomap then asks once: use the process profile, or copy the profile of another project.
+
 A project with its own profile can go back: choose **Use process profile…**. adomap first lists what the project loses.
 
 **Load previous version** loads the version before the last change into the dialog. For a project that went back to the process profile, it loads the project's own profile from before. Nothing is saved until you save.
