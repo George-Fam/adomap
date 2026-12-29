@@ -1,0 +1,233 @@
+{
+  "about": "What compareProcess (src/domain/processDiff.ts) says for a starting point, the process now and a profile. `base` holds the three sides; a case replaces single parts of them, and null means not read (`start`: no starting point). `then`: the keys asked after a review, because the first one could not offer them. No `expected`: nothing differs. Synthetic names only.",
+  "base": {
+    "shape": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}], "dependencies": [{"forward": "Ex.Dep.Next", "reverse": "Ex.Dep.Prev"}], "fields": {"points": "Ex.Effort", "priority": "Ex.Priority"}},
+    "profile": {"format": 2, "id": "p", "name": "Example", "origin": {"kind": "edited"}, "process_template_id": "t1", "levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Bug"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}], "types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "hidden_types": [], "hidden_states": [], "links": {"parent": "Ex.Parent", "dependencies": [{"forward": "Ex.Dep.Next", "reverse": "Ex.Dep.Prev"}]}, "fields": {"id": "System.Id", "project": "System.TeamProject", "title": "System.Title", "item_type": "System.WorkItemType", "state": "System.State", "iteration": "System.IterationPath", "tags": "System.Tags", "assignee": "System.AssignedTo", "priority": "Ex.Priority", "points": "Ex.Effort", "blocked_reason": null, "blocked_flag": null, "external_owner": null, "changed_date": null, "state_change_date": null, "activated_date": null, "closed_date": null, "target_date": null, "backlog_rank": null, "area_path": null}, "blocked_states": [], "dependency_types": [], "declined_fields": []}
+  },
+  "cases": [
+    {
+      "name": "nothing changed: bugs are on a level only in the profile"
+    },
+    {
+      "name": "names, ids and link types that differ only in case are the same",
+      "process": {"types": [{"name": "EPIC", "states": [{"name": "NEW", "category": "proposed"}, {"name": "done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "epics", "types": ["EPIC"], "id": "EX.EPICS"}, {"name": "Stories", "types": ["Story"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}], "dependencies": [{"forward": "ex.dep.next", "reverse": "ex.dep.prev"}], "fields": {"points": "ex.effort", "priority": "Ex.Priority"}}
+    },
+    {
+      "name": "removed by a person: a type, a state, a level, a link type and two fields",
+      "profile": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Bug"], "id": "Ex.Stories"}], "links": {"parent": "Ex.Parent", "dependencies": []}, "fields": {"id": "System.Id", "project": "System.TeamProject", "title": "System.Title", "item_type": "System.WorkItemType", "state": "System.State", "iteration": "System.IterationPath", "tags": "System.Tags", "assignee": "System.AssignedTo", "priority": "", "points": null, "blocked_reason": null, "blocked_flag": null, "external_owner": null, "changed_date": null, "state_change_date": null, "activated_date": null, "closed_date": null, "target_date": null, "backlog_rank": null, "area_path": null}, "declined_fields": ["points"]},
+      "expected": {
+        "differences": [
+          {"key": "[\"level\",\"tasks\",\"ex.tasks\",\"removed\"]", "kind": "removed", "part": "level", "name": "Tasks", "start": "Tasks", "process": "Tasks"},
+          {"key": "[\"type\",\"task\",\"removed\"]", "kind": "removed", "part": "type", "name": "Task", "start": "Tasks", "process": "Tasks"},
+          {"key": "[\"state\",\"epic\",\"done\",\"removed\"]", "kind": "removed", "part": "state", "name": "Done", "start": "completed", "process": "completed", "type": "Epic"},
+          {"key": "[\"link\",\"ex.dep.next\",\"ex.dep.prev\",\"removed\"]", "kind": "removed", "part": "link", "name": "Ex.Dep.Next", "start": "", "process": "Ex.Dep.Prev"},
+          {"key": "[\"field\",\"points\",\"removed\"]", "kind": "removed", "part": "field", "name": "points", "start": "Ex.Effort", "process": "Ex.Effort"},
+          {"key": "[\"field\",\"priority\",\"removed\"]", "kind": "removed", "part": "field", "name": "priority", "start": "Ex.Priority", "process": "Ex.Priority"}
+        ]
+      }
+    },
+    {
+      "name": "a type taken off its level counts as removed, and its states are not asked about",
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}, {"name": "Paused", "category": "in_progress"}]}]},
+      "profile": {"levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Bug"], "id": "Ex.Stories"}, {"name": "Tasks", "types": [], "id": "Ex.Tasks"}]},
+      "expected": { "differences": [{"key": "[\"type\",\"task\",\"removed\"]", "kind": "removed", "part": "type", "name": "Task", "start": "Tasks", "process": "Tasks", "profile": "", "into": "Tasks"}] }
+    },
+    {
+      "name": "new: a type on a known level, a state, a level with its type, a link type and a field",
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}, {"name": "Doing", "category": "in_progress"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Spike", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Goal", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "Goals", "types": ["Goal"], "id": "Ex.Goals"}, {"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Spike"], "id": "Ex.Stories"}, {"name": "Subtasks", "types": ["Spike"], "id": "Ex.Sub"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}], "dependencies": [{"forward": "Ex.Dep.Next", "reverse": "Ex.Dep.Prev"}, {"forward": "Ex.Gate.Next", "reverse": "Ex.Gate.Prev"}], "fields": {"points": "Ex.Effort", "priority": "Ex.Priority", "closed_date": "Ex.Closed"}},
+      "profile": {"levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Work", "types": ["Story", "Bug"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}]},
+      "expected": {
+        "differences": [
+          {"key": "[\"level\",\"goals\",\"new\"]", "kind": "new", "part": "level", "name": "Goals", "process": "Goals", "types": ["Goal"]},
+          {"key": "[\"level\",\"subtasks\",\"new\"]", "kind": "new", "part": "level", "name": "Subtasks", "process": "Subtasks", "types": ["Spike"], "below": "Work"},
+          {"key": "[\"type\",\"goal\",\"new\"]", "kind": "new", "part": "type", "name": "Goal", "process": "Goals"},
+          {"key": "[\"type\",\"spike\",\"new\"]", "kind": "new", "part": "type", "name": "Spike", "process": "Stories", "into": "Work"},
+          {"key": "[\"state\",\"epic\",\"doing\",\"new\"]", "kind": "new", "part": "state", "name": "Doing", "process": "in_progress", "type": "Epic"},
+          {"key": "[\"link\",\"ex.gate.next\",\"ex.gate.prev\",\"new\"]", "kind": "new", "part": "link", "name": "Ex.Gate.Next", "process": "Ex.Gate.Prev"},
+          {"key": "[\"field\",\"closed_date\",\"new\"]", "kind": "new", "part": "field", "name": "closed_date", "process": "Ex.Closed"}
+        ]
+      }
+    },
+    {
+      "name": "new in the process and already in the profile: quiet, also a field with another name or left empty on purpose",
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Spike", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "dependencies": [{"forward": "Ex.Dep.Next", "reverse": "Ex.Dep.Prev"}, {"forward": "Ex.Gate.Next", "reverse": "Ex.Gate.Prev"}], "fields": {"points": "Ex.Effort", "priority": "Ex.Priority", "closed_date": "Ex.Closed", "target_date": "Ex.Target"}},
+      "profile": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Spike", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "links": {"parent": "Ex.Parent", "dependencies": [{"forward": "Ex.Dep.Next", "reverse": "Ex.Dep.Prev"}, {"forward": "Ex.Gate.Prev", "reverse": "Ex.Gate.Next"}]}, "fields": {"id": "System.Id", "project": "System.TeamProject", "title": "System.Title", "item_type": "System.WorkItemType", "state": "System.State", "iteration": "System.IterationPath", "tags": "System.Tags", "assignee": "System.AssignedTo", "priority": "Ex.Priority", "points": "Ex.Effort", "blocked_reason": null, "blocked_flag": null, "external_owner": null, "changed_date": null, "state_change_date": null, "activated_date": null, "closed_date": "Ex.Mine", "target_date": null, "backlog_rank": null, "area_path": null}, "declined_fields": ["target_date"]},
+      "expected": { "differences": [{"key": "[\"field\",\"target_date\",\"removed\"]", "kind": "removed", "part": "field", "name": "target_date", "start": "", "process": "Ex.Target"}] }
+    },
+    {
+      "name": "gone: a type, a state and its level, and a field; not a link type or the blocked flag, which are listed only while in use",
+      "start": {"fields": {"points": "Ex.Effort", "priority": "Ex.Priority", "blocked_flag": "Ex.Blocked"}},
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story"], "id": "Ex.Stories"}], "dependencies": [], "fields": {"points": "Ex.Effort"}},
+      "profile": {"fields": {"id": "System.Id", "project": "System.TeamProject", "title": "System.Title", "item_type": "System.WorkItemType", "state": "System.State", "iteration": "System.IterationPath", "tags": "System.Tags", "assignee": "System.AssignedTo", "priority": "Ex.Priority", "points": "Ex.Effort", "blocked_reason": null, "blocked_flag": "Ex.Blocked", "external_owner": null, "changed_date": null, "state_change_date": null, "activated_date": null, "closed_date": null, "target_date": null, "backlog_rank": null, "area_path": null}},
+      "expected": {
+        "differences": [
+          {"key": "[\"level\",\"tasks\",\"ex.tasks\",\"gone\"]", "kind": "gone", "part": "level", "name": "Tasks", "start": "Tasks", "profile": "Tasks"},
+          {"key": "[\"type\",\"task\",\"gone\"]", "kind": "gone", "part": "type", "name": "Task", "start": "Tasks", "profile": "Tasks"},
+          {"key": "[\"state\",\"epic\",\"done\",\"gone\"]", "kind": "gone", "part": "state", "name": "Done", "start": "completed", "profile": "completed", "type": "Epic"},
+          {"key": "[\"field\",\"priority\",\"gone\"]", "kind": "gone", "part": "field", "name": "priority", "start": "Ex.Priority", "profile": "Ex.Priority"}
+        ]
+      }
+    },
+    {
+      "name": "gone from the process and from the profile, or never in the process: quiet",
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story"], "id": "Ex.Stories"}], "fields": {"points": "Ex.Effort"}},
+      "profile": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Ghost", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Bug"], "id": "Ex.Stories"}, {"name": "Ghosts", "types": ["Ghost"]}], "links": {"parent": "Ex.Parent", "dependencies": [{"forward": "Ex.Dep.Next", "reverse": "Ex.Dep.Prev"}, {"forward": "Ex.Ghost.Next", "reverse": "Ex.Ghost.Prev"}]}, "fields": {"id": "System.Id", "project": "System.TeamProject", "title": "System.Title", "item_type": "System.WorkItemType", "state": "System.State", "iteration": "System.IterationPath", "tags": "System.Tags", "assignee": "System.AssignedTo", "priority": "Ex.Mine", "points": "Ex.Effort", "blocked_reason": null, "blocked_flag": "Ex.Ghost", "external_owner": null, "changed_date": null, "state_change_date": null, "activated_date": null, "closed_date": null, "target_date": null, "backlog_rank": null, "area_path": null}}
+    },
+    {
+      "name": "changed in the process only: the category of a state, the level of a type, the name of a level and a field",
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "in_progress"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Requirements", "types": [], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Story", "Task"], "id": "Ex.Tasks"}], "fields": {"points": "Ex.Size", "priority": "Ex.Priority"}},
+      "expected": {
+        "differences": [
+          {"key": "[\"level\",\"stories\",\"ex.stories\",\"to\",\"requirements\"]", "kind": "changed", "part": "level", "name": "Requirements", "start": "Stories", "process": "Requirements", "profile": "Stories"},
+          {"key": "[\"type\",\"story\",\"to\",\"tasks\"]", "kind": "changed", "part": "type", "name": "Story", "start": "Stories", "process": "Tasks", "profile": "Stories", "into": "Tasks"},
+          {"key": "[\"state\",\"epic\",\"new\",\"to\",\"in_progress\"]", "kind": "changed", "part": "state", "name": "New", "start": "proposed", "process": "in_progress", "profile": "proposed", "type": "Epic"},
+          {"key": "[\"field\",\"points\",\"to\",\"ex.size\"]", "kind": "changed", "part": "field", "name": "points", "start": "Ex.Effort", "process": "Ex.Size", "profile": "Ex.Effort"}
+        ]
+      }
+    },
+    {
+      "name": "changed in both: the profile's value stays",
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "in_progress"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Requirements", "types": [], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Story", "Task"], "id": "Ex.Tasks"}], "fields": {"points": "Ex.Size", "priority": "Ex.Priority"}},
+      "profile": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "completed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "Epics", "types": ["Epic", "Story"], "id": "Ex.Epics"}, {"name": "Work", "types": ["Bug"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}], "fields": {"id": "System.Id", "project": "System.TeamProject", "title": "System.Title", "item_type": "System.WorkItemType", "state": "System.State", "iteration": "System.IterationPath", "tags": "System.Tags", "assignee": "System.AssignedTo", "priority": "Ex.Priority", "points": "Ex.Mine", "blocked_reason": null, "blocked_flag": null, "external_owner": null, "changed_date": null, "state_change_date": null, "activated_date": null, "closed_date": null, "target_date": null, "backlog_rank": null, "area_path": null}},
+      "expected": {
+        "differences": [
+          {"key": "[\"level\",\"stories\",\"ex.stories\",\"to\",\"requirements\"]", "kind": "conflict", "part": "level", "name": "Requirements", "start": "Stories", "process": "Requirements", "profile": "Work"},
+          {"key": "[\"type\",\"story\",\"to\",\"tasks\"]", "kind": "conflict", "part": "type", "name": "Story", "start": "Stories", "process": "Tasks", "profile": "Epics", "into": "Tasks"},
+          {"key": "[\"state\",\"epic\",\"new\",\"to\",\"in_progress\"]", "kind": "conflict", "part": "state", "name": "New", "start": "proposed", "process": "in_progress", "profile": "completed", "type": "Epic"},
+          {"key": "[\"field\",\"points\",\"to\",\"ex.size\"]", "kind": "conflict", "part": "field", "name": "points", "start": "Ex.Effort", "process": "Ex.Size", "profile": "Ex.Mine"}
+        ]
+      }
+    },
+    {
+      "name": "changed by a person only, or in the same way on both sides: quiet",
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "in_progress"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}]},
+      "profile": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "in_progress"}, {"name": "Done", "category": "proposed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "Themes", "types": ["Epic", "Task"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Bug"], "id": "Ex.Stories"}, {"name": "Tasks", "types": [], "id": "Ex.Tasks"}]}
+    },
+    {
+      "name": "a renamed state is one gone and one new",
+      "process": {"types": [{"name": "Epic", "states": [{"name": "Open", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}]},
+      "expected": {
+        "differences": [
+          {"key": "[\"state\",\"epic\",\"new\",\"gone\"]", "kind": "gone", "part": "state", "name": "New", "start": "proposed", "profile": "proposed", "type": "Epic"},
+          {"key": "[\"state\",\"epic\",\"open\",\"new\"]", "kind": "new", "part": "state", "name": "Open", "process": "proposed", "type": "Epic"}
+        ]
+      }
+    },
+    {
+      "name": "the process has other level ids than the profile, and a renamed level: matched by name, then by the most shared types; the order says nothing",
+      "process": {"levels": [{"name": "Tasks", "types": ["Task"], "id": "Other.1"}, {"name": "Requirements", "types": ["Story"], "id": "Other.2"}, {"name": "Epics", "types": ["Epic"], "id": "Other.3"}]},
+      "profile": {"levels": [{"name": "Big", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Bug"]}, {"name": "Tasks", "types": ["Task"]}]},
+      "expected": { "differences": [{"key": "[\"level\",\"stories\",\"ex.stories\",\"to\",\"requirements\"]", "kind": "changed", "part": "level", "name": "Requirements", "start": "Stories", "process": "Requirements", "profile": "Stories"}] }
+    },
+    {
+      "name": "a type with no level on one side has not moved, and none moves to a level a person removed",
+      "process": {"levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Bug"], "id": "Ex.Stories"}, {"name": "Tasks", "types": [], "id": "Ex.Tasks"}]}
+    },
+    {
+      "name": "a type moved to a level that a person removed: quiet",
+      "process": {"levels": [{"name": "Epics", "types": [], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task", "Epic"], "id": "Ex.Tasks"}]},
+      "profile": {"levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Bug", "Task"], "id": "Ex.Stories"}]},
+      "expected": { "differences": [{"key": "[\"level\",\"tasks\",\"ex.tasks\",\"removed\"]", "kind": "removed", "part": "level", "name": "Tasks", "start": "Tasks", "process": "Tasks"}] }
+    },
+    {
+      "name": "a state the process hides counts as not there",
+      "start": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed", "hidden": true}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}]},
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed", "hidden": true}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}]},
+      "profile": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}]},
+      "expected": {
+        "differences": [
+          {"key": "[\"state\",\"epic\",\"new\",\"gone\"]", "kind": "gone", "part": "state", "name": "New", "start": "proposed", "profile": "proposed", "type": "Epic"},
+          {"key": "[\"state\",\"story\",\"done\",\"new\"]", "kind": "new", "part": "state", "name": "Done", "process": "completed", "type": "Story"}
+        ]
+      }
+    },
+    {
+      "name": "a type the profile hides is never asked about",
+      "process": {"types": [{"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}, {"name": "Doing", "category": "in_progress"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Spike", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "Spikes", "types": ["Spike"], "id": "Ex.Spikes"}, {"name": "Epics", "types": [], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}]},
+      "profile": {"hidden_types": ["Epic", "story", "Spike"]}
+    },
+    {
+      "name": "an external dependency type is in the profile, on no level or by name only",
+      "start": {"levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}]},
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}, {"name": "Doing", "category": "in_progress"}]}, {"name": "Order", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}]},
+      "profile": {"levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Bug"], "id": "Ex.Stories"}, {"name": "Tasks", "types": [], "id": "Ex.Tasks"}], "dependency_types": ["Task", "Order"]},
+      "expected": { "differences": [{"key": "[\"state\",\"task\",\"doing\",\"new\"]", "kind": "new", "part": "state", "name": "Doing", "process": "in_progress", "type": "Task"}] }
+    },
+    {
+      "name": "a new level whose types are not known is not offered yet",
+      "process": {"levels": [{"name": "Goals", "types": [], "id": "Ex.Goals"}, {"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}]}
+    },
+    {
+      "name": "a part that was not read is not compared",
+      "start": {"fields": null},
+      "process": {"types": [], "levels": null, "dependencies": null, "fields": {"points": "Ex.Effort", "priority": "Ex.Priority", "closed_date": "Ex.Closed"}},
+      "profile": {"levels": [{"name": "Mine", "types": ["Epic"]}]},
+      "then": ["[\"field\",\"closed_date\",\"new\"]"]
+    },
+    {
+      "name": "no starting point: one line with the levels and types the profile leaves out",
+      "start": null,
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}, {"name": "Doing", "category": "in_progress"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Spike", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Goal", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "Goals", "types": ["Goal"], "id": "Ex.Goals"}, {"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}], "dependencies": [{"forward": "Ex.Dep.Next", "reverse": "Ex.Dep.Prev"}, {"forward": "Ex.Gate.Next", "reverse": "Ex.Gate.Prev"}], "fields": {"points": "Ex.Effort", "priority": "Ex.Priority", "closed_date": "Ex.Closed"}},
+      "expected": { "leftOut": {"key": "[\"left_out\",[\"goals\"],[\"goal\",\"spike\"]]", "levels": ["Goals"], "types": ["Goal", "Spike"]} },
+      "then": ["[\"state\",\"epic\",\"doing\",\"new\"]", "[\"link\",\"ex.gate.next\",\"ex.gate.prev\",\"new\"]", "[\"field\",\"closed_date\",\"new\"]"]
+    },
+    {
+      "name": "no starting point and nothing left out",
+      "start": null
+    },
+    {
+      "name": "two new levels with one name are two questions, a link type listed twice is one",
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Spike", "states": []}, {"name": "Goal", "states": []}], "levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}, {"name": "Goals", "types": ["Spike"], "id": "Ex.1"}, {"name": "Goals", "types": ["Goal"], "id": "Ex.2"}], "dependencies": [{"forward": "Ex.Dep.Next", "reverse": "Ex.Dep.Prev"}, {"forward": "Ex.Gate.Next", "reverse": "Ex.Gate.Prev"}, {"forward": "ex.gate.next", "reverse": "ex.gate.prev"}]},
+      "profile": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Spike", "states": []}, {"name": "Goal", "states": []}]},
+      "expected": {
+        "differences": [
+          {"key": "[\"level\",\"goals\",\"ex.1\",\"new\"]", "kind": "new", "part": "level", "name": "Goals", "process": "Goals", "types": ["Spike"], "below": "Tasks"},
+          {"key": "[\"level\",\"goals\",\"ex.2\",\"new\"]", "kind": "new", "part": "level", "name": "Goals", "process": "Goals", "types": ["Goal"], "below": "Tasks"},
+          {"key": "[\"link\",\"ex.gate.next\",\"ex.gate.prev\",\"new\"]", "kind": "new", "part": "link", "name": "ex.gate.next", "process": "ex.gate.prev"}
+        ]
+      }
+    },
+    {
+      "name": "a type that no level and no dependency uses is not gone when a process read does not list it",
+      "start": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Feedback", "states": [{"name": "New", "category": "proposed"}]}]},
+      "process": {"dependencies": null, "fields": null},
+      "profile": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Feedback", "states": [{"name": "New", "category": "proposed"}]}]}
+    },
+    {
+      "name": "a type taken off its level stays quiet when the levels were not read",
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}, {"name": "Paused", "category": "in_progress"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": null},
+      "profile": {"levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Bug"], "id": "Ex.Stories"}, {"name": "Tasks", "types": [], "id": "Ex.Tasks"}]},
+      "expected": { "differences": [{"key": "[\"type\",\"task\",\"removed\"]", "kind": "removed", "part": "type", "name": "Task", "start": "Tasks", "process": "", "profile": ""}] }
+    },
+    {
+      "name": "two gone levels with one name are two questions",
+      "start": {"levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}, {"name": "Goals", "types": [], "id": "Ex.1"}, {"name": "Goals", "types": [], "id": "Ex.2"}]},
+      "profile": {"levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Bug"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}, {"name": "Goals", "types": [], "id": "Ex.1"}, {"name": "Goals", "types": [], "id": "Ex.2"}]},
+      "expected": {
+        "differences": [
+          {"key": "[\"level\",\"goals\",\"ex.1\",\"gone\"]", "kind": "gone", "part": "level", "name": "Goals", "start": "Goals", "profile": "Goals"},
+          {"key": "[\"level\",\"goals\",\"ex.2\",\"gone\"]", "kind": "gone", "part": "level", "name": "Goals", "start": "Goals", "profile": "Goals"}
+        ]
+      }
+    },
+    {
+      "name": "not in the starting point, and different in the process and the profile: both values, for a state, a level and the level of a type",
+      "start": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Spike", "states": [{"name": "New", "category": "proposed"}]}]},
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}, {"name": "Checking", "category": "in_progress"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Spike", "states": [{"name": "New", "category": "proposed"}]}], "levels": [{"name": "Goals", "types": ["Spike"], "id": "Ex.Goals"}, {"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}]},
+      "profile": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}, {"name": "Checking", "category": "removed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Spike", "states": [{"name": "New", "category": "proposed"}]}], "levels": [{"name": "Aims", "types": [], "id": "Ex.Goals"}, {"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Bug"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task", "Spike"], "id": "Ex.Tasks"}]},
+      "expected": {
+        "differences": [
+          {"key": "[\"level\",\"goals\",\"to\",\"goals\"]", "kind": "conflict", "part": "level", "name": "Goals", "process": "Goals", "profile": "Aims"},
+          {"key": "[\"type\",\"spike\",\"to\",\"goals\"]", "kind": "conflict", "part": "type", "name": "Spike", "start": "", "process": "Goals", "profile": "Tasks", "into": "Aims"},
+          {"key": "[\"state\",\"epic\",\"checking\",\"to\",\"in_progress\"]", "kind": "conflict", "part": "state", "name": "Checking", "type": "Epic", "process": "in_progress", "profile": "removed"}
+        ]
+      }
+    },
+    {
+      "name": "the same for a hidden type, a type taken off its level, a bug that the team places and a field that a person chose: quiet",
+      "process": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}, {"name": "Checking", "category": "in_progress"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}, {"name": "Checking", "category": "in_progress"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "fields": {"points": "Ex.Effort", "priority": "Ex.Priority", "closed_date": "Ex.Closed"}},
+      "profile": {"hidden_types": ["Epic"], "types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}, {"name": "Checking", "category": "removed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}, {"name": "Checking", "category": "removed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Bug"], "id": "Ex.Stories"}, {"name": "Tasks", "types": [], "id": "Ex.Tasks"}], "fields": {"id": "System.Id", "project": "System.TeamProject", "title": "System.Title", "item_type": "System.WorkItemType", "state": "System.State", "iteration": "System.IterationPath", "tags": "System.Tags", "assignee": "System.AssignedTo", "priority": "Ex.Priority", "points": "Ex.Effort", "blocked_reason": null, "blocked_flag": null, "external_owner": null, "changed_date": null, "state_change_date": null, "activated_date": null, "closed_date": "Ex.Mine", "target_date": null, "backlog_rank": null, "area_path": null}},
+      "expected": { "differences": [{"key": "[\"type\",\"task\",\"removed\"]", "kind": "removed", "part": "type", "name": "Task", "start": "Tasks", "process": "Tasks", "profile": "", "into": "Tasks"}] }
+    }
+  ]
+}
