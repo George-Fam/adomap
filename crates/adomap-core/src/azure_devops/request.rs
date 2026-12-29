@@ -384,7 +384,7 @@ async fn execute_probing<S: SendAuthenticated>(
         if probing && proves_version(status) {
             versions.decide(&version);
         }
-        return map_reply(reply);
+        return map_reply(reply, sent);
     }
 }
 
@@ -501,6 +501,9 @@ pub fn redact(text: &str) -> String {
 }
 
 const MARK: &str = "<redacted>";
+/// Stands for a removed credential until `redact` has run: the `<` of `MARK` would end the
+/// user information of a URL, and the rest of it would stay. A private-use character.
+const SENT: &str = "\u{E000}";
 const SCHEMES: [&str; 4] = ["basic", "bearer", "negotiate", "ntlm"];
 /// Encoded blanks that join a scheme to its credential (lower case).
 const ENCODED_BLANKS: [&str; 6] = ["%20", "%09", "%0a", "%0d", "+", "%2b"];
@@ -715,14 +718,14 @@ pub fn sign_in_redirect_error() -> AppError {
     )
 }
 
-pub fn map_reply(reply: Reply) -> Result<Vec<u8>, AppError> {
+pub fn map_reply(reply: Reply, sent: &[Secret]) -> Result<Vec<u8>, AppError> {
     if (300..400).contains(&reply.status) && reply.challenged {
         return Err(sign_in_redirect_error());
     }
-    map_status(reply.status, reply.body)
+    map_status(reply.status, reply.body, sent)
 }
 
-pub fn map_status(status: u16, body: Vec<u8>) -> Result<Vec<u8>, AppError> {
+pub fn map_status(status: u16, body: Vec<u8>, sent: &[Secret]) -> Result<Vec<u8>, AppError> {
     let code = status;
     match status {
         // Azure DevOps answers an invalid PAT with 203 and a sign-in page in some setups.
@@ -751,13 +754,13 @@ pub fn map_status(status: u16, body: Vec<u8>) -> Result<Vec<u8>, AppError> {
         // iteration.
         500..=599 => Err(AppError::new(
             ErrorCode::Server,
-            match server_message(&body) {
+            match server_message(&body, sent) {
                 Some(m) => format!("The server failed to answer (HTTP {code}): {m}"),
                 None => format!("The server failed to answer (HTTP {code})."),
             },
         )),
         _ => {
-            let message = server_message(&body);
+            let message = server_message(&body, sent);
             Err(AppError::new(
                 ErrorCode::Unexpected,
                 match message {
@@ -773,23 +776,26 @@ fn is_success(status: u16) -> bool {
     (200..300).contains(&status)
 }
 
-fn server_message(body: &[u8]) -> Option<String> {
+fn server_message(body: &[u8], sent: &[Secret]) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
     let message = value.get("message")?.as_str()?;
-    Some(redact(message).chars().take(300).collect())
+    // Before the cut: a credential cut in half would no longer be recognized.
+    let message = redact(&scrub_text(message.to_string(), sent, SENT)).replace(SENT, MARK);
+    Some(message.chars().take(300).collect())
 }
 
-/// The secret strings in an `Authorization` value that was sent: the whole value, the
-/// credential after the scheme and, for `Basic`, the decoded `user:password` and the
-/// password alone (a PAT); each also percent-encoded (upper and lower case hex, and a space
-/// as `+`). A server may echo any of them back, bare in an error message or encoded in a URL
-/// or header.
+/// The secret strings in an `Authorization` value that was sent: the credential after the
+/// scheme and, for `Basic`, the decoded `user:password` and the password alone (a PAT). The
+/// scheme itself stays in the text: `redact` needs it to find what follows. The credential and the Base64 of the token alone come in every
+/// Base64 form (standard or URL alphabet, with or without padding). Each is also
+/// percent-encoded (upper and lower case hex, and a space as `+`). A server may echo any of
+/// them back, bare in an error message or encoded in a URL or header.
 fn sent_secrets(header: &Secret) -> Vec<String> {
     let value = header.expose().trim();
-    let mut out = vec![value.to_string()];
+    let mut out = Vec::new();
     if let Some((scheme, credential)) = value.split_once(' ') {
         let credential = credential.trim();
-        out.push(credential.to_string());
+        let mut token = credential.to_string();
         if scheme.eq_ignore_ascii_case("basic") {
             if let Some(decoded) = STANDARD
                 .decode(credential)
@@ -797,11 +803,21 @@ fn sent_secrets(header: &Secret) -> Vec<String> {
                 .and_then(|d| String::from_utf8(d).ok())
             {
                 if let Some((_, password)) = decoded.split_once(':') {
-                    out.push(password.to_string());
+                    token = password.to_string();
                 }
                 out.push(decoded);
             }
         }
+        for base64 in [credential.to_string(), STANDARD.encode(&token)] {
+            let url_safe = base64.replace('+', "-").replace('/', "_");
+            for form in [base64, url_safe] {
+                out.push(form.trim_end_matches('=').to_string());
+                out.push(form);
+            }
+        }
+        out.push(token);
+    } else {
+        out.push(value.to_string());
     }
     let encoded: Vec<String> = out
         .iter()
@@ -812,9 +828,6 @@ fn sent_secrets(header: &Secret) -> Vec<String> {
         .collect();
     out.extend(encoded);
     out.retain(|s| !s.is_empty());
-    // Longest first, so a value is not left half-replaced by a shorter one inside it.
-    out.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    out.dedup();
     out
 }
 
@@ -831,12 +844,21 @@ fn percent_encode(s: &str, upper: bool) -> String {
 }
 
 pub fn scrub_sent(mut err: AppError, sent: &[Secret]) -> AppError {
-    for secret in sent.iter().flat_map(sent_secrets) {
-        if err.message.contains(&secret) {
-            err.message = err.message.replace(&secret, "<redacted>");
+    err.message = scrub_text(err.message, sent, MARK);
+    err
+}
+
+fn scrub_text(mut text: String, sent: &[Secret], mark: &str) -> String {
+    let mut secrets: Vec<String> = sent.iter().flat_map(sent_secrets).collect();
+    // Longest first, so a value is not left half-replaced by a shorter one inside it.
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    secrets.dedup();
+    for secret in secrets {
+        if text.contains(&secret) {
+            text = text.replace(&secret, mark);
         }
     }
-    err
+    text
 }
 
 #[cfg(test)]
@@ -1172,7 +1194,7 @@ mod tests {
 
     #[test]
     fn status_mapping() {
-        let code = |s: u16| map_status(s, Vec::new()).err().map(|e| e.code);
+        let code = |s: u16| map_status(s, Vec::new(), &[]).err().map(|e| e.code);
         assert_eq!(code(200), None);
         assert_eq!(code(203), Some(ErrorCode::Auth));
         assert_eq!(code(401), Some(ErrorCode::Auth));
@@ -1184,6 +1206,7 @@ mod tests {
         let e = map_status(
             500,
             br#"{"message":"TF400497: invalid. Authorization: Basic OmFiYw=="}"#.to_vec(),
+            &[],
         )
         .unwrap_err();
         assert_eq!(e.code, ErrorCode::Server);
@@ -1206,6 +1229,7 @@ mod tests {
         let message = map_status(
             400,
             br#"{"message":"bad header Authorization: Basic OmFiYw=="}"#.to_vec(),
+            &[],
         )
         .unwrap_err()
         .message;
@@ -1217,8 +1241,72 @@ mod tests {
         );
         assert_eq!(
             scrub_sent(err, &sent).message,
-            "a <redacted> b <redacted> c <redacted> d <redacted> e <redacted> f <redacted>"
+            "a Basic%20<redacted> b <redacted> c <redacted> d <redacted> e <redacted> f <redacted>"
         );
+    }
+
+    #[test]
+    fn a_sent_token_is_removed_from_the_whole_server_message() {
+        // `~~~???` puts `+` and `/` in the Base64 forms, so the URL alphabet differs.
+        let token = "SYNTH~~~???abcdefghijklmnopqrstuvwxyz0123456789~~~???xy";
+        let pair = STANDARD.encode(format!(":{token}"));
+        let alone = STANDARD.encode(token);
+        assert!([&pair, &alone]
+            .iter()
+            .all(|b| b.contains(['+', '/']) && b.ends_with('=')));
+        let mut echoes = vec![token.to_string()];
+        for base64 in [pair.clone(), alone] {
+            let url_safe = base64.replace('+', "-").replace('/', "_");
+            for form in [base64, url_safe] {
+                echoes.push(form.trim_end_matches('=').to_string());
+                echoes.push(form);
+            }
+        }
+        echoes.extend(echoes.clone().iter().map(|e| percent_encode(e, true)));
+        let sent = [Secret::new(format!("Basic {pair}"))];
+        let message = |text: String, sent: &[Secret]| {
+            let body = serde_json::json!({ "message": text }).to_string();
+            map_status(400, body.into_bytes(), sent)
+                .unwrap_err()
+                .message
+        };
+        for echo in &echoes {
+            assert_eq!(
+                message(format!("a {echo} b {echo} c"), &sent),
+                "The server refused the request (HTTP 400): a <redacted> b <redacted> c",
+                "{echo}"
+            );
+            // The echo starts before the 300-character cut and ends after it.
+            let across = message(format!("{} {echo} rejected", "x".repeat(279)), &sent);
+            assert!(across.ends_with("x <redacted> rejected"), "{across}");
+        }
+        let bearer = [Secret::new(format!("Bearer {token}"))];
+        let across = message(format!("{} {token}", "x".repeat(279)), &bearer);
+        assert!(across.ends_with("x <redacted>"), "{across}");
+    }
+
+    #[test]
+    fn removing_the_sent_token_hides_no_other_secret_from_redact() {
+        let sent = [
+            Secret::new("Bearer SYNTHtoken0"),
+            Secret::new("Bearer SYNTHtoken0longer"),
+        ];
+        for (text, expected) in [
+            ("a Bearer+SYNTHtoken0OTHERSECRET b", "a Bearer+<redacted> b"),
+            (
+                "a https://OTHERSECRET:SYNTHtoken0@tfs.example.com b",
+                "a https://<redacted>@tfs.example.com b",
+            ),
+            ("a SYNTHtoken0longer b", "a <redacted> b"),
+        ] {
+            let body = serde_json::json!({ "message": text }).to_string();
+            assert_eq!(
+                server_message(body.as_bytes(), &sent).as_deref(),
+                Some(expected)
+            );
+        }
+        let err = AppError::new(ErrorCode::Unexpected, "a SYNTHtoken0longer b");
+        assert_eq!(scrub_sent(err, &sent).message, "a <redacted> b");
     }
 
     type SentRequest = (&'static str, Option<Vec<u8>>);
@@ -1367,7 +1455,7 @@ mod tests {
         let err = get_projects(&h).unwrap_err();
         assert_eq!(err.code, ErrorCode::Unexpected);
         assert!(err.message.contains("Check the server address"));
-        let code = |r: Reply| map_reply(r).err().map(|e| e.code);
+        let code = |r: Reply| map_reply(r, &[]).err().map(|e| e.code);
         assert_eq!(code(reply(200, &[]).with_challenge(true)), None);
         assert_eq!(
             code(reply(403, &[]).with_challenge(true)),

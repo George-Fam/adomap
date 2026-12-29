@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AppError } from '../api/generated/AppError';
 import type { HistoryRequest } from '../api/generated/HistoryRequest';
 import type { Profile } from '../api/generated/Profile';
 import type { Settings } from '../api/generated/Settings';
@@ -523,6 +524,30 @@ describe('extClient token handling', () => {
       expect(text).not.toContain(TOKEN);
       expect(text).not.toContain('typed-in-form');
     }
+  });
+
+  it('removes a bare token from an extension data failure, also across the cut', async () => {
+    const refuse = async () => {
+      throw { status: 500, message: `${TOKEN} ${'x'.repeat(280)} ${TOKEN} refused` };
+    };
+    const { client } = setup({
+      [SERVICE.extensionData]: { getExtensionDataManager: async () => ({ getDocument: refuse, getDocuments: refuse }) },
+    });
+    const error = (await client.saveProfile(profile(), null).catch((e: unknown) => e)) as AppError;
+    expect(error).toMatchObject({ code: 'storage' });
+    expect(error.message).toContain(`(HTTP 500): <redacted> ${'x'.repeat(280)} <redact`);
+    expect(error.message).not.toContain(TOKEN.slice(0, 5));
+  });
+
+  it('hides a secret next to the token in an extension data failure', async () => {
+    const refuse = async () => {
+      throw { status: 500, message: `at https://OTHERSECRET:${TOKEN}@tfs.example.com` };
+    };
+    const { client } = setup({
+      [SERVICE.extensionData]: { getExtensionDataManager: async () => ({ getDocument: refuse, getDocuments: refuse }) },
+    });
+    const error = (await client.saveProfile(profile(), null).catch((e: unknown) => e)) as AppError;
+    expect(error.message).toContain('at https://<redacted>@tfs.example.com');
   });
 
   it('redacts credentials from bridge and extension data failures', async () => {
