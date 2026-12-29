@@ -1,7 +1,9 @@
 import type { AppSnapshot } from '../../api/generated/AppSnapshot';
 import type { Profile } from '../../api/generated/Profile';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
+import type { SaveScope } from '../../api/generated/SaveScope';
 import type { Snapshot } from '../../api/generated/Snapshot';
+import type { StateCategory } from '../../api/generated/StateCategory';
 import { shownSprint } from '../../domain/currentSprint';
 import { countsIn } from '../../domain/pace/input';
 import { countedInput } from '../../domain/pace/points';
@@ -13,7 +15,8 @@ import { levelOptions, type LevelPrefs } from '../../state/mapPrefs';
 import { mapOptionsFor, viewContext } from '../context';
 import { statusRows } from '../overview/status';
 import { plural } from '../shared/format';
-import { settle, type Question, type Questions } from './processQuestions';
+import { tick } from './detectAgain';
+import { settle, type Answers, type Question, type Questions } from './processQuestions';
 
 /**
  * What the bar and the review show. A project with its own profile that moved is asked first whether it keeps that one:
@@ -28,6 +31,60 @@ export function shownQuestions(snap: AppSnapshot | null, asked: Questions | null
   if (snap.profiles.some((p) => p.id === id)) return { ...asked, list: [moved] };
   const list = asked.list.filter((q) => q !== moved);
   return list.length > 0 ? { ...asked, list } : null;
+}
+
+/** An answer, and the answers that follow from it: a line can need another one, for example its new level. */
+function withAnswer(
+  { list, review: { lines } }: Questions,
+  answers: Answers,
+  key: string,
+  value: boolean | StateCategory,
+): Answers {
+  const next = new Map(answers).set(key, value);
+  const shown = new Set(list.map((q) => q.key));
+  if (value === false) {
+    const no = new Set([key]);
+    for (const k of no) for (const l of lines) if (l.needs.includes(k)) no.add(l.key);
+    for (const k of no) if (shown.has(k)) next.set(k, false);
+  } else if (lines.some((l) => l.key === key)) {
+    const yes = [...answers].filter(([, a]) => a === true).map(([k]) => k);
+    for (const k of tick(lines, new Set(yes), key, true)) if (shown.has(k)) next.set(k, true);
+  }
+  return next;
+}
+
+/** What a person said to a question, with what the question said then. */
+export interface Said {
+  key: string;
+  value: boolean | StateCategory;
+  says: string;
+}
+
+// The number of items can change with every refresh, and what the process was at the last review is not shown.
+function says(q: Question, scope: SaveScope): string {
+  if (q.kind === 'level') return JSON.stringify([scope, q.level, q.types]);
+  if (q.kind !== 'line') return JSON.stringify([scope, q.key]);
+  const { group, brings, differences } = q.line;
+  return JSON.stringify([scope, group, brings, differences.map(({ start: _, ...d }) => d)]);
+}
+
+export function say(asked: Questions, said: readonly Said[], key: string, value: Said['value']): Said[] {
+  const q = asked.list.find((x) => x.key === key);
+  const others = said.filter((s) => s.key !== key);
+  return q ? [...others, { key, value, says: says(q, asked.scope) }] : others;
+}
+
+/**
+ * The answers that count. After the profile was read again, a question can say something else under the same key, and the
+ * answer to the old one is gone, together with what followed from it.
+ */
+export function heard(asked: Questions, said: readonly Said[]): Answers {
+  let answers: Answers = new Map();
+  for (const { key, value, says: then } of said) {
+    const q = asked.list.find((x) => x.key === key);
+    if (q && says(q, asked.scope) === then) answers = withAnswer(asked, answers, key, value);
+  }
+  return answers;
 }
 
 const isLink = (q: Question): boolean => q.kind === 'line' && q.line.differences[0].part === 'link';

@@ -221,7 +221,7 @@ export function NotesPanel(props: NotesProps) {
       </MessageBar>
       {props.hiddenLevels.length > 0 && (
         <Text>
-          {`Your team hides ${nameList(props.hiddenLevels, props.hiddenLevels.length)} in Azure DevOps, so adomap hides ${props.hiddenLevels.length === 1 ? 'this level' : 'these levels'} in ${props.project} too. You can change this under Levels.`}
+          {`The default team of ${props.project} hides ${nameList(props.hiddenLevels, props.hiddenLevels.length)} in Azure DevOps, so adomap hides ${props.hiddenLevels.length === 1 ? 'this level' : 'these levels'} in ${props.project} too. You can change this under Levels.`}
         </Text>
       )}
       {sorted.warnings.length > 0 && (

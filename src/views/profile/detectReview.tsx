@@ -14,9 +14,9 @@ import {
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ProcessDifference } from '../../domain/processDiff';
 import { plural } from '../shared/format';
-import { GROUPS, tick, tickedAtFirst, type Group, type Review, type ReviewLine } from './detectAgain';
+import { GROUPS, linkName, tick, tickedAtFirst, type Group, type Review, type ReviewLine } from './detectAgain';
 import { categoryWords } from './profileEdit';
-import { optionalFields } from './profileSections';
+import { fieldLabel } from './profileSections';
 
 export const NO_CHANGES = 'No changes found in the process.';
 
@@ -35,8 +35,8 @@ function lineLabel({ differences }: ReviewLine, review: Review): string {
   const d = differences[0];
   if (d.part === 'level') return `Level: ${d.name}`;
   if (d.part === 'type') return `Type: ${d.name}`;
-  if (d.part === 'link') return `Link: ${d.name} / ${d.process ?? ''}`;
-  if (d.part === 'field') return `Field: ${optionalFields.find(([key]) => key === d.name)?.[1] ?? d.name}`;
+  if (d.part === 'link') return `Link: ${[d.name, d.process ?? ''].map((n) => linkName(review, n)).join(' / ')}`;
+  if (d.part === 'field') return `Field: ${fieldLabel(d.name)}`;
   const types = differences.map((x) => x.type ?? '');
   // The other types keep the state as it is.
   const others = review.profile.types.some(
@@ -46,15 +46,20 @@ function lineLabel({ differences }: ReviewLine, review: Review): string {
   return `State: ${d.name}${some ? ` (${names(types)})` : ''}`;
 }
 
-function placeText(d: ProcessDifference, brings: readonly string[], review: Review): string {
+/** Where a new level goes, and the types that come with it. */
+export function levelPlace(d: ProcessDifference, brings: readonly string[], review: Review) {
   const { levels } = review.profile;
   const under = levels[levels.findIndex((l) => l.name === d.below) + 1]?.name;
   const place =
     d.below && under ? `Between ${d.below} and ${under}` : under ? `Above ${under}` : d.below ? `Below ${d.below}` : '';
   const from = (type: string) => levels.find((l) => l.types.includes(type))?.name;
   const types = brings.map((t) => (from(t) ? `${t} (now under ${from(t)})` : t));
-  if (types.length === 0) return place;
-  return `${place ? `${place}. ` : ''}With ${types.length === 1 ? 'type' : 'types'} ${names(types)}.`;
+  return { place, types: types.length > 0 ? `${types.length === 1 ? 'type' : 'types'} ${names(types)}` : '' };
+}
+
+function placeText(d: ProcessDifference, brings: readonly string[], review: Review): string {
+  const { place, types } = levelPlace(d, brings, review);
+  return types ? `${place ? `${place}. ` : ''}With ${types}.` : place;
 }
 
 function whyNot({ blocked, uses = 0, differences: [d] }: ReviewLine, labelOf: (key: string) => string): string | null {

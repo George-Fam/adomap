@@ -48,6 +48,12 @@ export interface Editing {
   found?: { profile: Profile; scope: SaveScope; hidden?: string[] };
 }
 
+const MAX_SAVED_BY = 100;
+
+// The name comes from shared extension data, which any Reader can write: keep it short.
+export const shortName = (name: string): string =>
+  name.length > MAX_SAVED_BY ? `${name.slice(0, MAX_SAVED_BY)}…` : name;
+
 const MAX_NAMES = 8;
 
 // The web extension counts projects whose name it may not know, so total can exceed names.length.
@@ -61,7 +67,7 @@ export function nameList(names: string[], total: number): string {
 const projectName = (id: string, snap: AppSnapshot): string | undefined =>
   snap.project_names?.[id] ?? snap.settings?.projects.find((p) => p.id === id)?.name;
 
-function namesOf(ids: readonly string[], snap: AppSnapshot): string {
+export function namesOf(ids: readonly string[], snap: AppSnapshot): string {
   const known = ids.map((id) => projectName(id, snap)).filter((n) => n !== undefined);
   return nameList(
     known.sort((a, b) => a.localeCompare(b)),

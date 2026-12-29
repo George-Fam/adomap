@@ -48,6 +48,7 @@ import {
   moveDraft,
   profileTargets,
   saveRequest,
+  shortName,
   shownDraft,
   targetsWithDrafts,
   unsavedElsewhere,
@@ -74,11 +75,6 @@ export interface ProfileOptions {
   // Shown at the top when the dialog opens.
   notice?: string | null;
 }
-
-const MAX_SAVED_BY = 100;
-
-// The name comes from shared extension data, which any Reader can write: keep it short.
-const shortName = (name: string): string => (name.length > MAX_SAVED_BY ? `${name.slice(0, MAX_SAVED_BY)}…` : name);
 
 export function savedLine(info: Partial<SavedInfo> | null | undefined): string | null {
   if (!info?.saved_by || info.saved_at === undefined || !Number.isFinite(info.saved_at)) return null;
