@@ -40,7 +40,7 @@ import { TokenField } from './tokenField';
 
 export interface SettingsOptions {
   required: boolean;
-  onSaved?: () => void;
+  onSaved: (newSignIn: boolean) => void;
   connection?: boolean;
 }
 
@@ -154,7 +154,7 @@ function AddedStep({
   }, []);
   const done = (): void => {
     dlg.close();
-    opts.onSaved?.();
+    opts.onSaved(false);
   };
   return (
     <DialogBody>
@@ -171,7 +171,7 @@ function AddedStep({
             <Button
               onClick={() => {
                 dlg.close();
-                openProfile(store, { guide: true, onSaved: opts.onSaved });
+                openProfile(store, { guide: true, onSaved: () => opts.onSaved(false) });
               }}
             >
               Detect or pick a preset…
@@ -293,8 +293,7 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
       clearToken();
       if (!(await store.entraSignIn()) || !dlg.isOpen()) return;
       dlg.close();
-      if (opts.onSaved) opts.onSaved();
-      else if (store.get().snapshot?.profile) void store.refresh();
+      opts.onSaved(true);
     });
   }
 
@@ -306,7 +305,7 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
       if (!ok || !dlg.isOpen()) return;
       clearToken();
       dlg.close();
-      opts.onSaved?.();
+      opts.onSaved(false);
       void store.codeSignIn();
     });
   }
@@ -352,7 +351,7 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
         return;
       }
       dlg.close();
-      opts.onSaved?.();
+      opts.onSaved(body.token.trim() !== '');
     });
   }
 
@@ -540,9 +539,7 @@ function SettingsView({ store, opts, dlg, connection, cur }: Props) {
                   disabled={!state.snapshot?.has_token}
                   onClick={() => {
                     void store.clearToken().then((ok) => {
-                      if (!ok) return;
-                      setForgot(true);
-                      opts.onSaved?.();
+                      if (ok) setForgot(true);
                     });
                   }}
                 >

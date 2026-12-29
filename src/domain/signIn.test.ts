@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import type { AppSnapshot } from '../api/generated/AppSnapshot';
+import type { AuthKind } from '../api/generated/AuthKind';
+import { DEFAULT_SETTINGS } from './settings';
 import {
   authDisabled,
   authHint,
   authKinds,
   authLabel,
+  canRefreshByItself,
   credentialsHint,
   detectPlatform,
   keyringText,
@@ -68,5 +72,30 @@ describe('sign-in choices per system', () => {
         expect(/always allow/i.test(text), text).toBe(platform === 'other');
       }
     }
+  });
+});
+
+describe('refreshing without being asked', () => {
+  const snap = (auth: AuthKind, has_token = false): AppSnapshot => ({
+    settings: { ...DEFAULT_SETTINGS, connection: { ...DEFAULT_SETTINGS.connection, auth } },
+    has_token,
+    profile: null,
+    profile_source: null,
+    profiles: [],
+    data: null,
+    fetched_at: null,
+    warnings: [],
+  });
+
+  it('needs a stored token or the computer account', () => {
+    expect(canRefreshByItself(snap('pat', true), 'other')).toBe(true);
+    expect(canRefreshByItself(snap('windows'), 'windows')).toBe(true);
+    expect(canRefreshByItself(snap('windows'), 'linux')).toBe(true);
+    for (const auth of ['pat', 'entra'] as const) expect(canRefreshByItself(snap(auth), 'windows'), auth).toBe(false);
+    expect(canRefreshByItself(null, 'windows')).toBe(false);
+  });
+
+  it('not with the computer account where the system has no such sign-in', () => {
+    expect(canRefreshByItself(snap('windows'), 'other')).toBe(false);
   });
 });

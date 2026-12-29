@@ -24,9 +24,15 @@ import type { AppSnapshot } from '../../api/generated/AppSnapshot';
 import type { Profile } from '../../api/generated/Profile';
 import type { Theme } from '../../api/generated/Theme';
 import { redetectFields, redetectText } from '../../domain/profileUpgrade';
-import { activeProject, defaultProfileUse, type DefaultProfileUse } from '../../domain/settings';
+import { activeProject, defaultProfileUse, readsOtherData, type DefaultProfileUse } from '../../domain/settings';
 import type { ViewMode } from '../../domain/workspace';
-import { credentialsHint, detectPlatform, keyringText } from '../../domain/signIn';
+import {
+  canRefreshByItself,
+  credentialsHint,
+  detectPlatform,
+  keyringText,
+  signsInWithComputerAccount,
+} from '../../domain/signIn';
 import { createRedetectMemory, DEFAULT_PROFILE_DISMISSED_KEY } from '../../state/projectPrefs';
 import type { AppState, Store } from '../../state/store';
 import type { ProfileOptions } from '../profile/profileView';
@@ -132,7 +138,7 @@ function RedetectBanner({ st, options }: { st: AppState; options: ShellOptions }
           redetect.dismiss(pid, after.profile.id);
           setDismissed((n) => n + 1);
         }
-        if (after?.profile && after.has_token) void store.refresh();
+        if (after?.profile && canRefreshByItself(after)) void store.refresh();
       }),
       detect: true,
     });
@@ -175,7 +181,7 @@ function DefaultProfileBanner({
   const { store } = options;
   const afterSave = (): void => {
     const after = store.get().snapshot;
-    if (after?.profile && after.has_token) void store.refresh();
+    if (after?.profile && canRefreshByItself(after)) void store.refresh();
   };
   return (
     <MessageBar intent="info">
@@ -223,7 +229,7 @@ export function Shell() {
 
   async function afterSwitch(): Promise<void> {
     const snap = store.get().snapshot;
-    if (snap?.profile && snap.has_token) await store.refresh();
+    if (snap?.profile && canRefreshByItself(snap)) await store.refresh();
   }
 
   async function doRefresh(): Promise<void> {
@@ -235,13 +241,13 @@ export function Shell() {
     const e = store.get().error;
     // Entra ID: the banner says how to sign in and offers the browser sign-in; Settings would hide it.
     if (e?.code === 'no_token' && desktop && !signsInWithEntra(store.get().snapshot))
-      openSettings(store, { required: false });
+      settingsDialog(options, { required: false });
     else if (e?.code === 'no_profile') openProfile(store, profileOptions(options, afterProfileSave));
   }
 
   function afterProfileSave(): void {
     const snap = store.get().snapshot;
-    if (snap?.profile && snap.has_token) void doRefresh();
+    if (snap?.profile && canRefreshByItself(snap)) void doRefresh();
   }
 
   const snap = st.snapshot;
@@ -368,7 +374,7 @@ export function Shell() {
                       onActiveChanged: () => void afterSwitch(),
                       onSaved: () => scope.current?.forgetTeams?.(),
                     });
-                  else openSettings(store, { required: false });
+                  else settingsDialog(options, { required: false });
                 }}
               >
                 Projects
@@ -384,7 +390,7 @@ export function Shell() {
             <ToolbarButton
               icon={<SettingsRegular />}
               disabled={loading}
-              onClick={() => openSettings(store, { required: false, connection: desktop })}
+              onClick={() => settingsDialog(options, { required: false, connection: desktop })}
             >
               Settings
             </ToolbarButton>
@@ -422,7 +428,7 @@ export async function start(options: ShellOptions, ask = false): Promise<void> {
   const { snapshot: snap, keyring } = store.get();
   if (!snap) return;
   if (!snap.settings) {
-    if (desktop) openSettings(store, { required: true, onSaved: () => void afterSettings(options) });
+    if (desktop) settingsDialog(options, { required: true });
     return;
   }
   // With an unread sign-in, no request is started and no sign-in dialog opens, because the
@@ -432,7 +438,7 @@ export async function start(options: ShellOptions, ask = false): Promise<void> {
     return;
   }
   if (desktop && needsEntraSignIn(snap)) {
-    openSettings(store, { required: false, onSaved: () => void afterSettings(options) });
+    settingsDialog(options, { required: false });
     return;
   }
   loadRememberedView(activeProject(snap.settings)?.id);
@@ -441,25 +447,38 @@ export async function start(options: ShellOptions, ask = false): Promise<void> {
       store,
       profileOptions(options, () => void store.refresh()),
     );
-  else if ((!snap.data || options.cacheState?.().stale) && snap.has_token) await store.refresh();
+  else if ((!snap.data || options.cacheState?.().stale) && canRefreshByItself(snap)) await store.refresh();
+}
+
+export function settingsDialog(options: ShellOptions, how: { required: boolean; connection?: boolean }): void {
+  const { store } = options;
+  const before = store.get().snapshot?.settings;
+  openSettings(store, {
+    ...how,
+    onSaved: (newSignIn) => {
+      if (newSignIn || readsOtherData(before, store.get().snapshot?.settings)) void afterSettings(options);
+    },
+  });
 }
 
 async function afterSettings(options: ShellOptions): Promise<void> {
   const { store } = options;
   const snap = store.get().snapshot;
-  if (snap && !snap.profile && snap.has_token)
+  if (snap && !snap.profile && canRefreshByItself(snap))
     openProfile(
       store,
       profileOptions(options, () => void store.refresh()),
     );
-  else if (snap?.profile && snap.has_token) await store.refresh();
+  else if (snap?.profile && canRefreshByItself(snap)) await store.refresh();
 }
 
 export function autoRefresh(store: Store, ms: number): () => void {
   const timer = setInterval(() => {
-    const { snapshot, busy } = store.get();
+    const { snapshot, busy, error } = store.get();
     if (busy || isDialogOpen()) return;
-    if (snapshot?.settings && snapshot.profile && snapshot.has_token) void store.refresh();
+    // A refused sign-in can count as a wrong password in the domain, and repeats could lock the account.
+    if (error?.code === 'auth' && signsInWithComputerAccount(snapshot)) return;
+    if (snapshot?.settings && snapshot.profile && canRefreshByItself(snapshot)) void store.refresh();
   }, ms);
   return () => clearInterval(timer);
 }
