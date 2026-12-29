@@ -8,6 +8,7 @@ import {
   IN_USE,
   planSave,
   previousPin,
+  processExceptions,
   processReach,
   profileRole,
   resolveProfile,
@@ -63,6 +64,11 @@ function run(c: Case): unknown {
         expect(processReach(c.defaults, projects, project, exists), c.name).toEqual(changed);
       }
       return { role, saved, pin: plan.pin, before: used(c.defaults, projects), after };
+    }
+    case 'exceptions': {
+      const project = projects[0];
+      if (!project) throw new Error('needs a project');
+      return processExceptions(c.defaults, projects, project, exists);
     }
     case 'pin': {
       const project = projects[0];

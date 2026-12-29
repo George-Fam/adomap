@@ -167,6 +167,24 @@ pub fn process_reach(
     reached.map(|p| p.id.clone()).collect()
 }
 
+/// The projects of the same process that a save for the process does not change, by id. A project
+/// whose process is not known is not among them.
+pub fn process_exceptions(
+    settings: &Settings,
+    project: &ProjectEntry,
+    exists: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let template = &project.process_template_id;
+    if template.is_empty() {
+        return Vec::new();
+    }
+    let reached = process_reach(settings, project, exists);
+    let on_process = |p: &&ProjectEntry| &p.process_template_id == template;
+    let projects = settings.projects.iter().filter(on_process);
+    let ids = projects.map(|p| p.id.clone());
+    ids.filter(|id| !reached.contains(id)).collect()
+}
+
 /// Adopts a profile's process template once known; only migrated 0.3 projects without a pin
 /// adopt the collection default, because other projects may use a different process.
 /// Only the collection default also becomes the process default: another pinned profile belongs to
@@ -433,6 +451,7 @@ mod tests {
                 }
                 json!({ "role": role, "saved": id, "pin": plan.pin, "before": before, "after": after })
             }
+            "exceptions" => json!(process_exceptions(&s, &s.projects[0], exists)),
             "pin" => {
                 let next = case.profile_id.as_deref();
                 json!({ "previous": previous_pin(&s, &s.projects[0], next, exists) })

@@ -141,6 +141,20 @@ export function processReach(
     .map((p) => p.id);
 }
 
+// The projects of the same process that a save for the process does not change, by id. A project whose process is not
+// known is not among them.
+export function processExceptions(
+  d: ProfileDefaults,
+  projects: RuleProject[],
+  project: RuleProject,
+  exists: Exists,
+): string[] {
+  const template = project.process_template_id;
+  if (!template) return [];
+  const reached = processReach(d, projects, project, exists);
+  return projects.filter((p) => p.process_template_id === template && !reached.includes(p.id)).map((p) => p.id);
+}
+
 export function adoptProfiles<P extends RuleProfile>(
   d: ProfileDefaults,
   projects: RuleProject[],
