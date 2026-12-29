@@ -1079,6 +1079,36 @@ async fn projects_on_one_process_share_its_profile() {
         .all(|r| r.method != "PATCH" && r.method != "PUT" && r.method != "DELETE"));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refresh_asks_once_for_the_process_of_a_known_project() {
+    for process_model in [ProcessModel::Inherited, ProcessModel::Xml] {
+        let mock = mock(Options {
+            process_model,
+            ..Options::default()
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = desktop_app(&mock, dir.path());
+        let detected = app.detect_profile().await.unwrap();
+        app.save_profile(detected.profile, SaveScope::Process, None, None)
+            .unwrap();
+        let before = app.load_state().settings;
+        let sent = mock.requests().len();
+        let r = app.refresh().await.unwrap();
+        assert_eq!((r.moved, r.notice), (None, None));
+        assert_eq!(app.load_state().settings, before);
+        let requests = mock.requests().split_off(sent);
+        let asked = requests
+            .iter()
+            .filter(|r| r.path_and_query.contains("includeCapabilities"));
+        assert_eq!(asked.count(), 1);
+        // The id of an XML project takes one more request, and never changes.
+        assert!(!requests
+            .iter()
+            .any(|r| r.path_and_query.contains("/properties")));
+    }
+}
+
 fn history_item<'a>(
     snap: &'a HistorySnapshot,
     ids: &BTreeMap<String, u32>,

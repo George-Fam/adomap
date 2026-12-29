@@ -64,6 +64,8 @@ export interface ProfileOptions {
   savedInfo?: () => SavedInfo | null;
   guide?: boolean;
   detect?: boolean;
+  // Shown at the top when the dialog opens.
+  notice?: string | null;
 }
 
 const MAX_SAVED_BY = 100;
@@ -135,7 +137,7 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
   const [review, setReview] = useState<{ of: Detection; found: Review; scope: SaveScope } | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [presets, setPresets] = useState<Profile[] | null>(null);
-  const [message, setMessage] = useState<Message | null>(null);
+  const [message, setMessage] = useState<Message | null>(opts.notice ? { kind: 'info', text: opts.notice } : null);
   const [ioText, setIoText] = useState('');
   const [open, setOpen] = useState<string[]>([]);
   const [ui, setUiState] = useState({ perType: false, details: false });

@@ -80,6 +80,16 @@ impl AzureDevOpsClient for AzureDevOpsSource {
         discovery::project_info(&transport, project).await
     }
 
+    async fn project_process(
+        &self,
+        connection: &Connection,
+        project_id: &str,
+        auth: &dyn Authenticator,
+    ) -> Result<(String, String), AppError> {
+        let transport = HttpTransport::new(&Target::collection(connection), auth)?;
+        discovery::project_process(&transport, project_id).await
+    }
+
     async fn list_teams(
         &self,
         connection: &Connection,

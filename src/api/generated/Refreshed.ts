@@ -2,4 +2,8 @@
 import type { Profile } from "./Profile";
 import type { Snapshot } from "./Snapshot";
 
-export type Refreshed = { data: Snapshot, fetched_at: number, profile: Profile | null, notice: string | null, };
+export type Refreshed = { data: Snapshot, fetched_at: number, profile: Profile | null, notice: string | null, 
+/**
+ * The project moved to another process, so the settings changed too: read the state again.
+ */
+moved?: boolean, };

@@ -40,7 +40,10 @@ export function createStore(client: Client, options: StoreOptions = {}) {
   const listeners = new Set<Listener>();
 
   function set(patch: Partial<AppState>): void {
-    state = { ...state, ...patch };
+    const [before, now] = [state.snapshot, patch.snapshot].map((s) => activeProject(s?.settings));
+    // A message is about the project that was open. A learnt id is no other project.
+    const other = !!before && !!now && before.id !== now.id && before.name !== now.name;
+    state = { ...state, ...(other && { notice: null }), ...patch };
     for (const l of [...listeners]) l(state);
   }
 
@@ -136,17 +139,23 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     }
   }
 
+  const processOf = (s: AppSnapshot) => activeProject(s.settings)?.process_template_id;
+
   // adomap-cli can change the sign-in while the app runs, clearing the host data the page still shows.
+  // A refresh can also find that the project moved, and then fail to load its items.
   async function recheck(): Promise<void> {
     const before = state.snapshot;
-    if (!before?.data) return;
+    if (!before) return;
     // This runs each time the window gets focus. On macOS, answering the keychain dialog
     // with Allow (once) gives the focus back, so a keyring read here would open the next
     // dialog without end. Look without the keyring first, and read it only when the data is gone.
     const now = await client.getState({ peek: true }).catch(() => null);
-    if (!now || now.data) return;
+    const moved = !!now && processOf(now) !== processOf(before);
+    if (!now || (!moved && (now.data || !before.data))) return;
     const snap = await client.getState().catch(() => null);
-    if (snap && !snap.data && state.snapshot === before) set({ snapshot: snap, signIns: state.signIns + 1 });
+    if (!snap || state.snapshot !== before) return;
+    if (moved) set({ snapshot: snap });
+    else if (!snap.data) set({ snapshot: snap, signIns: state.signIns + 1 });
   }
 
   async function refresh(how?: RefreshOptions): Promise<boolean> {
@@ -156,7 +165,7 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     const r = await run(() => (how ? client.refresh(how) : client.refresh()));
     if (state.error?.code === 'keyring') set({ error: null, keyring: 'unread' });
     const changed = changesBefore !== signInChanges;
-    if (learn || changed) await reload();
+    if (learn || changed || r?.moved) await reload();
     else if (!r && options.hostLearnsProjects) await recheck();
     if (changed || !r || !state.snapshot) return false;
     const now = activeProject(state.snapshot.settings);
@@ -283,15 +292,17 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       if (!ok) await reload();
       return ok;
     },
-    // Quiet, and beside other actions: only the name of the process goes into the snapshot.
+    // Quiet, and beside other actions: only the name of the process goes into the snapshot, except after a move.
     async learnProcessName(): Promise<void> {
       const before = state.snapshot;
       const id = activeProject(before?.settings)?.id;
       if (!id || before?.process_name || !client.learnProject || needsLearning(before?.settings)) return;
       const learnt = await client.learnProject().catch(() => null);
       const now = state.snapshot;
-      if (learnt?.process_name && now?.settings?.active_project === id && learnt.settings?.active_project === id)
-        set({ snapshot: { ...now, process_name: learnt.process_name } });
+      if (!learnt || now?.settings?.active_project !== id || learnt.settings?.active_project !== id) return;
+      // It moved to another process, which can have another profile.
+      if (processOf(learnt) !== processOf(now)) set({ snapshot: learnt });
+      else if (learnt.process_name) set({ snapshot: { ...now, process_name: learnt.process_name } });
     },
     async learnProject(): Promise<void> {
       const settings = state.snapshot?.settings;

@@ -311,6 +311,69 @@ describe('store', () => {
     expect(learnProject).toHaveBeenCalledTimes(2);
   });
 
+  it('reads the state again after the project moved to another process', async () => {
+    const at = (process_template_id: string, name: string) => {
+      const entry = { ...EMPTY_ENTRY, id: 'guid-a', name: 'Atlas', process_template_id };
+      const settings = { ...DEFAULT_SETTINGS, projects: [entry], active_project: entry.id };
+      return snap({ settings, process_name: name, fetched_at: 5 });
+    };
+    vi.mocked(api.getState).mockResolvedValue(at('t1', ''));
+    const s = createStore(api);
+    await s.load();
+    vi.mocked(api.getState).mockResolvedValue(at('t2', 'Scrum'));
+    vi.mocked(api.refresh).mockResolvedValue({ data, fetched_at: 9, profile: null, notice: 'Moved.', moved: true });
+    expect(await s.refresh()).toBe(true);
+    expect(s.get()).toMatchObject({ notice: 'Moved.', snapshot: { ...at('t2', 'Scrum'), data, fetched_at: 9 } });
+
+    // The message is about this project: it goes with it, and another one brings its own.
+    const other = { ...EMPTY_ENTRY, id: 'guid-b', name: 'Beacon' };
+    const settings = { ...DEFAULT_SETTINGS, projects: [other], active_project: other.id };
+    const profile = { id: 'p' } as unknown as AppSnapshot['profile'];
+    vi.mocked(api.saveSettings).mockResolvedValue(snap({ settings }));
+    await s.saveSettings({ settings, token: '' });
+    expect(s.get().notice).toBeNull();
+    s.notify('About Beacon.');
+    await s.saveSettings({ settings, token: '' });
+    expect(s.get().notice).toBe('About Beacon.');
+    const both = { ...settings, projects: [other, { ...EMPTY_ENTRY, id: 'guid-c', name: 'Cedar' }] };
+    vi.mocked(api.saveSettings).mockResolvedValueOnce(snap({ settings: both }));
+    await s.saveSettings({ settings: both, token: '' });
+    vi.mocked(api.saveSettings).mockResolvedValue(
+      snap({ settings: { ...both, active_project: 'guid-c' }, profile, has_token: true }),
+    );
+    vi.mocked(api.refresh).mockResolvedValue({ data, fetched_at: 9, profile: null, notice: 'Cedar moved.' });
+    expect(await s.switchProject('guid-c')).toBe(true);
+    expect(s.get().notice).toBe('Cedar moved.');
+
+    vi.mocked(api.getState).mockResolvedValue(at('t1', ''));
+    const quiet = createStore({ ...api, learnProject: () => Promise.resolve(at('t2', 'Scrum')) });
+    await quiet.load();
+    await quiet.learnProcessName();
+    expect(quiet.get().snapshot).toEqual(at('t2', 'Scrum'));
+    // Also when Azure DevOps gives no name.
+    const unnamed = createStore({ ...api, learnProject: () => Promise.resolve(at('t2', '')) });
+    await unnamed.load();
+    await unnamed.learnProcessName();
+    expect(unnamed.get().snapshot).toEqual(at('t2', ''));
+  });
+
+  it('reads the state again when the project moved and its items could not be loaded', async () => {
+    const at = (process_template_id: string, fetched_at: number) => {
+      const entry = { ...EMPTY_ENTRY, id: 'guid-a', name: 'Atlas', process_template_id };
+      return snap({ settings: { ...DEFAULT_SETTINGS, projects: [entry], active_project: entry.id }, fetched_at });
+    };
+    vi.mocked(api.getState).mockResolvedValue(at('t1', 1));
+    const s = createStore(api, { hostLearnsProjects: true });
+    await s.load();
+    vi.mocked(api.refresh).mockRejectedValue({ code: 'server', message: 'refused' });
+    await s.refresh();
+    // The same process: nothing is read but the state without the keyring.
+    expect(vi.mocked(api.getState).mock.calls.slice(1)).toEqual([[{ peek: true }]]);
+    vi.mocked(api.getState).mockResolvedValue(at('t2', 2));
+    await s.refresh();
+    expect(s.get()).toMatchObject({ snapshot: at('t2', 2), signIns: 0, error: { message: 'refused' } });
+  });
+
   it('saveOverlay sends only the settings, and reads the state again when it is refused', async () => {
     const entry = { ...EMPTY_ENTRY, id: 'guid-a', name: 'Atlas' };
     const settings = { ...DEFAULT_SETTINGS, projects: [entry], active_project: entry.id };

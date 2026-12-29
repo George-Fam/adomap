@@ -1437,8 +1437,9 @@ pub async fn list_projects<T: Transport>(transport: &T) -> Result<Vec<ProjectInf
 
 /// Checked on Server 25H2: `capabilities.processTemplate` gives both for an inherited process
 /// (even as a Reader), and only the name with the XML process model. The id of an XML project
-/// takes a request of its own, so only `project_info` asks for it.
-async fn project_process<T: Transport>(
+/// takes a request of its own, so only `project_info` asks for it. Both are empty when the server
+/// refuses.
+pub async fn project_process<T: Transport>(
     transport: &T,
     id: &str,
 ) -> Result<(String, String), AppError> {
