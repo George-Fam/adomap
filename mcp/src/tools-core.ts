@@ -6,6 +6,7 @@ import { AVERAGE_METHOD_LABEL, SIMULATION_METHOD_LABEL, lastDay } from '../../sr
 import { shownSprint } from '../../src/domain/currentSprint';
 import { isCurrent } from '../../src/domain/sprints';
 import { countedLevel, levelItems, levelName, pointTotals } from '../../src/domain/pace/points';
+import { cardWorkFinder, countedGroups, countedOf, type CardWork } from '../../src/domain/pace/progress';
 import { tableColumns, tableRows } from '../../src/domain/tableModel';
 import {
   chain,
@@ -21,16 +22,12 @@ import { lateCheck } from '../../src/domain/due';
 import { ageOf } from '../../src/views/blockers/model';
 import {
   borrowText,
-  cardWorkFinder,
-  countedGroups,
-  countedOf,
   columnLookup,
   columnRanks,
   descendantsOf,
   forecast,
   summarize,
   teamsForecast,
-  type CardWork,
   type Forecast,
   type TeamsForecast,
   type Summary,

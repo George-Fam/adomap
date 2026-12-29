@@ -4,11 +4,10 @@ import type { Snapshot } from '../../api/generated/Snapshot';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { workItem } from '../../testing/workItem';
 import { buildMap, type MapColumn } from '../../domain/mapModel';
+import { cardWorkFinder, countedGroups } from '../../domain/pace/progress';
 import { unitWhy, type PaceUnits } from '../../domain/pace/teamUnit';
 import {
-  cardWorkFinder,
   columnRanks,
-  countedGroups,
   doneText,
   estimateWhy,
   exactPoints,
@@ -162,7 +161,14 @@ describe('summarize sprint range', () => {
 
 describe('numberWidth', () => {
   it('makes room for the longest numbers and keeps the usual width for short ones', () => {
-    const tally = (points: number, donePoints: number) => ({ count: 69, done: 40, inProgress: 0, points, donePoints });
+    const tally = (points: number, donePoints: number) => ({
+      count: 69,
+      done: 40,
+      inProgress: 0,
+      points,
+      donePoints,
+      inProgressPoints: 0,
+    });
     const long = tally(633.5, 536.5);
     expect(`${doneText(long)} ${pointsText(long)}`).toBe('40/69 536.5/633.5');
     expect(numberWidth(['8/20', pointsText(long)])).toBeGreaterThan(5);
@@ -170,7 +176,14 @@ describe('numberWidth', () => {
   });
 
   it('shortens a total from 10,000 points and keeps the exact one', () => {
-    const tally = (points: number, donePoints: number) => ({ count: 214, done: 16, inProgress: 0, points, donePoints });
+    const tally = (points: number, donePoints: number) => ({
+      count: 214,
+      done: 16,
+      inProgress: 0,
+      points,
+      donePoints,
+      inProgressPoints: 0,
+    });
     const large = tally(100354.8, 96.8);
     expect(pointsText(large)).toBe('96.8/100.4K');
     expect(exactPoints(large)).toBe('96.8/100354.8 pts');

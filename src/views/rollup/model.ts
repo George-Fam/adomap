@@ -1,9 +1,9 @@
 import type { Profile } from '../../api/generated/Profile';
 import type { WorkItem } from '../../api/generated/WorkItem';
-import { columnIndex, mapColumns, type MapColumn, type MapModel } from '../../domain/mapModel';
+import { columnIndex, mapColumns, type MapColumn } from '../../domain/mapModel';
 import { AVERAGE_METHOD_LABEL, day, lastDay, MIN_SPRINTS } from '../../domain/pace/forecast';
 import { formatNumber, formatTotal, isShortened, pointsAmount } from '../../domain/pace/stats';
-import { countedInput, levelItems } from '../../domain/pace/points';
+import { notItself, shareOf, type Share } from '../../domain/pace/progress';
 import { futureSprints } from '../../domain/pace/monteCarlo';
 import type { ForecastTeams } from '../../domain/pace/teamPace';
 import {
@@ -22,7 +22,6 @@ import { unitWords, type BurndownUnit } from '../../domain/pace/unit';
 import { columnEnd, columnStart, dateOrder, isFinished, time } from '../../domain/sprints';
 import {
   byBacklog,
-  childrenIndex,
   descendantsIn,
   isBlocked,
   isDependencyItem,
@@ -34,30 +33,6 @@ import { plural } from '../shared/format';
 
 export function descendantsOf(id: number, kids: ReadonlyMap<number, WorkItem[]>): WorkItem[] {
   return descendantsIn(id, kids).sort(byBacklog);
-}
-
-export interface CardWork {
-  work: WorkItem[];
-  subtree: WorkItem[];
-}
-
-// Stop at nested cards so each card owns its work and group totals count no item twice.
-export function cardWorkFinder(
-  model: Pick<MapModel, 'groups'>,
-  items: Iterable<WorkItem>,
-): (card: WorkItem) => CardWork {
-  const cards = new Set(model.groups.flatMap((g) => g.cells.flat().map((c) => c.id)));
-  const kids = childrenIndex([...items].filter((it) => !cards.has(it.id)));
-  const known = new Map<number, CardWork>();
-  return (card) => {
-    let own = known.get(card.id);
-    if (!own) {
-      const below = descendantsOf(card.id, kids);
-      own = { work: below.length > 0 ? below : [card], subtree: [card, ...below] };
-      known.set(card.id, own);
-    }
-    return own;
-  };
 }
 
 export function columnRanks(columns: readonly MapColumn[]): number[] {
@@ -74,6 +49,7 @@ export function columnLookup(columns: readonly MapColumn[]): (iteration: string)
 
 export interface Summary {
   tally: Tally;
+  share: Share;
   blocked: number;
   deps: number;
   late: number;
@@ -130,6 +106,7 @@ export function summarize(
   return {
     // Items of every level are done or not, but only one level has the points that count.
     tally: { ...tally(work), points, donePoints },
+    share: shareOf(work, notItself(self, counted)),
     blocked,
     deps,
     late,
@@ -181,6 +158,10 @@ export function rowAfterKey(
 }
 
 export const doneText = (t: Tally): string => `${t.done}/${t.count}`;
+export function shareText({ unit, total, done, inProgress }: Share): string {
+  const text = `${formatNumber(done)} of ${unitWords(unit).spoken(total)} done`;
+  return inProgress > 0 ? `${text}, ${formatNumber(inProgress)} in progress` : text;
+}
 export const pointsText = (t: Tally): string =>
   t.points > 0 ? `${formatTotal(t.donePoints)}/${formatTotal(t.points)}` : '';
 export const exactPoints = (t: Tally): string | null =>
@@ -200,22 +181,6 @@ export interface Forecast {
   remaining: number;
   leftOut: number;
   sprints: number;
-}
-
-// The items of the counted level for each group, in the order of the groups, as the Sprint view and the forecast count
-// them; items under no group come last. Null without points anywhere: then all work below a card counts.
-export function countedGroups(
-  input: Parameters<typeof countedInput>[0],
-  items: Iterable<WorkItem>,
-): WorkItem[][] | null {
-  if (!input.units || input.units.level === null) return null;
-  const { model, visible } = countedInput(input, items);
-  return model.groups.map((g) => g.cells.flat().filter((it) => visible(it.id)));
-}
-
-// The counted items of one item: itself or those below it.
-export function countedOf(profile: Profile, units: PaceUnits | undefined, subtree: readonly WorkItem[]): WorkItem[] {
-  return units && units.level !== null ? levelItems(profile, subtree, units.level) : [];
 }
 
 // Why there is no estimate although work is open.

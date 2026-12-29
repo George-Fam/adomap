@@ -1,3 +1,4 @@
+import type { WorkItem } from '../../api/generated/WorkItem';
 import type { Snapshot } from '../../api/generated/Snapshot';
 import type { Profile } from '../../api/generated/Profile';
 import {
@@ -31,7 +32,8 @@ import { linesOverHeadings } from './deps';
 import { EdgeButton, showBar, showBarText, useEdges, type Edges, type Spot } from './edge';
 import { FoldButtons, groupKey, useFold } from './fold';
 import { useRowKeys } from './keys';
-import { GroupHead, groupProgress } from './group';
+import { groupShare, shareOf, type GroupWork, type Share } from '../../domain/pace/progress';
+import { GroupHead, groupProgress, type Progress } from './group';
 import { targetText, type TargetText } from '../shared/dueText';
 import { BlockedMark, UndatedNote, UnknownTargets, waveBadges, type WaveBadges } from './marks';
 import {
@@ -72,7 +74,7 @@ export function LanesView({
   selected,
 }: ContentViewProps & { state: MapViewState; status: StatusFilter; input: LanesInput }) {
   const data = useMemo(
-    () => buildLanes(input.snapshot, ctx.model, ctx.profile, ctx.asOf, input.wholeProject),
+    () => buildLanes(input.snapshot, ctx.model, ctx.profile, ctx.asOf, input.wholeProject, ctx.units),
     [ctx, input],
   );
   const wave = useMemo(() => waveBadges(ctx.model), [ctx.model]);
@@ -693,6 +695,13 @@ function arrows(
   linesOverHeadings(host, lines, over);
 }
 
+const cardsOf = (list: readonly LaneCard[]): WorkItem[] => list.map((c) => c.card);
+const laneShare = (work: readonly GroupWork[]): Share =>
+  shareOf(
+    work.flatMap((g) => g.work),
+    work.flatMap((g) => g.counted),
+  );
+
 function laneRows(p: Paint) {
   const split = (list: readonly LaneCard[]): Map<Lane, LaneCard[]> => {
     const by = new Map<Lane, LaneCard[]>(p.lanes.map((l) => [l, []]));
@@ -703,15 +712,19 @@ function laneRows(p: Paint) {
   return [...split(p.cards)].map(([lane, cards]) => {
     const all = allBy.get(lane) ?? cards;
     const allGroups = p.data.groups ? new Map(laneGroups(all, p.data.groups).map((a) => [a.item, a.cards])) : null;
+    const ids = new Set(all.map((c) => c.card.id));
+    const work = p.data.workOf((id) => ids.has(id));
+    const progressOf = (of: readonly LaneCard[], listed: readonly LaneCard[], share: Share): Progress =>
+      groupProgress(cardsOf(of), cardsOf(listed), share);
     return {
       lane,
       cards,
-      progress: groupProgress(all, cards),
+      progress: progressOf(all, cards, laneShare(work)),
       groups:
         p.data.groups &&
         laneGroups(cards, p.data.groups).map((g) => ({
           ...g,
-          progress: groupProgress(allGroups?.get(g.item) ?? g.cards, g.cards),
+          progress: progressOf(allGroups?.get(g.item) ?? g.cards, g.cards, groupShare(work[g.cards[0]?.group ?? -1])),
         })),
     };
   });

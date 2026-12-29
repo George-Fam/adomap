@@ -19,6 +19,7 @@ import type { ContentViewProps, ViewContext } from '../contract';
 import { OverviewView } from '../overview';
 import { forecastNow } from '../overview/forecastLines';
 import { RoadmapView } from '../roadmap';
+import { RollupView } from '../rollup';
 import { setHostFiles } from '../shared/exportActions';
 import { loadForecast } from '../sprint/pace/forecast';
 import { TableView } from '../table';
@@ -127,21 +128,28 @@ function contextOf({ s, profile, whole, cardLevel, asOf }: Case): ViewContext {
   return hasLanes(s, whole) ? { ...ctx, openItemLinks: make(s).openItemLinks } : ctx;
 }
 
+const draw = <P extends object>(view: ComponentType<P>, props: object): string =>
+  renderToStaticMarkup(createElement(SSRProvider, null, createElement(view, props as unknown as P)));
+
 const count = (html: string, text: RegExp): number => [...html.matchAll(text)].length;
 
+const propsOf = (ctx: ViewContext, c: Case): ContentViewProps => ({
+  ctx,
+  actions: {} as ContentViewProps['actions'],
+  visible: (id) => {
+    const it = ctx.byId.get(id);
+    return it !== undefined && matchesFilters(it, c.filters, ctx.ready.has(id));
+  },
+  selected: { id: null },
+});
+
+const drawRoadmap = (props: ContentViewProps, c: Case): string =>
+  draw(RoadmapView, { ...props, state: { collapsed: new Set() }, status: c.filters.status });
+
 function onPage(ctx: ViewContext, c: Case) {
-  const props: ContentViewProps = {
-    ctx,
-    actions: {} as ContentViewProps['actions'],
-    visible: (id) => {
-      const it = ctx.byId.get(id);
-      return it !== undefined && matchesFilters(it, c.filters, ctx.ready.has(id));
-    },
-    selected: { id: null },
-  };
-  const draw = <P extends object>(view: ComponentType<P>, more: object = {}): string =>
-    renderToStaticMarkup(createElement(SSRProvider, null, createElement(view, { ...props, ...more } as unknown as P)));
+  const props = propsOf(ctx, c);
   const overview = draw(OverviewView, {
+    ...props,
     team: listedTeam(c.s, c.whole),
     open: () => undefined,
     workingOnly: false,
@@ -149,7 +157,7 @@ function onPage(ctx: ViewContext, c: Case) {
   });
   const figure = (key: string): string =>
     new RegExp(`data-row="${key}".*?class="ov-main">([^<]*)<`).exec(overview)?.[1] ?? '';
-  const roadmap = draw(RoadmapView, { state: { collapsed: new Set() }, status: c.filters.status });
+  const roadmap = drawRoadmap(props, c);
   const rows = [
     ...roadmap.matchAll(
       /<div class="rm-row rm-card" data-id="(\d+)"( hidden="")?>(.*?)(?=<div class="rm-row rm-card"|<div class="rm-dep-wrap")/gs,
@@ -160,7 +168,7 @@ function onPage(ctx: ViewContext, c: Case) {
     late: figure('late'),
     stale: figure('stale'),
     done: figure('done'),
-    table: /role="status">(\d+)(?: of \d+)? cards?:/.exec(draw(TableView))?.[1] ?? '0',
+    table: /role="status">(\d+)(?: of \d+)? cards?:/.exec(draw(TableView, props))?.[1] ?? '0',
     // With the Done filter the board shows done cards, which a report of open cards never lists.
     roadmap: rows
       .filter((r) => r[2] === undefined && !isDone(ctx.byId.get(Number(r[1])) as WorkItem))
@@ -190,6 +198,47 @@ async function reportOf(ctx: ViewContext, c: Case): Promise<Report> {
 }
 
 const dated = (ms: number): string => dayText(partsOf(new Date(ms)));
+
+// The whole percent of every card and group a view draws, by id.
+function rollupShares(html: string): Map<string, number> {
+  const rows = html.matchAll(/data-id="(\d+)"(?:(?!data-id=).)*?class="ru-prog" style="--done:([\d.e-]+)%/gs);
+  return new Map([...rows].map((m) => [m[1] ?? '', Math.round(Number(m[2]))]));
+}
+
+// The board hides a group without cards.
+function roadmapShares(html: string): Map<string, number> {
+  const cards = html.matchAll(/data-id="(\d+)"(?:(?!data-id=).)*?class="rm-pct">(\d+)%/gs);
+  const groups = html.matchAll(
+    /class="rm-id">#(\d+)<\/span><span class="rm-groupprogress"[^>]*>(?!0 cards)[^<]*?(\d+)%/gs,
+  );
+  return new Map([...cards, ...groups].map((m) => [m[1] ?? '', Number(m[2])]));
+}
+
+// Every third item goes below an earlier one of its type, so cards hold cards.
+function nested(c: Case): Case {
+  const { items } = c.s;
+  const above = (it: WorkItem, i: number): WorkItem | undefined =>
+    i % 3 === 0 ? items.slice(0, i).findLast((o) => o.item_type === it.item_type) : undefined;
+  return { ...c, s: { ...c.s, items: items.map((it, i) => ({ ...it, parent: above(it, i)?.id ?? it.parent })) } };
+}
+
+it.each(FEATURES)('Rollup and Roadmap show one percent for the same item: %s', (kind) => {
+  let both = 0;
+  for (let k = 0; k < 50; k++) {
+    const seed = 1 + (k >> 1);
+    const c = k % 2 === 0 ? project(seed, kind) : nested(project(seed, kind));
+    const ctx = contextOf(c);
+    const props = propsOf(ctx, c);
+    const rollup = rollupShares(draw(RollupView, props));
+    for (const [id, pct] of roadmapShares(drawRoadmap(props, c))) {
+      const inRollup = rollup.get(id);
+      if (inRollup === undefined) continue;
+      expect(pct, `${kind}, seed ${seed}${k % 2 === 0 ? '' : ' nested'}, #${id}`).toBe(inRollup);
+      both++;
+    }
+  }
+  expect(both > 0).toBe(kind !== 'empty');
+});
 
 describe('the report against the rendered page', () => {
   it.each(FEATURES)('shows the same numbers: %s', async (kind) => {

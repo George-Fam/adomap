@@ -12,6 +12,8 @@ import {
   type Planned,
 } from '../../domain/roadmapConflicts';
 import { DAY, columnEnd, columnStart, time } from '../../domain/sprints';
+import { groupWorkFinder, type GroupWorkOf, type ShareScope } from '../../domain/pace/progress';
+import type { PaceUnits } from '../../domain/pace/teamUnit';
 import type { TimeOf } from '../../domain/teamAxis';
 import { itemTeams, snapshotTeams } from '../../domain/teams';
 import { byBacklog, childrenIndex, descendantsIn, isDone, openEdges } from '../../domain/workspace';
@@ -68,6 +70,8 @@ export interface LanesModel {
   // Indexed by LaneCard.group (a null entry means no parent at the row level).
   // Null as a whole when rows and cards are the same level.
   groups: Array<WorkItem | null> | null;
+  // In the order of the map's groups.
+  workOf: GroupWorkOf;
   links: LaneLink[];
   // Between cards of one lane too, which `links` leaves out.
   conflicts: Conflict[];
@@ -141,6 +145,7 @@ export function buildLanes(
   profile: Profile,
   asOf: string,
   wholeProject: boolean,
+  units?: PaceUnits,
 ): LanesModel {
   const teams = snapshotTeams(snapshot);
   const lanes: Lane[] = teams.map((t, index) => ({
@@ -178,6 +183,8 @@ export function buildLanes(
 
   const byId = new Map(snapshot.items.map((it) => [it.id, it]));
   const kids = childrenIndex(byId.values());
+  // The lanes show several teams, so the work of all of them counts.
+  const scope: ShareScope = { profile, units, isOwn: () => true };
   const cards: LaneCard[] = [];
   model.groups.forEach((g, group) => {
     for (const card of g.cells.flat()) {
@@ -196,7 +203,7 @@ export function buildLanes(
       place(card.iteration);
       const entry: LaneCard = {
         card,
-        d: computeCard(card, kids, model.columns, profile),
+        d: computeCard(card, kids, model.columns, scope),
         lane,
         alsoIn: candidates.filter((n) => n !== lane.team),
         group,
@@ -270,6 +277,7 @@ export function buildLanes(
     lanes,
     cards,
     groups,
+    workOf: groupWorkFinder({ ...scope, model }, snapshot.items),
     links,
     conflicts,
     daysOf,

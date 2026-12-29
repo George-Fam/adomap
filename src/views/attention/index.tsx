@@ -167,7 +167,7 @@ export function AttentionView({ ctx, actions, visible, selected, team, open, mem
       };
       return [...snoozedColumns(snoozed, now), back];
     }
-    return ownColumns(key as ReasonKey, { ...attention, byId: ctx.byId, asOf: ctx.asOf });
+    return ownColumns(key as ReasonKey, { ...attention, ...ctx });
   }, [key, attention, ctx, snoozed, setSnooze, now]);
   const action = useMemo<ActionColumn>(() => {
     const sprintsOf = teamSprints(ctx);
