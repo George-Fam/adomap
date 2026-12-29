@@ -69,7 +69,7 @@ function judge({ start, process, profile }: Sides): Kind | null {
 }
 
 // By id, then by name, then by the most shared types: readers may give one level different ids.
-function pairLevels(left: readonly Level[], right: readonly Level[], byTypes: boolean): Map<Level, Level> {
+export function pairLevels(left: readonly Level[], right: readonly Level[], byTypes: boolean): Map<Level, Level> {
   const pairs = new Map<Level, Level>();
   const free = new Set(right);
   const scores: Array<(a: Level, b: Level) => number> = [
@@ -189,8 +189,7 @@ function examine(now: ProcessShape, profile: Profile) {
     const marks = [markOf('place', id)];
     if (!p || !(s || m)) marks.push(markOf('type', id));
     else if (!hidden.has(id)) {
-      // A move needs both levels, so they stay open with it.
-      if (from >= 0 && !rows[from]?.process) marks.push(markOf('level', from));
+      // A move needs the new level, so that stays open with it. Without its old level, it comes back as a conflict.
       if (target && !target.start && !target.profile) marks.push(markOf('level', to));
     }
     const sides = {
@@ -278,7 +277,7 @@ export function levelsWithIds(now: ProcessShape, profile: Profile): Level[] {
  * The starting point after a review: all that was offered counts as reviewed, picked or not. What
  * `compareProcess` could not offer keeps its old value, so it is still offered later. Keys in
  * `open` are not settled yet and come back next time. The open move of a type also brings back the
- * line of a new or gone level that it needs, and an open new level the moves to it. None for an old
+ * line of a new level that it needs, and an open new level the moves to it. None for an old
  * profile whose line is open.
  */
 export function reviewedStart(

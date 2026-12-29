@@ -121,15 +121,13 @@ describe('process differences', () => {
     expect(kinds).toEqual(['removed', 'removed']);
   });
 
-  it('brings back the open lines, with a move the levels it needs and the other way round, and no settled line', () => {
+  it('brings back the open lines, with a move the new level it needs and the other way round, and no settled line', () => {
     const { chance, pick, change, is } = randomProcesses();
     const { types, levels } = base.shape as unknown as ProcessShape;
 
     const isMove = (d: ProcessDifference) => d.part === 'type' && (d.kind === 'changed' || d.kind === 'conflict');
     const isOn = (d: ProcessDifference, l: ProcessDifference) =>
-      isMove(d) &&
-      l.part === 'level' &&
-      ((l.kind === 'gone' && l.name === d.start) || (l.kind === 'new' && l.name === d.process));
+      isMove(d) && l.part === 'level' && l.kind === 'new' && l.name === d.process;
     let lines = 0;
     let ways = 0;
     let twoSides = 0;
@@ -167,8 +165,8 @@ describe('process differences', () => {
       const why = () => JSON.stringify({ start, seen, now, profile, open: [...open] });
       const found = compareProcess(seen, profile).differences;
       const open = new Set(asked({ differences: found, leftOut: null }).filter(() => chance(0.4)));
-      // A level that is new or gone comes back with the open move of a type, and a move with the open
-      // new level it goes to, also when they were settled.
+      // A new level comes back with the open move of a type to it, and a move with the open new level it
+      // goes to, also when they were settled. A gone level that is settled does not.
       const chosen = new Set(open);
       for (const l of found) if (found.some((d) => open.has(d.key) && isOn(d, l))) open.add(l.key);
       for (const d of found) if (found.some((l) => l.kind === 'new' && open.has(l.key) && isOn(d, l))) open.add(d.key);

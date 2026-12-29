@@ -52,8 +52,8 @@ const named = <T extends { name: string }>(list: readonly T[], name: string): T 
 const has = (list: readonly string[], name: string): boolean => list.some((x) => same(x, name));
 const levelOf = (p: Profile, type: string): Level | undefined => p.levels.find((l) => has(l.types, type));
 
-// Without the lines that cannot be picked, or that miss one they need.
-function closed(lines: readonly ReviewLine[], keys: Iterable<string>): Set<string> {
+/** Without the lines that cannot be picked, or that miss one they need. */
+export function closed(lines: readonly ReviewLine[], keys: Iterable<string>): Set<string> {
   const picked = new Set(keys);
   const fits = (l: ReviewLine): boolean => !l.blocked && l.needs.every((k) => picked.has(k));
   for (let n = -1; n !== picked.size;) {
@@ -139,7 +139,11 @@ function unlistedFields(p: Profile, detected: Profile, listed: readonly string[]
 // The starting point remembers such a field under a key that no field has, so it is asked about once.
 const unlistedKey = (name: string): string => `unlisted:${name}`;
 
-/** What a person is asked after a detection for an existing profile. `items`: the loaded ones, if any. */
+/**
+ * What a person is asked after a detection for an existing profile. `items`: the loaded ones, if any. `asks`: nobody sees
+ * the profile before it is saved, so what needs no question stays as it is, and open. `additions`: only what is new,
+ * because the starting point can come from another project whose process differs.
+ */
 export function reviewDetected(
   {
     profile: detected,
@@ -148,13 +152,15 @@ export function reviewDetected(
   }: { profile: Profile; server_fields?: readonly string[]; link_names?: Record<string, string> },
   current: Profile,
   items?: Items,
+  asks?: 'all' | 'additions',
 ): Review {
   const now = detected.starting_point ?? { types: [] };
-  const base = quietly(current, detected, now);
+  const base = asks ? { ...current, levels: levelsWithIds(now, current) } : quietly(current, detected, now);
   const old = !current.starting_point;
   const profile = old ? { ...base, starting_point: startOfOld(base, detected, now) } : base;
-  const compared = compareProcess(now, profile).differences;
-  const unlisted = unlistedFields(profile, detected, server_fields ?? []);
+  const all = compareProcess(now, profile).differences;
+  const compared = asks === 'additions' ? all.filter((d) => d.kind === 'new' || d.kind === 'removed') : all;
+  const unlisted = asks === 'additions' ? {} : unlistedFields(profile, detected, server_fields ?? []);
   const found = [...compared];
   for (const [name, own] of Object.entries(unlisted)) {
     if (profile.starting_point?.fields?.[unlistedKey(name)] === own) continue;
@@ -179,12 +185,14 @@ export function reviewDetected(
     t.kind !== 'conflict' &&
     (t.kind !== 'removed' || level.kind === t.kind);
   const lines = new Map<string, ReviewLine>();
-  const open: string[] = [];
+  // An open move to a new level would keep that open too. `settle` keeps the places that the types had.
+  const open = all.filter((d) => !compared.includes(d) && d.part !== 'type').map((d) => d.key);
   for (const d of found) {
     if (d.part === 'type' && d.kind !== 'gone') {
       // Its level is not known. A type on no level of the process is not a question.
       if (!now.levels?.length || (d.process && !d.into && !levels.some((l) => has(l.types ?? [], d.name))))
         open.push(d.key);
+      if (asks && d.kind === 'new' && !d.process) open.push(d.key);
       if (open.includes(d.key) || !d.process || levels.some((l) => comes(l, d))) continue;
     }
     const along = types.filter((t) => d.types && comes(d, t));
@@ -210,10 +218,10 @@ export function reviewDetected(
       if (uses !== undefined) line.uses = (line.uses ?? 0) + uses;
     }
   }
-  const all = [...lines.values()];
-  relate(all, profile);
-  open.push(...all.filter((l) => l.blocked).flatMap((l) => l.differences.map((d) => d.key)));
-  return { lines: all, detected, profile, open, unlisted, linkNames: link_names ?? {} };
+  const asked = [...lines.values()];
+  relate(asked, profile);
+  open.push(...asked.filter((l) => l.blocked).flatMap((l) => l.differences.map((d) => d.key)));
+  return { lines: asked, detected, profile, open, unlisted, linkNames: link_names ?? {} };
 }
 
 // What a line needs, so that every level has its own name and no type loses its level unasked.
@@ -332,7 +340,13 @@ export function applyReview({ lines, detected, profile, open, unlisted }: Review
     }
 
   const start = reviewedStart(now, profile, new Set(open));
-  const kept = Object.entries(unlisted).filter(([k, v]) => p.fields[k as OptionalField] === v);
+  // A field whose line is open was not asked about, unless it was before.
+  const waits = new Set(
+    lines.flatMap((l) => l.differences.flatMap((d) => (d.part === 'field' && open.includes(d.key) ? d.name : []))),
+  );
+  const isAsked = (k: string, v: string): boolean =>
+    !waits.has(k) || profile.starting_point?.fields?.[unlistedKey(k)] === v;
+  const kept = Object.entries(unlisted).filter(([k, v]) => p.fields[k as OptionalField] === v && isAsked(k, v));
   const known = Object.fromEntries(kept.map(([k, v]) => [unlistedKey(k), v]));
   return {
     ...p,
