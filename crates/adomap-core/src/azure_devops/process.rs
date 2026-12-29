@@ -20,17 +20,16 @@ pub enum ProcessRead {
     NotAvailable(AppError),
 }
 
-/// `process_id`: a project's `templateTypeId`, empty when it has none. `Err`: sign-in, network
+/// `process_id`: as in `ProjectInfo`, empty when it is not known. `Err`: sign-in, network
 /// and TLS errors, which reading through a project would meet too.
 pub async fn read_process<T: Transport>(
     transport: &T,
     process_id: &str,
 ) -> Result<ProcessRead, AppError> {
-    let process_id = process_id.trim();
     // Becomes part of the address: nothing but a GUID is sent, not even encoded.
-    if !is_guid(process_id) {
-        let message = if process_id.is_empty() {
-            "Azure DevOps gives no id for the process of this project, as with the XML process model."
+    let Some(process_id) = guid(process_id) else {
+        let message = if process_id.trim().is_empty() {
+            "Azure DevOps gives no id for the process of this project."
         } else {
             "The id of the process is not a GUID."
         };
@@ -38,8 +37,8 @@ pub async fn read_process<T: Transport>(
             ErrorCode::NotFound,
             message,
         )));
-    }
-    Ok(match soft(read(transport, process_id)).await? {
+    };
+    Ok(match soft(read(transport, &process_id)).await? {
         Ok(shape) => ProcessRead::Shape(shape),
         Err(e) => ProcessRead::NotAvailable(AppError::new(
             e.code,
@@ -48,12 +47,27 @@ pub async fn read_process<T: Transport>(
     })
 }
 
-fn is_guid(id: &str) -> bool {
-    id.len() == 36
-        && id.bytes().enumerate().all(|(i, b)| match i {
-            8 | 13 | 18 | 23 => b == b'-',
-            _ => b.is_ascii_hexdigit(),
-        })
+/// In the usual form, in lower case. `None`: not a GUID, or the zero one, which names nothing.
+/// Some answers have it without dashes.
+pub(super) fn guid(id: &str) -> Option<String> {
+    let id = id.trim().to_ascii_lowercase();
+    let dashes = [8, 13, 18, 23];
+    let dashed = id.len() == 36 && dashes.iter().all(|&i| id.as_bytes()[i] == b'-');
+    let hex = if dashed { id.replace('-', "") } else { id };
+    if hex.len() != 32
+        || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+        || hex.bytes().all(|b| b == b'0')
+    {
+        return None;
+    }
+    let (a, b, c, d, e) = (
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    );
+    Some(format!("{a}-{b}-{c}-{d}-{e}"))
 }
 
 async fn read<T: Transport>(transport: &T, process_id: &str) -> Result<ProcessShape, AppError> {
@@ -191,7 +205,7 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
-    use crate::azure_devops::discovery::detect;
+    use crate::azure_devops::discovery::{detect, project_info};
     use crate::azure_devops::transport::PostEndpoint;
     use crate::domain::settings::{Connection, Target};
 
@@ -244,8 +258,11 @@ mod tests {
     fn server_of(case: &Value) -> Answers {
         let list = |v: &Value| Ok(json!({ "value": v }));
         let (process, project) = (&case["process"], &case["project"]);
+        let template = json!({ "processTemplate": { "templateName": "Ex", "templateTypeId": ID } });
+        let shown = json!({ "id": ID, "name": "Demo", "capabilities": template });
         Answers(vec![
             ("projects", list(&json!([]))),
+            ("projects/Demo", Ok(shown)),
             (TYPES, list(&process["workitemtypes"])),
             (BEHAVIORS, list(&process["behaviors"])),
             ("wit/workitemtypes", list(&project["workitemtypes"])),
@@ -306,6 +323,141 @@ mod tests {
             let placed = |t: &ProcessType| plain(&start).iter().any(|(_, l)| l.contains(&t.name));
             let mut others = start.types.iter().filter(|t| !types.contains(t));
             assert!(others.all(|t| !placed(t)));
+        }
+    }
+
+    const XML_PROJECT: &str = include_str!("../../testdata/xml-project.json");
+
+    #[tokio::test]
+    async fn an_xml_project_gives_the_categories_of_the_mapping_only() {
+        let all: Value = serde_json::from_str(XML_PROJECT).unwrap();
+        let answers = |types: &str, rest: &str| {
+            let list = |v: &Value| Ok(json!({ "value": v }));
+            Answers(vec![
+                ("projects/Demo", Ok(all["project"].clone())),
+                ("wit/workitemtypes", list(&all[types]["workitemtypes"])),
+                (
+                    "work/backlogconfiguration",
+                    Ok(all[rest]["backlogconfiguration"].clone()),
+                ),
+                (
+                    "team/work/backlogconfiguration",
+                    Ok(all[rest]["backlogconfiguration"].clone()),
+                ),
+            ])
+        };
+        let presets = crate::presets::builtin();
+        let detected = async |server: Answers, team: &str| {
+            let mut target = Target::new(Connection::default(), "Demo");
+            target.team = team.into();
+            let found = detect(&server, &target, &presets, || 0).await.unwrap();
+            let shape = serde_json::to_value(&found.profile.starting_point).unwrap();
+            (shape, found)
+        };
+        let shapes = &all["shapes"];
+        for team in ["", "Demo Team"] {
+            let (before, _) = detected(answers("before", "before"), team).await;
+            assert_eq!(before, shapes["before"]);
+        }
+
+        // Only the types are imported: the new state has no category yet, the new type no states.
+        let (half, _) = detected(answers("types", "before"), "").await;
+        let mut expected = shapes["before"].clone();
+        let types = expected["types"].as_array_mut().unwrap();
+        types.push(json!({ "name": "Errand", "states": [] }));
+        assert_eq!(half, expected);
+
+        let (after, found) = detected(answers("after", "after"), "").await;
+        assert_eq!(after, shapes["after"]);
+        // The mapping also names states that the type does not have.
+        let errand = found
+            .profile
+            .types
+            .iter()
+            .find(|t| t.name == "Errand")
+            .unwrap();
+        assert_eq!(errand.states.len(), 2);
+
+        // Without the mapping no category is known.
+        let bare = answers("before", "before")
+            .with("work/backlogconfiguration", Err(ErrorCode::Forbidden));
+        let (_, found) = detected(bare, "").await;
+        let mut types = found.profile.starting_point.unwrap().types.into_iter();
+        assert!(types.all(|t| t.states.is_empty()));
+
+        // An unknown model is not an inherited one, and the notes say so.
+        let refused = answers("before", "before").with("projects/Demo", Err(ErrorCode::Forbidden));
+        let (unknown, found) = detected(refused, "Demo Team").await;
+        assert_eq!(unknown, shapes["before"]);
+        assert!(found
+            .notes
+            .iter()
+            .any(|n| n.message.contains("process model")));
+
+        // One state without any category leaves the others of its type, and a type whose states
+        // are refused gets none from the mapping.
+        let mut listed = all["before"]["workitemtypes"].clone();
+        for t in listed.as_array_mut().unwrap() {
+            match t["name"].as_str().unwrap() {
+                "Epic" => t["states"] = json!([]),
+                "Task" => {
+                    let odd = json!({ "name": "Odd", "category": "Later" });
+                    t["states"].as_array_mut().unwrap().push(odd);
+                }
+                _ => {}
+            }
+        }
+        let partly = answers("before", "before")
+            .with("wit/workitemtypes", Ok(json!({ "value": listed })))
+            .with("wit/workitemtypes/Epic/states", Err(ErrorCode::Forbidden));
+        let (partly, found) = detected(partly, "").await;
+        let mut expected = shapes["before"].clone();
+        expected["types"][1]["states"] = json!([]);
+        assert_eq!(expected["types"][1]["name"], "Epic");
+        assert_eq!(partly, expected);
+        let epic = found
+            .profile
+            .types
+            .iter()
+            .find(|t| t.name == "Epic")
+            .unwrap();
+        assert!(epic.states.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_xml_project_has_the_id_of_the_template_that_created_it() {
+        let all: Value = serde_json::from_str(XML_PROJECT).unwrap();
+        const PROPERTIES: &str = "projects/00000000-0000-4000-8000-0000000000b1/properties";
+        let id = async |answer: Result<Value, ErrorCode>| {
+            let server = Answers(vec![("projects/Demo", Ok(all["project"].clone()))])
+                .with(PROPERTIES, answer);
+            let info = project_info(&server, "Demo").await?;
+            assert_eq!(info.process_name, "Agile");
+            Ok::<_, AppError>(info.process_template_id)
+        };
+        let known = id(Ok(json!({ "value": all["properties"] }))).await.unwrap();
+        assert_eq!(known, all["process_id"]);
+        let odd = json!([{ "name": all["properties"][0]["name"], "value": "not an id" }]);
+        for none in [
+            Ok(json!({ "value": odd })),
+            Ok(json!({ "value": [] })),
+            Err(ErrorCode::Forbidden),
+            Err(ErrorCode::NotFound),
+        ] {
+            assert_eq!(id(none).await.unwrap(), "");
+        }
+        // Asked again later.
+        for code in [ErrorCode::Auth, ErrorCode::Network, ErrorCode::Tls] {
+            assert_eq!(id(Err(code)).await.unwrap_err().code, code);
+        }
+        for (text, expected) in [
+            ("7C0F9A523D1E4B7A9F602A5B1C8D4E11", Some(known.as_str())),
+            (known.as_str(), Some(known.as_str())),
+            ("00000000-0000-0000-0000-000000000000", None),
+            ("7c0f-9a523d1e4b7a9f602a5b1c8d4e11", None),
+            ("", None),
+        ] {
+            assert_eq!(guid(text).as_deref(), expected, "{text}");
         }
     }
 

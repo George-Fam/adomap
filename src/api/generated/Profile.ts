@@ -8,7 +8,8 @@ import type { TypeDef } from "./TypeDef";
 
 export type Profile = { format: number, id: string, name: string, origin: ProfileOrigin, 
 /**
- * Lowercase process `templateTypeId`; empty for presets and pre-0.4 profiles.
+ * Lowercase GUID of the process, or of the template that created an XML project. Empty when
+ * not known, for presets and pre-0.4 profiles.
  */
 process_template_id: string, levels: Array<Level>, types: Array<TypeDef>, hidden_types: Array<string>, hidden_states: Array<string>, links: LinkMap, fields: FieldMap, blocked_states: Array<string>, dependency_types: Array<string>, 
 /**

@@ -867,7 +867,8 @@ fn route(
                         .collect();
                     json!({
                         "name": t.name, "referenceName": t.reference_name, "color": t.color,
-                        "isDisabled": false, "states": states_json(t), "fields": fields,
+                        "isDisabled": false, "states": states_json(t, sh.options.process_model),
+                        "fields": fields,
                     })
                 })
                 .collect(),
@@ -878,7 +879,7 @@ fn route(
                 .iter()
                 .find(|t| t.name.eq_ignore_ascii_case(name))
             {
-                Some(t) => list(states_json(t)),
+                Some(t) => list(states_json(t, sh.options.process_model)),
                 None => not_found(),
             }
         }
@@ -1230,6 +1231,22 @@ fn project_resource(
             }
             respond(StatusCode::OK, body)
         }
+        // As on 25H2: in preview only, and no such property for an inherited process. The server
+        // writes this id without dashes.
+        ["properties"] => {
+            let version = query.get("api-version").map_or("", String::as_str);
+            if !version.contains("-preview") {
+                return preview_refused(version);
+            }
+            let name = "System.ProcessTemplateTypeAtCreation";
+            let asked = query
+                .get("keys")
+                .is_none_or(|k| k.split(',').any(|k| k == name));
+            let value = p.process_id.replace('-', "");
+            let row = json!({ "name": name, "value": value });
+            let there = model == ProcessModel::Xml && asked;
+            list(there.then_some(row).into_iter().collect())
+        }
         ["teams"] => list(
             p.teams
                 .iter()
@@ -1285,7 +1302,7 @@ fn process_resource(
             let others = sh.sc.other_processes.iter().map(|p| (&p.name, &p.id));
             let one = |(name, id): (&String, &String)| {
                 let (kind, parent) = match model {
-                    ProcessModel::Xml => ("system", NO_PROCESS),
+                    ProcessModel::Xml => ("custom", NO_PROCESS),
                     _ => ("inherited", PARENT_PROCESS),
                 };
                 json!({
@@ -1373,10 +1390,18 @@ fn names(types: &[String]) -> Vec<Value> {
     types.iter().map(|t| json!({ "name": t })).collect()
 }
 
-fn states_json(t: &TypeDef) -> Vec<Value> {
+/// As on 25H2 with the XML process model: a type's own category is `Resolved` for a state of that
+/// name, whatever the mapping says.
+fn states_json(t: &TypeDef, model: ProcessModel) -> Vec<Value> {
     t.states
         .iter()
-        .map(|s| json!({ "name": s.name, "color": s.color, "category": s.category }))
+        .map(|s| {
+            let category = match model {
+                ProcessModel::Xml if s.name == "Resolved" => "Resolved",
+                _ => &s.category,
+            };
+            json!({ "name": s.name, "color": s.color, "category": category })
+        })
         .collect()
 }
 
@@ -1401,6 +1426,8 @@ fn backlog_config(process: &Process, team: bool) -> Value {
             let states: Map<String, Value> = t
                 .states
                 .iter()
+                // As on 25H2 with both process models.
+                .filter(|s| s.category != "Removed")
                 .map(|s| (s.name.clone(), json!(s.category)))
                 .collect();
             json!({ "workItemTypeName": t.name, "states": states })

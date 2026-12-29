@@ -44,7 +44,8 @@ pub struct Profile {
     pub id: String,
     pub name: String,
     pub origin: ProfileOrigin,
-    /// Lowercase process `templateTypeId`; empty for presets and pre-0.4 profiles.
+    /// Lowercase GUID of the process, or of the template that created an XML project. Empty when
+    /// not known, for presets and pre-0.4 profiles.
     #[serde(default)]
     pub process_template_id: String,
     pub levels: Vec<Level>,

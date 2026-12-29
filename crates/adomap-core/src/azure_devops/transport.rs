@@ -47,6 +47,16 @@ pub trait Transport: MaybeSend + MaybeSync {
         query: &[(&str, &str)],
     ) -> impl Future<Output = Result<Vec<u8>, AppError>> + MaybeSend;
 
+    /// `get` for a route that the server has only in preview.
+    fn get_preview(
+        &self,
+        scope: &Scope,
+        resource: &str,
+        query: &[(&str, &str)],
+    ) -> impl Future<Output = Result<Vec<u8>, AppError>> + MaybeSend {
+        self.get(scope, resource, query)
+    }
+
     fn post(
         &self,
         endpoint: PostEndpoint,

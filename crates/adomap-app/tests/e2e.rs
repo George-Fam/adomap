@@ -16,7 +16,7 @@ use adomap_app::infra::file_store::FileStore;
 use adomap_app::infra::secret_store::AskOnce;
 use adomap_app::services::app_service::AppService;
 use adomap_app::services::ports::{AuthFactory, Authenticator, AzureDevOpsClient, SecretStore};
-use adomap_core::azure_devops::discovery::field_names;
+use adomap_core::azure_devops::discovery::{field_names, project_info};
 use adomap_core::azure_devops::process::{read_process, ProcessRead};
 use adomap_core::domain::process::{ProcessShape, ProcessType};
 use adomap_mock::{MockServer, Options, ProcessModel, SCENARIO};
@@ -1593,6 +1593,72 @@ async fn a_process_that_cannot_be_read_leaves_the_api_version_alone() {
             .iter()
             .all(|r| r.path_and_query.ends_with("api-version=7.1")));
     }
+}
+
+#[tokio::test]
+async fn a_project_with_the_xml_model_gives_the_same_process_as_an_inherited_one() {
+    // A state whose own category is wrong in the XML model.
+    let mut process = scenario()["process"].clone();
+    let states = process["types"][1]["states"].as_array_mut().unwrap();
+    let resolved = states.iter_mut().find(|x| x["name"] == "Resolved").unwrap();
+    resolved["category"] = json!("InProgress");
+    let mut seen = Vec::new();
+    for process_model in [ProcessModel::Inherited, ProcessModel::Xml] {
+        let mock = mock(Options {
+            process_model,
+            changed_process: std::sync::Arc::new(std::sync::Mutex::new(Some(process.clone()))),
+            ..Options::default()
+        })
+        .await;
+        let settings = settings(&mock);
+        let auth = pat_auth(&settings, PAT);
+        let found = detect(&settings, auth.as_ref()).await.profile;
+        let mut shape = comparable(found.starting_point.unwrap());
+        if process_model == ProcessModel::Inherited {
+            // The XML model gives no reliable category for these.
+            for t in &mut shape.types {
+                t.states.retain(|s| s.category != StateCategory::Removed);
+            }
+        }
+        let transport = HttpTransport::new(&settings, auth.as_ref()).unwrap();
+        let info = project_info(&transport, "Atlas").await.unwrap();
+        // The list does not ask for the id of an XML project.
+        let before = mock.requests().len();
+        let projects = AzureDevOpsSource
+            .list_projects(&settings.connection, auth.as_ref())
+            .await
+            .unwrap();
+        assert_eq!(mock.requests().len(), before + 1 + projects.len());
+        seen.push((shape, found.types, info));
+    }
+    assert_eq!(seen[0], seen[1]);
+}
+
+#[tokio::test]
+async fn the_process_id_of_an_xml_project_takes_one_preview_request() {
+    let refuse = std::sync::Arc::default();
+    let mock = mock(Options {
+        process_model: ProcessModel::Xml,
+        refuse_path: std::sync::Arc::clone(&refuse),
+        ..Options::default()
+    })
+    .await;
+    let settings = settings(&mock);
+    let auth = pat_auth(&settings, PAT);
+    let transport = HttpTransport::new(&settings, auth.as_ref()).unwrap();
+    let info = project_info(&transport, "Atlas").await.unwrap();
+    assert_eq!(info.process_template_id, process_id());
+    field_names(&transport).await.unwrap();
+    let sent = mock.requests();
+    let versions: Vec<_> = sent
+        .iter()
+        .map(|r| r.path_and_query.rsplit("api-version=").next().unwrap())
+        .collect();
+    assert_eq!(versions, ["7.1", "7.1-preview.1", "7.1"]);
+
+    *refuse.lock().unwrap() = Some("/properties".into());
+    let refused = project_info(&transport, "Atlas").await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Auth);
 }
 
 #[tokio::test]

@@ -1,0 +1,128 @@
+{
+  "note": "Azure DevOps Server 25H2, XML process model: recorded answers of one project, cut to what matters, its id replaced. 'before': as created. 'types': an administrator imported a new state and a new type, but not yet the process configuration; the other answers are those of 'before'. 'after': with it. 'shapes': what adomap must make of them (written by hand).",
+  "project": {
+    "id": "00000000-0000-4000-8000-0000000000b1",
+    "name": "Demo",
+    "capabilities": {"processTemplate": {"templateName": "Agile"}}
+  },
+  "properties": [{"name": "System.ProcessTemplateTypeAtCreation", "value": "7c0f9a523d1e4b7a9f602a5b1c8d4e11"}],
+  "process_id": "7c0f9a52-3d1e-4b7a-9f60-2a5b1c8d4e11",
+  "before": {
+    "workitemtypes": [
+      {"name": "Bug", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}, {"name": "New", "category": "Proposed"}, {"name": "Resolved", "category": "Resolved"}]},
+      {"name": "Epic", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}, {"name": "New", "category": "Proposed"}, {"name": "Removed", "category": "Removed"}, {"name": "Resolved", "category": "Resolved"}]},
+      {"name": "Task", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}, {"name": "New", "category": "Proposed"}, {"name": "Removed", "category": "Removed"}]},
+      {"name": "Test Case", "isDisabled": false, "states": [{"name": "Closed", "category": "Completed"}, {"name": "Design", "category": "Removed"}, {"name": "Ready", "category": "Removed"}]},
+      {"name": "User Story", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}, {"name": "New", "category": "Proposed"}, {"name": "Removed", "category": "Removed"}, {"name": "Resolved", "category": "Resolved"}]},
+      {"name": "Issue", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}]}
+    ],
+    "backlogconfiguration": {
+      "bugsBehavior": "asTasks",
+      "taskBacklog": {
+        "id": "Microsoft.TaskCategory",
+        "name": "Tasks",
+        "rank": 1,
+        "isHidden": false,
+        "workItemTypes": [{"name": "Task"}]
+      },
+      "requirementBacklog": {
+        "id": "Microsoft.RequirementCategory",
+        "name": "Stories",
+        "rank": 2,
+        "isHidden": false,
+        "workItemTypes": [{"name": "User Story"}]
+      },
+      "portfolioBacklogs": [
+        {"id": "Microsoft.EpicCategory", "name": "Epics", "rank": 4, "isHidden": true, "workItemTypes": [{"name": "Epic"}]}
+      ],
+      "workItemTypeMappedStates": [
+        {"workItemTypeName": "Epic", "states": {"New": "Proposed", "Active": "InProgress", "Resolved": "InProgress", "Closed": "Completed"}},
+        {"workItemTypeName": "User Story", "states": {"New": "Proposed", "Active": "InProgress", "Resolved": "InProgress", "Closed": "Completed"}},
+        {"workItemTypeName": "Task", "states": {"New": "Proposed", "Active": "InProgress", "Closed": "Completed"}},
+        {"workItemTypeName": "Bug", "states": {"New": "Proposed", "Active": "InProgress", "Closed": "Completed", "Resolved": "Resolved"}}
+      ]
+    }
+  },
+  "types": {
+    "workitemtypes": [
+      {"name": "Bug", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}, {"name": "New", "category": "Proposed"}, {"name": "Resolved", "category": "Resolved"}]},
+      {"name": "Epic", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}, {"name": "New", "category": "Proposed"}, {"name": "Removed", "category": "Removed"}, {"name": "Resolved", "category": "Resolved"}]},
+      {"name": "Task", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}, {"name": "New", "category": "Proposed"}, {"name": "Removed", "category": "Removed"}]},
+      {"name": "Test Case", "isDisabled": false, "states": [{"name": "Closed", "category": "Completed"}, {"name": "Design", "category": "Removed"}, {"name": "Ready", "category": "Removed"}]},
+      {"name": "User Story", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Checking", "category": "Removed"}, {"name": "Closed", "category": "Completed"}, {"name": "New", "category": "Proposed"}, {"name": "Removed", "category": "Removed"}, {"name": "Resolved", "category": "Resolved"}]},
+      {"name": "Issue", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}]},
+      {"name": "Errand", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}]}
+    ]
+  },
+  "after": {
+    "workitemtypes": [
+      {"name": "Bug", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}, {"name": "New", "category": "Proposed"}, {"name": "Resolved", "category": "Resolved"}]},
+      {"name": "Epic", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}, {"name": "New", "category": "Proposed"}, {"name": "Removed", "category": "Removed"}, {"name": "Resolved", "category": "Resolved"}]},
+      {"name": "Task", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}, {"name": "New", "category": "Proposed"}, {"name": "Removed", "category": "Removed"}]},
+      {"name": "Test Case", "isDisabled": false, "states": [{"name": "Closed", "category": "Completed"}, {"name": "Design", "category": "Removed"}, {"name": "Ready", "category": "Removed"}]},
+      {"name": "User Story", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Checking", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}, {"name": "New", "category": "Proposed"}, {"name": "Removed", "category": "Removed"}, {"name": "Resolved", "category": "Resolved"}]},
+      {"name": "Issue", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}]},
+      {"name": "Errand", "isDisabled": false, "states": [{"name": "Active", "category": "InProgress"}, {"name": "Closed", "category": "Completed"}]}
+    ],
+    "backlogconfiguration": {
+      "bugsBehavior": "asTasks",
+      "taskBacklog": {
+        "id": "Microsoft.TaskCategory",
+        "name": "Tasks",
+        "rank": 1,
+        "isHidden": false,
+        "workItemTypes": [{"name": "Task"}]
+      },
+      "requirementBacklog": {
+        "id": "Microsoft.RequirementCategory",
+        "name": "Stories",
+        "rank": 2,
+        "isHidden": false,
+        "workItemTypes": [{"name": "User Story"}, {"name": "Errand"}]
+      },
+      "portfolioBacklogs": [
+        {"id": "Microsoft.EpicCategory", "name": "Epics", "rank": 4, "isHidden": true, "workItemTypes": [{"name": "Epic"}]}
+      ],
+      "workItemTypeMappedStates": [
+        {"workItemTypeName": "Epic", "states": {"New": "Proposed", "Active": "InProgress", "Resolved": "InProgress", "Closed": "Completed"}},
+        {"workItemTypeName": "User Story", "states": {"New": "Proposed", "Active": "InProgress", "Checking": "InProgress", "Resolved": "InProgress", "Closed": "Completed"}},
+        {"workItemTypeName": "Errand", "states": {"New": "Proposed", "Active": "InProgress", "Checking": "InProgress", "Resolved": "InProgress", "Closed": "Completed"}},
+        {"workItemTypeName": "Task", "states": {"New": "Proposed", "Active": "InProgress", "Closed": "Completed"}},
+        {"workItemTypeName": "Bug", "states": {"New": "Proposed", "Active": "InProgress", "Closed": "Completed", "Resolved": "Resolved"}}
+      ]
+    }
+  },
+  "shapes": {
+    "before": {
+      "types": [
+        {"name": "Bug", "states": [{"name": "Active", "category": "in_progress"}, {"name": "Closed", "category": "completed"}, {"name": "New", "category": "proposed"}, {"name": "Resolved", "category": "resolved"}]},
+        {"name": "Epic", "states": [{"name": "Active", "category": "in_progress"}, {"name": "Closed", "category": "completed"}, {"name": "New", "category": "proposed"}, {"name": "Resolved", "category": "in_progress"}]},
+        {"name": "Task", "states": [{"name": "Active", "category": "in_progress"}, {"name": "Closed", "category": "completed"}, {"name": "New", "category": "proposed"}]},
+        {"name": "Test Case", "states": []},
+        {"name": "User Story", "states": [{"name": "Active", "category": "in_progress"}, {"name": "Closed", "category": "completed"}, {"name": "New", "category": "proposed"}, {"name": "Resolved", "category": "in_progress"}]},
+        {"name": "Issue", "states": []}
+      ],
+      "levels": [
+        {"name": "Epics", "types": ["Epic"], "id": "Microsoft.EpicCategory"},
+        {"name": "Stories", "types": ["User Story"], "id": "Microsoft.RequirementCategory"},
+        {"name": "Tasks", "types": ["Task"], "id": "Microsoft.TaskCategory"}
+      ]
+    },
+    "after": {
+      "types": [
+        {"name": "Bug", "states": [{"name": "Active", "category": "in_progress"}, {"name": "Closed", "category": "completed"}, {"name": "New", "category": "proposed"}, {"name": "Resolved", "category": "resolved"}]},
+        {"name": "Epic", "states": [{"name": "Active", "category": "in_progress"}, {"name": "Closed", "category": "completed"}, {"name": "New", "category": "proposed"}, {"name": "Resolved", "category": "in_progress"}]},
+        {"name": "Task", "states": [{"name": "Active", "category": "in_progress"}, {"name": "Closed", "category": "completed"}, {"name": "New", "category": "proposed"}]},
+        {"name": "Test Case", "states": []},
+        {"name": "User Story", "states": [{"name": "Active", "category": "in_progress"}, {"name": "Checking", "category": "in_progress"}, {"name": "Closed", "category": "completed"}, {"name": "New", "category": "proposed"}, {"name": "Resolved", "category": "in_progress"}]},
+        {"name": "Issue", "states": []},
+        {"name": "Errand", "states": [{"name": "Active", "category": "in_progress"}, {"name": "Closed", "category": "completed"}]}
+      ],
+      "levels": [
+        {"name": "Epics", "types": ["Epic"], "id": "Microsoft.EpicCategory"},
+        {"name": "Stories", "types": ["User Story", "Errand"], "id": "Microsoft.RequirementCategory"},
+        {"name": "Tasks", "types": ["Task"], "id": "Microsoft.TaskCategory"}
+      ]
+    }
+  }
+}
