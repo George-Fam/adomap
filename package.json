@@ -2,7 +2,7 @@
   "name": "adomap",
   "version": "0.8.0",
   "private": true,
-  "description": "Read-only desktop map of the work items of a self-hosted Azure DevOps Server project",
+  "description": "Read-only map and planning workspace for Azure DevOps Server and Azure DevOps Services, built for custom processes",
   "license": "GPL-3.0-or-later",
   "scripts": {
     "tauri": "tauri",
