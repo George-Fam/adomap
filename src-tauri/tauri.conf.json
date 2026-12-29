@@ -32,6 +32,12 @@
     "macOS": {
       "signingIdentity": "-"
     },
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
+    },
     "linux": {
       "deb": {
         "depends": ["libdbus-1-3", "libsoup-3.0-0", "libgssapi-krb5-2"],
