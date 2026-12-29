@@ -80,6 +80,9 @@ export function NoCards({ ctx, actions }: { ctx: ViewContext; actions: ViewActio
   );
 }
 
+export const allHidden = (project: string): string =>
+  `All levels in ${project} are hidden, so there is nothing to show. Open Profile to show a level under Levels, or its types under Types.`;
+
 export const NO_ITEMS = 'No work items were found for this team or project.';
 
 export function noCardsHint(ctx: ViewContext): { text: string; other?: { level: number; name: string } } {

@@ -469,6 +469,7 @@ export function Shell() {
             dataRound={shown.round}
             report={report}
             onView={setView}
+            onProfile={() => openProfile(store, profileOptions(options, afterProfileSave))}
           />
         )}
       </section>

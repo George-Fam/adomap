@@ -25,6 +25,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
 import type { SaveScope } from '../../api/generated/SaveScope';
 import { activeProject, EMPTY_OVERLAY, profileNotice } from '../../domain/settings';
+import { canRefreshByItself } from '../../domain/signIn';
 import type { Store } from '../../state/store';
 import { useAppState, useHost } from '../app/hooks';
 import { plural } from '../shared/format';
@@ -38,7 +39,7 @@ import { profileDifferences } from './profileDiff';
 import * as edit from './profileEdit';
 import { ProfilesList } from './profileList';
 import { Guide, jumpToTarget, NotesPanel } from './profileNotesPanel';
-import { hidesEverything, levelView } from './projectLevels';
+import { hidesEverything, leftWithoutLevels, levelView } from './projectLevels';
 import { EditorSections, sectionItem } from './profileSections';
 import {
   afterSave,
@@ -49,6 +50,7 @@ import {
   profileTargets,
   saveRequest,
   shortName,
+  namesOf,
   shownDraft,
   targetsWithDrafts,
   unsavedElsewhere,
@@ -114,9 +116,11 @@ interface ViewProps {
   saving: boolean;
   setSaving: (on: boolean) => void;
   close: () => void;
+  // Without a save.
+  leave: () => void;
 }
 
-function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
+function ProfileView({ store, opts, saving, setSaving, close, leave }: ViewProps) {
   const host = useHost();
   const snap = useAppState((s) => s.snapshot);
   const busy = useAppState((s) => s.busy);
@@ -378,6 +382,8 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
   }
 
   const request = guide ? null : saveRequest(snap, targets, editing);
+  // Their settings can hide all that this profile still shows.
+  const without = snap && request?.profile ? leftWithoutLevels(snap, request.profile, request.scope) : [];
   // Without a new profile, the project keeps the one it uses.
   const settingsOnly = !!request && !request.profile;
   const settingsHint = `Only the project settings of ${project?.name ?? 'this project'} change. Its profile stays the same.`;
@@ -536,6 +542,13 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
         )}
         {chosen && (
           <ScopeChoice targets={choices} scope={scope} projectOnly={projectOnly && !snap?.profile} onPick={pick} />
+        )}
+        {snap && without.length > 0 && (
+          <MessageBar key={without.join()} intent="warning" layout="multiline">
+            <MessageBarBody>
+              {`${namesOf(without, snap)} would show no levels after this save, because ${without.length === 1 ? 'its' : 'their'} own settings hide the rest.`}
+            </MessageBarBody>
+          </MessageBar>
         )}
         {(saved || previous) && (
           <div className="settings-row">
@@ -705,7 +718,7 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
               Detect or pick a preset…
             </Button>
           ))}
-        <Button disabledFocusable={saving} onClick={close}>
+        <Button disabledFocusable={saving} onClick={leave}>
           Close
         </Button>
         <Button
@@ -726,10 +739,18 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
 
 export function ProfileDialog({ store, opts, onClose }: { store: Store; opts: ProfileOptions; onClose: () => void }) {
   const [saving, setSaving] = useState(false);
+  const [start] = useState(() => store.get().snapshot);
+  // The data of the old process is gone after a move, and nobody else asks for the new one.
+  const leave = (): void => {
+    onClose();
+    const { snapshot: now, busy } = store.get();
+    const moved = placeChange(placeOf(start), placeOf(now)) !== null;
+    if (moved && now?.profile && !now.data && !busy && canRefreshByItself(now)) opts.onSaved?.();
+  };
   return (
-    <Dialog open modalType="modal" onOpenChange={(_, d) => closesOn(d, saving) && onClose()}>
+    <Dialog open modalType="modal" onOpenChange={(_, d) => closesOn(d, saving) && leave()}>
       <DialogSurface className="profile-dialog">
-        <ProfileView store={store} opts={opts} saving={saving} setSaving={setSaving} close={onClose} />
+        <ProfileView store={store} opts={opts} saving={saving} setSaving={setSaving} close={onClose} leave={leave} />
       </DialogSurface>
     </Dialog>
   );
