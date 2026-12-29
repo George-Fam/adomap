@@ -1,5 +1,25 @@
-import { Field, MessageBar, MessageBarBody, Radio, RadioGroup } from '@fluentui/react-components';
+import {
+  Button,
+  DialogActions,
+  DialogBody,
+  DialogContent,
+  DialogTitle,
+  Field,
+  MessageBar,
+  MessageBarBody,
+  Radio,
+  RadioGroup,
+  Table,
+  TableBody,
+  TableCell,
+  TableHeader,
+  TableHeaderCell,
+  TableRow,
+  Text,
+} from '@fluentui/react-components';
+import { useEffect, useRef } from 'react';
 import type { SaveScope } from '../../api/generated/SaveScope';
+import type { SettingDifference } from './profileDiff';
 import type { Target } from './profileTarget';
 
 export interface ScopeChoiceProps {
@@ -40,5 +60,68 @@ export function ScopeChoice({ targets, scope, projectOnly, onPick }: ScopeChoice
         </MessageBar>
       )}
     </>
+  );
+}
+
+export interface UseProcessProfileProps {
+  project: string;
+  differences: SettingDifference[];
+  unsaved: boolean;
+  busy: boolean;
+  error: string | null;
+  onKeep: () => void;
+  onUse: () => void;
+}
+
+/** What a project loses when it goes back to the profile of its process. */
+export function UseProcessProfile(props: UseProcessProfileProps) {
+  const { project, differences } = props;
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => title.current?.focus(), []);
+  return (
+    <DialogBody>
+      <DialogTitle ref={title} tabIndex={-1}>{`Use the process profile for ${project}?`}</DialogTitle>
+      <DialogContent className="settings-form profile-form">
+        {props.error && (
+          <MessageBar intent="error">
+            <MessageBarBody>{props.error}</MessageBarBody>
+          </MessageBar>
+        )}
+        <Text>
+          {differences.length > 0
+            ? `${project} will lose these differences and follow the process profile. Its old profile stays saved.`
+            : `${project} will follow the process profile. Its old profile stays saved.`}
+          {props.unsaved && ` Your unsaved changes for ${project} will be lost.`}
+        </Text>
+        {differences.length > 0 && (
+          <Table size="small" className="profile-table" aria-label="Differences">
+            <TableHeader>
+              <TableRow>
+                {['Setting', `${project} now`, 'Process'].map((h) => (
+                  <TableHeaderCell key={h}>{h}</TableHeaderCell>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {differences.map((d) => (
+                <TableRow key={d.what}>
+                  <TableCell role="rowheader">{d.what}</TableCell>
+                  <TableCell>{d.a}</TableCell>
+                  <TableCell>{d.b}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button disabledFocusable={props.busy} onClick={props.onKeep}>
+          Keep own profile
+        </Button>
+        <Button appearance="primary" disabledFocusable={props.busy} onClick={props.onUse}>
+          Use process profile
+        </Button>
+      </DialogActions>
+    </DialogBody>
   );
 }

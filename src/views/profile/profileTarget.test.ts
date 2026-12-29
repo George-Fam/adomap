@@ -7,6 +7,7 @@ import type { AppSnapshot } from '../../api/generated/AppSnapshot';
 import type { Profile } from '../../api/generated/Profile';
 import type { ProfileRole } from '../../api/generated/ProfileRole';
 import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry } from '../../domain/settings';
+import { profileDifferences } from './profileDiff';
 import * as edit from './profileEdit';
 import { profileRows } from './profileList';
 import {
@@ -20,7 +21,7 @@ import {
   unsavedElsewhere,
   type Editing,
 } from './profileTarget';
-import { ScopeChoice } from './scopeChoice';
+import { ScopeChoice, UseProcessProfile } from './scopeChoice';
 
 const base = { ...shared.base.profile, origin: { kind: 'detected' } } as unknown as Profile;
 const profile = (id: string): Profile => ({ ...base, id, name: id, process_template_id: 't1' });
@@ -251,14 +252,47 @@ describe('the dialog', () => {
     expect(choice('project', true)).toContain('A preset or an import is for one project only.');
   });
 
+  it('lists what a project loses when it goes back to the process', () => {
+    const [level] = base.levels;
+    let own = edit.renameLevel(base, 0, 'Aims');
+    own = edit.setTypeHidden(own, level?.types[0] ?? '', true);
+    own = edit.setCategoryByName(own, 'New', 'completed');
+    own = edit.setField(edit.moveType(own, 'Story', 0), 'points', 'Synthetic.Size');
+    const differences = profileDifferences(own, base);
+    expect(differences.map((d) => d.what)).toEqual([
+      'Level 1 name',
+      'Level of Story',
+      'Epic is hidden',
+      'State New counts as',
+      'Field Points',
+    ]);
+    expect(profileDifferences(base, { ...base, name: 'Other' })).toEqual([]);
+    const html = markup(
+      createElement(UseProcessProfile, {
+        project: 'A',
+        differences,
+        unsaved: true,
+        busy: false,
+        error: null,
+        onKeep: () => {},
+        onUse: () => {},
+      }),
+    );
+    expect(html).toContain('A now');
+    expect(html).toContain('Your unsaved changes for A will be lost.');
+  });
+
   it('lists the profiles of a process before those of projects', () => {
     const w = world({ ...follows, users: { ...follows.users, a1: [], default: [] } });
     w.profiles.reverse();
+    w.settings!.projects[1]!.previous_profile_id = 'former';
+    w.profiles.push({ id: 'former', name: 'former', process_template_id: 't1', projects: [] });
     expect(profileRows(w).map((r) => [r.profile.id, r.kind])).toEqual([
       ['p', 'Process profile: Agile Team'],
       ['default', ''],
       ['a1', 'Not used'],
       ['own', 'Own profile'],
+      ['former', 'Former profile of B'],
     ]);
   });
 });
