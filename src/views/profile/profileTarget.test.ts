@@ -170,6 +170,26 @@ describe('whom a profile is edited for', () => {
   });
 });
 
+describe('the version before', () => {
+  it('is that of the profile in use, or the own profile from before the project went back', () => {
+    const w = world(follows);
+    const old = { profile: { ...profile('p'), name: 'before' }, saved_by: 'Jordan Dummy', saved_at: 2 };
+    w.profiles = w.profiles.map((p) => (p.id === 'p' ? { ...p, previous: old } : p));
+    const versions = () => profileTargets(w).map((t) => t.previous && [t.previous.profile.name, t.previous.formerOwn]); // prettier-ignore
+    // The project follows the process: that version is not one of its own.
+    expect(versions()).toEqual([null, ['before', false]]);
+    const projects = (id: string) =>
+      w.settings!.projects.map((p) => (p.id === 'a' ? { ...p, previous_profile_id: id } : p));
+    w.settings = { ...w.settings!, projects: projects('own') };
+    expect(versions()).toEqual([
+      ['own', true],
+      ['before', false],
+    ]);
+    w.settings = { ...w.settings, projects: projects('deleted') };
+    expect(versions()[0]).toBeNull();
+  });
+});
+
 describe('what is saved', () => {
   const request = (w: World, editing: Editing) => {
     const r = saveRequest(world(w), targets(w), editing);

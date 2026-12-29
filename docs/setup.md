@@ -111,6 +111,8 @@ Under **Edit profile for**, choose what your changes are for:
 
 A project with its own profile can go back: choose **Use process profile…**. adomap first lists what the project loses.
 
+**Load previous version** loads the version before the last change into the dialog. For a project that went back to the process profile, it loads the project's own profile from before. Nothing is saved until you save.
+
 When you choose **Detect again…**, adomap lists what changed in the process. Select the lines you want and choose **Apply**. Your other settings stay, and nothing is saved until you save the profile. If nothing changed, a message says so. A preset or an imported profile is always for this project only.
 
 Under **Not detected: set manually**, adomap offers quick-pick chips for custom items (names not in any built-in preset): **Custom states:** for **Which states mean blocked**, **Custom types:** for **Which types represent work outside the team**, and **Custom text fields:** for **Blocked reason field** and **External owner field**.

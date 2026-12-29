@@ -7,6 +7,7 @@ import {
   DialogContent,
   DialogSurface,
   DialogTitle,
+  Link,
   MessageBar,
   MessageBarActions,
   MessageBarBody,
@@ -48,6 +49,7 @@ import {
   shownDraft,
   targetsWithDrafts,
   unsavedElsewhere,
+  type EarlierVersion,
   type Editing,
 } from './profileTarget';
 import { ScopeChoice, UseProcessProfile } from './scopeChoice';
@@ -66,11 +68,12 @@ export interface ProfileOptions {
 
 const MAX_SAVED_BY = 100;
 
+// The name comes from shared extension data, which any Reader can write: keep it short.
+const shortName = (name: string): string => (name.length > MAX_SAVED_BY ? `${name.slice(0, MAX_SAVED_BY)}…` : name);
+
 export function savedLine(info: Partial<SavedInfo> | null | undefined): string | null {
   if (!info?.saved_by || info.saved_at === undefined || !Number.isFinite(info.saved_at)) return null;
-  // The name comes from shared extension data, which any Reader can write: keep it short.
-  const name = info.saved_by.length > MAX_SAVED_BY ? `${info.saved_by.slice(0, MAX_SAVED_BY)}…` : info.saved_by;
-  return `Last saved by ${name} on ${exactText(new Date(info.saved_at * 1000))}`;
+  return `Last saved by ${shortName(info.saved_by)} on ${exactText(new Date(info.saved_at * 1000))}`;
 }
 
 interface Detected {
@@ -79,6 +82,22 @@ interface Detected {
   closestPreset: string | null;
   // The draft without the letters that are being typed: a note must not move the field.
   base: Profile;
+}
+
+interface Message {
+  kind: 'error' | 'info';
+  text: string;
+  // A loaded version: what it changes, and how to go back to the draft before.
+  changes?: string[];
+  undo?: () => void;
+}
+
+function loadedText(v: EarlierVersion, project: string): string {
+  if (v.formerOwn) return `Loaded the profile that ${project} had before it used the process profile.`;
+  const by = v.saved_by ? ` (by ${shortName(v.saved_by)})` : '';
+  return v.saved_at === undefined || !Number.isFinite(v.saved_at)
+    ? 'Loaded the previous version.'
+    : `Loaded the version from ${exactText(new Date(v.saved_at * 1000))}${by}.`;
 }
 
 interface ViewProps {
@@ -116,13 +135,15 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
   const [review, setReview] = useState<{ of: Detection; found: Review; scope: SaveScope } | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [presets, setPresets] = useState<Profile[] | null>(null);
-  const [message, setMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
+  const [message, setMessage] = useState<Message | null>(null);
   const [ioText, setIoText] = useState('');
   const [open, setOpen] = useState<string[]>([]);
   const [ui, setUiState] = useState({ perType: false, details: false });
   const [openNotes, setOpenNotes] = useState<ReadonlySet<number>>(() => new Set());
   const title = useRef<HTMLHeadingElement>(null);
   const leaveBtn = useRef<HTMLButtonElement>(null);
+  const previousLink = useRef<HTMLButtonElement>(null);
+  const undoBtn = useRef<HTMLButtonElement>(null);
   // Where the focus goes when its button goes away. The title otherwise.
   const focusNext = useRef<RefObject<HTMLElement | null> | null>(null);
   // The button that had the focus can be gone after its own action. Never on to the save button:
@@ -229,6 +250,28 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
     put(at, next);
     void presetsForFields().then((all) => {
       if (alive.current) setCustom(Array.isArray(all) ? customNames(next, all) : { states: [], types: [] });
+    });
+  }
+
+  // Into the dialog only: a save makes it the version in use.
+  function loadPrevious(v: EarlierVersion): void {
+    const before = drafts[scope];
+    const notes = detected;
+    const lines = draft ? profileDifferences(draft, v.profile) : [];
+    const n = plural(lines.length, 'setting changes', 'settings change');
+    setDetected(null);
+    put(scope, v.profile);
+    focusNext.current = undoBtn;
+    setMessage({
+      kind: 'info',
+      text: `${loadedText(v, project?.name ?? '')} ${lines.length > 0 ? n : 'No settings change'} back. Nothing is saved yet.`,
+      changes: lines.map((d) => `${d.what}: ${d.b} (now ${d.a})`),
+      undo: () => {
+        focusNext.current = previousLink;
+        setEditing((e) => ({ ...e, drafts: { ...e.drafts, [scope]: before } }));
+        setDetected(notes);
+        setMessage(null);
+      },
     });
   }
 
@@ -393,6 +436,7 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
   // A profile from before shared profiles is in no list; the host tells who saved it.
   const legacy = snap?.profile_role === 'own' && scope === 'project' ? opts.savedInfo?.() : null;
   const saved = editable ? savedLine(target?.saved?.current ?? legacy) : null;
+  const previous = editable && !message?.undo ? (target?.previous ?? null) : null;
   const waiting = unsavedElsewhere(targets, editing)[0];
   const movable =
     !!waiting &&
@@ -416,10 +460,19 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
         {chosen && (
           <ScopeChoice targets={targets} scope={scope} projectOnly={projectOnly && !snap?.profile} onPick={pick} />
         )}
-        {saved && (
-          <Text size={200} className="settings-hint">
-            {saved}
-          </Text>
+        {(saved || previous) && (
+          <div className="settings-row">
+            {saved && (
+              <Text size={200} className="settings-hint">
+                {saved}
+              </Text>
+            )}
+            {previous && (
+              <Link as="button" ref={previousLink} onClick={() => loadPrevious(previous)}>
+                Load previous version
+              </Link>
+            )}
+          </div>
         )}
         {editable && scope === 'project' && processNow && (
           <MessageBar intent="info" layout="multiline">
@@ -462,8 +515,24 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
           </MessageBar>
         )}
         {message && (
-          <MessageBar key={message.text} intent={message.kind}>
-            <MessageBarBody>{message.text}</MessageBarBody>
+          <MessageBar key={message.text} intent={message.kind} layout={message.undo ? 'multiline' : 'auto'}>
+            <MessageBarBody>
+              {message.text}
+              {message.changes && message.changes.length > 0 && (
+                <ul className="profile-changes">
+                  {message.changes.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              )}
+            </MessageBarBody>
+            {message.undo && (
+              <MessageBarActions>
+                <Button ref={undoBtn} onClick={message.undo}>
+                  Undo
+                </Button>
+              </MessageBarActions>
+            )}
           </MessageBar>
         )}
         {editable && detected?.scope === scope && detected.notes.length > 0 && (
