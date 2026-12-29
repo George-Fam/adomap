@@ -340,7 +340,7 @@ pub fn tidy_declined(profile: &mut Profile) {
 
 pub fn filled_notice(labels: &[&str]) -> String {
     format!(
-        "Profile updated: {} set from the server.",
+        "Found on the server and used now: {}. Open Profile and save to keep this in the profile.",
         labels.join(", ")
     )
 }
@@ -531,7 +531,7 @@ mod tests {
         assert!(!needs_new_fields(&p, &presets));
         assert_eq!(
             filled_notice(&["Activated date"]),
-            "Profile updated: Activated date set from the server."
+            "Found on the server and used now: Activated date. Open Profile and save to keep this in the profile."
         );
     }
 

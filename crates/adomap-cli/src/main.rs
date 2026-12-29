@@ -231,10 +231,18 @@ fn snapshot(a: &SnapshotArgs) -> Result<String, AppError> {
         .with_migrated_projects(&legacy);
         block_on(async {
             shared_fallback(&store, &extension).await?;
-            service.refresh().await
+            refresh(&service, &store).await
         })?;
     }
     render(&store, a.refresh, sign_in)
+}
+
+/// The output names the fields that this refresh used. The store keeps the profile in memory only.
+async fn refresh(service: &Cli, store: &SelectedProject) -> Result<(), AppError> {
+    match service.refresh().await?.profile {
+        Some(used) => ProfileStore::save(store, &used),
+        None => Ok(()),
+    }
 }
 
 fn history(a: &HistoryArgs) -> Result<String, AppError> {
@@ -485,7 +493,7 @@ fn detached_snapshot(
             ReadOnlySecrets::new(KeyringSecretStore),
             store.clone(),
         );
-        service.refresh().await?;
+        refresh(&service, &store).await?;
         render(&store, true, None)
     })
 }

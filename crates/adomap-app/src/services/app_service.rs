@@ -51,6 +51,8 @@ pub struct AppService<S, A, K, F> {
     process_names: Mutex<HashMap<String, String>>,
     // By project: moves to another process that no successful refresh has told the page yet.
     untold_moves: Mutex<HashMap<String, String>>,
+    // Profiles whose new fields were told since the app started.
+    told_fills: Mutex<HashSet<String>>,
     // Retains dropped history caches by scope so switching a project's team and back avoids refetching (#159).
     parked_history: Mutex<Vec<(String, HistoryCache)>>,
     warnings: Vec<String>,
@@ -137,6 +139,14 @@ fn lookup_key(settings: &Settings, id: &str) -> String {
     format!("{}\n{}", settings.connection.token_key(), id)
 }
 
+fn field_list_key(settings: &Settings, project: &ProjectEntry) -> String {
+    let process = match project.process_template_id.as_str() {
+        "" => &project.id,
+        t => t,
+    };
+    lookup_key(settings, process)
+}
+
 fn apply_learnt(settings: &mut Settings, id: &str, info: &ProjectInfo) -> Option<String> {
     let guid = info.id.to_ascii_lowercase();
     let take_guid = is_provisional_id(id)
@@ -198,6 +208,7 @@ where
             field_lists: Mutex::new(HashMap::new()),
             process_names: Mutex::new(HashMap::new()),
             untold_moves: Mutex::default(),
+            told_fills: Mutex::default(),
             parked_history: Mutex::new(Vec::new()),
             warnings: Vec::new(),
             held: Arc::default(),
@@ -295,6 +306,10 @@ where
 
     fn process_names(&self) -> MutexGuard<'_, HashMap<String, String>> {
         lock_unpoisoned(&self.process_names)
+    }
+
+    fn told_fills(&self) -> MutexGuard<'_, HashSet<String>> {
+        lock_unpoisoned(&self.told_fills)
     }
 
     fn untold_moves(&self) -> MutexGuard<'_, HashMap<String, String>> {
@@ -575,7 +590,10 @@ where
                 previous: ProfileStore::load_previous(&self.files, &profile.id).map(Into::into),
             })
             .collect();
-        let (profile, profile_source) = resolved.unzip();
+        let (mut profile, profile_source) = resolved.unzip();
+        if let (Some((s, p)), Some(profile)) = (active, &mut profile) {
+            self.with_new_fields(s, p, profile);
+        }
         let process_projects = active
             .map(|(s, p)| process_reach(s, p, saved(&profiles)))
             .unwrap_or_default();
@@ -751,7 +769,7 @@ where
         })?;
         let target = settings.target(project);
         let scope = history_scope(&target, &project.overlay, &profile);
-        let (profile, notice) = self
+        let (profile, filled) = self
             .fill_profile(&settings, project, &target, profile, &auth)
             .await;
         let data = self
@@ -785,10 +803,12 @@ where
             },
         )?;
         let moved = self.untold_moves().remove(&key);
+        let first = !filled.is_empty() && self.told_fills().insert(profile.id.clone());
+        let notice = first.then(|| filled_notice(&filled));
         Ok(Refreshed {
             data,
             fetched_at,
-            profile: notice.is_some().then_some(profile),
+            profile: (!filled.is_empty()).then_some(profile),
             moved: moved.is_some().then_some(true),
             notice: match (moved, notice) {
                 (Some(moved), Some(filled)) => Some(format!("{moved} {filled}")),
@@ -870,47 +890,48 @@ where
         Ok(now)
     }
 
+    // Names of the fields that the profile gets for this visit. It is not saved: the page asks first.
+    fn with_new_fields(
+        &self,
+        settings: &Settings,
+        project: &ProjectEntry,
+        profile: &mut Profile,
+    ) -> Vec<&'static str> {
+        if profile.id.is_empty() {
+            return Vec::new();
+        }
+        let lists = self.field_lists();
+        let names = lists.get(&field_list_key(settings, project));
+        let presets = adomap_core::presets::builtin();
+        names.map_or_else(Vec::new, |n| fill_new_fields(profile, &presets, n))
+    }
+
     async fn fill_profile(
         &self,
         settings: &Settings,
         project: &ProjectEntry,
         target: &Target,
-        profile: Profile,
+        mut profile: Profile,
         auth: &AuthHandle<'_, K, F>,
-    ) -> (Profile, Option<String>) {
+    ) -> (Profile, Vec<&'static str>) {
         let presets = adomap_core::presets::builtin();
         if profile.id.is_empty() || !needs_new_fields(&profile, &presets) {
-            return (profile, None);
+            return (profile, Vec::new());
         }
-        let process = match project.process_template_id.as_str() {
-            "" => &project.id,
-            t => t,
-        };
-        let key = lookup_key(settings, process);
-        let known = self.field_lists().get(&key).cloned();
-        let names = match known {
-            Some(names) => names,
-            None => match self.source.field_names(target, auth.as_ref()).await {
-                Ok(names) => {
-                    let Ok(_guard) = self.same_sign_in(auth.sign_in) else {
-                        return (profile, None);
-                    };
-                    self.field_lists().insert(key, names.clone());
-                    names
-                }
-                Err(_) => return (profile, None),
-            },
-        };
-        // Applied to the profile as saved now: the page may have saved it during the request.
-        let _guard = self.lock_writes();
-        let Some(mut fresh) = ProfileStore::load(&self.files, &profile.id) else {
-            return (profile, None);
-        };
-        let filled = fill_new_fields(&mut fresh, &presets, &names);
-        if filled.is_empty() || ProfileStore::save(&self.files, &fresh).is_err() {
-            return (profile, None);
+        let key = field_list_key(settings, project);
+        if !self.field_lists().contains_key(&key) {
+            let Ok(names) = self.source.field_names(target, auth.as_ref()).await else {
+                return (profile, Vec::new());
+            };
+            let Ok(_guard) = self.same_sign_in(auth.sign_in) else {
+                return (profile, Vec::new());
+            };
+            self.field_lists().insert(key, names);
+            // As it is saved now: the page may have saved it during the request.
+            profile = ProfileStore::load(&self.files, &profile.id).unwrap_or(profile);
         }
-        (fresh, Some(filled_notice(&filled)))
+        let filled = self.with_new_fields(settings, project, &mut profile);
+        (profile, filled)
     }
 
     pub async fn learn_project(&self) -> Result<AppSnapshot, AppError> {
@@ -1322,12 +1343,13 @@ where
         let (settings, sign_in) = self.start()?;
         let project = active(&settings)?;
         let profiles = ProfileStore::list(&self.files);
-        let (profile, _) = resolve(&settings, project, &profiles).ok_or_else(|| {
+        let (mut profile, _) = resolve(&settings, project, &profiles).ok_or_else(|| {
             AppError::new(
                 ErrorCode::NoProfile,
                 "No process profile yet: detect it or load a preset.",
             )
         })?;
+        self.with_new_fields(&settings, project, &mut profile);
         let mut target = settings.target(project);
         let iteration = request.iteration.clone();
         let mut cached = CacheStore::load(&self.files, &project.id)
@@ -2151,7 +2173,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refresh_fills_a_new_field_the_server_has_and_saves_the_profile() {
+    async fn refresh_uses_a_new_field_the_server_has_and_leaves_the_saved_profile() {
         use std::sync::atomic::Ordering::SeqCst;
         let mem = Mem::default();
         let app = app(&mem);
@@ -2159,14 +2181,26 @@ mod tests {
         let r = app.refresh().await.unwrap();
         assert_eq!(
             r.notice.as_deref(),
-            Some("Profile updated: Activated date set from the server.")
+            Some("Found on the server and used now: Activated date. Open Profile and save to keep this in the profile.")
         );
         let filled = r.profile.unwrap();
         assert_eq!(filled.fields.activated_date.as_deref(), Some(ACTIVATED));
-        assert_eq!(mem.profiles.borrow()[&id], filled, "saved");
+        let saved = mem.profiles.borrow()[&id].clone();
+        assert_eq!(saved.fields.activated_date, None);
+        let snap = app.load_state();
+        assert_eq!(snap.profile, Some(filled.clone()));
+        assert_eq!(snap.profiles[0].current.as_ref().unwrap().profile, saved);
         let r = app.refresh().await.unwrap();
-        assert!(r.notice.is_none() && r.profile.is_none());
+        assert_eq!((r.notice, r.profile), (None, Some(filled.clone())));
         assert_eq!(app.source.field_reads.load(SeqCst), 1);
+        // Declined, or saved with it: nothing is filled any more.
+        let mut declined = saved;
+        declined.declined_fields = vec!["activated_date".into()];
+        for profile in [declined, filled] {
+            app.save_profile(profile, SaveScope::Process, None, None)
+                .unwrap();
+            assert_eq!(app.refresh().await.unwrap().profile, None);
+        }
     }
 
     #[tokio::test]
