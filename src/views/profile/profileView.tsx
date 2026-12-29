@@ -14,7 +14,7 @@ import {
   Text,
   type AccordionToggleData,
 } from '@fluentui/react-components';
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { exactText } from '../../domain/dates';
 import type { AppError } from '../../api/generated/AppError';
@@ -26,12 +26,14 @@ import type { SaveScope } from '../../api/generated/SaveScope';
 import { activeProject, EMPTY_OVERLAY, profileNotice } from '../../domain/settings';
 import type { Store } from '../../state/store';
 import { useAppState, useHost } from '../app/hooks';
+import { plural } from '../shared/format';
 import { Illustration } from '../shared/illustration';
 import { closesOn } from '../settings/dialog';
 import '../../styles/profile.css';
 import { customNames, type CustomNames, type Target as NoteTarget } from './detectionNotes';
 import { applyReview, reviewDetected, type Review } from './detectAgain';
 import { DetectReview, NO_CHANGES } from './detectReview';
+import { profileDifferences } from './profileDiff';
 import * as edit from './profileEdit';
 import { ProfilesList } from './profileList';
 import { Guide, jumpToTarget, NotesPanel } from './profileNotesPanel';
@@ -48,7 +50,7 @@ import {
   unsavedElsewhere,
   type Editing,
 } from './profileTarget';
-import { ScopeChoice } from './scopeChoice';
+import { ScopeChoice, UseProcessProfile } from './scopeChoice';
 
 export interface SavedInfo {
   saved_by: string;
@@ -112,6 +114,7 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
   const [customText, setCustomText] = useState<string[]>([]);
   const [custom, setCustom] = useState<CustomNames>({ states: [], types: [] });
   const [review, setReview] = useState<{ of: Detection; found: Review; scope: SaveScope } | null>(null);
+  const [leaving, setLeaving] = useState(false);
   const [presets, setPresets] = useState<Profile[] | null>(null);
   const [message, setMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
   const [ioText, setIoText] = useState('');
@@ -119,10 +122,15 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
   const [ui, setUiState] = useState({ perType: false, details: false });
   const [openNotes, setOpenNotes] = useState<ReadonlySet<number>>(() => new Set());
   const title = useRef<HTMLHeadingElement>(null);
+  const leaveBtn = useRef<HTMLButtonElement>(null);
+  // Where the focus goes when its button goes away. The title otherwise.
+  const focusNext = useRef<RefObject<HTMLElement | null> | null>(null);
   // The button that had the focus can be gone after its own action. Never on to the save button:
   // pressing Enter once more would save.
   useLayoutEffect(() => {
-    if (document.activeElement === null || document.activeElement === document.body) title.current?.focus();
+    if (document.activeElement === null || document.activeElement === document.body)
+      (focusNext.current?.current ?? title.current)?.focus();
+    focusNext.current = null;
   });
   const body = useRef<HTMLDivElement>(null);
   // Fluent drops the attribute as a prop.
@@ -312,6 +320,18 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
     opts.onSaved?.();
   }
 
+  async function leaveOwnProfile(): Promise<void> {
+    const s = store.get().snapshot?.settings;
+    if (!s || store.get().busy) return;
+    const projects = s.projects.map((p) => (p.id === project?.id ? { ...p, profile_id: null } : p));
+    setSaving(true);
+    const ok = await store.saveSettings({ settings: { ...s, projects }, token: '' });
+    setSaving(false);
+    if (!ok || !alive.current) return;
+    setLeaving(false);
+    done({ ...editing, scope: 'project' }, editing.overlay);
+  }
+
   // Until it is known, the dialog says "The process".
   const template = project?.process_template_id;
   useEffect(() => {
@@ -338,6 +358,29 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
           setReview(null);
           take(review.of, applyReview(review.found, picked), review.scope);
         }}
+      />
+    );
+
+  const process = targets.find((t) => t.scope === 'process');
+  // The rules can take the project back only from a profile that it is pinned to.
+  const canLeave = snap?.profile_role === 'own' && !!project?.profile_id && !!project.process_template_id;
+  const processNow = canLeave && process?.saved ? process.start : null;
+  const differences = snap?.profile && processNow ? profileDifferences(snap.profile, processNow) : [];
+  if (leaving && project && processNow)
+    return (
+      <UseProcessProfile
+        project={project.name}
+        differences={differences}
+        unsaved={unsavedElsewhere(targets, { scope: 'process', drafts, overlay: null }).some(
+          (t) => t.scope === 'project',
+        )}
+        busy={busy}
+        error={err?.message ?? null}
+        onKeep={() => {
+          focusNext.current = leaveBtn;
+          setLeaving(false);
+        }}
+        onUse={() => void leaveOwnProfile()}
       />
     );
 
@@ -377,6 +420,22 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
           <Text size={200} className="settings-hint">
             {saved}
           </Text>
+        )}
+        {editable && scope === 'project' && processNow && (
+          <MessageBar intent="info" layout="multiline">
+            <MessageBarBody>
+              {`${project?.name ?? ''} has its own profile. ${
+                differences.length > 0
+                  ? `${plural(differences.length, 'setting differs', 'settings differ')} from the process profile.`
+                  : 'Its settings match the process profile.'
+              }`}
+            </MessageBarBody>
+            <MessageBarActions>
+              <Button ref={leaveBtn} onClick={() => setLeaving(true)}>
+                Use process profile…
+              </Button>
+            </MessageBarActions>
+          </MessageBar>
         )}
         {chosen && waiting && (
           <MessageBar intent="info" layout="multiline">

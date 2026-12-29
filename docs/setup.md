@@ -109,6 +109,8 @@ Under **Edit profile for**, choose what your changes are for:
 - **The process**: every project that uses the process profile changes.
 - **All … projects sharing this profile**: shown only when projects share a profile that is not the one of their process.
 
+A project with its own profile can go back: choose **Use process profile…**. adomap first lists what the project loses.
+
 When you choose **Detect again…**, adomap lists what changed in the process. Select the lines you want and choose **Apply**. Your other settings stay, and nothing is saved until you save the profile. If nothing changed, a message says so. A preset or an imported profile is always for this project only.
 
 Under **Not detected: set manually**, adomap offers quick-pick chips for custom items (names not in any built-in preset): **Custom states:** for **Which states mean blocked**, **Custom types:** for **Which types represent work outside the team**, and **Custom text fields:** for **Blocked reason field** and **External owner field**.

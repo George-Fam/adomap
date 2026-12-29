@@ -73,10 +73,12 @@ export function profileRows(snap: AppSnapshot): Array<{ profile: ProfileSummary;
     const name = here && of.includes(here) ? snap.process_name : undefined;
     if (of.length > 0) return { profile, first: 0, kind: name ? `Process profile: ${name}` : 'Process profile' };
     const fallback = snap.settings?.default_profile_id === profile.id;
+    const former = snap.settings?.projects.find((p) => p.previous_profile_id === profile.id);
+    const unused = former ? `Former profile of ${former.name}` : 'Not used';
     return {
       profile,
       first: 1,
-      kind: fallback ? '' : n === 0 ? 'Not used' : n === 1 ? 'Own profile' : 'Shared profile',
+      kind: fallback ? '' : n === 0 ? unused : n === 1 ? 'Own profile' : 'Shared profile',
     };
   });
   return rows.sort((a, b) => a.first - b.first).map(({ profile, kind }) => ({ profile, kind }));
