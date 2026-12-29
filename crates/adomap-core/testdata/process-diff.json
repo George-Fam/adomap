@@ -17,7 +17,7 @@
       "profile": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}], "levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Bug"], "id": "Ex.Stories"}], "links": {"parent": "Ex.Parent", "dependencies": []}, "fields": {"id": "System.Id", "project": "System.TeamProject", "title": "System.Title", "item_type": "System.WorkItemType", "state": "System.State", "iteration": "System.IterationPath", "tags": "System.Tags", "assignee": "System.AssignedTo", "priority": "", "points": null, "blocked_reason": null, "blocked_flag": null, "external_owner": null, "changed_date": null, "state_change_date": null, "activated_date": null, "closed_date": null, "target_date": null, "backlog_rank": null, "area_path": null}, "declined_fields": ["points"]},
       "expected": {
         "differences": [
-          {"key": "[\"level\",\"tasks\",\"ex.tasks\",\"removed\"]", "kind": "removed", "part": "level", "name": "Tasks", "start": "Tasks", "process": "Tasks"},
+          {"key": "[\"level\",\"tasks\",\"ex.tasks\",\"removed\"]", "kind": "removed", "part": "level", "name": "Tasks", "start": "Tasks", "process": "Tasks", "types": ["Task"], "below": "Stories", "id": "Ex.Tasks"},
           {"key": "[\"type\",\"task\",\"removed\"]", "kind": "removed", "part": "type", "name": "Task", "start": "Tasks", "process": "Tasks"},
           {"key": "[\"state\",\"epic\",\"done\",\"removed\"]", "kind": "removed", "part": "state", "name": "Done", "start": "completed", "process": "completed", "type": "Epic"},
           {"key": "[\"link\",\"ex.dep.next\",\"ex.dep.prev\",\"removed\"]", "kind": "removed", "part": "link", "name": "Ex.Dep.Next", "start": "", "process": "Ex.Dep.Prev"},
@@ -38,8 +38,8 @@
       "profile": {"levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Work", "types": ["Story", "Bug"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task"], "id": "Ex.Tasks"}]},
       "expected": {
         "differences": [
-          {"key": "[\"level\",\"goals\",\"new\"]", "kind": "new", "part": "level", "name": "Goals", "process": "Goals", "types": ["Goal"]},
-          {"key": "[\"level\",\"subtasks\",\"new\"]", "kind": "new", "part": "level", "name": "Subtasks", "process": "Subtasks", "types": ["Spike"], "below": "Work"},
+          {"key": "[\"level\",\"goals\",\"new\"]", "kind": "new", "part": "level", "name": "Goals", "process": "Goals", "types": ["Goal"], "id": "Ex.Goals"},
+          {"key": "[\"level\",\"subtasks\",\"new\"]", "kind": "new", "part": "level", "name": "Subtasks", "process": "Subtasks", "types": ["Spike"], "below": "Work", "id": "Ex.Sub"},
           {"key": "[\"type\",\"goal\",\"new\"]", "kind": "new", "part": "type", "name": "Goal", "process": "Goals"},
           {"key": "[\"type\",\"spike\",\"new\"]", "kind": "new", "part": "type", "name": "Spike", "process": "Stories", "into": "Work"},
           {"key": "[\"state\",\"epic\",\"doing\",\"new\"]", "kind": "new", "part": "state", "name": "Doing", "process": "in_progress", "type": "Epic"},
@@ -127,7 +127,7 @@
       "name": "a type moved to a level that a person removed: quiet",
       "process": {"levels": [{"name": "Epics", "types": [], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story"], "id": "Ex.Stories"}, {"name": "Tasks", "types": ["Task", "Epic"], "id": "Ex.Tasks"}]},
       "profile": {"levels": [{"name": "Epics", "types": ["Epic"], "id": "Ex.Epics"}, {"name": "Stories", "types": ["Story", "Bug", "Task"], "id": "Ex.Stories"}]},
-      "expected": { "differences": [{"key": "[\"level\",\"tasks\",\"ex.tasks\",\"removed\"]", "kind": "removed", "part": "level", "name": "Tasks", "start": "Tasks", "process": "Tasks"}] }
+      "expected": { "differences": [{"key": "[\"level\",\"tasks\",\"ex.tasks\",\"removed\"]", "kind": "removed", "part": "level", "name": "Tasks", "start": "Tasks", "process": "Tasks", "types": ["Task", "Epic"], "below": "Stories", "id": "Ex.Tasks"}] }
     },
     {
       "name": "a state the process hides counts as not there",
@@ -181,8 +181,8 @@
       "profile": {"types": [{"name": "Epic", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Story", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Task", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Bug", "states": [{"name": "New", "category": "proposed"}, {"name": "Done", "category": "completed"}]}, {"name": "Spike", "states": []}, {"name": "Goal", "states": []}]},
       "expected": {
         "differences": [
-          {"key": "[\"level\",\"goals\",\"ex.1\",\"new\"]", "kind": "new", "part": "level", "name": "Goals", "process": "Goals", "types": ["Spike"], "below": "Tasks"},
-          {"key": "[\"level\",\"goals\",\"ex.2\",\"new\"]", "kind": "new", "part": "level", "name": "Goals", "process": "Goals", "types": ["Goal"], "below": "Tasks"},
+          {"key": "[\"level\",\"goals\",\"ex.1\",\"new\"]", "kind": "new", "part": "level", "name": "Goals", "process": "Goals", "types": ["Spike"], "below": "Tasks", "id": "Ex.1"},
+          {"key": "[\"level\",\"goals\",\"ex.2\",\"new\"]", "kind": "new", "part": "level", "name": "Goals", "process": "Goals", "types": ["Goal"], "below": "Tasks", "id": "Ex.2"},
           {"key": "[\"link\",\"ex.gate.next\",\"ex.gate.prev\",\"new\"]", "kind": "new", "part": "link", "name": "ex.gate.next", "process": "ex.gate.prev"}
         ]
       }

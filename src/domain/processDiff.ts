@@ -27,9 +27,10 @@ export interface ProcessDifference extends Sides {
   type?: string;
   /** The profile's level for a new or moved type. None: that level is new too, or not known. */
   into?: string;
-  /** For a new level: its types, and the profile's level right above it. */
+  /** For a level the profile lacks: its types, the profile's level right above it, and its id. */
   types?: string[];
   below?: string;
+  id?: string;
 }
 
 export interface ProcessComparison {
@@ -88,14 +89,17 @@ type Row = Partial<Record<Side, Level>>;
 function lineUp(known: readonly Level[] | undefined, process: readonly Level[], profile: readonly Level[]): Row[] {
   const start = known ?? [];
   const toProcess = pairLevels(start, process, true);
-  // A person moves types between levels, so types match the profile's levels only when no starting
-  // point tells more. The starting point has the ids of the profile.
-  const toProfile = pairLevels(start, profile, false);
   const rest = (list: readonly Level[], used: Map<Level, Level>) => {
     const taken = new Set(used.values());
     return list.filter((l) => !taken.has(l));
   };
   const added = rest(process, toProcess);
+  // An id tells that a level is the new one, also when it has the name of an old one.
+  const isAdded = (l: Level) => added.some((a) => same(a.id, l.id)) && !start.some((x) => same(x.id, l.id));
+  const old = profile.filter((l) => !isAdded(l));
+  // A person moves types between levels, so types match the profile's levels only when no starting
+  // point tells more. The starting point has the ids of the profile.
+  const toProfile = pairLevels(start, old, false);
   const toAdded = pairLevels(added, rest(profile, toProfile), !known);
   return [
     ...start.map((l) => ({ start: l, process: toProcess.get(l), profile: toProfile.get(l) })),
@@ -156,7 +160,7 @@ function examine(now: ProcessShape, profile: Profile) {
       part: 'level',
       name: shown.name,
       ...sides,
-      ...(isNew ? { types, below } : {}),
+      ...(level && !own ? { types, below, id: (old ?? shown).id } : {}),
     });
   });
 
