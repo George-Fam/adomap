@@ -11,14 +11,18 @@ import { profileDifferences } from './profileDiff';
 import * as edit from './profileEdit';
 import { profileRows } from './profileList';
 import {
+  afterProcessChange,
   afterRefusal,
   afterSave,
   canMove,
+  firstSetupTargets,
   hasChange,
+  moveDraft,
   profileTargets,
   saveRequest,
   targetsWithDrafts,
   unsavedElsewhere,
+  withDetected,
   type Editing,
 } from './profileTarget';
 import { ScopeChoice, UseProcessProfile } from './scopeChoice';
@@ -223,6 +227,49 @@ describe('what is saved', () => {
     expect(afterSave(targets(follows), both, both.overlay)).toEqual(tried(at('project', {}, 'x')));
     expect(afterSave(targets(follows), at('project', {}, 'x'), null)).toBeNull();
     expect(elsewhere(follows, at('process', {}, 'x'))).toEqual(['project']);
+  });
+
+  it('gives a process without a profile what was detected, and the project its changes', () => {
+    const found = { ...profile(''), name: 'Agile planning' };
+    const own = edit.setTypeHidden(found, 'Epic', true);
+    const save = (w: World, project: Profile) => {
+      const editing = { ...at('project', { project }, 'x'), found: { profile: found, scope: 'project' as const } };
+      const now = firstSetupTargets(world(w), targets(w), editing);
+      const r = saveRequest(world(w), now, editing);
+      return [now[0]?.button, r?.first?.name ?? null, r?.scope, r?.profile?.name];
+    };
+    const both = ['Save for A and the process', 'Agile planning', 'project', 'Agile planning (A)'];
+    expect(save({}, own)).toEqual(both);
+    expect(save({}, found)).toEqual(['Save for the process', null, 'process', 'Agile planning']);
+    const fallback: World = { role: 'fallback', used: 'default', reach: ['a', 'b'] };
+    expect(save(fallback, found)).toEqual(['Save for 2 projects', null, 'process', 'Agile planning']);
+    // It would keep its own old profile if only the process got the new one.
+    const owner: World = { role: 'own', used: 'own', reach: ['b'] };
+    expect(save(owner, found)).toEqual(both);
+    // Changed back to its own: there is nothing to save for the project.
+    expect(save(owner, profile('own'))).toEqual(['Save for the process', null, 'process', 'Agile planning']);
+    // Somebody else gave the process a profile in the meantime: that one stays.
+    expect(save(follows, own)).toEqual(['Save for A', null, 'project', 'Agile planning']);
+    // A collection default is not what was detected for one process.
+    expect(save({ template: '' }, own)).toEqual(['Save for A', null, 'project', 'Agile planning']);
+    const start = withDetected(at('project'), found, true);
+    expect([start.scope, start.found?.scope, moveDraft(start, 'process', 'project').found?.scope]).toEqual([
+      'process',
+      'process',
+      'project',
+    ]);
+  });
+
+  it('drops the drafts that were made for another process when the project moved', () => {
+    const drafts = { project: changed, shared: changed, process: changed };
+    const found = { profile: changed, scope: 'process' as const };
+    const editing = { ...at('process', drafts, 'x'), found };
+    expect(afterProcessChange(editing, false)).toEqual(at('project', {}, 'x'));
+    // It keeps the profile that it is pinned to.
+    expect(afterProcessChange(editing, true)).toEqual(at('project', { project: changed, shared: changed }, 'x'));
+    expect(afterProcessChange({ ...editing, found: { ...found, scope: 'project' } }, true).drafts).toEqual({
+      shared: changed,
+    });
   });
 
   it('saves nothing for an own profile that is in no list until something changes', () => {

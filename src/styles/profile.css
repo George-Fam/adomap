@@ -168,6 +168,10 @@
   padding-left: 1.2rem;
   overflow-wrap: anywhere;
 }
+/* The focus moves here by itself when its button goes away. A title is nothing to operate, so it shows no ring. */
+.fui-DialogTitle[tabindex='-1']:focus-visible {
+  outline: none;
+}
 .profile-scope {
   display: flex;
   flex-direction: column;
