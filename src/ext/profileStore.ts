@@ -101,12 +101,12 @@ export function newProfileId(name: string, taken: Iterable<string>): string {
 const storageError = (message: string): AppError => appError('storage', message);
 
 function describe(e: unknown): { status?: number; typeKey: string; message: string } {
-  if (typeof e !== 'object' || e === null) return { typeKey: '', message: redact(String(e)) };
+  if (typeof e !== 'object' || e === null) return { typeKey: '', message: redactSent(String(e)) };
   const o = e as { status?: unknown; message?: unknown; serverError?: { typeKey?: unknown } };
   return {
     status: typeof o.status === 'number' ? o.status : undefined,
     typeKey: typeof o.serverError?.typeKey === 'string' ? o.serverError.typeKey : '',
-    message: typeof o.message === 'string' ? redact(o.message) : '',
+    message: typeof o.message === 'string' ? redactSent(o.message) : '',
   };
 }
 
@@ -116,6 +116,19 @@ function failure(what: string, action: string, e: unknown): AppError {
   const d = describe(e);
   const status = d.status !== undefined ? ` (HTTP ${d.status})` : '';
   return storageError(`${what} could not be ${action}${status}${d.message ? `: ${d.message}` : '.'}`);
+}
+
+// Stands for the removed token until `redact` has run: the `<` of `<redacted>` would end the
+// user information of a URL, and the rest of it would stay. A private-use character.
+const SENT = '\uE000';
+const redactSent = (text: string) => redact(text).replaceAll(SENT, '<redacted>');
+
+// Must run before `redact`, which cuts the message: a token cut in half would no longer be found.
+function withoutToken(e: unknown, token: string): unknown {
+  const clean = (text: string) => (token ? text.replaceAll(token, SENT) : text);
+  if (typeof e !== 'object' || e === null) return clean(String(e));
+  const { status, serverError, message } = e as Record<string, unknown>;
+  return { status, serverError, message: typeof message === 'string' ? clean(message) : '' };
 }
 
 function isNotFound(e: unknown): boolean {
@@ -244,7 +257,12 @@ export function createProfileStore(
   function op<T>(what: string, action: string, fn: (m: IExtensionDataManager) => Promise<T>): Promise<T> {
     const run = async () => {
       const service = await sdk.getService<IExtensionDataService>(SERVICE.extensionData);
-      return fn(await service.getExtensionDataManager(extensionId, await sdk.getAccessToken()));
+      const token = await sdk.getAccessToken();
+      try {
+        return await fn(await service.getExtensionDataManager(extensionId, token));
+      } catch (e) {
+        throw withoutToken(e, token);
+      }
     };
     return withTimeout(run(), DATA_TIMEOUT_MS, () =>
       storageError(`${what} could not be ${action}: Azure DevOps did not respond in time. Try again.`),

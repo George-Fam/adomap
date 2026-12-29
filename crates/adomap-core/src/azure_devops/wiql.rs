@@ -1,4 +1,5 @@
 use serde::de::DeserializeOwned;
+use serde_json::error::Category;
 
 use crate::domain::error::{AppError, ErrorCode};
 
@@ -28,9 +29,16 @@ pub fn field(name: &str) -> Result<String, AppError> {
 /// A body that does not fit is the server's fault: `ErrorCode::Server`.
 pub fn decode<R: DeserializeOwned>(body: &[u8], what: &str) -> Result<R, AppError> {
     serde_json::from_slice(body).map_err(|e| {
+        // Never serde's own text: it quotes the answer, which could hold a token.
+        let kind = match e.classify() {
+            Category::Data => "wrong data",
+            Category::Eof => "incomplete JSON",
+            Category::Syntax | Category::Io => "invalid JSON",
+        };
+        let (line, column) = (e.line(), e.column());
         AppError::new(
             ErrorCode::Server,
-            format!("Unexpected response from {what}: {e}"),
+            format!("Unexpected response from {what}: {kind} (line {line}, column {column})"),
         )
     })
 }
@@ -60,4 +68,19 @@ pub async fn work_items<T: Transport>(
 fn to_body<B: serde::Serialize>(body: &B) -> Result<serde_json::Value, AppError> {
     serde_json::to_value(body)
         .map_err(|_| AppError::new(ErrorCode::Unexpected, "Could not encode the request."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wrong_type_does_not_quote_the_answer() {
+        let body = br#"{"workItems":"SYNTHtoken0"}"#;
+        let err = decode::<WiqlResponse>(body, "wit/wiql").err().unwrap();
+        assert_eq!(
+            err.message,
+            "Unexpected response from wit/wiql: wrong data (line 1, column 26)"
+        );
+    }
 }
