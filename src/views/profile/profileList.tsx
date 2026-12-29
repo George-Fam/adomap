@@ -7,29 +7,18 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableHeader,
+  TableHeaderCell,
   TableRow,
   Text,
 } from '@fluentui/react-components';
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { Settings } from '../../api/generated/Settings';
-import { projectNames } from '../../domain/projects';
+import type { AppSnapshot } from '../../api/generated/AppSnapshot';
+import type { ProfileSummary } from '../../api/generated/ProfileSummary';
+import { activeProject, withCollectionDefault } from '../../domain/settings';
 import type { Store } from '../../state/store';
 import { useAppState } from '../app/hooks';
-import { plural } from '../shared/format';
-// The web extension counts projects it has no settings entry for, so total can exceed names.length.
-export function nameList(names: string[], total: number): string {
-  const unnamed = total - names.length;
-  const parts = unnamed > 0 ? [...names, plural(unnamed, 'other')] : names;
-  if (names.length === 0) return plural(total, 'other project');
-  return parts.length === 1 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
-}
-
-function usedBy(settings: Settings | null | undefined, ids: string[]): string {
-  const names = projectNames(settings, ids);
-  const count = plural(ids.length, 'project');
-  if (names.length === 0) return count;
-  return names.length === ids.length ? `${count}: ${names.join(', ')}` : nameList(names, ids.length);
-}
+import { countAndNames } from './profileTarget';
 
 function DeleteButtons({ store, id, name, busy }: { store: Store; id: string; name: string; busy: boolean }) {
   const [armed, setArmed] = useState(false);
@@ -73,42 +62,69 @@ function DeleteButtons({ store, id, name, busy }: { store: Store; id: string; na
   );
 }
 
-export interface ProfilesListProps {
-  store: Store;
-  makeDefault(id: string): void;
+/** Which profiles belong to a process, and which to projects. The profiles of a process come first. */
+export function profileRows(snap: AppSnapshot): Array<{ profile: ProfileSummary; kind: string }> {
+  // Only the process of the open project has a name.
+  const here = activeProject(snap.settings)?.process_template_id;
+  const defaults = Object.entries(snap.settings?.process_defaults ?? {});
+  const rows = snap.profiles.map((profile) => {
+    const of = defaults.filter(([, id]) => id === profile.id).map(([template]) => template);
+    const n = profile.projects.length;
+    const name = here && of.includes(here) ? snap.process_name : undefined;
+    if (of.length > 0) return { profile, first: 0, kind: name ? `Process profile: ${name}` : 'Process profile' };
+    const fallback = snap.settings?.default_profile_id === profile.id;
+    return {
+      profile,
+      first: 1,
+      kind: fallback ? '' : n === 0 ? 'Not used' : n === 1 ? 'Own profile' : 'Shared profile',
+    };
+  });
+  return rows.sort((a, b) => a.first - b.first).map(({ profile, kind }) => ({ profile, kind }));
 }
 
-export function ProfilesList({ store, makeDefault }: ProfilesListProps) {
+export function ProfilesList({ store }: { store: Store }) {
   const snap = useAppState((s) => s.snapshot);
   const busy = useAppState((s) => s.busy);
   const settings = snap?.settings;
-  const list = snap?.profiles ?? [];
-  if (list.length === 0 || !settings) return null;
+  if (!settings || snap.profiles.length === 0) return null;
+  // A project whose process is known needs no collection default, and one profile must not become
+  // the default of two processes.
+  const picksDefault = !activeProject(settings)?.process_template_id;
   return (
     <AccordionItem value="profiles">
       <AccordionHeader>Profiles in this collection</AccordionHeader>
       <AccordionPanel className="profile-panel">
         <Text size={200} className="settings-hint">
-          Each project uses its pinned profile, or its process profile, or the collection default.
+          Each project uses its own profile or its process profile. The collection default applies when neither is set.
         </Text>
         <Table size="small" aria-label="Profiles in this collection">
+          <TableHeader>
+            <TableRow>
+              <TableHeaderCell>Profile</TableHeaderCell>
+              <TableHeaderCell>Used as</TableHeaderCell>
+              <TableHeaderCell>Used by</TableHeaderCell>
+              <TableHeaderCell aria-label="Actions" />
+            </TableRow>
+          </TableHeader>
           <TableBody>
-            {list.map((p) => {
+            {profileRows(snap).map(({ profile: p, kind }) => {
               const isDefault = settings.default_profile_id === p.id;
               const processDefault = Object.values(settings.process_defaults ?? {}).includes(p.id);
               return (
                 <TableRow key={p.id}>
                   <TableCell role="rowheader">{p.name}</TableCell>
-                  <TableCell>{usedBy(settings, p.projects)}</TableCell>
+                  <TableCell>{kind}</TableCell>
+                  <TableCell>{countAndNames(p.projects, snap)}</TableCell>
                   <TableCell>
                     <div className="settings-row">
-                      {isDefault ? (
-                        <Badge appearance="tint">Collection default</Badge>
-                      ) : (
+                      {isDefault && <Badge appearance="tint">Collection default</Badge>}
+                      {!isDefault && picksDefault && (
                         <Button
                           aria-label={`Make ${p.name} the collection default`}
                           disabled={busy}
-                          onClick={() => makeDefault(p.id)}
+                          onClick={() =>
+                            void store.saveSettings({ settings: withCollectionDefault(settings, p.id), token: '' })
+                          }
                         >
                           Make collection default
                         </Button>

@@ -102,7 +102,7 @@ describe('extClient profile storage', () => {
     expect(ok.seen.validated.map(nameOf)).toEqual(['Mine']);
   });
 
-  it('on a newer save by someone else, tells the user, keeps the shown profile, and lets them overwrite', async () => {
+  it('on a newer save by someone else, tells the user, reads that version, and lets them overwrite', async () => {
     const { client, data, seen } = setup();
     await client.getState();
     await client.saveProfile(profile('Mine'), 'process');
@@ -126,9 +126,9 @@ describe('extClient profile storage', () => {
     expect(nameOf(JSON.stringify(data.docs.get(DOC_KEY)!.profile))).toBe('Newer');
     expect(client.profileMeta()?.saved_by).toBe('Third User');
 
-    expect(store.get().snapshot!.profile!.name).toBe('Theirs');
+    expect(store.get().snapshot!.profile!.name).toBe('Newer');
     await store.refresh();
-    expect(nameOf(seen.profiles.at(-1))).toBe('Theirs');
+    expect(nameOf(seen.profiles.at(-1))).toBe('Newer');
 
     expect(await store.saveProfile(stale, 'process')).toBe(true);
     expect(nameOf(JSON.stringify(data.docs.get(DOC_KEY)!.profile))).toBe('Stale edit');
@@ -573,7 +573,7 @@ describe('extClient new profile fields', () => {
 
     expect(await store.refresh()).toBe(true);
     expect(store.get().notice).toBe(
-      'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them for everyone.',
+      'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them.',
     );
     expect(activatedOf({ profile: JSON.parse(seen.profiles.at(-1)!) })).toBe(ACTIVATED);
     expect(await store.refresh()).toBe(true);
@@ -628,7 +628,7 @@ describe('extClient new profile fields', () => {
     expect((await open({ readOnly: true })).takeNotice()).toBeNull();
     const first = await open();
     expect(first.takeNotice()).toBe(
-      'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them for everyone.',
+      'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them.',
     );
     expect((await first.refresh()).notice).toBeNull();
     expect((await open()).takeNotice()).toBeNull();
@@ -641,13 +641,13 @@ describe('extClient new profile fields', () => {
       },
     };
     expect((await open({ bridge: { ...bridge, ...more } })).takeNotice()).toBe(
-      'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them for everyone.',
+      'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them.',
     );
 
     for (let page = 0; page < 2; page++) {
       const client = await open({ themeStorage: null });
       expect(client.takeNotice()).toBe(
-        'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them for everyone.',
+        'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them.',
       );
       await client.getState();
       expect(client.takeNotice()).toBeNull();

@@ -134,6 +134,7 @@ export interface ProfileUse {
   name: string;
   source: 'pinned' | 'process_default' | 'collection_default';
   others: number;
+  process: boolean;
 }
 
 export function profileUse(
@@ -149,19 +150,18 @@ export function profileUse(
     (p) => p.id !== project.id && resolveProfile(settings, p, exists)?.profileId === r.profileId,
   ).length;
   const name = profiles.find((p) => p.id === r.profileId)?.name ?? r.profileId;
-  return { name, source: r.source, others };
+  const template = project.process_template_id;
+  const process = !!template && settings.process_defaults[template] === r.profileId;
+  return { name, source: r.source, others, process };
 }
 
 export function profileUseText(use: ProfileUse | null): string {
   if (!use) return 'No profile yet';
-  const how =
-    use.others === 0 ? 'this project only' : `shared with ${use.others} other project${use.others === 1 ? '' : 's'}`;
+  // Projects that adomap does not know can use a process profile too.
+  const alone = use.process ? 'process profile' : 'this project only';
+  const how = use.others === 0 ? alone : `shared with ${use.others} other project${use.others === 1 ? '' : 's'}`;
   const via = use.source === 'collection_default' ? ', collection default' : use.source === 'pinned' ? ', pinned' : '';
   return `${use.name} (${how}${via})`;
-}
-
-export function projectNames(settings: Settings | null | undefined, ids: readonly string[]): string[] {
-  return (settings?.projects ?? []).filter((p) => ids.includes(p.id)).map((p) => p.name);
 }
 
 export function teamOptions(teams: readonly TeamInfo[], saved: string): Array<[string, string]> {

@@ -27,7 +27,6 @@ import {
   isServicesHost,
   profileNotice,
   servicesOrganization,
-  withProcessDefault,
   withProjectName,
   type ProfileNotice,
 } from '../../domain/settings';
@@ -176,19 +175,7 @@ function AddedStep({
             >
               Detect or pick a preset…
             </Button>
-            <Button
-              appearance="primary"
-              ref={last}
-              onClick={() => {
-                // Record the collection default for this process so future projects on it reuse the profile.
-                const s = store.get().snapshot?.settings;
-                if (!notice.templateId || !s) return done();
-                const next = withProcessDefault(s, notice.templateId, notice.profileId);
-                void store.saveSettings({ settings: next, token: '' }).then((ok) => {
-                  if (ok && dlg.isOpen()) done();
-                });
-              }}
-            >
+            <Button appearance="primary" ref={last} onClick={done}>
               Use collection default
             </Button>
           </>

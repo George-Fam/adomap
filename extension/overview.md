@@ -70,7 +70,7 @@ An administrator installs the extension once for the whole organization or colle
 
 1. Open **Boards**, then **adomap**.
 2. Choose **Detect process**. adomap reads your types, states, fields and links, also from a custom process.
-3. Check the result and select **Save profile**.
+3. Check the result and save it.
 
 The page and the widgets are then ready for the team.
 

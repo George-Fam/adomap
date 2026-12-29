@@ -186,7 +186,7 @@ function DefaultProfileBanner({
   return (
     <MessageBar intent="info">
       <MessageBarBody>
-        {`This project uses the default profile of the collection, "${use.name}". If it does not fit, detect a profile for this project.`}
+        {`This project uses the default profile of the collection, "${use.name}". If it does not fit, detect a profile.`}
       </MessageBarBody>
       <MessageBarActions
         containerAction={

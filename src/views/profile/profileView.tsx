@@ -10,6 +10,7 @@ import {
   MessageBar,
   MessageBarActions,
   MessageBarBody,
+  Spinner,
   Text,
   type AccordionToggleData,
 } from '@fluentui/react-components';
@@ -22,29 +23,32 @@ import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { Profile } from '../../api/generated/Profile';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
 import type { SaveScope } from '../../api/generated/SaveScope';
-import type { Settings } from '../../api/generated/Settings';
-import {
-  activeProject,
-  EMPTY_OVERLAY,
-  profileNotice,
-  projectsUsing,
-  scopeWithoutAsking,
-  withCollectionDefault,
-  withProcessDefault,
-} from '../../domain/settings';
-import { projectNames } from '../../domain/projects';
+import { activeProject, EMPTY_OVERLAY, profileNotice } from '../../domain/settings';
 import type { Store } from '../../state/store';
 import { useAppState, useHost } from '../app/hooks';
 import { Illustration } from '../shared/illustration';
 import { closesOn } from '../settings/dialog';
 import '../../styles/profile.css';
-import { customNames, type CustomNames, type Target } from './detectionNotes';
+import { customNames, type CustomNames, type Target as NoteTarget } from './detectionNotes';
 import { applyReview, reviewDetected, type Review } from './detectAgain';
 import { DetectReview, NO_CHANGES } from './detectReview';
 import * as edit from './profileEdit';
-import { nameList, ProfilesList } from './profileList';
+import { ProfilesList } from './profileList';
 import { Guide, jumpToTarget, NotesPanel } from './profileNotesPanel';
-import { EditorSections, ProfileName, sectionItem } from './profileSections';
+import { EditorSections, sectionItem } from './profileSections';
+import {
+  afterRefusal,
+  afterSave,
+  canMove,
+  moveDraft,
+  profileTargets,
+  saveRequest,
+  shownDraft,
+  targetsWithDrafts,
+  unsavedElsewhere,
+  type Editing,
+} from './profileTarget';
+import { ScopeChoice } from './scopeChoice';
 
 export interface SavedInfo {
   saved_by: string;
@@ -60,53 +64,74 @@ export interface ProfileOptions {
 
 const MAX_SAVED_BY = 100;
 
-export function savedLine(info: SavedInfo | null | undefined): string | null {
-  if (!info || !info.saved_by || !Number.isFinite(info.saved_at)) return null;
+export function savedLine(info: Partial<SavedInfo> | null | undefined): string | null {
+  if (!info?.saved_by || info.saved_at === undefined || !Number.isFinite(info.saved_at)) return null;
   // The name comes from shared extension data, which any Reader can write: keep it short.
   const name = info.saved_by.length > MAX_SAVED_BY ? `${info.saved_by.slice(0, MAX_SAVED_BY)}…` : info.saved_by;
   return `Last saved by ${name} on ${exactText(new Date(info.saved_at * 1000))}`;
 }
 
-function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOptions; close: () => void }) {
+interface Detected {
+  scope: SaveScope;
+  notes: DetectionNote[];
+  closestPreset: string | null;
+  // The draft without the letters that are being typed: a note must not move the field.
+  base: Profile;
+}
+
+interface ViewProps {
+  store: Store;
+  opts: ProfileOptions;
+  // Nothing can be edited meanwhile, and the dialog stays open: a refused save keeps the changes.
+  saving: boolean;
+  setSaving: (on: boolean) => void;
+  close: () => void;
+}
+
+function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
   const host = useHost();
   const snap = useAppState((s) => s.snapshot);
   const busy = useAppState((s) => s.busy);
   const err = useAppState((s) => s.error);
-  const [draft, setDraft] = useState<Profile | null>(() => (opts.guide ? null : (snap?.profile ?? null)));
-  const [notesBase, setNotesBase] = useState<Profile | null>(draft);
-  const [overlay, setOverlay] = useState<ProjectOverlay>(() => activeProject(snap?.settings)?.overlay ?? EMPTY_OVERLAY);
-  const [notes, setNotes] = useState<DetectionNote[]>([]);
-  const [closestPreset, setClosestPreset] = useState<string | null>(null);
+  const project = activeProject(snap?.settings);
+  const [editing, setEditing] = useState<Editing>({ scope: 'project', drafts: {}, overlay: null });
+  const { scope, drafts } = editing;
+  const targets = targetsWithDrafts(profileTargets(snap), drafts);
+  // The draft for the project came from a preset or an import.
+  const [projectOnly, setProjectOnly] = useState(false);
+  const target = targets.find((t) => t.scope === scope);
+  const draft = shownDraft(target, drafts);
+  const [guide, setGuide] = useState(!!opts.guide);
+  const savedOverlay = project?.overlay ?? EMPTY_OVERLAY;
+  const overlay = editing.overlay ?? savedOverlay;
+  const setOverlay = (next: ProjectOverlay): void => {
+    const changed = JSON.stringify(next) !== JSON.stringify(savedOverlay);
+    setEditing((e) => ({ ...e, overlay: changed ? next : null }));
+  };
+  const [detected, setDetected] = useState<Detected | null>(null);
   const [customText, setCustomText] = useState<string[]>([]);
   const [custom, setCustom] = useState<CustomNames>({ states: [], types: [] });
-  const [review, setReview] = useState<{ of: Detection; found: Review } | null>(null);
-  const [left, setLeft] = useState<Profile | null>(null);
+  const [review, setReview] = useState<{ of: Detection; found: Review; scope: SaveScope } | null>(null);
   const [presets, setPresets] = useState<Profile[] | null>(null);
   const [message, setMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
   const [ioText, setIoText] = useState('');
   const [open, setOpen] = useState<string[]>([]);
   const [ui, setUiState] = useState({ perType: false, details: false });
   const [openNotes, setOpenNotes] = useState<ReadonlySet<number>>(() => new Set());
-  const [askShared, setAskShared] = useState(false);
-  const mainBtn = useRef<HTMLButtonElement>(null);
-  const askedBefore = useRef(askShared);
+  const title = useRef<HTMLHeadingElement>(null);
+  // The button that had the focus can be gone after its own action. Never on to the save button:
+  // pressing Enter once more would save.
   useLayoutEffect(() => {
-    if (askedBefore.current === askShared) return;
-    askedBefore.current = askShared;
-    const lost = document.activeElement === null || document.activeElement === document.body;
-    if (askShared || lost) mainBtn.current?.focus();
-  }, [askShared]);
-  const [fresh, setFresh] = useState(false);
-  // Presets and imports do not come from this process, so they are saved for this project only.
-  const [oneProject, setOneProject] = useState(false);
-  // A detected, preset or imported draft under another name than the profile in use. Not compared
-  // while typing: a banner appearing above the name field would move it.
-  const [renamed, setRenamed] = useState(false);
-  const noteName = (name: string): void => setRenamed(name !== store.get().snapshot?.profile?.name);
+    if (document.activeElement === null || document.activeElement === document.body) title.current?.focus();
+  });
   const body = useRef<HTMLDivElement>(null);
-  const latest = useRef({ draft, overlay });
+  // Fluent drops the attribute as a prop.
   useLayoutEffect(() => {
-    latest.current = { draft, overlay };
+    if (body.current) body.current.inert = saving;
+  }, [saving]);
+  const latest = useRef({ draft, overlay, scope });
+  useLayoutEffect(() => {
+    latest.current = { draft, overlay, scope };
   });
   const presetLoad = useRef<Promise<Profile[] | AppError> | null>(null);
   const alive = useRef(true);
@@ -120,55 +145,38 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
   const openItem = (item: string, on: boolean): void =>
     setOpen((o) => (on ? (o.includes(item) ? o : [...o, item]) : o.filter((x) => x !== item)));
   const setUi = (key: keyof typeof ui, on: boolean): void => setUiState((u) => ({ ...u, [key]: on }));
-  const apply = (next: Profile, live = false): void => {
-    setDraft(next);
-    if (!live) setNotesBase(next);
+  const choose = (next: SaveScope): void => setEditing((e) => ({ ...e, scope: next }));
+  const setNotesBase = (at: SaveScope, base: Profile): void =>
+    setDetected((d) => (d?.scope === at ? { ...d, base } : d));
+  const put = (at: SaveScope, next: Profile): void => {
+    // Without any saved profile there is one draft, and the choice says whom it is for.
+    const one = !store.get().snapshot?.profile;
+    setEditing((e) => ({ ...e, drafts: one ? { [at]: next } : { ...e.drafts, [at]: next } }));
+    setNotesBase(at, next);
     setMessage(null);
-    setAskShared(false);
   };
-  const resetNotes = (): void => {
+  const apply = (next: Profile, live = false): void => {
+    if (!live) return put(scope, next);
+    setEditing((e) => ({ ...e, drafts: { ...e.drafts, [scope]: next } }));
+    setMessage(null);
+  };
+
+  // A preset or an import is not what this process is, so it is for this project only.
+  function putForProject(next: Profile, what: string): void {
     setOpenNotes(new Set());
-    setNotes([]);
-    setLeft(null);
-  };
-
-  async function saveDefaults(next: (s: Settings) => Settings): Promise<boolean> {
-    const s = store.get().snapshot?.settings;
-    if (!s) return false;
-    const saved = store.get().snapshot?.profile ?? null;
-    const unsaved = fresh || (draft !== null && JSON.stringify(draft) !== JSON.stringify(saved));
-    const ok = await store.saveSettings({ settings: next(s), token: '' });
-    if (!alive.current) return ok;
-    const after = store.get().snapshot?.profile ?? null;
-    if (ok && after?.id !== saved?.id && !unsaved) {
-      setDraft(after);
-      setNotesBase(after);
-      setNotes([]);
-      setAskShared(false);
-      setFresh(false);
-      setOneProject(false);
-      setRenamed(false);
-    }
-    return ok;
-  }
-
-  // Record the collection default as this process's default so future projects on it reuse the profile.
-  async function keepCollectionDefault(templateId: string, profileId: string): Promise<void> {
-    if (templateId && !(await saveDefaults((s) => withProcessDefault(s, templateId, profileId)))) return;
-    if (!alive.current) return;
-    close();
-    opts.onSaved?.();
+    setDetected(null);
+    setGuide(false);
+    choose('project');
+    setProjectOnly(true);
+    put('project', next);
+    setMessage({ kind: 'info', text: `${what} for ${project?.name ?? 'this project'} only. Nothing is saved yet.` });
   }
 
   async function applyPreset(p: Profile | undefined): Promise<void> {
     if (!p) return;
     const d = await store.detectQuiet();
     if (!alive.current) return;
-    resetNotes();
-    apply('profile' in d ? edit.addServerStates(p, d.profile) : p);
-    setFresh(true);
-    setOneProject(true);
-    noteName(p.name);
+    putForProject('profile' in d ? edit.addServerStates(p, d.profile) : p, `Loaded the preset "${p.name}"`);
   }
 
   function presetsForFields(): Promise<Profile[] | AppError> {
@@ -179,52 +187,38 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
     return presetLoad.current;
   }
 
-  function detect(): Promise<void> {
-    // Do not compare with a profile from another process; replace it instead.
-    const base = profileNotice(store.get().snapshot)?.kind === 'unknown_process' ? null : (draft ?? left);
-    return store.detectProfile().then((d) => detected(d, base));
-  }
+  // Do not compare with a profile from another process; replace it instead.
+  const notice = profileNotice(snap);
+  const comparable = !!snap?.profile && notice?.kind !== 'unknown_process';
 
-  function detected(d: Detection | undefined, base: Profile | null): void {
+  async function detect(): Promise<void> {
+    const base = comparable ? draft : null;
+    const d = await store.detectProfile();
     if (!d || !alive.current) return;
-    if (base) {
-      const found = reviewDetected(d, base, store.get().snapshot?.data?.items);
-      if (found.lines.length > 0) {
-        setReview({ of: d, found });
-        return;
-      }
-      take(d, applyReview(found, new Set()));
-      setMessage({ kind: 'info', text: NO_CHANGES });
-    } else {
-      setOneProject(false);
-      take(d, d.profile);
-    }
+    // While the process has no profile, the first detection is for it.
+    const process = profileTargets(store.get().snapshot).find((t) => t.scope === 'process');
+    const at = base || process?.start ? scope : 'process';
+    if (!base) return take(d, d.profile, at);
+    const found = reviewDetected(d, base, store.get().snapshot?.data?.items);
+    if (found.lines.length > 0) return setReview({ of: d, found, scope: at });
+    take(d, applyReview(found, new Set()), at);
+    setMessage({ kind: 'info', text: NO_CHANGES });
   }
 
-  function restore(p: Profile): void {
-    apply(p);
-    setLeft(null);
-  }
-
-  function leaveReview(then: () => void): void {
-    flushSync(() => {
-      setReview(null);
-      then();
-    });
-    // The focused button is gone.
-    mainBtn.current?.focus();
-  }
-
-  function take(d: Detection, next: Profile): void {
+  function take(d: Detection, next: Profile, at: SaveScope): void {
     setOpenNotes(new Set());
-    setNotes(d.notes);
-    setClosestPreset((d.closest_preset as string | null | undefined) ?? null);
+    setDetected({
+      scope: at,
+      notes: d.notes,
+      closestPreset: (d.closest_preset as string | null | undefined) ?? null,
+      base: next,
+    });
     // Older hosts omit custom_text_fields.
     setCustomText((d.custom_text_fields as string[] | undefined) ?? []);
-    apply(next);
-    setLeft(null);
-    setFresh(true);
-    noteName(next.name);
+    setGuide(false);
+    choose(at);
+    if (at === 'project' || !snap?.profile) setProjectOnly(false);
+    put(at, next);
     void presetsForFields().then((all) => {
       if (alive.current) setCustom(Array.isArray(all) ? customNames(next, all) : { states: [], types: [] });
     });
@@ -235,15 +229,12 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
     if (alive.current) setPresets(all ?? null);
   }
 
-  const users = (): number => {
-    const s = store.get().snapshot;
-    return s?.profile ? projectsUsing(s, s.profile.id).length : 0;
-  };
-
   async function fillAreaPathField(): Promise<void> {
     const all = await presetsForFields();
     if (!alive.current) return;
-    const { draft: d, overlay: o } = latest.current;
+    const { draft: d, overlay: o, scope: now } = latest.current;
+    // The person chose another target while the presets loaded: `d` is the draft of that one.
+    if (now !== scope) return;
     if (!d || !edit.needsAreaPathField(d, o.area_path)) return;
     if (!Array.isArray(all)) {
       setMessage({
@@ -261,54 +252,71 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
       return;
     }
     apply(edit.setField(d, 'area_path', field));
-    setMessage({
-      kind: 'info',
-      text:
-        `Set the area path field to ${field} (under Fields). Select Save profile to keep it.` +
-        (users() > 1
-          ? ' Because this profile is shared, you can update it for all projects or save a copy for this project only.'
-          : ''),
-    });
+    setMessage({ kind: 'info', text: `Area path field set to ${field} (under Fields). Save to keep it.` });
   }
 
-  const jump = (t: Target): boolean =>
+  const jump = (t: NoteTarget): boolean =>
     !!body.current && jumpToTarget(body.current, t, (section) => flushSync(() => openItem(sectionItem(section), true)));
 
-  function saveDraft(scope: SaveScope): void {
-    if (!draft || store.get().busy) return;
-    // Fill the missing area path field and pause so the user sees the notice before saving.
-    if (edit.needsAreaPathField(draft, overlay.area_path)) {
-      setAskShared(false);
-      void fillAreaPathField();
-      return;
+  function pick(next: SaveScope): void {
+    if (!snap?.profile && draft) move(scope, next);
+    choose(next);
+    setMessage(null);
+    store.clearError();
+  }
+
+  function move(from: SaveScope, to: SaveScope): void {
+    setEditing((e) => moveDraft(e, from, to));
+    setDetected((d) => (d?.scope === from ? { ...d, scope: to } : d));
+  }
+
+  const request = guide ? null : saveRequest(snap, targets, editing);
+
+  // Closes the dialog, unless it still holds changes.
+  function done(saved: Editing, overlay: ProjectOverlay | null): void {
+    const left = afterSave(targets, saved, overlay);
+    if (!left) close();
+    else {
+      setEditing(left);
+      setDetected((d) => (d?.scope === saved.scope ? null : d));
+      const short = targets.find((t) => t.scope === left.scope)?.short ?? '';
+      setMessage({ kind: 'info', text: `Saved. Your changes for ${short} are not saved yet.` });
+      // The save button now saves for another target.
+      title.current?.focus();
     }
-    const s = store.get().snapshot;
-    const current = s?.profile ?? null;
-    const project = activeProject(s?.settings);
-    const copies = scope === 'project' && current && s?.profile_role !== 'own';
-    const name = copies && project && draft.name === current.name ? `${draft.name} (${project.name})` : draft.name;
-    void store.saveProfile({ ...draft, name }, scope, overlay).then((ok) => {
-      if (!ok || !alive.current) return;
-      close();
-      opts.onSaved?.();
-    });
+    opts.onSaved?.();
   }
 
-  function save(): void {
-    if (!draft) return;
-    const scope = scopeWithoutAsking(store.get().snapshot, oneProject);
-    if (scope) saveDraft(scope);
-    else setAskShared(true);
+  async function save(): Promise<void> {
+    if (!request || !draft || saving || store.get().busy) return;
+    const { profile, overlay: changed } = request;
+    // Fill the missing area path field and pause so the user sees the notice before saving.
+    if (edit.needsAreaPathField(profile ?? draft, (changed ?? savedOverlay).area_path)) return fillAreaPathField();
+    // The project settings go first: a save of the profile would hide that somebody else changed
+    // them. A project without a shared profile saves both at once.
+    const apart = !!snap?.profile?.id && !!changed;
+    setSaving(true);
+    const settled = !apart || (await store.saveOverlay(changed));
+    const ok = settled && (!profile || (await store.saveProfile(profile, scope, apart ? null : changed)));
+    setSaving(false);
+    if (!alive.current) return;
+    const overlayLeft = changed ? null : editing.overlay;
+    if (ok) return done(editing, overlayLeft);
+    // The store has read the profiles again.
+    const half = apart && settled;
+    setEditing(afterRefusal(targets, half ? { ...editing, overlay: overlayLeft } : editing));
+    if (!half) return;
+    const text = `The area path and the filter are saved, but the profile is not. ${store.get().error?.message ?? ''}`;
+    setMessage({ kind: 'error', text });
+    store.clearError();
+    opts.onSaved?.();
   }
 
-  const note = (kind: 'error' | 'info', text: string): void => setMessage({ kind, text });
-
-  function toGuide(): void {
-    setLeft(draft);
-    setDraft(null);
-    setNotes([]);
-    setAskShared(false);
-  }
+  // Until it is known, the dialog says "The process".
+  const template = project?.process_template_id;
+  useEffect(() => {
+    if (template) void store.learnProcessName();
+  }, [store, template]);
 
   const onOpen = useEffectEvent(() => {
     if (opts.detect) void detect();
@@ -321,84 +329,90 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
     onOpen();
   }, []);
 
-  const saved = savedLine(opts.savedInfo?.());
-  const notice = profileNotice(snap);
-  const others = (() => {
-    if (!snap?.profile) return null;
-    const self = activeProject(snap.settings)?.id;
-    const ids = projectsUsing(snap, snap.profile.id).filter((id) => id !== self);
-    return ids.length === 0 ? null : nameList(projectNames(snap.settings, ids), ids.length);
-  })();
-  // The name field below already says which profile is in use.
-  const repeatsName = notice?.kind === 'shared' && !!draft && !renamed;
-  const noticeText = !others
-    ? repeatsName
-      ? null
-      : (notice?.text ?? null)
-    : notice?.kind === 'shared'
-      ? `Uses profile "${snap?.profile?.name ?? ''}", shared with ${others}.`
-      : notice
-        ? `${notice.text} Shared with ${others}.`
-        : `Shared with ${others}.`;
-  const unknownProcess = notice?.kind === 'unknown_process' ? notice : null;
-  const useDefault = (): void => {
-    if (unknownProcess) void keepCollectionDefault(unknownProcess.templateId, unknownProcess.profileId);
-  };
-  const keepDefault = unknownProcess && <Button onClick={useDefault}>Use collection default</Button>;
-  const n = users();
-  // Show in the extension only; the desktop setup dialog has no room for the drawing.
-  const firstSetup = host.mode === 'extension' && !draft && !snap?.profile;
-  const sharedName = snap?.profile?.name ?? '';
-
   if (review)
     return (
       <DetectReview
         review={review.found}
-        // From the guide, back to the draft it was opened from.
-        onBack={() => leaveReview(() => !draft && left && restore(left))}
-        onApply={(picked) => leaveReview(() => take(review.of, applyReview(review.found, picked)))}
+        onBack={() => setReview(null)}
+        onApply={(picked) => {
+          setReview(null);
+          take(review.of, applyReview(review.found, picked), review.scope);
+        }}
       />
     );
 
+  const editable = !guide && draft;
+  // The process has no profile yet.
+  const empty = !guide && !draft && !!snap?.profile;
+  const chosen = editable || empty;
+  // Show in the extension only; the desktop setup dialog has no room for the drawing.
+  const firstSetup = host.mode === 'extension' && !editable && !snap?.profile;
+  // A profile from before shared profiles is in no list; the host tells who saved it.
+  const legacy = snap?.profile_role === 'own' && scope === 'project' ? opts.savedInfo?.() : null;
+  const saved = editable ? savedLine(target?.saved?.current ?? legacy) : null;
+  const waiting = unsavedElsewhere(targets, editing)[0];
+  const movable =
+    !!waiting &&
+    !!target &&
+    canMove(targets, editing, waiting, target) &&
+    !(projectOnly && waiting.scope === 'project');
+  const leaves = waiting?.scope === 'shared' && !waiting.gone && scope === 'project';
+
   return (
     <DialogBody>
-      <DialogTitle>
+      <DialogTitle ref={title} tabIndex={-1}>
         {firstSetup && <Illustration name="map" />}
-        {draft ? 'Profile' : 'Set up the process profile'}
+        {chosen ? 'Profile' : 'Set up the process profile'}
       </DialogTitle>
       <DialogContent className="settings-form profile-form" ref={body}>
+        {notice?.kind === 'unknown_process' && (
+          <MessageBar intent="warning" layout="multiline">
+            <MessageBarBody>{notice.text}</MessageBarBody>
+          </MessageBar>
+        )}
+        {chosen && (
+          <ScopeChoice targets={targets} scope={scope} projectOnly={projectOnly && !snap?.profile} onPick={pick} />
+        )}
         {saved && (
           <Text size={200} className="settings-hint">
             {saved}
           </Text>
         )}
-        {noticeText && (
-          <MessageBar intent={unknownProcess ? 'warning' : 'info'} layout="multiline">
-            <MessageBarBody>{noticeText}</MessageBarBody>
-            {unknownProcess && draft && (
+        {chosen && waiting && (
+          <MessageBar intent="info" layout="multiline">
+            <MessageBarBody>
+              {`Your changes for ${waiting.short} are not saved yet. Closing this dialog discards them.`}
+              {leaves &&
+                ` Save them first: saving for ${target?.short ?? ''} removes ${target?.short ?? ''} from this group.`}
+            </MessageBarBody>
+            {movable && (
               <MessageBarActions>
-                <Button onClick={toGuide}>Detect or pick a preset…</Button>
-                {keepDefault}
+                <Button onClick={() => move(waiting.scope, scope)}>{`Use them for ${target?.short ?? ''}`}</Button>
               </MessageBarActions>
             )}
           </MessageBar>
         )}
-        {err && (
-          <MessageBar intent="error">
-            <MessageBarBody>{err.message}</MessageBarBody>
+        {err && !saving && (
+          // Fluent announces a message when it appears, so another text is another message.
+          <MessageBar key={err.message} intent="error">
+            <MessageBarBody>
+              {target?.gone
+                ? `Your changes were not saved, because ${project?.name ?? ''} no longer shares this profile.`
+                : err.message}
+            </MessageBarBody>
           </MessageBar>
         )}
         {message && (
-          <MessageBar intent={message.kind}>
+          <MessageBar key={message.text} intent={message.kind}>
             <MessageBarBody>{message.text}</MessageBarBody>
           </MessageBar>
         )}
-        {draft && notesBase && notes.length > 0 && (
+        {editable && detected?.scope === scope && detected.notes.length > 0 && (
           <NotesPanel
-            p={notesBase}
+            p={detected.base}
             draft={draft}
-            notes={notes}
-            closestPreset={closestPreset}
+            notes={detected.notes}
+            closestPreset={detected.closestPreset}
             customText={customText}
             custom={custom}
             apply={apply}
@@ -416,11 +430,16 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
             onDetails={(on) => setUi('details', on)}
           />
         )}
-        {draft && <ProfileName p={draft} apply={apply} />}
-        {!draft && (
+        {empty && (
+          <div>
+            <Button appearance="primary" disabledFocusable={busy} onClick={() => void detect()}>
+              Detect process
+            </Button>
+          </div>
+        )}
+        {!chosen && (
           <Guide
             presets={presets}
-            keepDefault={keepDefault}
             onDetect={() => void detect()}
             onLoadPresets={() => void loadPresets()}
             onUsePreset={(p) => void applyPreset(p)}
@@ -432,14 +451,16 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
           openItems={open}
           onToggle={(_, d: AccordionToggleData<string>) => setOpen(d.openItems)}
         >
-          {draft && (
+          {editable && (
             <EditorSections
+              // The fields keep what is being typed: another target starts afresh.
+              key={scope}
               p={draft}
               apply={apply}
               ui={ui}
               setUi={setUi}
               customText={customText}
-              onCommit={() => setNotesBase(latest.current.draft)}
+              onCommit={() => latest.current.draft && setNotesBase(scope, latest.current.draft)}
               overlay={overlay}
               setOverlay={(next) => {
                 setOverlay(next);
@@ -452,61 +473,51 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
               ioText={ioText}
               setIoText={setIoText}
               onImport={(parsed) => {
-                apply(parsed.profile);
-                setFresh(true);
-                setOneProject(true);
-                noteName(parsed.profile.name);
                 if (parsed.wiqlFilter !== null) setOverlay({ ...overlay, wiql_filter: parsed.wiqlFilter });
-                resetNotes();
+                putForProject(parsed.profile, 'Imported');
               }}
-              note={note}
+              note={(kind, text) => setMessage({ kind, text })}
             />
           )}
-          <ProfilesList store={store} makeDefault={(id) => void saveDefaults((s) => withCollectionDefault(s, id))} />
+          <ProfilesList store={store} />
         </Accordion>
-        {draft && askShared && n > 1 && (
-          <MessageBar intent="warning" layout="multiline">
-            <MessageBarBody>
-              {`"${sharedName}" is used by ${n} projects. Update it for all ${n} projects, or save a copy for this project only?`}
-            </MessageBarBody>
-          </MessageBar>
-        )}
       </DialogContent>
       <DialogActions>
-        {draft && askShared && n > 1 ? (
-          <>
-            <Button onClick={() => setAskShared(false)}>Back</Button>
-            <Button disabled={busy} onClick={() => saveDraft('project')}>
-              Save a copy for this project
+        {editable &&
+          (comparable ? (
+            <Button disabledFocusable={busy || target?.gone} onClick={() => void detect()}>
+              Detect again…
             </Button>
-            <Button
-              appearance="primary"
-              ref={mainBtn}
-              disabled={busy}
-              onClick={() => saveDraft(snap?.profile_role === 'shared' ? 'shared' : 'process')}
-            >
-              {`Update for all ${n} projects`}
+          ) : (
+            <Button disabledFocusable={saving} onClick={() => setGuide(true)}>
+              Detect or pick a preset…
             </Button>
-          </>
-        ) : (
-          <>
-            {draft && !unknownProcess && <Button onClick={toGuide}>Detect or pick a preset…</Button>}
-            <Button onClick={close}>Close</Button>
-            <Button appearance="primary" ref={mainBtn} disabled={!draft} disabledFocusable={busy} onClick={save}>
-              Save profile
-            </Button>
-          </>
-        )}
+          ))}
+        <Button disabledFocusable={saving} onClick={close}>
+          Close
+        </Button>
+        <Button
+          appearance="primary"
+          icon={saving ? <Spinner size="tiny" /> : undefined}
+          disabledFocusable={!request || busy || saving}
+          onClick={() => void save()}
+        >
+          {chosen && target ? target.button : 'Save'}
+        </Button>
+        <span className="sr-only" role="status">
+          {saving ? 'Saving…' : ''}
+        </span>
       </DialogActions>
     </DialogBody>
   );
 }
 
 export function ProfileDialog({ store, opts, onClose }: { store: Store; opts: ProfileOptions; onClose: () => void }) {
+  const [saving, setSaving] = useState(false);
   return (
-    <Dialog open modalType="modal" onOpenChange={(_, d) => closesOn(d) && onClose()}>
+    <Dialog open modalType="modal" onOpenChange={(_, d) => closesOn(d, saving) && onClose()}>
       <DialogSurface className="profile-dialog">
-        <ProfileView store={store} opts={opts} close={onClose} />
+        <ProfileView store={store} opts={opts} saving={saving} setSaving={setSaving} close={onClose} />
       </DialogSurface>
     </Dialog>
   );

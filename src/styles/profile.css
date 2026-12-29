@@ -163,6 +163,16 @@
   flex-wrap: wrap;
   min-width: 0;
 }
+.profile-scope {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.profile-scope small {
+  color: var(--colorNeutralForeground3);
+  font-size: var(--fontSizeBase200);
+  line-height: var(--lineHeightBase200);
+}
 
 .detect-group {
   min-width: 0;

@@ -586,14 +586,6 @@ export interface EditorProps {
   note: (kind: 'error' | 'info', text: string) => void;
 }
 
-export function ProfileName({ p, apply }: SectionProps) {
-  return (
-    <Field label="Profile name">
-      <Input autoFocus value={p.name} onChange={(_, d) => apply(edit.setName(p, d.value), true)} />
-    </Field>
-  );
-}
-
 export function EditorSections(props: EditorProps) {
   const { p, apply, ui, setUi, overlay, setOverlay, note } = props;
   const areaEdited = useRef(false);

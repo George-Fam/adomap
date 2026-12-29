@@ -99,11 +99,17 @@ The profile tells adomap which work item types, states, fields, and links your p
 
 - Choose **Detect process** to read them from the server.
 - Or choose **Load preset**, pick a bundled preset, and choose **Use preset**.
-- Review the levels, types, and states, make any edits, and choose **Save profile**. Saving refreshes project data automatically.
+- Review the levels, types, and states, make any edits, and save. The button names whom you save for. Saving refreshes project data automatically.
 
 After **Detect process**, the dialog shows a one-line summary (closest preset and counts of levels and types). It lists items to inspect under **Needs review** (with **Review** buttons), missing settings under **Not detected: set manually** (with **Set** buttons), and collapsed **Detection details**.
 
-When you run **Detect process** on an existing profile, adomap lists what changed in the process. Select the lines you want and choose **Apply**. Your other settings stay, and nothing is saved until you choose **Save profile**. If nothing changed, a message says so. To see **Detect process** and **Load preset** again when a profile is open, choose **Detect or pick a preset…**. **Load preset** and **Use collection default** still replace the profile. **Use collection default** shows only while the project uses the default profile of the collection.
+Under **Edit profile for**, choose what your changes are for:
+
+- **This project**: only this project changes. If it used the profile of its process, it gets its own copy.
+- **The process**: every project that uses the process profile changes.
+- **All … projects sharing this profile**: shown only when projects share a profile that is not the one of their process.
+
+When you choose **Detect again…**, adomap lists what changed in the process. Select the lines you want and choose **Apply**. Your other settings stay, and nothing is saved until you save the profile. If nothing changed, a message says so. A preset or an imported profile is always for this project only.
 
 Under **Not detected: set manually**, adomap offers quick-pick chips for custom items (names not in any built-in preset): **Custom states:** for **Which states mean blocked**, **Custom types:** for **Which types represent work outside the team**, and **Custom text fields:** for **Blocked reason field** and **External owner field**.
 
@@ -111,9 +117,9 @@ Detection also finds the **Blocked flag (Yes/No)** field (`Microsoft.VSTS.CMMI.B
 
 When a new version of adomap adds an optional profile field (such as **Activated date**), the desktop app fills it in from the server on refresh if the server has it, saves the local profile, and shows a notice once. In the web extension, opening the hub fills missing fields from the server for that visit only and shows a notice once per browser; the filled fields are saved to the shared profile only when someone saves in **Profile**. In both, a field you set is never overwritten, and a field you empty is not filled again.
 
-In the web extension, a project without a profile of its own uses the default profile of the collection. A notice in the main view says so and names the profile. The default can be the right one: close the notice, and it stays closed for this project in this browser unless the default changes. To use a profile made for this project, choose **Detect a profile**, review it, and choose **Save profile**. Nothing is saved before that. Projects with a profile of their own, or one saved for their process, never show the notice. Dashboard widgets add **default profile** to the footer, or to the tooltip of the title where there is no footer.
+In the web extension, a project without a profile of its own uses the default profile of the collection. A notice in the main view says so and names the profile. The default can be the right one: close the notice, and it stays closed for this project in this browser unless the default changes. To use a profile made for this project, choose **Detect a profile**, review it, and save it for the process or for this project. Nothing is saved before that. Projects with a profile of their own, or one saved for their process, never show the notice. Dashboard widgets add **default profile** to the footer, or to the tooltip of the title where there is no footer.
 
-From **Profile**, you can also set a collection default, export or download profile JSON (**Export JSON**, **Download**), or paste JSON to import (**Import pasted JSON**).
+If adomap does not know the process of a project, you can also set a collection default in **Profile**. You can export or download profile JSON (**Export JSON**, **Download**), or paste JSON to import (**Import pasted JSON**).
 
 ## Internal CA certificate
 

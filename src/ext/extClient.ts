@@ -63,7 +63,7 @@ const NAV_SERVICE_TIMEOUT_MS = 5_000;
 export const FILLED_SHOWN_KEY = 'adomap.ext.filledShown';
 const HISTORY_SCOPES = 4;
 const FILLED_NOTICE =
-  'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them for everyone.';
+  'Some fields missing from this profile were found on the server and are used now. Open Profile and save to keep them.';
 
 // Shared for one page load so the server field list is fetched at most once, even after a failure.
 export interface FieldLookup {
