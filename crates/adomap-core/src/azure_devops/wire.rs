@@ -182,6 +182,47 @@ pub struct WorkItemTypeCategory {
     pub work_item_types: Vec<NamedRef>,
 }
 
+/// A type as the process has it (checked on Server 25H2). `states` and `behaviors` come only with
+/// `$expand` and are required, so that a server that ignores it does not pass for an empty process.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessWorkItemType {
+    pub name: String,
+    #[serde(default)]
+    pub is_disabled: bool,
+    pub states: Vec<ProcessWorkItemState>,
+    pub behaviors: Vec<TypeBehavior>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessWorkItemState {
+    pub name: String,
+    pub state_category: String,
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TypeBehavior {
+    pub behavior: BehaviorRef,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct BehaviorRef {
+    pub id: String,
+}
+
+/// A level of a process, or one of the abstract behaviors that levels build on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Behavior {
+    pub name: String,
+    pub reference_name: String,
+    /// Higher is further up the hierarchy.
+    pub rank: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BacklogConfiguration {

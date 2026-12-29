@@ -981,6 +981,9 @@ mod tests {
             "projects?%24top=100&%24skip=0",
             &format!("projects/{id}?includeCapabilities=true"),
             &format!("projects/{id}/teams?%24top=100&%24skip=0"),
+            "work/processes",
+            &format!("work/processes/{id}/workitemtypes?%24expand=states%2Cbehaviors"),
+            &format!("work/processes/{id}/behaviors"),
         ] {
             assert!(ok("GET", &format!("{base}/_apis/{res}")), "{res}");
             assert!(!ok("POST", &format!("{base}/_apis/{res}")), "{res}");

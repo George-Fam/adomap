@@ -89,7 +89,7 @@ pub async fn detect<T: Transport>(
     let mut notes = Notes::default();
 
     // Types first: required, and a wrong project fails here with the server's error.
-    let (mut types, type_fields) = load_types(transport, &mut notes).await?;
+    let (mut types, type_fields, mut uncategorised) = load_types(transport, &mut notes).await?;
     let known: BTreeSet<String> = types.iter().map(|t| t.name.clone()).collect();
 
     let preset = closest_preset(presets, &known).ok_or_else(|| {
@@ -200,6 +200,11 @@ pub async fn detect<T: Transport>(
             notes.info("Levels from the backlog configuration.");
         }
         apply_mapped_states(&mut types, &cfg.work_item_type_mapped_states, &mut notes);
+        for m in &cfg.work_item_type_mapped_states {
+            if let Some(left) = uncategorised.get_mut(&m.work_item_type_name) {
+                left.retain(|s| m.states.get(s).and_then(|c| parse_category(c)).is_none());
+            }
+        }
         // A team puts bugs on a level of its choice, and its answer does not tell when the process
         // does so itself. Read without a team, the levels are those of the process (checked on
         // Server 25H2). Unread when the profile takes its levels from somewhere else.
@@ -292,7 +297,7 @@ pub async fn detect<T: Transport>(
     );
 
     let starting_point = ProcessShape {
-        types: shape::types(&types),
+        types: shape::types(&types, &uncategorised),
         levels: process_levels,
         dependencies: (counted && relation_types.is_some()).then(|| links.dependencies.clone()),
         fields: server_fields.as_ref().map(|_| shape::fields(&fields)),
@@ -380,7 +385,7 @@ const fn field(field: OptionalField) -> NoteTarget {
 
 /// Errors worth falling back from: the server answered but would not or could not serve this
 /// resource. Network, TLS and authentication errors stop detection instead.
-fn recoverable(e: &AppError) -> bool {
+pub(super) fn recoverable(e: &AppError) -> bool {
     matches!(
         e.code,
         ErrorCode::Forbidden
@@ -392,7 +397,7 @@ fn recoverable(e: &AppError) -> bool {
 }
 
 /// Outer `Err`: stop detection. Inner `Err`: fall back.
-async fn soft<T>(
+pub(super) async fn soft<T>(
     f: impl std::future::Future<Output = Result<T, AppError>>,
 ) -> Result<Result<T, AppError>, AppError> {
     match f.await {
@@ -401,7 +406,7 @@ async fn soft<T>(
     }
 }
 
-async fn get_json<R: DeserializeOwned, T: Transport>(
+pub(super) async fn get_json<R: DeserializeOwned, T: Transport>(
     transport: &T,
     scope: &Scope,
     resource: &str,
@@ -411,7 +416,7 @@ async fn get_json<R: DeserializeOwned, T: Transport>(
     decode(&body, resource)
 }
 
-fn parse_category(s: &str) -> Option<StateCategory> {
+pub(super) fn parse_category(s: &str) -> Option<StateCategory> {
     match s.to_ascii_lowercase().replace([' ', '_'], "").as_str() {
         "proposed" => Some(StateCategory::Proposed),
         "inprogress" => Some(StateCategory::InProgress),
@@ -423,16 +428,19 @@ fn parse_category(s: &str) -> Option<StateCategory> {
 }
 
 type TypeFields = BTreeMap<String, BTreeSet<String>>;
+/// By type, the states for which the server gave no known category.
+type Uncategorised = BTreeMap<String, BTreeSet<String>>;
 
 async fn load_types<T: Transport>(
     transport: &T,
     notes: &mut Notes,
-) -> Result<(Vec<TypeDef>, TypeFields), AppError> {
+) -> Result<(Vec<TypeDef>, TypeFields, Uncategorised), AppError> {
     let list: wire::List<wire::WorkItemType> =
         get_json(transport, &Scope::Project, "wit/workitemtypes", &[]).await?;
     let mut types = Vec::new();
     let mut type_fields = TypeFields::new();
     let mut unknown = BTreeSet::new();
+    let mut uncategorised = Uncategorised::new();
     let mut disabled = 0;
     for wt in list.value {
         if wt.is_disabled {
@@ -466,6 +474,8 @@ async fn load_types<T: Transport>(
                 let category = s.category.as_deref().and_then(parse_category);
                 if category.is_none() {
                     unknown.insert(format!("{} / {}", wt.name, s.name));
+                    let states = uncategorised.entry(wt.name.clone()).or_default();
+                    states.insert(s.name.clone());
                 }
                 StateDef {
                     name: s.name,
@@ -504,7 +514,7 @@ async fn load_types<T: Transport>(
             "The server lists no enabled work item types for this project.",
         ));
     }
-    Ok((types, type_fields))
+    Ok((types, type_fields, uncategorised))
 }
 
 /// The preset sharing the most type names with the server; the first one on a tie.
@@ -1998,11 +2008,17 @@ mod tests {
     async fn the_starting_point_leaves_out_what_could_not_be_read() {
         let mut t =
             with_backlog(base()).with(Scope::Project, "wit/fields", Err(ErrorCode::Forbidden));
+        let odd = json!({ "value": [{ "name": "Shut", "category": "Later" }] });
+        t = t.with(Scope::Project, "wit/workitemtypes/Gamma/states", Ok(odd));
         t.deps = None;
         let d = detect(&t, &target(), &presets(), || NOW).await.unwrap();
         assert_eq!(d.profile.levels.len(), 4);
         let start = d.profile.starting_point.unwrap();
         assert_eq!(start.types.len(), 5);
+        // The guessed category stays in the profile, with its note.
+        assert_eq!(d.profile.types[2].states.len(), 1);
+        let unread = start.types.iter().filter(|t| t.states.is_empty());
+        assert_eq!(unread.map(|t| &t.name).collect::<Vec<_>>(), ["Gamma"]);
         // The backlog configuration without a team is not there.
         assert_eq!(
             (start.levels, start.dependencies, start.fields),

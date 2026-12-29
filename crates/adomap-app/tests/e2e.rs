@@ -10,13 +10,17 @@ use adomap_app::domain::settings::{
 };
 use adomap_app::domain::work_item::{Dependency, StateCategory};
 use adomap_app::infra::auth::DefaultAuthFactory;
+use adomap_app::infra::azure_devops::http::HttpTransport;
 use adomap_app::infra::azure_devops::AzureDevOpsSource;
 use adomap_app::infra::file_store::FileStore;
 use adomap_app::infra::secret_store::AskOnce;
 use adomap_app::services::app_service::AppService;
 use adomap_app::services::ports::{AuthFactory, Authenticator, AzureDevOpsClient, SecretStore};
-use adomap_mock::{MockServer, Options, SCENARIO};
-use serde_json::Value;
+use adomap_core::azure_devops::discovery::field_names;
+use adomap_core::azure_devops::process::{read_process, ProcessRead};
+use adomap_core::domain::process::{ProcessShape, ProcessType};
+use adomap_mock::{MockServer, Options, ProcessModel, SCENARIO};
+use serde_json::{json, Value};
 
 const PAT: &str = "synthetic-pat-0001";
 
@@ -1490,4 +1494,116 @@ async fn one_passing_401_does_not_stop_the_automatic_refreshes() {
     app.ask_again();
     app.refresh().await.unwrap();
     assert_eq!(keyring.reads(), 1);
+}
+
+fn process_id() -> String {
+    s(&scenario()["process"]["id"]).into()
+}
+
+/// Without what the two ways may differ in: order inside a level, hidden states, level ids. Fields
+/// and links only the project shows.
+fn comparable(mut shape: ProcessShape) -> ProcessShape {
+    for t in &mut shape.types {
+        t.states.retain(|s| s.hidden != Some(true));
+    }
+    for l in shape.levels.as_mut().unwrap() {
+        l.types.sort();
+        l.id = None;
+    }
+    ProcessShape {
+        dependencies: None,
+        fields: None,
+        ..shape
+    }
+}
+
+#[tokio::test]
+async fn a_process_is_read_without_a_project_and_again_after_a_change() {
+    let changed = std::sync::Arc::default();
+    let mock = mock(Options {
+        changed_process: std::sync::Arc::clone(&changed),
+        ..Options::default()
+    })
+    .await;
+    let settings = settings(&mock);
+    let auth = pat_auth(&settings, PAT);
+    let transport = HttpTransport::new(&settings, auth.as_ref()).unwrap();
+    let read = async || match read_process(&transport, &process_id()).await.unwrap() {
+        ProcessRead::Shape(shape) => shape,
+        ProcessRead::NotAvailable(e) => panic!("{e}"),
+    };
+    let through_project = async || {
+        let detection = detect(&settings, auth.as_ref()).await;
+        comparable(detection.profile.starting_point.unwrap())
+    };
+    let before = read().await;
+    assert_eq!(mock.requests().len(), 3);
+    let hidden = |t: &ProcessType| {
+        let states = t.states.iter().filter(|s| s.hidden == Some(true));
+        states.map(|s| s.name.clone()).collect::<Vec<_>>()
+    };
+    for (read, sc) in before
+        .types
+        .iter()
+        .zip(scenario()["process"]["types"].as_array().unwrap())
+    {
+        let expected = sc["hiddenStates"].as_array().into_iter().flatten();
+        let expected: Vec<_> = expected.map(|x| s(&x["name"]).to_string()).collect();
+        assert_eq!(hidden(read), expected, "{}", read.name);
+    }
+    let before = comparable(before);
+    assert_eq!(before, through_project().await);
+
+    let mut process = scenario()["process"].clone();
+    let removed = process["types"][0]["states"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    process["types"][0]["hiddenStates"] = json!([removed]);
+    process["types"][1]["states"][0]["name"] = json!("Just added");
+    *changed.lock().unwrap() = Some(process);
+    let after = comparable(read().await);
+    assert_ne!(after, before);
+    assert_eq!(after, through_project().await);
+}
+
+#[tokio::test]
+async fn a_process_that_cannot_be_read_leaves_the_api_version_alone() {
+    for (process_model, code) in [
+        (ProcessModel::Xml, ErrorCode::NotFound),
+        (ProcessModel::PreviewOnly, ErrorCode::Unexpected),
+    ] {
+        let mock = mock(Options {
+            process_model,
+            ..Options::default()
+        })
+        .await;
+        let settings = settings(&mock);
+        let auth = pat_auth(&settings, PAT);
+        let transport = HttpTransport::new(&settings, auth.as_ref()).unwrap();
+        match read_process(&transport, &process_id()).await.unwrap() {
+            ProcessRead::NotAvailable(e) => assert_eq!(e.code, code, "{e}"),
+            read => panic!("{read:?}"),
+        }
+        field_names(&transport).await.unwrap();
+        // One try each: no request went through the lower versions.
+        let sent = mock.requests();
+        assert_eq!(sent.len(), 4, "{sent:?}");
+        assert!(sent
+            .iter()
+            .all(|r| r.path_and_query.ends_with("api-version=7.1")));
+    }
+}
+
+#[tokio::test]
+async fn a_process_id_cannot_lead_to_another_address() {
+    let mock = mock(Options::default()).await;
+    let settings = settings(&mock);
+    let auth = pat_auth(&settings, PAT);
+    let transport = HttpTransport::new(&settings, auth.as_ref()).unwrap();
+    for id in ["..", ".", "../projects", "%2e%2e", "a\\b", "word"] {
+        let read = read_process(&transport, id).await.unwrap();
+        assert!(matches!(read, ProcessRead::NotAvailable(_)), "{id}");
+    }
+    assert!(mock.requests().is_empty());
 }
