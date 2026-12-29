@@ -13,6 +13,7 @@ import type { Store } from '../../state/store';
 import '../../styles/profile.css';
 import type { NixieDate } from '../overview/nixie';
 import type { ProfileOptions } from '../profile/profileView';
+import type { SetUpProps } from '../profile/setUpDialog';
 import type { ProjectsOptions } from '../projects/projectsDialog';
 import type { ReportRequest } from '../report/reportDialog';
 import { closesOn, openDialog } from '../settings/dialog';
@@ -21,6 +22,7 @@ import { LoadFailed } from './loadFailed';
 import { createPart, usePart, type Part } from './part';
 
 const profile = createPart(() => import('../profile/profileView').then((m) => m.ProfileDialog));
+const setUp = createPart(() => import('../profile/setUpDialog').then((m) => m.SetUpDialog));
 const projects = createPart(() => import('../projects/projectsDialog').then((m) => m.ProjectsDialog));
 const settings = createPart(() => import('../settings/settingsDialog').then((m) => m.SettingsDialog));
 
@@ -86,6 +88,35 @@ export function openProfile(store: Store, options: ProfileOptions = {}): void {
   openDialog('profile', (close) => (
     <LoadedDialog part={profile} title="Profile" onClose={close}>
       {(ProfileDialog) => <ProfileDialog store={store} opts={opts} onClose={close} />}
+    </LoadedDialog>
+  ));
+}
+
+export const SET_UP = 'set-up';
+
+export function openSetUp(
+  store: Store,
+  opts: Omit<SetUpProps, 'store' | 'onClose'> & { onNotShown: () => void },
+): void {
+  store.clearError();
+  openDialog(SET_UP, (close) => (
+    <LoadedDialog
+      part={setUp}
+      title={`Set up ${opts.question.project}`}
+      onClose={() => {
+        close();
+        opts.onNotShown();
+      }}
+    >
+      {(SetUpDialog) => (
+        <SetUpDialog
+          store={store}
+          question={opts.question}
+          onLater={opts.onLater}
+          onDone={opts.onDone}
+          onClose={close}
+        />
+      )}
     </LoadedDialog>
   ));
 }

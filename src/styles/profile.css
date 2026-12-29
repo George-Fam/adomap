@@ -182,6 +182,10 @@
   font-size: var(--fontSizeBase200);
   line-height: var(--lineHeightBase200);
 }
+/* Under the text of the radio that it belongs to. */
+.profile-copy {
+  margin-left: var(--spacingHorizontalXXL);
+}
 
 .detect-group {
   min-width: 0;
