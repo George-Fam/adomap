@@ -153,18 +153,16 @@ describe('extClient profile storage', () => {
     expect(nameOf(JSON.stringify(data.docs.get(DOC_KEY)!.profile))).toBe('Theirs');
   });
 
-  it('creates the document again when it was deleted after the page read it', async () => {
+  it('saves under a new id when the profile was deleted after the page read it', async () => {
     const { client, data } = setup();
     await client.getState();
     await client.saveProfile(profile('Mine'), 'process');
     data.docs.delete(DOC_KEY);
 
-    const snap = await client.saveProfile({ ...profile('Mine again'), id: 'mine' }, 'process');
-    expect(snap.profile?.name).toBe('Mine again');
-    expect(data.docs.get(DOC_KEY)!.__etag).toBe(1);
-
-    await client.saveProfile({ ...profile('Third'), id: 'mine' }, 'process');
-    expect(data.docs.get(DOC_KEY)!.__etag).toBe(2);
+    const snap = await client.saveProfile(profile('Mine'), 'process');
+    expect(snap.profile).toMatchObject({ id: 'mine-2', name: 'Mine' });
+    expect(data.docs.get(PROJECT_KEY)).toMatchObject({ profile_id: 'mine-2' });
+    expect(data.docs.has(DOC_KEY)).toBe(false);
   });
 
   it('gives a profile pinned before the process was known that process, and makes it its default', async () => {
@@ -331,10 +329,10 @@ describe('extClient save scopes', () => {
       code: 'storage',
       message: expect.stringContaining('Test User changed the profile of this process') as string,
     });
-    expect(names()).toEqual({ first: 'First', second: 'Second' });
+    expect(names()).toEqual({ first: 'First' });
     expect(data.docs.get(SETTINGS_KEY)).toMatchObject({ process_defaults: { t1: 'first' } });
     await b.saveProfile(profile('Second'), 'process');
-    expect(names()).toEqual({ first: 'Second', second: 'Second' });
+    expect(names()).toEqual({ first: 'Second' });
   });
 
   it('refuses the second of two copies for the same project', async () => {
@@ -346,6 +344,53 @@ describe('extClient save scopes', () => {
     await expect(b.saveProfile(profile('Copy B'), 'project')).rejects.toMatchObject({ code: 'storage' });
     expect(names()).toMatchObject({ agile: 'Agile', 'copy-a': 'Copy A' });
     expect(data.docs.get(PROJECT_KEY)).toMatchObject({ profile_id: 'copy-a' });
+  });
+
+  it.each(['answers', 'gives no answer'])(
+    'gives the profile back when another project pins it during the save and the server %s',
+    async (answer) => {
+      const { data, open } = two();
+      const a = open(PROJECT_ID, 'Test User');
+      await a.saveProfile(profile('Own'), 'project');
+      const real = data.service.getExtensionDataManager;
+      let first = true;
+      data.service.getExtensionDataManager = async (id, token) => {
+        const manager = await real(id, token);
+        const updateDocument: typeof manager.updateDocument = async (collection, doc) => {
+          if (!first || collection !== PROFILES_COLLECTION) return manager.updateDocument(collection, doc);
+          first = false;
+          data.docs.set(`${PROJECTS_COLLECTION}/${OTHER}`, { id: OTHER, profile_id: 'own', __etag: 1 });
+          const saved = await manager.updateDocument(collection, doc);
+          if (answer !== 'answers') throw { status: 504, message: 'Synthetic lost answer' };
+          return saved;
+        };
+        return { ...manager, updateDocument };
+      };
+      expect((await a.saveProfile(profile('Changed'), 'project')).profile?.id).toBe('changed');
+      expect(data.docs.get(`${PROFILES_COLLECTION}/own`)).toMatchObject({ profile: { name: 'Own' } });
+      expect(data.docs.get(`${PROFILES_COLLECTION}/changed`)).toMatchObject({
+        previous: { profile: { id: 'changed', name: 'Own' }, saved_by: 'Test User' },
+      });
+    },
+  );
+
+  it('refuses a pin when someone pinned the project meanwhile, also with another change before it', async () => {
+    const { data, open } = two();
+    const a = open(PROJECT_ID, 'Test User');
+    await a.saveProfile(profile('Agile'), 'process');
+    data.docs.set(`${PROFILES_COLLECTION}/theirs`, { id: 'theirs', format: 2, profile: profile('Theirs'), __etag: 1 });
+    const settings = (await a.getState()).settings!;
+    const doc = data.docs.get(PROJECT_KEY)!;
+    data.docs.set(PROJECT_KEY, { ...doc, profile_id: 'theirs', saved_by: 'Other User', __etag: 9 });
+    const projects = settings.projects.map((p) => ({
+      ...p,
+      profile_id: 'agile',
+      team_units: { Alpha: 'count' as const },
+    }));
+    await expect(a.saveSettings({ settings: { ...settings, projects }, token: '' })).rejects.toMatchObject({
+      message: expect.stringContaining('changed the profile of this project') as string,
+    });
+    expect(data.docs.get(PROJECT_KEY)).toMatchObject({ profile_id: 'theirs', team_units: { Alpha: 'count' } });
   });
 
   it('adopts a default for the process only while it is still the collection default', async () => {

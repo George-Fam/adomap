@@ -518,10 +518,12 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       } catch {
         /* storage unavailable: the choice holds for this session */
       }
+      // Before the first write: a conflict in it brings in what others changed.
+      const before = profiles.view().project;
       const { default_profile_id, process_defaults } = form.settings;
       await profiles.saveDefaults({ default_profile_id, process_defaults: { ...process_defaults } }, shownDefaults);
       if (entry) await profiles.saveTeamUnits(entry.team_units ?? {});
-      if (entry && entry.profile_id !== shownPin) await profiles.pin(entry.profile_id);
+      if (entry && entry.profile_id !== shownPin) await profiles.pin(entry.profile_id, before.profile_id);
       await fillProfile();
       // Only once the shared save went through, so a failed save changes nothing of the scope.
       if (picked !== team || JSON.stringify(pickedLanes) !== JSON.stringify(lanes)) {

@@ -802,7 +802,16 @@ where
             profile.process_template_id = known.clone();
         }
         profile.id = plan.target.clone().unwrap_or_else(|| {
-            let taken: Vec<&str> = profiles.iter().map(|p| p.id.as_str()).collect();
+            let mut taken: Vec<&str> = profiles.iter().map(|p| p.id.as_str()).collect();
+            // A pin or a default can name a deleted profile: a new one with that id would move its projects.
+            taken.extend(
+                settings
+                    .projects
+                    .iter()
+                    .filter_map(|p| p.profile_id.as_deref()),
+            );
+            taken.extend(settings.process_defaults.values().map(String::as_str));
+            taken.extend(settings.default_profile_id.as_deref());
             new_profile_id(&profile.name, &taken)
         });
         match old.filter(|old| **old != profile) {
