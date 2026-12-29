@@ -2,10 +2,16 @@ import type { AppSnapshot } from '../../api/generated/AppSnapshot';
 import type { Profile } from '../../api/generated/Profile';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
 import type { ProfileSummary } from '../../api/generated/ProfileSummary';
+import type { ProfileVersion } from '../../api/generated/ProfileVersion';
 import type { SaveScope } from '../../api/generated/SaveScope';
 import { processProfile } from '../../domain/profileRules';
 import { activeProject, projectsUsing } from '../../domain/settings';
 import { plural } from '../shared/format';
+
+export interface EarlierVersion extends ProfileVersion {
+  // The project's own profile from before it went back to the one of its process.
+  formerOwn: boolean;
+}
 
 export interface Target {
   scope: SaveScope;
@@ -22,6 +28,7 @@ export interface Target {
   base: Profile | null;
   // The project left the group: the changes stay visible, but they cannot be saved for it.
   gone?: true;
+  previous: EarlierVersion | null;
 }
 
 // Only what somebody changed, per target: an edit never moves to another target by itself.
@@ -81,6 +88,8 @@ export function profileTargets(snap: AppSnapshot | null): Target[] {
   const template = project.process_template_id;
   const summary = (id: string | null | undefined) => snap.profiles.find((p) => p.id === id) ?? null;
   const stored = (s: ProfileSummary | null) => s?.current?.profile ?? null;
+  const earlier = (v: ProfileVersion | undefined, formerOwn = false) => (v ? { ...v, formerOwn } : null);
+  const former = role === 'own' ? null : summary(project.previous_profile_id);
   const own = role === 'own' ? summary(profile?.id) : null;
   const users = projectsUsing(snap, profile?.id ?? '');
   const others = users.filter((id) => id !== project.id);
@@ -103,6 +112,7 @@ export function profileTargets(snap: AppSnapshot | null): Target[] {
       start: profile,
       // A profile from before shared profiles is in no list.
       base: stored(own) ?? profile,
+      previous: earlier(own?.previous) ?? earlier(former?.current, true),
     },
   ];
 
@@ -118,6 +128,7 @@ export function profileTargets(snap: AppSnapshot | null): Target[] {
       saved,
       start: profile,
       base: stored(saved),
+      previous: earlier(saved?.previous),
     });
   }
 
@@ -148,6 +159,7 @@ export function profileTargets(snap: AppSnapshot | null): Target[] {
     // The person detects one instead.
     start: role === 'process' || (!saved && !template) ? profile : stored(saved),
     base: stored(saved),
+    previous: earlier(saved?.previous),
   });
   return targets;
 }
@@ -166,6 +178,7 @@ export function targetsWithDrafts(targets: Target[], drafts: Drafts): Target[] {
     saved: null,
     start: null,
     base: null,
+    previous: null,
     gone: true,
   };
   return [project, group, ...rest];

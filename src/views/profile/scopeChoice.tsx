@@ -78,6 +78,7 @@ export function UseProcessProfile(props: UseProcessProfileProps) {
   const { project, differences } = props;
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus(), []);
+  const stays = 'Its old profile stays saved. Use Load previous version to restore it.';
   return (
     <DialogBody>
       <DialogTitle ref={title} tabIndex={-1}>{`Use the process profile for ${project}?`}</DialogTitle>
@@ -89,8 +90,8 @@ export function UseProcessProfile(props: UseProcessProfileProps) {
         )}
         <Text>
           {differences.length > 0
-            ? `${project} will lose these differences and follow the process profile. Its old profile stays saved.`
-            : `${project} will follow the process profile. Its old profile stays saved.`}
+            ? `${project} will lose these differences and follow the process profile. ${stays}`
+            : `${project} will follow the process profile. ${stays}`}
           {props.unsaved && ` Your unsaved changes for ${project} will be lost.`}
         </Text>
         {differences.length > 0 && (
