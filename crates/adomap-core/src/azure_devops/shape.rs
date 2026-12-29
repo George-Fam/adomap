@@ -4,14 +4,28 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::domain::process::{ProcessState, ProcessType};
 use crate::domain::profile::{FieldMap, Level, TypeDef};
 
+use super::discovery::parse_category;
 use super::wire;
 
 /// A type with a state of unknown category gets no states, which counts as not read: the
 /// profile's default category is a guess and would later look like a change of the process.
+///
+/// `mapped`: unless the process is known to be inherited, because a type's own category can be
+/// wrong with the XML process model (seen on Server 25H2). A state that the mapping leaves out is
+/// not listed here.
 pub(super) fn types(
     types: &[TypeDef],
     uncategorised: &BTreeMap<String, BTreeSet<String>>,
+    mapped: Option<&[wire::TypeMappedStates]>,
 ) -> Vec<ProcessType> {
+    let is_read = |t: &str, s: &str| match mapped {
+        None => uncategorised.get(t).is_none_or(BTreeSet::is_empty),
+        Some(all) => all
+            .iter()
+            .filter(|m| m.work_item_type_name == t)
+            .filter_map(|m| m.states.get(s))
+            .any(|category| parse_category(category).is_some()),
+    };
     types
         .iter()
         .map(|t| ProcessType {
@@ -19,7 +33,7 @@ pub(super) fn types(
             states: t
                 .states
                 .iter()
-                .filter(|_| uncategorised.get(&t.name).is_none_or(BTreeSet::is_empty))
+                .filter(|s| is_read(&t.name, &s.name))
                 .map(|s| ProcessState {
                     name: s.name.clone(),
                     category: s.category,

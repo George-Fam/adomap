@@ -14,6 +14,7 @@ use crate::domain::profile::{
 use crate::domain::settings::{encode_segment, Target};
 use crate::domain::work_item::StateCategory;
 
+use super::process::guid;
 use super::shape;
 use super::transport::{Scope, Transport};
 use super::wiql::{self, decode, field as wiql_field, quote as wiql_quote};
@@ -162,7 +163,16 @@ pub async fn detect<T: Transport>(
             .and_then(|r| r.attributes.opposite_end_reference_name.clone())
     });
 
-    let backlog = load_backlog(transport, target, &mut notes).await?;
+    let project = soft(get_project(transport, &target.project)).await?;
+    // Only an inherited process gives the right category for every state of a type.
+    let inherited = project.as_ref().is_ok_and(|p| !template_of(p).0.is_empty());
+    if !inherited && !project.as_ref().is_ok_and(has_xml_model) {
+        notes.warn(
+            &[NoteTarget::States],
+            "Azure DevOps did not give the process model of the project; check the categories of the states.",
+        );
+    }
+    let backlog = load_backlog(transport, target, project, &mut notes).await?;
     let sample = match soft(sample_parent_pairs(
         transport,
         &preset.fields,
@@ -187,6 +197,11 @@ pub async fn detect<T: Transport>(
     };
     let pairs = sample.as_deref().unwrap_or(&[]);
 
+    let without_states: Vec<String> = types
+        .iter()
+        .filter(|t| t.states.is_empty())
+        .map(|t| t.name.clone())
+        .collect();
     let mut levels = Vec::new();
     let mut process_levels = None;
     if let Some(cfg) = &backlog {
@@ -199,7 +214,12 @@ pub async fn detect<T: Transport>(
         } else {
             notes.info("Levels from the backlog configuration.");
         }
-        apply_mapped_states(&mut types, &cfg.work_item_type_mapped_states, &mut notes);
+        apply_mapped_states(
+            &mut types,
+            &cfg.work_item_type_mapped_states,
+            inherited,
+            &mut notes,
+        );
         for m in &cfg.work_item_type_mapped_states {
             if let Some(left) = uncategorised.get_mut(&m.work_item_type_name) {
                 left.retain(|s| m.states.get(s).and_then(|c| parse_category(c)).is_none());
@@ -296,8 +316,18 @@ pub async fn detect<T: Transport>(
         &mut notes,
     );
 
+    let mapped = backlog
+        .as_ref()
+        .map_or(&[][..], |b| &b.work_item_type_mapped_states);
+    let mut process_types = shape::types(&types, &uncategorised, (!inherited).then_some(mapped));
+    // The mapping alone is not the list of a type's states.
+    for t in &mut process_types {
+        if without_states.contains(&t.name) {
+            t.states.clear();
+        }
+    }
     let starting_point = ProcessShape {
-        types: shape::types(&types, &uncategorised),
+        types: process_types,
         levels: process_levels,
         dependencies: (counted && relation_types.is_some()).then(|| links.dependencies.clone()),
         fields: server_fields.as_ref().map(|_| shape::fields(&fields)),
@@ -557,20 +587,13 @@ async fn backlog_configuration<T: Transport>(
 async fn load_backlog<T: Transport>(
     transport: &T,
     target: &Target,
+    project: Result<wire::Project, AppError>,
     notes: &mut Notes,
 ) -> Result<Option<wire::BacklogConfiguration>, AppError> {
     let team = if !target.team.is_empty() {
         Some(target.team.clone())
     } else {
-        let resource = format!("projects/{}", encode_segment(&target.project));
-        match soft(get_json::<wire::Project, _>(
-            transport,
-            &Scope::Collection,
-            &resource,
-            &[],
-        ))
-        .await?
-        {
+        match project {
             Ok(p) => p.default_team.map(|t| t.name),
             Err(e) => {
                 notes.warn(&[NoteTarget::Levels], format!(
@@ -677,6 +700,7 @@ fn backlog_levels(
 fn apply_mapped_states(
     types: &mut [TypeDef],
     mapped: &[wire::TypeMappedStates],
+    inherited: bool,
     notes: &mut Notes,
 ) {
     let mut unknown = BTreeSet::new();
@@ -691,6 +715,9 @@ fn apply_mapped_states(
             };
             match t.states.iter_mut().find(|s| &s.name == state) {
                 Some(s) => s.category = category,
+                // With the XML process model the mapping belongs to a category of types and also
+                // names states that this type does not have.
+                None if !inherited => {}
                 None => t.states.push(StateDef {
                     name: state.clone(),
                     category,
@@ -1397,8 +1424,9 @@ pub async fn list_projects<T: Transport>(transport: &T) -> Result<Vec<ProjectInf
     Ok(out)
 }
 
-/// Checked on Server 25H2: `capabilities.processTemplate` gives both (even for an inherited
-/// process as a Reader). No fallback to `projects/{id}/properties`: preview-only (400) there.
+/// Checked on Server 25H2: `capabilities.processTemplate` gives both for an inherited process
+/// (even as a Reader), and only the name with the XML process model. The id of an XML project
+/// takes a request of its own, so only `project_info` asks for it.
 async fn project_process<T: Transport>(
     transport: &T,
     id: &str,
@@ -1406,7 +1434,7 @@ async fn project_process<T: Transport>(
     let Ok(p) = soft(get_project(transport, id)).await? else {
         return Ok((String::new(), String::new()));
     };
-    Ok(process_of(&p))
+    Ok(template_of(&p))
 }
 
 async fn get_project<T: Transport>(
@@ -1423,7 +1451,7 @@ async fn get_project<T: Transport>(
     .await
 }
 
-fn process_of(p: &wire::Project) -> (String, String) {
+fn template_of(p: &wire::Project) -> (String, String) {
     let t = p
         .capabilities
         .as_ref()
@@ -1444,6 +1472,41 @@ fn process_of(p: &wire::Project) -> (String, String) {
     })
 }
 
+/// Seen on Server 25H2: an XML project names its template, but gives no template id.
+fn has_xml_model(p: &wire::Project) -> bool {
+    let (id, name) = template_of(p);
+    id.is_empty() && !name.is_empty()
+}
+
+/// Project property with the id of the template that created the project. It does not change when
+/// the template is renamed or the project is customised.
+const PROCESS_AT_CREATION: &str = "System.ProcessTemplateTypeAtCreation";
+
+/// Empty when the server answers without a usable id. `Err`: sign-in, network and TLS errors,
+/// so that the id is asked for again later.
+async fn process_at_creation<T: Transport>(
+    transport: &T,
+    project_id: &str,
+) -> Result<String, AppError> {
+    let Some(project_id) = guid(project_id) else {
+        return Ok(String::new());
+    };
+    let resource = format!("projects/{project_id}/properties");
+    let query = [("keys", PROCESS_AT_CREATION)];
+    let found = soft(async {
+        let body = transport
+            .get_preview(&Scope::Collection, &resource, &query)
+            .await?;
+        decode::<wire::List<wire::ProjectProperty>>(&body, &resource)
+    })
+    .await?;
+    Ok(found
+        .ok()
+        .and_then(|l| l.value.into_iter().find(|p| p.name == PROCESS_AT_CREATION))
+        .and_then(|p| guid(p.value.as_str()?))
+        .unwrap_or_default())
+}
+
 pub async fn project_info<T: Transport>(
     transport: &T,
     project: &str,
@@ -1462,7 +1525,10 @@ pub async fn project_info<T: Transport>(
             e
         }
     })?;
-    let (process_template_id, process_name) = process_of(&p);
+    let (mut process_template_id, process_name) = template_of(&p);
+    if has_xml_model(&p) {
+        process_template_id = process_at_creation(transport, &p.id).await?;
+    }
     Ok(ProjectInfo {
         id: p.id.trim().to_ascii_lowercase(),
         name: p.name,
@@ -1796,7 +1862,10 @@ mod tests {
         t.with(
             Scope::Collection,
             "projects/Demo",
-            Ok(json!({ "id": "p1", "name": "Demo", "defaultTeam": { "id": "t1", "name": "Demo Team" } })),
+            Ok(json!({
+                "id": "p1", "name": "Demo", "defaultTeam": { "id": "t1", "name": "Demo Team" },
+                "capabilities": { "processTemplate": { "templateName": "Ex", "templateTypeId": "x1" } },
+            })),
         )
         .with(
             Scope::Team("Demo Team".into()),

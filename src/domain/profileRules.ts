@@ -96,7 +96,10 @@ export function adoptProfiles<P extends RuleProfile>(
     adopted.push({ ...profile, process_template_id: template });
   }
   const processDefaults = { ...d.process_defaults };
+  // Unpinned projects of this process use the collection default and would lose it.
+  const otherDefault = (id: string) => d.default_profile_id !== null && d.default_profile_id !== id;
   for (const p of adopted) {
+    if (otherDefault(p.id) && exists(d.default_profile_id as string)) continue;
     if (!named(processDefaults[p.process_template_id])) processDefaults[p.process_template_id] = p.id;
   }
   return { processDefaults, adopted };

@@ -432,9 +432,16 @@ async fn serves_the_process_as_the_server_does() {
     };
     let m = MockServer::start(SCENARIO, xml).await;
     let list = get_json(&m.base_url, "/DefaultCollection/_apis/work/processes").await;
-    assert_eq!(list["value"][0]["customizationType"], "system");
+    assert_eq!(list["value"][0]["customizationType"], "custom");
     let refused = http(&m.base_url, "GET", &format!("{route}/behaviors"), &[], None).await;
     assert_eq!(refused.0, 404);
     let template = &get_json(&m.base_url, project).await["capabilities"]["processTemplate"];
     assert!(template["templateTypeId"].is_null() && template["templateName"].is_string());
+
+    let properties = "/DefaultCollection/_apis/projects/Atlas/properties?keys=System.ProcessTemplateTypeAtCreation&api-version=7.1";
+    let refused = http(&m.base_url, "GET", properties, &[], None).await;
+    assert_eq!(refused.0, 400);
+    let found = get_json(&m.base_url, &format!("{properties}-preview.1")).await;
+    let id = found["value"][0]["value"].as_str().unwrap();
+    assert!(id.len() == 32 && !id.contains('-'));
 }

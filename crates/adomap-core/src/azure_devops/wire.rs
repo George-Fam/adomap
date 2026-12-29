@@ -392,6 +392,14 @@ pub struct Field {
     pub field_type: Option<String>,
 }
 
+/// `value` is a string or a number.
+#[derive(Debug, Deserialize)]
+pub struct ProjectProperty {
+    pub name: String,
+    #[serde(default)]
+    pub value: serde_json::Value,
+}
+
 /// Reused for both single-project and list endpoints; list entries omit `default_team` and `capabilities`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]

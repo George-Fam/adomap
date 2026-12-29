@@ -221,6 +221,15 @@ impl<B: Backend> Transport for FetchTransport<B> {
         request::get(self, scope, resource, query).await
     }
 
+    async fn get_preview(
+        &self,
+        scope: &Scope,
+        resource: &str,
+        query: &[(&str, &str)],
+    ) -> Result<Vec<u8>, AppError> {
+        request::get_preview(self, scope, resource, query).await
+    }
+
     async fn post(
         &self,
         endpoint: PostEndpoint,

@@ -52,6 +52,8 @@ pub fn fill_defaults(
 
 /// Adopts a profile's process template once known; only migrated 0.3 projects without a pin
 /// adopt the collection default, because other projects may use a different process.
+/// An adopted profile does not become the process default while another profile is the collection
+/// default: the unpinned projects of that process use that one and would lose it.
 pub fn adopt_profiles(
     settings: &mut Settings,
     profiles: &[Profile],
@@ -87,7 +89,11 @@ pub fn adopt_profiles(
         profile.process_template_id = template.clone();
         adopted.push(profile);
     }
-    for profile in &adopted {
+    let other_default = |id: &str| {
+        let default = settings.default_profile_id.as_deref();
+        default.is_some_and(|d| d != id && exists(d))
+    };
+    for profile in adopted.iter().filter(|p| !other_default(&p.id)) {
         let template = &profile.process_template_id;
         if !settings
             .process_defaults

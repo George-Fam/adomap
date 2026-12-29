@@ -13,6 +13,7 @@ use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::secret::Secret;
 use crate::domain::settings::{validate_segment, validate_server_url, Connection, Target};
 
+use super::extension_data::data_api_version;
 use super::throttle::{self, Reply};
 use super::transport::{MaybeSend, MaybeSync, PostEndpoint, Scope};
 
@@ -322,6 +323,19 @@ pub async fn get<S: SendAuthenticated>(
     execute(host, "GET", url, None).await
 }
 
+/// Uses the preview `api-version` of the version in use. It neither settles nor changes the
+/// version of the other routes.
+pub async fn get_preview<S: SendAuthenticated>(
+    host: &S,
+    scope: &Scope,
+    resource: &str,
+    query: &[(&str, &str)],
+) -> Result<Vec<u8>, AppError> {
+    let root = host.roots().scope(scope)?;
+    let url = api_url(&root, resource, query)?;
+    execute_as(host, "GET", url, None, true).await
+}
+
 pub async fn post<S: SendAuthenticated>(
     host: &S,
     endpoint: PostEndpoint,
@@ -341,8 +355,18 @@ pub async fn execute<S: SendAuthenticated>(
     url: Url,
     body: Option<&[u8]>,
 ) -> Result<Vec<u8>, AppError> {
+    execute_as(host, method, url, body, false).await
+}
+
+async fn execute_as<S: SendAuthenticated>(
+    host: &S,
+    method: &str,
+    url: Url,
+    body: Option<&[u8]>,
+    preview: bool,
+) -> Result<Vec<u8>, AppError> {
     let mut sent = Vec::new();
-    execute_probing(host, method, url, body, &mut sent)
+    execute_probing(host, method, url, body, preview, &mut sent)
         .await
         .map_err(|e| scrub_sent(e, &sent))
 }
@@ -352,12 +376,16 @@ async fn execute_probing<S: SendAuthenticated>(
     method: &str,
     url: Url,
     body: Option<&[u8]>,
+    preview: bool,
     sent: &mut Vec<Secret>,
 ) -> Result<Vec<u8>, AppError> {
     let versions = host.api_version();
     let decided = versions.decided();
-    let probing = decided.is_none();
+    let probing = decided.is_none() && !preview;
     let mut version = decided.unwrap_or_else(|| versions.configured.clone());
+    if preview {
+        version = data_api_version(&version);
+    }
     loop {
         let full = with_api_version(&url, &version);
         let allowed = match AllowedRequest::new(method, full.clone(), host.roots()) {
@@ -1442,6 +1470,24 @@ mod tests {
 
     fn get_projects(h: &ThrottleHost) -> Result<Vec<u8>, AppError> {
         block_on(get(h, &Scope::Collection, "projects", &[]))
+    }
+
+    #[test]
+    fn a_preview_request_neither_settles_nor_searches_the_version() {
+        let refused = br#"{"typeKey":"VssVersionOutOfRangeException"}"#.to_vec();
+        let h = host(vec![Reply::new(400, refused), reply(200, &[])]);
+        let preview = || {
+            block_on(get_preview(
+                &h,
+                &Scope::Collection,
+                "projects/x/properties",
+                &[],
+            ))
+        };
+        assert_eq!(preview().unwrap_err().code, ErrorCode::Unexpected);
+        assert_eq!(h.sends(), 1);
+        preview().unwrap();
+        assert!(h.version.decided().is_none());
     }
 
     #[test]

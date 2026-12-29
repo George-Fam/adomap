@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import bothWays from '../../crates/adomap-core/testdata/process-both-ways.json';
 import shared from '../../crates/adomap-core/testdata/process-diff.json';
+import xml from '../../crates/adomap-core/testdata/xml-project.json';
 import type { ProcessShape } from '../api/generated/ProcessShape';
 import type { ProcessType } from '../api/generated/ProcessType';
 import type { Profile } from '../api/generated/Profile';
@@ -59,6 +60,19 @@ describe('process differences', () => {
     expect(asked(compareProcess(now, profile))).toEqual([]);
     const levels = profile.starting_point?.levels ?? [];
     expect(compareProcess(now, { ...profile, levels })).toEqual({ differences: [], leftOut: null });
+  });
+
+  it('finds what an administrator changed in one project with the XML process model', () => {
+    const { before, after } = xml.shapes as unknown as Record<'before' | 'after', ProcessShape>;
+    const removed = { name: 'Removed', category: 'removed' };
+    // The profile has the states without a known category too.
+    const types = before.types.map((t) => ({ ...t, states: [...t.states, removed] }));
+    const profile = { ...base.profile, types, levels: before.levels, starting_point: before } as unknown as Profile;
+    expect(asked(compareProcess(before, profile))).toEqual([]);
+    expect(asked(compareProcess(after, profile))).toEqual([
+      '["type","errand","new"]',
+      '["state","user story","checking","new"]',
+    ]);
   });
 
   it('offers later what a review could not offer', () => {

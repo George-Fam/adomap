@@ -198,6 +198,19 @@
       "expected": { "process_defaults": { "t1": "a" }, "adopted": [{ "id": "a", "process_template_id": "t1" }] }
     },
     {
+      "name": "a pinned profile takes its project's process, but not the place of another collection default",
+      "rule": "adopt",
+      "defaults": { "default_profile_id": "coll", "process_defaults": {} },
+      "projects": [{ "id": "p1", "profile_id": "a", "process_template_id": "t1" }],
+      "profiles": [
+        { "id": "a", "process_template_id": "" },
+        { "id": "coll", "process_template_id": "" }
+      ],
+      "migrated": [],
+      "saved": ["a", "coll"],
+      "expected": { "process_defaults": {}, "adopted": [{ "id": "a", "process_template_id": "t1" }] }
+    },
+    {
       "name": "a pinned profile that names a process, or is not saved, adopts nothing",
       "rule": "adopt",
       "defaults": { "default_profile_id": null, "process_defaults": {} },
