@@ -52,6 +52,9 @@
           { "name": "Blocked", "category": "InProgress", "color": "CC293D" },
           { "name": "Completed", "category": "Completed", "color": "339933" },
           { "name": "Removed", "category": "Removed", "color": "FFFFFF" }
+        ],
+        "hiddenStates": [
+          { "name": "Closed", "category": "Completed", "color": "339933" }
         ]
       },
       {
@@ -67,6 +70,9 @@
           { "name": "Resolved", "category": "Resolved", "color": "FF9D00" },
           { "name": "Completed", "category": "Completed", "color": "339933" },
           { "name": "Removed", "category": "Removed", "color": "FFFFFF" }
+        ],
+        "hiddenStates": [
+          { "name": "Closed", "category": "Completed", "color": "339933" }
         ]
       },
       {

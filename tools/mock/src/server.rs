@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::util::base64_decode;
-use crate::{MockServer, Options, Recorded};
+use crate::{MockServer, Options, ProcessModel, Recorded};
 
 #[derive(Debug, Deserialize)]
 struct Scenario {
@@ -75,7 +75,12 @@ struct TypeDef {
     #[serde(rename = "referenceName")]
     reference_name: String,
     color: String,
+    #[serde(default)]
+    custom: bool,
     states: Vec<StateDef>,
+    /// Inherited, and hidden by the process: projects do not list them, the process lists them twice.
+    #[serde(default, rename = "hiddenStates")]
+    hidden_states: Vec<StateDef>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -100,6 +105,12 @@ struct Backlog {
     category: String,
     #[serde(default)]
     default: Option<String>,
+}
+
+impl Backlogs {
+    fn all(&self) -> impl Iterator<Item = &Backlog> {
+        self.portfolio.iter().chain([&self.requirement, &self.task])
+    }
 }
 
 impl Backlog {
@@ -727,13 +738,7 @@ async fn serve(sh: &Shared, req: Request<Body>) -> Response<Body> {
             Some(v) if v < max => {}
             Some(v) if v == max && requested.contains("-preview") => {}
             Some(v) if v == max => {
-                return error(
-                    StatusCode::BAD_REQUEST,
-                    "VssInvalidPreviewVersionException",
-                    &format!(
-                        "The requested version \"{requested}\" of the resource is under preview. The -preview flag must be supplied in the api-version for such requests. For example: \"{requested}-preview\""
-                    ),
-                );
+                return preview_refused(requested);
             }
             _ => {
                 return error(
@@ -767,6 +772,16 @@ async fn serve(sh: &Shared, req: Request<Body>) -> Response<Body> {
     route(sh, &method, &segs, &query, &body, &host)
 }
 
+fn preview_refused(version: &str) -> Response<Body> {
+    error(
+        StatusCode::BAD_REQUEST,
+        "VssInvalidPreviewVersionException",
+        &format!(
+            "The requested version \"{version}\" of the resource is under preview. The -preview flag must be supplied in the api-version for such requests. For example: \"{version}-preview\""
+        ),
+    )
+}
+
 fn not_found() -> Response<Body> {
     error(StatusCode::NOT_FOUND, "NotFound", "Resource not found.")
 }
@@ -780,6 +795,10 @@ fn route(
     host: &str,
 ) -> Response<Body> {
     let sc = &sh.sc;
+    let changed = sh.options.changed_process.lock().unwrap().clone();
+    let changed: Option<Process> =
+        changed.map(|p| serde_json::from_value(p).expect("invalid changed process"));
+    let process = changed.as_ref().unwrap_or(&sc.process);
     let Some(apis) = segs.iter().position(|s| s == "_apis") else {
         return not_found();
     };
@@ -830,15 +849,17 @@ fn route(
                 }
                 return not_found();
             };
-            project_resource(p, rest, query)
+            project_resource(p, rest, query, sh.options.process_model)
+        }
+        (["work", "processes", rest @ ..], false) if prefix.len() == 1 => {
+            process_resource(sh, process, rest, query)
         }
         (["wit", "workitemtypes"], false) => list(
-            sc.process
+            process
                 .types
                 .iter()
                 .map(|t| {
-                    let fields: Vec<Value> = sc
-                        .process
+                    let fields: Vec<Value> = process
                         .fields
                         .iter()
                         .filter(|f| f.on(&t.name))
@@ -852,8 +873,7 @@ fn route(
                 .collect(),
         ),
         (["wit", "workitemtypes", name, "states"], false) => {
-            match sc
-                .process
+            match process
                 .types
                 .iter()
                 .find(|t| t.name.eq_ignore_ascii_case(name))
@@ -863,21 +883,25 @@ fn route(
             }
         }
         (["wit", "workitemtypecategories"], false) => {
-            let b = &sc.process.backlogs;
-            let all = b.portfolio.iter().chain([&b.requirement, &b.task]);
-            list(
-                all.map(|l| {
-                    json!({
-                        "name": l.name, "referenceName": l.category,
-                        "defaultWorkItemType": { "name": l.default_type() },
-                        "workItemTypes": names(&l.types),
-                    })
+            let levels = process.backlogs.all().filter(|l| !l.types.is_empty());
+            let levels = levels.map(|l| {
+                json!({
+                    "name": l.name, "referenceName": l.category,
+                    "defaultWorkItemType": { "name": l.default_type() },
+                    "workItemTypes": names(&l.types),
                 })
-                .collect(),
-            )
+            });
+            let bugs = process.types.iter().filter(|t| t.name == BUG).map(|t| {
+                json!({
+                    "name": "Bug Category", "referenceName": "Microsoft.BugCategory",
+                    "defaultWorkItemType": { "name": t.name },
+                    "workItemTypes": [{ "name": t.name }],
+                })
+            });
+            list(levels.chain(bugs).collect())
         }
         (["work", "backlogconfiguration"], false) if prefix.len() >= 2 => {
-            respond(StatusCode::OK, backlog_config(sc))
+            respond(StatusCode::OK, backlog_config(process, prefix.len() == 3))
         }
         // UNVERIFIED: the routes without a team segment answering for the default team, and
         // the response shapes (from Microsoft's REST reference; `timeFrame` and `url` left out).
@@ -1179,6 +1203,7 @@ fn project_resource(
     p: &MockProject,
     rest: &[&str],
     query: &BTreeMap<String, String>,
+    model: ProcessModel,
 ) -> Response<Body> {
     let list = |v: Vec<Value>| respond(StatusCode::OK, json!({ "count": v.len(), "value": v }));
     match rest {
@@ -1198,6 +1223,10 @@ fn project_resource(
                         "templateName": p.process_name, "templateTypeId": p.process_id,
                     },
                 });
+                if model == ProcessModel::Xml {
+                    body["capabilities"]["processTemplate"] =
+                        json!({ "templateName": p.process_name });
+                }
             }
             respond(StatusCode::OK, body)
         }
@@ -1211,6 +1240,135 @@ fn project_resource(
     }
 }
 
+/// The type that each team places itself: in the bug category, on no level of the process.
+const BUG: &str = "Bug";
+/// The system process Agile, the same id on every server.
+const PARENT_PROCESS: &str = "adcc42ab-9882-485e-a3ed-7678f01f66bc";
+/// The parent that a system process names.
+const NO_PROCESS: &str = "00000000-0000-0000-0000-000000000000";
+const ORDERED: &str = "System.OrderedBehavior";
+const PORTFOLIO: &str = "System.PortfolioBacklogBehavior";
+const REQUIREMENT: &str = "System.RequirementBacklogBehavior";
+
+/// The process's own id of a level. A project names the levels of the parent process by their
+/// category; an added level has the same id in both.
+fn behavior_id(l: &Backlog) -> &str {
+    match l.category.as_str() {
+        "Microsoft.EpicCategory" => "Microsoft.VSTS.Agile.EpicBacklogBehavior",
+        "Microsoft.FeatureCategory" => "Microsoft.VSTS.Agile.FeatureBacklogBehavior",
+        "Microsoft.RequirementCategory" => REQUIREMENT,
+        "Microsoft.TaskCategory" => "System.TaskBacklogBehavior",
+        added => added,
+    }
+}
+
+/// As measured on 25H2. Only the scenario's process has details; the others are listed by name.
+fn process_resource(
+    sh: &Shared,
+    process: &Process,
+    rest: &[&str],
+    query: &BTreeMap<String, String>,
+) -> Response<Body> {
+    let model = sh.options.process_model;
+    let version = query.get("api-version").map_or("", String::as_str);
+    if model == ProcessModel::PreviewOnly && !version.contains("-preview") {
+        return preview_refused(version);
+    }
+    let list = |v: Vec<Value>| respond(StatusCode::OK, json!({ "count": v.len(), "value": v }));
+    let expands = |what: &str| {
+        let asked = query.get("$expand").map_or("", String::as_str);
+        asked.split(',').any(|e| e.eq_ignore_ascii_case(what))
+    };
+    match rest {
+        [] => {
+            let own = (&process.name, &sh.sc.process.id);
+            let others = sh.sc.other_processes.iter().map(|p| (&p.name, &p.id));
+            let one = |(name, id): (&String, &String)| {
+                let (kind, parent) = match model {
+                    ProcessModel::Xml => ("system", NO_PROCESS),
+                    _ => ("inherited", PARENT_PROCESS),
+                };
+                json!({
+                    "typeId": id, "name": name, "isEnabled": true, "isDefault": false,
+                    "customizationType": kind, "parentProcessTypeId": parent,
+                })
+            };
+            list([own].into_iter().chain(others).map(one).collect())
+        }
+        [id, ..] if model == ProcessModel::Xml || !id.eq_ignore_ascii_case(&sh.sc.process.id) => {
+            not_found()
+        }
+        [_, "workitemtypes"] => {
+            let one = |t: &TypeDef| {
+                let mut out = json!({
+                    "name": t.name, "referenceName": t.reference_name, "color": t.color,
+                    "customization": if t.custom { "custom" } else { "inherited" },
+                    "isDisabled": false,
+                });
+                if expands("states") {
+                    out["states"] = process_states(t);
+                }
+                if expands("behaviors") {
+                    let levels = process.backlogs.all();
+                    out["behaviors"] = levels
+                        .filter(|l| t.name != BUG && l.types.contains(&t.name))
+                        .map(|l| {
+                            json!({
+                                "behavior": { "id": behavior_id(l) },
+                                "isDefault": l.default_type() == t.name,
+                            })
+                        })
+                        .collect();
+                }
+                out
+            };
+            list(process.types.iter().map(one).collect())
+        }
+        [_, "behaviors"] => {
+            let row = |name: &str, id: &str, rank: i64, parent: Option<&str>| {
+                let mut out = json!({
+                    "name": name, "referenceName": id, "rank": rank,
+                    "inherits": parent.map(|p| json!({ "behaviorRefName": p })),
+                });
+                if expands("combinedFields") {
+                    let mut fields = vec![STACK_RANK];
+                    if id == REQUIREMENT {
+                        fields.push(STORY_POINTS);
+                    }
+                    let fields = fields.iter().map(|f| json!({ "referenceName": f }));
+                    out["fields"] = fields.collect();
+                }
+                out
+            };
+            let portfolio = process.backlogs.portfolio.len();
+            let levels = process.backlogs.all().enumerate().map(|(n, l)| {
+                let parent = if n < portfolio { PORTFOLIO } else { ORDERED };
+                // The scenario's ranks start at 0, the server's at 10: 0 marks the abstract ones.
+                row(&l.name, behavior_id(l), (l.rank + 1) * 10, Some(parent))
+            });
+            let bases = [
+                row("Ordered", ORDERED, 0, None),
+                row("Portfolio", PORTFOLIO, 0, Some(ORDERED)),
+            ];
+            list(levels.chain(bases).collect())
+        }
+        _ => not_found(),
+    }
+}
+
+/// A hidden state is listed twice: as the parent process has it, and once more with `hidden`.
+fn process_states(t: &TypeDef) -> Value {
+    let row =
+        |s: &StateDef| json!({ "name": s.name, "color": s.color, "stateCategory": s.category });
+    let hidden = t.hidden_states.iter().map(|s| {
+        let mut out = row(s);
+        out["hidden"] = json!(true);
+        out
+    });
+    let inherited = t.states.iter().chain(&t.hidden_states).map(row);
+    inherited.chain(hidden).collect()
+}
+
 fn names(types: &[String]) -> Vec<Value> {
     types.iter().map(|t| json!({ "name": t })).collect()
 }
@@ -1222,18 +1380,21 @@ fn states_json(t: &TypeDef) -> Vec<Value> {
         .collect()
 }
 
-fn backlog_config(sc: &Scenario) -> Value {
+/// As on 25H2: only the answer for a team has bugs on the level that the team chose.
+fn backlog_config(process: &Process, team: bool) -> Value {
     let level = |l: &Backlog| {
+        let types = l.types.iter().filter(|t| team || *t != BUG);
         json!({
             "id": l.category, "name": l.name, "rank": l.rank,
-            "workItemTypes": names(&l.types),
+            "workItemTypes": types.map(|t| json!({ "name": t })).collect::<Vec<_>>(),
             "defaultWorkItemType": { "name": l.default_type() },
             "isHidden": false,
         })
     };
-    let b = &sc.process.backlogs;
-    let mapped: Vec<Value> = sc
-        .process
+    let b = &process.backlogs;
+    // As on 25H2: only the process itself lists a level without types.
+    let portfolio = b.portfolio.iter().filter(|l| !l.types.is_empty());
+    let mapped: Vec<Value> = process
         .types
         .iter()
         .map(|t| {
@@ -1247,10 +1408,11 @@ fn backlog_config(sc: &Scenario) -> Value {
         .collect();
     // UNVERIFIED: the "Effort" and "Order" role keys. Order is Stack Rank, as in Agile.
     json!({
-        "portfolioBacklogs": b.portfolio.iter().map(level).collect::<Vec<_>>(),
+        "portfolioBacklogs": portfolio.map(level).collect::<Vec<_>>(),
         "requirementBacklog": level(&b.requirement),
         "taskBacklog": level(&b.task),
         "workItemTypeMappedStates": mapped,
+        "bugsBehavior": "asTasks",
         "backlogFields": { "typeFields": {
             "Effort": STORY_POINTS,
             "Order": STACK_RANK,

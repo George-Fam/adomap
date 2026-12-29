@@ -1,11 +1,11 @@
-use adomap_mock::{link_loop, MockServer, Options, SCENARIO};
+use adomap_mock::{link_loop, MockServer, Options, ProcessModel, SCENARIO};
 use std::io::Write;
 
 fn usage() -> ! {
     eprintln!(
         "usage: adomap-mock [--tls] [--pat TOKEN] [--bearer TOKEN] [--cors-origin ORIGIN] \
          [--print-requests] [--fixed-dates] [--throttle-first N] [--port N] [--scenario FILE] \
-         [--allow-link-loops]"
+         [--allow-link-loops] [--xml-process]"
     );
     std::process::exit(2);
 }
@@ -48,6 +48,7 @@ async fn main() {
             "--print-requests" => options.print_requests = true,
             "--fixed-dates" => options.fixed_dates = true,
             "--allow-link-loops" => options.allow_link_loops = true,
+            "--xml-process" => options.process_model = ProcessModel::Xml,
             "--throttle-first" => {
                 options.throttle_first = args
                     .next()
