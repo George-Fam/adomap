@@ -331,6 +331,7 @@ pub async fn detect<T: Transport>(
         types: process_types,
         levels: process_levels,
         dependencies: (counted && relation_types.is_some()).then(|| links.dependencies.clone()),
+        link_types: relation_types.as_deref().and_then(server_dependency_pairs),
         fields: server_fields.as_ref().map(|_| shape::fields(&fields)),
     };
 
@@ -2070,6 +2071,10 @@ mod tests {
                     { "name": "Leaves", "types": ["Leaf"] }
                 ],
                 "dependencies": [{ "forward": "Ex.Dep.Ahead", "reverse": "Ex.Dep.Back" }],
+                "link_types": [
+                    { "forward": "Ex.Dep.Ahead", "reverse": "Ex.Dep.Back" },
+                    { "forward": "Ex.Check.By", "reverse": "Ex.Check.Of" }
+                ],
                 "fields": { "points": "Ex.Effort", "changed_date": "Ex.Changed", "closed_date": "Ex.Closed", "backlog_rank": "Ex.Rank" }
             })
         );

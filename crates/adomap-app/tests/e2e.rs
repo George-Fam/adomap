@@ -1109,6 +1109,50 @@ async fn a_refresh_asks_once_for_the_process_of_a_known_project() {
     }
 }
 
+#[tokio::test]
+async fn a_fetch_finds_states_and_links_that_the_profile_does_not_know() {
+    let mock = mock(Options::default()).await;
+    let settings = settings(&mock);
+    let auth = pat_auth(&settings, PAT);
+    let mut profile = detect(&settings, auth.as_ref()).await.profile;
+    let start = mock.requests().len();
+    let read = async |p: &Profile| {
+        let overlay = ProjectOverlay::default();
+        let source = AzureDevOpsSource;
+        let read = source.fetch_all(&settings, p, &overlay, auth.as_ref());
+        read.await.unwrap()
+    };
+    let all = read(&profile).await;
+    let sent = mock.requests().len() - start;
+    assert_eq!(all.unknown, Some(Default::default()));
+
+    let story = all.items.iter().find(|i| i.state == "Active").unwrap();
+    let name = story.item_type.clone();
+    let of_type = profile.types.iter_mut().find(|t| t.name == name).unwrap();
+    of_type.states.retain(|s| s.name != "Active");
+    let link = profile.links.dependencies.remove(0);
+    let some = read(&profile).await;
+    // The request for links to hidden items needs a link type.
+    assert_eq!(mock.requests().len() - start - sent, sent - 1);
+    let unknown = some.unknown.unwrap();
+    let count = |ty: &str| {
+        let used =
+            |i: &&adomap_app::domain::work_item::WorkItem| i.item_type == ty && i.state == "Active";
+        all.items.iter().filter(used).count() as u32
+    };
+    let [state] = &unknown.states[..] else {
+        panic!("{:?}", unknown.states)
+    };
+    assert_eq!((&state.item_type, &*state.state), (&name, "Active"));
+    // In the starting point: somebody took them out of the profile.
+    assert_eq!((state.items, state.reviewed), (count(&name), true));
+    let [found] = &unknown.links[..] else {
+        panic!("{:?}", unknown.links)
+    };
+    assert_eq!((&found.link, found.reviewed), (&link, true));
+    assert!(found.items > 1);
+}
+
 fn history_item<'a>(
     snap: &'a HistorySnapshot,
     ids: &BTreeMap<String, u32>,
@@ -1549,6 +1593,7 @@ fn comparable(mut shape: ProcessShape) -> ProcessShape {
     }
     ProcessShape {
         dependencies: None,
+        link_types: None,
         fields: None,
         ..shape
     }
