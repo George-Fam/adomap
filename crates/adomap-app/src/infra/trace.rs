@@ -39,7 +39,7 @@ const CHALLENGE_HEADERS: [(&str, &str); 2] = [
     ("proxy-authenticate", "proxy_authenticate"),
 ];
 const SCHEMES: [&str; 6] = ["Negotiate", "NTLM", "Basic", "Bearer", "Digest", "Kerberos"];
-const VOCABULARY: [&str; 32] = [
+const VOCABULARY: [&str; 33] = [
     "_apis",
     "wit",
     "work",
@@ -72,6 +72,7 @@ const VOCABULARY: [&str; 32] = [
     "documents",
     "properties",
     "processes",
+    "behaviors",
 ];
 // Segments after these are user names or IDs, never vocabulary words.
 const NAME_AFTER: [&str; 5] = [

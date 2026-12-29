@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import bothWays from '../../crates/adomap-core/testdata/process-both-ways.json';
 import shared from '../../crates/adomap-core/testdata/process-diff.json';
 import type { ProcessShape } from '../api/generated/ProcessShape';
 import type { ProcessType } from '../api/generated/ProcessType';
@@ -49,6 +50,15 @@ describe('process differences', () => {
     expect(asked(compareProcess(now, review(review(profile))))).toEqual([]);
     // An old profile stays old while its line is open.
     if (found.leftOut) expect(reviewedStart(now, profile, new Set(asked(found)))).toBeUndefined();
+  });
+
+  it.each(bothWays.cases)('asks nothing when a process is read directly after a detection: $name', (c) => {
+    const now = c.read as ProcessShape;
+    const profile = c.detected as unknown as Profile;
+    // A level that the team hides is not in its profile.
+    expect(asked(compareProcess(now, profile))).toEqual([]);
+    const levels = profile.starting_point?.levels ?? [];
+    expect(compareProcess(now, { ...profile, levels })).toEqual({ differences: [], leftOut: null });
   });
 
   it('offers later what a review could not offer', () => {

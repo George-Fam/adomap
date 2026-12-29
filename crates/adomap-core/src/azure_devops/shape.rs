@@ -6,7 +6,12 @@ use crate::domain::profile::{FieldMap, Level, TypeDef};
 
 use super::wire;
 
-pub(super) fn types(types: &[TypeDef]) -> Vec<ProcessType> {
+/// A type with a state of unknown category gets no states, which counts as not read: the
+/// profile's default category is a guess and would later look like a change of the process.
+pub(super) fn types(
+    types: &[TypeDef],
+    uncategorised: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<ProcessType> {
     types
         .iter()
         .map(|t| ProcessType {
@@ -14,6 +19,7 @@ pub(super) fn types(types: &[TypeDef]) -> Vec<ProcessType> {
             states: t
                 .states
                 .iter()
+                .filter(|_| uncategorised.get(&t.name).is_none_or(BTreeSet::is_empty))
                 .map(|s| ProcessState {
                     name: s.name.clone(),
                     category: s.category,

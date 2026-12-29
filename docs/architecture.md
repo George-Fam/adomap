@@ -10,7 +10,7 @@ The Rust backend is a Cargo workspace with inward dependencies: `commands -> ser
 
 | Crate | Role |
 |---|---|
-| `crates/adomap-core/` | OS-free Rust shared by desktop, CLI, and web extension (native and `wasm32-unknown-unknown`). Holds `domain/`, bundled `presets/`, and `azure_devops/` (`Transport` trait, `request.rs`, `wire.rs`, `fetch.rs`, `history.rs`, `discovery.rs`). |
+| `crates/adomap-core/` | OS-free Rust shared by desktop, CLI, and web extension (native and `wasm32-unknown-unknown`). Holds `domain/`, bundled `presets/`, and `azure_devops/` (`Transport` trait, `request.rs`, `wire.rs`, `fetch.rs`, `history.rs`, `discovery.rs`, `process.rs`). |
 | `crates/adomap-app/` | Native use cases (`services/`) and adapters (`infra/`: `reqwest` HTTP transport, PAT/Entra/Negotiate auth, OS keyring, file store). Never depends on `tauri`. |
 | `crates/adomap-cli/` | Headless console program over `adomap-app`, without Tauri, GTK, or WebKitGTK. Bundled next to the desktop app. |
 | `crates/adomap-wasm/` | WebAssembly bridge (`wasm-bindgen --target web`) running `adomap-core` over browser `fetch`. |

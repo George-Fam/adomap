@@ -4,6 +4,7 @@ mod feed;
 pub mod fetch;
 pub mod history;
 mod linked;
+pub mod process;
 pub mod request;
 mod shape;
 mod shared_read;
