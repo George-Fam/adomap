@@ -51,12 +51,14 @@ export interface Client {
   checkSettings?(form: SettingsForm): Promise<null>;
   learnProject?(): Promise<AppSnapshot>;
   detectProfile(): Promise<Detection>;
-  // The host decides which profile the scope means; the draft's own id is ignored.
+  // The host decides which profile the scope means; the draft's own id is ignored. `processId`: the process that the page
+  // knows; the host refuses the save if the project moved to another one.
   saveProfile(
     profile: Profile,
     scope: SaveScope,
     overlay?: ProjectOverlay | null,
     projectId?: string | null,
+    processId?: string | null,
   ): Promise<AppSnapshot>;
   // Only a saved profile that no project uses and that is not a default can be deleted; the host enforces this.
   deleteProfile(id: string): Promise<AppSnapshot>;

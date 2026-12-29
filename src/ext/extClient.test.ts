@@ -295,7 +295,7 @@ describe('extClient save scopes', () => {
           .filter(([k]) => k.startsWith(`${PROFILES_COLLECTION}/`))
           .map(([, d]) => [d.id, (d.profile as Profile).name]),
       );
-    return { data, open, names };
+    return { sdk, data, open, names };
   }
 
   it('gives one project a copy and leaves the profile, the defaults and the other project as they are', async () => {
@@ -335,6 +335,45 @@ describe('extClient save scopes', () => {
     expect(data.docs.get(SETTINGS_KEY)).toMatchObject({ process_defaults: { t1: 'first' } });
     await b.saveProfile(profile('Second'), 'process');
     expect(names()).toEqual({ first: 'Second' });
+  });
+
+  it('refuses a save for the process before a move that another page found', async () => {
+    const { sdk, data, open, names } = two();
+    let process = 't1';
+    const page = createStore(
+      createExtClient({
+        sdk,
+        bridge: fakeBridge().bridge,
+        host: { ...HOST, projectName: 'Atlas' },
+        themeStorage: null,
+        projectProcess: async () => process,
+      }),
+    );
+    await page.load();
+    await page.saveProfile(profile('Agile'), 'process');
+    process = 't2';
+    await open(PROJECT_ID, 'Other User', 't2').getState();
+    const before = structuredClone([...data.docs]);
+    expect(await page.saveProfile(profile('Old draft'), 'process')).toBe(false);
+    expect(page.get().error?.moved).toBe('Atlas moved to another process in Azure DevOps.');
+    expect([...data.docs]).toEqual(before);
+    expect(page.get().snapshot?.settings?.projects[0]?.process_template_id).toBe('t2');
+    expect(await page.saveProfile(profile('Scrum'), 'process')).toBe(true);
+    expect(names()).toEqual({ agile: 'Agile', scrum: 'Scrum' });
+    expect(data.docs.get(SETTINGS_KEY)).toMatchObject({ process_defaults: { t1: 'agile', t2: 'scrum' } });
+
+    // Its own profile names the new process after a review only.
+    const own = open(PROJECT_ID, 'Test User', 't3');
+    const saved = (await own.saveProfile({ ...profile('Mine'), process_template_id: 't3' }, 'project')).profile!;
+    const later = open(PROJECT_ID, 'Test User', 't4');
+    await later.saveProfile({ ...saved, name: 'Edited' }, 'project');
+    expect(data.docs.get(DOC_KEY)).toMatchObject({ profile: { name: 'Edited', process_template_id: 't3' } });
+    await later.saveProfile({ ...saved, process_template_id: 't4' }, 'project');
+    expect(data.docs.get(DOC_KEY)).toMatchObject({ profile: { process_template_id: 't4' } });
+    // While the process of the project is not known, the profile keeps its own.
+    data.docs.set(PROJECT_KEY, { ...data.docs.get(PROJECT_KEY)!, process_template_id: '' });
+    await open(PROJECT_ID, 'Test User', '').saveProfile({ ...saved, process_template_id: '' }, 'project');
+    expect(data.docs.get(DOC_KEY)).toMatchObject({ profile: { process_template_id: 't4' } });
   });
 
   it('refuses the second of two copies for the same project', async () => {
