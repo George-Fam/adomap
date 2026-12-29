@@ -24,6 +24,7 @@ import type { AppSnapshot } from '../../api/generated/AppSnapshot';
 import type { Profile } from '../../api/generated/Profile';
 import type { Theme } from '../../api/generated/Theme';
 import { redetectFields, redetectText } from '../../domain/profileUpgrade';
+import { shownProfile } from '../../domain/projectView';
 import { activeProject, defaultProfileUse, readsOtherData, type DefaultProfileUse } from '../../domain/settings';
 import type { ViewMode } from '../../domain/workspace';
 import {
@@ -262,10 +263,11 @@ export function Shell() {
   }, [theme]);
   const data = snap?.data;
   const profile = snap?.profile;
+  const overlay = activeProject(snap?.settings)?.overlay;
   const fetchedAt = snap?.fetched_at ?? null;
   const input = useMemo(
-    () => (drawable && data && profile ? { snapshot: data, profile, fetchedAt } : null),
-    [drawable, data, profile, fetchedAt],
+    () => (drawable && data && profile ? { snapshot: data, profile: shownProfile(profile, overlay), fetchedAt } : null),
+    [drawable, data, profile, overlay, fetchedAt],
   );
   // Once drawn, the workspace stays mounted (hidden while there is nothing to draw).
   const [shown, setShown] = useState({ input, round: 0, gone: input === null });

@@ -72,7 +72,7 @@ One JSON object on stdout (shortened here):
 
 - `project.team_units`: an object of team names mapped to `"points"` or `"count"`. Only teams with a manually chosen unit appear.
 - `format`: output schema version (currently `3`). Changes only on breaking changes.
-- `snapshot.items` (format 3): also includes link-only items so that `snapshot.dependencies` can be judged. Scripts must leave them out of counts: exclude any item whose type is in `profile.hidden_types`, or is in no level of `profile.levels` and not in `profile.dependency_types`.
+- `snapshot.items` (format 3): also includes link-only items so that `snapshot.dependencies` can be judged. Scripts must leave them out of counts: exclude any item whose type is in `profile.hidden_types` or `overlay.hidden_types`, or is in no level of `profile.levels` and not in `profile.dependency_types`.
 - `profile`, `overlay`, `profile_source`, and `snapshot` match the generated TypeScript types in `src/api/generated/`.
 - `overlay` is already applied to `snapshot`.
 - `fetched_at`: Unix seconds of the fetch. `refreshed`: whether this run fetched fresh data.

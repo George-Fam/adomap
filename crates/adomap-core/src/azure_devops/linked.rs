@@ -7,30 +7,18 @@ use crate::domain::work_item::{Dependency, StateCategory, WorkItem};
 
 use super::discovery::WIQL_LINK_TYPE;
 use super::fetch::{
-    check_query_len, fetch_batches, is_query_limit, parent_of, str_field, target_id,
+    check_query_len, fetch_batches, is_query_limit, parent_of, str_field, target_id, visible_types,
 };
 use super::transport::Transport;
 use super::wiql::{self, field as wiql_field, quote as wiql_quote};
 use super::wire::WorkItem as WireItem;
 
-/// Types hidden in the profile or on no level (tasks, mostly). They are loaded only to
-/// judge links; the page tells them apart by type using the profile (`src/domain/linkItems.ts`).
-/// Any type in the project overlay's hidden types is always left out: for a type hidden only
-/// in the overlay, the page cannot see the overlay and would draw it as cards; for types also
-/// hidden in the profile or on no level, listing them in the overlay turns off reading their
-/// links for that project.
-fn link_only_types<'a>(profile: &'a Profile, overlay: &ProjectOverlay) -> Vec<&'a str> {
-    let has = |list: &[String], t: &str| list.iter().any(|x| x == t);
-    let shown = |t: &str| {
-        !has(&profile.hidden_types, t)
-            && (profile.level_of(t).is_some() || has(&profile.dependency_types, t))
-    };
-    profile
-        .types
-        .iter()
-        .map(|t| t.name.as_str())
-        .filter(|t| !shown(t) && !has(&overlay.hidden_types, t))
-        .collect()
+/// Types hidden in the profile or for the project, or on no level (tasks, mostly). They are loaded
+/// only to judge links; the page tells them apart by type (`src/domain/linkItems.ts`).
+pub(super) fn link_only_types<'a>(profile: &'a Profile, overlay: &ProjectOverlay) -> Vec<&'a str> {
+    let shown = visible_types(profile, overlay);
+    let all = profile.types.iter().map(|t| t.name.as_str());
+    all.filter(|t| !shown.contains(t)).collect()
 }
 
 fn is_closed(c: StateCategory) -> bool {

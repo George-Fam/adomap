@@ -2,4 +2,9 @@
 import type { DetectionNote } from "./DetectionNote";
 import type { Profile } from "./Profile";
 
-export type Detection = { profile: Profile, notes: Array<DetectionNote>, closest_preset: string | null, custom_text_fields: Array<string>, server_fields: Array<string>, };
+export type Detection = { profile: Profile, notes: Array<DetectionNote>, closest_preset: string | null, custom_text_fields: Array<string>, server_fields: Array<string>, 
+/**
+ * Types of the levels that the project's team hides, for `ProjectOverlay::hidden_types`. The
+ * profile has these levels, because it can be for all projects of the process.
+ */
+team_hidden_types?: Array<string>, };

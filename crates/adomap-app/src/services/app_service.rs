@@ -1478,6 +1478,7 @@ mod tests {
                 closest_preset: None,
                 custom_text_fields: vec![],
                 server_fields: vec![],
+                team_hidden_types: vec![],
             })
         }
         async fn field_names(

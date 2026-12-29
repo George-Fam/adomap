@@ -9,6 +9,7 @@ import type { ProfileSource } from '../../src/api/generated/ProfileSource';
 import type { ProjectOverlay } from '../../src/api/generated/ProjectOverlay';
 import type { Snapshot } from '../../src/api/generated/Snapshot';
 import type { TeamUnits } from '../../src/domain/pace/teamUnit';
+import { shownProfile } from '../../src/domain/projectView';
 import { primaryOnly } from '../../src/domain/teams';
 
 export const SNAPSHOT_FORMATS: readonly number[] = [1, 2, 3];
@@ -145,7 +146,8 @@ export function checkDoc(doc: unknown): SnapshotDoc {
   ) {
     throw new ToolError(`adomap-cli returned format ${String(d.format)} without a profile or snapshot.`);
   }
-  const full = d as SnapshotDoc;
+  const read = d as SnapshotDoc;
+  const full = { ...read, profile: shownProfile(read.profile, read.overlay) };
   return { ...full, snapshot: primaryOnly(full.snapshot, full.profile, (full.project?.team ?? '').trim() === '') };
 }
 

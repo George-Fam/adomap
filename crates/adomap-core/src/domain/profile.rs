@@ -173,6 +173,11 @@ pub struct Detection {
     pub custom_text_fields: Vec<String>,
     #[serde(default)]
     pub server_fields: Vec<String>,
+    /// Types of the levels that the project's team hides, for `ProjectOverlay::hidden_types`. The
+    /// profile has these levels, because it can be for all projects of the process.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub team_hidden_types: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

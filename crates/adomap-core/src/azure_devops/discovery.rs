@@ -203,9 +203,10 @@ pub async fn detect<T: Transport>(
         .map(|t| t.name.clone())
         .collect();
     let mut levels = Vec::new();
+    let mut team_hidden_types = Vec::new();
     let mut process_levels = None;
     if let Some(cfg) = &backlog {
-        levels = backlog_levels(cfg, &known, &mut notes);
+        (levels, team_hidden_types) = backlog_levels(cfg, &known, &mut notes);
         if levels.is_empty() {
             notes.warn(
                 &[NoteTarget::Levels],
@@ -362,6 +363,7 @@ pub async fn detect<T: Transport>(
         closest_preset: closest,
         custom_text_fields: custom_text,
         server_fields: server_fields.map(Vec::from_iter).unwrap_or_default(),
+        team_hidden_types,
     })
 }
 
@@ -649,22 +651,20 @@ async fn load_backlog<T: Transport>(
     }
 }
 
-/// Portfolio backlogs by rank (highest first), then requirements, then tasks. Hidden backlogs
-/// and unknown or disabled types are left out; a type is kept in its first level only.
+/// Portfolio backlogs by rank (highest first), then requirements, then tasks, and the types of
+/// those that the team hides. Unknown or disabled types are left out; a type is kept in its first
+/// level only. Nothing when the team shows no level.
 fn backlog_levels(
     cfg: &wire::BacklogConfiguration,
     known: &BTreeSet<String>,
     notes: &mut Notes,
-) -> Vec<Level> {
+) -> (Vec<Level>, Vec<String>) {
     let mut used = BTreeSet::new();
     let mut hidden = Vec::new();
+    let mut hidden_types = Vec::new();
     let mut unknown = BTreeSet::new();
     let mut levels = Vec::new();
     for b in shape::backlogs(cfg) {
-        if b.is_hidden {
-            hidden.push(b.name.clone());
-            continue;
-        }
         let mut types = Vec::new();
         for t in &b.work_item_types {
             if !known.contains(&t.name) {
@@ -673,16 +673,27 @@ fn backlog_levels(
                 types.push(t.name.clone());
             }
         }
-        if !types.is_empty() {
-            levels.push(Level {
-                name: b.name.clone(),
-                types,
-                id: b.id.clone(),
-            });
+        if types.is_empty() {
+            continue;
         }
+        if b.is_hidden {
+            hidden.push(b.name.clone());
+            hidden_types.extend(types.iter().cloned());
+        }
+        levels.push(Level {
+            name: b.name.clone(),
+            types,
+            id: b.id.clone(),
+        });
+    }
+    if levels.len() == hidden.len() {
+        return (Vec::new(), Vec::new());
     }
     if !hidden.is_empty() {
-        notes.info(format!("Hidden backlogs left out: {}.", hidden.join(", ")));
+        notes.info(format!(
+            "Levels that the team hides: {}. They are in the profile, for other projects of the process.",
+            hidden.join(", ")
+        ));
     }
     if !unknown.is_empty() {
         notes.warn(
@@ -693,7 +704,7 @@ fn backlog_levels(
             ),
         );
     }
-    levels
+    (levels, hidden_types)
 }
 
 /// The backlog configuration's state categories win over the type list's.
@@ -1979,11 +1990,7 @@ mod tests {
             NoteSeverity::Info,
             "Levels from the backlog configuration"
         ));
-        assert!(has_note(
-            &d,
-            NoteSeverity::Info,
-            "Hidden backlogs left out: Hidden"
-        ));
+        assert!(d.team_hidden_types.is_empty());
         assert!(has_note(
             &d,
             NoteSeverity::Info,
@@ -2039,7 +2046,7 @@ mod tests {
             .with(Scope::Team("Demo Team".into()), route, Ok(backlog.clone()))
             .with(Scope::Project, route, Ok(process));
         let d = detect(&t, &target(), &presets(), || NOW).await.unwrap();
-        // The profile still follows the team: Delta on its level, no hidden level.
+        // The profile takes only the level of Delta from the team.
         assert_eq!(level_types(&d)[2], ["Gamma", "Delta"]);
         assert_eq!(d.profile.levels.len(), 4);
         assert_eq!(d.profile.levels[1].id.as_deref(), Some("Ex.Betas"));
@@ -2071,6 +2078,33 @@ mod tests {
         let d = detect(&t, &target(), &presets(), || NOW).await.unwrap();
         let levels = d.profile.starting_point.unwrap().levels.unwrap();
         assert_eq!(levels[3].types, ["Gamma", "Delta"]);
+    }
+
+    #[tokio::test]
+    async fn a_level_that_the_team_hides_stays_in_the_profile() {
+        let route = "work/backlogconfiguration";
+        let mut backlog = backlog_json();
+        backlog["portfolioBacklogs"][2]["isHidden"] = json!(true);
+        backlog["taskBacklog"]["isHidden"] = json!(true);
+        let hides = with_backlog(base()).with(Scope::Team("Demo Team".into()), route, Ok(backlog));
+        let read = |t: FakeTransport| async move {
+            detect(&t, &target(), &presets(), || NOW).await.unwrap()
+        };
+        let all = read(with_backlog(base())).await;
+        let some = read(hides).await;
+        assert_eq!(some.profile, all.profile);
+        assert_eq!(some.team_hidden_types, ["Alpha", "Leaf"]);
+        let note = "Levels that the team hides: Alphas, Leaves.";
+        assert!(has_note(&some, NoteSeverity::Info, note));
+
+        // A team that shows nothing says nothing about the levels.
+        let mut nothing = backlog_json();
+        nothing["portfolioBacklogs"] = json!([]);
+        nothing["requirementBacklog"]["isHidden"] = json!(true);
+        nothing["taskBacklog"]["isHidden"] = json!(true);
+        let t = with_backlog(base()).with(Scope::Team("Demo Team".into()), route, Ok(nothing));
+        let none = read(t).await;
+        assert!(none.team_hidden_types.is_empty() && !none.profile.levels.is_empty());
     }
 
     #[tokio::test]
