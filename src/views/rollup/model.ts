@@ -3,7 +3,7 @@ import type { WorkItem } from '../../api/generated/WorkItem';
 import { columnIndex, mapColumns, type MapColumn } from '../../domain/mapModel';
 import { AVERAGE_METHOD_LABEL, day, lastDay, MIN_SPRINTS } from '../../domain/pace/forecast';
 import { formatNumber, formatTotal, isShortened, pointsAmount } from '../../domain/pace/stats';
-import { notItself, shareOf, type Share } from '../../domain/pace/progress';
+import { notItself, shareOf, type IsHeld, type Share } from '../../domain/pace/progress';
 import { futureSprints } from '../../domain/pace/monteCarlo';
 import type { ForecastTeams } from '../../domain/pace/teamPace';
 import {
@@ -72,6 +72,7 @@ export function summarize(
   ranks: readonly number[],
   self: WorkItem | null,
   counted: readonly WorkItem[],
+  isHeld?: IsHeld,
 ): Summary {
   const { points, donePoints } = tally(counted);
   let blocked = 0;
@@ -106,7 +107,7 @@ export function summarize(
   return {
     // Items of every level are done or not, but only one level has the points that count.
     tally: { ...tally(work), points, donePoints },
-    share: shareOf(work, notItself(self, counted)),
+    share: shareOf(work, notItself(self, counted), isHeld),
     blocked,
     deps,
     late,
@@ -158,9 +159,11 @@ export function rowAfterKey(
 }
 
 export const doneText = (t: Tally): string => `${t.done}/${t.count}`;
-export function shareText({ unit, total, done, inProgress }: Share): string {
-  const text = `${formatNumber(done)} of ${unitWords(unit).spoken(total)} done`;
-  return inProgress > 0 ? `${text}, ${formatNumber(inProgress)} in progress` : text;
+export function shareText({ unit, total, done, inProgress, blocked }: Share): string {
+  const text = [`${formatNumber(done)} of ${unitWords(unit).spoken(total)} done`];
+  if (inProgress > 0) text.push(`${formatNumber(inProgress)} in progress`);
+  if (blocked > 0) text.push(`${formatNumber(blocked)} blocked or waiting`);
+  return text.join(', ');
 }
 export const pointsText = (t: Tally): string =>
   t.points > 0 ? `${formatTotal(t.donePoints)}/${formatTotal(t.points)}` : '';

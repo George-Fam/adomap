@@ -79,7 +79,8 @@
   }
   :root:root .sprint-seg-blocked,
   :root:root [data-bucket='blocked'] > .sprint-sum-sq,
-  :root:root .sprint-item[data-bucket='blocked']::before {
+  :root:root .sprint-item[data-bucket='blocked']::before,
+  :root:root .ru-fill-blocked {
     background: repeating-linear-gradient(90deg, CanvasText 0 2px, Canvas 2px 4px);
   }
   :root:root .sprint-seg-late,

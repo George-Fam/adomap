@@ -28,7 +28,8 @@ import { flushSync } from 'react-dom';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { formatNumber } from '../../domain/pace/stats';
 import { lateCheck } from '../../domain/due';
-import { childrenIndex, isDone } from '../../domain/workspace';
+import { waitingNow } from '../../domain/linkItems';
+import { childrenIndex, isDone, isHeldBack } from '../../domain/workspace';
 import '../../styles/rollup.css';
 import { countedLevelText } from '../../domain/pace/points';
 import { cardWorkFinder, countedGroups, countedOf, itemShare } from '../../domain/pace/progress';
@@ -124,18 +125,19 @@ const Unplanned = ({ className }: { className?: string }) => (
 );
 
 function Progress({ s }: { s: Summary }) {
-  const { total, done, inProgress } = s.share;
+  const { total, done, inProgress, blocked } = s.share;
   if (total === 0) return <div />;
   const pct = (n: number): string => `${(n / total) * 100}%`;
   return (
     <div
       className="ru-prog"
-      style={{ '--done': pct(done), '--wip': pct(inProgress) } as CSSProperties}
+      style={{ '--done': pct(done), '--wip': pct(inProgress), '--blocked-part': pct(blocked) } as CSSProperties}
       role="img"
       aria-label={shareText(s.share)}
     >
       <span className="ru-fill-done" />
       <span className="ru-fill-wip" />
+      <span className="ru-fill-blocked" />
     </div>
   );
 }
@@ -316,8 +318,9 @@ function HowCounted({ ctx, estimates }: { ctx: ViewContext; estimates: { title: 
               matching cards. Removed items are excluded.
             </li>
             <li>
-              <b>Progress</b>: Done, then in progress, by points of the one counted level below the row. Uses items
-              instead when none of them has points. The item's own points do not count.
+              <b>Progress</b>: Green is done, blue is in progress, red is blocked or waiting on an open dependency. Each
+              item is in one part: done, then blocked or waiting (even if unstarted), then in progress. Uses points from
+              the counted level below the row, or items when none has points. The row's own points do not count.
             </li>
             <li>
               <b>Points</b>:{' '}
@@ -432,6 +435,8 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
     const columnOf = columnLookup(model.columns);
     const ranks = columnRanks(model.columns);
     const cardWork = cardWorkFinder(model, ctx.byId.values());
+    const waiting = waitingNow(ctx.openItemLinks, profile);
+    const isHeld = (it: WorkItem): boolean => isHeldBack(it, waiting, profile);
     const infos = new Map<number, CardInfo>();
     const infoOf = (card: WorkItem): CardInfo => {
       let i = infos.get(card.id);
@@ -447,7 +452,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       subtree: WorkItem[],
       self: WorkItem | null,
       counted = countedOf(profile, ctx.units, subtree),
-    ): Summary => summarize(work, subtree, profile, isLate, columnOf, ranks, self, counted);
+    ): Summary => summarize(work, subtree, profile, isLate, columnOf, ranks, self, counted, isHeld);
     // With one team chosen, parents of other teams keep their row but count in no total.
     const ownSummary: typeof summaryOf = (work, subtree, self, counted) =>
       summaryOf(work.filter(ctx.isOwn), subtree.filter(ctx.isOwn), self, counted?.filter(ctx.isOwn));
@@ -486,7 +491,7 @@ export function RollupView({ ctx, actions, visible, selected }: ContentViewProps
       cardSummary: (card: WorkItem): Summary =>
         cached(cards, card, () => {
           const { work, subtree, desc } = infoOf(card);
-          return { ...ownSummary(work, subtree, card), share: itemShare(card, desc, ctx) };
+          return { ...ownSummary(work, subtree, card), share: itemShare(card, desc, { ...ctx, isHeld }) };
         }),
       leafSummary: (it: WorkItem): Summary =>
         cached(leaves, it, () => summaryOf([it], [it], it, countedOf(profile, ctx.units, [it]).filter(ctx.isOwn))),

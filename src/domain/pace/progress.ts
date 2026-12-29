@@ -11,29 +11,43 @@ export interface Share {
   total: number;
   done: number;
   inProgress: number;
+  blocked: number;
 }
+
+export type IsHeld = (it: WorkItem) => boolean;
 
 export interface ShareScope {
   profile: Profile;
   units?: PaceUnits;
   isOwn: (it: WorkItem) => boolean;
+  // Without it no open item counts as blocked.
+  isHeld?: IsHeld;
 }
 
 export const sharePart = (s: Share): number => (s.total > 0 ? s.done / s.total : 0);
 
 // The one measure of progress: the points of the counted items, and all items of `work` only without such points.
-export function shareOf(work: readonly WorkItem[], counted: readonly WorkItem[]): Share {
-  const p = tally(counted);
-  if (p.points > 0) return { unit: 'points', total: p.points, done: p.donePoints, inProgress: p.inProgressPoints };
-  const { count, done, inProgress } = tally(work);
-  return { unit: 'count', total: count, done, inProgress };
+export function shareOf(work: readonly WorkItem[], counted: readonly WorkItem[], isHeld?: IsHeld): Share {
+  const p = tally(counted, isHeld);
+  if (p.points > 0) {
+    const { points, donePoints, inProgressPoints, blockedPoints } = p;
+    return { unit: 'points', total: points, done: donePoints, inProgress: inProgressPoints, blocked: blockedPoints };
+  }
+  const { count, done, inProgress, blocked } = tally(work, isHeld);
+  return { unit: 'count', total: count, done, inProgress, blocked };
 }
 
 // An item's own points say nothing about how far the work below it is, so only the points below count. Without live
 // work of its own team below, the item itself is the work.
-export function itemShare(item: WorkItem, below: readonly WorkItem[], { profile, units, isOwn }: ShareScope): Share {
+export function itemShare(
+  item: WorkItem,
+  below: readonly WorkItem[],
+  { profile, units, isOwn, isHeld }: ShareScope,
+): Share {
   const work = below.filter((it) => isOwn(it) && it.state_category !== 'removed');
-  return work.length > 0 ? shareOf(work, countedOf(profile, units, work)) : shareOf([item].filter(isOwn), []);
+  return work.length > 0
+    ? shareOf(work, countedOf(profile, units, work), isHeld)
+    : shareOf([item].filter(isOwn), [], isHeld);
 }
 
 export interface CardWork {

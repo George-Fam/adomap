@@ -178,13 +178,25 @@ export interface Tally {
   count: number;
   done: number;
   inProgress: number;
+  blocked: number;
   points: number;
   donePoints: number;
   inProgressPoints: number;
+  blockedPoints: number;
 }
 
-export function tally(items: readonly WorkItem[]): Tally {
-  const t: Tally = { count: 0, done: 0, inProgress: 0, points: 0, donePoints: 0, inProgressPoints: 0 };
+// Each item is in one part at most: done before held back before in progress, as in `classify`.
+export function tally(items: readonly WorkItem[], isHeld: (it: WorkItem) => boolean = () => false): Tally {
+  const t: Tally = {
+    count: 0,
+    done: 0,
+    inProgress: 0,
+    blocked: 0,
+    points: 0,
+    donePoints: 0,
+    inProgressPoints: 0,
+    blockedPoints: 0,
+  };
   for (const it of items) {
     if (it.state_category === 'removed') continue;
     const pts = it.points ?? 0;
@@ -193,6 +205,9 @@ export function tally(items: readonly WorkItem[]): Tally {
     if (it.state_category === 'completed') {
       t.done += 1;
       t.donePoints += pts;
+    } else if (isHeld(it)) {
+      t.blocked += 1;
+      t.blockedPoints += pts;
     } else if (isInProgress(it)) {
       t.inProgress += 1;
       t.inProgressPoints += pts;

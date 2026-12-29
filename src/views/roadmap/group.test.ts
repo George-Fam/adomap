@@ -7,7 +7,7 @@ describe('groupProgress', () => {
   const open = workItem(1, { state_category: 'in_progress' });
   const finished = workItem(2, { state_category: 'completed' });
   const removed = workItem(3, { state_category: 'removed' });
-  const half: Share = { unit: 'count', total: 8, done: 4, inProgress: 0 };
+  const half: Share = { unit: 'count', total: 8, done: 4, inProgress: 0, blocked: 0 };
 
   it('says in the count that done cards are hidden', () => {
     const p = groupProgress([open, finished, removed], [open], half);

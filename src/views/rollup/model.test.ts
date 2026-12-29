@@ -165,9 +165,11 @@ describe('numberWidth', () => {
       count: 69,
       done: 40,
       inProgress: 0,
+      blocked: 0,
       points,
       donePoints,
       inProgressPoints: 0,
+      blockedPoints: 0,
     });
     const long = tally(633.5, 536.5);
     expect(`${doneText(long)} ${pointsText(long)}`).toBe('40/69 536.5/633.5');
@@ -180,9 +182,11 @@ describe('numberWidth', () => {
       count: 214,
       done: 16,
       inProgress: 0,
+      blocked: 0,
       points,
       donePoints,
       inProgressPoints: 0,
+      blockedPoints: 0,
     });
     const large = tally(100354.8, 96.8);
     expect(pointsText(large)).toBe('96.8/100.4K');
