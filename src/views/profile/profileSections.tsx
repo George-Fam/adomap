@@ -353,8 +353,7 @@ function LinksSection({ p, apply }: SectionProps) {
 }
 
 const categoryOpts = edit.STATE_CATEGORIES.map((c): [string, string] => {
-  // The page calls work not begun "Not started" everywhere; the stored name stays the server's.
-  const label = c === 'proposed' ? 'not started' : c.replace('_', ' ');
+  const label = edit.categoryWords(c);
   return [c, label.charAt(0).toUpperCase() + label.slice(1)];
 });
 
@@ -474,7 +473,7 @@ function StatesSection({
   );
 }
 
-const optionalFields: Array<[edit.OptionalField, string, string]> = [
+export const optionalFields: Array<[edit.OptionalField, string, string]> = [
   ['priority', 'Priority', 'Microsoft.VSTS.Common.Priority'],
   ['points', 'Points', 'Microsoft.VSTS.Scheduling.StoryPoints'],
   ['blocked_reason', 'Blocked reason', 'Custom.BlockingReason'],

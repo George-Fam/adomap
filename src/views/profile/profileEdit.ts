@@ -109,6 +109,9 @@ export const STATE_CATEGORIES: readonly StateCategory[] = [
   'removed',
 ];
 
+// The page calls work not begun "not started" everywhere; the stored name stays the server's.
+export const categoryWords = (c: string): string => (c === 'proposed' ? 'not started' : c.replace('_', ' '));
+
 export function setParentLink(p: Profile, parent: string): Profile {
   return edited({ ...p, links: { ...p.links, parent } });
 }

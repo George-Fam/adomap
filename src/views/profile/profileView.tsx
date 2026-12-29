@@ -17,6 +17,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 're
 import { flushSync } from 'react-dom';
 import { exactText } from '../../domain/dates';
 import type { AppError } from '../../api/generated/AppError';
+import type { Detection } from '../../api/generated/Detection';
 import type { DetectionNote } from '../../api/generated/DetectionNote';
 import type { Profile } from '../../api/generated/Profile';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
@@ -36,8 +37,9 @@ import { Illustration } from '../shared/illustration';
 import { closesOn } from '../settings/dialog';
 import '../../styles/profile.css';
 import { customNames, type CustomNames, type Target } from './detectionNotes';
+import { applyReview, reviewDetected, type Review } from './detectAgain';
+import { DetectReview, NO_CHANGES } from './detectReview';
 import * as edit from './profileEdit';
-import { mergeDetected, mergeLine } from './profileMerge';
 import { nameList, ProfilesList } from './profileList';
 import { Guide, jumpToTarget, NotesPanel } from './profileNotesPanel';
 import { EditorSections, ProfileName, sectionItem } from './profileSections';
@@ -75,7 +77,7 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
   const [closestPreset, setClosestPreset] = useState<string | null>(null);
   const [customText, setCustomText] = useState<string[]>([]);
   const [custom, setCustom] = useState<CustomNames>({ states: [], types: [] });
-  const [merged, setMerged] = useState<{ line: string | null; notes: string[] } | null>(null);
+  const [review, setReview] = useState<{ of: Detection; found: Review } | null>(null);
   const [left, setLeft] = useState<Profile | null>(null);
   const [presets, setPresets] = useState<Profile[] | null>(null);
   const [message, setMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
@@ -123,7 +125,6 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
   const resetNotes = (): void => {
     setOpenNotes(new Set());
     setNotes([]);
-    setMerged(null);
     setLeft(null);
   };
 
@@ -173,32 +174,51 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
   }
 
   function detect(): Promise<void> {
-    // Do not merge into a profile from another process; replace it instead.
+    // Do not compare with a profile from another process; replace it instead.
     const base = profileNotice(store.get().snapshot)?.kind === 'unknown_process' ? null : (draft ?? left);
     return store.detectProfile().then((d) => detected(d, base));
   }
 
-  async function detected(d: Awaited<ReturnType<Store['detectProfile']>>, base: Profile | null): Promise<void> {
+  function detected(d: Detection | undefined, base: Profile | null): void {
     if (!d || !alive.current) return;
+    if (base) {
+      const found = reviewDetected(d, base, store.get().snapshot?.data?.items);
+      if (found.lines.length > 0) {
+        setReview({ of: d, found });
+        return;
+      }
+      take(d, applyReview(found, new Set()));
+      setMessage({ kind: 'info', text: NO_CHANGES });
+    } else take(d, d.profile);
+  }
+
+  function restore(p: Profile): void {
+    apply(p);
+    setLeft(null);
+  }
+
+  function leaveReview(then: () => void): void {
+    flushSync(() => {
+      setReview(null);
+      then();
+    });
+    // The focused button is gone.
+    mainBtn.current?.focus();
+  }
+
+  function take(d: Detection, next: Profile): void {
     setOpenNotes(new Set());
     setNotes(d.notes);
     setClosestPreset((d.closest_preset as string | null | undefined) ?? null);
-    // Older hosts omit custom_text_fields and server_fields.
-    const text = (d.custom_text_fields as string[] | undefined) ?? [];
-    setCustomText(text);
-    let next = d.profile;
-    if (base) {
-      const r = mergeDetected(base, d.profile, (d.server_fields as string[] | undefined) ?? []);
-      setMerged({ line: mergeLine(r), notes: r.notes });
-      next = r.profile;
-    } else setMerged(null);
+    // Older hosts omit custom_text_fields.
+    setCustomText((d.custom_text_fields as string[] | undefined) ?? []);
     apply(next);
     setLeft(null);
     setFresh(true);
     noteName(next.name);
-    const all = await presetsForFields();
-    if (!alive.current) return;
-    setCustom(Array.isArray(all) ? customNames(next, all) : { states: [], types: [] });
+    void presetsForFields().then((all) => {
+      if (alive.current) setCustom(Array.isArray(all) ? customNames(next, all) : { states: [], types: [] });
+    });
   }
 
   async function loadPresets(): Promise<void> {
@@ -331,6 +351,16 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
   const firstSetup = host.mode === 'extension' && !draft && !snap?.profile;
   const sharedName = snap?.profile?.name ?? '';
 
+  if (review)
+    return (
+      <DetectReview
+        review={review.found}
+        // From the guide, back to the draft it was opened from.
+        onBack={() => leaveReview(() => !draft && left && restore(left))}
+        onApply={(picked) => leaveReview(() => take(review.of, applyReview(review.found, picked)))}
+      />
+    );
+
   return (
     <DialogBody>
       <DialogTitle>
@@ -370,7 +400,6 @@ function ProfileView({ store, opts, close }: { store: Store; opts: ProfileOption
             draft={draft}
             notes={notes}
             closestPreset={closestPreset}
-            merged={merged}
             customText={customText}
             custom={custom}
             apply={apply}

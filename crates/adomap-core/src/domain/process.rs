@@ -25,7 +25,8 @@ pub struct ProcessShape {
     #[ts(optional)]
     pub dependencies: Option<Vec<DependencyLink>>,
     /// Reference names by `FieldMap` key. No entry: the process has no such field, or the version
-    /// that read it did not know the key.
+    /// that read it did not know the key. `unlisted:<key>`: a field of the profile that the server
+    /// did not list at the last review.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub fields: Option<BTreeMap<String, String>>,

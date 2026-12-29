@@ -25,6 +25,7 @@ levels?: Array<Level>,
 dependencies?: Array<DependencyLink>, 
 /**
  * Reference names by `FieldMap` key. No entry: the process has no such field, or the version
- * that read it did not know the key.
+ * that read it did not know the key. `unlisted:<key>`: a field of the profile that the server
+ * did not list at the last review.
  */
 fields?: { [key in string]: string }, };
