@@ -36,6 +36,7 @@ import {
 } from '../../domain/signIn';
 import { createRedetectMemory, DEFAULT_PROFILE_DISMISSED_KEY } from '../../state/projectPrefs';
 import type { AppState, Store } from '../../state/store';
+import { processCheck } from '../profile/processCheck';
 import type { ProfileOptions } from '../profile/profileView';
 import { setUpQuestion } from '../profile/setUp';
 import { ScopeSwitch, type ScopeHandle } from '../projects/scope';
@@ -470,6 +471,8 @@ export function Shell() {
 
 export async function start(options: ShellOptions, ask = false): Promise<void> {
   const { store } = options;
+  // From now on it runs after a refresh, at most once a day.
+  processCheck(store);
   const desktop = (options.mode ?? 'desktop') === 'desktop';
   await store.load(ask);
   const { snapshot: snap, keyring } = store.get();

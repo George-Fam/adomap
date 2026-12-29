@@ -38,6 +38,7 @@ export function createStore(client: Client, options: StoreOptions = {}) {
   let signedOut = false;
   let signInChanges = 0;
   const listeners = new Set<Listener>();
+  const refreshed = new Set<() => void>();
 
   function set(patch: Partial<AppState>): void {
     const [before, now] = [state.snapshot, patch.snapshot].map((s) => activeProject(s?.settings));
@@ -174,6 +175,7 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     if (!same) return false;
     const profile = r.profile ?? state.snapshot.profile;
     set({ snapshot: { ...state.snapshot, data: r.data, fetched_at: r.fetched_at, profile }, notice: r.notice ?? null });
+    for (const l of [...refreshed]) l();
     return true;
   }
 
@@ -199,6 +201,10 @@ export function createStore(client: Client, options: StoreOptions = {}) {
     subscribe(l: Listener): () => void {
       listeners.add(l);
       return () => listeners.delete(l);
+    },
+    // After a refresh that loaded the data. Nothing waits for the listener.
+    onRefreshed(l: () => void): void {
+      refreshed.add(l);
     },
     clearError(): void {
       set({ error: null });

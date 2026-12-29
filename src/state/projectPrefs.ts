@@ -226,6 +226,56 @@ export function createProjectMemory(storage: KeyValueStorage | null = defaultSto
   };
 }
 
+export const PROCESS_CHECK_KEY = 'adomap.processCheck';
+
+export interface ProcessCheckRecord {
+  // The local day of the last try and the process it was for.
+  day: string;
+  process: string;
+  // Hashes of the starting points that a check was tried for on that day.
+  tried: string[];
+  // Hashes of the starting points that are not newer than the last answer of the server. Windows can show different ones.
+  starts: string[];
+  // That answer, only while there is something to ask.
+  found?: unknown;
+}
+
+// Personal: when a project was last checked, and what that found. Read and written per call: two windows can be open.
+export function createCheckMemory(storage: KeyValueStorage | null = defaultStorage()) {
+  // Counts when the storage is not available, or full.
+  const session = new Map<string, ProcessCheckRecord>();
+
+  function read(): Record<string, unknown> {
+    try {
+      return obj(parse(storage?.getItem(PROCESS_CHECK_KEY) ?? null)) ?? {};
+    } catch {
+      return {};
+    }
+  }
+
+  return {
+    recall(projectId: string): ProcessCheckRecord | null {
+      const kept = session.get(projectId);
+      if (kept) return kept;
+      const all = read();
+      const o = Object.hasOwn(all, projectId) ? obj(all[projectId]) : undefined;
+      const [day, process] = [str(o?.day), str(o?.process)];
+      if (day === undefined || process === undefined) return null;
+      const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+      return compact({ day, process, tried: list(o?.tried), starts: list(o?.starts), found: obj(o?.found) });
+    },
+    remember(projectId: string, record: ProcessCheckRecord): void {
+      session.delete(projectId);
+      try {
+        if (!storage) throw new Error('no storage');
+        storage.setItem(PROCESS_CHECK_KEY, JSON.stringify({ ...read(), [projectId]: record }));
+      } catch {
+        session.set(projectId, record);
+      }
+    },
+  };
+}
+
 // Separate key read and written per call so it never races createProjectMemory.
 export const REDETECT_DISMISSED_KEY = 'adomap.redetectDismissed';
 export const DEFAULT_PROFILE_DISMISSED_KEY = 'adomap.defaultProfileDismissed';
