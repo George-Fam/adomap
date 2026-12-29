@@ -57,6 +57,7 @@ import { openReport } from '../app/openDialogs';
 import { LoadFailed } from '../app/loadFailed';
 import { loadWhenIdle, usePart } from '../app/part';
 import { mapOptionsFor, viewContext } from '../context';
+import { allHidden, EmptyState } from '../shared/ui';
 import { renamedProjects, type ProjectMemoryStore } from './memory';
 import { FiltersPopover } from './filtersPopover';
 import { ALL_PARTS, PANEL_PART, VIEW_PARTS } from './parts';
@@ -129,6 +130,7 @@ export function Workspace({
   memory: given,
   report,
   onView,
+  onProfile,
 }: {
   store: WorkspaceHost;
   settings: Settings | null;
@@ -140,6 +142,7 @@ export function Workspace({
   report?: Ref<() => void>;
   // Tells the header which tab is shown: it offers Lanes on Roadmap only.
   onView?: (view: ViewMode) => void;
+  onProfile?: () => void;
 }) {
   const [memory] = useState(() => given ?? createProjectMemory());
   const projects = settings?.projects ?? NO_PROJECTS;
@@ -375,6 +378,8 @@ export function Workspace({
     openReport({ ctx: built.ctx, team, fetchedAt: input.fetchedAt, filters, memory: recall(), loadHistory, marks });
   });
 
+  // Otherwise every view would say that there are no items.
+  const noLevels = input.profile.levels.length > 0 && visibleLevels(input.profile).length === 0;
   const mapState = useMemo(() => ({ collapsed }), [collapsed]);
   const selBox = useMemo(() => ({ id: sel, round: selRound }), [sel, selRound]);
   useLayoutEffect(() => {
@@ -600,21 +605,31 @@ export function Workspace({
       <div className="ws-body">
         <div className="ws-content" ref={content} id={ids.panel} role="tabpanel" aria-labelledby={ids.tab.get(view)}>
           <div className="ws-view" key={session.round}>
-            {drawView?.({
-              props: { ctx: built.ctx, actions, visible, selected: selBox },
-              full: { ctx: built.fullCtx, actions, visible, selected: selBox },
-              map: mapState,
-              filter,
-              status: f.status,
-              team: built.team,
-              openView,
-              recall,
-              subject,
-              marks,
-              focusCard: setFocusCard,
-            })}
-            {viewFailed && <LoadFailed part={viewPart} onRetry={focusTab} />}
-            {!ready && !viewFailed && <Spinner className="empty" size="small" label="Loading…" delay={300} />}
+            {noLevels ? (
+              <EmptyState
+                className="empty"
+                text={allHidden(projectName ?? 'this project')}
+                action={onProfile && { label: 'Open Profile', run: onProfile }}
+              />
+            ) : (
+              drawView?.({
+                props: { ctx: built.ctx, actions, visible, selected: selBox },
+                full: { ctx: built.fullCtx, actions, visible, selected: selBox },
+                map: mapState,
+                filter,
+                status: f.status,
+                team: built.team,
+                openView,
+                recall,
+                subject,
+                marks,
+                focusCard: setFocusCard,
+              })
+            )}
+            {!noLevels && viewFailed && <LoadFailed part={viewPart} onRetry={focusTab} />}
+            {!ready && !viewFailed && !noLevels && (
+              <Spinner className="empty" size="small" label="Loading…" delay={300} />
+            )}
           </div>
         </div>
       </div>
