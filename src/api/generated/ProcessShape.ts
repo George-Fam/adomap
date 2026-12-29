@@ -31,6 +31,12 @@ link_types?: Array<DependencyLink>,
 /**
  * Reference names by `FieldMap` key. No entry: the process has no such field, or the version
  * that read it did not know the key. `unlisted:<key>`: a field of the profile that the server
- * did not list at the last review.
+ * did not list at the last review. `declined:process`: the id of the process that the project
+ * moved to, when somebody said that its own profile keeps the old one.
  */
-fields?: { [key in string]: string }, };
+fields?: { [key in string]: string }, 
+/**
+ * By type: states that items used and the process did not list, and somebody was asked about.
+ * Not compared, so a state that the process lists later is new.
+ */
+unlisted_states?: { [key in string]: Array<string> }, };

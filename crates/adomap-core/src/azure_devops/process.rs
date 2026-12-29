@@ -140,6 +140,7 @@ async fn read<T: Transport>(transport: &T, process_id: &str) -> Result<ProcessSh
         dependencies: None,
         link_types: None,
         fields: None,
+        unlisted_states: None,
     })
 }
 

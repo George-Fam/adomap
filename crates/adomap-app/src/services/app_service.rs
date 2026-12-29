@@ -602,8 +602,12 @@ where
             .unwrap_or_default();
         let profile_role = active.and_then(|(s, p)| profile_role(s, p, saved(&profiles)));
         let process_name = active.and_then(|(s, p)| self.process_name(s, p));
-        let projects = settings.iter().flat_map(|s| &s.projects);
-        let project_names = projects.map(|p| (p.id.clone(), p.name.clone())).collect();
+        let projects = || settings.iter().flat_map(|s| &s.projects);
+        let project_names = projects().map(|p| (p.id.clone(), p.name.clone())).collect();
+        let project_hidden_types = projects()
+            .filter(|p| !p.overlay.hidden_types.is_empty())
+            .map(|p| (p.id.clone(), p.overlay.hidden_types.clone()))
+            .collect();
         AppSnapshot {
             settings,
             has_token,
@@ -613,6 +617,7 @@ where
             process_projects,
             process_exceptions,
             project_names,
+            project_hidden_types,
             process_name,
             profiles: summaries,
             fetched_at: cache.as_ref().map(|c| c.fetched_at),
@@ -1047,6 +1052,7 @@ where
         let mut entries = settings.projects.iter_mut();
         if let (Some(o), Some(p)) = (overlay, entries.find(|p| p.id == project.id)) {
             p.overlay = o;
+            p.tidy_shown_types();
         }
         SettingsStore::save(&self.files, &settings)?;
         for p in &settings.projects {
@@ -1975,6 +1981,7 @@ mod tests {
                     team_units: Default::default(),
                     previous_profile_id: None,
                     ask_profile: false,
+                    shown_types: vec![],
                 }],
                 theme: Theme::System,
                 ..Settings::default()
@@ -2255,6 +2262,7 @@ mod tests {
             team_units: Default::default(),
             previous_profile_id: None,
             ask_profile: false,
+            shown_types: vec![],
         };
         f.settings.projects = vec![entry("a", "t1"), entry("b", "t1"), entry("c", "t2")];
         f.settings.active_project = Some("a".into());
@@ -2471,6 +2479,7 @@ mod tests {
             profile_id: None,
             // Only the host decides.
             ask_profile: true,
+            shown_types: vec![],
             ..settings.projects[1].clone()
         });
         settings.active_project = Some(id.into());
@@ -2725,6 +2734,31 @@ mod tests {
         let project = snap.settings.unwrap().active().unwrap().clone();
         assert_eq!(project.overlay.area_path, "Atlas\\Team");
         assert_eq!(project.profile_id, None);
+
+        // To hide a type is the later answer, in both ways to save.
+        let mut settings = app.load_state().settings.unwrap();
+        settings.projects[0].shown_types = ["A", "B", "C"].map(String::from).into();
+        let hides = |types: &[&str]| ProjectOverlay {
+            hidden_types: types.iter().map(|t| t.to_string()).collect(),
+            ..ProjectOverlay::default()
+        };
+        settings.projects[0].overlay = hides(&["A"]);
+        let token = String::new();
+        app.save_settings(SettingsForm { settings, token }).unwrap();
+        let shown = || {
+            app.load_state().settings.unwrap().projects[0]
+                .shown_types
+                .clone()
+        };
+        assert_eq!(shown(), ["B", "C"]);
+        app.save_profile(
+            profile(),
+            SaveScope::Process,
+            Some(hides(&["A", "B"])),
+            None,
+        )
+        .unwrap();
+        assert_eq!(shown(), ["C"]);
         assert_eq!(snap.profile_role, Some(ProfileRole::Process));
         assert_eq!(*mem.profiles.borrow(), before);
         assert!(mem.previous.borrow().is_empty());

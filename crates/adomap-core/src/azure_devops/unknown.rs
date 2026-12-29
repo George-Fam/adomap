@@ -41,11 +41,15 @@ fn states<'a>(profile: &Profile, items: impl Iterator<Item = &'a WorkItem>) -> V
             *used.entry(key).or_default() += 1;
         }
     }
+    let asked = profile.starting_point.iter();
+    let unlisted = asked.flat_map(|s| s.unlisted_states.iter().flatten());
+    let unlisted = unlisted.flat_map(|(t, states)| states.iter().map(|s| (t.as_str(), s.as_str())));
     let start = profile.starting_point.iter().flat_map(|s| &s.types);
     let reviewed: HashSet<(&str, &str)> = start
         .flat_map(|t| t.states.iter().map(|s| (t.name.as_str(), s)))
         .filter(|(_, s)| s.hidden != Some(true))
         .map(|(t, s)| (t, s.name.as_str()))
+        .chain(unlisted)
         .collect();
     let mut out: Vec<UnknownState> = used
         .into_iter()
@@ -241,6 +245,11 @@ mod tests {
         };
         let rest = json!([["Story", "Waiting", 2, true], ["Story", "doing", 1, false]]);
         assert_eq!(states(&p, &project), rest);
+
+        // Somebody was asked about it, although the process does not list it.
+        let start = p.starting_point.as_mut().unwrap();
+        start.unlisted_states = Some([("Story".into(), vec!["doing".into()])].into());
+        assert_eq!(states(&p, &project)[1], json!(["Story", "doing", 1, true]));
     }
 
     #[test]

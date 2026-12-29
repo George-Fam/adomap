@@ -288,12 +288,15 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       if (learn) await reload();
       return d;
     },
-    // Only the area path and the filters of the project: no profile is written.
-    async saveOverlay(overlay: ProjectOverlay): Promise<boolean> {
+    // Only the area path and the filters of the project: no profile is written. `shown`: types that the team hides and
+    // the project shows from now on.
+    async saveOverlay(overlay: ProjectOverlay, shown: readonly string[] = []): Promise<boolean> {
       const settings = state.snapshot?.settings;
       const project = activeProject(settings);
       if (!settings || !project || state.busy) return false;
-      const projects = settings.projects.map((p) => (p === project ? { ...p, overlay } : p));
+      const shown_types = [...new Set([...(project.shown_types ?? []), ...shown])];
+      const next = { ...project, overlay, ...(shown_types.length > 0 && { shown_types }) };
+      const projects = settings.projects.map((p) => (p === project ? next : p));
       const ok = await snapshotAction(() => client.saveSettings({ settings: { ...settings, projects }, token: '' }));
       // Refused: someone else can have changed them.
       if (!ok) await reload();

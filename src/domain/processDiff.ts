@@ -43,6 +43,9 @@ export interface ProcessComparison {
 const PARTS: readonly Part[] = ['level', 'type', 'state', 'link', 'field'];
 // Detected only when a type on the profile's levels uses it, so a missing one is not gone.
 const FIELD_IN_USE = 'blocked_flag';
+// Among the fields of the starting point: the process that the project moved to, and that its own profile does not name
+// because somebody said no.
+export const DECLINED_PROCESS = 'declined:process';
 
 const fold = (s: string): string => s.trim().toLowerCase();
 // Not localeCompare: the order must not depend on the computer.
@@ -316,12 +319,16 @@ export function reviewedStart(
     Object.entries(start?.fields ?? {}),
     ([k]) => waits('field', k),
   );
+  const declined = start?.fields?.[DECLINED_PROCESS];
   return {
     types: now.types.length > 0 ? types : (start?.types ?? []),
     levels: now.levels?.length ? levels : start?.levels,
     // Links out of use stay, so one a person removed is not offered again when it is used again.
     dependencies: now.dependencies ? [...links, ...added] : start?.dependencies,
     link_types: now.link_types ?? start?.link_types,
-    fields: now.fields ? Object.fromEntries(fields) : start?.fields,
+    fields: now.fields
+      ? { ...Object.fromEntries(fields), ...(declined && { [DECLINED_PROCESS]: declined }) }
+      : start?.fields,
+    ...(start?.unlisted_states && { unlisted_states: start.unlisted_states }),
   };
 }

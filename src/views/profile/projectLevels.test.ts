@@ -5,7 +5,7 @@ import type { Profile } from '../../api/generated/Profile';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
 import { hideInProject } from '../../domain/projectView';
 import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry } from '../../domain/settings';
-import { hidesEverything, lastShown, levelView, newlyHidden } from './projectLevels';
+import { hidesEverything, lastShown, leftWithoutLevels, levelView, newlyHidden } from './projectLevels';
 
 const base = { levels: shared.levels, types: shared.types, hidden_types: [] as string[] } as unknown as Profile;
 const hides = (...types: string[]): ProjectOverlay => ({ ...EMPTY_OVERLAY, hidden_types: types });
@@ -43,24 +43,41 @@ it('leaves the project at least one level', () => {
   expect(hideInProject(once, ['Story', 'Bug'], false)).toEqual(hides('Epic'));
 });
 
-it('finds every save that leaves the project without a level', () => {
-  const snap = (over: Partial<AppSnapshot> = {}, saved = hides()): AppSnapshot => ({
-    settings: {
-      ...DEFAULT_SETTINGS,
-      projects: [{ ...projectEntry('a', 'A'), overlay: saved }],
-      active_project: 'a',
-    },
-    has_token: true,
-    profile: base,
-    profile_source: null,
-    profile_role: 'process',
-    process_projects: ['a'],
-    profiles: [],
-    data: null,
-    fetched_at: null,
-    warnings: [],
-    ...over,
+const snap = (over: Partial<AppSnapshot> = {}, saved = hides()): AppSnapshot => ({
+  settings: {
+    ...DEFAULT_SETTINGS,
+    projects: [{ ...projectEntry('a', 'A'), overlay: saved }],
+    active_project: 'a',
+  },
+  has_token: true,
+  profile: base,
+  profile_source: null,
+  profile_role: 'process',
+  process_projects: ['a'],
+  profiles: [],
+  data: null,
+  fetched_at: null,
+  warnings: [],
+  ...over,
+});
+
+it('names the other projects that a save leaves without a level', () => {
+  const projects = ['a', 'b', 'c', 'd'];
+  const current = { profile: base };
+  const at = snap({
+    process_projects: projects,
+    profiles: [{ id: 'p', name: 'P', process_template_id: 't1', projects, current }],
+    // Nothing changes for d: it shows no level already.
+    project_hidden_types: { a: ['Epic'], b: ['Epic'], c: ['Task'], d: ['Epic', 'Story', 'Bug', 'Task'] },
   });
+  const next = { ...base, hidden_types: ['Story', 'Bug', 'Task'] };
+  expect(leftWithoutLevels(at, next, 'process')).toEqual(['b']);
+  expect(leftWithoutLevels(at, next, 'shared')).toEqual(['b']);
+  expect(leftWithoutLevels(at, next, 'project')).toEqual([]);
+  expect(leftWithoutLevels(at, base, 'process')).toEqual([]);
+});
+
+it('finds every save that leaves the project without a level', () => {
   const save = (profile: Profile | null, overlay: ProjectOverlay | null, scope: 'project' | 'process' = 'project') => ({
     first: null,
     profile,

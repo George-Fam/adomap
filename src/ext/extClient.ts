@@ -151,6 +151,7 @@ export function settingsFromHost(
         ...(view?.project.previous_profile_id && { previous_profile_id: view.project.previous_profile_id }),
         process_template_id: view?.project.process_template_id ?? '',
         ...(view?.project.ask_profile && { ask_profile: true }),
+        ...(view?.project.shown_types && { shown_types: view.project.shown_types }),
         overlay: view?.project.overlay ?? EMPTY_OVERLAY,
         team_units: { ...view?.project.team_units },
       }),
@@ -232,6 +233,8 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
   let shownDefaults: CollectionDefaults = { default_profile_id: null, process_defaults: {} };
   let shownPin: string | null = null;
   let shownAsk = false;
+  // Named like the other `shown…`: what the page had.
+  let shownKept: string[] = [];
   let shownOverlay: ProjectOverlay = EMPTY_OVERLAY;
   let processName = '';
   // Caches the last HISTORY_SCOPES scopes so switching teams back reuses past snapshots; never stores tokens or headers.
@@ -329,6 +332,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
     const view = profiles.view();
     shownPin = view.project.profile_id;
     shownAsk = !!view.project.ask_profile;
+    shownKept = view.project.shown_types ?? [];
     shownOverlay = view.project.overlay;
     shownDefaults = { ...view.defaults, process_defaults: { ...view.defaults.process_defaults } };
     return {
@@ -341,6 +345,7 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       process_projects: view.processProjects,
       process_exceptions: view.processExceptions,
       project_names: view.projectNames,
+      project_hidden_types: view.projectHiddenTypes,
       ...(processName && { process_name: processName }),
       profiles: view.summaries,
       data,
@@ -462,8 +467,8 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       const current = settings();
       const s = JSON.stringify(current);
       const p = JSON.stringify(stored.profile);
-      // Team units change no fetched data, so leave them out of the saved history key.
-      const projects = current.projects.map(({ team_units: _units, ...rest }) => rest);
+      // These change no fetched data, so leave them out of the saved history key.
+      const projects = current.projects.map(({ team_units: _units, shown_types: _shown, ...rest }) => rest);
       const scope = JSON.stringify([current.connection, projects, p]);
       const past = pastHistory.get(scope) ?? new Map<string, HistorySnapshot>();
       pastHistory.delete(scope);
@@ -536,6 +541,8 @@ export function createExtClient(deps: ExtClientDeps): ExtClient {
       else if (entry && shownAsk && !entry.ask_profile) await profiles.answer(before.profile_id);
       const filtered = !!entry && JSON.stringify(entry.overlay) !== JSON.stringify(shownOverlay);
       if (filtered) await profiles.saveOverlay(entry.overlay, before.overlay);
+      const kept = entry?.shown_types?.filter((t) => !shownKept.includes(t)) ?? [];
+      if (kept.length > 0) await profiles.addShownTypes(kept);
       await fillProfile();
       // Only once the shared save went through, so a failed save changes nothing of the scope.
       if (filtered || picked !== team || JSON.stringify(pickedLanes) !== JSON.stringify(lanes)) {

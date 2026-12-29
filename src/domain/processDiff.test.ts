@@ -98,6 +98,10 @@ describe('process differences', () => {
     const first: Profile = { ...profile, starting_point: reviewedStart(known, profile) };
     expect(asked(compareProcess(known, first))).toEqual([]);
     expect(reviewedStart(now, first)?.link_types).toEqual(known.link_types);
+    // The same for the answers about states that the process does not list.
+    const unlisted_states = { Story: ['Waiting'] };
+    const answered = { ...first, starting_point: { ...first.starting_point!, unlisted_states } };
+    expect(reviewedStart(now, answered)?.unlisted_states).toEqual(unlisted_states);
   });
 
   it('settles one of two gone levels with the same name', () => {

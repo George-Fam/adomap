@@ -26,6 +26,11 @@ process_exceptions?: Array<string>,
  */
 project_names?: { [key in string]: string }, 
 /**
+ * The types that a project's settings hide, by project id, to find the projects that a profile
+ * would leave without a level. Projects that hide none are left out.
+ */
+project_hidden_types?: { [key in string]: Array<string> }, 
+/**
  * Name of the active project's process. Missing while no answer of the server gave it.
  */
 process_name?: string, profiles: Array<ProfileSummary>, data: Snapshot | null, fetched_at: number | null, warnings: Array<string>, };

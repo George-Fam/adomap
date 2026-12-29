@@ -15,4 +15,9 @@ previous_profile_id?: string,
  * New on a process that had a profile and projects with other ones, and nobody has chosen yet
  * between the process profile and a copy. Only the host sets it.
  */
-ask_profile?: boolean, };
+ask_profile?: boolean, 
+/**
+ * Types of levels that the team hides and somebody chose to show in this project. They are not
+ * asked about again until the project hides them.
+ */
+shown_types?: Array<string>, };
