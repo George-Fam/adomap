@@ -10,4 +10,9 @@ id: string, name: string, team: string, lane_teams: Array<string>, profile_id: s
 /**
  * The profile it was pinned to before it went back to the one of its process.
  */
-previous_profile_id?: string, };
+previous_profile_id?: string, 
+/**
+ * New on a process that had a profile and projects with other ones, and nobody has chosen yet
+ * between the process profile and a copy. Only the host sets it.
+ */
+ask_profile?: boolean, };

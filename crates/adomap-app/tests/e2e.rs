@@ -993,6 +993,7 @@ fn with_project(settings: Settings, name: &str) -> SettingsForm {
             overlay: ProjectOverlay::default(),
             team_units: Default::default(),
             previous_profile_id: None,
+            ask_profile: false,
         },
     );
     settings.active_project = None;

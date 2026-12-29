@@ -1,5 +1,5 @@
 {
-  "about": "Profile rule cases shared by the Rust rules (crates/adomap-core/src/domain/profile_rules.rs and settings::resolve_profile) and the extension's (src/domain/profileRules.ts). Both must give exactly the expected output. `saved`: the ids of the saved profiles; `any`: every id counts as saved. `resolve`: one result per project. `save`: by the first project; `before` and `after` give the profile of each project, `new` is a new one. `pin`: the first project's pin changes to `profile_id`. `exceptions`: seen from the first project. `delete`: `refused` is the in-use refusal. Synthetic ids only.",
+  "about": "Profile rule cases shared by the Rust rules (crates/adomap-core/src/domain/profile_rules.rs and settings::resolve_profile) and the extension's (src/domain/profileRules.ts). Both must give exactly the expected output. `saved`: the ids of the saved profiles; `any`: every id counts as saved. `resolve`: one result per project. `save`: by the first project; `before` and `after` give the profile of each project, `new` is a new one. `pin`: the first project's pin changes to `profile_id`. `exceptions`: seen from the first project. `ask`: whether a person is asked how the first project, a new one, gets its profile. `delete`: `refused` is the in-use refusal. Synthetic ids only.",
   "cases": [
     {
       "name": "a pin wins over the process default and the collection default",
@@ -517,6 +517,52 @@
       "migrated": [],
       "saved": ["a"],
       "expected": { "process_defaults": { "t1": "a" }, "adopted": [{ "id": "a", "process_template_id": "t1" }] }
+    },
+    {
+      "name": "a new project is asked when its process has a profile and another project of the process has its own",
+      "rule": "ask",
+      "defaults": { "default_profile_id": "coll", "process_defaults": { "t1": "proc1" } },
+      "projects": [
+        { "id": "new", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p1", "profile_id": "own", "process_template_id": "t1" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t1" }
+      ],
+      "saved": ["own", "proc1", "coll"],
+      "expected": true
+    },
+    {
+      "name": "not asked: all others use the process profile, or the other one is on another process",
+      "rule": "ask",
+      "defaults": { "default_profile_id": null, "process_defaults": { "t1": "proc1" } },
+      "projects": [
+        { "id": "new", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p1", "profile_id": "own", "process_template_id": "t2" },
+        { "id": "p2", "profile_id": null, "process_template_id": "t1" }
+      ],
+      "saved": ["own", "proc1"],
+      "expected": false
+    },
+    {
+      "name": "not asked: the process has no profile yet",
+      "rule": "ask",
+      "defaults": { "default_profile_id": "coll", "process_defaults": {} },
+      "projects": [
+        { "id": "new", "profile_id": null, "process_template_id": "t1" },
+        { "id": "p1", "profile_id": "own", "process_template_id": "t1" }
+      ],
+      "saved": ["own", "coll"],
+      "expected": false
+    },
+    {
+      "name": "not asked: the process of the new project is not known",
+      "rule": "ask",
+      "defaults": { "default_profile_id": "coll", "process_defaults": {} },
+      "projects": [
+        { "id": "new", "profile_id": null, "process_template_id": "" },
+        { "id": "p1", "profile_id": "own", "process_template_id": "" }
+      ],
+      "saved": ["own", "coll"],
+      "expected": false
     },
     {
       "name": "a profile pinned on a project is not deleted",

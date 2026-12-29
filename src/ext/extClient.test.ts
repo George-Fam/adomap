@@ -3,11 +3,12 @@ import type { AppError } from '../api/generated/AppError';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { HistoryRequest } from '../api/generated/HistoryRequest';
 import type { Profile } from '../api/generated/Profile';
+import type { ProjectEntry } from '../api/generated/ProjectEntry';
 import type { Settings } from '../api/generated/Settings';
 import { EMPTY_OVERLAY } from '../domain/settings';
 import { createStore } from '../state/store';
 import type { WasmBridge } from './bridge';
-import { createExtClient, THEME_KEY } from './extClient';
+import { createExtClient, THEME_KEY, type ExtClient } from './extClient';
 import {
   LEGACY_COLLECTION,
   profileDocumentId,
@@ -280,13 +281,13 @@ describe('extClient save scopes', () => {
 
   function two() {
     const { sdk, data } = fakeSdk();
-    const open = (projectId: string, userName: string) =>
+    const open = (projectId: string, userName: string, process = 't1') =>
       createExtClient({
         sdk,
         bridge: fakeBridge().bridge,
         host: { ...HOST, projectId, projectName: projectId.slice(-1), userName },
         themeStorage: null,
-        projectProcess: async () => 't1',
+        projectProcess: async () => process,
       });
     const names = () =>
       Object.fromEntries(
@@ -392,6 +393,126 @@ describe('extClient save scopes', () => {
       message: expect.stringContaining('changed the profile of this project') as string,
     });
     expect(data.docs.get(PROJECT_KEY)).toMatchObject({ profile_id: 'theirs', team_units: { Alpha: 'count' } });
+  });
+
+  describe('a new project on a process with a choice', () => {
+    const NEW = '00000000-0000-4000-8000-00000000000c';
+    const NEW_KEY = `${PROJECTS_COLLECTION}/${NEW}`;
+    const entryOf = (snap: AppSnapshot) => snap.settings!.projects[0]!;
+
+    // The process has a profile, and the first project its own.
+    async function choice() {
+      const world = two();
+      const a = world.open(PROJECT_ID, 'Test User');
+      await a.saveProfile(profile('Agile'), 'process');
+      await world.open(OTHER, 'Test User').getState();
+      await a.saveProfile(profile('Mine'), 'project');
+      const change = (snap: AppSnapshot, over: Partial<ProjectEntry>) => ({
+        settings: { ...snap.settings!, projects: [{ ...entryOf(snap), ...over }] },
+        token: '',
+      });
+      return { ...world, a, change };
+    }
+    const answer = { ask_profile: undefined };
+
+    it('is asked, and no project from before', async () => {
+      const { data, open, a, change } = await choice();
+      const b = open(NEW, 'Other User');
+      const snap = await b.getState();
+      expect(entryOf(snap).ask_profile).toBe(true);
+      expect(data.docs.get(NEW_KEY)).toMatchObject({ ask_profile: true });
+      for (const old of [a, open(OTHER, 'Test User')])
+        expect(entryOf(await old.getState())).not.toHaveProperty('ask_profile');
+      // Still open: a filter, a unit and a profile for the whole process are no answer.
+      const overlay = { ...entryOf(snap).overlay, area_path: 'Atlas' };
+      await b.saveSettings(change(snap, { overlay, team_units: { Alpha: 'count' } }));
+      expect(entryOf(await b.saveProfile(profile('Agile 2'), 'process')).ask_profile).toBe(true);
+      const after = await b.saveSettings(change(await b.getState(), answer));
+      expect(entryOf(after)).toMatchObject({ profile_id: null, overlay });
+      expect(data.docs.get(NEW_KEY)).not.toHaveProperty('ask_profile');
+    });
+
+    it('is not asked when all others use the profile of the process', async () => {
+      const { open } = two();
+      const a = open(PROJECT_ID, 'Test User');
+      await a.saveProfile(profile('Agile'), 'process');
+      const b = open(NEW, 'Other User');
+      expect(entryOf(await b.getState())).not.toHaveProperty('ask_profile');
+      // It gets a choice later, but it is not new any more.
+      await a.saveProfile(profile('Mine'), 'project');
+      expect(entryOf(await open(NEW, 'Other User').getState())).not.toHaveProperty('ask_profile');
+    });
+
+    it.each([
+      ['a readable', { ...profile('Old'), id: undefined }],
+      ['an unreadable', { format: 99 }],
+    ])('is not new with %s profile from before shared profiles', async (_, old) => {
+      const { data, open } = await choice();
+      const id = profileDocumentId(NEW);
+      data.docs.set(`${LEGACY_COLLECTION}/${id}`, { id, profile: old, __etag: 1 });
+      for (const name of ['One', 'Two'])
+        expect(entryOf(await open(NEW, name).getState())).not.toHaveProperty('ask_profile');
+      expect(data.docs.get(NEW_KEY) ?? {}).not.toHaveProperty('ask_profile');
+    });
+
+    it('is no longer asked after a move to a process without a choice', async () => {
+      const { open } = await choice();
+      expect(entryOf(await open(NEW, 'One').getState()).ask_profile).toBe(true);
+      expect(entryOf(await open(NEW, 'One', 't2').getState())).not.toHaveProperty('ask_profile');
+      // The question does not come back by itself.
+      expect(entryOf(await open(NEW, 'One').getState())).not.toHaveProperty('ask_profile');
+    });
+
+    it('refuses another profile when somebody else has answered', async () => {
+      const { data, open, change } = await choice();
+      const [b, c] = [open(NEW, 'One'), open(NEW, 'Two')];
+      const [seenB, seenC] = [await b.getState(), await c.getState()];
+      await b.saveSettings(change(seenB, answer));
+      await expect(c.saveSettings(change(seenC, { ...answer, profile_id: 'mine' }))).rejects.toMatchObject({
+        message: expect.stringContaining('One changed the profile of this project') as string,
+      });
+      expect(data.docs.get(NEW_KEY)).toMatchObject({ profile_id: null });
+    });
+
+    it('refuses a copy when somebody else has answered, and saves it the second time', async () => {
+      const { data, open, change } = await choice();
+      const [b, c] = [open(NEW, 'Other User'), open(NEW, 'Test User')];
+      const seen = await b.getState();
+      await c.getState();
+      await b.saveSettings(change(seen, answer));
+      const copy = c.saveProfile(profile('Copy'), 'project');
+      await expect(copy).rejects.toMatchObject({
+        message: expect.stringContaining('Other User changed the profile of this project') as string,
+      });
+      expect(data.docs.get(NEW_KEY)).toMatchObject({ profile_id: null });
+      expect(entryOf(await c.saveProfile(profile('Copy'), 'project')).profile_id).toBe('copy');
+      expect(data.docs.get(NEW_KEY)).not.toHaveProperty('ask_profile');
+    });
+
+    it('refuses the answer after a copy of somebody else, also when a unit is saved with it', async () => {
+      const { data, open, change } = await choice();
+      const [b, c] = [open(NEW, 'One'), open(NEW, 'Two')];
+      const [, seen] = [await b.getState(), await c.getState()];
+      await b.saveProfile(profile('Copy'), 'project');
+      const both = c.saveSettings(change(seen, { ...answer, team_units: { Alpha: 'count' } }));
+      await expect(both).rejects.toMatchObject({
+        message: expect.stringContaining('changed the profile of this project') as string,
+      });
+      expect(data.docs.get(NEW_KEY)).toMatchObject({ profile_id: 'copy', team_units: { Alpha: 'count' } });
+    });
+
+    it('keeps the copy of somebody else, and takes the same answer twice', async () => {
+      const { data, open, change } = await choice();
+      const [b, c, d] = ['One', 'Two', 'Three'].map((name) => open(NEW, name)) as [ExtClient, ExtClient, ExtClient];
+      const seen = [await b.getState(), await c.getState(), await d.getState()] as const;
+      await b.saveSettings(change(seen[0], answer));
+      expect(entryOf(await c.saveSettings(change(seen[1], answer)))).not.toHaveProperty('ask_profile');
+      await b.saveProfile(profile('Copy'), 'project');
+      await expect(d.saveSettings(change(seen[2], answer))).rejects.toMatchObject({
+        message: expect.stringContaining('One changed the profile of this project') as string,
+      });
+      expect(data.docs.get(NEW_KEY)).toMatchObject({ profile_id: 'copy' });
+    });
   });
 
   it('adopts a default for the process only while it is still the collection default', async () => {

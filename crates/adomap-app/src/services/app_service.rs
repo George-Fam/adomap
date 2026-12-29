@@ -14,9 +14,9 @@ use crate::domain::history::{plan, HistoryCache, HistoryRequest, HistoryResult};
 use crate::domain::mark::{Marks, ReadMark};
 use crate::domain::profile::{new_profile_id, Detection, Profile};
 use crate::domain::profile_rules::{
-    adopt_profiles, apply_save, check_delete, fill_new_fields, filled_notice, needs_new_fields,
-    plan_save, previous_pin, process_exceptions, process_reach, profile_role, tidy_declined,
-    SaveScope,
+    adopt_profiles, apply_save, asks_profile, check_delete, fill_new_fields, filled_notice,
+    needs_new_fields, plan_save, previous_pin, process_exceptions, process_reach, profile_role,
+    tidy_declined, SaveScope,
 };
 use crate::domain::secret::Secret;
 use crate::domain::settings::{
@@ -43,6 +43,9 @@ pub struct AppService<S, A, K, F> {
     failed_lookups: Mutex<HashSet<String>>,
     // Projects migrated from 0.3 whose process is still unknown; only these may adopt a processless collection default.
     migrated: Mutex<HashSet<String>>,
+    // Projects added since the start whose process is not known yet: the first lookup decides about
+    // the question for a new project.
+    added: Mutex<HashSet<String>>,
     field_lists: Mutex<HashMap<String, BTreeSet<String>>>,
     // By project; in memory only, because a process can be renamed.
     process_names: Mutex<HashMap<String, String>>,
@@ -140,6 +143,14 @@ fn saved(profiles: &[Profile]) -> impl Fn(&str) -> bool + '_ {
     |id| profiles.iter().any(|p| p.id == id)
 }
 
+fn mark_new(settings: &mut Settings, id: &str, profiles: &[Profile]) {
+    let Some(at) = settings.projects.iter().position(|p| p.id == id) else {
+        return;
+    };
+    let asks = asks_profile(settings, &settings.projects[at], saved(profiles));
+    settings.projects[at].ask_profile = asks;
+}
+
 // Best effort: if saving fails, settings still reference the profile as the process default.
 fn save_adopted<F: ProfileStore>(files: &F, adopted: &[Profile]) {
     for profile in adopted {
@@ -165,6 +176,7 @@ where
             sign_in,
             failed_lookups: Mutex::new(HashSet::new()),
             migrated: Mutex::new(HashSet::new()),
+            added: Mutex::default(),
             field_lists: Mutex::new(HashMap::new()),
             process_names: Mutex::new(HashMap::new()),
             untold_moves: Mutex::default(),
@@ -224,6 +236,10 @@ where
 
     fn migrated(&self) -> MutexGuard<'_, HashSet<String>> {
         lock_unpoisoned(&self.migrated)
+    }
+
+    fn added(&self) -> MutexGuard<'_, HashSet<String>> {
+        lock_unpoisoned(&self.added)
     }
 
     fn lock_writes(&self) -> MutexGuard<'_, ()> {
@@ -647,6 +663,11 @@ where
         };
         let profiles = ProfileStore::list(&self.files);
         let adopted = adopt_profiles(&mut fresh, &profiles, &migrated, saved(&profiles));
+        if done && self.added().remove(&old_id) {
+            mark_new(&mut fresh, &new_id, &profiles);
+        } else if new_id != old_id && self.added().remove(&old_id) {
+            self.added().insert(new_id.clone());
+        }
         if SettingsStore::save(&self.files, &fresh).is_err() {
             return before;
         }
@@ -799,6 +820,9 @@ where
         };
         let before = used(&now);
         now.projects[at].process_template_id = template;
+        if now.projects[at].ask_profile {
+            mark_new(&mut now, &project.id, &profiles);
+        }
         SettingsStore::save(&self.files, &now)?;
         let after = used(&now);
         let id = |u: &Option<(String, ProfileSource)>| u.as_ref().map(|(id, _)| id.clone());
@@ -1087,6 +1111,25 @@ where
                 }
             }
             let adopted = adopt_profiles(&mut settings, &profiles, &migrated, saved(&profiles));
+            let mut new = Vec::new();
+            for n in &mut settings.projects {
+                let mut known = old.iter().flat_map(|o| &o.projects);
+                // A project typed in by name gets its GUID from the page or a lookup.
+                let was = known.find(|p| p.id == n.id || same_project_name(&p.name, &n.name));
+                // The page can only answer the question.
+                n.ask_profile &= was.is_some_and(|p| p.ask_profile && p.profile_id == n.profile_id);
+                if was.is_none() {
+                    new.push(n.id.clone());
+                }
+            }
+            for id in new {
+                let entry = settings.projects.iter().find(|p| p.id == id);
+                if entry.is_some_and(needs_learning) {
+                    self.added().insert(id);
+                } else {
+                    mark_new(&mut settings, &id, &profiles);
+                }
+            }
             SettingsStore::save(&self.files, &settings)?;
             save_adopted(&self.files, &adopted);
             self.failed_lookups().clear();
@@ -1854,6 +1897,7 @@ mod tests {
                     overlay: ProjectOverlay::default(),
                     team_units: Default::default(),
                     previous_profile_id: None,
+                    ask_profile: false,
                 }],
                 theme: Theme::System,
                 ..Settings::default()
@@ -2121,6 +2165,7 @@ mod tests {
             overlay: ProjectOverlay::default(),
             team_units: Default::default(),
             previous_profile_id: None,
+            ask_profile: false,
         };
         f.settings.projects = vec![entry("a", "t1"), entry("b", "t1"), entry("c", "t2")];
         f.settings.active_project = Some("a".into());
@@ -2318,6 +2363,112 @@ mod tests {
         let used = app.source.fetched_with.lock().unwrap().clone();
         assert_eq!(used, [first, second.clone(), second]);
         assert_eq!(app.source.process_reads.load(Ordering::SeqCst), 3);
+    }
+
+    // Project a has a profile of its own, b uses the one of the process t1.
+    fn with_a_choice(mem: &Mem) -> TestApp<'_> {
+        let (app, _) = two_processes(mem);
+        app.save_profile(profile(), SaveScope::Project, None, None)
+            .unwrap();
+        app
+    }
+
+    fn add(app: &TestApp<'_>, id: &str, name: &str, template: &str) -> ProjectEntry {
+        let mut settings = app.load_state().settings.unwrap();
+        settings.projects.push(ProjectEntry {
+            id: id.into(),
+            name: name.into(),
+            process_template_id: template.into(),
+            profile_id: None,
+            // Only the host decides.
+            ask_profile: true,
+            ..settings.projects[1].clone()
+        });
+        settings.active_project = Some(id.into());
+        save_all(app, settings)
+    }
+
+    fn save_all(app: &TestApp<'_>, settings: Settings) -> ProjectEntry {
+        let token = String::new();
+        let snap = app.save_settings(SettingsForm { settings, token }).unwrap();
+        snap.settings.unwrap().projects.pop().unwrap()
+    }
+
+    #[test]
+    fn a_new_project_is_asked_until_somebody_answers() {
+        let mem = Mem::default();
+        let app = with_a_choice(&mem);
+        assert!(add(&app, "new", "New", "t1").ask_profile);
+        // Another process has no other profile.
+        assert!(!add(&app, "other", "Other", "t2").ask_profile);
+        let now = || app.load_state().settings.unwrap();
+        let marked = || -> Vec<String> {
+            let asked = now().projects.into_iter().filter(|p| p.ask_profile);
+            asked.map(|p| p.id).collect()
+        };
+        // The page cannot ask about a project from before, or by other settings.
+        let mut settings = now();
+        settings.projects[1].ask_profile = true;
+        settings.projects[2].overlay.area_path = "Atlas".into();
+        save_all(&app, settings.clone());
+        assert_eq!(marked(), ["new"]);
+        let save = |scope| {
+            app.save_profile(profile(), scope, None, Some("new".into()))
+                .unwrap()
+        };
+        // For all projects of the process: how this one gets its profile is still open.
+        save(SaveScope::Process);
+        assert_eq!(marked(), ["new"]);
+        save(SaveScope::Project);
+        assert!(marked().is_empty());
+
+        for answer in [None, Some(now().projects[0].profile_id.clone().unwrap())] {
+            let mem = Mem::default();
+            let app = with_a_choice(&mem);
+            add(&app, "new", "New", "t1");
+            let mut settings = app.load_state().settings.unwrap();
+            let entry = settings.projects.last_mut().unwrap();
+            entry.ask_profile = answer.is_some();
+            entry.profile_id = answer;
+            assert!(!save_all(&app, settings).ask_profile);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_project_that_moves_is_asked_only_where_there_is_a_choice() {
+        let mem = Mem::default();
+        let app = with_a_choice(&mem);
+        assert!(add(&app, "new", "New", "t1").ask_profile);
+        move_to(&app, "t2", "Second");
+        app.refresh().await.unwrap();
+        let settings = app.load_state().settings.unwrap();
+        assert!(!settings.active().unwrap().ask_profile);
+    }
+
+    #[tokio::test]
+    async fn a_new_project_is_asked_once_its_process_is_known() {
+        for new in [true, false] {
+            let mem = Mem::default();
+            let app = with_a_choice(&mem);
+            let mut settings = app.load_state().settings.unwrap();
+            // The lookup of "Learnt" gives t9. Saved past the page, which cannot change a process.
+            let own = settings.projects[0].profile_id.clone().unwrap();
+            settings.projects[2].process_template_id = "t9".into();
+            settings.projects[1].process_template_id = "t9".into();
+            settings.projects[1].profile_id = Some(own);
+            let process = settings.process_defaults["t2"].clone();
+            settings.process_defaults.insert("t9".into(), process);
+            SettingsStore::save(&app.files, &settings).unwrap();
+            let id = crate::domain::settings::provisional_project_id("Learnt");
+            assert!(!add(&app, &id, "Learnt", "").ask_profile);
+            // Later the entry is not new: a restart forgets it.
+            let app = if new { app } else { super::tests::app(&mem) };
+            app.refresh().await.unwrap();
+            let settings = app.load_state().settings.unwrap();
+            let entry = settings.active().unwrap();
+            assert_eq!(entry.process_template_id, "t9");
+            assert_eq!(entry.ask_profile, new);
+        }
     }
 
     #[tokio::test]
