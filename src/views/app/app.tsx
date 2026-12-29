@@ -1,4 +1,4 @@
-import { FluentProvider } from '@fluentui/react-components';
+import { AriaLiveAnnouncer, FluentProvider } from '@fluentui/react-components';
 import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../styles/app.css';
@@ -14,7 +14,10 @@ export function AppProviders({ host, children }: { host: AppHost; children: Reac
   useThemeVariables(theme, variant);
   return (
     <HostContext value={host}>
-      <FluentProvider theme={theme}>{children}</FluentProvider>
+      <FluentProvider theme={theme}>
+        {/* Fluent's message bars announce themselves through it. */}
+        <AriaLiveAnnouncer>{children}</AriaLiveAnnouncer>
+      </FluentProvider>
     </HostContext>
   );
 }
