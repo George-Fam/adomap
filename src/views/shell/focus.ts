@@ -6,3 +6,7 @@ export function focusBelow(): void {
   const tab = document.querySelector<HTMLElement>('#map-root:not([hidden]) [role="tab"][aria-selected="true"]');
   (tab ?? document.querySelector<HTMLElement>('.bar-refresh'))?.focus();
 }
+
+export function focusIfLost(): void {
+  if (document.activeElement === null || document.activeElement === document.body) focusBelow();
+}

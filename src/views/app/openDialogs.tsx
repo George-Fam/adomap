@@ -23,6 +23,7 @@ import { createPart, usePart, type Part } from './part';
 
 const profile = createPart(() => import('../profile/profileView').then((m) => m.ProfileDialog));
 const setUp = createPart(() => import('../profile/setUpDialog').then((m) => m.SetUpDialog));
+const review = createPart(() => import('../profile/reviewDialog').then((m) => m.ReviewDialog));
 const projects = createPart(() => import('../projects/projectsDialog').then((m) => m.ProjectsDialog));
 const settings = createPart(() => import('../settings/settingsDialog').then((m) => m.SettingsDialog));
 
@@ -119,6 +120,21 @@ export function openSetUp(
       )}
     </LoadedDialog>
   ));
+}
+
+export function openReview(store: Store, onClosed: () => void): void {
+  store.clearError();
+  openDialog('review', (close) => {
+    const end = (): void => {
+      close();
+      onClosed();
+    };
+    return (
+      <LoadedDialog part={review} title="Changes to review" onClose={end}>
+        {(ReviewDialog) => <ReviewDialog store={store} onClose={end} />}
+      </LoadedDialog>
+    );
+  });
 }
 
 export function openProjects(store: Store, opts: ProjectsOptions = {}): void {

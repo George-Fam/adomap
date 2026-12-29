@@ -212,3 +212,52 @@
 .detect-line > p:first-child {
   padding-block: var(--spacingVerticalS);
 }
+.review-group {
+  display: flex;
+  flex-direction: column;
+}
+.review-group h3 {
+  margin: 0;
+}
+.review-group small {
+  color: var(--colorNeutralForeground3);
+  font-size: var(--fontSizeBase200);
+  line-height: var(--lineHeightBase200);
+}
+.review-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.review-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacingHorizontalL);
+  padding-block: var(--spacingVerticalS);
+}
+.review-row + .review-row {
+  border-top: 1px solid var(--colorNeutralStroke2);
+}
+.review-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.review-row > .fui-RadioGroup {
+  flex: none;
+}
+.review-category {
+  margin-top: var(--spacingVerticalXS);
+}
+.review-count {
+  align-self: center;
+  margin-right: auto;
+  color: var(--colorNeutralForeground3);
+}
+@media (max-width: 480px) {
+  .review-row {
+    flex-wrap: wrap;
+  }
+}

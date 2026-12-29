@@ -47,12 +47,12 @@ import { Loading } from '../shared/illustration';
 import { EmptyState } from '../shared/ui';
 import { isDialogOpen } from '../app/dialogs';
 import { isOpen } from '../settings/dialog';
-import { openProfile, openProjects, openSettings, openSetUp, SET_UP } from '../app/openDialogs';
+import { openProfile, openProjects, openReview, openSettings, openSetUp, SET_UP } from '../app/openDialogs';
 import { useAppSlotsOpen } from '../app/outlet';
 import { useAppState, useHost } from '../app/hooks';
 import type { AppHost as ShellOptions, HostMode } from '../app/host';
 import { Fetched } from './fetched';
-import { focusBelow } from './focus';
+import { focusBelow, focusIfLost } from './focus';
 import { ProcessBar } from './processBar';
 import { ShellToaster } from './toaster';
 import { Workspace } from '../workspace';
@@ -215,11 +215,8 @@ function ProfileBanner({ st, options }: { st: AppState; options: ShellOptions })
   const asked = useQuestions(store);
   if (st.notice) return null;
   if (asked) {
-    const read = (): void => {
-      const after = store.get().snapshot;
-      if (after?.profile && canRefreshByItself(after)) void store.refresh();
-    };
-    const review = (): void => openProfile(store, { ...profileOptions(options, read), detect: true });
+    // The bar is gone when nothing is left to ask, and with it the button that the focus would go back to.
+    const review = (): void => openReview(store, () => requestAnimationFrame(focusIfLost));
     return <ProcessBar store={store} asked={asked} busy={st.busy} onReview={review} />;
   }
   if (askedScope(st.snapshot)) return null;

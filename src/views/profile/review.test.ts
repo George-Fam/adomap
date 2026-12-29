@@ -9,7 +9,8 @@ import type { UnknownUse } from '../../api/generated/UnknownUse';
 import type { WorkItem } from '../../api/generated/WorkItem';
 import { DEFAULT_SETTINGS, projectEntry } from '../../domain/settings';
 import { processQuestions, type CheckedProcess, type Questions } from './processQuestions';
-import { affected, barText, shownQuestions } from './review';
+import { affected, barText, heard, say, shownQuestions, type Said } from './review';
+import { questionText, reachText, refusedText } from './reviewText';
 
 const { base } = shared;
 const shape = base.shape as unknown as ProcessShape;
@@ -140,4 +141,107 @@ it('asks a project that moved with its own profile about that first, and only wh
   expect(kinds(['own', 'p'], test)).toEqual(['process']);
   expect(kinds(['own'], test)).toEqual(['line']);
   expect(kinds(['own'], {})).toBeUndefined();
+});
+
+describe('the review', () => {
+  const textOf = (snap: AppSnapshot, asked: Questions) => asked.list.map((q) => questionText(q, asked, snap));
+
+  const line = (key: string, needs: string[] = [], process = '') => ({
+    key,
+    needs,
+    group: 'new',
+    differences: [{ key, name: key, process }],
+    brings: [],
+  });
+  const askedLines = (lines: Array<ReturnType<typeof line>>, scope = 'process') => {
+    const list = lines.map((l) => ({ kind: 'line', key: l.key, items: 0, line: l }));
+    return { scope, review: { lines }, list, more: false } as unknown as Questions;
+  };
+  const answers = (asked: Questions, said: readonly Said[]) => Object.fromEntries(heard(asked, said));
+
+  it('answers the lines that belong together at once, and takes back what only followed', () => {
+    const asked = askedLines([line('level'), line('type', ['level']), line('other')]);
+    const yes = say(asked, [], 'type', true);
+    expect(answers(asked, yes)).toEqual({ type: true, level: true });
+    const no = say(asked, yes, 'level', false);
+    expect(answers(asked, no)).toEqual({ type: false, level: false });
+    // The no to the type only followed from the no to its level.
+    expect(answers(askedLines([line('type'), line('other')]), say(asked, [], 'level', false))).toEqual({});
+    expect(answers(asked, say(asked, no, 'level', true))).toEqual({ type: true, level: true });
+  });
+
+  it('drops an answer when the question says something else', () => {
+    const asked = askedLines([line('state', [], 'in_progress'), line('other')]);
+    const said = say(asked, say(asked, [], 'state', true), 'other', false);
+    expect(answers(askedLines([line('state', [], 'in_progress'), line('other')]), said)).toEqual({ state: true, other: false }); // prettier-ignore
+    expect(answers(askedLines([line('state', [], 'completed'), line('other')]), said)).toEqual({ other: false });
+    expect(answers(askedLines([line('state', [], 'in_progress')], 'project'), said)).toEqual({});
+  });
+
+  it('says what an answer changes, and for whom', () => {
+    const loaded = [item(1, 'Story', 'In Test'), item(2, 'Story', 'In Test')];
+    const over = { process_projects: ['a', 'b'], project_names: { b: 'Beacon' }, process_name: 'Agile Team' };
+    const hintOf = (items: WorkItem[], category: StateCategory) => {
+      const snap = snapOf(items, undefined, over);
+      return textOf(snap, askedOf(snap, withState('In Test', category)))[0];
+    };
+    expect(hintOf(loaded, 'in_progress')).toEqual({
+      question: 'Use the new state In Test?',
+      hint: '2 loaded items in In Test will count as in progress. Right now they count as not started. Used by Story.',
+    });
+    expect(hintOf(loaded.slice(1), 'proposed')?.hint).toBe(
+      '1 loaded item in In Test will still count as not started. Used by Story.',
+    );
+    expect(hintOf([item(1, 'Story', 'New')], 'completed')?.hint).toBe(
+      'It will count as completed. No loaded items are in it yet. Used by Story.',
+    );
+    const snap = snapOf(loaded, undefined, over);
+    const asked = askedOf(snap, withState('In Test', 'completed'));
+    // The name of the open project is in the settings too.
+    expect(reachText(snap, asked)).toEqual({
+      question: 'Applies to 2 projects on Agile Team',
+      hint: 'Atlas and Beacon',
+    });
+    expect(reachText({ ...snap, process_projects: [] }, asked).question).toBe('Applies to 1 project on Agile Team');
+  });
+
+  it('names a link type as Azure DevOps does', () => {
+    const link = { forward: 'Ex.Dep-Forward', reverse: 'Ex.Dep-Reverse' };
+    const snap = snapOf([item(1, 'Story', 'New')], { links: [{ link, items: 1, reviewed: false }], states: [] });
+    const asked = askedOf(snap);
+    const linkNames = { 'Ex.Dep-Forward': 'Successor', 'Ex.Dep-Reverse': 'Predecessor' };
+    expect(textOf(snap, { ...asked, review: { ...asked.review, linkNames } })).toEqual([
+      {
+        question: 'Count Successor / Predecessor links as dependencies?',
+        hint: '1 loaded item uses this link type. Right now Waves and Roadmap do not show these links.',
+      },
+    ]);
+    expect(textOf(snap, asked)[0]?.question).toContain('Ex.Dep-Forward / Ex.Dep-Reverse');
+  });
+
+  it('says that a field is in use already only when it is', () => {
+    const plain = snapOf([item(1, 'Story', 'New')]);
+    const fields = { ...mine.starting_point!.fields, target_date: 'Ex.Target' };
+    const visit = { ...plain, profile: { ...mine, fields: { ...mine.fields, target_date: 'Ex.Target' } } };
+    const hint = (snap: AppSnapshot) => textOf(snap, askedOf(snap, { fields }))[0]?.hint;
+    expect(hint(plain)).toBe('Field Ex.Target. Right now adomap does not use it.');
+    expect(hint(visit)).toContain('Used for this visit only');
+  });
+
+  it('tells a version by someone else from another failure', () => {
+    const before = snapOf([]);
+    const profiles = [
+      { ...before.profiles[0]!, current: { profile: mine, saved_by: 'Casey Placeholder', saved_at: 9 } },
+    ];
+    const after = { ...before, profiles };
+    const error = { code: 'storage' as const, message: 'No answer.' };
+    const told = { before, after, error, open: true };
+    expect(refusedText(told)).toBe(
+      'Casey Placeholder saved changes while you were reviewing, so your answers were not saved. Save again to add yours without overwriting theirs.',
+    );
+    expect(refusedText({ ...told, after: before })).toBe('No answer.');
+    // Without the data, nobody knows whether questions are left.
+    expect(refusedText({ ...told, after: before, open: null })).toBe('No answer.');
+    expect(refusedText({ ...told, open: false })).toContain('were not saved. There is nothing left to answer.');
+  });
 });

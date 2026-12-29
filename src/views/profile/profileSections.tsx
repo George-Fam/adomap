@@ -539,6 +539,8 @@ export const optionalFields: Array<[edit.OptionalField, string, string]> = [
   ['area_path', 'Area path', 'System.AreaPath'],
 ];
 
+export const fieldLabel = (key: string): string => optionalFields.find(([k]) => k === key)?.[1] ?? key;
+
 // Keep raw typed text while it trims to the stored value, so trailing spaces are not eaten mid-typing.
 function FieldInput(props: {
   field: edit.OptionalField;
