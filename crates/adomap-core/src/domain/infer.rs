@@ -73,6 +73,7 @@ pub fn infer_levels(pairs: &[ParentPair]) -> Vec<Level> {
         .map(|types| Level {
             name: types.join(" / "),
             types,
+            id: None,
         })
         .collect()
 }
@@ -256,10 +257,12 @@ mod tests {
             Level {
                 name: "Tops".into(),
                 types: vec!["Alpha".into()],
+                id: None,
             },
             Level {
                 name: "Mids".into(),
                 types: vec!["Beta".into()],
+                id: None,
             },
         ];
         let p = pairs(&[("Beta", "Alpha", 2), ("Orphan", "Beta", 2)]);

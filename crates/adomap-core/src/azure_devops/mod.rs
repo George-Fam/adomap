@@ -5,6 +5,7 @@ pub mod fetch;
 pub mod history;
 mod linked;
 pub mod request;
+mod shape;
 mod shared_read;
 pub mod throttle;
 pub mod transport;

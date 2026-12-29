@@ -33,6 +33,8 @@ function choose(names: readonly string[], known: Set<string>, mine: readonly str
   return names.filter((n) => (known.has(n) ? mine.includes(n) : theirs.includes(n)));
 }
 
+const levelsText = (levels: Profile['levels']): string => JSON.stringify(levels.map((l) => [l.name, l.types]));
+
 function mergeLevels(base: Profile, det: Profile, newTypes: readonly string[], notes: string[]): Profile['levels'] {
   const onServer = new Set(det.types.map((t) => t.name));
   const named = base.levels.flatMap((l) => l.types);
@@ -44,11 +46,17 @@ function mergeLevels(base: Profile, det: Profile, newTypes: readonly string[], n
     );
     return det.levels;
   }
-  const levels = base.levels.map((l) => ({ ...l, types: [...l.types] }));
+  const levels = base.levels.map((l) => {
+    // Profiles from before level ids take them by name.
+    const byName = det.levels.find((d) => d.name === l.name)?.id;
+    const id = l.id ?? (base.levels.some((b) => b.id === byName) ? undefined : byName);
+    return { ...l, types: [...l.types], ...(id ? { id } : {}) };
+  });
   for (const t of newTypes) {
     const theirs = det.levels.find((l) => l.types.includes(t));
     if (!theirs) continue;
-    let at = levels.findIndex((l) => l.name === theirs.name);
+    let at = levels.findIndex((l) => l.id !== undefined && l.id === theirs.id);
+    if (at < 0) at = levels.findIndex((l) => l.name === theirs.name);
     if (at < 0) {
       const others = theirs.types.filter((x) => x !== t);
       let best = 0;
@@ -94,7 +102,7 @@ export function mergeDetected(base: Profile, det: Profile, serverFields: readonl
   if (name !== det.name) kept.push('name');
 
   const levels = mergeLevels(base, det, newTypes, notes);
-  if (JSON.stringify(levels) !== JSON.stringify(det.levels)) kept.push('levels');
+  if (levelsText(levels) !== levelsText(det.levels)) kept.push('levels');
 
   const hidden_types = choose(typeNames, baseTypes, base.hidden_types, det.hidden_types);
   if (!sameSet(hidden_types, det.hidden_types)) kept.push('hidden types');
@@ -182,6 +190,9 @@ export function mergeDetected(base: Profile, det: Profile, serverFields: readonl
     blocked_states,
     dependency_types,
     declined_fields: tidyDeclined(base.declined_fields, fields),
+    // Keep the old starting point: this merge hides some differences, and anything in the
+    // starting point that the profile lacks counts as removed by a person.
+    starting_point: base.starting_point,
   };
   return { profile, kept, added, notes };
 }

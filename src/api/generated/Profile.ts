@@ -2,6 +2,7 @@
 import type { FieldMap } from "./FieldMap";
 import type { Level } from "./Level";
 import type { LinkMap } from "./LinkMap";
+import type { ProcessShape } from "./ProcessShape";
 import type { ProfileOrigin } from "./ProfileOrigin";
 import type { TypeDef } from "./TypeDef";
 
@@ -13,4 +14,9 @@ process_template_id: string, levels: Array<Level>, types: Array<TypeDef>, hidden
 /**
  * Optional `FieldMap` keys the user left empty on purpose; hosts never auto-fill them.
  */
-declined_fields: Array<string>, };
+declined_fields: Array<string>, 
+/**
+ * What the process looked like when this profile was made or last reviewed. `None` for a
+ * preset and a profile saved by 0.8.0 or older: nothing to compare with.
+ */
+starting_point?: ProcessShape, };

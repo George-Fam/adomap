@@ -6,6 +6,7 @@ use serde::de::DeserializeOwned;
 use crate::domain::dto::{ProjectInfo, TeamInfo};
 use crate::domain::error::{AppError, ErrorCode};
 use crate::domain::infer::{check_levels, infer_levels, ParentPair};
+use crate::domain::process::ProcessShape;
 use crate::domain::profile::{
     DependencyLink, Detection, DetectionNote, FieldMap, Level, LinkMap, NoteKind, NoteSeverity,
     NoteTarget, OptionalField, Profile, ProfileOrigin, StateDef, TypeDef, PROFILE_FORMAT,
@@ -13,6 +14,7 @@ use crate::domain::profile::{
 use crate::domain::settings::{encode_segment, Target};
 use crate::domain::work_item::StateCategory;
 
+use super::shape;
 use super::transport::{Scope, Transport};
 use super::wiql::{self, decode, field as wiql_field, quote as wiql_quote};
 use super::wire;
@@ -186,6 +188,7 @@ pub async fn detect<T: Transport>(
     let pairs = sample.as_deref().unwrap_or(&[]);
 
     let mut levels = Vec::new();
+    let mut process_levels = None;
     if let Some(cfg) = &backlog {
         levels = backlog_levels(cfg, &known, &mut notes);
         if levels.is_empty() {
@@ -197,6 +200,16 @@ pub async fn detect<T: Transport>(
             notes.info("Levels from the backlog configuration.");
         }
         apply_mapped_states(&mut types, &cfg.work_item_type_mapped_states, &mut notes);
+        // A team puts bugs on a level of its choice, and its answer does not tell when the process
+        // does so itself. Read without a team, the levels are those of the process (checked on
+        // Server 25H2). Unread when the profile takes its levels from somewhere else.
+        if !levels.is_empty() {
+            process_levels = soft(backlog_configuration(transport, &Scope::Project))
+                .await?
+                .ok()
+                .map(|cfg| shape::levels(&cfg, &known))
+                .filter(|levels| !levels.is_empty());
+        }
     }
     if levels.is_empty() {
         levels = category_levels(transport, &types, pairs, preset, &mut notes).await?;
@@ -243,7 +256,7 @@ pub async fn detect<T: Transport>(
         None => {}
     }
 
-    links.dependencies = used_dependencies(
+    let (dependencies, counted) = used_dependencies(
         transport,
         &preset.fields,
         std::mem::take(&mut links.dependencies),
@@ -252,6 +265,7 @@ pub async fn detect<T: Transport>(
         &mut notes,
     )
     .await?;
+    links.dependencies = dependencies;
 
     let role = |name: &str| {
         backlog
@@ -277,6 +291,13 @@ pub async fn detect<T: Transport>(
         &mut notes,
     );
 
+    let starting_point = ProcessShape {
+        types: shape::types(&types),
+        levels: process_levels,
+        dependencies: (counted && relation_types.is_some()).then(|| links.dependencies.clone()),
+        fields: server_fields.as_ref().map(|_| shape::fields(&fields)),
+    };
+
     let hidden_types = preset
         .hidden_types
         .iter()
@@ -300,6 +321,7 @@ pub async fn detect<T: Transport>(
             blocked_states: Vec::new(),
             dependency_types: Vec::new(),
             declined_fields: Vec::new(),
+            starting_point: Some(starting_point),
         },
         notes: notes.0,
         closest_preset: closest,
@@ -503,6 +525,7 @@ fn keep_known(levels: Vec<Level>, known: &BTreeSet<String>) -> Vec<Level> {
         .map(|l| Level {
             name: l.name,
             types: l.types.into_iter().filter(|t| known.contains(t)).collect(),
+            id: l.id,
         })
         .filter(|l| !l.types.is_empty())
         .collect()
@@ -513,7 +536,14 @@ fn keep_known(levels: Vec<Level>, known: &BTreeSet<String>) -> Vec<Level> {
 /// team created through REST is until someone sets it (seen on Server 25H2).
 const NO_BACKLOG_ITERATION: &str = "TF400497";
 
-/// Without a team, the project-scoped route falls back to the project's default team on the server.
+/// With `Scope::Project` the answer holds no setting of any team, not even of the default team.
+async fn backlog_configuration<T: Transport>(
+    transport: &T,
+    scope: &Scope,
+) -> Result<wire::BacklogConfiguration, AppError> {
+    get_json(transport, scope, "work/backlogconfiguration", &[]).await
+}
+
 async fn load_backlog<T: Transport>(
     transport: &T,
     target: &Target,
@@ -545,15 +575,8 @@ async fn load_backlog<T: Transport>(
         Some(t) => Scope::Team(t.clone()),
         None => Scope::Project,
     };
-    let backlog = |scope: Scope| async move {
-        soft(get_json::<wire::BacklogConfiguration, _>(
-            transport,
-            &scope,
-            "work/backlogconfiguration",
-            &[],
-        ))
-        .await
-    };
+    let backlog =
+        |scope: Scope| async move { soft(backlog_configuration(transport, &scope)).await };
     let mut result = backlog(scope).await?;
     let mut source = team.map(|t| format!("team {t}"));
     // A team chosen in the settings that cannot serve its backlog (e.g. a new team without a
@@ -600,17 +623,11 @@ fn backlog_levels(
     known: &BTreeSet<String>,
     notes: &mut Notes,
 ) -> Vec<Level> {
-    let mut portfolio: Vec<&wire::BacklogLevel> = cfg.portfolio_backlogs.iter().collect();
-    portfolio.sort_by_key(|b| std::cmp::Reverse(b.rank));
-    let all = portfolio
-        .into_iter()
-        .chain(cfg.requirement_backlog.as_ref())
-        .chain(cfg.task_backlog.as_ref());
     let mut used = BTreeSet::new();
     let mut hidden = Vec::new();
     let mut unknown = BTreeSet::new();
     let mut levels = Vec::new();
-    for b in all {
+    for b in shape::backlogs(cfg) {
         if b.is_hidden {
             hidden.push(b.name.clone());
             continue;
@@ -627,6 +644,7 @@ fn backlog_levels(
             levels.push(Level {
                 name: b.name.clone(),
                 types,
+                id: b.id.clone(),
             });
         }
     }
@@ -682,6 +700,19 @@ fn apply_mapped_states(
     }
 }
 
+async fn type_categories<T: Transport>(
+    transport: &T,
+) -> Result<Vec<wire::WorkItemTypeCategory>, AppError> {
+    let list: wire::List<wire::WorkItemTypeCategory> = get_json(
+        transport,
+        &Scope::Project,
+        "wit/workitemtypecategories",
+        &[],
+    )
+    .await?;
+    Ok(list.value)
+}
+
 /// Categories have no inherent order; order them from sampled parent links, or else the closest preset.
 async fn category_levels<T: Transport>(
     transport: &T,
@@ -690,15 +721,8 @@ async fn category_levels<T: Transport>(
     preset: &Profile,
     notes: &mut Notes,
 ) -> Result<Vec<Level>, AppError> {
-    let cats = match soft(get_json::<wire::List<wire::WorkItemTypeCategory>, _>(
-        transport,
-        &Scope::Project,
-        "wit/workitemtypecategories",
-        &[],
-    ))
-    .await?
-    {
-        Ok(l) => l.value,
+    let cats = match soft(type_categories(transport)).await? {
+        Ok(l) => l,
         Err(e) => {
             notes.warn(
                 &[NoteTarget::Levels],
@@ -750,6 +774,7 @@ async fn category_levels<T: Transport>(
                         .collect::<Vec<_>>()
                         .join(" / "),
                     types: found.iter().flat_map(|(_, m)| m.clone()).collect(),
+                    id: None,
                 }
             })
             .collect()
@@ -763,6 +788,7 @@ async fn category_levels<T: Transport>(
                     Level {
                         name: c.name.clone(),
                         types: members.clone(),
+                        id: None,
                     },
                 ))
             })
@@ -916,7 +942,7 @@ fn forward_names<'a>(pairs: impl IntoIterator<Item = &'a DependencyLink>) -> Str
 }
 
 /// The server has dependency-topology link types for tests and shared steps, so keep only pairs
-/// with links between level items (or preset pairs if counting fails).
+/// with links between level items (or preset pairs if counting fails: then `false`).
 async fn used_dependencies<T: Transport>(
     transport: &T,
     fields: &FieldMap,
@@ -924,9 +950,9 @@ async fn used_dependencies<T: Transport>(
     levels: &[Level],
     presets: &[Profile],
     notes: &mut Notes,
-) -> Result<Vec<DependencyLink>, AppError> {
+) -> Result<(Vec<DependencyLink>, bool), AppError> {
     if candidates.is_empty() {
-        return Ok(candidates);
+        return Ok((candidates, true));
     }
     let mut candidates = candidates;
     let mut skipped: Vec<DependencyLink> = Vec::new();
@@ -960,7 +986,7 @@ async fn used_dependencies<T: Transport>(
             forward_names(&left)
         ));
         skipped_note(&skipped, notes);
-        return Ok(kept);
+        return Ok((kept, false));
     };
     skipped_note(&skipped, notes);
     let (used, unused): (Vec<_>, Vec<_>) = candidates
@@ -988,7 +1014,7 @@ async fn used_dependencies<T: Transport>(
             ));
         }
     }
-    Ok(used.into_iter().map(|(d, _)| d).collect())
+    Ok((used.into_iter().map(|(d, _)| d).collect(), true))
 }
 
 /// The candidate whose link type a refused query names: a 400-class refusal whose server
@@ -1642,6 +1668,7 @@ mod tests {
             .map(|l| Level {
                 name: l.join("+"),
                 types: l.iter().map(|t| s(t)).collect(),
+                id: None,
             })
             .collect();
         p.types = names
@@ -1918,6 +1945,69 @@ mod tests {
         );
         assert_eq!(targets("skip a level"), Some(vec![NoteTarget::Levels]));
         assert_eq!(targets("Closest preset"), Some(vec![]));
+    }
+
+    #[tokio::test]
+    async fn the_starting_point_holds_the_process_and_nothing_of_the_team() {
+        let mut backlog = backlog_json();
+        backlog["portfolioBacklogs"][0]["id"] = json!("Ex.Betas");
+        backlog["portfolioBacklogs"][1]["workItemTypes"] = json!([]);
+        let route = "work/backlogconfiguration";
+        // The team puts Delta on a level, the process does not.
+        let mut process = backlog.clone();
+        process["requirementBacklog"]["workItemTypes"] = json!([{ "name": "Gamma" }]);
+        let t = with_backlog(base())
+            .with(Scope::Team("Demo Team".into()), route, Ok(backlog.clone()))
+            .with(Scope::Project, route, Ok(process));
+        let d = detect(&t, &target(), &presets(), || NOW).await.unwrap();
+        // The profile still follows the team: Delta on its level, no hidden level.
+        assert_eq!(level_types(&d)[2], ["Gamma", "Delta"]);
+        assert_eq!(d.profile.levels.len(), 4);
+        assert_eq!(d.profile.levels[1].id.as_deref(), Some("Ex.Betas"));
+        let start = serde_json::to_value(d.profile.starting_point).unwrap();
+        assert_eq!(
+            start,
+            json!({
+                "types": [
+                    { "name": "Alpha", "states": [{ "name": "Open", "category": "proposed" }, { "name": "Done", "category": "completed" }] },
+                    { "name": "Beta", "states": [{ "name": "Open", "category": "proposed" }, { "name": "Doing", "category": "resolved" }, { "name": "Parked", "category": "proposed" }] },
+                    { "name": "Gamma", "states": [{ "name": "Open", "category": "proposed" }, { "name": "Shut", "category": "removed" }] },
+                    { "name": "Delta", "states": [{ "name": "Open", "category": "proposed" }] },
+                    { "name": "Leaf", "states": [{ "name": "Open", "category": "proposed" }] }
+                ],
+                "levels": [
+                    { "name": "Hidden", "types": [] },
+                    { "name": "Alphas", "types": ["Alpha"] },
+                    { "name": "Betas", "types": ["Beta"], "id": "Ex.Betas" },
+                    { "name": "Gammas", "types": ["Gamma"] },
+                    { "name": "Leaves", "types": ["Leaf"] }
+                ],
+                "dependencies": [{ "forward": "Ex.Dep.Ahead", "reverse": "Ex.Dep.Back" }],
+                "fields": { "points": "Ex.Effort", "changed_date": "Ex.Changed", "closed_date": "Ex.Closed", "backlog_rank": "Ex.Rank" }
+            })
+        );
+
+        // Now the process does so too.
+        let t = t.with(Scope::Project, route, Ok(backlog));
+        let d = detect(&t, &target(), &presets(), || NOW).await.unwrap();
+        let levels = d.profile.starting_point.unwrap().levels.unwrap();
+        assert_eq!(levels[3].types, ["Gamma", "Delta"]);
+    }
+
+    #[tokio::test]
+    async fn the_starting_point_leaves_out_what_could_not_be_read() {
+        let mut t =
+            with_backlog(base()).with(Scope::Project, "wit/fields", Err(ErrorCode::Forbidden));
+        t.deps = None;
+        let d = detect(&t, &target(), &presets(), || NOW).await.unwrap();
+        assert_eq!(d.profile.levels.len(), 4);
+        let start = d.profile.starting_point.unwrap();
+        assert_eq!(start.types.len(), 5);
+        // The backlog configuration without a team is not there.
+        assert_eq!(
+            (start.levels, start.dependencies, start.fields),
+            (None, None, None)
+        );
     }
 
     #[tokio::test]
