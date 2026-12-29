@@ -40,18 +40,20 @@ import { ProfilesList } from './profileList';
 import { Guide, jumpToTarget, NotesPanel } from './profileNotesPanel';
 import { EditorSections, sectionItem } from './profileSections';
 import {
-  afterRefusal,
   afterSave,
   canMove,
+  firstSetupTargets,
   moveDraft,
   profileTargets,
   saveRequest,
   shownDraft,
   targetsWithDrafts,
   unsavedElsewhere,
+  withDetected,
   type EarlierVersion,
   type Editing,
 } from './profileTarget';
+import { afterWait, isEmpty, NOTHING, placeChange, placeOf, saveAll, type Waited } from './saving';
 import { ScopeChoice, UseProcessProfile } from './scopeChoice';
 
 export interface SavedInfo {
@@ -119,7 +121,7 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
   const project = activeProject(snap?.settings);
   const [editing, setEditing] = useState<Editing>({ scope: 'project', drafts: {}, overlay: null });
   const { scope, drafts } = editing;
-  const targets = targetsWithDrafts(profileTargets(snap), drafts);
+  const targets = firstSetupTargets(snap, targetsWithDrafts(profileTargets(snap), drafts), editing);
   // The draft for the project came from a preset or an import.
   const [projectOnly, setProjectOnly] = useState(false);
   const target = targets.find((t) => t.scope === scope);
@@ -142,6 +144,20 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
   const [open, setOpen] = useState<string[]>([]);
   const [ui, setUiState] = useState({ perType: false, details: false });
   const [openNotes, setOpenNotes] = useState<ReadonlySet<number>>(() => new Set());
+  // The desktop app can find while the dialog is open that the project moved.
+  const [known, setKnown] = useState({ snap, moves: 0 });
+  if (snap !== known.snap) {
+    const { change, left, text } = afterWait(known.snap, snap, editing);
+    setKnown({ snap, moves: known.moves + (change ? 1 : 0) });
+    if (change) {
+      setEditing(left);
+      setDetected(null);
+      setReview(null);
+      setLeaving(false);
+      if (!left.drafts.project) setProjectOnly(false);
+      setMessage({ kind: 'info', text });
+    }
+  }
   const title = useRef<HTMLHeadingElement>(null);
   const leaveBtn = useRef<HTMLButtonElement>(null);
   const previousLink = useRef<HTMLButtonElement>(null);
@@ -197,16 +213,29 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
     setOpenNotes(new Set());
     setDetected(null);
     setGuide(false);
-    choose('project');
+    // It replaces the project's draft, and without any saved profile the only one.
+    setEditing(({ found, ...e }) => ({
+      ...e,
+      scope: 'project',
+      ...(found && found.scope !== 'project' && snap?.profile && { found }),
+    }));
     setProjectOnly(true);
     put('project', next);
     setMessage({ kind: 'info', text: `${what} for ${project?.name ?? 'this project'} only. Nothing is saved yet.` });
   }
 
+  // For every answer that the dialog waits for. Null: it is closed, or the answer is for another project or process.
+  async function still<T>(work: () => Promise<T>): Promise<{ value: T } | null> {
+    const start = placeOf(store.get().snapshot);
+    const value = await work();
+    return alive.current && !placeChange(start, placeOf(store.get().snapshot)) ? { value } : null;
+  }
+
   async function applyPreset(p: Profile | undefined): Promise<void> {
     if (!p) return;
-    const d = await store.detectQuiet();
-    if (!alive.current) return;
+    const got = await still(() => store.detectQuiet());
+    if (!got) return;
+    const d = got.value;
     putForProject('profile' in d ? edit.addServerStates(p, d.profile) : p, `Loaded the preset "${p.name}"`);
   }
 
@@ -224,8 +253,8 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
 
   async function detect(): Promise<void> {
     const base = comparable ? draft : null;
-    const d = await store.detectProfile();
-    if (!d || !alive.current) return;
+    const d = (await still(() => store.detectProfile()))?.value;
+    if (!d) return;
     // While the process has no profile, the first detection is for it.
     const process = profileTargets(store.get().snapshot).find((t) => t.scope === 'process');
     const at = base || process?.start ? scope : 'process';
@@ -247,21 +276,25 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
     // Older hosts omit custom_text_fields.
     setCustomText((d.custom_text_fields as string[] | undefined) ?? []);
     setGuide(false);
-    choose(at);
+    // As it came, without a comparison: a new profile.
+    const first = at === 'process' && next === d.profile;
+    if (first) setEditing((e) => withDetected(e, next, !store.get().snapshot?.profile));
+    else choose(at);
     if (at === 'project' || !snap?.profile) setProjectOnly(false);
     put(at, next);
-    void presetsForFields().then((all) => {
-      if (alive.current) setCustom(Array.isArray(all) ? customNames(next, all) : { states: [], types: [] });
+    void still(presetsForFields).then((got) => {
+      if (got) setCustom(Array.isArray(got.value) ? customNames(next, got.value) : { states: [], types: [] });
     });
   }
 
   // Into the dialog only: a save makes it the version in use.
   function loadPrevious(v: EarlierVersion): void {
-    const before = drafts[scope];
+    const before = editing;
     const notes = detected;
     const lines = draft ? profileDifferences(draft, v.profile) : [];
     const n = plural(lines.length, 'setting changes', 'settings change');
     setDetected(null);
+    if (editing.found?.scope === scope) setEditing(({ found: _, ...e }) => e);
     put(scope, v.profile);
     focusNext.current = undoBtn;
     setMessage({
@@ -270,7 +303,7 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
       changes: lines.map((d) => `${d.what}: ${d.b} (now ${d.a})`),
       undo: () => {
         focusNext.current = previousLink;
-        setEditing((e) => ({ ...e, drafts: { ...e.drafts, [scope]: before } }));
+        setEditing((e) => ({ ...e, drafts: { ...e.drafts, [scope]: before.drafts[scope] }, found: before.found }));
         setDetected(notes);
         setMessage(null);
       },
@@ -283,8 +316,9 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
   }
 
   async function fillAreaPathField(): Promise<void> {
-    const all = await presetsForFields();
-    if (!alive.current) return;
+    const got = await still(presetsForFields);
+    if (!got) return;
+    const all = got.value;
     const { draft: d, overlay: o, scope: now } = latest.current;
     // The person chose another target while the presets loaded: `d` is the draft of that one.
     if (now !== scope) return;
@@ -326,14 +360,14 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
   const request = guide ? null : saveRequest(snap, targets, editing);
 
   // Closes the dialog, unless it still holds changes.
-  function done(saved: Editing, overlay: ProjectOverlay | null): void {
-    const left = afterSave(targets, saved, overlay);
-    if (!left) close();
+  function done(saved: SaveScope, { left, text }: Waited): void {
+    if (isEmpty(left)) close();
     else {
       setEditing(left);
-      setDetected((d) => (d?.scope === saved.scope ? null : d));
+      setDetected((d) => (d?.scope === saved ? null : d));
       const short = targets.find((t) => t.scope === left.scope)?.short ?? '';
-      setMessage({ kind: 'info', text: `Saved. Your changes for ${short} are not saved yet.` });
+      const lines = ['Saved.', text, `Your changes for ${short} are not saved yet.`];
+      setMessage({ kind: 'info', text: lines.filter(Boolean).join(' ') });
       // The save button now saves for another target.
       title.current?.focus();
     }
@@ -342,31 +376,38 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
 
   async function save(): Promise<void> {
     if (!request || !draft || saving || store.get().busy) return;
-    const { profile, overlay: changed } = request;
     // Fill the missing area path field and pause so the user sees the notice before saving.
-    if (edit.needsAreaPathField(profile ?? draft, (changed ?? savedOverlay).area_path)) return fillAreaPathField();
-    // The project settings go first: a save of the profile would hide that somebody else changed
-    // them. A project without a shared profile saves both at once.
-    const apart = !!snap?.profile?.id && !!changed;
+    const area = (request.overlay ?? savedOverlay).area_path;
+    if (edit.needsAreaPathField(request.profile ?? draft, area)) return fillAreaPathField();
     setSaving(true);
-    const settled = !apart || (await store.saveOverlay(changed));
-    const ok = settled && (!profile || (await store.saveProfile(profile, scope, apart ? null : changed)));
+    const host = {
+      snapshot: () => store.get().snapshot,
+      saveOverlay: store.saveOverlay,
+      saveProfile: store.saveProfile,
+    };
+    const r = await saveAll(host, targets, editing, request);
     setSaving(false);
     if (!alive.current) return;
-    const overlayLeft = changed ? null : editing.overlay;
-    if (ok) return done(editing, overlayLeft);
+    if (r.ok) return done(scope, r);
     // The store has read the profiles again.
-    const half = apart && settled;
-    setEditing(afterRefusal(targets, half ? { ...editing, overlay: overlayLeft } : editing));
-    if (!half) return;
-    const text = `The area path and the filter are saved, but the profile is not. ${store.get().error?.message ?? ''}`;
-    setMessage({ kind: 'error', text });
+    setEditing(r.left);
+    const name = project?.name ?? 'this project';
+    if (r.change && isEmpty(r.left)) {
+      const saved = `${r.settings ? ' The area path and the filter are saved.' : ''}${r.first ? ' The detected profile was saved before that.' : ''}`;
+      setMessage({ kind: 'info', text: `${r.text}${saved}` });
+    } else if (r.settings || r.first) {
+      const kept = r.first
+        ? `${r.settings ? 'The area path, the filter and the process profile are saved' : 'The process profile is saved'}, but your changes for ${name} are not.`
+        : 'The area path and the filter are saved, but the profile is not.';
+      setMessage({ kind: 'error', text: `${r.text} ${kept} ${store.get().error?.message ?? ''}`.trim() });
+    } else return;
     store.clearError();
     opts.onSaved?.();
   }
 
   async function leaveOwnProfile(): Promise<void> {
-    const s = store.get().snapshot?.settings;
+    const start = store.get().snapshot;
+    const s = start?.settings;
     if (!s || store.get().busy) return;
     const projects = s.projects.map((p) => (p.id === project?.id ? { ...p, profile_id: null } : p));
     setSaving(true);
@@ -374,7 +415,8 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
     setSaving(false);
     if (!ok || !alive.current) return;
     setLeaving(false);
-    done({ ...editing, scope: 'project' }, editing.overlay);
+    const rest = afterSave(targets, { ...editing, scope: 'project' }, editing.overlay) ?? NOTHING;
+    done('project', afterWait(start, store.get().snapshot, rest));
   }
 
   // Until it is known, the dialog says "The process".
@@ -584,7 +626,7 @@ function ProfileView({ store, opts, saving, setSaving, close }: ViewProps) {
           {editable && (
             <EditorSections
               // The fields keep what is being typed: another target starts afresh.
-              key={scope}
+              key={`${scope}${known.moves}`}
               p={draft}
               apply={apply}
               ui={ui}

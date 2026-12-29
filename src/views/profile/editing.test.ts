@@ -6,16 +6,17 @@ import type { SaveScope } from '../../api/generated/SaveScope';
 import { planSave, processReach, profileRole, resolveProfile, withProcessProfile } from '../../domain/profileRules';
 import { DEFAULT_SETTINGS, EMPTY_OVERLAY, projectEntry } from '../../domain/settings';
 import {
-  afterRefusal,
-  afterSave,
   canMove,
+  firstSetupTargets,
   moveDraft,
   profileTargets,
   saveRequest,
   shownDraft,
   targetsWithDrafts,
+  withDetected,
   type Editing,
 } from './profileTarget';
+import { afterWait, isEmpty, placeOf, saveAll } from './saving';
 
 const base = shared.base.profile as unknown as Profile;
 
@@ -57,7 +58,14 @@ function createHost(pins: Array<string | null>, process: string | null, foreign:
   const mark = (id: string | null) => profiles.get(id ?? '')?.hidden_types ?? [];
   return {
     marksOf: (i: number) => mark(used(i)),
-    processMarks: () => mark(settings.process_defaults.t ?? null),
+    processMarks: (template: string) => mark(settings.process_defaults[template] ?? null),
+    // Project A moves to another process, with a profile or without one.
+    move(filled: boolean) {
+      if (filled) profiles.set('q', { ...base, id: 'q', name: 'q', hidden_types: ['other process'] });
+      const projects = settings.projects.map((p) => (p.id === 'a' ? { ...p, process_template_id: 't2' } : p));
+      const process_defaults = { ...settings.process_defaults, ...(filled && { t2: 'q' }) };
+      settings = { ...settings, projects, process_defaults };
+    },
     pin(i: number, id: string | null) {
       settings = { ...settings, projects: settings.projects.map((p, k) => (k === i ? { ...p, profile_id: id } : p)) };
     },
@@ -114,7 +122,7 @@ function createHost(pins: Array<string | null>, process: string | null, foreign:
   };
 }
 
-function play(seed: number, count: Record<string, number>): void {
+async function play(seed: number, count: Record<string, number>): Promise<void> {
   const random = randomNumbers(seed);
   const anyPin = () => [null, null, 'g', 'g', 'own'][random(5)] ?? null;
   const host = createHost([anyPin(), anyPin(), anyPin()], random(3) > 0 ? 'p' : null, random(3) > 0);
@@ -127,15 +135,36 @@ function play(seed: number, count: Record<string, number>): void {
   // What somebody else changed since the page read it: the profiles, or the filter.
   let conflict = false;
   let filtered = false;
+  // Only what was made for a profile that the project keeps is still there after a move.
+  const dropMade = (found: Editing['found']) => {
+    const pinned = snap.profile_role === 'own' || snap.profile_role === 'shared';
+    const stays = (s: SaveScope) => pinned && s !== 'process' && !(s === 'project' && found?.scope === 'project');
+    made = made.filter((m) => stays(m.scope));
+    loaded = new Set([...loaded].filter(stays));
+    if (!pinned) expect(editing.drafts, `seed ${seed}`).toEqual({});
+    expect(editing.drafts.process, `seed ${seed}`).toBeUndefined();
+  };
   for (let step = 0; step < 14; step++) {
     const at = `seed ${seed}, step ${step}`;
-    const targets = targetsWithDrafts(profileTargets(snap), editing.drafts);
+    const targets = firstSetupTargets(snap, targetsWithDrafts(profileTargets(snap), editing.drafts), editing);
     const { scope } = editing;
     const target = targets.find((t) => t.scope === scope);
     const draft = shownDraft(target, editing.drafts);
     const action = random(12);
     const process = targets.find((t) => t.scope === 'process');
-    if (action <= 1 && (draft || !snap.profile)) {
+    const { template } = placeOf(snap);
+    if (action === 8 && template === 't' && random(6) === 0) {
+      // The project moves while a detection runs: its answer is for the old process, and is not used.
+      const { found } = editing;
+      const start = snap;
+      host.move(random(2) === 0);
+      snap = host.read();
+      const waited = afterWait(start, snap, editing);
+      expect(waited.change, at).toBe('process');
+      editing = waited.left;
+      dropMade(found);
+      count.movedInDetection = (count.movedInDetection ?? 0) + 1;
+    } else if (action <= 1 && (draft || !snap.profile)) {
       const mark = `edit-${step}`;
       const next = { ...(draft ?? base), hidden_types: [...(draft ?? { hidden_types: [] }).hidden_types, mark] };
       editing = { ...editing, drafts: { ...editing.drafts, [scope]: next } };
@@ -175,11 +204,13 @@ function play(seed: number, count: Record<string, number>): void {
     } else if (action === 7 && target?.previous) {
       const before = { draft: editing.drafts[scope], made, loaded };
       loaded = new Set([...loaded, scope]);
+      const { found } = editing;
       editing = { ...editing, drafts: { ...editing.drafts, [scope]: target.previous.profile } };
+      if (found?.scope === scope) delete editing.found;
       // The person replaces the draft. Undo brings it back.
       made = made.filter((m) => m.scope !== scope);
       if (random(2)) {
-        editing = { ...editing, drafts: { ...editing.drafts, [scope]: before.draft } };
+        editing = { ...editing, drafts: { ...editing.drafts, [scope]: before.draft }, ...(found && { found }) };
         made = before.made;
         loaded = before.loaded;
         count.undone = (count.undone ?? 0) + 1;
@@ -188,60 +219,118 @@ function play(seed: number, count: Record<string, number>): void {
       // A detection is for the process while that has no profile.
       if (process?.start) continue;
       const mark = `detected-${step}`;
-      // As in the dialog: one draft while nothing is saved.
-      const others = snap.profile ? editing.drafts : {};
       made = made.filter((m) => m.scope !== 'process' && !!snap.profile);
       made.push({ mark, scope: 'process' });
-      const next = { ...base, hidden_types: [mark] };
-      editing = { ...editing, scope: 'process', drafts: { ...others, process: next } };
+      editing = withDetected(editing, { ...base, hidden_types: [mark] }, !snap.profile);
       count.detected = (count.detected ?? 0) + 1;
+      const [mine] = targets;
+      const taken = !!mine && !!process && (!snap.profile || canMove(targets, editing, process, mine));
+      if (taken && random(2)) {
+        // The person takes it for the project, and changes it, maybe back to the profile in use.
+        editing = moveDraft(editing, 'process', 'project');
+        const back = random(4) === 0 && mine.start;
+        const edited = back ? { ...back } : { ...base, hidden_types: random(2) ? [mark, `own-${step}`] : [mark] };
+        editing = { ...editing, scope: 'project', drafts: { ...editing.drafts, project: edited } };
+        made = made.filter((m) => m.mark !== mark && m.scope !== 'project');
+        if (!back) made.push(...edited.hidden_types.map((m) => ({ mark: m, scope: 'project' as const })));
+        loaded.delete('project');
+      }
     } else if (action >= 9) {
       const request = saveRequest(snap, targets, editing);
       const mine = made.filter((m) => m.scope === scope).map((m) => m.mark);
       const { overlay: filter } = editing;
+      const shared = scope === 'project' && request?.scope === 'process';
       // A draft without an edit is no change: saving it could undo what somebody else saved.
-      if (target?.base && mine.length === 0 && !loaded.has(scope)) expect(request?.profile ?? null, at).toBeNull();
+      if (target?.base && mine.length === 0 && !loaded.has(scope) && !request?.first && !shared)
+        expect(request?.profile ?? null, at).toBeNull();
       if (!request) {
         if (mine.length > 0) expect(target?.gone, at).toBe(true);
         continue;
       }
       if (mine.length > 0) expect(request.profile, at).not.toBeNull();
       const others = [host.marksOf(1), host.marksOf(2)];
-      // As in the dialog: the project settings first, and a new project saves both at once.
-      const apart = !!snap.profile;
-      const settled = !request.overlay || !apart || !filtered;
-      const kept = settled && (!request.profile || (!conflict && host.save(request.profile, scope)));
-      if (request.overlay && settled && (apart || kept)) host.setFilter(request.overlay.wiql_filter);
-      const filterLeft = request.overlay ? null : filter;
+      const detected = editing.found?.profile.hidden_types;
+      // The project's draft came from a detection for the process: that gets it without the project's changes.
+      if (request.first || shared) expect((request.first ?? request.profile)?.hidden_types, at).toEqual(detected);
+      const moveAt = template === 't' && random(6) === 0 ? 1 + random(2) : 0;
+      let writes = 0;
+      const { found } = editing;
+      const write = async (saves: () => boolean) => {
+        // The draft was made for the process before.
+        expect(placeOf(snap).template, `${at}: written after the move`).toBe(template);
+        const done = saves();
+        if (++writes === moveAt) host.move(random(2) === 0);
+        snap = host.read();
+        return done;
+      };
+      const r = await saveAll(
+        {
+          snapshot: () => snap,
+          saveOverlay: (o) =>
+            write(() => {
+              if (!filtered) host.setFilter(o.wiql_filter);
+              return !filtered;
+            }),
+          saveProfile: (p, to, o) =>
+            write(() => {
+              // The second of the two saves can fail alone.
+              if (conflict || (request.first && p !== request.first && random(4) === 0)) return false;
+              const done = host.save(p, to);
+              if (done && o) host.setFilter(o.wiql_filter);
+              return done;
+            }),
+        },
+        targets,
+        editing,
+        request,
+      );
+      const { ok: kept, first: begun, settings: half } = r;
+      if (r.change) count.movedInSave = (count.movedInSave ?? 0) + 1;
+      if (begun) {
+        expect([host.processMarks(template), process?.saved], at).toEqual([detected, null]);
+        count[kept ? 'both' : 'begun'] = (count[kept ? 'both' : 'begun'] ?? 0) + 1;
+      }
+      if (kept && shared) count.follows = (count.follows ?? 0) + 1;
+      const filterLeft = half || (kept && request.overlay) ? null : filter;
+      // A process never gets a profile that was not detected or edited for it.
+      expect(host.processMarks(template), at).not.toContain(FOREIGN);
       if (kept && request.profile) {
-        const now = scope === 'process' ? host.processMarks() : host.marksOf(0);
-        // A process never gets a profile that was not detected or edited for it.
-        expect(host.processMarks(), at).not.toContain(FOREIGN);
+        const now = scope === 'process' || (shared && r.change) ? host.processMarks(template) : host.marksOf(0);
         if (scope === 'process' && !process?.saved) count.first = (count.first ?? 0) + 1;
         expect(now, at).toEqual(expect.arrayContaining(mine));
-        if (scope === 'project') expect([host.marksOf(1), host.marksOf(2)], at).toEqual(others);
+        // Another project changes only when its process gets its first profile, and only to that one.
+        if (scope === 'project')
+          [host.marksOf(1), host.marksOf(2)].forEach((marks, i) => {
+            if (!(begun || shared) || marks !== host.processMarks(template)) expect(marks, at).toEqual(others[i]);
+          });
         loaded.delete(scope);
         for (const m of made) if (m.scope !== scope) expect(now, at).not.toContain(m.mark);
         made = made.filter((m) => m.scope !== scope);
       }
+      editing = r.left;
+      expect(r.left.overlay, at).toBe(filterLeft);
+      if (r.change) dropMade(found);
       if (kept) {
-        const left = afterSave(targets, editing, filterLeft);
-        if (!left) {
+        if (isEmpty(r.left)) {
           expect([made, filterLeft], at).toEqual([[], null]);
           return;
         }
-        expect(left.overlay, at).toBe(filterLeft);
-        editing = left;
         count.saved = (count.saved ?? 0) + 1;
       } else {
-        const half = apart && settled && !!request.overlay;
-        editing = afterRefusal(targets, half ? { ...editing, overlay: null } : editing);
+        // It stays a change, whatever the profile in use is.
+        if (editing.found && editing.drafts[editing.found.scope]) loaded.add(editing.found.scope);
+        if (begun && !r.change) {
+          const now = targetsWithDrafts(profileTargets(snap), editing.drafts);
+          // Also a draft that equals the profile from before: the project follows the new one by now.
+          expect(shownDraft(now[0], editing.drafts)?.hidden_types, at).toEqual(draft?.hidden_types);
+          // The process has it.
+          made = made.filter((m) => !detected?.includes(m.mark));
+        }
         const what = half ? 'half' : 'refused';
         count[what] = (count[what] ?? 0) + 1;
       }
       filtered = false;
       conflict = false;
-      snap = host.read();
     }
     // What is not saved is still there, under a target that the dialog shows.
     const shown = targetsWithDrafts(profileTargets(snap), editing.drafts);
@@ -253,10 +342,24 @@ function play(seed: number, count: Record<string, number>): void {
   }
 }
 
-it('saves an edit for the target it was made for, or keeps it in sight, in any order of actions', () => {
+it('saves an edit for the target it was made for, or keeps it in sight, in any order of actions', async () => {
   const count: Record<string, number> = {};
-  for (let seed = 1; seed <= 8000; seed++) play(seed, count);
+  for (let seed = 1; seed <= 10_000; seed++) await play(seed, count);
   // The sequences reach every case.
-  for (const what of ['saved', 'half', 'refused', 'moved', 'gone', 'undone', 'detected', 'first'])
+  for (const what of [
+    'saved',
+    'half',
+    'refused',
+    'moved',
+    'gone',
+    'undone',
+    'detected',
+    'first',
+    'both',
+    'begun',
+    'follows',
+    'movedInDetection',
+    'movedInSave',
+  ])
     expect(count[what], what).toBeGreaterThan(50);
 }, 30_000);

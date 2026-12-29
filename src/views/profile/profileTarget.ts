@@ -41,6 +41,8 @@ export interface Editing {
   overlay: ProjectOverlay | null;
   // A save was tried since the dialog opened, so a draft can be older than the profile it is for.
   tried?: true;
+  // A detection for a process without a profile, as it came, and the target whose draft it became.
+  found?: { profile: Profile; scope: SaveScope };
 }
 
 const MAX_NAMES = 8;
@@ -184,6 +186,45 @@ export function targetsWithDrafts(targets: Target[], drafts: Drafts): Target[] {
   return [project, group, ...rest];
 }
 
+/** A detection is for the process while that has no profile. `alone`: it replaces every draft. */
+export const withDetected = (editing: Editing, profile: Profile, alone: boolean): Editing => ({
+  ...editing,
+  scope: 'process',
+  drafts: alone ? { process: profile } : { ...editing.drafts, process: profile },
+  found: { profile, scope: 'process' },
+});
+
+// The project's draft is a version of what was detected for its process, and that has no profile yet.
+function detectedFirst(snap: AppSnapshot | null, targets: Target[], { found }: Editing): Profile | null {
+  const process = targets.find((t) => t.scope === 'process');
+  const known = !!activeProject(snap?.settings)?.process_template_id;
+  return found?.scope === 'project' && known && process && !process.saved ? found.profile : null;
+}
+
+// The project needs no save of its own: it will use the new profile of its process as it is, or its own did not change.
+const followsProcess = (snap: AppSnapshot | null, project: Target, draft: Profile | null, first: Profile): boolean =>
+  sameContent(draft, !snap?.profile || snap.profile_role === 'fallback' ? first : project.base);
+
+/** The targets, with what a save for the project does while its process has no profile. */
+export function firstSetupTargets(snap: AppSnapshot | null, targets: Target[], editing: Editing): Target[] {
+  const { found, drafts } = editing;
+  // Without any saved profile there is one draft, which moves along with the choice.
+  const chosen = found && !snap?.profile ? { ...editing, found: { ...found, scope: 'project' as const } } : editing;
+  const first = detectedFirst(snap, targets, chosen);
+  const process = targets.find((t) => t.scope === 'process');
+  if (!first || !process) return targets;
+  return targets.map((t) => {
+    if (t.scope !== 'project') return t;
+    const follows = followsProcess(snap, t, drafts.project ?? first, first);
+    return {
+      ...t,
+      hint: `The process gets the detected profile. Your changes are for ${t.short} only.`,
+      button: follows ? process.button : `Save for ${t.short} and the process`,
+      warning: process.warning,
+    };
+  });
+}
+
 export const shownDraft = (t: Target | undefined, drafts: Drafts): Profile | null =>
   t ? (drafts[t.scope] ?? t.start) : null;
 
@@ -215,11 +256,16 @@ export function canMove(targets: Target[], { drafts, tried }: Editing, from: Tar
 
 export function moveDraft(editing: Editing, from: SaveScope, to: SaveScope): Editing {
   const { [from]: moved, ...others } = editing.drafts;
-  return { ...editing, drafts: moved ? { ...others, [to]: moved } : others };
+  const { found } = editing;
+  return {
+    ...editing,
+    drafts: moved ? { ...others, [to]: moved } : others,
+    ...(found?.scope === from && { found: { ...found, scope: to } }),
+  };
 }
 
 // A draft without a change would undo what a save or somebody else changed in the profile below it.
-const editedOnly = (targets: Target[], drafts: Drafts): Drafts =>
+export const editedOnly = (targets: Target[], drafts: Drafts): Drafts =>
   Object.fromEntries(targets.filter((t) => isEdited(t, drafts)).map((t) => [t.scope, drafts[t.scope]]));
 
 /**
@@ -230,17 +276,33 @@ export function afterSave(targets: Target[], editing: Editing, overlay: ProjectO
   const others = targets.filter((t) => t.scope !== editing.scope);
   const drafts = editedOnly(others, editing.drafts);
   const scope = overlay ? 'project' : others.find((t) => drafts[t.scope])?.scope;
-  return scope ? { scope, drafts, overlay, tried: true } : null;
+  const found = editing.found && drafts[editing.found.scope] && { found: editing.found };
+  return scope ? { scope, drafts, overlay, tried: true, ...found } : null;
+}
+
+/**
+ * The project moved to another process while the dialog was open. A draft of the old process, or of the profile that
+ * the project followed there, is not for the new one. `pinned`: the project keeps its profile.
+ */
+export function afterProcessChange({ found, ...editing }: Editing, pinned: boolean): Editing {
+  const { project, shared } = editing.drafts;
+  const drafts = pinned ? { ...(shared && { shared }), ...(project && found?.scope !== 'project' && { project }) } : {};
+  const first = shared && !drafts.project && pinned ? 'shared' : 'project';
+  return { ...editing, scope: pinned && editing.scope !== 'process' ? editing.scope : first, drafts };
 }
 
 /** After a refused save. Takes the targets from before it. */
-export const afterRefusal = (targets: Target[], editing: Editing): Editing => ({
-  ...editing,
-  drafts: editedOnly(targets, editing.drafts),
-  tried: true,
-});
+export function afterRefusal(targets: Target[], editing: Editing): Editing {
+  const { drafts, found } = editing;
+  // It is a change even if it equals the profile in use: the process can have got its own one by now.
+  const taken = found && drafts[found.scope] && { [found.scope]: drafts[found.scope] };
+  return { ...editing, drafts: { ...editedOnly(targets, drafts), ...taken }, tried: true };
+}
 
 export interface SaveRequest {
+  // Saved for the process before the profile: what was detected for it, without the changes for the project.
+  first: Profile | null;
+  scope: SaveScope;
   // Null: only the area path or the filter changed, so no profile is written.
   profile: Profile | null;
   // Null: the project keeps its area path and filter.
@@ -255,10 +317,15 @@ export function saveRequest(snap: AppSnapshot | null, targets: Target[], editing
   if (!target || target.gone || !profile) return null;
   // The area path and the filter belong to the project. The first save of all takes them along.
   const overlay = scope === 'project' || !snap?.profile ? editing.overlay : null;
+  const first = scope === 'project' ? detectedFirst(snap, targets, editing) : null;
+  if (first && followsProcess(snap, target, profile, first))
+    return { first: null, scope: 'process', profile: first, overlay };
   // A profile from before shared profiles (without an id) has to be saved with them.
-  if (!hasChange(target, drafts) && (!overlay || profile.id)) return overlay && { profile: null, overlay };
+  if (!first && !hasChange(target, drafts) && (!overlay || profile.id))
+    return overlay && { first, scope, profile: null, overlay };
   // A new profile next to the one it was copied from gets a name of its own.
   const owner = scope === 'process' ? snap?.process_name : activeProject(snap?.settings)?.name;
-  const copied = !target.saved && owner && snap?.profile?.id && profile.name === snap.profile.name;
-  return { profile: copied ? { ...profile, name: `${profile.name} (${owner})` } : profile, overlay };
+  const from = first ?? (snap?.profile?.id ? snap.profile : null);
+  const copied = !target.saved && owner && profile.name === from?.name;
+  return { first, scope, profile: copied ? { ...profile, name: `${profile.name} (${owner})` } : profile, overlay };
 }
