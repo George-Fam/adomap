@@ -57,6 +57,16 @@ pub trait AzureDevOpsClient {
         auth: &dyn Authenticator,
     ) -> impl Future<Output = Result<ProjectInfo, AppError>> + Send;
 
+    /// Id and name of the project's process, in one request. The id is empty with the XML process
+    /// model, where a project keeps the process it was created with, and when the server does not
+    /// tell it.
+    fn project_process(
+        &self,
+        connection: &Connection,
+        project_id: &str,
+        auth: &dyn Authenticator,
+    ) -> impl Future<Output = Result<(String, String), AppError>> + Send;
+
     fn list_teams(
         &self,
         connection: &Connection,

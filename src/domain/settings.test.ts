@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { Profile } from '../api/generated/Profile';
 import type { ProfileSource } from '../api/generated/ProfileSource';
-import { DEFAULT_SETTINGS, EMPTY_OVERLAY, isServicesHost, profileNotice, servicesOrganization } from './settings';
+import {
+  DEFAULT_SETTINGS,
+  EMPTY_OVERLAY,
+  isServicesHost,
+  moveText,
+  profileNotice,
+  servicesOrganization,
+} from './settings';
 
 const project = (id: string, template: string) => ({
   id,
@@ -43,6 +50,17 @@ describe('profileNotice', () => {
       kind: 'unknown_process',
       text: 'C has no profile for its process yet. Using collection default "Agile".',
     });
+  });
+
+  it('takes the message about a move from the error of a process without a profile', () => {
+    const none = 'No process profile yet: detect it or load a preset.';
+    const told = 'Atlas moved to the Scrum process in Azure DevOps.';
+    expect(moveText({ code: 'no_profile', message: `${told} ${none}` })).toBe(told);
+    // An ordinary first set-up, in both apps.
+    for (const message of [none, 'No process profile yet.'])
+      expect(moveText({ code: 'no_profile', message })).toBeNull();
+    expect(moveText({ code: 'server', message: `${told} ${none}` })).toBeNull();
+    expect(moveText(null)).toBeNull();
   });
 
   it('says nothing without a resolved profile (the web extension)', () => {

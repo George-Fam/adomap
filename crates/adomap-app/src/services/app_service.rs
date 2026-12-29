@@ -46,6 +46,8 @@ pub struct AppService<S, A, K, F> {
     field_lists: Mutex<HashMap<String, BTreeSet<String>>>,
     // By project; in memory only, because a process can be renamed.
     process_names: Mutex<HashMap<String, String>>,
+    // By project: moves to another process that no successful refresh has told the page yet.
+    untold_moves: Mutex<HashMap<String, String>>,
     // Retains dropped history caches by scope so switching a project's team and back avoids refetching (#159).
     parked_history: Mutex<Vec<(String, HistoryCache)>>,
     warnings: Vec<String>,
@@ -165,6 +167,7 @@ where
             migrated: Mutex::new(HashSet::new()),
             field_lists: Mutex::new(HashMap::new()),
             process_names: Mutex::new(HashMap::new()),
+            untold_moves: Mutex::default(),
             parked_history: Mutex::new(Vec::new()),
             warnings: Vec::new(),
             held: Arc::default(),
@@ -260,16 +263,20 @@ where
         lock_unpoisoned(&self.process_names)
     }
 
+    fn untold_moves(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        lock_unpoisoned(&self.untold_moves)
+    }
+
     fn process_name(&self, settings: &Settings, project: &ProjectEntry) -> Option<String> {
         let key = lookup_key(settings, &project.id);
         self.process_names().get(&key).cloned()
     }
 
     // The caller holds the write lock for the sign-in that asked.
-    fn keep_process_name(&self, settings: &Settings, info: &ProjectInfo) {
-        if !info.process_name.is_empty() {
-            let key = lookup_key(settings, &info.id.to_ascii_lowercase());
-            self.process_names().insert(key, info.process_name.clone());
+    fn keep_process_name(&self, settings: &Settings, project_id: &str, name: &str) {
+        if !name.is_empty() {
+            let key = lookup_key(settings, &project_id.to_ascii_lowercase());
+            self.process_names().insert(key, name.to_string());
         }
     }
 
@@ -315,6 +322,7 @@ where
         self.failed_lookups().clear();
         self.field_lists().clear();
         self.process_names().clear();
+        self.untold_moves().clear();
     }
 
     fn current_sign_in(&self) -> u64 {
@@ -597,7 +605,7 @@ where
             return settings;
         };
         if let Some(info) = &found {
-            self.keep_process_name(&settings, info);
+            self.keep_process_name(&settings, &info.id, &info.process_name);
         }
         let Some(mut fresh) = SettingsStore::load(&self.files) else {
             return settings;
@@ -673,26 +681,34 @@ where
 
     pub async fn refresh_with(&self, code_sign_in: bool) -> Result<Refreshed, AppError> {
         let (settings, sign_in) = self.start()?;
-        let profiles = ProfileStore::list(&self.files);
-        let no_profile = || {
-            AppError::new(
-                ErrorCode::NoProfile,
-                "No process profile yet: detect it or load a preset.",
-            )
-        };
-        active(&settings)?;
+        let known = !needs_learning(active(&settings)?);
         let auth = self
             .authenticator_with(&settings, sign_in, code_sign_in)
             .await?;
-        // The profile of a process can only be found once the project's process is known.
-        if !needs_learning(active(&settings)?) {
-            resolve(&settings, active(&settings)?, &profiles).ok_or_else(no_profile)?;
-        }
         let made_for = settings.connection.clone();
-        let settings = self.learn_active(settings, &auth, false).await;
+        // First, because the process decides which profile is used and filled.
+        let settings = if known {
+            self.follow_move(settings, &auth).await?
+        } else {
+            self.learn_active(settings, &auth, false).await
+        };
         same_connection(&made_for, &settings)?;
         let project = active(&settings)?;
-        let (profile, _) = resolve(&settings, project, &profiles).ok_or_else(no_profile)?;
+        let key = lookup_key(&settings, &project.id);
+        let untold = self.untold_moves().get(&key).cloned();
+        let with_move = |mut e: AppError| {
+            if let Some(told) = &untold {
+                e.message = format!("{told} {}", e.message);
+            }
+            e
+        };
+        let profiles = ProfileStore::list(&self.files);
+        let (profile, _) = resolve(&settings, project, &profiles).ok_or_else(|| {
+            with_move(AppError::new(
+                ErrorCode::NoProfile,
+                "No process profile yet: detect it or load a preset.",
+            ))
+        })?;
         let target = settings.target(project);
         let scope = history_scope(&target, &project.overlay, &profile);
         let (profile, notice) = self
@@ -703,7 +719,7 @@ where
             .fetch_all(&target, &profile, &project.overlay, auth.as_ref())
             .await;
         auth.main_answer(settings.connection.auth, &data);
-        let data = data?;
+        let data = data.map_err(with_move)?;
         let fetched_at = unix_now();
         let _guard = self.same_sign_in(auth.sign_in)?;
         // Past snapshots stay valid across refreshes of the same target, and come back with
@@ -728,12 +744,87 @@ where
                 history,
             },
         )?;
+        let moved = self.untold_moves().remove(&key);
         Ok(Refreshed {
             data,
             fetched_at,
             profile: notice.is_some().then_some(profile),
-            notice,
+            moved: moved.is_some().then_some(true),
+            notice: match (moved, notice) {
+                (Some(moved), Some(filled)) => Some(format!("{moved} {filled}")),
+                (moved, filled) => moved.or(filled),
+            },
         })
+    }
+
+    // Asks for the process of a project that adomap knows, and saves the new one after a move. No
+    // profile and no default changes. `Err`: the server is not there, or it refuses the Windows
+    // account, which can count as a wrong password. So nothing else is asked then.
+    async fn follow_move(
+        &self,
+        settings: Settings,
+        auth: &AuthHandle<'_, K, F>,
+    ) -> Result<Settings, AppError> {
+        let project = active(&settings)?;
+        let connection = &settings.connection;
+        let reply = self
+            .source
+            .project_process(connection, &project.id, auth.as_ref())
+            .await;
+        let (template, name) = match reply {
+            Ok(found) => found,
+            Err(e) => {
+                let windows = connection.auth == AuthKind::Windows && e.code == ErrorCode::Auth;
+                let stops = windows || matches!(e.code, ErrorCode::Network | ErrorCode::Tls);
+                return if stops { Err(e) } else { Ok(settings) };
+            }
+        };
+        let _guard = self.same_sign_in(auth.sign_in)?;
+        self.keep_process_name(&settings, &project.id, &name);
+        // The page may have saved the settings during the request.
+        let Some(mut now) = SettingsStore::load(&self.files) else {
+            return Ok(settings);
+        };
+        same_connection(connection, &now)?;
+        let Some(at) = now.projects.iter().position(|p| p.id == project.id) else {
+            return Ok(now);
+        };
+        if template.is_empty() || template == now.projects[at].process_template_id {
+            return Ok(now);
+        }
+        let profiles = ProfileStore::list(&self.files);
+        let used = |s: &Settings| {
+            let found = resolve_profile(s, &s.projects[at], saved(&profiles));
+            found.map(|r| (r.profile_id, r.source))
+        };
+        let before = used(&now);
+        now.projects[at].process_template_id = template;
+        SettingsStore::save(&self.files, &now)?;
+        let after = used(&now);
+        let id = |u: &Option<(String, ProfileSource)>| u.as_ref().map(|(id, _)| id.clone());
+        if id(&before) != id(&after) {
+            // Drawn with the profile of the old process.
+            CacheStore::clear(&self.files, &project.id);
+        }
+        let uses = match after.map(|(_, source)| source) {
+            Some(ProfileSource::Pinned) => " It keeps its profile.".to_string(),
+            Some(ProfileSource::ProcessDefault) => {
+                " It now uses the profile of that process.".to_string()
+            }
+            Some(ProfileSource::CollectionDefault) => format!(
+                " That process has no profile yet, so {} uses the collection default.",
+                project.name
+            ),
+            None => String::new(),
+        };
+        let process = match name.as_str() {
+            "" => "another process".to_string(),
+            name => format!("the {name} process"),
+        };
+        let told = format!("{} moved to {process} in Azure DevOps.{uses}", project.name);
+        let key = lookup_key(&now, &project.id);
+        self.untold_moves().insert(key, told);
+        Ok(now)
     }
 
     async fn fill_profile(
@@ -789,13 +880,8 @@ where
             self.learn_active(settings, &auth, true).await;
         } else if self.process_name(&settings, project).is_none() {
             let auth = self.authenticator(&settings, sign_in).await?;
-            let reply = self
-                .source
-                .project_info(&settings.connection, &project.id, auth.as_ref())
-                .await;
-            if let (Ok(info), Ok(_guard)) = (reply, self.same_sign_in(auth.sign_in)) {
-                self.keep_process_name(&settings, &info);
-            }
+            // Quiet, as before: the page only wants the name.
+            let _ = self.follow_move(settings, &auth).await;
         }
         Ok(self.load_state())
     }
@@ -940,6 +1026,13 @@ where
                         && o.connection.collection == settings.connection.collection
                 })
                 .and_then(|o| o.legacy_keyring_account.clone());
+            // Only a lookup changes a known process: the page can still hold the one before a move.
+            for n in &mut settings.projects {
+                let mut known = old.iter().flat_map(|o| &o.projects);
+                if let Some(p) = known.find(|p| p.id == n.id && !needs_learning(p)) {
+                    n.process_template_id = p.process_template_id.clone();
+                }
+            }
             // A blank token (empty or only whitespace) keeps the stored one.
             let token = form.token.trim();
             let auth_changed = old
@@ -1426,6 +1519,13 @@ mod tests {
     #[derive(Default)]
     struct FakeSource {
         lookups: std::sync::atomic::AtomicUsize,
+        // Id and name of the process of every project; the id is empty as with the XML model.
+        process: Mutex<(String, String)>,
+        process_reads: std::sync::atomic::AtomicUsize,
+        process_error: Mutex<Option<ErrorCode>>,
+        // The fetch fails for this profile.
+        unfit: Mutex<Option<(String, ErrorCode)>>,
+        fetched_with: Mutex<Vec<String>>,
         down: std::sync::atomic::AtomicBool,
         field_reads: std::sync::atomic::AtomicUsize,
         no_activated: std::sync::atomic::AtomicBool,
@@ -1444,12 +1544,16 @@ mod tests {
         async fn fetch_all(
             &self,
             _: &Target,
-            _: &Profile,
+            profile: &Profile,
             _: &ProjectOverlay,
             _: &dyn Authenticator,
         ) -> Result<Snapshot, AppError> {
             self.pause().await;
-            Ok(Snapshot::default())
+            self.fetched_with.lock().unwrap().push(profile.id.clone());
+            match &*self.unfit.lock().unwrap() {
+                Some((id, code)) if *id == profile.id => Err(AppError::new(*code, "refused")),
+                _ => Ok(Snapshot::default()),
+            }
         }
         async fn fetch_history(
             &self,
@@ -1539,6 +1643,21 @@ mod tests {
                 .find(|p| p.name.to_lowercase() == project.to_lowercase() || p.id == project)
                 .ok_or_else(|| AppError::new(ErrorCode::NotFound, "missing"))
         }
+        async fn project_process(
+            &self,
+            _: &Connection,
+            _: &str,
+            _: &dyn Authenticator,
+        ) -> Result<(String, String), AppError> {
+            self.process_reads.fetch_add(1, Ordering::SeqCst);
+            if self.down.load(Ordering::SeqCst) {
+                return Err(AppError::new(ErrorCode::Network, "unreachable"));
+            }
+            match *self.process_error.lock().unwrap() {
+                Some(code) => Err(AppError::new(code, "refused")),
+                None => Ok(self.process.lock().unwrap().clone()),
+            }
+        }
         async fn list_teams(
             &self,
             _: &Connection,
@@ -1558,10 +1677,12 @@ mod tests {
     impl AuthFactory for FakeAuth {
         fn authenticator(
             &self,
-            _: &Connection,
+            c: &Connection,
             token: Option<Secret>,
         ) -> Result<Box<dyn Authenticator>, AppError> {
-            assert_eq!(token.unwrap().expose(), "secret");
+            if c.auth != AuthKind::Windows {
+                assert_eq!(token.unwrap().expose(), "secret");
+            }
             Ok(Box::new(NoAuth))
         }
     }
@@ -2113,11 +2234,9 @@ mod tests {
             BTreeMap::from([(id, "Learnt".to_string())])
         );
         let app = super::tests::app(&mem);
-        let lookups = || app.source.lookups.load(std::sync::atomic::Ordering::SeqCst);
-        app.save_profile(profile(), SaveScope::Process, None, None)
-            .unwrap();
-        app.refresh().await.unwrap();
-        assert_eq!((app.load_state().process_name, lookups()), (None, 0));
+        *app.source.process.lock().unwrap() = (String::new(), "Synthetic".into());
+        let reads = || app.source.process_reads.load(Ordering::SeqCst);
+        assert_eq!((app.load_state().process_name, reads()), (None, 0));
         app.source
             .down
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -2129,7 +2248,188 @@ mod tests {
             let snap = app.learn_project().await.unwrap();
             assert_eq!(snap.process_name.as_deref(), Some("Synthetic"));
         }
-        assert_eq!(lookups(), 2);
+        assert_eq!(reads(), 2);
+    }
+
+    // Projects a and b are on the process t1, c on t2. Each process has a profile.
+    fn two_processes(mem: &Mem) -> (TestApp<'_>, [String; 2]) {
+        let app = app(mem);
+        app.save_settings(three_projects()).unwrap();
+        let save = |id: &str| {
+            let draft = Profile {
+                name: format!("Process of {id}"),
+                ..profile()
+            };
+            app.save_profile(draft, SaveScope::Process, None, Some(id.into()))
+                .unwrap();
+            let settings = app.load_state().settings.unwrap();
+            let of = settings.projects.iter().find(|p| p.id == id).unwrap();
+            settings.process_defaults[&of.process_template_id].clone()
+        };
+        let ids = ["a", "c"].map(save);
+        *app.source.process.lock().unwrap() = ("t1".into(), "First".into());
+        (app, ids)
+    }
+
+    fn move_to(app: &TestApp<'_>, id: &str, name: &str) {
+        *app.source.process.lock().unwrap() = (id.into(), name.into());
+    }
+
+    #[tokio::test]
+    async fn a_moved_project_follows_the_profile_of_its_new_process() {
+        let mem = Mem::default();
+        let (app, [first, second]) = two_processes(&mem);
+        let r = app.refresh().await.unwrap();
+        assert_eq!((r.moved, r.notice), (None, None));
+        let mut expected = app.load_state().settings.unwrap();
+        // The server has this field, but the refresh no longer uses the old profile.
+        let old = |p: &mut Profile| p.fields.activated_date = None;
+        old(mem.profiles.borrow_mut().get_mut(&first).unwrap());
+        let profiles = mem.profiles.borrow().clone();
+
+        move_to(&app, "t2", "Second");
+        let r = app.refresh().await.unwrap();
+        let told = "a moved to the Second process in Azure DevOps. It now uses the profile of that process.";
+        assert_eq!((r.moved, r.notice.as_deref()), (Some(true), Some(told)));
+        let snap = app.load_state();
+        assert_eq!(snap.profile.as_ref().unwrap().id, second);
+        assert_eq!(snap.process_name.as_deref(), Some("Second"));
+        assert_eq!(snap.process_projects, ["a", "c"]);
+        assert!(snap.data.is_some());
+        // Only the process of this project was saved.
+        expected.projects[0].process_template_id = "t2".into();
+        assert_eq!(snap.settings.unwrap(), expected);
+        assert_eq!(*mem.profiles.borrow(), profiles);
+        // A page that still has the old process cannot write it back.
+        let mut stale = expected.clone();
+        stale.projects[0].process_template_id = "t1".into();
+        stale.projects[0].overlay.area_path = "Atlas".into();
+        let token = String::new();
+        app.save_settings(SettingsForm {
+            settings: stale,
+            token,
+        })
+        .unwrap();
+        expected.projects[0].overlay.area_path = "Atlas".into();
+        assert_eq!(app.load_state().settings.unwrap(), expected);
+
+        let r = app.refresh().await.unwrap();
+        assert_eq!((r.moved, r.notice), (None, None));
+        let used = app.source.fetched_with.lock().unwrap().clone();
+        assert_eq!(used, [first, second.clone(), second]);
+        assert_eq!(app.source.process_reads.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_moved_project_keeps_a_profile_of_its_own() {
+        let mem = Mem::default();
+        let (app, _) = two_processes(&mem);
+        let own = app
+            .save_profile(profile(), SaveScope::Project, None, None)
+            .unwrap()
+            .profile
+            .unwrap();
+        move_to(&app, "t2", "");
+        let notice = app.refresh().await.unwrap().notice.unwrap();
+        let told = "a moved to another process in Azure DevOps. It keeps its profile.";
+        assert_eq!(notice, told);
+        let snap = app.load_state();
+        assert_eq!(snap.profile_role, Some(ProfileRole::Own));
+        // It still names the process it was made for.
+        assert_eq!(snap.profile.unwrap(), own);
+        assert_eq!(own.process_template_id, "t1");
+        assert_eq!(*app.source.fetched_with.lock().unwrap(), [own.id]);
+    }
+
+    #[tokio::test]
+    async fn a_moved_project_whose_process_has_no_profile() {
+        for fallback in [false, true] {
+            let mem = Mem::default();
+            let (app, [first, _]) = two_processes(&mem);
+            if fallback {
+                let mut settings = app.load_state().settings.unwrap();
+                settings.default_profile_id = Some(first);
+                let token = String::new();
+                app.save_settings(SettingsForm { settings, token }).unwrap();
+            }
+            move_to(&app, "t3", "Third");
+            let told = "a moved to the Third process in Azure DevOps.";
+            match app.refresh().await {
+                Ok(r) => {
+                    assert!(fallback);
+                    let rest = "That process has no profile yet, so a uses the collection default.";
+                    assert_eq!(r.notice.unwrap(), format!("{told} {rest}"));
+                }
+                Err(e) => {
+                    assert!(!fallback);
+                    assert_eq!(e.code, ErrorCode::NoProfile);
+                    assert!(e.message.starts_with(told), "{}", e.message);
+                    assert!(app.load_state().data.is_none());
+                    // Moved on to a process with a profile: found by the next refresh.
+                    move_to(&app, "t2", "Second");
+                    assert_eq!(app.refresh().await.unwrap().moved, Some(true));
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_move_is_told_by_the_first_refresh_that_loads_the_items() {
+        let mem = Mem::default();
+        let (app, [_, second]) = two_processes(&mem);
+        move_to(&app, "t2", "Second");
+        *app.source.unfit.lock().unwrap() = Some((second.clone(), ErrorCode::Server));
+        let told = "a moved to the Second process in Azure DevOps.";
+        let e = app.refresh().await.unwrap_err();
+        assert!(e.message.starts_with(told), "{}", e.message);
+        assert_eq!(app.load_state().profile.unwrap().id, second);
+        assert!(app.refresh().await.is_err());
+        *app.source.unfit.lock().unwrap() = None;
+        let r = app.refresh().await.unwrap();
+        assert!(r.notice.unwrap().starts_with(told));
+        assert_eq!(r.moved, Some(true));
+        assert_eq!(app.refresh().await.unwrap().moved, None);
+
+        // Found when the profile dialog asked for the name of the process.
+        let mem = Mem::default();
+        let (app, _) = two_processes(&mem);
+        move_to(&app, "t2", "Second");
+        app.learn_project().await.unwrap();
+        assert_eq!(app.refresh().await.unwrap().moved, Some(true));
+    }
+
+    #[tokio::test]
+    async fn a_process_that_is_not_told_changes_nothing() {
+        let mem = Mem::default();
+        let (app, [first, _]) = two_processes(&mem);
+        app.refresh().await.unwrap();
+        let before = app.load_state();
+        // As with the XML model, or when the server refuses only this.
+        move_to(&app, "", "First");
+        let r = app.refresh().await.unwrap();
+        assert_eq!((r.moved, r.notice), (None, None));
+        move_to(&app, "t2", "Second");
+        *app.source.process_error.lock().unwrap() = Some(ErrorCode::Auth);
+        assert_eq!(app.refresh().await.unwrap().moved, None);
+        assert_eq!(app.load_state().settings, before.settings);
+
+        // Not there, or a refused Windows account: met once, and the items stay.
+        let fetched = || app.source.fetched_with.lock().unwrap().len();
+        assert_eq!(fetched(), 3);
+        app.source.down.store(true, Ordering::SeqCst);
+        assert_eq!(app.refresh().await.unwrap_err().code, ErrorCode::Network);
+        app.source.down.store(false, Ordering::SeqCst);
+        let mut settings = before.settings.clone().unwrap();
+        settings.connection.auth = AuthKind::Windows;
+        SettingsStore::save(&app.files, &settings).unwrap();
+        assert_eq!(app.refresh().await.unwrap_err().code, ErrorCode::Auth);
+        assert_eq!(fetched(), 3);
+        let now = app.load_state();
+        assert!(now.data.is_some());
+        assert_eq!(
+            (now.settings, now.profile.unwrap().id),
+            (Some(settings), first)
+        );
     }
 
     #[test]

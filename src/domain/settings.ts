@@ -1,3 +1,4 @@
+import type { AppError } from '../api/generated/AppError';
 import type { AppSnapshot } from '../api/generated/AppSnapshot';
 import type { ProjectEntry } from '../api/generated/ProjectEntry';
 import type { ProjectInfo } from '../api/generated/ProjectInfo';
@@ -157,6 +158,15 @@ export function profileNotice(snapshot: AppSnapshot | null | undefined): Profile
         ? `Uses profile "${profile.name}", shared with ${otherProjects(others)}.`
         : `Uses profile "${profile.name}".`,
   };
+}
+
+// The desktop app puts the message about a move before this one (`refresh` in `app_service.rs`).
+const NO_PROFILE = 'No process profile yet';
+
+/** What a refresh without a profile says about a move to another process. Null for any other error. */
+export function moveText(error: AppError | null): string | null {
+  const at = error?.code === 'no_profile' ? error.message.indexOf(NO_PROFILE) : -1;
+  return error && at > 0 ? error.message.slice(0, at).trim() : null;
 }
 
 export const SERVICES_ROOT = 'https://dev.azure.com';

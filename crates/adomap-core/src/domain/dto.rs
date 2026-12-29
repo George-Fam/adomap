@@ -90,6 +90,10 @@ pub struct Refreshed {
     pub profile: Option<Profile>,
     #[serde(default)]
     pub notice: Option<String>,
+    /// The project moved to another process, so the settings changed too: read the state again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub moved: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

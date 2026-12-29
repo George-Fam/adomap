@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from '@fluentui/react-components';
 import type { ReactNode } from 'react';
+import { moveText } from '../../domain/settings';
 import type { Store } from '../../state/store';
 import '../../styles/profile.css';
 import type { NixieDate } from '../overview/nixie';
@@ -78,7 +79,9 @@ export function openNixie(date: NixieDate): void {
   ));
 }
 
-export function openProfile(store: Store, opts: ProfileOptions = {}): void {
+export function openProfile(store: Store, options: ProfileOptions = {}): void {
+  // The dialog opens because the project moved to a process without a profile.
+  const opts = { ...options, notice: moveText(store.get().error) };
   store.clearError();
   openDialog('profile', (close) => (
     <LoadedDialog part={profile} title="Profile" onClose={close}>
