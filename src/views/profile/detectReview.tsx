@@ -11,7 +11,7 @@ import {
   DialogTitle,
   Text,
 } from '@fluentui/react-components';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { ProcessDifference } from '../../domain/processDiff';
 import { plural } from '../shared/format';
 import { GROUPS, linkName, tick, tickedAtFirst, type Group, type Review, type ReviewLine } from './detectAgain';
@@ -93,24 +93,20 @@ function lineHint(line: ReviewLine, review: Review): string {
   return d.part === 'link' ? 'Used for dependency links.' : now;
 }
 
-interface LineProps {
-  line: ReviewLine;
-  review: Review;
-  ticked: boolean;
+/** A line to select. `ticked` null: it cannot be selected, and the hint says why. */
+export function CheckLine(props: {
+  label: string;
+  hint: string;
+  ticked: boolean | null;
+  disabled?: boolean;
   onTick: (on: boolean) => void;
-}
-
-function Line({ line, review, ticked, onTick }: LineProps) {
+  children?: ReactNode;
+}) {
+  const { label, hint, ticked, disabled = false, onTick } = props;
   const id = useId();
-  const label = lineLabel(line, review);
-  const labelOf = (key: string): string => {
-    const other = review.lines.find((l) => l.key === key);
-    return other ? lineLabel(other, review) : '';
-  };
-  const also = line.needs.length > 0 ? ` Also selects ${names(line.needs.map(labelOf))}.` : '';
   return (
     <div className="detect-line">
-      {line.blocked ? (
+      {ticked === null ? (
         <Text as="p" block>
           {label}
         </Text>
@@ -118,15 +114,27 @@ function Line({ line, review, ticked, onTick }: LineProps) {
         <Checkbox
           label={label}
           aria-describedby={id}
+          disabled={disabled}
           checked={ticked}
           onChange={(_, d) => onTick(d.checked === true)}
         />
       )}
       <Text as="p" block size={200} id={id} className="settings-hint">
-        {whyNot(line, labelOf) ?? `${lineHint(line, review)}${also}`}
+        {hint}
       </Text>
+      {props.children}
     </div>
   );
+}
+
+/** What a line says next to its checkbox. */
+export function lineTexts(line: ReviewLine, review: Review): { label: string; hint: string } {
+  const labelOf = (key: string): string => {
+    const other = review.lines.find((l) => l.key === key);
+    return other ? lineLabel(other, review) : '';
+  };
+  const also = line.needs.length > 0 ? ` Also selects ${names(line.needs.map(labelOf))}.` : '';
+  return { label: lineLabel(line, review), hint: whyNot(line, labelOf) ?? `${lineHint(line, review)}${also}` };
 }
 
 export interface DetectReviewProps {
@@ -145,11 +153,10 @@ export function DetectReview({ review, onBack, onApply }: DetectReviewProps) {
     lines
       .filter((l) => l.group === group)
       .map((l) => (
-        <Line
+        <CheckLine
           key={l.key}
-          line={l}
-          review={review}
-          ticked={picked.has(l.key)}
+          {...lineTexts(l, review)}
+          ticked={l.blocked ? null : picked.has(l.key)}
           onTick={(on) => setPicked((old) => tick(lines, old, l.key, on))}
         />
       ));
