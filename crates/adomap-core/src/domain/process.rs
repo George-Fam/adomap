@@ -31,10 +31,16 @@ pub struct ProcessShape {
     pub link_types: Option<Vec<DependencyLink>>,
     /// Reference names by `FieldMap` key. No entry: the process has no such field, or the version
     /// that read it did not know the key. `unlisted:<key>`: a field of the profile that the server
-    /// did not list at the last review.
+    /// did not list at the last review. `declined:process`: the id of the process that the project
+    /// moved to, when somebody said that its own profile keeps the old one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub fields: Option<BTreeMap<String, String>>,
+    /// By type: states that items used and the process did not list, and somebody was asked about.
+    /// Not compared, so a state that the process lists later is new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unlisted_states: Option<BTreeMap<String, Vec<String>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

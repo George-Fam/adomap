@@ -195,6 +195,19 @@ pub struct ProjectEntry {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub ask_profile: bool,
+    /// Types of levels that the team hides and somebody chose to show in this project. They are not
+    /// asked about again until the project hides them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub shown_types: Vec<String>,
+}
+
+impl ProjectEntry {
+    /// What the project hides was decided later.
+    pub fn tidy_shown_types(&mut self) {
+        let hidden = &self.overlay.hidden_types;
+        self.shown_types.retain(|t| !hidden.contains(t));
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -374,6 +387,7 @@ impl Settings {
             p.profile_id = normalize_profile_id(p.profile_id.take())?;
             p.previous_profile_id = normalize_profile_id(p.previous_profile_id.take())?;
             p.process_template_id = p.process_template_id.trim().to_ascii_lowercase();
+            p.tidy_shown_types();
         }
         self.active_project = self
             .active_project
@@ -899,6 +913,7 @@ mod tests {
             team_units: Default::default(),
             previous_profile_id: None,
             ask_profile: false,
+            shown_types: vec![],
         }
     }
 

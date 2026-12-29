@@ -470,6 +470,7 @@ fn detached_snapshot(
             team_units: Default::default(),
             previous_profile_id: None,
             ask_profile: false,
+            shown_types: vec![],
         };
         let mut settings = Settings {
             connection,

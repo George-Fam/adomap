@@ -594,11 +594,31 @@ describe('extClient save scopes', () => {
     expect(await own()).toMatchObject({ projects: [PROJECT_ID], previous: { profile: { name: 'Three' } } });
   });
 
+  it('keeps the types that a project shows although its team hides them, until it hides them', async () => {
+    const { data, open } = two();
+    const a = createStore(open(PROJECT_ID, 'Test User'));
+    await a.load();
+    await a.saveProfile(profile('Agile'), 'process');
+    // Another page answered for another type meanwhile.
+    data.docs.set(PROJECT_KEY, { ...data.docs.get(PROJECT_KEY)!, shown_types: ['Goal'], __etag: 90 });
+    const overlay = a.get().snapshot!.settings!.projects[0]!.overlay;
+    expect(await a.saveOverlay(overlay, ['Epic', 'Task'])).toBe(true);
+    expect(data.docs.get(PROJECT_KEY)?.shown_types).toEqual(['Goal', 'Epic', 'Task']);
+    expect(await a.saveOverlay({ ...overlay, hidden_types: ['Epic'] })).toBe(true);
+    expect(data.docs.get(PROJECT_KEY)?.shown_types).toEqual(['Goal', 'Task']);
+    await a.saveProfile(profile('Mine'), 'project', { ...overlay, hidden_types: ['Epic', 'Goal', 'Task'] });
+    expect(data.docs.get(PROJECT_KEY)).not.toHaveProperty('shown_types');
+  });
+
   it('gives the names of the projects it knows, and of its process, without a request of its own', async () => {
     const { data, open } = two();
     await open(OTHER, 'Other User').getState();
     data.docs.set(`${PROJECTS_COLLECTION}/unnamed`, { id: 'unnamed', __etag: 1 });
-    expect((await open(PROJECT_ID, 'Test User').getState()).project_names).toEqual({ [PROJECT_ID]: '1', [OTHER]: '2' });
+    data.docs.set(`${PROJECTS_COLLECTION}/hides`, { id: 'hides', overlay: { hidden_types: ['Epic'] }, __etag: 1 });
+    expect(await open(PROJECT_ID, 'Test User').getState()).toMatchObject({
+      project_names: { [PROJECT_ID]: '1', [OTHER]: '2' },
+      project_hidden_types: { hides: ['Epic'] },
+    });
 
     const project_info = vi.fn(async (_s: string, id: string) =>
       JSON.stringify({ id, name: 'Demo Project', process_template_id: 't1', process_name: 'Agile' }),

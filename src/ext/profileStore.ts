@@ -83,9 +83,16 @@ interface ProjectState {
   overlay: ProjectOverlay;
   team_units: Record<string, BurndownUnit>;
   ask_profile?: true;
+  shown_types?: string[];
 }
 
 type ShownChoice = { profile_id: string | null; ask_profile?: boolean | undefined };
+
+// What the project hides was decided later.
+function tidyShown({ shown_types = [], ...p }: ProjectState): ProjectState {
+  const shown = shown_types.filter((t) => !p.overlay.hidden_types.includes(t));
+  return shown.length > 0 ? { ...p, shown_types: shown } : p;
+}
 
 const answered = ({ ask_profile: _, ...p }: ProjectState): ProjectState => p;
 
@@ -96,6 +103,7 @@ export interface ProfileView {
   processProjects: string[];
   processExceptions: string[];
   projectNames: Record<string, string>;
+  projectHiddenTypes: Record<string, string[]>;
   project: ProjectState;
   defaults: CollectionDefaults;
   summaries: ProfileSummary[];
@@ -236,6 +244,7 @@ function projectOf(doc: ExtDocument): ProjectState {
     overlay: overlayOf(doc.overlay),
     team_units: teamUnitsOf(doc.team_units),
     ...(doc.ask_profile === true && { ask_profile: true }),
+    ...(strings(doc.shown_types).length > 0 && { shown_types: strings(doc.shown_types) }),
   };
 }
 
@@ -417,6 +426,7 @@ export function createProfileStore(
       overlay: p?.overlay ?? fallback?.overlay ?? EMPTY_OVERLAY,
       team_units: p?.team_units ?? {},
       ...(p?.ask_profile && { ask_profile: true }),
+      ...(p?.shown_types && { shown_types: p.shown_types }),
     };
   }
 
@@ -435,7 +445,7 @@ export function createProfileStore(
       (d) => (d ? projectOf(d) : hostState()),
       (cur) => {
         const next = build(cur);
-        return next ? projectDoc(next, by, extra) : null;
+        return next ? projectDoc(tidyShown(next), by, extra) : null;
       },
     );
     projects.set(host.id, entry);
@@ -936,6 +946,16 @@ export function createProfileStore(
     if (changed) throw await overtaken('project', 'changed the settings of this project');
   }
 
+  // Types of a level that the team hides and this project shows.
+  async function addShownTypes(types: string[]): Promise<void> {
+    if (!loaded) await load();
+    if (fallback) throw onOldProfile('Answer', 'the answer');
+    await writeProject((cur) => {
+      const base = cur ?? hostState();
+      return { ...base, shown_types: [...new Set([...(base.shown_types ?? []), ...types])] };
+    }, stamp());
+  }
+
   const onOldProfile = (what: string, again: string) =>
     storageError(
       `${what} not saved: this project still uses a profile from before shared profiles. Open Profile and save once to move it to shared profiles, then save ${again} again.`,
@@ -983,6 +1003,9 @@ export function createProfileStore(
       processProjects: processReach(shown, known, project, exists),
       processExceptions: processExceptions(shown, known, project, exists),
       projectNames: Object.fromEntries(known.filter((p) => p.name).map((p) => [p.id, p.name])),
+      projectHiddenTypes: Object.fromEntries(
+        known.filter((p) => p.overlay.hidden_types.length > 0).map((p) => [p.id, p.overlay.hidden_types]),
+      ),
       project,
       defaults: shown,
       summaries,
@@ -995,6 +1018,7 @@ export function createProfileStore(
     save,
     saveDefaults,
     saveOverlay,
+    addShownTypes,
     saveTeamUnits,
     pin,
     answer,

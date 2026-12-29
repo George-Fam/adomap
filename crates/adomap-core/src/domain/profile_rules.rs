@@ -411,6 +411,7 @@ mod tests {
                     team_units: Default::default(),
                     previous_profile_id: p.previous_profile_id.clone(),
                     ask_profile: false,
+                    shown_types: vec![],
                 })
                 .collect(),
             process_defaults: case.defaults.process_defaults.clone(),

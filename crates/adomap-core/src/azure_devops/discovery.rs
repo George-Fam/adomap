@@ -384,6 +384,7 @@ async fn read<T: Transport>(
         dependencies: (counted && relation_types.is_some()).then(|| links.dependencies.clone()),
         link_types: relation_types.as_deref().and_then(server_dependency_pairs),
         fields: server_fields.as_ref().map(|_| shape::fields(&fields)),
+        unlisted_states: None,
     };
 
     let hidden_types = preset

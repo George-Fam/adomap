@@ -994,6 +994,7 @@ fn with_project(settings: Settings, name: &str) -> SettingsForm {
             team_units: Default::default(),
             previous_profile_id: None,
             ask_profile: false,
+            shown_types: vec![],
         },
     );
     settings.active_project = None;

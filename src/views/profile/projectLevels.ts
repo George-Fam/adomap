@@ -1,9 +1,10 @@
 import type { Level } from '../../api/generated/Level';
 import type { Profile } from '../../api/generated/Profile';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
+import type { SaveScope } from '../../api/generated/SaveScope';
 import type { AppSnapshot } from '../../api/generated/AppSnapshot';
 import { hideInProject } from '../../domain/projectView';
-import { activeProject } from '../../domain/settings';
+import { activeProject, EMPTY_OVERLAY } from '../../domain/settings';
 import type { SaveRequest } from './profileTarget';
 
 // `some`: the project hides a part of its types, for example after a type moved to another level.
@@ -42,6 +43,19 @@ export function hidesEverything(snap: AppSnapshot | null, { profile, overlay, sc
   if (!next || showsLevels(next, overlay ?? project.overlay)) return false;
   // A first detection can come without any level.
   return now ? showsLevels(now, project.overlay) : next.levels.length > 0;
+}
+
+/** The other projects that show a level now and would show none after this save, by id. */
+export function leftWithoutLevels(snap: AppSnapshot, profile: Profile, scope: SaveScope): string[] {
+  const using = (id: string) => snap.profiles.find((p) => p.projects.includes(id));
+  const active = snap.settings?.active_project ?? '';
+  const group = using(active)?.projects ?? [];
+  const reached = scope === 'process' ? (snap.process_projects ?? []) : scope === 'shared' ? group : [];
+  return reached.filter((id) => {
+    const overlay = { ...EMPTY_OVERLAY, hidden_types: snap.project_hidden_types?.[id] ?? [] };
+    const now = using(id)?.current?.profile;
+    return id !== active && !showsLevels(profile, overlay) && (!now || showsLevels(now, overlay));
+  });
 }
 
 /** The types of a team's hidden levels that the project does not hide yet. None if no level would be left. */

@@ -33,6 +33,11 @@ pub struct AppSnapshot {
     #[serde(default)]
     #[ts(as = "Option<BTreeMap<String, String>>", optional)]
     pub project_names: BTreeMap<String, String>,
+    /// The types that a project's settings hide, by project id, to find the projects that a profile
+    /// would leave without a level. Projects that hide none are left out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(as = "Option<BTreeMap<String, Vec<String>>>", optional)]
+    pub project_hidden_types: BTreeMap<String, Vec<String>>,
     /// Name of the active project's process. Missing while no answer of the server gave it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
