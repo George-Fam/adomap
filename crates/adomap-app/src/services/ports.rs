@@ -37,6 +37,14 @@ pub trait AzureDevOpsClient {
         presets: &[Profile],
     ) -> impl Future<Output = Result<Detection, AppError>> + Send;
 
+    /// The process as it is now, to compare a saved profile with. A few small requests.
+    fn check(
+        &self,
+        target: &Target,
+        auth: &dyn Authenticator,
+        presets: &[Profile],
+    ) -> impl Future<Output = Result<Detection, AppError>> + Send;
+
     fn field_names(
         &self,
         target: &Target,

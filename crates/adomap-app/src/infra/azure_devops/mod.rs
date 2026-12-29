@@ -52,6 +52,16 @@ impl AzureDevOpsClient for AzureDevOpsSource {
         discovery::detect(&transport, target, presets, unix_now).await
     }
 
+    async fn check(
+        &self,
+        target: &Target,
+        auth: &dyn Authenticator,
+        presets: &[Profile],
+    ) -> Result<Detection, AppError> {
+        let transport = HttpTransport::new(target, auth)?;
+        discovery::check(&transport, target, presets, unix_now).await
+    }
+
     async fn field_names(
         &self,
         target: &Target,

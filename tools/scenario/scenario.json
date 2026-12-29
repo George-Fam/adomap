@@ -126,8 +126,8 @@
     ],
     "backlogs": {
       "portfolio": [
-        { "name": "Initiatives", "rank": 4, "types": ["Initiative"], "category": "Custom.5e1f0c2a-7d3b-4c8e-9a61-0b4d2f8e7c13" },
-        { "name": "Epics", "rank": 3, "types": ["Epic"], "category": "Microsoft.EpicCategory" },
+        { "name": "Initiatives", "rank": 4, "types": ["Initiative"], "category": "Custom.5e1f0c2a-7d3b-4c8e-9a61-0b4d2f8e7c13", "hiddenForNewTeam": true },
+        { "name": "Epics", "rank": 3, "types": ["Epic"], "category": "Microsoft.EpicCategory", "hiddenForNewTeam": true },
         { "name": "Features", "rank": 2, "types": ["Feature"], "category": "Microsoft.FeatureCategory" }
       ],
       "requirement": {

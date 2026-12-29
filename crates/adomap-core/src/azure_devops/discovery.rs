@@ -87,6 +87,32 @@ pub async fn detect<T: Transport>(
     presets: &[Profile],
     now: impl FnOnce() -> u64,
 ) -> Result<Detection, AppError> {
+    read(transport, target, presets, true, now).await
+}
+
+/// The same for a comparison with a saved profile, not for a new one. Without queries, notes and
+/// guesses: what the server does not tell is left out of the starting point. The team that a
+/// person chose does not count, because the answer is for everybody in the project.
+pub async fn check<T: Transport>(
+    transport: &T,
+    target: &Target,
+    presets: &[Profile],
+    now: impl FnOnce() -> u64,
+) -> Result<Detection, AppError> {
+    let mut target = target.clone();
+    target.team.clear();
+    let mut found = read(transport, &target, presets, false, now).await?;
+    found.notes.clear();
+    Ok(found)
+}
+
+async fn read<T: Transport>(
+    transport: &T,
+    target: &Target,
+    presets: &[Profile],
+    thorough: bool,
+    now: impl FnOnce() -> u64,
+) -> Result<Detection, AppError> {
     let mut notes = Notes::default();
 
     // Types first: required, and a wrong project fails here with the server's error.
@@ -172,15 +198,36 @@ pub async fn detect<T: Transport>(
             "Azure DevOps did not give the process model of the project; check the categories of the states.",
         );
     }
-    let backlog = load_backlog(transport, target, project, &mut notes).await?;
-    let sample = match soft(sample_parent_pairs(
-        transport,
-        &preset.fields,
-        &links.parent,
-        parent_opposite.as_deref(),
-    ))
-    .await?
-    {
+    let default_team = project.as_ref().ok().and_then(|p| p.default_team.clone());
+    let (backlog, of_team) = load_backlog(transport, target, project, &mut notes).await?;
+    // What a team hides becomes a setting of the project, the same for everybody. So it comes from
+    // the default team, and never from a team that a person chose.
+    let default_backlog = match default_team {
+        Some(t) if !target.team.trim().is_empty() && !same_name(&target.team, &t.name) => {
+            let scope = Scope::Team(t.name);
+            soft(backlog_configuration(transport, &scope)).await?.ok()
+        }
+        Some(_) if of_team => backlog.clone(),
+        _ => None,
+    };
+    let mut without_team = None;
+    if !thorough {
+        let process = soft(backlog_configuration(transport, &Scope::Project)).await?;
+        without_team = process.ok();
+    }
+    let backlog = backlog.or_else(|| without_team.clone());
+    let sample = if thorough {
+        soft(sample_parent_pairs(
+            transport,
+            &preset.fields,
+            &links.parent,
+            parent_opposite.as_deref(),
+        ))
+        .await?
+    } else {
+        Ok((Vec::new(), 0))
+    };
+    let sample = match sample {
         Ok((pairs, total)) => {
             if total > pairs.len() {
                 notes.info(format!("Parent links sampled: {} of {total}.", pairs.len()));
@@ -203,10 +250,12 @@ pub async fn detect<T: Transport>(
         .map(|t| t.name.clone())
         .collect();
     let mut levels = Vec::new();
-    let mut team_hidden_types = Vec::new();
+    let team_hidden_types = default_backlog
+        .map(|cfg| hidden_types(&cfg, &known, &mut notes))
+        .unwrap_or_default();
     let mut process_levels = None;
     if let Some(cfg) = &backlog {
-        (levels, team_hidden_types) = backlog_levels(cfg, &known, &mut notes);
+        levels = backlog_levels(cfg, &known, &mut notes);
         if levels.is_empty() {
             notes.warn(
                 &[NoteTarget::Levels],
@@ -229,18 +278,18 @@ pub async fn detect<T: Transport>(
         // A team puts bugs on a level of its choice, and its answer does not tell when the process
         // does so itself. Read without a team, the levels are those of the process (checked on
         // Server 25H2). Unread when the profile takes its levels from somewhere else.
-        if !levels.is_empty() {
-            process_levels = soft(backlog_configuration(transport, &Scope::Project))
-                .await?
-                .ok()
-                .map(|cfg| shape::levels(&cfg, &known))
-                .filter(|levels| !levels.is_empty());
+        if thorough && !levels.is_empty() {
+            let process = soft(backlog_configuration(transport, &Scope::Project)).await?;
+            without_team = process.ok();
         }
+        process_levels = without_team
+            .map(|cfg| shape::levels(&cfg, &known))
+            .filter(|levels| !levels.is_empty());
     }
-    if levels.is_empty() {
+    if thorough && levels.is_empty() {
         levels = category_levels(transport, &types, pairs, preset, &mut notes).await?;
     }
-    if levels.is_empty() {
+    if thorough && levels.is_empty() {
         levels = keep_known(infer_levels(pairs), &known);
         if !levels.is_empty() {
             notes.warn(
@@ -249,7 +298,7 @@ pub async fn detect<T: Transport>(
             );
         }
     }
-    if levels.is_empty() {
+    if thorough && levels.is_empty() {
         levels = keep_known(preset.levels.clone(), &known);
         if levels.is_empty() {
             notes.warn(
@@ -282,16 +331,18 @@ pub async fn detect<T: Transport>(
         None => {}
     }
 
-    let (dependencies, counted) = used_dependencies(
-        transport,
-        &preset.fields,
-        std::mem::take(&mut links.dependencies),
-        &levels,
-        presets,
-        &mut notes,
-    )
-    .await?;
-    links.dependencies = dependencies;
+    let mut counted = false;
+    if thorough {
+        (links.dependencies, counted) = used_dependencies(
+            transport,
+            &preset.fields,
+            std::mem::take(&mut links.dependencies),
+            &levels,
+            presets,
+            &mut notes,
+        )
+        .await?;
+    }
 
     let role = |name: &str| {
         backlog
@@ -365,6 +416,11 @@ pub async fn detect<T: Transport>(
         custom_text_fields: custom_text,
         server_fields: server_fields.map(Vec::from_iter).unwrap_or_default(),
         team_hidden_types,
+        link_names: relation_types
+            .as_deref()
+            .map(link_names)
+            .unwrap_or_default(),
+        process_per_project: !inherited,
     })
 }
 
@@ -587,12 +643,17 @@ async fn backlog_configuration<T: Transport>(
     get_json(transport, scope, "work/backlogconfiguration", &[]).await
 }
 
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// Also whether it is the answer for a team: the chosen one, or else the default one.
 async fn load_backlog<T: Transport>(
     transport: &T,
     target: &Target,
     project: Result<wire::Project, AppError>,
     notes: &mut Notes,
-) -> Result<Option<wire::BacklogConfiguration>, AppError> {
+) -> Result<(Option<wire::BacklogConfiguration>, bool), AppError> {
     let team = if !target.team.is_empty() {
         Some(target.team.clone())
     } else {
@@ -614,6 +675,7 @@ async fn load_backlog<T: Transport>(
     let backlog =
         |scope: Scope| async move { soft(backlog_configuration(transport, &scope)).await };
     let mut result = backlog(scope).await?;
+    let of_team = team.is_some() && result.is_ok();
     let mut source = team.map(|t| format!("team {t}"));
     // A team chosen in the settings that cannot serve its backlog (e.g. a new team without a
     // backlog iteration: HTTP 500 TF400497): the project's default team instead.
@@ -637,7 +699,7 @@ async fn load_backlog<T: Transport>(
             if let Some(s) = &source {
                 notes.info(format!("Backlog configuration of {s}."));
             }
-            Ok(Some(cfg))
+            Ok((Some(cfg), of_team))
         }
         Err(e) => {
             notes.warn(
@@ -647,22 +709,20 @@ async fn load_backlog<T: Transport>(
                 e.message
             ),
             );
-            Ok(None)
+            Ok((None, false))
         }
     }
 }
 
-/// Portfolio backlogs by rank (highest first), then requirements, then tasks, and the types of
-/// those that the team hides. Unknown or disabled types are left out; a type is kept in its first
-/// level only. Nothing when the team shows no level.
-fn backlog_levels(
-    cfg: &wire::BacklogConfiguration,
+type PlacedTypes<'a> = Vec<(&'a wire::BacklogLevel, Vec<String>)>;
+
+/// Portfolio backlogs by rank (highest first), then requirements, then tasks. A type is kept in its
+/// first level only. Unknown or disabled types are left out, and returned apart.
+fn placed_types<'a>(
+    cfg: &'a wire::BacklogConfiguration,
     known: &BTreeSet<String>,
-    notes: &mut Notes,
-) -> (Vec<Level>, Vec<String>) {
+) -> (PlacedTypes<'a>, BTreeSet<String>) {
     let mut used = BTreeSet::new();
-    let mut hidden = Vec::new();
-    let mut hidden_types = Vec::new();
     let mut unknown = BTreeSet::new();
     let mut levels = Vec::new();
     for b in shape::backlogs(cfg) {
@@ -674,27 +734,22 @@ fn backlog_levels(
                 types.push(t.name.clone());
             }
         }
-        if types.is_empty() {
-            continue;
+        if !types.is_empty() {
+            levels.push((b, types));
         }
-        if b.is_hidden {
-            hidden.push(b.name.clone());
-            hidden_types.extend(types.iter().cloned());
-        }
-        levels.push(Level {
-            name: b.name.clone(),
-            types,
-            id: b.id.clone(),
-        });
     }
-    if levels.len() == hidden.len() {
-        return (Vec::new(), Vec::new());
-    }
-    if !hidden.is_empty() {
-        notes.info(format!(
-            "Levels that the team hides: {}. They are in the profile, for other projects of the process.",
-            hidden.join(", ")
-        ));
+    (levels, unknown)
+}
+
+/// With the levels that the team hides. Nothing when it shows no level.
+fn backlog_levels(
+    cfg: &wire::BacklogConfiguration,
+    known: &BTreeSet<String>,
+    notes: &mut Notes,
+) -> Vec<Level> {
+    let (placed, unknown) = placed_types(cfg, known);
+    if placed.iter().all(|(b, _)| b.is_hidden) {
+        return Vec::new();
     }
     if !unknown.is_empty() {
         notes.warn(
@@ -705,7 +760,33 @@ fn backlog_levels(
             ),
         );
     }
-    (levels, hidden_types)
+    let level = |(b, types): (&wire::BacklogLevel, Vec<String>)| Level {
+        name: b.name.clone(),
+        types,
+        id: b.id.clone(),
+    };
+    placed.into_iter().map(level).collect()
+}
+
+/// The types of the levels that the team hides. Nothing when it shows no level.
+fn hidden_types(
+    cfg: &wire::BacklogConfiguration,
+    known: &BTreeSet<String>,
+    notes: &mut Notes,
+) -> Vec<String> {
+    let (hidden, shown): (Vec<_>, Vec<_>) = placed_types(cfg, known)
+        .0
+        .into_iter()
+        .partition(|(b, _)| b.is_hidden);
+    if hidden.is_empty() || shown.is_empty() {
+        return Vec::new();
+    }
+    let names: Vec<_> = hidden.iter().map(|(b, _)| b.name.as_str()).collect();
+    notes.info(format!(
+        "Levels that the default team hides: {}. They are in the profile, for other projects of the process.",
+        names.join(", ")
+    ));
+    hidden.into_iter().flat_map(|(_, types)| types).collect()
 }
 
 /// The backlog configuration's state categories win over the type list's.
@@ -1144,13 +1225,25 @@ async fn count_dependency_links<T: Transport>(
     Ok(counts)
 }
 
+fn is_work_item_link(r: &wire::RelationType) -> bool {
+    let usage = r.attributes.usage.as_deref();
+    usage.is_none_or(|u| u == WORK_ITEM_LINK_USAGE)
+}
+
+fn link_names(rels: &[wire::RelationType]) -> BTreeMap<String, String> {
+    rels.iter()
+        .filter(|r| is_work_item_link(r) && !r.name.trim().is_empty())
+        .map(|r| (r.reference_name.clone(), r.name.clone()))
+        .collect()
+}
+
 fn server_dependency_pairs(rels: &[wire::RelationType]) -> Option<Vec<DependencyLink>> {
     let deps: Vec<&wire::RelationType> = rels
         .iter()
         .filter(|r| {
             let a = &r.attributes;
             a.topology.as_deref() == Some(DEPENDENCY_TOPOLOGY)
-                && a.usage.as_deref().is_none_or(|u| u == WORK_ITEM_LINK_USAGE)
+                && is_work_item_link(r)
                 && a.enabled != Some(false)
                 // Links to another organization (Services): WIQL link queries reject them.
                 && a.remote != Some(true)
@@ -2100,7 +2193,7 @@ mod tests {
         let some = read(hides).await;
         assert_eq!(some.profile, all.profile);
         assert_eq!(some.team_hidden_types, ["Alpha", "Leaf"]);
-        let note = "Levels that the team hides: Alphas, Leaves.";
+        let note = "Levels that the default team hides: Alphas, Leaves.";
         assert!(has_note(&some, NoteSeverity::Info, note));
 
         // A team that shows nothing says nothing about the levels.
@@ -2111,6 +2204,101 @@ mod tests {
         let t = with_backlog(base()).with(Scope::Team("Demo Team".into()), route, Ok(nothing));
         let none = read(t).await;
         assert!(none.team_hidden_types.is_empty() && !none.profile.levels.is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_the_default_team_decides_which_levels_are_hidden() {
+        let route = "work/backlogconfiguration";
+        let mut hides = backlog_json();
+        hides["portfolioBacklogs"][2]["isHidden"] = json!(true);
+        let xml = json!({
+            "id": "p1", "name": "Demo", "defaultTeam": { "id": "t1", "name": "Demo Team" },
+            "capabilities": { "processTemplate": { "templateName": "Ex" } },
+        });
+        for is_xml in [false, true] {
+            let server = |default: Result<Value, ErrorCode>, crew: Value| {
+                let t = with_backlog(base())
+                    .with(Scope::Team("Demo Team".into()), route, default)
+                    .with(Scope::Team("Crew".into()), route, Ok(crew))
+                    .with(Scope::Project, route, Ok(backlog_json()));
+                match is_xml {
+                    true => t.with(Scope::Collection, "projects/Demo", Ok(xml.clone())),
+                    false => t,
+                }
+            };
+            let read = async |t: FakeTransport, team: &str| {
+                let mut target = target();
+                target.team = team.into();
+                let detected = detect(&t, &target, &presets(), || NOW).await.unwrap();
+                let checked = check(&t, &target, &presets(), || NOW).await.unwrap();
+                // Else the check asks right after the first save.
+                assert_eq!(checked.team_hidden_types, detected.team_hidden_types);
+                detected.team_hidden_types
+            };
+            let shows = backlog_json();
+            let there = read(server(Ok(hides.clone()), shows.clone()), "Crew").await;
+            assert_eq!(there, ["Alpha"], "xml: {is_xml}");
+            let back = read(server(Ok(shows), hides.clone()), "Crew").await;
+            assert!(back.is_empty(), "xml: {is_xml}");
+            let unread = read(server(Err(ErrorCode::Server), hides.clone()), "Crew").await;
+            assert!(unread.is_empty(), "xml: {is_xml}");
+            let same = read(server(Ok(hides.clone()), backlog_json()), "Demo Team").await;
+            assert_eq!(same, ["Alpha"], "xml: {is_xml}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_check_reads_the_same_process_without_a_query() {
+        let route = "work/backlogconfiguration";
+        let mut backlog = backlog_json();
+        backlog["portfolioBacklogs"][2]["isHidden"] = json!(true);
+        let server = || {
+            let mut t = with_backlog(base())
+                .with(Scope::Team("Demo Team".into()), route, Ok(backlog.clone()))
+                .with(Scope::Project, route, Ok(backlog_json()));
+            t.deps = None;
+            t
+        };
+        let read = async |t: &FakeTransport| {
+            let mut target = target();
+            // Another team that hides nothing: a person chose it.
+            target.team = "Data".into();
+            check(t, &target, &presets(), || NOW).await.unwrap()
+        };
+        let detected = detect(&server(), &target(), &presets(), || NOW).await;
+        let detected = detected.unwrap();
+        let checked = read(&server()).await;
+        assert_eq!(checked.team_hidden_types, ["Alpha"]);
+        assert!(checked.notes.is_empty());
+        // As Azure DevOps shows them, in both directions.
+        for found in [&detected, &checked] {
+            let name = |r: &str| found.link_names.get(r).map(String::as_str);
+            assert_eq!(name("Ex.Dep.Ahead"), Some("Blocks"));
+            assert_eq!(name("Ex.Dep.Back"), Some("Blocked by"));
+        }
+        let [all, now] = [&detected, &checked].map(|d| d.profile.starting_point.clone().unwrap());
+        assert_eq!(now.dependencies, None);
+        assert_eq!(
+            now,
+            ProcessShape {
+                dependencies: None,
+                ..all.clone()
+            }
+        );
+        assert_eq!(checked.profile.types, detected.profile.types);
+
+        // The default team cannot be read, so nothing is known about what it hides.
+        let team = Scope::Team("Demo Team".into());
+        let t = server().with(team.clone(), route, Err(ErrorCode::Server));
+        let part = read(&t).await;
+        assert!(part.team_hidden_types.is_empty());
+        assert_eq!(part.profile.starting_point.unwrap().levels, all.levels);
+
+        // No level is made up from other answers.
+        let t = t.with(Scope::Project, route, Err(ErrorCode::Forbidden));
+        let part = read(&t).await.profile;
+        assert!(part.levels.is_empty());
+        assert_eq!(part.starting_point.unwrap().levels, None);
     }
 
     #[tokio::test]

@@ -7,7 +7,7 @@ import type { ProcessShape } from '../../api/generated/ProcessShape';
 import type { Profile } from '../../api/generated/Profile';
 import { compareProcess, type ProcessDifference } from '../../domain/processDiff';
 import { randomProcesses } from '../../testing/processes';
-import { applyReview, reviewDetected, tick, tickedAtFirst, type Review } from './detectAgain';
+import { applyReview, linkName, reviewDetected, tick, tickedAtFirst, type Review } from './detectAgain';
 import { DetectReview } from './detectReview';
 
 const { base } = shared;
@@ -61,6 +61,17 @@ const changed = {
 };
 
 describe('detecting again', () => {
+  it('has the names of link types, and the reference name for one without a name', () => {
+    const link = { forward: 'Ex.Gate.Next', reverse: 'Ex.Gate.Prev' };
+    const detected = detectedOf({ dependencies: [link] });
+    const review = reviewDetected({ ...detected, link_names: { [link.forward]: 'Opens' } }, profileOf(base.shape));
+    const [d] = lineOf(review, 'link', link.forward).differences;
+    expect([linkName(review, d.name), linkName(review, d.process ?? '')]).toEqual(['Opens', link.reverse]);
+    // Only for the text.
+    expect(JSON.stringify(applyReview(review, first(review)))).not.toContain('Opens');
+    expect(linkName(reviewDetected(detected, profileOf(base.shape)), link.forward)).toBe(link.forward);
+  });
+
   it.each(
     shared.cases.map((c) => [c.name, c as { start?: object | null; process?: object; profile?: object }] as const),
   )('asks nothing twice, whatever is picked: %s', (_, c) => {

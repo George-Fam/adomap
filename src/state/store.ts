@@ -280,6 +280,8 @@ export function createStore(client: Client, options: StoreOptions = {}) {
       return ok;
     },
     detectQuiet: (): Promise<Detection | AppError> => quiet(() => client.detectProfile()),
+    // Beside other actions: nothing waits for it.
+    checkProcess: (): Promise<Detection | AppError> => quiet(() => client.checkProcess()),
     async detectProfile(): Promise<Detection | undefined> {
       const learn = mayLearn();
       const d = await run(() => client.detectProfile());

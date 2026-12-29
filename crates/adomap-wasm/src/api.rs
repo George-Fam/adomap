@@ -102,6 +102,22 @@ pub async fn detect_profile<B: Backend>(
     .map_err(|e| error_json(&e))
 }
 
+/// As `detect_profile`, but only what a saved profile is compared with.
+pub async fn check_process<B: Backend>(
+    settings_json: &str,
+    backend: B,
+    page: PageOrigin<'_>,
+    now: impl FnOnce() -> u64,
+) -> Result<String, String> {
+    async {
+        let (target, _) = active_project(settings_json)?;
+        let transport = FetchTransport::new(&target, backend, page)?;
+        to_json(&discovery::check(&transport, &target, &presets::builtin(), now).await?)
+    }
+    .await
+    .map_err(|e| error_json(&e))
+}
+
 pub async fn fetch_snapshot<B: Backend>(
     settings_json: &str,
     profile_json: &str,

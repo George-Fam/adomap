@@ -35,7 +35,13 @@ export interface Review {
   open: string[];
   /** Fields of the profile that the server does not list. */
   unlisted: Record<string, string>;
+  /** What Azure DevOps calls the link types, by reference name. */
+  linkNames: Record<string, string>;
 }
+
+/** For a text. The reference name if Azure DevOps gave no name. */
+export const linkName = ({ linkNames }: Pick<Review, 'linkNames'>, reference: string): string =>
+  Object.hasOwn(linkNames, reference) ? (linkNames[reference] ?? reference) : reference;
 
 type Items = ReadonlyArray<Pick<WorkItem, 'item_type' | 'state'>>;
 
@@ -135,7 +141,11 @@ const unlistedKey = (name: string): string => `unlisted:${name}`;
 
 /** What a person is asked after a detection for an existing profile. `items`: the loaded ones, if any. */
 export function reviewDetected(
-  { profile: detected, server_fields }: { profile: Profile; server_fields?: readonly string[] },
+  {
+    profile: detected,
+    server_fields,
+    link_names,
+  }: { profile: Profile; server_fields?: readonly string[]; link_names?: Record<string, string> },
   current: Profile,
   items?: Items,
 ): Review {
@@ -203,7 +213,7 @@ export function reviewDetected(
   const all = [...lines.values()];
   relate(all, profile);
   open.push(...all.filter((l) => l.blocked).flatMap((l) => l.differences.map((d) => d.key)));
-  return { lines: all, detected, profile, open, unlisted };
+  return { lines: all, detected, profile, open, unlisted, linkNames: link_names ?? {} };
 }
 
 // What a line needs, so that every level has its own name and no type loses its level unasked.

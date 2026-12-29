@@ -1,6 +1,7 @@
 import init, {
   check_history_request,
   detect_profile,
+  check_process,
   fetch_history,
   fetch_snapshot,
   fill_profile_fields,
@@ -27,6 +28,7 @@ export async function loadBridge(): Promise<WasmBridge> {
     read_stored_profile,
     check_history_request,
     detect_profile,
+    check_process,
     fetch_snapshot,
     fetch_history,
     list_projects,

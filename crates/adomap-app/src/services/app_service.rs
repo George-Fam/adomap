@@ -943,6 +943,16 @@ where
         detected
     }
 
+    /// For the comparison with the saved profile. Its failure says nothing about the token: only a
+    /// refresh or a detection judges that.
+    pub async fn check_process(&self) -> Result<Detection, AppError> {
+        let (settings, sign_in) = self.start()?;
+        let target = settings.target(active(&settings)?);
+        let auth = self.authenticator(&settings, sign_in).await?;
+        let presets = adomap_core::presets::builtin();
+        self.source.check(&target, auth.as_ref(), &presets).await
+    }
+
     pub fn save_profile(
         &self,
         mut profile: Profile,
@@ -1661,7 +1671,17 @@ mod tests {
                 custom_text_fields: vec![],
                 server_fields: vec![],
                 team_hidden_types: vec![],
+                link_names: BTreeMap::new(),
+                process_per_project: false,
             })
+        }
+        async fn check(
+            &self,
+            target: &Target,
+            auth: &dyn Authenticator,
+            presets: &[Profile],
+        ) -> Result<Detection, AppError> {
+            self.detect(target, auth, presets).await
         }
         async fn field_names(
             &self,

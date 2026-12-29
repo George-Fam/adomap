@@ -248,6 +248,10 @@ describe.skipIf(!PKG || !MOCK_BIN)('extension end to end: wasm bridge + client +
     const detection = await client.detectProfile();
     expect(detection.profile.levels.map((l) => l.types)).toEqual(expectedLevels());
 
+    const checked = await client.checkProcess();
+    expect(checked.profile.starting_point!.dependencies).toBeUndefined();
+    expect(detection.profile.starting_point).toMatchObject(checked.profile.starting_point!);
+
     const refused = (await client
       .saveProfile({ ...detection.profile, levels: [] }, 'process')
       .catch((e: unknown) => e)) as AppError;

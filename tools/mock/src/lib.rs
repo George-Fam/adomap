@@ -29,6 +29,8 @@ pub struct Options {
     /// Answers 401 to every path that contains this, as for a token without that scope.
     pub refuse_path: Arc<Mutex<Option<String>>>,
     pub process_model: ProcessModel,
+    /// Every team is new, so it hides the levels that the scenario marks `hiddenForNewTeam`.
+    pub new_team: bool,
     /// Served instead of the scenario's `process` (same shape) by every route that describes the
     /// process, from the next request on: a change of the process while the app runs.
     pub changed_process: Arc<Mutex<Option<serde_json::Value>>>,
@@ -60,6 +62,7 @@ impl Default for Options {
             allow_link_loops: false,
             refuse_path: Arc::default(),
             process_model: ProcessModel::default(),
+            new_team: false,
             changed_process: Arc::default(),
         }
     }

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -173,11 +175,22 @@ pub struct Detection {
     pub custom_text_fields: Vec<String>,
     #[serde(default)]
     pub server_fields: Vec<String>,
-    /// Types of the levels that the project's team hides, for `ProjectOverlay::hidden_types`. The
+    /// Types of the levels that the project's default team hides, for `ProjectOverlay::hidden_types`. The
     /// profile has these levels, because it can be for all projects of the process.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub team_hidden_types: Vec<String>,
+    /// What Azure DevOps calls the link types between work items, by reference name. For texts only,
+    /// never saved in a profile.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(as = "Option<BTreeMap<String, String>>", optional)]
+    pub link_names: BTreeMap<String, String>,
+    /// Projects with the same process id can have different types, states and levels: with the XML
+    /// process model an administrator updates each project by itself. Also set when the server does
+    /// not tell the model.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub process_per_project: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
