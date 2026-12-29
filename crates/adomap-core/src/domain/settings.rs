@@ -186,6 +186,10 @@ pub struct ProjectEntry {
     pub overlay: ProjectOverlay,
     #[serde(default)]
     pub team_units: BTreeMap<String, PaceUnit>,
+    /// The profile it was pinned to before it went back to the one of its process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous_profile_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -363,6 +367,7 @@ impl Settings {
             }
             p.lane_teams = lane_teams(&p.team, &p.lane_teams);
             p.profile_id = normalize_profile_id(p.profile_id.take())?;
+            p.previous_profile_id = normalize_profile_id(p.previous_profile_id.take())?;
             p.process_template_id = p.process_template_id.trim().to_ascii_lowercase();
         }
         self.active_project = self
@@ -887,6 +892,7 @@ mod tests {
             process_template_id: template.into(),
             overlay: ProjectOverlay::default(),
             team_units: Default::default(),
+            previous_profile_id: None,
         }
     }
 

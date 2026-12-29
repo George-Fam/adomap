@@ -141,6 +141,21 @@ fn cache_id(name: &str) -> Option<&str> {
     (is_valid_id(id) && (rest.is_empty() || temporary() == Some(true))).then_some(id)
 }
 
+// The previous version is stored in the same file, so one write updates both. Version 0.8.0 ignores it
+// when it reads, and drops it when it saves.
+#[derive(serde::Serialize)]
+struct StoredProfile<'a> {
+    #[serde(flatten)]
+    profile: &'a Profile,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous: Option<&'a Profile>,
+}
+
+#[derive(serde::Deserialize)]
+struct PreviousVersion {
+    previous: Option<Profile>,
+}
+
 impl FileStore {
     pub fn new(dir: PathBuf) -> Self {
         FileStore { dir }
@@ -181,6 +196,14 @@ impl FileStore {
 
     fn read_json<T: serde::de::DeserializeOwned>(&self, file: &str) -> Option<T> {
         serde_json::from_slice(&fs::read(self.dir.join(file)).ok()?).ok()
+    }
+
+    fn write_profile(&self, profile: &Profile, previous: Option<&Profile>) -> Result<(), AppError> {
+        let file = id_file(PROFILES, &profile.id)
+            .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "Invalid process profile id."))?;
+        let stored = StoredProfile { profile, previous };
+        let bytes = serde_json::to_vec_pretty(&stored).map_err(|e| StoreError(e.to_string()))?;
+        Ok(self.write_json(&file, &bytes)?)
     }
 
     fn settings_v1(&self) -> Option<Vec<u8>> {
@@ -389,10 +412,16 @@ impl ProfileStore for FileStore {
     }
 
     fn save(&self, profile: &Profile) -> Result<(), AppError> {
-        let file = id_file(PROFILES, &profile.id)
-            .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "Invalid process profile id."))?;
-        let bytes = serde_json::to_vec_pretty(profile).map_err(|e| StoreError(e.to_string()))?;
-        Ok(self.write_json(&file, &bytes)?)
+        self.write_profile(profile, self.load_previous(&profile.id).as_ref())
+    }
+
+    fn replace(&self, profile: &Profile, previous: &Profile) -> Result<(), AppError> {
+        self.write_profile(profile, Some(previous))
+    }
+
+    fn load_previous(&self, id: &str) -> Option<Profile> {
+        let file: PreviousVersion = self.read_json(&id_file(PROFILES, id)?)?;
+        file.previous
     }
 
     fn delete(&self, id: &str) -> Result<(), AppError> {
@@ -508,6 +537,25 @@ mod tests {
         });
         ProfileStore::save(&store, &p).unwrap();
         assert_eq!(ProfileStore::load(&store, "p"), Some(p));
+    }
+
+    #[test]
+    fn a_profile_and_the_version_before_are_one_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = FileStore::new(dir.path().to_path_buf());
+        let named = |name: &str| Profile {
+            id: "mine".into(),
+            name: name.into(),
+            ..adomap_core::presets::builtin().remove(0)
+        };
+        ProfileStore::save(&s, &named("One")).unwrap();
+        assert_eq!(s.load_previous("mine"), None);
+        s.replace(&named("Two"), &named("One")).unwrap();
+        ProfileStore::save(&s, &named("Two, filled")).unwrap();
+        assert_eq!(ProfileStore::list(&s), [named("Two, filled")]);
+        assert_eq!(s.load_previous("mine"), Some(named("One")));
+        ProfileStore::delete(&s, "mine").unwrap();
+        assert_eq!(s.load_previous("mine"), None);
     }
 
     #[test]

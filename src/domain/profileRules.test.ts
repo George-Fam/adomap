@@ -7,6 +7,8 @@ import {
   checkDelete,
   IN_USE,
   planSave,
+  previousPin,
+  processReach,
   profileRole,
   resolveProfile,
   withProcessProfile,
@@ -56,7 +58,16 @@ function run(c: Case): unknown {
         defaults,
         projects.map((p) => (plan.pin && p === project ? { ...p, profile_id: saved } : p)),
       );
+      if (c.scope === 'process') {
+        const changed = projects.filter((_, i) => after[i] === saved).map((p) => p.id);
+        expect(processReach(c.defaults, projects, project, exists), c.name).toEqual(changed);
+      }
       return { role, saved, pin: plan.pin, before: used(c.defaults, projects), after };
+    }
+    case 'pin': {
+      const project = projects[0];
+      if (!project) throw new Error('needs a project');
+      return { previous: previousPin(c.defaults, projects, project, c.profile_id ?? null, exists) };
     }
     case 'adopt': {
       const r = adoptProfiles(c.defaults, projects, c.profiles ?? [], c.migrated ?? [], exists);

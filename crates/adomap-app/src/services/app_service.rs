@@ -15,7 +15,7 @@ use crate::domain::mark::{Marks, ReadMark};
 use crate::domain::profile::{new_profile_id, Detection, Profile};
 use crate::domain::profile_rules::{
     adopt_profiles, apply_save, check_delete, fill_new_fields, filled_notice, needs_new_fields,
-    plan_save, profile_role, tidy_declined, SaveScope,
+    plan_save, previous_pin, process_reach, profile_role, tidy_declined, SaveScope,
 };
 use crate::domain::secret::Secret;
 use crate::domain::settings::{
@@ -507,9 +507,14 @@ where
                     })
                     .map(|p| p.id.clone())
                     .collect(),
+                current: Some(profile.clone().into()),
+                previous: ProfileStore::load_previous(&self.files, &profile.id).map(Into::into),
             })
             .collect();
         let (profile, profile_source) = resolved.unzip();
+        let process_projects = active
+            .map(|(s, p)| process_reach(s, p, saved(&profiles)))
+            .unwrap_or_default();
         let profile_role = active.and_then(|(s, p)| profile_role(s, p, saved(&profiles)));
         AppSnapshot {
             settings,
@@ -517,6 +522,7 @@ where
             profile,
             profile_source,
             profile_role,
+            process_projects,
             profiles: summaries,
             fetched_at: cache.as_ref().map(|c| c.fetched_at),
             data: cache.map(|c| c.data),
@@ -789,10 +795,9 @@ where
             .iter()
             .find(|p| Some(&p.id) == plan.target.as_ref());
         // A draft (detected, preset or imported) can name another process, or none.
-        let templates = [
-            old.map(|p| &p.process_template_id),
-            Some(&project.process_template_id),
-        ];
+        // Pinned: for this project from now on, also when it takes its former own profile back.
+        let kept = old.filter(|_| !plan.pin).map(|p| &p.process_template_id);
+        let templates = [kept, Some(&project.process_template_id)];
         if let Some(known) = templates.into_iter().flatten().find(|t| !t.is_empty()) {
             profile.process_template_id = known.clone();
         }
@@ -800,7 +805,10 @@ where
             let taken: Vec<&str> = profiles.iter().map(|p| p.id.as_str()).collect();
             new_profile_id(&profile.name, &taken)
         });
-        ProfileStore::save(&self.files, &profile)?;
+        match old.filter(|old| **old != profile) {
+            Some(old) => ProfileStore::replace(&self.files, &profile, old)?,
+            None => ProfileStore::save(&self.files, &profile)?,
+        }
         profiles.retain(|p| p.id != profile.id);
         profiles.push(profile.clone());
         apply_save(&mut settings, &project, &plan, &profile.id);
@@ -918,6 +926,18 @@ where
                 m.extend(ids.iter().cloned());
                 ids
             };
+            for (o, p) in old
+                .iter()
+                .flat_map(|o| o.projects.iter().map(move |p| (o, p)))
+            {
+                if let Some(n) = settings.projects.iter_mut().find(|n| n.id == p.id) {
+                    n.previous_profile_id = if n.profile_id == p.profile_id {
+                        p.previous_profile_id.clone()
+                    } else {
+                        previous_pin(o, p, n.profile_id.as_deref(), saved(&profiles))
+                    };
+                }
+            }
             let adopted = adopt_profiles(&mut settings, &profiles, &migrated, saved(&profiles));
             SettingsStore::save(&self.files, &settings)?;
             save_adopted(&self.files, &adopted);
@@ -1338,6 +1358,7 @@ mod tests {
     use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
     use super::*;
+    use crate::domain::dto::ProfileVersion;
     use crate::domain::profile::{ProfileOrigin, PROFILE_FORMAT};
     use crate::domain::profile_rules::ProfileRole;
     use crate::domain::settings::Connection;
@@ -1526,6 +1547,7 @@ mod tests {
         secrets: Shared<HashMap<String, String>>,
         settings: Shared<Option<Settings>>,
         profiles: Shared<BTreeMap<String, Profile>>,
+        previous: Shared<BTreeMap<String, Profile>>,
         cache: Shared<HashMap<String, Cache>>,
         marks: Shared<HashMap<String, Marks>>,
         meanwhile: Meanwhile,
@@ -1585,6 +1607,14 @@ mod tests {
         fn delete(&self, id: &str) -> Result<(), AppError> {
             self.0.profiles.borrow_mut().remove(id);
             Ok(())
+        }
+        fn load_previous(&self, id: &str) -> Option<Profile> {
+            self.0.previous.borrow().get(id).cloned()
+        }
+        fn replace(&self, p: &Profile, previous: &Profile) -> Result<(), AppError> {
+            let mut all = self.0.previous.borrow_mut();
+            all.insert(p.id.clone(), previous.clone());
+            ProfileStore::save(self, p)
         }
     }
     impl CacheStore for Fake<'_> {
@@ -1646,6 +1676,7 @@ mod tests {
                     process_template_id: String::new(),
                     overlay: ProjectOverlay::default(),
                     team_units: Default::default(),
+                    previous_profile_id: None,
                 }],
                 theme: Theme::System,
                 ..Settings::default()
@@ -1912,6 +1943,7 @@ mod tests {
             process_template_id: template.into(),
             overlay: ProjectOverlay::default(),
             team_units: Default::default(),
+            previous_profile_id: None,
         };
         f.settings.projects = vec![entry("a", "t1"), entry("b", "t1"), entry("c", "t2")];
         f.settings.active_project = Some("a".into());
@@ -1939,6 +1971,7 @@ mod tests {
         let process = snap.profile.clone().unwrap();
         assert_eq!(process.process_template_id, "t1");
         assert_eq!(snap.profile_role, Some(ProfileRole::Process));
+        assert_eq!(snap.process_projects, ["a", "b"]);
         assert_eq!(used(&snap, "b"), Some(process.id.clone()));
         assert_eq!(used(&snap, "c"), None);
         assert_eq!(snap.settings.unwrap().default_profile_id, None);
@@ -1947,16 +1980,34 @@ mod tests {
         let copy = snap.profile.clone().unwrap();
         assert_ne!(copy.id, process.id);
         assert_eq!(snap.profile_role, Some(ProfileRole::Own));
+        assert_eq!(snap.process_projects, ["b"]);
         assert_eq!(used(&snap, "b"), Some(process.id.clone()));
         assert_eq!(mem.profiles.borrow()[&process.id], process);
 
         let snap = save("Copy again", SaveScope::Project, "a");
         assert_eq!(snap.profile.unwrap().id, copy.id);
         save("Process again", SaveScope::Process, "a");
-        let profiles = mem.profiles.borrow();
-        assert_eq!(profiles.len(), 2);
-        assert_eq!(profiles[&copy.id].name, "Copy again");
-        assert_eq!(profiles[&process.id].name, "Process again");
+        // The same content again is no new version.
+        let snap = save("Process again", SaveScope::Process, "a");
+        let versions = |snap: &AppSnapshot, id: &str| {
+            let summary = snap.profiles.iter().find(|p| p.id == id).unwrap();
+            let name = |v: &Option<ProfileVersion>| v.as_ref().unwrap().profile.name.clone();
+            [name(&summary.current), name(&summary.previous)]
+        };
+        assert_eq!(snap.profiles.len(), 2);
+        assert_eq!(versions(&snap, &copy.id), ["Copy again", "Copy"]);
+        assert_eq!(versions(&snap, &process.id), ["Process again", "Process"]);
+
+        let mut settings = snap.settings.unwrap();
+        settings.projects[0].profile_id = None;
+        let token = String::new();
+        let snap = app.save_settings(SettingsForm { settings, token }).unwrap();
+        assert_eq!(snap.profile_role, Some(ProfileRole::Process));
+        let entry = snap.settings.as_ref().unwrap().active().unwrap();
+        assert_eq!(entry.previous_profile_id.as_ref(), Some(&copy.id));
+        let snap = save("Mine again", SaveScope::Project, "a");
+        assert_eq!(snap.profiles.len(), 2);
+        assert_eq!(versions(&snap, &copy.id), ["Mine again", "Copy again"]);
     }
 
     #[tokio::test]

@@ -155,6 +155,15 @@ pub trait ProfileStore {
     fn load(&self, id: &str) -> Option<Profile>;
     fn save(&self, profile: &Profile) -> Result<(), AppError>;
     fn delete(&self, id: &str) -> Result<(), AppError>;
+
+    /// Saves `profile` and keeps `previous` as the version before, in one step. `save` keeps the
+    /// version before that is there. A store that keeps none has these defaults.
+    fn replace(&self, profile: &Profile, _previous: &Profile) -> Result<(), AppError> {
+        self.save(profile)
+    }
+    fn load_previous(&self, _id: &str) -> Option<Profile> {
+        None
+    }
 }
 
 pub trait CacheStore {

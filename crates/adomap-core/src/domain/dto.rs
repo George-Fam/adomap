@@ -18,6 +18,10 @@ pub struct AppSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub profile_role: Option<ProfileRole>,
+    /// Ids of the projects that a save for the active project's process changes.
+    #[serde(default)]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub process_projects: Vec<String>,
     pub profiles: Vec<ProfileSummary>,
     pub data: Option<Snapshot>,
     #[ts(type = "number | null")]
@@ -31,6 +35,35 @@ pub struct ProfileSummary {
     pub name: String,
     pub process_template_id: String,
     pub projects: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub current: Option<ProfileVersion>,
+    /// The version that the last save with other content replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous: Option<ProfileVersion>,
+}
+
+/// A saved version of a profile. The desktop app does not store who saved it, or when.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ProfileVersion {
+    pub profile: Profile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub saved_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub saved_at: Option<u64>,
+}
+
+impl From<Profile> for ProfileVersion {
+    fn from(profile: Profile) -> Self {
+        ProfileVersion {
+            profile,
+            saved_by: None,
+            saved_at: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

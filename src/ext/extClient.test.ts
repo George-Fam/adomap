@@ -57,7 +57,15 @@ describe('extClient profile storage', () => {
     expect(snap.profile_source).toBe('pinned');
     expect(snap.settings?.default_profile_id).toBe('mine');
     expect(data.docs.get(PROJECT_KEY)).toMatchObject({ profile_id: 'mine', saved_by: 'Test User' });
-    expect(snap.profiles).toEqual([{ id: 'mine', name: 'Mine', process_template_id: '', projects: [PROJECT_ID] }]);
+    expect(snap.profiles).toEqual([
+      {
+        id: 'mine',
+        name: 'Mine',
+        process_template_id: '',
+        projects: [PROJECT_ID],
+        current: { profile: snap.profile, saved_by: 'Test User', saved_at: NOW_MS / 1000 },
+      },
+    ]);
     expect(doc.saved_by).toBe('Test User');
     expect(doc.saved_at).toBe(NOW_MS / 1000);
     expect(client.profileMeta()).toEqual({ saved_by: 'Test User', saved_at: NOW_MS / 1000 });
@@ -123,6 +131,7 @@ describe('extClient profile storage', () => {
 
     expect(await store.saveProfile(stale, 'process')).toBe(true);
     expect(nameOf(JSON.stringify(data.docs.get(DOC_KEY)!.profile))).toBe('Stale edit');
+    expect(data.docs.get(DOC_KEY)!.previous).toMatchObject({ profile: { name: 'Newer' }, saved_by: 'Third User' });
   });
 
   it('still refuses a stale save after deleting another profile', async () => {
@@ -298,11 +307,13 @@ describe('extClient save scopes', () => {
     expect(await b.getState()).toMatchObject({
       profile_source: 'process_default',
       profile_role: 'process',
+      process_projects: [PROJECT_ID, OTHER],
     });
     const before = structuredClone([data.docs.get(`${PROFILES_COLLECTION}/agile`), data.docs.get(SETTINGS_KEY)]);
     expect(await b.saveProfile(profile('Mine'), 'project')).toMatchObject({
       profile: { id: 'mine', process_template_id: 't1' },
       profile_role: 'own',
+      process_projects: [PROJECT_ID],
     });
     await b.saveProfile(profile('Mine again'), 'project');
     expect(names()).toEqual({ agile: 'Agile', mine: 'Mine again' });
@@ -350,6 +361,31 @@ describe('extClient save scopes', () => {
     defaults('new', 2);
     await a.saveProfile(profile('Mine'), 'project');
     expect(data.docs.get(SETTINGS_KEY)).toMatchObject({ default_profile_id: 'new', process_defaults: {} });
+  });
+
+  it('keeps one version before, and goes back to the profile of the process', async () => {
+    const { data, open, names } = two();
+    const a = open(PROJECT_ID, 'Test User');
+    await a.saveProfile(profile('Agile'), 'process');
+    for (const name of ['One', 'Two', 'Three', 'Three']) await a.saveProfile(profile(name), 'project');
+    const own = async () => (await a.getState()).profiles.find((p) => p.id === 'one');
+    expect(await own()).toMatchObject({
+      current: { profile: { name: 'Three' } },
+      previous: { profile: { id: 'one', name: 'Two' }, saved_by: 'Test User' },
+    });
+
+    const settings = (await a.getState()).settings!;
+    const back = { ...settings, projects: settings.projects.map((p) => ({ ...p, profile_id: null })) };
+    const snap = await a.saveSettings({ settings: back, token: '' });
+    expect(snap).toMatchObject({ profile: { name: 'Agile' }, profile_role: 'process' });
+    expect(snap.settings?.projects[0]).toMatchObject({ profile_id: null, previous_profile_id: 'one' });
+    expect(data.docs.get(PROJECT_KEY)).toMatchObject({ profile_id: null, previous_profile_id: 'one' });
+    expect(names()).toEqual({ agile: 'Agile', one: 'Three' });
+    expect(await own()).toMatchObject({ projects: [], previous: { profile: { name: 'Two' } } });
+
+    await a.saveProfile(profile('Four'), 'project');
+    expect(names()).toEqual({ agile: 'Agile', one: 'Four' });
+    expect(await own()).toMatchObject({ projects: [PROJECT_ID], previous: { profile: { name: 'Three' } } });
   });
 
   it('copies its own profile when another project started using it after the page loaded', async () => {

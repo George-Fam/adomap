@@ -6,4 +6,8 @@ export type ProjectEntry = {
 /**
  * Lowercase project GUID (or provisional `local-...` id) that names the cache file; when learned, update `active_project` and drop the provisional cache.
  */
-id: string, name: string, team: string, lane_teams: Array<string>, profile_id: string | null, process_template_id: string, overlay: ProjectOverlay, team_units: { [key in string]: PaceUnit }, };
+id: string, name: string, team: string, lane_teams: Array<string>, profile_id: string | null, process_template_id: string, overlay: ProjectOverlay, team_units: { [key in string]: PaceUnit }, 
+/**
+ * The profile it was pinned to before it went back to the one of its process.
+ */
+previous_profile_id?: string, };

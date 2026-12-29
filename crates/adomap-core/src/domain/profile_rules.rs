@@ -46,6 +46,12 @@ fn is_default(settings: &Settings, id: &str) -> bool {
         || settings.process_defaults.values().any(|d| d == id)
 }
 
+/// Whether a default names the profile, or another project is pinned to it.
+fn used_elsewhere(settings: &Settings, project: &ProjectEntry, id: &str) -> bool {
+    let mut others = settings.projects.iter().filter(|p| p.id != project.id);
+    is_default(settings, id) || others.any(|p| p.profile_id.as_deref() == Some(id))
+}
+
 pub fn profile_role(
     settings: &Settings,
     project: &ProjectEntry,
@@ -53,15 +59,11 @@ pub fn profile_role(
 ) -> Option<ProfileRole> {
     let used = resolve_profile(settings, project, exists)?;
     let id = &used.profile_id;
-    let pinned_by_others = || {
-        let mut others = settings.projects.iter().filter(|p| p.id != project.id);
-        others.any(|p| p.profile_id.as_ref() == Some(id))
-    };
     Some(if process_profile(settings, project) == Some(id) {
         ProfileRole::Process
     } else if used.source == ProfileSource::CollectionDefault {
         ProfileRole::Fallback
-    } else if is_default(settings, id) || pinned_by_others() {
+    } else if used_elsewhere(settings, project, id) {
         ProfileRole::Shared
     } else {
         ProfileRole::Own
@@ -94,6 +96,11 @@ pub fn plan_save(
     Ok(match scope {
         SaveScope::Project if role == Some(ProfileRole::Own) => in_place(used),
         SaveScope::Project => SavePlan {
+            // Its former own profile, unless something else uses that by now.
+            target: project
+                .previous_profile_id
+                .clone()
+                .filter(|id| exists(id) && !used_elsewhere(settings, project, id)),
             pin: true,
             ..SavePlan::default()
         },
@@ -122,8 +129,42 @@ pub fn apply_save(settings: &mut Settings, project: &ProjectEntry, plan: &SavePl
     if plan.pin {
         for p in settings.projects.iter_mut().filter(|p| p.id == project.id) {
             p.profile_id = Some(id.to_string());
+            p.previous_profile_id = None;
         }
     }
+}
+
+/// The former own profile that a project remembers after its pin changed to `next`.
+pub fn previous_pin(
+    settings: &Settings,
+    project: &ProjectEntry,
+    next: Option<&str>,
+    exists: impl Fn(&str) -> bool,
+) -> Option<String> {
+    match profile_role(settings, project, exists) {
+        _ if next.is_some() => None,
+        Some(ProfileRole::Own | ProfileRole::Shared) => project.profile_id.clone(),
+        _ => project.previous_profile_id.clone(),
+    }
+}
+
+/// The projects that a save for the process changes, by id.
+pub fn process_reach(
+    settings: &Settings,
+    project: &ProjectEntry,
+    exists: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let Ok(plan) = plan_save(settings, project, SaveScope::Process, &exists) else {
+        return Vec::new();
+    };
+    let id = plan.target.clone().unwrap_or_default();
+    let mut after = settings.clone();
+    apply_save(&mut after, project, &plan, &id);
+    let uses = |p: &&ProjectEntry| {
+        resolve_profile(&after, p, |x| x == id || exists(x)).is_some_and(|r| r.profile_id == id)
+    };
+    let reached = after.projects.iter().filter(uses);
+    reached.map(|p| p.id.clone()).collect()
 }
 
 /// Adopts a profile's process template once known; only migrated 0.3 projects without a pin
@@ -295,6 +336,8 @@ mod tests {
         id: String,
         profile_id: Option<String>,
         process_template_id: String,
+        #[serde(default)]
+        previous_profile_id: Option<String>,
     }
 
     #[derive(Deserialize)]
@@ -336,6 +379,7 @@ mod tests {
                     process_template_id: p.process_template_id.clone(),
                     overlay: ProjectOverlay::default(),
                     team_units: Default::default(),
+                    previous_profile_id: p.previous_profile_id.clone(),
                 })
                 .collect(),
             process_defaults: case.defaults.process_defaults.clone(),
@@ -377,10 +421,21 @@ mod tests {
                     Ok(plan) => plan,
                     Err(e) => return json!({ "role": role, "refused": e.message }),
                 };
+                let reach = process_reach(&s, &project, exists);
                 let id = plan.target.clone().unwrap_or("new".into());
                 apply_save(&mut s, &project, &plan, &id);
                 let after = used(&s);
+                if scope == SaveScope::Process {
+                    let all = s.projects.iter().zip(&after);
+                    let changed = all.filter(|(_, x)| x.as_ref() == Some(&id));
+                    let changed: Vec<_> = changed.map(|(p, _)| p.id.clone()).collect();
+                    assert_eq!(reach, changed, "{}", case.name);
+                }
                 json!({ "role": role, "saved": id, "pin": plan.pin, "before": before, "after": after })
+            }
+            "pin" => {
+                let next = case.profile_id.as_deref();
+                json!({ "previous": previous_pin(&s, &s.projects[0], next, exists) })
             }
             "adopt" => {
                 let profiles: Vec<Profile> = case.profiles.iter().map(profile).collect();

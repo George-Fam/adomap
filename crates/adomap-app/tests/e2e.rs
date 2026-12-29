@@ -992,6 +992,7 @@ fn with_project(settings: Settings, name: &str) -> SettingsForm {
             process_template_id: String::new(),
             overlay: ProjectOverlay::default(),
             team_units: Default::default(),
+            previous_profile_id: None,
         },
     );
     settings.active_project = None;

@@ -460,6 +460,7 @@ fn detached_snapshot(
             process_template_id: String::new(),
             overlay: ProjectOverlay::default(),
             team_units: Default::default(),
+            previous_profile_id: None,
         };
         let mut settings = Settings {
             connection,
