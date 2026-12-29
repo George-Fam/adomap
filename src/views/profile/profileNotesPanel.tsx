@@ -26,6 +26,7 @@ import {
 } from './detectionNotes';
 import * as edit from './profileEdit';
 import type { Apply } from './profileSections';
+import { nameList } from './profileTarget';
 
 const MAX_ROW_SUGGESTIONS = 4;
 
@@ -111,6 +112,9 @@ export interface NotesProps {
   custom: CustomNames;
   apply: Apply;
   jump: (t: Target) => boolean;
+  project: string;
+  // Levels that the first detection hid in the project, because the team hides them.
+  hiddenLevels: string[];
   openNotes: ReadonlySet<number>;
   onOpenNote: (i: number, open: boolean) => void;
   // Kept by the dialog so the open state survives re-detection.
@@ -215,6 +219,11 @@ export function NotesPanel(props: NotesProps) {
       <MessageBar intent="success" layout="multiline">
         <MessageBarBody>{summaryLine(p, props.closestPreset)}</MessageBarBody>
       </MessageBar>
+      {props.hiddenLevels.length > 0 && (
+        <Text>
+          {`Your team hides ${nameList(props.hiddenLevels, props.hiddenLevels.length)} in Azure DevOps, so adomap hides ${props.hiddenLevels.length === 1 ? 'this level' : 'these levels'} in ${props.project} too. You can change this under Levels.`}
+        </Text>
+      )}
       {sorted.warnings.length > 0 && (
         <div className="pn-block">
           <Text as="h3" weight="semibold">

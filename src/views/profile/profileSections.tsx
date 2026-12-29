@@ -26,14 +26,17 @@ import {
   Tooltip,
 } from '@fluentui/react-components';
 import { AddRegular, ArrowDownRegular, ArrowUpRegular, DeleteRegular } from '@fluentui/react-icons';
-import { Fragment, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { Fragment, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import type { Level } from '../../api/generated/Level';
 import type { Profile } from '../../api/generated/Profile';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
 import type { StateCategory } from '../../api/generated/StateCategory';
+import { hideInProject } from '../../domain/projectView';
 import { saveText } from '../shared/exportActions';
 import { plural } from '../shared/format';
 import { reasonSuggestions, type Target } from './detectionNotes';
 import * as edit from './profileEdit';
+import { lastShown, levelView } from './projectLevels';
 
 export type Apply = (next: Profile, live?: boolean) => void;
 interface SectionProps {
@@ -123,7 +126,48 @@ const Hint = ({ children }: { children: ReactNode }) => (
   </Text>
 );
 
-function LevelsSection({ p, apply, onCommit }: SectionProps & { onCommit: () => void }) {
+interface ProjectSettings {
+  // The name of the project.
+  project: string;
+  overlay: ProjectOverlay;
+  setOverlay: (next: ProjectOverlay) => void;
+  // False: the project keeps another profile than the one in the dialog, which can show other levels.
+  used: boolean;
+}
+
+// A setting of the project, like the area path: it changes no profile.
+function HideLevel({ level, p, project, overlay, setOverlay, used }: { level: Level; p: Profile } & ProjectSettings) {
+  const id = useId();
+  if (level.types.length === 0) return null;
+  const view = levelView(level, p, overlay);
+  if (view === 'profile') return <Hint>All types on this level are hidden under Types.</Hint>;
+  const last = used && view === 'shown' && lastShown(p, overlay) === level;
+  const here = level.types.filter((t) => overlay.hidden_types.includes(t));
+  const text = {
+    hidden: `Hidden in ${project}. Other projects are not affected.`,
+    some: `Hidden in ${project}: ${here.join(', ')}.`,
+    shown: last ? `${project} must show at least one level.` : '',
+  }[view];
+  return (
+    <div className="settings-row">
+      <Checkbox
+        label={`Hide in ${project}`}
+        aria-label={`Hide in ${project}: level ${level.name}`}
+        aria-describedby={text ? id : undefined}
+        disabled={last}
+        checked={view === 'some' ? 'mixed' : view === 'hidden'}
+        onChange={() => setOverlay(hideInProject(overlay, level.types, view === 'shown'))}
+      />
+      {text && (
+        <Text id={id} size={200} className="settings-hint">
+          {text}
+        </Text>
+      )}
+    </div>
+  );
+}
+
+function LevelsSection({ p, apply, onCommit, ...settings }: SectionProps & ProjectSettings & { onCommit: () => void }) {
   // A key per level that moves with it: after Move up, the focus stays on the moved level's button.
   // Levels replaced from elsewhere (another count) get positional keys until the next edit here.
   const [ids, setIds] = useState(() => p.levels.map((_, i) => i));
@@ -138,8 +182,14 @@ function LevelsSection({ p, apply, onCommit }: SectionProps & { onCommit: () => 
     setIds(next);
     apply(edit.moveLevel(p, i, delta));
   };
+  const hidden = p.levels.filter((l) => levelView(l, p, settings.overlay) === 'hidden').length;
   return (
-    <Section value="levels" section="levels" title="Levels (top-down)" summary={plural(p.levels.length, 'level')}>
+    <Section
+      value="levels"
+      section="levels"
+      title="Levels (top-down)"
+      summary={summary(plural(p.levels.length, 'level'), [[hidden, `hidden in ${settings.project}`]])}
+    >
       <div className="profile-levels">
         {p.levels.map((lv, i) => (
           <div className="profile-level" key={keys[i]}>
@@ -186,6 +236,7 @@ function LevelsSection({ p, apply, onCommit }: SectionProps & { onCommit: () => 
                 ))}
               </TagGroup>
             )}
+            <HideLevel level={lv} p={p} {...settings} />
           </div>
         ))}
       </div>
@@ -570,15 +621,13 @@ function FieldsSection({
   );
 }
 
-export interface EditorProps {
+export interface EditorProps extends ProjectSettings {
   p: Profile;
   apply: Apply;
   ui: EditorUi;
   setUi: (key: keyof EditorUi, on: boolean) => void;
   customText: readonly string[];
   onCommit: () => void;
-  overlay: ProjectOverlay;
-  setOverlay: (next: ProjectOverlay) => void;
   onAreaPathChange: () => void;
   ioText: string;
   setIoText: (text: string) => void;
@@ -607,7 +656,15 @@ export function EditorSections(props: EditorProps) {
   };
   return (
     <>
-      <LevelsSection p={p} apply={apply} onCommit={props.onCommit} />
+      <LevelsSection
+        p={p}
+        apply={apply}
+        onCommit={props.onCommit}
+        project={props.project}
+        overlay={overlay}
+        setOverlay={setOverlay}
+        used={props.used}
+      />
       <TypesSection p={p} apply={apply} />
       <StatesSection p={p} apply={apply} perType={ui.perType} onPerType={(on) => setUi('perType', on)} />
       <Section value="advanced" title="Advanced: link names, field names, area path, WIQL filter">

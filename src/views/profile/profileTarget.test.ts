@@ -23,6 +23,8 @@ import {
   targetsWithDrafts,
   unsavedElsewhere,
   withDetected,
+  withoutFound,
+  withTeamHidden,
   type Editing,
 } from './profileTarget';
 import { ScopeChoice, UseProcessProfile } from './scopeChoice';
@@ -270,6 +272,30 @@ describe('what is saved', () => {
     expect(afterProcessChange({ ...editing, found: { ...found, scope: 'project' } }, true).drafts).toEqual({
       shared: changed,
     });
+  });
+
+  it('hides the levels that the team hides in the project, also when the profile is for the process', () => {
+    const found = { ...profile(''), name: 'Agile planning' };
+    const types = found.levels[0]!.types;
+    const fallback: World = { role: 'fallback', used: 'default', reach: ['a', 'b'] };
+    const editing = withTeamHidden(withDetected(at('project'), found, false), EMPTY_OVERLAY, types);
+    const r = saveRequest(world(fallback), targets(fallback), editing);
+    expect([r?.scope, r?.profile, r?.overlay]).toEqual([
+      'process',
+      expect.objectContaining({ hidden_types: found.hidden_types }),
+      { ...EMPTY_OVERLAY, hidden_types: types },
+    ]);
+    expect(elsewhere(fallback, editing)).toEqual([]);
+    // Without a detection, a hidden level is a change of the project only.
+    const alone = { ...at('process'), overlay: { ...EMPTY_OVERLAY, hidden_types: types } };
+    expect(saveRequest(world(follows), targets(follows), alone)).toBeNull();
+    expect(elsewhere(follows, alone)).toEqual(['project']);
+    expect(saveRequest(world(follows), targets(follows), { ...alone, scope: 'project' })).toMatchObject({
+      profile: null,
+      overlay: alone.overlay,
+    });
+    // A preset takes the place of the detection.
+    expect(withoutFound(editing, EMPTY_OVERLAY)).toEqual({ ...at('process', { process: found }), overlay: null });
   });
 
   it('saves nothing for an own profile that is in no list until something changes', () => {

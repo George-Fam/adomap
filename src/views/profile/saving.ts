@@ -2,7 +2,7 @@ import type { AppSnapshot } from '../../api/generated/AppSnapshot';
 import type { Profile } from '../../api/generated/Profile';
 import type { ProjectOverlay } from '../../api/generated/ProjectOverlay';
 import type { SaveScope } from '../../api/generated/SaveScope';
-import { activeProject, isProvisional } from '../../domain/settings';
+import { activeProject, EMPTY_OVERLAY, isProvisional } from '../../domain/settings';
 import {
   afterProcessChange,
   afterRefusal,
@@ -10,6 +10,7 @@ import {
   editedOnly,
   profileTargets,
   targetsWithDrafts,
+  withoutTeamHidden,
   type Editing,
   type SaveRequest,
   type Target,
@@ -64,7 +65,8 @@ export function afterWait(start: AppSnapshot | null, now: AppSnapshot | null, ed
   if (!change) return { change, left: editing, text: '' };
   const pinned = now?.profile_role === 'own' || now?.profile_role === 'shared';
   const drafts = editedOnly(targetsWithDrafts(profileTargets(start), editing.drafts), editing.drafts);
-  const left = change === 'project' ? NOTHING : afterProcessChange({ ...editing, drafts }, pinned);
+  const kept = withoutTeamHidden({ ...editing, drafts }, activeProject(now?.settings)?.overlay ?? EMPTY_OVERLAY);
+  const left = change === 'project' ? NOTHING : afterProcessChange(kept, pinned);
   const lost = Object.keys(left.drafts).length < Object.keys(drafts).length || (!!editing.overlay && !left.overlay);
   const { name } = placeOf(now);
   const what =
